@@ -214,8 +214,8 @@ count and date here).
 
 | Check | Status | Detail | Owner approval |
 |---|---|---|---|
-| `list_supertypes` | Planned | (see #0) | n/a |
-| `list_subtypes` | Planned | (see #0) | n/a |
+| `list_supertypes` | Supported |  | n/a |
+| `list_subtypes` | Supported |  | n/a |
 | `hotspots` | Planned | (see #0) | n/a |
 | `list_callers` | Planned | (see #0) | n/a |
 | `list_callees` | Planned | (see #0) | n/a |

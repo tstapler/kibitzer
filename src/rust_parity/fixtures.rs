@@ -27,6 +27,8 @@ pub(super) static RUST_FIXTURES: &[(&str, Fixture)] = &[
     ("dip-concrete-coupling", dip_concrete_coupling),
     ("content-rules", content_rules),
     ("naming-rules", naming_rules),
+    ("list_supertypes", type_edges),
+    ("list_subtypes", type_edges),
 ];
 
 const SUM_BODY: &str = "    let mut total = 0u64;\n    for item in items.iter() {\n        if item.enabled {\n            total += item.weight as u64;\n        }\n    }\n    total\n";
@@ -304,4 +306,24 @@ fn content_rules() -> usize {
 
 fn naming_rules() -> usize {
     declaration_rule("naming-rules")
+}
+
+fn type_edges() -> usize {
+    let repo = TempRepo::new(
+        "rust-parity-type-edges",
+        &[
+            CARGO,
+            (
+                "src/lib.rs",
+                "pub trait Repo {}\npub struct Db;\nimpl Repo for Db {}\npub trait A {}\npub trait C: A {}\n",
+            ),
+        ],
+    );
+    crate::arch_model::build_model_from_files(
+        repo.root(),
+        repo.files(),
+        &crate::arch_model::PruneConfig::default(),
+    )
+    .map(|m| m.type_edges.iter().filter(|e| e.resolved).count())
+    .unwrap_or(0)
 }

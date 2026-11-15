@@ -177,7 +177,7 @@ fn extractor_repo() -> TempRepo {
             ("src/lib.rs", "mod a;\nmod b;\n"),
             (
                 "src/a.rs",
-                "use crate::b;\n\npub struct A;\n\npub fn f(x: i32, y: String) { b::g(); }\n",
+                "use crate::b;\n\npub trait T {}\n\npub struct A;\n\nimpl T for A {}\n\npub fn f(x: i32, y: String) { b::g(); }\n",
             ),
             ("src/b.rs", "pub fn g() {}\n"),
         ],
@@ -544,10 +544,27 @@ fn deferred_rows_should_BeFlaggedUnapproved_When_OwnerHasNotApprovedThem() {
 
 #[test]
 fn rust_parity_rows_should_BePlanned_When_BehaviorLandsInLaterStories() {
-    for name in ["list_supertypes", "list_subtypes", "hotspots"] {
+    let name = "hotspots";
+    let r = FEATURE_PARITY.iter().find(|r| r.name == name).expect(name);
+    assert!(matches!(r.parity, RustParity::Planned { .. }), "{name}");
+    assert!(DEFAULT_PARITY.iter().all(|d| d.name != name));
+}
+
+#[test]
+fn type_edge_feature_rows_should_BeSupported_When_TraitEdgesLand() {
+    for name in ["list_supertypes", "list_subtypes"] {
         let r = FEATURE_PARITY.iter().find(|r| r.name == name).expect(name);
-        assert!(matches!(r.parity, RustParity::Planned { .. }), "{name}");
+        assert!(
+            matches!(
+                r.parity,
+                RustParity::Supported {
+                    via: Reach::ExtractorEmits("type_edges")
+                }
+            ),
+            "{name}"
+        );
         assert!(DEFAULT_PARITY.iter().all(|d| d.name != name));
+        assert!(RUST_FIXTURES.iter().any(|(n, _)| *n == name), "{name}");
     }
 }
 

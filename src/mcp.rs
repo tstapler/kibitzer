@@ -1402,7 +1402,9 @@ impl KibitzerServer {
                         Superclass, Collapse Hierarchy, Pull Up/Push Down Method/Field. Go \
                         caveat: only struct-embedding-expressed supertypes are detected — \
                         structural (method-set-only) interface satisfaction is NOT detected, so an \
-                        empty result for a Go interface does not mean nothing implements it."
+                        empty result for a Go interface does not mean nothing implements it. \
+                        Rust: `impl Trait for Type` and supertraits are detected; blanket impls \
+                        and traits from other crates are not resolved."
     )]
     async fn list_supertypes(&self, req: Parameters<TypeHierarchyRequest>) -> String {
         self.type_hierarchy(req.0, TypeHierarchyDirection::Supertypes)
@@ -1425,7 +1427,9 @@ impl KibitzerServer {
                         Collapse Hierarchy, Pull Up/Push Down Method/Field. Go caveat: only \
                         struct-embedding-expressed subtypes are detected — structural \
                         (method-set-only) interface satisfaction is NOT detected, so an empty \
-                        result for a Go interface does not mean nothing implements it."
+                        result for a Go interface does not mean nothing implements it. Rust: \
+                        `impl Trait for Type` and supertraits are detected; blanket impls and \
+                        traits from other crates are not resolved."
     )]
     async fn list_subtypes(&self, req: Parameters<TypeHierarchyRequest>) -> String {
         self.type_hierarchy(req.0, TypeHierarchyDirection::Subtypes)
@@ -2884,6 +2888,70 @@ mod tests {
                 .any(|e| e["from"] == "fixture/hier::Dog" && e["to"] == "fixture/hier::Animal"),
             "got: {json}"
         );
+    }
+
+    fn write_rust_type_hierarchy_fixture(dir: &std::path::Path) {
+        std::fs::create_dir_all(dir.join(".claude")).unwrap();
+        std::fs::write(dir.join(".claude/inspect.json"), "{}").unwrap();
+        std::fs::write(dir.join("Cargo.toml"), "[package]\nname = \"app\"\n").unwrap();
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(
+            dir.join("src/lib.rs"),
+            "pub trait Repo {}\npub struct Db;\nimpl Repo for Db {}\npub trait A {}\npub trait B {}\npub trait C: A + B {}\n",
+        )
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn list_supertypes_and_subtypes_should_ReturnRustTraitEdges_When_ImplsAndSupertraitsExist()
+     {
+        let dir = tmp_dir("rust-type-hierarchy");
+        write_rust_type_hierarchy_fixture(&dir);
+        let server = KibitzerServer::new();
+        let supers = server
+            .list_supertypes(Parameters(type_req(
+                &dir,
+                "app::C",
+                default_depth(),
+                default_limit(),
+                None,
+            )))
+            .await;
+        let subs = server
+            .list_subtypes(Parameters(type_req(
+                &dir,
+                "app::Repo",
+                default_depth(),
+                default_limit(),
+                None,
+            )))
+            .await;
+        std::fs::remove_dir_all(&dir).ok();
+
+        let pairs = |out: &str| -> Vec<(String, String, String)> {
+            let json: serde_json::Value =
+                serde_json::from_str(out).unwrap_or_else(|e| panic!("expected JSON: {e}\n{out}"));
+            let mut v: Vec<_> = json["edges"]
+                .as_array()
+                .expect("edges array")
+                .iter()
+                .map(|e| {
+                    let f = |k: &str| e[k].as_str().unwrap_or_default().to_string();
+                    (f("from"), f("to"), f("kind"))
+                })
+                .collect();
+            v.sort();
+            v
+        };
+        let t = |a: &str, b: &str, k: &str| (a.to_string(), b.to_string(), k.to_string());
+        assert_eq!(
+            pairs(&supers),
+            [
+                t("app::C", "app::A", "extends"),
+                t("app::C", "app::B", "extends")
+            ]
+        );
+        assert_eq!(pairs(&subs), [t("app::Db", "app::Repo", "implements")]);
     }
 
     #[tokio::test]
