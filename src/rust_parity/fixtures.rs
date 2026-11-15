@@ -25,6 +25,8 @@ pub(super) static RUST_FIXTURES: &[(&str, Fixture)] = &[
     ("coupling", coupling),
     ("component-deps", component_deps),
     ("dip-concrete-coupling", dip_concrete_coupling),
+    ("content-rules", content_rules),
+    ("naming-rules", naming_rules),
 ];
 
 const SUM_BODY: &str = "    let mut total = 0u64;\n    for item in items.iter() {\n        if item.enabled {\n            total += item.weight as u64;\n        }\n    }\n    total\n";
@@ -264,4 +266,42 @@ fn dip_concrete_coupling() -> usize {
         &ArchitectureConfig::default(),
     )
     .len()
+}
+
+fn declaration_config() -> ArchitectureConfig {
+    ArchitectureConfig {
+        components: vec![Component {
+            name: "core".to_string(),
+            paths: vec!["src/**".to_string()],
+        }],
+        content_rules: vec![crate::config::ContentRule {
+            component: "core".to_string(),
+            allowed_kinds: vec!["interface".to_string()],
+        }],
+        naming_rules: vec![crate::config::NamingRule {
+            component: "core".to_string(),
+            kind: "struct".to_string(),
+            pattern: ".*(Repository|Client)$".to_string(),
+        }],
+        ..Default::default()
+    }
+}
+
+fn declaration_rule(name: &str) -> usize {
+    let repo = TempRepo::new(
+        "rust-parity-decl",
+        &[CARGO, ("src/lib.rs", "pub struct CacheManager;\n")],
+    );
+    run(&repo, name, &declaration_config())
+        .iter()
+        .filter(|f| f.file.is_some())
+        .count()
+}
+
+fn content_rules() -> usize {
+    declaration_rule("content-rules")
+}
+
+fn naming_rules() -> usize {
+    declaration_rule("naming-rules")
 }

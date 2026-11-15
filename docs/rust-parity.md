@@ -182,8 +182,8 @@ names `["app::ui", "app::db"]` produced 1. Fixing the matching is part of the um
 | `coupling` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `component-deps` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `dip-concrete-coupling` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
-| `content-rules` | Planned | (see #0) | n/a |
-| `naming-rules` | Planned | (see #0) | n/a |
+| `content-rules` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
+| `naming-rules` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `lcom` | Planned | (see #0) | n/a |
 | `god-class` | Planned | (see #0) | n/a |
 | `isp-fat-interface` | Planned-unapproved | (see #0) | no |
@@ -272,8 +272,8 @@ check serves every language.
 | `coupling` | same name | opt-in |
 | `component-deps` | same name | opt-in |
 | `dip-concrete-coupling` | same name | opt-in |
-| `content-rules` | same name | not yet available |
-| `naming-rules` | same name | not yet available |
+| `content-rules` | same name | opt-in |
+| `naming-rules` | same name | opt-in |
 | `lcom` | same name | not yet available |
 | `god-class` | same name | not yet available |
 | `isp-fat-interface` | same name | not yet available |

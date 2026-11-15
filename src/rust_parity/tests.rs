@@ -204,6 +204,9 @@ fn extractor_output_len(extractor: &str, repo: &TempRepo) -> Result<usize, Strin
             .flat_map(|p| &p.symbols)
             .map(|s| s.params.len())
             .sum()),
+        "declarations" => crate::declarations::build(repo.root(), repo.files(), &[])
+            .map(|g| g.declarations.len())
+            .map_err(|e| format!("{e:#}")),
         "type_edges" => Ok(model()?.type_edges.len()),
         "field_accesses" => Ok(model()?.field_accesses.len()),
         other => Err(format!("no extractor named `{other}` exists yet")),
@@ -546,12 +549,30 @@ fn rust_parity_rows_should_BePlanned_When_BehaviorLandsInLaterStories() {
         assert!(matches!(r.parity, RustParity::Planned { .. }), "{name}");
         assert!(DEFAULT_PARITY.iter().all(|d| d.name != name));
     }
+}
+
+#[test]
+fn e1a_rows_should_FlipToSupported_When_BehaviorLands() {
     for name in ["content-rules", "naming-rules"] {
         let r = NON_DEFAULT_PARITY
             .iter()
             .find(|r| r.name == name)
             .expect(name);
-        assert!(matches!(r.parity, RustParity::Planned { .. }), "{name}");
+        assert!(
+            matches!(
+                r.parity,
+                RustParity::Supported {
+                    via: Reach::ExtractorEmits("declarations")
+                }
+            ),
+            "{name}"
+        );
+        let (_, count) = RUST_FIXTURES
+            .iter()
+            .map(|(n, f)| (*n, f()))
+            .find(|(n, _)| *n == name)
+            .unwrap_or_else(|| panic!("no fixture for {name}"));
+        assert!(count > 0, "{name} fixture did not fire");
     }
 }
 
