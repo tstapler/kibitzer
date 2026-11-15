@@ -68,6 +68,53 @@ lowercased, e.g. `kubernetes-kubernetes`, `apache-cassandra`,
 `burntsushi-ripgrep`, `denoland-deno`, `microsoft-vscode`,
 `tstapler-stapler-squad`.
 
+## Rust parity backtest records and independent judging
+
+Each Rust-enabled checker gets `docs/backtest-triage/{burntsushi-ripgrep,servo-servo,denoland-deno}/<check>.jsonl`
+(verdicts, written by `mark`) and `<check>.sample.txt` (the seeded sample written by
+`scripts/rust-backtest.sh`). Create the entries as the checker lands; the three directories
+already exist.
+
+### Backtest-record template
+
+Paste this under `## Backtest record` in `docs/<name>-false-positives.md`:
+
+```markdown
+## Backtest record
+
+- **Check / build**: `<name>`, head `<sha>`, baseline `<sha>` (parent of the story's first commit)
+- **Command**: `scripts/rust-backtest.sh <name> --base <sha> --seed <n> --sample-size <n>`
+- **Cache mode**: isolated HOME/XDG dirs per build, wiped per run (or: cache disabled)
+- **Scope**: whole tree, no cap (or: cap N files, why); excluded dirs as printed by the script
+- **Config**: `scripts/corpus-config.json` only; no repo-local `.kibitzer/inspect.json`
+- **Timing**: wall time per repo, baseline vs head, median of 3 (Task 1.7a budget)
+- **Before/after**: findings baseline -> head per repo
+- **Transcript backtest**: `kibitzer check backtest <name>`: n Rust edits fired of N Rust edits (see docs/backtest-repos.md; label "weak" when n is small)
+- **Sample**: n per repo, seed, selection method
+- **Judge**: agent identity (not the author), rubric file/commit written before judging
+- **Rates**: FP rate per repo and pooled, each with Wilson 95% interval [lo, hi]
+- **Ship rule (ADR-006)**: default-on only if pooled upper bound <= 40%, pooled n >= 30, findings in >= 2 repos; result: default / opt-in / weak
+- **Owner spot-check**: disputed items + 10 random, done before the registration commit
+```
+
+The Wilson 95% interval for `k` false positives in `n`:
+`python3 -I -c "from math import sqrt; k,n=7,40; p=k/n; z=1.96; d=1+z*z/n; c=p+z*z/(2*n); h=z*sqrt(p*(1-p)/n+z*z/(4*n*n)); print((c-h)/d,(c+h)/d)"`.
+
+### Independent-judge protocol (DoD-P step 8)
+
+1. The author writes the rubric first (what counts as a true positive for this check, what is a
+   false positive, what is `needs_discussion`) and commits it before any judging.
+2. The author runs `scripts/rust-backtest.sh` and gets the seeded sample. The sample is fixed by
+   `--seed`, so a re-run reproduces it.
+3. A different reviewer agent gets only the sample lines, the surrounding source (read from the
+   corpus checkout at the recorded commit) and the rubric. It is not given the author's
+   rationale, the checker's source or the expected rate.
+4. The judge returns one verdict per finding. The author's agent does not see the labels before
+   the ship decision; `mark` writes them into the `.jsonl` store only afterwards.
+5. The record reports the rate with its Wilson 95% interval and applies the ADR-006 rule.
+6. The owner spot-checks every disputed finding plus 10 random ones before the registration
+   commit.
+
 ## Caveats
 
 - **Each record's `commit` is the ground truth for what was actually

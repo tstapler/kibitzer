@@ -124,3 +124,14 @@ changed").
 4. Iterate until the noise level is acceptable, then ship.
 5. For an existing checker, re-run the backtest periodically or after any change to
    confirm it's still catching real issues without regressing on false-positive rate.
+
+## Rust corpus before/after harness
+
+Transcript backtests only see edits kibitzer has been shown. For a Rust-enabled checker also
+run `scripts/rust-backtest.sh <check>` (baseline-worktree build vs head over ripgrep, servo and
+deno; see `docs/backtest-repos.md`) and, for any story touching a shared engine or registering
+a sibling, `scripts/registry-diff-gate.sh docs/rust-parity-expected-diff/<pr>.txt`. Both give
+each build its own cache directory: the model cache is keyed on crate version only, so a
+shared `cache.json` would make a changed extractor look unchanged. Record the cache mode,
+per-repo counts and timings in the checker's `docs/<name>-false-positives.md` (template in
+`docs/backtest-triage/README.md`).
