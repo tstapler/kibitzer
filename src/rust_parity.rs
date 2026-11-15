@@ -22,6 +22,10 @@ pub const STATUS_LABELS: [&str; 8] = [
     "Unmapped (no Rust parity record)",
 ];
 
+mod coverage;
+#[allow(unused_imports)] // consumed from Task 1.8b on
+pub use coverage::*;
+
 /// How a `Supported` row proves a Rust user is served.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Reach {
