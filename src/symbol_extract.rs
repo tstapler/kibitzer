@@ -1875,6 +1875,7 @@ pub fn type_relation_supports(language: Language) -> bool {
             | Language::JavaScript
             | Language::Java
             | Language::Kotlin
+            | Language::Rust
     )
 }
 
@@ -1883,9 +1884,17 @@ fn walk_type_relations(
     language: Language,
     source: &str,
     package_path: &str,
+    prod: Option<&RustProdContext>,
     out: &mut Vec<RawTypeRelationSite>,
 ) {
     match language {
+        Language::Rust => match RustKind::of(node) {
+            RustKind::ImplItem if prod.is_none_or(|p| p.is_production(node)) => {
+                rust_impl_type_relation(node, source, package_path, out)
+            }
+            RustKind::TraitItem => rust_supertrait_relations(node, source, package_path, out),
+            _ => {}
+        },
         Language::Go => {
             if GoKind::of(node) == GoKind::TypeDeclaration {
                 go_embedded_type_relations(node, source, package_path, out);
@@ -1918,7 +1927,7 @@ fn walk_type_relations(
     }
     let mut cursor = node.walk();
     for child in node.children(&mut cursor) {
-        walk_type_relations(child, language, source, package_path, out);
+        walk_type_relations(child, language, source, package_path, prod, out);
     }
 }
 
@@ -1935,8 +1944,118 @@ pub fn extract_type_relation_sites_for_file(
     if !type_relation_supports(language) {
         return out;
     }
-    walk_type_relations(tree.root_node(), language, source, package_path, &mut out);
+    let prod = (language == Language::Rust)
+        .then(|| RustProdContext::new(tree.root_node(), source.as_bytes()));
+    walk_type_relations(
+        tree.root_node(),
+        language,
+        source,
+        package_path,
+        prod.as_ref(),
+        &mut out,
+    );
     out
+}
+
+/// A Rust type reference reduced to the name the model resolves: generics dropped; a
+/// `a::B` path keeps its full text when it is a trait target (never matches a bare local
+/// name, so it stays unresolved instead of guessing) and only its last segment when it is
+/// the implementing type (`own_type`), since the impl may sit in another module.
+fn rust_type_ref_name(node: Node, source: &str, own_type: bool) -> Option<String> {
+    match RustKind::of(node) {
+        RustKind::TypeIdentifier => Some(node_text(node, source).to_string()),
+        RustKind::GenericType => {
+            rust_type_ref_name(node.child_by_field_name("type")?, source, own_type)
+        }
+        RustKind::ScopedTypeIdentifier if own_type => node
+            .child_by_field_name("name")
+            .map(|n| node_text(n, source).to_string()),
+        RustKind::ScopedTypeIdentifier => Some(node_text(node, source).to_string()),
+        _ => None,
+    }
+}
+
+/// `impl Trait for Type` -> `Type` Implements `Trait`. Inherent impls, non-path self types
+/// (`&T`, `[T]`, tuples) and blanket impls over a bare type parameter are dropped.
+fn rust_impl_type_relation(
+    impl_item: Node,
+    source: &str,
+    package_path: &str,
+    out: &mut Vec<RawTypeRelationSite>,
+) {
+    let (Some(trait_node), Some(type_node)) = (
+        impl_item.child_by_field_name("trait"),
+        impl_item.child_by_field_name("type"),
+    ) else {
+        return;
+    };
+    let (Some(target), Some(type_name)) = (
+        rust_type_ref_name(trait_node, source, false),
+        rust_type_ref_name(type_node, source, true),
+    ) else {
+        return;
+    };
+    if RustKind::of(type_node) == RustKind::TypeIdentifier
+        && rust_declares_type_param(impl_item, &type_name, source)
+    {
+        return;
+    }
+    out.push(RawTypeRelationSite {
+        type_id: build_id(package_path, None, &type_name),
+        package_path: package_path.to_string(),
+        target_text: target,
+        kind_hint: Some(TypeRelationKind::Implements),
+        file: PathBuf::new(),
+        line: impl_item.start_position().row + 1,
+        dotted_text_is_go_package_qualifier: false,
+    });
+}
+
+fn rust_declares_type_param(impl_item: Node, name: &str, source: &str) -> bool {
+    let Some(params) = impl_item.child_by_field_name("type_parameters") else {
+        return false;
+    };
+    let mut cursor = params.walk();
+    params.named_children(&mut cursor).any(|p| {
+        RustKind::of(p) == RustKind::TypeParameter
+            && p.child_by_field_name("name")
+                .is_some_and(|n| node_text(n, source) == name)
+    })
+}
+
+/// `trait C: A + B` -> `C` Extends `A` and `B`; lifetimes and `?Sized` bounds are skipped.
+fn rust_supertrait_relations(
+    trait_item: Node,
+    source: &str,
+    package_path: &str,
+    out: &mut Vec<RawTypeRelationSite>,
+) {
+    let (Some(name_node), Some(bounds)) = (
+        trait_item.child_by_field_name("name"),
+        trait_item.child_by_field_name("bounds"),
+    ) else {
+        return;
+    };
+    let type_id = build_id(
+        package_path,
+        None,
+        &strip_generic_params(node_text(name_node, source)),
+    );
+    let mut cursor = bounds.walk();
+    for bound in bounds.named_children(&mut cursor) {
+        let Some(target) = rust_type_ref_name(bound, source, false) else {
+            continue;
+        };
+        out.push(RawTypeRelationSite {
+            type_id: type_id.clone(),
+            package_path: package_path.to_string(),
+            target_text: target,
+            kind_hint: Some(TypeRelationKind::Extends),
+            file: PathBuf::new(),
+            line: trait_item.start_position().row + 1,
+            dotted_text_is_go_package_qualifier: false,
+        });
+    }
 }
 
 /// Java `class_declaration` → `extends`/`implements` sites. `superclass` is a NAMED field
@@ -3409,7 +3528,7 @@ mod tests {
     }
 
     #[test]
-    fn type_relation_supports_returns_true_for_supported_languages_false_for_python_and_rust() {
+    fn type_relation_supports_returns_true_for_supported_languages_false_for_python() {
         for language in [
             Language::Go,
             Language::TypeScript,
@@ -3417,18 +3536,107 @@ mod tests {
             Language::JavaScript,
             Language::Java,
             Language::Kotlin,
+            Language::Rust,
         ] {
             assert!(
                 type_relation_supports(language),
                 "expected {language:?} to be supported"
             );
         }
-        for language in [Language::Python, Language::Rust] {
-            assert!(
-                !type_relation_supports(language),
-                "expected {language:?} to be unsupported"
-            );
-        }
+        assert!(!type_relation_supports(Language::Python));
+    }
+
+    // --- Rust trait relations (Tasks 1.4a, 1.4b) ---
+
+    fn rust_sites(src: &str) -> Vec<(String, String, Option<TypeRelationKind>)> {
+        type_relation_sites(Language::Rust, src, "pkg")
+            .into_iter()
+            .map(|s| (s.type_id, s.target_text, s.kind_hint))
+            .collect()
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn rust_impl_sites_should_BeImplements_When_TraitImplParsed() {
+        let sites = rust_sites(
+            "trait Repo {}\nstruct Db;\nimpl Repo for Db {}\nimpl Db { fn f(&self) {} }\nimpl<T> Repo for Wrapper<T> {}\nimpl a::Repo for &Db {}\n",
+        );
+        let implements = Some(TypeRelationKind::Implements);
+        assert_eq!(
+            sites,
+            [
+                ("pkg::Db".to_string(), "Repo".to_string(), implements),
+                ("pkg::Wrapper".to_string(), "Repo".to_string(), implements),
+            ]
+        );
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn rust_impl_sites_should_BeDropped_When_BlanketOrTestOnly() {
+        let sites = rust_sites(
+            "impl<T: B> A for T {}\n#[cfg(test)]\nmod tests { struct S; impl A for S {} }\n",
+        );
+        assert!(sites.is_empty(), "{sites:?}");
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn rust_supertrait_sites_should_BeExtends_When_BoundsDeclared() {
+        let sites = rust_sites(
+            "trait A {}\ntrait B<T> {}\ntrait C: A + B<u8> + 'static + ?Sized + std::fmt::Debug {}\n",
+        );
+        let extends = Some(TypeRelationKind::Extends);
+        assert_eq!(
+            sites,
+            [
+                ("pkg::C".to_string(), "A".to_string(), extends),
+                ("pkg::C".to_string(), "B".to_string(), extends),
+                ("pkg::C".to_string(), "std::fmt::Debug".to_string(), extends),
+            ]
+        );
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn type_edges_should_ContainImplementsAndExtends_When_TraitsAndImplsParsed() {
+        let repo = crate::test_support::TempRepo::new(
+            "rust-type-edges",
+            &[
+                ("Cargo.toml", "[package]\nname = \"app\"\n"),
+                (
+                    "src/lib.rs",
+                    "pub trait Repo {}\npub struct Db;\nimpl Repo for Db {}\nimpl Repo for Vec<u8> {}\npub trait A {}\npub trait B {}\npub trait C: A + B {}\n",
+                ),
+            ],
+        );
+        let model = crate::arch_model::build_model_from_files(
+            repo.root(),
+            repo.files(),
+            &crate::arch_model::PruneConfig::default(),
+        )
+        .unwrap();
+        let mut edges: Vec<(String, String, Option<TypeRelationKind>, bool)> = model
+            .type_edges
+            .iter()
+            .map(|e| {
+                let short = |id: &str| id.rsplit("::").next().unwrap().to_string();
+                (short(&e.from), short(&e.to), e.kind, e.resolved)
+            })
+            .collect();
+        edges.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
+        let (imp, ext) = (
+            Some(TypeRelationKind::Implements),
+            Some(TypeRelationKind::Extends),
+        );
+        assert_eq!(
+            edges,
+            [
+                ("C".to_string(), "A".to_string(), ext, true),
+                ("C".to_string(), "B".to_string(), ext, true),
+                ("Db".to_string(), "Repo".to_string(), imp, true),
+            ]
+        );
     }
 
     #[test]
