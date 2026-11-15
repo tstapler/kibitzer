@@ -674,7 +674,13 @@ fn run_checker_against_file(run: NativeRun, file_path: &Path) -> anyhow::Result<
     let checker_name = run.checker_name;
     let source = match crate::checker::read_native_source(file_path) {
         Ok(crate::checker::NativeSource::Text(source)) => source,
-        Ok(crate::checker::NativeSource::TooLarge) => return Ok(SourceCheck::passing()),
+        Ok(crate::checker::NativeSource::TooLarge) => {
+            if crate::checker::Language::for_path(file_path) == Some(crate::checker::Language::Rust)
+            {
+                crate::rust_syntax::record_skip(file_path, crate::rust_syntax::RustCap::Size);
+            }
+            return Ok(SourceCheck::passing());
+        }
         Err(_) if file_path.is_symlink() && inspects_unreadable_paths(checker_name) => {
             String::new()
         }

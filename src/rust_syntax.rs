@@ -2,7 +2,11 @@
 //! `#[test]` detection, path exclusion and generated-file markers. A leaf module: it imports
 //! nothing from `checkers` or `arch_model`, so checkers and `symbol_extract` can both use it.
 
+use std::cell::RefCell;
+use std::collections::HashSet;
 use std::path::{Component, Path};
+use std::sync::Mutex;
+use std::time::Duration;
 
 use tree_sitter::Node;
 
@@ -15,6 +19,147 @@ pub(crate) const GENERATED_HEADER_LINES: usize = 60;
 
 /// Bounds `cfg(all(all(..)))` recursion on adversarial input.
 const MAX_CFG_DEPTH: usize = 16;
+
+/// Per-file size cap for Rust checks (Task 1.7b). Equals `checker::MAX_NATIVE_CHECK_BYTES`
+/// (pinned by a test), the read-time cap the live hook already applies.
+pub const MAX_FILE_BYTES: usize = 2 * 1024 * 1024;
+
+/// Nesting-depth cap for tree walks. Calibrated on the corpus (`docs/backtesting.md`,
+/// "Untrusted-input caps"): real code stays far below it, recursive walks stay inside a
+/// 2 MiB test-thread stack at it.
+pub const MAX_TREE_DEPTH: usize = 512;
+
+/// Per-file wall-time cap, applied to the parse (hard abort) and to each checker run
+/// (post-hoc: a checker cannot be preempted, so an over-cap run has its findings dropped).
+pub const FILE_TIME_CAP: Duration = Duration::from_secs(10);
+
+#[cfg(test)]
+thread_local! {
+    static TIME_CAP_OVERRIDE: std::cell::Cell<Option<Duration>> = const { std::cell::Cell::new(None) };
+}
+
+/// [`FILE_TIME_CAP`], or a per-thread override in tests so the time path is reachable.
+pub fn file_time_cap() -> Duration {
+    #[cfg(test)]
+    if let Some(cap) = TIME_CAP_OVERRIDE.with(|c| c.get()) {
+        return cap;
+    }
+    FILE_TIME_CAP
+}
+
+#[cfg(test)]
+pub fn set_time_cap_override(cap: Option<Duration>) {
+    TIME_CAP_OVERRIDE.with(|c| c.set(cap));
+}
+
+/// Which untrusted-input cap a Rust file exceeded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RustCap {
+    Size,
+    Depth,
+    Time,
+}
+
+impl RustCap {
+    pub fn label(self) -> &'static str {
+        match self {
+            RustCap::Size => "size",
+            RustCap::Depth => "depth",
+            RustCap::Time => "time",
+        }
+    }
+}
+
+/// Error form of [`RustCap`], so `GrammarCache::parse` can refuse a file and callers
+/// downcast it to skip with a note instead of failing the run.
+#[derive(Debug)]
+pub struct RustCapExceeded(pub RustCap);
+
+impl std::fmt::Display for RustCapExceeded {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Rust {} cap exceeded", self.0.label())
+    }
+}
+
+impl std::error::Error for RustCapExceeded {}
+
+/// The `note:` line for a file skipped by `cap`.
+pub fn skip_note(file: &Path, cap: RustCap) -> String {
+    format!(
+        "note: {} skipped for Rust checks: {} cap exceeded",
+        file.display(),
+        cap.label()
+    )
+}
+
+thread_local! {
+    static SKIP_NOTES: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Records and prints the skip note once per (file, cap) per process; a file is visited by
+/// many checkers, one line is enough. Notes also collect per thread for tests.
+pub fn record_skip(file: &Path, cap: RustCap) {
+    static SEEN: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+    let note = skip_note(file, cap);
+    SKIP_NOTES.with(|n| n.borrow_mut().push(note.clone()));
+    let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+    if seen.get_or_insert_with(HashSet::new).insert(note.clone()) {
+        eprintln!("{note}");
+    }
+}
+
+/// Drains the notes recorded on this thread.
+#[cfg(test)]
+pub fn take_skip_notes() -> Vec<String> {
+    SKIP_NOTES.with(|n| std::mem::take(&mut *n.borrow_mut()))
+}
+
+/// True when `source` is over the per-file size cap.
+pub fn exceeds_size_cap(source: &str) -> bool {
+    source.len() > MAX_FILE_BYTES
+}
+
+/// Deepest nesting level under `root` (survey and tests only).
+#[cfg(test)]
+pub fn tree_depth(root: Node) -> usize {
+    let mut cursor = root.walk();
+    let (mut depth, mut max) = (0usize, 0usize);
+    loop {
+        if cursor.goto_first_child() {
+            depth += 1;
+            max = max.max(depth);
+            continue;
+        }
+        while !cursor.goto_next_sibling() {
+            if !cursor.goto_parent() {
+                return max;
+            }
+            depth -= 1;
+        }
+    }
+}
+
+/// True when the tree under `root` nests deeper than `max_depth`. Iterative, so the
+/// check itself survives the input it guards against.
+pub fn exceeds_depth(root: Node, max_depth: usize) -> bool {
+    let mut cursor = root.walk();
+    let mut depth = 0usize;
+    loop {
+        if cursor.goto_first_child() {
+            depth += 1;
+            if depth > max_depth {
+                return true;
+            }
+            continue;
+        }
+        while !cursor.goto_next_sibling() {
+            if !cursor.goto_parent() {
+                return false;
+            }
+            depth -= 1;
+        }
+    }
+}
 
 /// True if a `//` or `#` comment line in the header reads `Code generated ... DO NOT EDIT.`
 /// (the form Go tooling standardized on, <https://go.dev/s/generatedcode>, reused by
@@ -249,6 +394,37 @@ mod tests {
         let nested = format!("{}test{}", "all(".repeat(2000), ")".repeat(2000));
         let src = format!("#[cfg({nested})] fn f() {{ 9; }}");
         assert!(production_at(&src, "9"));
+    }
+
+    /// Task 1.7a benchmark: `RustProdContext` on a servo-sized file (the largest servo `.rs`
+    /// is 294,558 bytes, see docs/backtesting.md "Untrusted-input caps"). The bound is loose
+    /// on purpose (debug build, shared CI); the measured release time is recorded in the doc.
+    #[test]
+    fn rust_prod_context_should_Finish_When_ServoSizedFile() {
+        let mut src = String::new();
+        let mut i = 0;
+        while src.len() < 300_000 {
+            src.push_str(&format!(
+                "#[derive(Debug)]\npub struct S{i} {{ a: u32 }}\nimpl S{i} {{ fn f(&self) -> u32 {{ self.a + {i} }} }}\n\
+                 #[cfg(test)]\nmod t{i} {{ #[test] fn t() {{ assert_eq!(1, 1); }} }}\n"
+            ));
+            i += 1;
+        }
+        let tree = parse(&src);
+        let start = std::time::Instant::now();
+        let ctx = RustProdContext::new(tree.root_node(), src.as_bytes());
+        let mut stack = vec![tree.root_node()];
+        let (mut nodes, mut prod) = (0usize, 0usize);
+        while let Some(n) = stack.pop() {
+            nodes += 1;
+            prod += usize::from(ctx.is_production(n));
+            let mut c = n.walk();
+            stack.extend(n.named_children(&mut c));
+        }
+        let elapsed = start.elapsed();
+        eprintln!("RustProdContext: {nodes} nodes ({prod} production) in {elapsed:?}");
+        assert!(prod > 0 && prod < nodes);
+        assert!(elapsed < std::time::Duration::from_secs(30), "{elapsed:?}");
     }
 
     #[test]

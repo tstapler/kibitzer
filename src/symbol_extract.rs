@@ -2174,6 +2174,56 @@ mod tests {
         extract_type_relation_sites_for_file(language, source, &tree, package_path)
     }
 
+    /// Runs every Rust extraction entry point over `src` and returns the symbol count.
+    fn extract_all_rust(src: &str) -> usize {
+        let tree = GrammarCache::new()
+            .parse(Language::Rust, src)
+            .expect("within caps");
+        let symbols = extract_symbols_for_file(Language::Rust, src, &tree, "pkg");
+        function_value_names(Language::Rust, src, &tree);
+        extract_call_sites_for_file(Language::Rust, src, &tree, "pkg");
+        extract_field_access_sites_for_file(Language::Rust, src, &tree, "pkg");
+        extract_type_relation_sites_for_file(Language::Rust, src, &tree, "pkg");
+        symbols.len()
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn textual_self_scan_should_FinishWithinCap_When_LongLineOfRepeatedSelfTokens() {
+        use crate::test_support::adversarial;
+        let start = std::time::Instant::now();
+        assert!(extract_all_rust(&adversarial::long_self_line()) > 0);
+        assert!(start.elapsed() < std::time::Duration::from_secs(30));
+        // The same tokens as code nest the tree, so the depth cap skips the file instead.
+        let chain = adversarial::self_field_chain(10_000);
+        let err = GrammarCache::new()
+            .parse(Language::Rust, &chain)
+            .expect_err("depth cap");
+        assert_eq!(
+            crate::checker::rust_cap_of(&err),
+            Some(crate::rust_syntax::RustCap::Depth)
+        );
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn extraction_should_NotOverflowStack_When_NestingJustUnderDepthCap() {
+        // Runs on a default 2 MiB test thread: the recursive walks must fit at the cap.
+        let mut n = 480;
+        while GrammarCache::new()
+            .parse(
+                Language::Rust,
+                &crate::test_support::adversarial::nested_rust(n),
+            )
+            .is_err()
+        {
+            n -= 10;
+        }
+        assert!(n >= 400, "cap leaves headroom for real code, n={n}");
+        let src = crate::test_support::adversarial::nested_rust(n);
+        assert_eq!(extract_all_rust(&src), 1);
+    }
+
     // --- Story 1.2.1: LangSymbolConfig table ---
 
     #[test]

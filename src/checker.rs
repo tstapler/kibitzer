@@ -365,15 +365,37 @@ fn run_checker_on_tree(
     cache: &GrammarCache,
     scans: &crate::inline_ignores::ScanMemo,
 ) -> Result<Vec<Finding>> {
+    use crate::rust_syntax::{self as rs, RustCap};
+    let is_rust_file = Language::for_path(file) == Some(Language::Rust);
+    if is_rust_file && rs::exceeds_size_cap(source) {
+        rs::record_skip(file, RustCap::Size);
+        return Ok(Vec::new());
+    }
     let tree = match checker.language() {
-        Some(language) => Some(cache.parse(language, source)?),
+        Some(language) => match cache.parse(language, source) {
+            Ok(tree) => Some(tree),
+            Err(err) => match rust_cap_of(&err) {
+                Some(cap) => {
+                    rs::record_skip(file, cap);
+                    return Ok(Vec::new());
+                }
+                None => return Err(err),
+            },
+        },
         None => None,
     };
     let ctx = CheckContext {
         source,
         tree: tree.as_ref(),
     };
-    checker.check_with_scans(file, &ctx, scans)
+    let start = std::time::Instant::now();
+    let cap = rs::file_time_cap();
+    let findings = checker.check_with_scans(file, &ctx, scans)?;
+    if is_rust_file && start.elapsed() > cap {
+        rs::record_skip(file, RustCap::Time);
+        return Ok(Vec::new());
+    }
+    Ok(findings)
 }
 
 /// Parses at most once per [`Language`] over this cache instance's lifetime, regardless
@@ -402,12 +424,53 @@ impl GrammarCache {
         parser
             .set_language(&language.ts_language())
             .with_context(|| format!("loading tree-sitter grammar for {language:?}"))?;
-        let tree = parser
-            .parse(source, None)
-            .with_context(|| format!("parsing source with {language:?} grammar"))?;
+        let tree = if language == Language::Rust {
+            parse_rust_capped(&mut parser, source)?
+        } else {
+            parser
+                .parse(source, None)
+                .with_context(|| format!("parsing source with {language:?} grammar"))?
+        };
         self.trees.borrow_mut().insert(language, tree.clone());
         Ok(tree)
     }
+}
+
+/// Parses Rust under the untrusted-input caps (size before, wall time during, depth after),
+/// failing with a downcastable [`crate::rust_syntax::RustCapExceeded`].
+fn parse_rust_capped(parser: &mut tree_sitter::Parser, source: &str) -> Result<Tree> {
+    use crate::rust_syntax::{self as rs, RustCap, RustCapExceeded};
+    if rs::exceeds_size_cap(source) {
+        return Err(RustCapExceeded(RustCap::Size).into());
+    }
+    let start = std::time::Instant::now();
+    let cap = rs::file_time_cap();
+    let bytes = source.as_bytes();
+    let mut expired = |_: &tree_sitter::ParseState| {
+        if start.elapsed() > cap {
+            std::ops::ControlFlow::Break(())
+        } else {
+            std::ops::ControlFlow::Continue(())
+        }
+    };
+    let options = tree_sitter::ParseOptions::new().progress_callback(&mut expired);
+    let tree = parser
+        .parse_with_options(
+            &mut |i, _| &bytes[i.min(bytes.len())..],
+            None,
+            Some(options),
+        )
+        .ok_or(RustCapExceeded(RustCap::Time))?;
+    if rs::exceeds_depth(tree.root_node(), rs::MAX_TREE_DEPTH) {
+        return Err(RustCapExceeded(RustCap::Depth).into());
+    }
+    Ok(tree)
+}
+
+/// The Rust cap a failed parse tripped, if that is why it failed.
+pub fn rust_cap_of(err: &anyhow::Error) -> Option<crate::rust_syntax::RustCap> {
+    err.downcast_ref::<crate::rust_syntax::RustCapExceeded>()
+        .map(|e| e.0)
 }
 
 impl std::fmt::Debug for GrammarCache {

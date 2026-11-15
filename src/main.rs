@@ -643,7 +643,16 @@ fn main() -> Result<ExitCode> {
                 };
                 let cache = checker::GrammarCache::new();
                 let tree = match checker.language() {
-                    Some(language) => Some(cache.parse(language, &source)?),
+                    Some(language) => match cache.parse(language, &source) {
+                        Ok(tree) => Some(tree),
+                        Err(err) => match checker::rust_cap_of(&err) {
+                            Some(cap) => {
+                                rust_syntax::record_skip(&file, cap);
+                                return Ok(ExitCode::SUCCESS);
+                            }
+                            None => return Err(err),
+                        },
+                    },
                     None => None,
                 };
                 let ctx = checker::CheckContext {

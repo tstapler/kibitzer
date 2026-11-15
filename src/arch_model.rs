@@ -477,7 +477,16 @@ pub fn build_model(
         }
 
         let cache = GrammarCache::new();
-        let tree = cache.parse(language, source)?;
+        let tree = match cache.parse(language, source) {
+            Ok(tree) => tree,
+            Err(err) => match crate::checker::rust_cap_of(&err) {
+                Some(cap) => {
+                    crate::rust_syntax::record_skip(path, cap);
+                    continue;
+                }
+                None => return Err(err),
+            },
+        };
         if tree.root_node().has_error() {
             files_with_parse_errors.push(path.clone());
             continue;

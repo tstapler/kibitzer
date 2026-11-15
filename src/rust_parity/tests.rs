@@ -869,3 +869,13 @@ fn doc_check_names_should_BeRegistered_When_BacktickedInDoc() {
         "unregistered check names in docs/rust-parity.md: {unknown:?}"
     );
 }
+
+#[test]
+fn new_checker_registration_should_RunRobustnessFixtures_When_RustSiblingAdded() {
+    let mut ran = 0;
+    for checker in crate::test_support::rust_capable_checkers() {
+        crate::test_support::assert_robust_on_adversarial_rust(checker.as_ref());
+        ran += 1;
+    }
+    assert!(ran > 0);
+}
