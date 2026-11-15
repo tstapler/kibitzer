@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Self-tests for scripts/rust-backtest.sh and scripts/registry-diff-gate.sh (validation.md rows
-# for Story 1.6). Usage: scripts/rust-backtest-selftest.sh [backtest|gate|all]
+# for Story 1.6). Usage: scripts/rust-backtest-selftest.sh [backtest|gate|cache|all]
 # Uses KIBITZER_BIN (default: release build of the current tree) on tiny fixture repos; no
 # corpus clone is touched.
 set -euo pipefail
@@ -126,12 +126,64 @@ test_time_check_fails() {
 }
 test_time_noise_mode() { bt_time_report r 1 "$WORK/t.base" /dev/null | grep -q "NOISE r 2.00%"; }
 
+# Old-schema cache discard (Task 1.2e): the baseline binary populates cache.json (no `schema`
+# key); the head binary pointed at the same cache dir must discard it, not serve it, and its
+# rebuilt model carries the Rust params/trait methods while Go symbols stay identical.
+CACHE_BASE_REV=${KIBITZER_CACHE_BASE_REV:-032e92f^}
+
+make_cache_fixture() {
+  local d=$WORK/cachefix
+  mkdir -p "$d/src"
+  printf 'pub trait T { fn d(&self, a: i32, b: i32) -> i32 { a + b } }\npub struct S;\nimpl S { pub fn m(&self, cfg: &str, n: u32) -> u32 { n } }\n' >"$d/src/lib.rs"
+  printf 'pub fn extra() {}\n' >"$d/src/extra.rs"
+  printf 'package main\n\nfunc Add(a int, b int) int { return a + b }\nfunc main() { _ = Add(1, 2) }\n' >"$d/main.go"
+  printf 'module fx\n\ngo 1.21\n' >"$d/go.mod"
+  git_fixture "$d"
+}
+
+cache_hook() { # cache_hook <bin> <file>: one PostToolUse hook call against the shared cache dir
+  printf '{"cwd":"%s","hook_event_name":"PostToolUse","tool_input":{"file_path":"%s","content":"x"}}' \
+    "$WORK/cachefix" "$WORK/cachefix/$2" | "${BT_ENV[@]}" KIBITZER_NO_AUTO_DAEMON=1 timeout 120 "$1" hook >/dev/null 2>&1 || true
+}
+
+test_old_schema_cache_discarded() {
+  local base head cache json
+  base=$(bt_build_rev "$CACHE_BASE_REV") || return 1
+  head=$BIN
+  make_cache_fixture
+  bt_iso cache-e2e
+  cache=$BT_ISO/cache/kibitzer/cache.json
+  cache_hook "$base" src/lib.rs
+  cache_hook "$base" src/extra.rs
+  json=$(python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); print("schema" in d, len(d["entries"]))' "$cache") || return 1
+  echo "baseline cache: (has schema key, entries) = $json"
+  [ "$json" = "False 2" ] || { echo "baseline cache not old-schema with 2 entries"; return 1; }
+  "${BT_ENV[@]}" "$base" architecture export --include-private --path "$WORK/cachefix" --out "$WORK/model.base.json" >/dev/null 2>&1
+  cache_hook "$head" src/lib.rs
+  json=$(python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d.get("schema"), len(d["entries"]))' "$cache") || return 1
+  echo "head cache after one hook call on lib.rs: (schema, entries) = $json"
+  [ "$json" = "1 1" ] || { echo "stamp mismatch did not discard the old entries"; return 1; }
+  "${BT_ENV[@]}" "$head" architecture export --include-private --path "$WORK/cachefix" --out "$WORK/model.head.json" >/dev/null 2>&1
+  python3 -I - "$WORK/model.base.json" "$WORK/model.head.json" <<'PY'
+import json, sys
+base, head = (json.load(open(p)) for p in sys.argv[1:3])
+def syms(m, pkg):
+    return {s["id"]: s for s in m["packages"][pkg]["symbols"]}
+assert syms(base, "fx") == syms(head, "fx"), "Go symbols changed"
+bs, hs = syms(base, "src"), syms(head, "src")
+assert bs["src::S.m"]["params"] == [], bs["src::S.m"]
+assert hs["src::S.m"]["params"] == [["cfg", "&str"], ["n", "u32"]], hs["src::S.m"]
+assert "src::T.d" not in bs and hs["src::T.d"]["parent"] == "T", sorted(hs)
+print("model: Go symbols identical; Rust S.m params", hs["src::S.m"]["params"], "; trait default", "src::T.d parent", hs["src::T.d"]["parent"])
+PY
+}
+
 main() {
   local which=${1:-all}
   BIN=${KIBITZER_BIN:-$(bt_build_head)}
   make_corpus
   make_different_build
-  if [ "$which" != gate ]; then
+  if [ "$which" != gate ] && [ "$which" != cache ]; then
     expect enumeration_should_ExcludeTargetAndThirdParty_When_ServoScanned "excluded dir present in snapshot" test_enumeration
     expect corpus_script_should_CloneMissingRepos_When_CorpusRepoAbsent "clone not triggered" test_clone_missing
     expect corpus_run_should_NotExecuteClonedRepoCommandCheck_When_InspectJsonHasCommand "sentinel check wrong" test_sentinel
@@ -143,7 +195,10 @@ main() {
     expect time_mode_should_Fail_When_SingleCheckAddsOverBudget "8% single-check addition passed at 5% budget" test_time_check_fails
     expect time_mode_should_ReportSpread_When_NoiseRun "noise spread wrong" test_time_noise_mode
   fi
-  if [ "$which" != backtest ]; then
+  if [ "$which" = all ] || [ "$which" = cache ]; then
+    expect cache_should_BeDiscardedAndRebuilt_When_OldSchemaCacheMeetsHeadBinary "old-schema cache survived or model not rebuilt" test_old_schema_cache_discarded
+  fi
+  if [ "$which" != backtest ] && [ "$which" != cache ]; then
     BASE_BIN=$BIN HEAD_BIN=$WORK/different-bin
     expect registry_diff_gate_should_Fail_When_ExpectedDiffEmptyAndBuildsDiffer "gate passed vacuously" test_gate_empty_fails
     expect registry_diff_gate_should_Fail_When_OnlyPartOfTheDiffIsListed "unlisted diff tolerated" test_gate_partial_fails

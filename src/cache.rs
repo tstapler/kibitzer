@@ -543,6 +543,44 @@ mod registry_invalidation_tests {
         let _ = fs::remove_file(&config_path);
         let _ = fs::remove_file(&cache_path);
     }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn cache_load_should_DiscardEntries_When_SchemaStampMissingOrDiffers() {
+        let file_path = tmp_path("schema-file.rs");
+        fs::write(&file_path, "fn main() {}").unwrap();
+        let config_path = tmp_path("schema-inspect.json");
+        fs::write(&config_path, "{}").unwrap();
+        let registry_path = tmp_path("schema-registry.json");
+        let cache_path = tmp_path("schema-cache.json");
+
+        let mut cache = Cache::default();
+        cache.put(
+            Stamps::capture(&file_path, &config_path, &registry_path),
+            "batch",
+            vec![sample_result()],
+        );
+        cache.save(&cache_path).unwrap();
+        let current = fs::read_to_string(&cache_path).unwrap();
+        let stamp = format!(r#","schema":{CACHE_SCHEMA}"#);
+        assert!(current.contains(&stamp), "save must stamp the schema");
+        assert_eq!(Cache::load(&cache_path).entries.len(), 1, "current loads");
+
+        // A file written by a binary that predates the stamp: same version, no key.
+        fs::write(&cache_path, current.replace(&stamp, "")).unwrap();
+        assert!(Cache::load(&cache_path).entries.is_empty(), "no schema key");
+
+        fs::write(
+            &cache_path,
+            current.replace(&stamp, &format!(r#","schema":{}"#, CACHE_SCHEMA + 1)),
+        )
+        .unwrap();
+        assert!(Cache::load(&cache_path).entries.is_empty(), "other schema");
+
+        let _ = fs::remove_file(&file_path);
+        let _ = fs::remove_file(&config_path);
+        let _ = fs::remove_file(&cache_path);
+    }
 }
 
 #[cfg(test)]
