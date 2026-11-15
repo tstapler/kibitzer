@@ -292,7 +292,39 @@ check serves every language.
 
 ## type_edges consumer audit
 
-Placeholder: the audit of every `type_edges` consumer on Rust fixtures lands with Task 1.4c.
+Rust `impl Trait for Type` produces `Implements` edges and supertraits produce `Extends`
+edges between traits. Each consumer of `type_edges` was run against a Rust fixture (traits with
+supertraits, two `impl Repo for ...` types that delegate to an inner field) and then read for
+what it does with an edge. Statuses: `fires` (Rust output now carries edge data), `inert` (no
+change to Rust findings), `needs allow-list` (would begin reporting on Rust; none do).
+The test `type_edge_consumers_should_BeUnchanged_When_RustEdgesPresent` runs every
+model-based check with and without the edges and requires identical findings.
+
+| Consumer | Status | Note |
+|---|---|---|
+| `middle_man.rs` | inert | Only suppresses findings for types that implement an interface; Rust has no `is_pure_delegation` yet, so it reports nothing. Re-audit in Task 6.3b. |
+| `isp_fat_interface.rs` | inert | Reads no edges and matches Go interface syntax only. |
+| `feature_envy.rs` | inert | Reads no edges. |
+| `god_class.rs` | inert | Reads no edges. |
+| `extract_class.rs` | inert | Reads no edges. |
+| `extract_superclass.rs` | inert | Treats related types as non-candidates (suppress-only), and Rust types have no shared-field accesses yet. |
+| `lsp.rs` | inert | Reads no edges. |
+| `arch_export.rs` | fires | Serializes the model, so Rust exports now include `type_edges`; Go output is unchanged. |
+| `arch_diagram.rs` | inert | Draws package edges, not type edges; Go output is unchanged. |
+| `mcp.rs` | fires | `list_supertypes` and `list_subtypes` return the Rust edges. |
+| `go_package_focus.rs` | inert | Go-only check (Go package and `_test.go` rules). |
+| `split_sim/refs.rs` | inert | Go-only (`.go` file scan). |
+| `single_call_site_delegation.rs` | inert | Suppress-only (a type implementing a shared interface is skipped), and Rust has no `is_pure_delegation` or call edges yet. Re-audit in Task 6.3b. |
+
+The five Type-to-Type hierarchy checks (`remove-subclass`, `collapse-hierarchy`,
+`push-down-field`, `pull-up-field`, `pull-up-constructor-body`) stay silent on Rust because
+`resolved_extends` keeps only edges between `Type` symbols, and Rust traits are `Interface`
+symbols. A regression test in `src/hierarchy_checks.rs` pins this.
+
+Recall caveat: a trait is resolved only in the same package or when its bare name is globally
+unique, so cross-module traits with colliding names stay unresolved. A scoped trait target such
+as `std::fmt::Debug` is kept as an unresolved edge, and an edge whose type is private may be
+pruned from the default model. The resolved fraction on real code is measured in Task 5.2a.
 
 <a id="what-changed"></a>
 
