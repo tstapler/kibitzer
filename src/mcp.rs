@@ -61,6 +61,15 @@ struct ListChecksRequest {
     /// its `command` checks run. Does not affect the write-tool gate.
     #[serde(default)]
     config: Option<String>,
+    /// `rust` adds the per-check Rust coverage section even in a repo with no `.rs` file
+    /// (it is added automatically when the repo has one).
+    #[serde(default)]
+    language: Option<String>,
+    /// Only list Rust coverage lines with this status slug (`supported`, `opt-in-enabled`,
+    /// `opt-in-off`, `opt-in`, `disabled`, `not-applicable`, `planned`, `planned-unapproved`,
+    /// `unmapped`). Implies the coverage section.
+    #[serde(default)]
+    status: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -773,7 +782,11 @@ impl KibitzerServer {
 
     #[tool(
         description = "List the checks that actually run above the given path: the built-in default \
-                        catalog, overlaid with the nearest .kibitzer/inspect.json if one exists."
+                        catalog, overlaid with the nearest .kibitzer/inspect.json if one exists. \
+                        In a repo with Rust files (or with language=rust or a status filter) it adds a \
+                        per-check Rust coverage section, one `<name>: <label>` line per check. There is \
+                        no enable action over MCP: for an opt-in check, run the printed \
+                        `kibitzer check enable` command or edit .kibitzer/inspect.json yourself."
     )]
     async fn list_checks(&self, req: Parameters<ListChecksRequest>) -> String {
         let path = PathBuf::from(&req.0.path);
@@ -801,8 +814,16 @@ impl KibitzerServer {
                         )
                     })
                     .collect();
+                let rust_section = crate::rust_coverage::list_section(
+                    &config,
+                    &root,
+                    req.0.language.as_deref(),
+                    req.0.status.as_deref(),
+                )
+                .map(|s| format!("\n{s}"))
+                .unwrap_or_default();
                 format!(
-                    "{}config root: {}\nchecks:\n{}",
+                    "{}config root: {}\nchecks:\n{}{rust_section}",
                     defaults_note_prefix(&source),
                     root.display(),
                     names.join("\n")
@@ -3932,6 +3953,123 @@ mod tests {
         assert!(!covered.contains("[flag-argument]"), "got: {covered}");
     }
 
+    mod rust_coverage_list_tests {
+        #![allow(non_snake_case)]
+
+        use super::*;
+        use crate::rust_parity::{Label, SECTION_HEADER};
+        use crate::test_support::TempRepo;
+
+        async fn list(repo: &TempRepo, language: Option<&str>, status: Option<&str>) -> String {
+            KibitzerServer::new()
+                .list_checks(Parameters(ListChecksRequest {
+                    path: repo.root().display().to_string(),
+                    config: None,
+                    language: language.map(String::from),
+                    status: status.map(String::from),
+                }))
+                .await
+        }
+
+        fn section_lines(out: &str) -> Vec<&str> {
+            out.lines()
+                .skip_while(|l| *l != SECTION_HEADER)
+                .skip(1)
+                .collect()
+        }
+
+        fn line_for<'a>(lines: &[&'a str], name: &str) -> &'a str {
+            lines
+                .iter()
+                .copied()
+                .find(|l| l.starts_with(&format!("{name}: ")))
+                .unwrap_or_else(|| panic!("no line for {name}"))
+        }
+
+        #[tokio::test]
+        async fn list_checks_should_ShowRustCoverage_When_RepoHasRsFile() {
+            let repo = TempRepo::new("list-rs", &[("src/lib.rs", "pub fn f() {}\n")]);
+            let out = list(&repo, None, None).await;
+            let lines = section_lines(&out);
+            assert!(line_for(&lines, "rust-file-size").starts_with("rust-file-size: Supported"));
+            assert!(
+                line_for(&lines, "go-blank-imports")
+                    .starts_with("go-blank-imports: Not applicable for Rust (reason: ")
+            );
+            let planned = line_for(&lines, "lcom");
+            assert!(planned.starts_with("lcom: Planned (see #"), "{planned}");
+            assert!(line_for(&lines, "feature-envy").contains("Planned-unapproved (see #"));
+            assert!(
+                lines
+                    .iter()
+                    .all(|l| l.chars().count() <= 160 && l.is_ascii())
+            );
+        }
+
+        #[tokio::test]
+        async fn list_checks_should_MarkOptInOffByDefault_When_RustSiblingNotInDefaults() {
+            // `ignored-error-rust` is not registered until Epic 4; `import-cycles` is the
+            // registered opt-in row today.
+            let repo = TempRepo::new("list-optin", &[("src/lib.rs", "pub fn f() {}\n")]);
+            let out = list(&repo, None, None).await;
+            let lines = section_lines(&out);
+            let line = line_for(&lines, "import-cycles");
+            assert!(
+                line.starts_with("import-cycles: Opt-in (off by default)"),
+                "{line}"
+            );
+            assert!(lines.last().unwrap().contains("docs/rust-parity.md#opt-in"));
+        }
+
+        #[tokio::test]
+        async fn list_checks_should_PrintEnableSnippetInline_When_CheckIsOffByDefault() {
+            let repo = TempRepo::new("list-enable", &[("src/lib.rs", "pub fn f() {}\n")]);
+            let out = list(&repo, None, None).await;
+            let lines = section_lines(&out);
+            assert!(
+                line_for(&lines, "import-cycles")
+                    .ends_with("(enable: kibitzer check enable import-cycles)")
+            );
+        }
+
+        #[tokio::test]
+        async fn list_checks_should_BeByteIdentical_When_NoRustOrOnlyVendoredRs() {
+            let go = TempRepo::new("list-go", &[("main.go", "package main\n")]);
+            let vendored = TempRepo::new(
+                "list-vendored",
+                &[
+                    ("main.go", "package main\n"),
+                    ("vendor/x/y.rs", "fn f() {}\n"),
+                ],
+            );
+            for repo in [&go, &vendored] {
+                let out = list(repo, None, None).await;
+                assert!(!out.contains(SECTION_HEADER), "{out}");
+                assert!(!out.contains("Not applicable for Rust"));
+            }
+            let forced = list(&go, Some("rust"), None).await;
+            assert!(forced.contains(SECTION_HEADER));
+        }
+
+        #[tokio::test]
+        async fn list_checks_should_FilterByStatus_When_StatusSlugGiven() {
+            let repo = TempRepo::new("list-status", &[("src/lib.rs", "pub fn f() {}\n")]);
+            for label in Label::ALL {
+                let out = list(&repo, None, Some(label.slug())).await;
+                for line in section_lines(&out) {
+                    if line.starts_with("see ") {
+                        continue;
+                    }
+                    assert!(line.contains(&format!(": {}", label.as_str())), "{line}");
+                }
+            }
+            let group = list(&repo, None, Some("opt-in")).await;
+            assert!(group.contains("import-cycles: Opt-in (off by default)"));
+            let bad = list(&repo, None, Some("nope")).await;
+            assert!(bad.contains("error: unknown status \"nope\""), "{bad}");
+        }
+    }
+
     mod defaults_note_tests {
         use super::*;
 
@@ -3946,6 +4084,8 @@ mod tests {
 
             let listed = server
                 .list_checks(Parameters(ListChecksRequest {
+                    language: None,
+                    status: None,
                     config: None,
                     path: dir.display().to_string(),
                 }))
@@ -3992,6 +4132,8 @@ mod tests {
 
             let listed = KibitzerServer::new()
                 .list_checks(Parameters(ListChecksRequest {
+                    language: None,
+                    status: None,
                     config: Some(cfg.display().to_string()),
                     path: dir.display().to_string(),
                 }))
@@ -4013,6 +4155,8 @@ mod tests {
 
             let listed = server
                 .list_checks(Parameters(ListChecksRequest {
+                    language: None,
+                    status: None,
                     config: Some(bad.clone()),
                     path: dir.display().to_string(),
                 }))
@@ -4055,6 +4199,8 @@ mod tests {
 
             let listed = KibitzerServer::new()
                 .list_checks(Parameters(ListChecksRequest {
+                    language: None,
+                    status: None,
                     config: None,
                     path: dir.display().to_string(),
                 }))
@@ -4146,6 +4292,8 @@ mod tests {
 
             let output = KibitzerServer::new()
                 .list_checks(Parameters(ListChecksRequest {
+                    language: None,
+                    status: None,
                     config: None,
                     path: dir.display().to_string(),
                 }))

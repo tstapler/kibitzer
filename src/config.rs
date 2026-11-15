@@ -427,7 +427,7 @@ fn validate_naming_rule_patterns(config: &Config, config_path: &Path) -> Result<
     Ok(())
 }
 
-#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
 pub struct Config {
     #[serde(default)]
     pub checks: Vec<Check>,
@@ -1134,7 +1134,7 @@ fn overlay_local(defaults: Vec<Check>, local: Config) -> Config {
         checks: merge_checks(defaults, &local),
         architecture: local.architecture,
         affected: local.affected,
-        disabled: Vec::new(),
+        disabled: local.disabled,
         allow_write_tools: local.allow_write_tools,
     }
 }

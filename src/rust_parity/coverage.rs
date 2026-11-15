@@ -15,6 +15,11 @@ pub const SUFFIX_NEW_DEFAULT_OPEN: &str = "(new default in ";
 pub const SUFFIX_NOT_RUN_OPEN: &str = "(not run: ";
 pub const SUFFIX_ENABLE_OPEN: &str = "(enable: ";
 
+/// Header and footer of the Rust coverage section appended to `list_checks`/`check list`.
+pub const SECTION_HEADER: &str = "rust coverage:";
+pub const OPT_IN_POINTER: &str =
+    "see docs/rust-parity.md#opt-in for the opt-in checks (off by default)";
+
 /// The enable command for an opt-in check; the argument is the Rust-served check name.
 pub const ENABLE_COMMAND_PREFIX: &str = "kibitzer check enable ";
 

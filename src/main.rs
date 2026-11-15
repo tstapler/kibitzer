@@ -66,6 +66,7 @@ mod remove_subclass;
 mod root_cause_clusters;
 mod run;
 mod run_context;
+mod rust_coverage;
 #[allow(dead_code)] // consumed at runtime from Story 1.8
 mod rust_parity;
 mod rust_syntax;
@@ -391,8 +392,16 @@ enum CheckCommand {
     /// needing a `.kibitzer/inspect.json` check entry for it.
     Architecture { name: String, dir: PathBuf },
     /// List natively implemented checkers available to reference from
-    /// `.kibitzer/inspect.json`'s `checker` field.
-    List,
+    /// `.kibitzer/inspect.json`'s `checker` field. In a Rust repo (or with `--language rust`
+    /// or `--status`) a per-check Rust coverage section follows.
+    List {
+        /// `rust` adds the Rust coverage section even when the repo has no `.rs` file.
+        #[arg(long)]
+        language: Option<String>,
+        /// Only list coverage lines with this status slug (for example `opt-in-off`).
+        #[arg(long)]
+        status: Option<String>,
+    },
     /// Print `<field>\t<name>` for every checker in all four registries, where `<field>` is
     /// the `.kibitzer/inspect.json` key that resolves it, plus `default\t<name>` for each
     /// `default_checks()` entry. Internal: feeds `scripts/registry-diff-gate.sh` and
@@ -466,6 +475,27 @@ fn enabled_checker_names() -> Vec<String> {
         .map(|(c, _)| c.checks)
         .unwrap_or_else(|_| config::default_checks());
     checks.into_iter().filter_map(|c| c.checker).collect()
+}
+
+/// The Rust coverage section for `check list` over the effective config of the working
+/// directory (built-in defaults when the config fails to load, as `enabled_checker_names`).
+fn rust_coverage_section(language: Option<&str>, status: Option<&str>) -> Option<String> {
+    rust_coverage_section_in(&rust_coverage::cwd_root(), language, status)
+}
+
+fn rust_coverage_section_in(
+    cwd: &Path,
+    language: Option<&str>,
+    status: Option<&str>,
+) -> Option<String> {
+    let (config, root) = config::find_effective_config(cwd).unwrap_or_else(|_| {
+        let config = config::Config {
+            checks: config::default_checks(),
+            ..Default::default()
+        };
+        (config, cwd.to_path_buf())
+    });
+    rust_coverage::list_section(&config, &root, language, status)
 }
 
 /// One summary line per test-quality rule: the languages its instances support and whether any is on.
@@ -601,7 +631,7 @@ fn main() -> Result<ExitCode> {
             }
         },
         Command::Check { check } => match check {
-            CheckCommand::List => {
+            CheckCommand::List { language, status } => {
                 let enabled = enabled_checker_names();
                 for checker in checker::registry() {
                     let language = checker
@@ -621,6 +651,10 @@ fn main() -> Result<ExitCode> {
                     );
                 }
                 print_test_quality_rule_summary(&enabled);
+                if let Some(section) = rust_coverage_section(language.as_deref(), status.as_deref())
+                {
+                    println!("{section}");
+                }
                 Ok(ExitCode::SUCCESS)
             }
             CheckCommand::Names => {
@@ -1228,6 +1262,27 @@ fn print_cross_file_duplicates(duplicates: &[checkers::duplicate_code::CrossFile
             dup.occurrences.len(),
             locations.join(", ")
         );
+    }
+}
+
+#[cfg(test)]
+mod rust_coverage_cli_tests {
+    #![allow(non_snake_case)]
+
+    use super::*;
+    use crate::test_support::TempRepo;
+
+    #[test]
+    fn check_list_cli_should_ShowRustCoverage_When_Run() {
+        let repo = TempRepo::new("cli-list", &[("src/lib.rs", "pub fn f() {}\n")]);
+        let cli = rust_coverage_section_in(repo.root(), None, None).expect("rust repo");
+        let (config, root) = config::find_effective_config(repo.root()).unwrap();
+        let mcp = rust_coverage::list_section(&config, &root, None, None).unwrap();
+        assert_eq!(cli, mcp, "CLI and MCP share one formatter");
+        assert!(cli.starts_with(rust_parity::SECTION_HEADER));
+        let go_only = TempRepo::new("cli-list-go", &[("main.go", "package main\n")]);
+        assert_eq!(rust_coverage_section_in(go_only.root(), None, None), None);
+        assert!(rust_coverage_section_in(go_only.root(), Some("rust"), None).is_some());
     }
 }
 

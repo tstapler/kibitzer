@@ -23,7 +23,6 @@ pub const STATUS_LABELS: [&str; 8] = [
 ];
 
 mod coverage;
-#[allow(unused_imports)] // consumed from Task 1.8b on
 pub use coverage::*;
 
 /// How a `Supported` row proves a Rust user is served.
