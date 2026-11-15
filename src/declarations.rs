@@ -13,7 +13,8 @@ use tree_sitter::Node;
 
 use crate::checker::Language;
 use crate::config::{Component, component_of};
-use crate::node_kind::{GoKind, JavaKind, KotlinKind, PythonKind, TypeScriptKind};
+use crate::node_kind::{GoKind, JavaKind, KotlinKind, PythonKind, RustKind, TypeScriptKind};
+use crate::rust_syntax::RustProdContext;
 
 /// The shape of one enumerated declaration. `Enum` has no producer yet in Go/JS/TS
 /// (Go has no enum node kind; JS/TS `enum` support can follow later) — kept here now so
@@ -36,11 +37,6 @@ use crate::node_kind::{GoKind, JavaKind, KotlinKind, PythonKind, TypeScriptKind}
 /// `abc.ABC`/`Protocol`/`enum.Enum` subclass is still, syntactically, a `class`), so
 /// every Python class maps onto `Class` — matching Java's `Function`-inapplicable note
 /// above as the same kind of documented, not silently half-supported, scope limit.
-// Consumed by `declaration_checks::ContentChecker` starting Story 2.2.1 and
-// `NamingChecker` starting Phase 3 — not yet called from `main`'s reachable paths
-// outside tests (same forward-scaffolding precedent as `config.rs`'s `ContentRule`/
-// `NamingRule`).
-#[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DeclKind {
     Struct,
@@ -55,7 +51,6 @@ pub enum DeclKind {
 /// to a component (via `config::component_of`), but matched against the declaration's
 /// *file's* repo-relative path rather than a package-identity string (Go/JS/TS package
 /// names aren't derived per-declaration the way `ImportGraph` nodes are).
-#[allow(dead_code)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Declaration {
     pub name: String,
@@ -68,18 +63,13 @@ pub struct Declaration {
 /// A repo's full declaration inventory — flat, not graph-shaped (there's no edge concept
 /// analogous to `ImportEdge` here), but named `DeclarationGraph` to match `ImportGraph`'s
 /// naming convention as this pass's top-level output type.
-#[allow(dead_code)]
 #[derive(Debug, Default, Clone)]
 pub struct DeclarationGraph {
     pub declarations: Vec<Declaration>,
 }
 
 /// Build the declaration graph over `files` (already filtered to files kibitzer is
-/// scoped to). Go, TypeScript/JavaScript, Java, Kotlin, and Python are extracted.
-// Consumed by `check.rs`'s `AnyArchitectureChecker::Declaration` arm starting Story
-// 2.2.1, once `declaration_checks::lookup` returns `Some` for the first time — not yet
-// called outside tests.
-#[allow(dead_code)]
+/// scoped to). Go, TypeScript/JavaScript, Java, Kotlin, Python, and Rust are extracted.
 pub fn build(
     repo_root: &Path,
     files: &[PathBuf],
@@ -115,13 +105,11 @@ pub fn build(
         build_python_declarations(repo_root, &python_files, components, &mut graph)?;
     }
 
-    // No Rust arm yet: this graph doesn't extract Rust declarations at all (a separate,
-    // not-yet-built feature — see `symbol_extract.rs` for the equivalent Rust support
-    // that *does* exist, for architecture-export/LSP purposes rather than
-    // content/naming-rule checking). Left out deliberately rather than silently, unlike
-    // the bug `Language::extensions`'s doc comment describes: this function is still
-    // `#[allow(dead_code)]`/test-only, so there's no live path for this gap to bite
-    // through yet.
+    let rust_files: Vec<&PathBuf> = files_for(files, Language::Rust);
+    if !rust_files.is_empty() {
+        build_rust_declarations(repo_root, &rust_files, components, &mut graph)?;
+    }
+
     Ok(graph)
 }
 
@@ -600,6 +588,71 @@ fn build_python_declarations(
         let component = resolve_component(repo_root, file, components);
         let mut decls = Vec::new();
         collect_python_declarations(tree.root_node(), source.as_bytes(), &mut decls);
+        for (name, kind, line) in decls {
+            graph.declarations.push(Declaration {
+                name,
+                kind,
+                file: (*file).clone(),
+                line,
+                component: component.clone(),
+            });
+        }
+    }
+
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------------
+// Rust
+// ---------------------------------------------------------------------------------
+
+/// Only `source_file`'s direct children are considered, so methods and items nested in
+/// inline `mod`s are out of scope, like Python's depth-aware walk. Macro-generated items
+/// live in token trees and are never seen; `#[cfg(test)]`/`#[test]` items are skipped.
+fn collect_rust_declarations(root: Node, src: &[u8], out: &mut Vec<(String, DeclKind, usize)>) {
+    let prod = RustProdContext::new(root, src);
+    let mut cursor = root.walk();
+    for child in root.named_children(&mut cursor) {
+        let kind = match RustKind::of(child) {
+            RustKind::StructItem => DeclKind::Struct,
+            RustKind::EnumItem => DeclKind::Enum,
+            RustKind::TraitItem => DeclKind::Interface,
+            RustKind::FunctionItem => DeclKind::Function,
+            _ => continue,
+        };
+        if !prod.is_production(child) {
+            continue;
+        }
+        if let Some(name) = child
+            .child_by_field_name("name")
+            .and_then(|n| n.utf8_text(src).ok())
+        {
+            out.push((name.to_string(), kind, child.start_position().row + 1));
+        }
+    }
+}
+
+fn build_rust_declarations(
+    repo_root: &Path,
+    files: &[&PathBuf],
+    components: &[Component],
+    graph: &mut DeclarationGraph,
+) -> Result<()> {
+    let mut parser = tree_sitter::Parser::new();
+    parser
+        .set_language(&tree_sitter_rust::LANGUAGE.into())
+        .context("loading tree-sitter-rust grammar")?;
+
+    for file in files {
+        let source =
+            std::fs::read_to_string(file).with_context(|| format!("reading {}", file.display()))?;
+        let tree = parser
+            .parse(&source, None)
+            .with_context(|| format!("parsing {} with tree-sitter-rust", file.display()))?;
+
+        let component = resolve_component(repo_root, file, components);
+        let mut decls = Vec::new();
+        collect_rust_declarations(tree.root_node(), source.as_bytes(), &mut decls);
         for (name, kind, line) in decls {
             graph.declarations.push(Declaration {
                 name,
@@ -1220,6 +1273,48 @@ mod tests {
                 .all(|d| d.name == "Order" && d.kind == DeclKind::Class)
         );
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn declarations_build_should_MapRustItems_When_StructTraitFnParsed() {
+        let dir = tmp_dir("rust-items");
+        let path = write(
+            &dir,
+            "src/lib.rs",
+            "pub struct UserId(u64);\ntrait Repo {}\nfn main() {}\nenum Mode { A }\n",
+        );
+        let graph = build(&dir, std::slice::from_ref(&path), &[]).unwrap();
+        let got: Vec<(&str, DeclKind)> = graph
+            .declarations
+            .iter()
+            .map(|d| (d.name.as_str(), d.kind))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("UserId", DeclKind::Struct),
+                ("Repo", DeclKind::Interface),
+                ("main", DeclKind::Function),
+                ("Mode", DeclKind::Enum),
+            ]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn declarations_build_should_SkipRustNonProduction_When_TestOrMacroOrNested() {
+        let dir = tmp_dir("rust-skip");
+        let src = "macro_rules! make { ($n:ident) => { pub struct $n; } }\nmake!(Generated);\n\
+                   #[cfg(test)]\nstruct TestOnly;\n\
+                   #[test]\nfn a_test() {}\n\
+                   struct Real { f: u8 }\nimpl Real { fn method(&self) {} }\n";
+        let path = write(&dir, "src/lib.rs", src);
+        let graph = build(&dir, std::slice::from_ref(&path), &[]).unwrap();
+        let names: Vec<&str> = graph.declarations.iter().map(|d| d.name.as_str()).collect();
+        assert_eq!(names, ["Real"]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
