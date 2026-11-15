@@ -100,6 +100,28 @@ pub(crate) fn check_javascript_source(checker: &dyn Checker, src: &str) -> Resul
     check_source_as(crate::checker::Language::JavaScript, checker, src)
 }
 
+pub(crate) fn check_rust_source(checker: &dyn Checker, src: &str) -> Result<Vec<Finding>> {
+    check_source_as(crate::checker::Language::Rust, checker, src)
+}
+
+/// Fails listing the node kinds in `kinds` that `src` (parsed as Rust) does not contain.
+/// Only for kinds `RustKind` lacks; a `RustKind` variant already proves the kind exists.
+pub(crate) fn assert_kinds_present(src: &str, kinds: &[&str]) {
+    let tree = crate::checker::GrammarCache::new()
+        .parse(crate::checker::Language::Rust, src)
+        .expect("Rust source parses");
+    let sexp = tree.root_node().to_sexp();
+    let missing: Vec<&str> = kinds
+        .iter()
+        .copied()
+        .filter(|k| !sexp.contains(&format!("({k}")))
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "node kinds missing from parse of {src:?}: {missing:?}\nsexp: {sexp}"
+    );
+}
+
 /// The compiled `kibitzer` binary's path. Cargo only sets `CARGO_BIN_EXE_<name>` for
 /// integration tests/benches (this crate has no `tests/` directory — everything is inline
 /// `#[cfg(test)]`, per `validation.md`'s Test Stack section), so it's not available here.
@@ -143,4 +165,34 @@ pub(crate) fn unique_temp_dir(label: &str) -> PathBuf {
     ));
     std::fs::create_dir_all(&dir).unwrap();
     dir
+}
+
+#[cfg(test)]
+#[allow(non_snake_case)]
+mod tests {
+    use super::*;
+    use crate::checker::Language;
+    use crate::checkers::file_size::FileSizeChecker;
+
+    #[test]
+    fn check_rust_source_should_MatchCheckSourceAs_When_RustFileSizeOver500Lines() {
+        let src = "fn f() {}\n".repeat(600);
+        let checker = FileSizeChecker::new(Language::Rust);
+        let via_helper = check_rust_source(&checker, &src).unwrap();
+        let via_as = check_source_as(Language::Rust, &checker, &src).unwrap();
+        assert_eq!(via_helper.len(), 1);
+        assert_eq!(via_helper[0].message, via_as[0].message);
+        assert_eq!(via_helper[0].line, via_as[0].line);
+    }
+
+    #[test]
+    fn assert_kinds_present_should_Pass_When_AllKindsParsed() {
+        assert_kinds_present("fn f() { loop {} }", &["function_item", "loop_expression"]);
+    }
+
+    #[test]
+    #[should_panic(expected = "missing from parse")]
+    fn assert_kinds_present_should_ListMissing_When_KindAbsent() {
+        assert_kinds_present("fn f() {}", &["function_item", "match_expression"]);
+    }
 }
