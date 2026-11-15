@@ -7,6 +7,7 @@ use std::collections::{HashMap, HashSet};
 use tree_sitter::Node;
 
 use super::rules::LiteralOccurrence;
+use crate::rust_syntax::RustProdContext;
 
 /// Attribute/annotation/decorator nodes across the supported grammars (Rust, Java/Kotlin,
 /// Python and TS/JS). Their arguments are configuration for a framework, not logic.
@@ -59,7 +60,7 @@ pub(super) fn structural_exclusions(
     test_strings: Option<bool>,
 ) -> HashSet<usize> {
     let mut excluded = HashSet::new();
-    let mut file_is_cfg_test: Option<bool> = None;
+    let mut prod_ctx: Option<RustProdContext> = None;
     // Row verdict per container id: recounting siblings per element is O(n^2) on a big array.
     let mut row_verdicts: HashMap<usize, bool> = HashMap::new();
     for occ in occurrences.values().flatten() {
@@ -71,8 +72,9 @@ pub(super) fn structural_exclusions(
             || (numeric && in_numeric_data_row(node, numeric_kinds, &mut row_verdicts))
             || test_strings.is_some_and(|in_test_file| {
                 (in_test_file && !numeric)
-                    || *file_is_cfg_test.get_or_insert_with(|| root_is_cfg_test(node, src))
-                    || in_cfg_test_item(node, src)
+                    || !prod_ctx
+                        .get_or_insert_with(|| RustProdContext::new(node, src))
+                        .is_production(node)
             });
         if skip {
             excluded.insert(node.id());
@@ -135,44 +137,6 @@ fn in_numeric_data_row(
             .count()
             >= DATA_ROW_MIN_ELEMENTS
     })
-}
-
-fn is_cfg_test_attribute(node: Node, src: &[u8]) -> bool {
-    ATTRIBUTE_KINDS.contains(&node.kind())
-        && node.utf8_text(src).is_ok_and(|t| {
-            let compact: String = t.chars().filter(|c| !c.is_whitespace()).collect();
-            compact == "#[cfg(test)]" || compact == "#![cfg(test)]"
-        })
-}
-
-/// A Rust item preceded by `#[cfg(test)]`, on the literal or any enclosing item.
-fn in_cfg_test_item(node: Node, src: &[u8]) -> bool {
-    let mut cur = Some(node);
-    while let Some(n) = cur {
-        let mut sib = n.prev_named_sibling();
-        while let Some(s) = sib {
-            if is_cfg_test_attribute(s, src) {
-                return true;
-            }
-            if !ATTRIBUTE_KINDS.contains(&s.kind()) && !s.kind().ends_with("comment") {
-                break;
-            }
-            sib = s.prev_named_sibling();
-        }
-        cur = n.parent();
-    }
-    false
-}
-
-/// A crate-level `#![cfg(test)]` makes the whole file test code.
-fn root_is_cfg_test(node: Node, src: &[u8]) -> bool {
-    let mut root = node;
-    while let Some(p) = root.parent() {
-        root = p;
-    }
-    let mut cursor = root.walk();
-    root.named_children(&mut cursor)
-        .any(|c| c.kind().starts_with("inner_") && is_cfg_test_attribute(c, src))
 }
 
 /// Decimal literal with digit separators, type suffix and a trailing `.0` removed, so
@@ -315,11 +279,23 @@ mod tests {
             "#[cfg(not(test))]",
             "#[cfg_attr(test, derive(Debug))]",
             "#[cfg(feature = \"test\")]",
-            "#[cfg(all(test, unix))]",
+            "#[cfg(any(test, unix))]",
         ] {
             let src = format!("{attr}\nmod t {{\n{body}}}\n");
             assert_eq!(count(Language::Rust, "src/a.rs", &src), 1, "{attr}");
         }
+    }
+
+    /// Widened by ADR-005: `all(test, ..)` and `#[test]` fns are test code.
+    #[test]
+    fn strings_should_BeSkipped_When_CfgAllTestOrTestFn() {
+        let body = repeated(Language::Rust, STR, 3);
+        for attr in ["#[cfg(all(test, unix))]", "#[cfg(all(unix, test))]"] {
+            let src = format!("{attr}\nmod t {{\n{body}}}\n");
+            assert_eq!(count(Language::Rust, "src/a.rs", &src), 0, "{attr}");
+        }
+        let src = format!("#[test]\n{}", body.replacen("fn f()", "fn t()", 1));
+        assert_eq!(count(Language::Rust, "src/a.rs", &src), 0);
     }
 
     #[test]
