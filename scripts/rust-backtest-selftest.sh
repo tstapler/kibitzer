@@ -110,6 +110,22 @@ test_gate_listed_passes() {
 }
 test_gate_identical_passes() { HEAD_BIN=$BIN BASE_BIN=$BIN gate "$WORK/empty.txt" && grep -q "no difference" "$WORK/gate.log"; }
 
+# --time verdicts on fabricated timing series (no builds, no corpus).
+time_fixture() { # time_fixture <base-secs...> / <head-secs...> written to $WORK/t.base, $WORK/t.head
+  printf '%s\n' 100 101 99 >"$WORK/t.base"
+  printf '%s\n' "$@" >"$WORK/t.head"
+}
+test_time_total_fails() { time_fixture 120 121 119; ! BT_NOISE_PCT=0 bt_time_report r 0 "$WORK/t.base" "$WORK/t.head" | grep -q "PASS" ; }
+test_time_noise_raises() { time_fixture 120 121 119; BT_NOISE_PCT=12 bt_time_report r 0 "$WORK/t.base" "$WORK/t.head" | grep -q "TOTAL delta.*PASS"; }
+test_time_check_fails() {
+  time_fixture 100 101 99
+  printf '%s\n' 1 1 1 >"$WORK/c.base"
+  printf '%s\n' 8 8 8 >"$WORK/c.head"
+  ! BT_NOISE_PCT=0 bt_time_report r 0 "$WORK/t.base" "$WORK/t.head" newcheck "$WORK/c.base" "$WORK/c.head" >"$WORK/time.report" \
+    && grep -q "CHECK newcheck.*FAIL" "$WORK/time.report"
+}
+test_time_noise_mode() { bt_time_report r 1 "$WORK/t.base" /dev/null | grep -q "NOISE r 2.00%"; }
+
 main() {
   local which=${1:-all}
   BIN=${KIBITZER_BIN:-$(bt_build_head)}
@@ -121,6 +137,11 @@ main() {
     expect corpus_run_should_NotExecuteClonedRepoCommandCheck_When_InspectJsonHasCommand "sentinel check wrong" test_sentinel
     expect baseline_diff_should_BeNonEmpty_When_BuildsDifferButShareCrateVersion "pair diff empty or caches shared" test_known_different_pair
     expect identical_builds_should_ProduceEmptyDiff_When_CachesAreIsolated "identical pair differs" test_identical_pair
+    time_fixture 100 101 99
+    expect time_mode_should_Fail_When_TotalDeltaExceedsFixedBudget "20% slowdown passed at 10% budget" test_time_total_fails
+    expect time_mode_should_Pass_When_DeltaWithinTwiceNoiseFloor "noise floor did not raise the threshold" test_time_noise_raises
+    expect time_mode_should_Fail_When_SingleCheckAddsOverBudget "8% single-check addition passed at 5% budget" test_time_check_fails
+    expect time_mode_should_ReportSpread_When_NoiseRun "noise spread wrong" test_time_noise_mode
   fi
   if [ "$which" != backtest ]; then
     BASE_BIN=$BIN HEAD_BIN=$WORK/different-bin

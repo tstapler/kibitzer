@@ -4,6 +4,8 @@
 #   scripts/rust-backtest.sh <check> [--base REV] [--head-bin PATH] [--repos a/b,c/d]
 #                                    [--seed N] [--sample-size N] [--no-store]
 #   scripts/rust-backtest.sh --self-test
+#   scripts/rust-backtest.sh --time [--noise] [--runs N] [--checks a,b] [--base REV]
+#                                   [--head-bin PATH] [--repos a/b,c/d]
 #
 # What it does, per corpus repo (default: BurntSushi/ripgrep, servo/servo, denoland/deno):
 #   1. builds <REV> (default: merge-base with master) in a git worktree with its OWN
@@ -21,6 +23,14 @@
 #   4. prints per-repo finding counts for baseline and head, the finding diff, and writes a
 #      seeded sample of head findings to docs/backtest-triage/<slug>/<check>.sample.txt.
 #
+# --time (Story 1.7): wall-time budget gate. Total: whole-registry `kibitzer run` on baseline
+# and head, N runs each (default 3), interleaved and sequential; median delta against
+# max(10%, 2x noise). Breakdown: for each --checks name (default: checks the head registers
+# and the baseline does not) a single-check run per build; the check's added seconds as a
+# percentage of the baseline total must stay under max(5%, 2x noise). --noise runs one build
+# N times and prints the spread (max-min)/median, the figure to record in docs/backtesting.md.
+# Exit 1 on any breach.
+#
 # Sourced (not executed) by scripts/registry-diff-gate.sh, which reuses every bt_* function.
 set -euo pipefail
 
@@ -36,6 +46,12 @@ BT_MAX_FILE_BYTES=${BT_MAX_FILE_BYTES:-1000000}
 # Wall-clock bound per `kibitzer run`; a timeout fails the run instead of passing silently.
 BT_RUN_TIMEOUT=${BT_RUN_TIMEOUT:-2400}
 BT_RUST_REPOS=(BurntSushi/ripgrep servo/servo denoland/deno)
+
+# Timing budget (docs/backtesting.md, "Timing budget"): fixed proposal plus the measured noise
+# floor in percent, worst of servo/deno, see docs/backtesting.md (owner decision D2 pending). Override per run via env.
+BT_BUDGET_TOTAL_PCT=${BT_BUDGET_TOTAL_PCT:-10}
+BT_BUDGET_CHECK_PCT=${BT_BUDGET_CHECK_PCT:-5}
+BT_NOISE_PCT=${BT_NOISE_PCT:-15.8}
 
 bt_log() { echo "[backtest] $*" >&2; }
 
@@ -276,6 +292,112 @@ print(f"sample {len(picked)}/{len(lines)} (seed {seed}) -> {dest}", file=sys.std
 PY
 }
 
+# bt_series <bin> <tag> <config> <snapshot> <out-prefix> <runs>: sequential runs, one wall
+# time per line appended to <out-prefix>.times.
+bt_series() {
+  local bin=$1 tag=$2 cfg=$3 snap=$4 out=$5 runs=$6 i
+  : >"$out.times"
+  for ((i = 1; i <= runs; i++)); do
+    bt_run "$bin" "$tag" "$cfg" "$snap" "$out.r$i"
+    cat "$out.r$i.secs" >>"$out.times"
+    [ ! -e "$out.r$i.timeout" ] || bt_log "WARNING: run $i of $tag hit BT_RUN_TIMEOUT ($BT_RUN_TIMEOUT s); its time is a floor"
+  done
+}
+
+# bt_time_report <label> <noise-only:0|1> <base.times> <head.times> [<check> <base.times> <head.times>]...
+bt_time_report() {
+  python3 -I - "$BT_BUDGET_TOTAL_PCT" "$BT_BUDGET_CHECK_PCT" "$BT_NOISE_PCT" "$@" <<'PY'
+import statistics, sys
+total_b, check_b, noise = float(sys.argv[1]), float(sys.argv[2]), float(sys.argv[3])
+label, noise_only, base_f, head_f = sys.argv[4:8]
+rest = sys.argv[8:]
+read = lambda p: [float(x) for x in open(p).read().split()]
+base = read(base_f)
+med = statistics.median
+spread = (max(base) - min(base)) / med(base) * 100
+print(f"== {label}: baseline runs {base} s, median {med(base):.1f} s, spread (max-min)/median {spread:.2f}%")
+if noise_only == "1":
+    print(f"NOISE {label} {spread:.2f}%")
+    sys.exit(0)
+head = read(head_f)
+tot_thr, chk_thr = max(total_b, 2 * noise), max(check_b, 2 * noise)
+delta = (med(head) - med(base)) / med(base) * 100
+bad = delta > tot_thr
+print(f"   head runs {head} s, median {med(head):.1f} s")
+print(f"   TOTAL delta {delta:+.2f}% vs threshold {tot_thr:.2f}% = max({total_b}%, 2 x noise {noise}%): {'FAIL' if bad else 'PASS'}")
+for i in range(0, len(rest), 3):
+    name, bf, hf = rest[i:i + 3]
+    b, h = read(bf), read(hf)
+    added = med(h) - med(b)
+    pct = added / med(base) * 100
+    over = pct > chk_thr
+    bad |= over
+    print(f"   CHECK {name}: single-check median base {med(b):.1f} s, head {med(h):.1f} s, adds {added:+.1f} s = {pct:+.2f}% of baseline total vs {chk_thr:.2f}% = max({check_b}%, 2 x noise {noise}%): {'FAIL' if over else 'PASS'}")
+if len(rest) == 0:
+    print("   CHECK breakdown: none requested and none new in head (pass --checks a,b)")
+sys.exit(1 if bad else 0)
+PY
+}
+
+# bt_time_main <noise:0|1> <runs> <checks-csv> <base-rev> <head-bin> <repos-csv>
+bt_time_main() {
+  local noise=$1 runs=$2 checks=$3 base_rev=$4 head_bin=$5 repos=$6
+  base_rev=${base_rev:-$(git -C "$BT_ROOT" merge-base HEAD master)}
+  local base_bin
+  base_bin=$(bt_build_rev "$base_rev")
+  [ "$noise" = 1 ] || [ -n "$head_bin" ] || head_bin=$(bt_build_head)
+  local -a repo_list
+  if [ -n "$repos" ]; then IFS=, read -ra repo_list <<<"$repos"; else repo_list=("${BT_RUST_REPOS[@]}"); fi
+  local out=${BT_OUT:-$BT_CACHE/out/time-$(date +%Y%m%d-%H%M%S)} rc=0
+  mkdir -p "$out"
+  if [ "$noise" = 1 ]; then head_bin=$base_bin; else "$head_bin" check names >"$out/names.txt"; fi
+  echo "time mode: noise=$noise runs=$runs base=$base_rev ($base_bin) head=$head_bin; sequential, isolated HOME/XDG per run; budget total ${BT_BUDGET_TOTAL_PCT}% check ${BT_BUDGET_CHECK_PCT}% noise ${BT_NOISE_PCT}%"
+  if [ "$noise" = 0 ] && [ -z "$checks" ]; then
+    local field name
+    while IFS=$'\t' read -r field name; do
+      [ "$field" != default ] && [ -n "$name" ] || continue
+      bt_probe "$base_bin" "$field" "$name" || checks+=${checks:+,}$name
+    done <"$out/names.txt"
+  fi
+  bt_make_config "$out/base.json" "$base_bin"
+  bt_make_config "$out/head.json" "$head_bin"
+  local repo snap tag
+  for repo in "${repo_list[@]}"; do
+    snap=$(bt_snapshot "$repo")
+    tag=${repo//\//_}
+    if [ "$noise" = 1 ]; then
+      bt_series "$base_bin" "$tag-noise" "$out/base.json" "$snap" "$out/$tag.base" "$runs"
+      bt_time_report "$repo" 1 "$out/$tag.base.times" /dev/null || rc=1
+      continue
+    fi
+    : >"$out/$tag.base.times"
+    : >"$out/$tag.head.times"
+    local i
+    for ((i = 1; i <= runs; i++)); do
+      bt_run "$base_bin" "$tag-base" "$out/base.json" "$snap" "$out/$tag.base.r$i"
+      bt_run "$head_bin" "$tag-head" "$out/head.json" "$snap" "$out/$tag.head.r$i"
+      cat "$out/$tag.base.r$i.secs" >>"$out/$tag.base.times"
+      cat "$out/$tag.head.r$i.secs" >>"$out/$tag.head.times"
+    done
+    local -a report_args=()
+    local c field
+    if [ -n "$checks" ]; then
+      for c in ${checks//,/ }; do
+        field=$(bt_field_for "$c" "$head_bin" "$base_bin")
+        [ -n "$field" ] || { bt_log "ERROR: '$c' is not registered in either build"; return 1; }
+        BT_DISABLE_DEFAULTS_EXCEPT=$c BT_DEFAULT_NAMES=$out/names.txt bt_make_config "$out/$c.base.json" "$base_bin" "$field:$c"
+        BT_DISABLE_DEFAULTS_EXCEPT=$c BT_DEFAULT_NAMES=$out/names.txt bt_make_config "$out/$c.head.json" "$head_bin" "$field:$c"
+        bt_series "$base_bin" "$tag-$c-base" "$out/$c.base.json" "$snap" "$out/$tag.$c.base" "$runs"
+        bt_series "$head_bin" "$tag-$c-head" "$out/$c.head.json" "$snap" "$out/$tag.$c.head" "$runs"
+        report_args+=("$c" "$out/$tag.$c.base.times" "$out/$tag.$c.head.times")
+      done
+    fi
+    bt_time_report "$repo" 0 "$out/$tag.base.times" "$out/$tag.head.times" "${report_args[@]}" || rc=1
+  done
+  echo "outputs: $out"
+  return $rc
+}
+
 bt_field_for() {
   local name=$1 bin
   for bin in "$@"; do :; done
@@ -287,6 +409,7 @@ bt_field_for() {
 
 bt_main() {
   local check="" base_rev="" head_bin="" repos="" seed=1 n=50 store=1
+  local time_mode=0 noise=0 runs=3 checks=""
   while [ $# -gt 0 ]; do
     case $1 in
       --base) base_rev=$2; shift 2 ;;
@@ -295,11 +418,16 @@ bt_main() {
       --seed) seed=$2; shift 2 ;;
       --sample-size) n=$2; shift 2 ;;
       --no-store) store=0; shift ;;
+      --time) time_mode=1; shift ;;
+      --noise) noise=1; shift ;;
+      --runs) runs=$2; shift 2 ;;
+      --checks) checks=$2; shift 2 ;;
       --self-test) bt_self_test; return ;;
       -*) bt_log "unknown flag $1"; return 2 ;;
       *) check=$1; shift ;;
     esac
   done
+  if [ "$time_mode" = 1 ]; then bt_time_main "$noise" "$runs" "$checks" "$base_rev" "$head_bin" "$repos"; return; fi
   [ -n "$check" ] || { sed -n '2,6p' "${BASH_SOURCE[0]}" >&2; return 2; }
   base_rev=${base_rev:-$(git -C "$BT_ROOT" merge-base HEAD master)}
   local base_bin
