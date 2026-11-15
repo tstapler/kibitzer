@@ -29,7 +29,12 @@ BT_CACHE=${KIBITZER_BACKTEST_CACHE:-$HOME/.cache/kibitzer-rust-backtest}
 CODE_ROOT=${CODE_ROOT:-$HOME/code/github.com}
 BT_CORPUS_CONFIG=$BT_ROOT/scripts/corpus-config.json
 BT_EXCLUDE_DIRS="target third_party vendor node_modules tests .kibitzer .claude"
-BT_SNAPSHOT_VERSION=x1
+BT_SNAPSHOT_VERSION=x2
+# Files over this size are skipped: vendored bundles (deno cli/tsc/00_typescript.js is 9 MB)
+# make per-file checkers run for hours without telling us anything about Rust.
+BT_MAX_FILE_BYTES=${BT_MAX_FILE_BYTES:-1000000}
+# Wall-clock bound per `kibitzer run`; a timeout fails the run instead of passing silently.
+BT_RUN_TIMEOUT=${BT_RUN_TIMEOUT:-2400}
 BT_RUST_REPOS=(BurntSushi/ripgrep servo/servo denoland/deno)
 
 bt_log() { echo "[backtest] $*" >&2; }
@@ -88,8 +93,8 @@ bt_snapshot() {
     mkdir -p "$dest"
     git -C "$src" ls-files -z | python3 -I -c '
 import os, shutil, sys
-src, dest, excluded = sys.argv[1], sys.argv[2], set(sys.argv[3].split())
-total = rs = skipped = 0
+src, dest, excluded, cap = sys.argv[1], sys.argv[2], set(sys.argv[3].split()), int(sys.argv[4])
+total = rs = skipped = big = 0
 for rel in sys.stdin.buffer.read().split(b"\0"):
     if not rel:
         continue
@@ -98,6 +103,9 @@ for rel in sys.stdin.buffer.read().split(b"\0"):
         skipped += 1
         continue
     s, d = os.path.join(src, rel), os.path.join(dest, rel)
+    if not os.path.islink(s) and os.path.isfile(s) and os.path.getsize(s) > cap:
+        big += 1
+        continue
     if os.path.islink(s):
         os.makedirs(os.path.dirname(d), exist_ok=True)
         os.symlink(os.readlink(s), d)
@@ -111,13 +119,13 @@ for rel in sys.stdin.buffer.read().split(b"\0"):
         continue
     total += 1
     rs += rel.endswith(".rs")
-print(f"{total} {rs} {skipped}", file=sys.stderr)
-' "$src" "$dest" "$BT_EXCLUDE_DIRS" 2>"$dest.counts"
+print(f"{total} {rs} {skipped} {big}", file=sys.stderr)
+' "$src" "$dest" "$BT_EXCLUDE_DIRS" "$BT_MAX_FILE_BYTES" 2>"$dest.counts"
     git -C "$dest" init -q
     touch "$dest.done"
   fi
-  read -r total rs skipped <"$dest.counts"
-  bt_log "snapshot $repo @${sha:0:10}: $total files ($rs .rs), $skipped excluded (dirs: $BT_EXCLUDE_DIRS); whole tree, no file cap"
+  read -r total rs skipped big <"$dest.counts"
+  bt_log "snapshot $repo @${sha:0:10}: $total files ($rs .rs), $skipped excluded by dir (dirs: $BT_EXCLUDE_DIRS), $big over $BT_MAX_FILE_BYTES bytes; whole tree, no file-count cap"
   echo "$dest"
 }
 
@@ -156,9 +164,13 @@ bt_make_config() {
     field=${pair%%:*} name=${pair#*:}
     if bt_probe "$bin" "$field" "$name"; then printf '%s\t%s\n' "$field" "$name" >>"$out.pairs"; fi
   done
-  python3 -I - "$BT_CORPUS_CONFIG" "$out.pairs" "$out" <<'PY'
+  python3 -I - "$BT_CORPUS_CONFIG" "$out.pairs" "$out" "${BT_DISABLE_DEFAULTS_EXCEPT:-}" "${BT_DEFAULT_NAMES:-}" <<'PY'
 import json, sys
 base = json.load(open(sys.argv[1]))
+if sys.argv[4]:
+    # single-check mode: switch off every other default so only the named check runs
+    base["disabled"] = [n.split("\t")[1].strip() for n in open(sys.argv[5]) if n.startswith("default\t")
+                        and n.split("\t")[1].strip() != sys.argv[4]]
 for line in open(sys.argv[2]):
     field, name = line.rstrip("\n").split("\t")
     base["checks"].append({"name": name, field: name, "severity": "advisory"})
@@ -172,7 +184,10 @@ bt_run() {
   local bin=$1 tag=$2 cfg=$3 snap=$4 out=$5 start
   bt_iso "$tag"
   start=$(date +%s.%N)
-  (cd "$BT_ISO/home" && "${BT_ENV[@]}" "$bin" run "$snap" --config "$cfg" >"$out.out" 2>"$out.err") || true
+  rm -f "$out.timeout"
+  (cd "$BT_ISO/home" && timeout "$BT_RUN_TIMEOUT" "${BT_ENV[@]}" "$bin" run "$snap" --config "$cfg" >"$out.out" 2>"$out.err") || {
+    [ $? -ne 124 ] || touch "$out.timeout"
+  }
   awk -v s="$start" -v e="$(date +%s.%N)" 'BEGIN{printf "%.1f\n", e-s}' >"$out.secs"
   echo "$BT_ISO/cache" >"$out.cache"
 }
@@ -183,16 +198,31 @@ bt_run() {
 # is not listed; line format `<check> [repo]  # why`.
 bt_diff() {
   python3 -I - "$@" <<'PY'
-import collections, re, sys
+import collections, os, re, sys
 label, base_p, head_p, snap = sys.argv[1:5]
 expected = sys.argv[5] if len(sys.argv) > 5 else None
 pat = re.compile(r"^\[[^\]]+\] .*? — ([A-Za-z0-9_.\-]+): ")
+# replace-magic-literal is nondeterministic in the baseline build itself (which literal wins a
+# tie, and so the line, count and "also lines" list, varies run to run; reproduced on one
+# binary). Collapse it to one entry per (check, file) so only real appearance/disappearance
+# of the rule in a file counts as a diff.
+magic = re.compile(r"^(?:\[[^\]]+\] \S+ — [A-Za-z0-9_.\-]+: )?(\S+?):\d+: \[replace-magic-literal\] .*$")
+trunc = re.compile(r"… \d+ more line\(s\) truncated — see everything, run:")
 def load(path):
     by = collections.defaultdict(set)
+    current = "<unparsed>"
     for line in open(path, encoding="utf-8", errors="replace"):
         line = line.rstrip("\n").replace(snap + "/", "").replace(snap, "<root>")
         m = pat.match(line)
-        by[m.group(1) if m else "<unparsed>"].add(line)
+        if m:
+            current = m.group(1)
+        elif line.startswith("[kibitzer]"):
+            current = "<unparsed>"
+        line = trunc.sub("… N more line(s) truncated — see everything, run:", line)
+        m2 = magic.match(line)
+        if m2:
+            line = f"{m2.group(1)} [replace-magic-literal] (value, line and count vary run to run)"
+        by[current].add(line)
     return by
 base, head = load(base_p), load(head_p)
 allowed = []
@@ -217,7 +247,7 @@ for check in sorted(set(base) | set(head)):
             bad.append(check)
     print(f"  DIFF {check}: baseline {len(b)} -> head {len(h)}  -{len(b - h)} +{len(h - b)}{status}")
     for tag, s in (("-", sorted(b - h)), ("+", sorted(h - b))):
-        for line in s[:3]:
+        for line in s[:int(os.environ.get("BT_DIFF_LINES", "3"))]:
             print(f"      {tag} {line[:200]}")
 if not diffs:
     print("  no difference")
@@ -226,7 +256,9 @@ PY
 }
 
 # bt_check_counts <check> <out-file> -> number of findings the file holds for <check>
-bt_check_counts() { grep -c " — $1: " "$2" || true; }
+# Defaults are disabled in single-check mode, so every non-trailer line belongs to the check
+# (continuation lines of a multi-finding header carry no check name).
+bt_check_counts() { grep -vc "^\[kibitzer\]" "$2" || true; }
 
 bt_slug() { echo "${1//\//-}" | tr '[:upper:]' '[:lower:]'; }
 
@@ -235,7 +267,9 @@ bt_sample() {
   python3 -I - "$check" "$head_out" "$snap" "$seed" "$n" "$dest" <<'PY'
 import random, sys
 check, path, snap, seed, n, dest = sys.argv[1:7]
-lines = sorted({l.rstrip("\n").replace(snap + "/", "") for l in open(path, encoding="utf-8", errors="replace") if f" — {check}: " in l})
+import re
+header = re.compile(r"^\[[^\]]+\] .*? — " + re.escape(check) + r": ")
+lines = sorted({header.sub("", l.rstrip("\n").replace(snap + "/", "")) for l in open(path, encoding="utf-8", errors="replace") if not l.startswith("[kibitzer]")})
 picked = sorted(random.Random(int(seed)).sample(lines, min(int(n), len(lines))))
 open(dest, "w").write("".join(l + "\n" for l in picked))
 print(f"sample {len(picked)}/{len(lines)} (seed {seed}) -> {dest}", file=sys.stderr)
@@ -279,8 +313,11 @@ bt_main() {
   [ -n "$field" ] || { bt_log "ERROR: '$check' is not registered in either build"; return 1; }
   local out=${BT_OUT:-$BT_CACHE/out/$check-$(date +%Y%m%d-%H%M%S)}
   mkdir -p "$out"
+  "$head_bin" check names >"$out/names.txt"
+  export BT_DISABLE_DEFAULTS_EXCEPT=$check BT_DEFAULT_NAMES=$out/names.txt
   bt_make_config "$out/base.json" "$base_bin" "$field:$check"
   bt_make_config "$out/head.json" "$head_bin" "$field:$check"
+  unset BT_DISABLE_DEFAULTS_EXCEPT BT_DEFAULT_NAMES
   echo "check=$check ($field) base=$base_rev ($base_bin) head=$head_bin"
   echo "cache mode: isolated per build and per run (HOME/XDG_* wiped under $BT_CACHE/iso/<tag>); config: $BT_CORPUS_CONFIG (+ the check)"
   local repo snap
@@ -293,9 +330,7 @@ bt_main() {
     printf '%s: baseline %s findings (%ss), head %s findings (%ss)\n' "$repo" \
       "$(bt_check_counts "$check" "$out/$tag.base.out")" "$(cat "$out/$tag.base.secs")" \
       "$(bt_check_counts "$check" "$out/$tag.head.out")" "$(cat "$out/$tag.head.secs")"
-    grep " — $check: " "$out/$tag.base.out" >"$out/$tag.base.chk" || true
-    grep " — $check: " "$out/$tag.head.out" >"$out/$tag.head.chk" || true
-    bt_diff "$repo" "$out/$tag.base.chk" "$out/$tag.head.chk" "$snap" || true
+    BT_DIFF_LINES=${BT_DIFF_LINES:-5} bt_diff "$repo" "$out/$tag.base.out" "$out/$tag.head.out" "$snap" || true
     local dest=$out/$tag.sample.txt
     if [ "$store" = 1 ]; then
       dest=$BT_ROOT/docs/backtest-triage/$(bt_slug "$repo")/$check.sample.txt
