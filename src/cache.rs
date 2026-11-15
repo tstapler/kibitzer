@@ -103,7 +103,15 @@ pub struct Cache {
     /// cache and a daemon (no build id is embedded); `daemon stop` after rebuilding.
     #[serde(default)]
     kibitzer_version: String,
+    /// Bumped when extraction output changes without a crate version bump (dev builds share
+    /// a version), so a cache written before the change is discarded, not served stale.
+    /// Absent in older files, which read as 0 and never match.
+    #[serde(default)]
+    schema: u32,
 }
+
+/// 1: Rust `SymbolNode` params and provenance fields (Story 1.2).
+const CACHE_SCHEMA: u32 = 1;
 
 /// Hand-written so a fresh cache is stamped with the running version, while a deserialized
 /// one without the key (an older binary's file) reads as stamped with nothing.
@@ -113,6 +121,7 @@ impl Default for Cache {
             entries: HashMap::new(),
             grace_pending: HashMap::new(),
             kibitzer_version: env!("CARGO_PKG_VERSION").to_string(),
+            schema: CACHE_SCHEMA,
         }
     }
 }
@@ -124,7 +133,9 @@ impl Cache {
         fs::read_to_string(path)
             .ok()
             .and_then(|raw| serde_json::from_str::<Cache>(&raw).ok())
-            .filter(|cache| cache.kibitzer_version == env!("CARGO_PKG_VERSION"))
+            .filter(|cache| {
+                cache.kibitzer_version == env!("CARGO_PKG_VERSION") && cache.schema == CACHE_SCHEMA
+            })
             .unwrap_or_default()
     }
 

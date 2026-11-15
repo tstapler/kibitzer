@@ -10,7 +10,7 @@ use crate::arch_model::ArchModel;
 use crate::architecture_checks::{ArchFinding, ArchModelChecker};
 use crate::config::ArchitectureConfig;
 use crate::hierarchy_checks::{
-    is_ignorable_file, methods_of, resolved_extends, supertype_ids, type_index,
+    is_ignorable_symbol, methods_of, resolved_extends, supertype_ids, type_index,
 };
 
 pub struct RemoveSubclassChecker;
@@ -42,7 +42,7 @@ impl ArchModelChecker for RemoveSubclassChecker {
             }
             let (pkg, sub) = types[sub_id];
             // Same name = build-tag variants of one type, not a hierarchy.
-            if sub.name == types[super_id].1.name || is_ignorable_file(model, &sub.file) {
+            if sub.name == types[super_id].1.name || is_ignorable_symbol(model, sub) {
                 continue;
             }
             let methods = methods_of(model, pkg, &sub.name);

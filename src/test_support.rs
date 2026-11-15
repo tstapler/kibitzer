@@ -154,6 +154,18 @@ pub(crate) mod adversarial {
         )
     }
 
+    /// `depth` nested `fn`s, each holding the next plus a `self.` token: every enclosing body
+    /// is rescanned, the worst case for a per-function textual scan.
+    pub(crate) fn nested_fns_with_self(depth: usize) -> String {
+        let mut src = String::from("struct S;\nimpl S {\n");
+        for i in 0..depth {
+            src.push_str(&format!("fn f{i}(&self) {{ let _ = self.a; "));
+        }
+        src.push_str(&"}".repeat(depth));
+        src.push_str("\n}\n");
+        src
+    }
+
     /// `self.a.a.a...` as real code: nests the tree, so it trips the depth cap instead.
     pub(crate) fn self_field_chain(len: usize) -> String {
         format!(

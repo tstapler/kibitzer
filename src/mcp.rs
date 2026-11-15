@@ -3088,6 +3088,11 @@ mod tests {
                 delegation_field: None,
                 params: vec![],
                 used_as_value: false,
+                in_trait_impl: false,
+                is_test_code: false,
+                via_trait: None,
+                in_trait_default: false,
+                accesses_self: false,
                 end_line: None,
             },
             SymbolNode {
@@ -3103,6 +3108,11 @@ mod tests {
                 delegation_field: None,
                 params: vec![],
                 used_as_value: false,
+                in_trait_impl: false,
+                is_test_code: false,
+                via_trait: None,
+                in_trait_default: false,
+                accesses_self: false,
                 end_line: None,
             },
         ];

@@ -19,8 +19,9 @@ use crate::arch_model::{ArchModel, CallEdge, SymbolNode};
 use crate::architecture_checks::{ArchFinding, ArchModelChecker};
 use crate::config::ArchitectureConfig;
 use crate::hierarchy_checks::{
-    SourceCache, go_receiver_ident_from_line, is_constructor, is_ignorable_file, methods_of,
-    owner_type_id, resolved_extends, subtree, subtypes_by_super, type_index,
+    SourceCache, go_receiver_ident_from_line, is_constructor, is_ignorable_file,
+    is_ignorable_symbol, methods_of, owner_type_id, resolved_extends, subtree, subtypes_by_super,
+    type_index,
 };
 
 pub struct PushDownMethodChecker;
@@ -61,7 +62,7 @@ impl ArchModelChecker for PushDownMethodChecker {
         let mut findings = Vec::new();
         for (&sup_id, subs) in &children {
             let (pkg, sup) = types[sup_id];
-            if subs.len() < 2 || is_ignorable_file(model, &sup.file) {
+            if subs.len() < 2 || is_ignorable_symbol(model, sup) {
                 continue;
             }
             let subtrees: Vec<HashSet<&str>> = subs.iter().map(|s| subtree(s, &children)).collect();

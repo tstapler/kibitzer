@@ -39,6 +39,7 @@ use crate::checker::Language;
 use crate::node_kind::{
     GoKind, JavaKind, JavaScriptKind, KotlinKind, RustKind, TsxKind, TypeScriptKind,
 };
+use crate::rust_syntax::RustProdContext;
 
 /// Per-`Language` table of node-kind strings driving symbol extraction — the
 /// type/interface sibling of `rules.rs`'s `LangRuleConfig`.
@@ -195,6 +196,53 @@ fn rust_impl_type_name(node: Node, source: &str) -> Option<String> {
         cur = n.parent();
     }
     None
+}
+
+/// The trait a body-carrying `function_item` is a default method of: its direct parent is the
+/// `declaration_list` of a `trait_item` (a nested `fn` inside a default method is not one).
+/// `function_signature_item` declarations never reach here, so they yield no symbol.
+fn rust_trait_default_owner(node: Node, source: &str) -> Option<String> {
+    let list = node.parent()?;
+    let owner = list.parent()?;
+    if RustKind::of(owner) != RustKind::TraitItem || RustKind::of(list) != RustKind::DeclarationList
+    {
+        return None;
+    }
+    owner
+        .child_by_field_name("name")
+        .map(|n| strip_generic_params(node_text(n, source)))
+}
+
+/// The implemented trait of the nearest enclosing `impl Trait for X` (`None` for inherent
+/// impls). The module path is dropped and generic arguments kept, so `From<A>` and `From<B>`
+/// stay distinct and `fmt::Display` equals `Display`.
+fn rust_impl_trait_name(node: Node, source: &str) -> Option<String> {
+    let mut cur = node.parent();
+    while let Some(n) = cur {
+        if RustKind::of(n) == RustKind::ImplItem {
+            let tr = n.child_by_field_name("trait")?;
+            let (path, args) = if RustKind::of(tr) == RustKind::GenericType {
+                let base = tr.child_by_field_name("type")?;
+                let args = tr
+                    .child_by_field_name("type_arguments")
+                    .map_or("", |a| node_text(a, source));
+                (node_text(base, source), args)
+            } else {
+                (node_text(tr, source), "")
+            };
+            let last = path.rsplit("::").next().unwrap_or(path).trim();
+            let args: String = args.split_whitespace().collect::<Vec<_>>().join(" ");
+            return Some(format!("{last}{args}"));
+        }
+        cur = n.parent();
+    }
+    None
+}
+
+/// Textual `self.`/`Self::` scan of a body. Linear in the body, and every body is already
+/// inside the Rust size and depth caps (`GrammarCache::parse` refuses over-cap files).
+fn rust_body_accesses_self(body: &str) -> bool {
+    body.contains("self.") || body.contains("Self::")
 }
 
 fn lang_symbol_config(lang: Language) -> LangSymbolConfig {
@@ -419,6 +467,11 @@ fn go_type_declaration_symbols(
             delegation_field: None,
             params: vec![],
             used_as_value: false,
+            in_trait_impl: false,
+            is_test_code: false,
+            via_trait: None,
+            in_trait_default: false,
+            accesses_self: false,
             end_line: None,
         });
     }
@@ -527,7 +580,12 @@ fn classify_node(
     let exported = (cfg.is_exported)(node, source);
     let line = node.start_position().row + 1;
 
-    let parent = if symbol_kind == SymbolKind::Method {
+    let trait_default = (language == Language::Rust && symbol_kind == SymbolKind::Function)
+        .then(|| rust_trait_default_owner(node, source))
+        .flatten();
+    let parent = if let Some(owner) = trait_default.clone() {
+        Some(owner)
+    } else if symbol_kind == SymbolKind::Method {
         match language {
             Language::Go => go_receiver_type_name(node, source),
             Language::Java => enclosing_kind_name(node, source, JAVA_TYPE_KINDS),
@@ -565,6 +623,16 @@ fn classify_node(
         Vec::new()
     };
 
+    let rust_fn = language == Language::Rust
+        && matches!(symbol_kind, SymbolKind::Function | SymbolKind::Method);
+    let via_trait = rust_fn
+        .then(|| rust_impl_trait_name(node, source))
+        .flatten();
+    let accesses_self = rust_fn
+        && node
+            .child_by_field_name("body")
+            .is_some_and(|b| rust_body_accesses_self(node_text(b, source)));
+
     Some(SymbolNode {
         id,
         name,
@@ -578,6 +646,11 @@ fn classify_node(
         delegation_field,
         params,
         used_as_value: false,
+        in_trait_impl: via_trait.is_some(),
+        is_test_code: false,
+        via_trait,
+        in_trait_default: trait_default.is_some(),
+        accesses_self,
         end_line: matches!(symbol_kind, SymbolKind::Function | SymbolKind::Method)
             .then(|| node.end_position().row + 1),
     })
@@ -592,9 +665,11 @@ fn contains_anonymous_function(node: Node) -> bool {
     node.children(&mut cursor).any(contains_anonymous_function)
 }
 
-/// `(name, type_text)` pairs for a function/method's parameters, receiver excluded. Go
-/// and TypeScript/TSX only; every other language returns empty. A Go `a, b int` group
-/// yields one pair per name; an unnamed parameter yields `("", type)`.
+/// `(name, type_text)` pairs for a function/method's parameters, receiver excluded. Go,
+/// TypeScript/TSX and Rust; every other language returns empty. A Go `a, b int` group
+/// yields one pair per name; an unnamed parameter yields `("", type)`. A Rust parameter
+/// with a non-identifier pattern yields `("<pattern#N>", type)` (N = 0-based position
+/// among non-`self` parameters) and the type has lifetimes erased.
 // SEAM(typed-node-kind-migration): TS/TSX parameter kinds are matched by raw string
 // since both grammars share the same spellings — see ADR-001.
 fn extract_params(node: Node, language: Language, source: &str) -> Vec<(String, String)> {
@@ -652,9 +727,119 @@ fn extract_params(node: Node, language: Language, source: &str) -> Vec<(String, 
                 out.push((node_text(pattern, source).to_string(), ty));
             }
         }
+        Language::Rust => {
+            for param in list.named_children(&mut cursor) {
+                if RustKind::of(param) != RustKind::Parameter {
+                    continue;
+                }
+                let (Some(pattern), Some(ty)) = (
+                    param.child_by_field_name("pattern"),
+                    param.child_by_field_name("type"),
+                ) else {
+                    continue;
+                };
+                // `self: Box<Self>` parses as an ordinary parameter named `self`.
+                if node_text(pattern, source) == "self" {
+                    continue;
+                }
+                let name = rust_param_ident(pattern, source)
+                    .unwrap_or_else(|| format!("{RUST_PATTERN_PREFIX}{}>", out.len()));
+                out.push((name, NormalizedType::from_rust(node_text(ty, source)).0));
+            }
+        }
         _ => {}
     }
     out
+}
+
+/// Prefix of the placeholder name for a Rust parameter bound by a destructuring pattern;
+/// `parameter-object` never groups on it.
+pub(crate) const RUST_PATTERN_PREFIX: &str = "<pattern#";
+
+/// `x` for `x` and `mut x`; `None` for destructuring, `_` and other patterns.
+fn rust_param_ident(pattern: Node, source: &str) -> Option<String> {
+    match RustKind::of(pattern) {
+        RustKind::Identifier => Some(node_text(pattern, source).to_string()),
+        RustKind::MutPattern => {
+            let mut cursor = pattern.walk();
+            pattern
+                .named_children(&mut cursor)
+                .find(|c| RustKind::of(*c) == RustKind::Identifier)
+                .map(|c| node_text(c, source).to_string())
+        }
+        _ => None,
+    }
+}
+
+/// Type text with lifetimes erased, so `&'a Config` and `&'b Config` compare equal. A
+/// newtype so raw and normalized text cannot be compared by accident.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) struct NormalizedType(pub(crate) String);
+
+impl NormalizedType {
+    /// Erases lifetime tokens (`'a`, `'_`, `'static`) and the punctuation they leave behind
+    /// (`Foo<'a, T>` -> `Foo<T>`, `Foo<'_>` -> `Foo`, `dyn Tr + 'a` -> `dyn Tr`,
+    /// `for<'a> Fn(&'a T)` -> `Fn(&T)`). Char literals (`'x'`) are kept.
+    pub(crate) fn from_rust(text: &str) -> Self {
+        let chars: Vec<char> = text.chars().collect();
+        let mut out = String::with_capacity(text.len());
+        let mut i = 0;
+        while i < chars.len() {
+            let c = chars[i];
+            if c == '\''
+                && chars
+                    .get(i + 1)
+                    .is_some_and(|n| n.is_alphabetic() || *n == '_')
+            {
+                let mut j = i + 1;
+                while chars
+                    .get(j)
+                    .is_some_and(|n| n.is_alphanumeric() || *n == '_')
+                {
+                    j += 1;
+                }
+                if chars.get(j) != Some(&'\'') {
+                    while chars.get(j).is_some_and(|n| n.is_whitespace()) {
+                        j += 1;
+                    }
+                    i = j;
+                    continue;
+                }
+            }
+            out.push(c);
+            i += 1;
+        }
+        let mut s = out.split_whitespace().collect::<Vec<_>>().join(" ");
+        loop {
+            let before = s.len();
+            for (from, to) in [
+                ("<, ", "<"),
+                ("<,", "<"),
+                (", >", ">"),
+                (",>", ">"),
+                (", , ", ", "),
+                (", ,", ","),
+                (" + >", ">"),
+                (" +>", ">"),
+                (" + )", ")"),
+                (" +)", ")"),
+                ("dyn + ", "dyn "),
+                ("impl + ", "impl "),
+                ("for<> ", ""),
+                ("for<>", ""),
+                ("<>", ""),
+            ] {
+                s = s.replace(from, to);
+            }
+            if let Some(t) = s.strip_suffix(" +") {
+                s = t.to_string();
+            }
+            if s.len() == before {
+                break;
+            }
+        }
+        NormalizedType(s)
+    }
 }
 
 // SEAM(typed-node-kind-migration): raw `.kind()` comparisons against Go's
@@ -842,17 +1027,19 @@ fn walk(
     cfg: &LangSymbolConfig,
     source: &str,
     package_path: &str,
+    prod: Option<&RustProdContext>,
     out: &mut Vec<SymbolNode>,
 ) {
     if language == Language::Go && GoKind::of(node) == GoKind::TypeDeclaration {
         go_type_declaration_symbols(node, source, package_path, out);
-    } else if let Some(symbol) = classify_node(node, language, cfg, source, package_path) {
+    } else if let Some(mut symbol) = classify_node(node, language, cfg, source, package_path) {
+        symbol.is_test_code = prod.is_some_and(|ctx| !ctx.is_production(node));
         out.push(symbol);
     }
 
     let mut cursor = node.walk();
     for child in node.children(&mut cursor) {
-        walk(child, language, cfg, source, package_path, out);
+        walk(child, language, cfg, source, package_path, prod, out);
     }
 }
 
@@ -871,12 +1058,15 @@ pub fn extract_symbols_for_file(
 ) -> Vec<SymbolNode> {
     let cfg = lang_symbol_config(language);
     let mut symbols = Vec::new();
+    let prod = (language == Language::Rust)
+        .then(|| RustProdContext::new(tree.root_node(), source.as_bytes()));
     walk(
         tree.root_node(),
         language,
         &cfg,
         source,
         package_path,
+        prod.as_ref(),
         &mut symbols,
     );
     symbols
@@ -3408,6 +3598,205 @@ func f(int, string) {}
     fn params_empty_for_unsupported_languages() {
         let symbols = extract(Language::Python, "def f(a, b):\n    pass\n", "pkg");
         assert!(pairs(&symbols, "f").is_empty());
+    }
+
+    fn rust_pairs(src: &str, name: &str) -> Vec<(String, String)> {
+        find_by_name(&extract(Language::Rust, src, "pkg"), name)
+            .params
+            .clone()
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn extract_params_should_SkipSelfAndNormalizeLifetimes_When_RustFnParsed() {
+        let got = rust_pairs(
+            "fn f(&self, cfg: &'a Config, (a, b): (i32, i32), mut n: u32) {}",
+            "f",
+        );
+        assert_eq!(
+            got,
+            vec![
+                pair("cfg", "&Config"),
+                pair("<pattern#1>", "(i32, i32)"),
+                pair("n", "u32")
+            ]
+        );
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn extract_params_should_NotPanic_When_PatternOrClosureParams() {
+        let src = "fn g(_: u8, &(a, b): &(u8, u8), S { x, .. }: S, self_: u8) {\n\
+                   let c = |p: u8, (q, r): (u8, u8)| p; }\n\
+                   impl X { fn h(self: Box<Self>, v: &'a mut Vec<u8>) {} fn k(mut self) {} }\n\
+                   trait T { fn d(&mut self, z: u8) {} fn s(&self, w: u8); }";
+        let g = rust_pairs(src, "g");
+        assert_eq!(g[0].0, "<pattern#0>");
+        assert_eq!(g[1].0, "<pattern#1>");
+        assert_eq!(g[2].0, "<pattern#2>");
+        assert_eq!(g[3], pair("self_", "u8"));
+        assert_eq!(rust_pairs(src, "h"), vec![pair("v", "&mut Vec<u8>")]);
+        assert!(rust_pairs(src, "k").is_empty());
+        assert_eq!(rust_pairs(src, "d"), vec![pair("z", "u8")]);
+        // A bodiless trait declaration yields no symbol at all.
+        let symbols = extract(Language::Rust, src, "pkg");
+        assert!(symbols.iter().all(|s| s.name != "s"));
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn normalized_type_should_EraseLifetimes_When_AnyTypeShape() {
+        for (raw, want) in [
+            ("&'a Config", "&Config"),
+            ("&'a mut Config", "&mut Config"),
+            ("&'static str", "&str"),
+            ("&mut Formatter<'_>", "&mut Formatter"),
+            ("&mut Formatter<'x>", "&mut Formatter"),
+            ("Foo<'a, T>", "Foo<T>"),
+            ("Foo<T, 'a>", "Foo<T>"),
+            ("Foo<T, 'a, U>", "Foo<T, U>"),
+            ("Foo<'a, 'b>", "Foo"),
+            ("Box<dyn Trait + 'a>", "Box<dyn Trait>"),
+            ("&'a (dyn Trait + 'a)", "&(dyn Trait)"),
+            (
+                "impl Iterator<Item = &'a u8> + 'a",
+                "impl Iterator<Item = &u8>",
+            ),
+            (
+                "Box<dyn for<'a> Fn(&'a T) -> &'a U>",
+                "Box<dyn Fn(&T) -> &U>",
+            ),
+            ("Option<&'a [T]>", "Option<&[T]>"),
+            ("u32", "u32"),
+            ("Foo<'a'>", "Foo<'a'>"),
+        ] {
+            assert_eq!(NormalizedType::from_rust(raw).0, want, "{raw}");
+        }
+        assert_eq!(
+            NormalizedType::from_rust("&mut Formatter<'_>"),
+            NormalizedType::from_rust("&mut Formatter<'x>")
+        );
+    }
+
+    const PROVENANCE_SRC: &str = "#[cfg(test)] mod t { fn helper(a: u8, b: u8) {} }\n\
+        impl Display for X { fn fmt(&self, f: &mut Formatter) -> fmt::Result { Ok(()) } }\n\
+        trait T { fn d(&self) { } fn decl(&self); }\n\
+        impl X { fn id(&self) -> u32 { self.id } fn k() -> u8 { 1 } fn c() -> Self { Self::new() } }\n";
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn symbol_provenance_should_PopulateFlags_When_RustModelBuilt() {
+        let symbols = extract(Language::Rust, PROVENANCE_SRC, "pkg");
+        let helper = find_by_name(&symbols, "helper");
+        assert!(helper.is_test_code && !helper.in_trait_impl);
+        let fmt = find_by_name(&symbols, "fmt");
+        assert!(fmt.in_trait_impl && !fmt.is_test_code && !fmt.accesses_self);
+        assert_eq!(fmt.via_trait.as_deref(), Some("Display"));
+        assert_eq!(
+            (fmt.kind, fmt.parent.as_deref()),
+            (SymbolKind::Method, Some("X"))
+        );
+        let d = find_by_name(&symbols, "d");
+        assert!(d.in_trait_default && !d.in_trait_impl && d.via_trait.is_none());
+        assert_eq!(
+            (d.kind, d.parent.as_deref()),
+            (SymbolKind::Function, Some("T"))
+        );
+        assert_eq!(d.id, "pkg::T.d");
+        assert!(symbols.iter().all(|s| s.name != "decl"));
+        assert!(find_by_name(&symbols, "id").accesses_self);
+        assert!(!find_by_name(&symbols, "k").accesses_self);
+        assert!(find_by_name(&symbols, "c").accesses_self);
+        let id = find_by_name(&symbols, "id");
+        assert!(!id.in_trait_impl && !id.in_trait_default && id.via_trait.is_none());
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn symbol_provenance_should_KeepTraitsApart_When_SameFnNameAcrossImpls() {
+        let src = "impl fmt::Display for A { fn fmt(&self, f: &mut F) -> R { x } }\n\
+                   impl Debug for B { fn fmt(&self, f: &mut F) -> R { x } }\n\
+                   impl From<u8> for A { fn from(v: u8) -> Self { A } }\n\
+                   impl From<u16> for A { fn from(v: u16) -> Self { A } }\n\
+                   impl A { fn one(&self) {} }\nimpl A { fn two(&self) {} }\n\
+                   #[derive(Debug, Clone)] struct S;\n\
+                   macro_rules! m { () => { impl Q for Z { fn gen(&self) {} } } }\n\
+                   m!();\n";
+        let symbols = extract(Language::Rust, src, "pkg");
+        let via: Vec<_> = symbols
+            .iter()
+            .filter(|s| s.kind == SymbolKind::Method)
+            .map(|s| (s.name.as_str(), s.parent.as_deref(), s.via_trait.as_deref()))
+            .collect();
+        assert_eq!(
+            via,
+            vec![
+                ("fmt", Some("A"), Some("Display")),
+                ("fmt", Some("B"), Some("Debug")),
+                ("from", Some("A"), Some("From<u8>")),
+                ("from", Some("A"), Some("From<u16>")),
+                ("one", Some("A"), None),
+                ("two", Some("A"), None),
+            ]
+        );
+        // Derive attributes and macro-generated impls produce no symbol.
+        assert!(symbols.iter().all(|s| s.name != "gen"));
+        assert!(
+            symbols
+                .iter()
+                .filter(|s| s.kind != SymbolKind::Method)
+                .all(|s| s.via_trait.is_none() && !s.in_trait_impl)
+        );
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn symbol_provenance_should_FlagTestCode_When_TestFnOutsideCfgModule() {
+        let src =
+            "#[test] fn t() {}\nfn prod() {}\n#[cfg(all(test, unix))] mod m { fn inner() {} }\n";
+        let symbols = extract(Language::Rust, src, "pkg");
+        assert!(find_by_name(&symbols, "t").is_test_code);
+        assert!(find_by_name(&symbols, "inner").is_test_code);
+        assert!(!find_by_name(&symbols, "prod").is_test_code);
+        let go = extract(Language::Go, "package p\nfunc F() {}\n", "pkg");
+        assert!(!go[0].is_test_code && go[0].via_trait.is_none() && !go[0].accesses_self);
+    }
+
+    /// Task 1.2c benchmark: symbol extraction (provenance, `accesses_self`) on a servo-sized
+    /// file (largest servo `.rs` is 294,558 bytes). Loose bound; the release time is recorded
+    /// in docs/backtesting.md.
+    #[test]
+    #[allow(non_snake_case)]
+    fn extract_symbols_should_Finish_When_ServoSizedRustFile() {
+        let mut src = String::new();
+        let mut i = 0;
+        while src.len() < 300_000 {
+            src.push_str(&format!(
+                "impl Display for S{i} {{ fn fmt(&self, f: &mut F) -> R {{ self.a + {i} }} }}\n\
+                 impl S{i} {{ fn g(&self, x: &'a u8) -> u8 {{ Self::h(x) }} }}\n\
+                 #[cfg(test)]\nmod t{i} {{ #[test] fn t() {{ assert_eq!(1, 1); }} }}\n"
+            ));
+            i += 1;
+        }
+        let tree = GrammarCache::new()
+            .parse(Language::Rust, &src)
+            .expect("within caps");
+        let start = std::time::Instant::now();
+        let symbols = extract_symbols_for_file(Language::Rust, &src, &tree, "pkg");
+        let elapsed = start.elapsed();
+        eprintln!("extract_symbols: {} symbols in {elapsed:?}", symbols.len());
+        assert!(symbols.iter().any(|s| s.accesses_self && s.in_trait_impl));
+        assert!(symbols.iter().any(|s| s.is_test_code));
+        assert!(elapsed < std::time::Duration::from_secs(30), "{elapsed:?}");
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn textual_self_scan_should_FinishWithinCap_When_NestedFnsEachRescanBody() {
+        let start = std::time::Instant::now();
+        let src = crate::test_support::adversarial::nested_fns_with_self(120);
+        assert!(extract_all_rust(&src) > 100);
+        assert!(start.elapsed() < std::time::Duration::from_secs(30));
     }
 
     fn constant_return(language: Language, src: &str, name: &str) -> bool {

@@ -104,6 +104,25 @@ pub struct SymbolNode {
     /// (pull-up checkers). `None` where not populated; `#[serde(default)]` for old caches.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub end_line: Option<usize>,
+    /// The five Rust provenance fields below are omitted from JSON when unset, so non-Rust
+    /// `arch-export` output stays byte-identical.
+    /// Rust: inside an `impl Trait for X` block, so the signature is fixed by the trait.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub in_trait_impl: bool,
+    /// Rust: inside `#[cfg(test)]`/`#[test]` code (`RustProdContext`); path-based test-file
+    /// detection cannot see inline test modules.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_test_code: bool,
+    /// Rust: the implemented trait (`Display` for `impl fmt::Display for X`), generic args kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub via_trait: Option<String>,
+    /// Rust: a `Function` with a body declared inside a `trait`; `parent` is the trait.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub in_trait_default: bool,
+    /// Rust: the body textually contains `self.` or `Self::` (accessor/field exclusion for
+    /// `pull-up-method`; `field_access_supports` is Go-only).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub accesses_self: bool,
 }
 
 /// One package/module-directory node in `ArchModel` — a path (matching `ImportGraph`'s
@@ -1497,6 +1516,11 @@ mod tests {
             delegation_field: None,
             params: vec![],
             used_as_value: false,
+            in_trait_impl: false,
+            is_test_code: false,
+            via_trait: None,
+            in_trait_default: false,
+            accesses_self: false,
             end_line: None,
         }
     }
@@ -1649,6 +1673,11 @@ mod tests {
             delegation_field: None,
             params: vec![],
             used_as_value: false,
+            in_trait_impl: false,
+            is_test_code: false,
+            via_trait: None,
+            in_trait_default: false,
+            accesses_self: false,
             end_line: None,
         };
 
@@ -2425,6 +2454,11 @@ mod tests {
             delegation_field: None,
             params: vec![],
             used_as_value: false,
+            in_trait_impl: false,
+            is_test_code: false,
+            via_trait: None,
+            in_trait_default: false,
+            accesses_self: false,
             end_line: None,
         });
         let mut pkg_b = empty_package("b");
@@ -2441,6 +2475,11 @@ mod tests {
             delegation_field: None,
             params: vec![],
             used_as_value: false,
+            in_trait_impl: false,
+            is_test_code: false,
+            via_trait: None,
+            in_trait_default: false,
+            accesses_self: false,
             end_line: None,
         });
 
@@ -2484,6 +2523,11 @@ mod tests {
             delegation_field: None,
             params: vec![],
             used_as_value: false,
+            in_trait_impl: false,
+            is_test_code: false,
+            via_trait: None,
+            in_trait_default: false,
+            accesses_self: false,
             end_line: None,
         });
         let api_pkg = empty_package("server/api");
@@ -2528,6 +2572,11 @@ mod tests {
             delegation_field: None,
             params: vec![],
             used_as_value: false,
+            in_trait_impl: false,
+            is_test_code: false,
+            via_trait: None,
+            in_trait_default: false,
+            accesses_self: false,
             end_line: None,
         });
         let api_pkg = empty_package("server/api");
@@ -2807,6 +2856,11 @@ mod tests {
             delegation_field: None,
             params: vec![],
             used_as_value: false,
+            in_trait_impl: false,
+            is_test_code: false,
+            via_trait: None,
+            in_trait_default: false,
+            accesses_self: false,
             end_line: None,
         });
         packages.insert("example.com/app/other".to_string(), other_pkg);
@@ -2828,6 +2882,11 @@ mod tests {
             delegation_field: None,
             params: vec![],
             used_as_value: false,
+            in_trait_impl: false,
+            is_test_code: false,
+            via_trait: None,
+            in_trait_default: false,
+            accesses_self: false,
             end_line: None,
         });
         packages.insert("somepkg".to_string(), decoy_pkg);
@@ -2883,6 +2942,11 @@ mod tests {
             delegation_field: None,
             params: vec![],
             used_as_value: false,
+            in_trait_impl: false,
+            is_test_code: false,
+            via_trait: None,
+            in_trait_default: false,
+            accesses_self: false,
             end_line: None,
         });
         packages.insert("elsewhere".to_string(), elsewhere);
@@ -2929,6 +2993,11 @@ mod tests {
             delegation_field: None,
             params: vec![],
             used_as_value: false,
+            in_trait_impl: false,
+            is_test_code: false,
+            via_trait: None,
+            in_trait_default: false,
+            accesses_self: false,
             end_line: None,
         });
         packages.insert("app".to_string(), pkg);

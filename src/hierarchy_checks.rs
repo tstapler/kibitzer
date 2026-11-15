@@ -51,7 +51,15 @@ pub(crate) fn is_ignorable_file(model: &ArchModel, file: &std::path::Path) -> bo
         })
 }
 
-/// Non-test methods declared directly on `type_name` in `pkg`.
+/// A symbol in an ignorable file, or Rust test code (`cfg(test)`/`#[test]`), which no path
+/// reveals.
+pub(crate) fn is_ignorable_symbol(model: &ArchModel, s: &SymbolNode) -> bool {
+    s.is_test_code || is_ignorable_file(model, &s.file)
+}
+
+/// Non-test methods declared directly on `type_name` in `pkg`. Inherent and trait-impl methods
+/// of one type are both returned; callers that compare by name should also compare
+/// `SymbolNode::via_trait` so Display `fmt` and Debug `fmt` are not merged.
 pub(crate) fn methods_of<'a>(
     model: &ArchModel,
     pkg: &'a PackageNode,
@@ -60,7 +68,7 @@ pub(crate) fn methods_of<'a>(
     pkg.symbols
         .iter()
         .filter(|s| s.kind == SymbolKind::Method && s.parent.as_deref() == Some(type_name))
-        .filter(|s| !is_ignorable_file(model, &s.file))
+        .filter(|s| !is_ignorable_symbol(model, s))
         .collect()
 }
 
@@ -202,6 +210,11 @@ pub(crate) mod fixtures {
             delegation_field: None,
             params: vec![],
             used_as_value: false,
+            in_trait_impl: false,
+            is_test_code: false,
+            via_trait: None,
+            in_trait_default: false,
+            accesses_self: false,
             end_line: None,
         }
     }
@@ -310,5 +323,21 @@ mod tests {
             .map(|s| s.name.clone())
             .collect();
         assert_eq!(names, vec!["Keep"]);
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn methods_of_should_OmitRustTestCode_When_InlineCfgTestModule() {
+        let mut prod = sym("pkg", "Prod", SymbolKind::Method, Some("T"));
+        prod.file = PathBuf::from("/repo/src/a.rs");
+        let mut inline_test = sym("pkg", "InTest", SymbolKind::Method, Some("T"));
+        inline_test.file = PathBuf::from("/repo/src/a.rs");
+        inline_test.is_test_code = true;
+        let m = model(vec![prod, inline_test], vec![]);
+        let names: Vec<_> = methods_of(&m, &m.packages["pkg"], "T")
+            .iter()
+            .map(|s| s.name.clone())
+            .collect();
+        assert_eq!(names, vec!["Prod"]);
     }
 }
