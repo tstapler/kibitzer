@@ -1,0 +1,135 @@
+#!/usr/bin/env bash
+# Self-tests for scripts/rust-backtest.sh and scripts/registry-diff-gate.sh (validation.md rows
+# for Story 1.6). Usage: scripts/rust-backtest-selftest.sh [backtest|gate|all]
+# Uses KIBITZER_BIN (default: release build of the current tree) on tiny fixture repos; no
+# corpus clone is touched.
+set -euo pipefail
+
+SELF_DIR=$(dirname "${BASH_SOURCE[0]}")
+# shellcheck source=scripts/rust-backtest.sh
+source "$SELF_DIR/rust-backtest.sh"
+
+WORK=$(mktemp -d "$BT_CACHE/selftest.XXXXXX" 2>/dev/null || { mkdir -p "$BT_CACHE" && mktemp -d "$BT_CACHE/selftest.XXXXXX"; })
+trap 'rm -rf "$WORK"' EXIT
+FAILED=0
+pass() { echo "PASS $1"; }
+fail() { echo "FAIL $1: $2"; FAILED=1; }
+expect() { # expect <name> <description> <command...>: passes when the command succeeds
+  local name=$1 what=$2
+  shift 2
+  if "$@"; then pass "$name"; else fail "$name" "$what"; fi
+}
+
+git_fixture() { # git_fixture <dir>: commits everything under <dir>
+  git -C "$1" init -q
+  git -C "$1" add -A
+  git -C "$1" -c user.name=selftest -c user.email=selftest@example.invalid commit -qm fixture
+}
+
+# A tiny repo whose Rust file trips syntax-rules-rust (magic literal), at CODE_ROOT/fix/proj.
+make_corpus() {
+  local repo=$WORK/code/fix/proj
+  mkdir -p "$repo/src" "$repo/target" "$repo/third_party" "$repo/tests" "$repo/.kibitzer"
+  printf 'fn f(x: i32) -> i32 {\n    if x > 4242 { return 4242 + 1717; }\n    x * 4242 + 1717 - 4242\n}\n' >"$repo/src/a.rs"
+  printf 'fn t() {}\n' | tee "$repo/target/x.rs" "$repo/third_party/y.rs" "$repo/tests/z.rs" >/dev/null
+  printf '{"checks":[{"name":"planted","command":"touch %s/SENTINEL","severity":"advisory"}]}\n' "$WORK" >"$repo/.kibitzer/inspect.json"
+  git_fixture "$repo"
+  export CODE_ROOT=$WORK/code
+}
+
+count_check() { grep -c " — $1: " "$2" || true; }
+
+test_enumeration() {
+  local snap
+  snap=$(bt_snapshot fix/proj 2>/dev/null)
+  [ -f "$snap/src/a.rs" ] && [ ! -e "$snap/target" ] && [ ! -e "$snap/third_party" ] && [ ! -e "$snap/tests" ] && [ ! -e "$snap/.kibitzer" ]
+}
+
+test_clone_missing() {
+  # shellcheck disable=SC2016  # $1 and $CODE_ROOT expand inside the generated stub
+  printf '#!/usr/bin/env bash\necho "$1" >"%s/clone-called"\nmkdir -p "$CODE_ROOT/$1/.git"\n' "$WORK" >"$WORK/clone-stub.sh"
+  chmod +x "$WORK/clone-stub.sh"
+  BT_CLONE_CMD=$WORK/clone-stub.sh bt_require_repo absent/repo 2>/dev/null && [ "$(cat "$WORK/clone-called")" = absent/repo ]
+}
+
+# The planted `command` check must not run through the harness invocation, and MUST run through
+# a plain `kibitzer run` (negative control: proves the plant is live and the test not vacuous).
+test_sentinel() {
+  local repo=$CODE_ROOT/fix/proj
+  rm -f "$WORK/SENTINEL"
+  bt_run "$BIN" sentinel-harness "$BT_CORPUS_CONFIG" "$repo" "$WORK/sentinel"
+  [ ! -e "$WORK/SENTINEL" ] || { echo "sentinel created by the harness invocation" >&2; return 1; }
+  (cd "$WORK" && "$BIN" run "$repo" >/dev/null 2>&1) || true
+  [ -e "$WORK/SENTINEL" ] || { echo "negative control: plain run did not execute the planted check" >&2; return 1; }
+  rm -f "$WORK/SENTINEL"
+}
+
+# Wrapper "build" that runs the real binary but drops syntax-rules-rust lines and appends a
+# synthetic finding of a second check, so the pair differs in exactly two named checks.
+make_different_build() {
+  # shellcheck disable=SC2016  # the wrapper's $@ and $1 are meant to expand when it runs
+  printf '#!/usr/bin/env bash\n"%s" "$@" | grep -v " — syntax-rules-rust: "\n[ "$1" = run ] && echo "[advisory] x — synthetic-extra: only in head"\nexit 0\n' "$BIN" >"$WORK/different-bin"
+  chmod +x "$WORK/different-bin"
+}
+
+run_pair() { # run_pair <base-bin> <head-bin> <tag>
+  local snap
+  snap=$(bt_snapshot fix/proj 2>/dev/null)
+  bt_run "$1" "$3-base" "$BT_CORPUS_CONFIG" "$snap" "$WORK/$3.base"
+  bt_run "$2" "$3-head" "$BT_CORPUS_CONFIG" "$snap" "$WORK/$3.head"
+  PAIR_SNAP=$snap
+}
+
+test_known_different_pair() {
+  run_pair "$BIN" "$WORK/different-bin" different
+  [ "$(cat "$WORK/different.base.cache")" != "$(cat "$WORK/different.head.cache")" ] || { echo "builds shared a cache dir" >&2; return 1; }
+  ! bt_diff fixture "$WORK/different.base.out" "$WORK/different.head.out" "$PAIR_SNAP" /dev/null >"$WORK/different.report" 2>&1 \
+    && grep -q "DIFF syntax-rules-rust" "$WORK/different.report" && grep -q "DIFF synthetic-extra" "$WORK/different.report"
+}
+
+test_identical_pair() {
+  run_pair "$BIN" "$BIN" identical
+  bt_diff fixture "$WORK/identical.base.out" "$WORK/identical.head.out" "$PAIR_SNAP" /dev/null >/dev/null
+}
+
+# Gate semantics, all with the fixture repo as the whole corpus and --no-assessment off.
+gate() { # gate <expected-file> [extra args]
+  local expected=$1
+  shift
+  BT_OUT=$WORK/gate-out-$RANDOM bash "$SELF_DIR/registry-diff-gate.sh" "$expected" --base-bin "$BASE_BIN" --head-bin "$HEAD_BIN" --repos fix/proj "$@" >"$WORK/gate.log" 2>&1
+}
+
+test_gate_empty_fails() { : >"$WORK/empty.txt"; ! gate "$WORK/empty.txt" --no-assessment && grep -q "UNLISTED" "$WORK/gate.log"; }
+test_gate_partial_fails() {
+  printf 'syntax-rules-rust  # only one of the two differences\n' >"$WORK/partial.txt"
+  ! gate "$WORK/partial.txt" --no-assessment && grep -q "synthetic-extra.*UNLISTED" "$WORK/gate.log" && grep -q "syntax-rules-rust.*(listed)" "$WORK/gate.log"
+}
+test_gate_listed_passes() {
+  printf 'syntax-rules-rust fix/proj  # removed by the wrapper\nsynthetic-extra  # added by the wrapper\n' >"$WORK/listed.txt"
+  gate "$WORK/listed.txt" --no-assessment && grep -q "GATE PASS" "$WORK/gate.log"
+}
+test_gate_identical_passes() { HEAD_BIN=$BIN BASE_BIN=$BIN gate "$WORK/empty.txt" && grep -q "no difference" "$WORK/gate.log"; }
+
+main() {
+  local which=${1:-all}
+  BIN=${KIBITZER_BIN:-$(bt_build_head)}
+  make_corpus
+  make_different_build
+  if [ "$which" != gate ]; then
+    expect enumeration_should_ExcludeTargetAndThirdParty_When_ServoScanned "excluded dir present in snapshot" test_enumeration
+    expect corpus_script_should_CloneMissingRepos_When_CorpusRepoAbsent "clone not triggered" test_clone_missing
+    expect corpus_run_should_NotExecuteClonedRepoCommandCheck_When_InspectJsonHasCommand "sentinel check wrong" test_sentinel
+    expect baseline_diff_should_BeNonEmpty_When_BuildsDifferButShareCrateVersion "pair diff empty or caches shared" test_known_different_pair
+    expect identical_builds_should_ProduceEmptyDiff_When_CachesAreIsolated "identical pair differs" test_identical_pair
+  fi
+  if [ "$which" != backtest ]; then
+    BASE_BIN=$BIN HEAD_BIN=$WORK/different-bin
+    expect registry_diff_gate_should_Fail_When_ExpectedDiffEmptyAndBuildsDiffer "gate passed vacuously" test_gate_empty_fails
+    expect registry_diff_gate_should_Fail_When_OnlyPartOfTheDiffIsListed "unlisted diff tolerated" test_gate_partial_fails
+    expect registry_diff_gate_should_Pass_When_OnlyListedChecksDiffer "listed diff rejected" test_gate_listed_passes
+    expect registry_diff_gate_should_Pass_When_BuildsIdenticalAndExpectedEmpty "identical rejected" test_gate_identical_passes
+  fi
+  if [ "$FAILED" = 0 ]; then echo "ALL SELF-TESTS PASSED"; else echo "SELF-TESTS FAILED"; return 1; fi
+}
+
+main "$@"
