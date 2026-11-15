@@ -1,0 +1,267 @@
+//! Day-one `RUST_FIXTURES` (ADR-002): one positive Rust fixture per `Supported` row, so the
+//! guard proves each row fires rather than trusting its classification.
+//!
+//! Duplicate-code fixtures repeat real function bodies, never `use` blocks, so the guard does
+//! not "prove" support through the import-block false positive tracked in issue #102.
+
+use crate::architecture_checks::ArchFinding;
+use crate::checker::Finding;
+use crate::config::{ArchitectureConfig, Component};
+use crate::test_support::{TempRepo, check_rust_source};
+
+pub(super) type Fixture = fn() -> usize;
+
+/// `(row name, fixture)`; the fixture returns the finding count (0 fails the guard).
+pub(super) static RUST_FIXTURES: &[(&str, Fixture)] = &[
+    ("duplicate-code", duplicate_code),
+    ("duplicate-code-cross-file", duplicate_code_cross_file),
+    ("duplicate-code-fuzzy", duplicate_code_fuzzy),
+    ("rust-file-size", rust_file_size),
+    ("syntax-rules-rust", syntax_rules_rust),
+    ("comment-quality-rust", comment_quality_rust),
+    ("inline-ignore", inline_ignore),
+    ("import-cycles", import_cycles),
+    ("instability", instability),
+    ("coupling", coupling),
+    ("component-deps", component_deps),
+    ("dip-concrete-coupling", dip_concrete_coupling),
+];
+
+const SUM_BODY: &str = "    let mut total = 0u64;\n    for item in items.iter() {\n        if item.enabled {\n            total += item.weight as u64;\n        }\n    }\n    total\n";
+
+fn sum_fn(name: &str) -> String {
+    format!("pub fn {name}(items: &[Item]) -> u64 {{\n{SUM_BODY}}}\n\n")
+}
+
+fn three_sums_one_file() -> String {
+    format!(
+        "pub struct Item {{ pub enabled: bool, pub weight: u32 }}\n\n{}{}{}",
+        sum_fn("sum_a"),
+        sum_fn("sum_b"),
+        sum_fn("sum_c")
+    )
+}
+
+fn per_file(name: &str, src: &str) -> usize {
+    let checker = crate::checker::lookup(name).expect("checker registered");
+    check_rust_source(checker.as_ref(), src)
+        .expect("checker runs")
+        .len()
+}
+
+fn on_disk(name: &str, files: &[(&str, &str)], rel: &str) -> Vec<Finding> {
+    TempRepo::new("rust-parity-file", files)
+        .run_file_checker(name, rel)
+        .expect("checker runs")
+}
+
+fn duplicate_code() -> usize {
+    let src = three_sums_one_file();
+    on_disk("duplicate-code", &[("src/lib.rs", &src)], "src/lib.rs").len()
+}
+
+fn duplicate_code_fuzzy() -> usize {
+    let a = |n: &str, lit: &str| {
+        format!(
+            "pub fn {n}(conn: &Conn) -> Vec<Row> {{\n    let mut rows = Vec::new();\n    for id in conn.ids(\"{lit}\") {{\n        let row = conn.fetch(id, \"{lit}\");\n        rows.push(row);\n    }}\n    rows\n}}\n\n"
+        )
+    };
+    let src = format!(
+        "{}{}{}",
+        a("active", "active"),
+        a("pending", "pending"),
+        a("closed", "closed")
+    );
+    on_disk(
+        "duplicate-code-fuzzy",
+        &[("src/lib.rs", &src)],
+        "src/lib.rs",
+    )
+    .len()
+}
+
+/// Cross-file needs the persistent index isolated from the user's real cache.
+fn duplicate_code_cross_file() -> usize {
+    let _isolation = crate::backtest::IndexIsolation::new();
+    let src = format!(
+        "{}{}",
+        "pub struct Item { pub enabled: bool, pub weight: u32 }\n\n",
+        sum_fn("sum_all")
+    );
+    let repo = TempRepo::new(
+        "rust-parity-xfile",
+        &[("src/a.rs", &src), ("src/b.rs", &src), ("src/c.rs", &src)],
+    );
+    for rel in ["src/a.rs", "src/b.rs"] {
+        repo.run_file_checker("duplicate-code-cross-file", rel)
+            .expect("checker runs");
+    }
+    repo.run_file_checker("duplicate-code-cross-file", "src/c.rs")
+        .expect("checker runs")
+        .len()
+}
+
+fn rust_file_size() -> usize {
+    per_file("rust-file-size", &"fn f() {}\n".repeat(600))
+}
+
+pub(super) const MAGIC_LITERAL_SRC: &str =
+    "fn f() {\n    g(86400);\n    g(86400);\n    g(86400);\n}\n";
+
+fn syntax_rules_rust() -> usize {
+    per_file("syntax-rules-rust", MAGIC_LITERAL_SRC)
+}
+
+fn comment_quality_rust() -> usize {
+    per_file(
+        "comment-quality-rust",
+        "/// This seamlessly leverages a robust approach.\nfn f() {}\n",
+    )
+}
+
+fn inline_ignore() -> usize {
+    on_disk(
+        "inline-ignore",
+        &[("src/lib.rs", "// kibitzer:ignore\nfn f() {}\n")],
+        "src/lib.rs",
+    )
+    .len()
+}
+
+const CARGO: (&str, &str) = ("Cargo.toml", "[package]\nname = \"app\"\n");
+
+fn run(repo: &TempRepo, name: &str, config: &ArchitectureConfig) -> Vec<ArchFinding> {
+    repo.run_registry_entry(name, config).expect("check runs")
+}
+
+fn import_cycles() -> usize {
+    let repo = TempRepo::new(
+        "rust-parity-cycle",
+        &[
+            CARGO,
+            ("src/lib.rs", "mod a;\nmod b;\n"),
+            ("src/a.rs", "use crate::b;\n\npub fn f() { b::g(); }\n"),
+            ("src/b.rs", "use crate::a;\n\npub fn g() { a::f(); }\n"),
+        ],
+    );
+    run(&repo, "import-cycles", &ArchitectureConfig::default()).len()
+}
+
+fn coupling() -> usize {
+    let hub: String = (1..=11)
+        .map(|i| format!("use crate::m{i};\n"))
+        .collect::<String>()
+        + "\npub fn run() {}\n";
+    let leaves: Vec<(String, &str)> = (1..=11)
+        .map(|i| (format!("src/m{i}.rs"), "pub fn f() {}\n"))
+        .collect();
+    let mut files: Vec<(&str, &str)> = vec![CARGO, ("src/hub.rs", &hub), ("src/lib.rs", "")];
+    files.extend(leaves.iter().map(|(p, c)| (p.as_str(), *c)));
+    let repo = TempRepo::new("rust-parity-coupling", &files);
+    run(&repo, "coupling", &ArchitectureConfig::default()).len()
+}
+
+/// `ui` and `db` modules where the lower layer reaches back into the higher one.
+fn two_module_repo() -> TempRepo {
+    TempRepo::new(
+        "rust-parity-layers",
+        &[
+            CARGO,
+            ("src/lib.rs", "mod ui;\nmod db;\n"),
+            (
+                "src/ui.rs",
+                "use crate::db;\n\npub fn render() { db::load(); }\n",
+            ),
+            (
+                "src/db.rs",
+                "use crate::ui;\n\npub fn load() { ui::render(); }\n",
+            ),
+        ],
+    )
+}
+
+fn component_deps() -> usize {
+    let config = ArchitectureConfig {
+        components: vec![
+            Component {
+                name: "ui".to_string(),
+                paths: vec!["app::ui".to_string()],
+            },
+            Component {
+                name: "db".to_string(),
+                paths: vec!["app::db".to_string()],
+            },
+        ],
+        dependency_rules: vec![crate::config::DependencyRule {
+            component: "db".to_string(),
+            may_depend_on: None,
+            deny_depend_on: vec!["ui".to_string()],
+        }],
+        ..Default::default()
+    };
+    run(&two_module_repo(), "component-deps", &config)
+        .iter()
+        .filter(|f| f.file.is_some())
+        .count()
+}
+
+/// A concrete (struct-only) module that several others import: the "zone of pain".
+fn zone_of_pain_repo() -> TempRepo {
+    let users: Vec<(String, String)> = (1..=4)
+        .map(|i| {
+            (
+                format!("src/user{i}.rs"),
+                "use crate::core;\n\npub fn go() { let _ = core::Core; }\n".to_string(),
+            )
+        })
+        .collect();
+    let mut files: Vec<(&str, &str)> = vec![
+        CARGO,
+        ("src/lib.rs", ""),
+        ("src/core.rs", "pub struct Core;\npub struct Other;\n"),
+    ];
+    files.extend(users.iter().map(|(p, c)| (p.as_str(), c.as_str())));
+    TempRepo::new("rust-parity-pain", &files)
+}
+
+fn instability() -> usize {
+    run(
+        &zone_of_pain_repo(),
+        "instability",
+        &ArchitectureConfig::default(),
+    )
+    .len()
+}
+
+fn dip_concrete_coupling() -> usize {
+    let repo = TempRepo::new(
+        "rust-parity-dip",
+        &[
+            CARGO,
+            ("src/lib.rs", ""),
+            ("src/concrete.rs", "pub struct Concrete;\n"),
+            (
+                "src/stable_user1.rs",
+                "use crate::stable;\n\npub fn f() { let _ = stable::Stable; }\n",
+            ),
+            (
+                "src/stable_user2.rs",
+                "use crate::stable;\n\npub fn f() { let _ = stable::Stable; }\n",
+            ),
+            (
+                "src/stable_user3.rs",
+                "use crate::stable;\n\npub fn f() { let _ = stable::Stable; }\n",
+            ),
+            (
+                "src/stable.rs",
+                "use crate::concrete;\n\npub struct Stable;\n\npub fn g() { let _ = concrete::Concrete; }\n",
+            ),
+        ],
+    );
+    run(
+        &repo,
+        "dip-concrete-coupling",
+        &ArchitectureConfig::default(),
+    )
+    .len()
+}

@@ -66,6 +66,8 @@ mod remove_subclass;
 mod root_cause_clusters;
 mod run;
 mod run_context;
+#[allow(dead_code)] // consumed at runtime from Story 1.8
+mod rust_parity;
 mod rust_syntax;
 mod schema;
 mod scope;

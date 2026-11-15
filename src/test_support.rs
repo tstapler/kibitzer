@@ -167,6 +167,92 @@ pub(crate) fn unique_temp_dir(label: &str) -> PathBuf {
     dir
 }
 
+/// A temp git-shaped repo built from `(relative path, contents)` pairs, for model and
+/// whole-repo checks that need real files on disk (ADR-002's day-one fixtures). Removed on drop.
+pub(crate) struct TempRepo {
+    root: PathBuf,
+    files: Vec<PathBuf>,
+}
+
+impl TempRepo {
+    pub(crate) fn new(label: &str, files: &[(&str, &str)]) -> Self {
+        let root = unique_temp_dir(label);
+        std::fs::create_dir_all(root.join(".git")).unwrap();
+        let mut written = Vec::new();
+        for (rel, contents) in files {
+            let path = root.join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, contents).unwrap();
+            written.push(path);
+        }
+        Self {
+            root,
+            files: written,
+        }
+    }
+
+    pub(crate) fn root(&self) -> &Path {
+        &self.root
+    }
+
+    pub(crate) fn files(&self) -> &[PathBuf] {
+        &self.files
+    }
+
+    /// Runs the whole-repo checker registered as `name` (any of the four registries) over
+    /// this repo, the same dispatch `check::run_architecture_check` uses.
+    pub(crate) fn run_registry_entry(
+        &self,
+        name: &str,
+        config: &crate::config::ArchitectureConfig,
+    ) -> Result<Vec<crate::architecture_checks::ArchFinding>> {
+        use crate::check::{AnyArchitectureChecker, build_arch_model_for_check};
+        let checker = crate::check::lookup_any_architecture_checker(name)
+            .with_context(|| format!("no whole-repo checker named {name}"))?;
+        Ok(match checker {
+            AnyArchitectureChecker::Import(c) => {
+                let graph = crate::import_graph::build(&self.root, &self.files)?;
+                let model =
+                    crate::check::model_for_import_checker(c.as_ref(), &self.root, &self.files)?;
+                c.check(&graph, config, model.as_ref())
+            }
+            AnyArchitectureChecker::Model(c) => {
+                let model =
+                    build_arch_model_for_check(&self.root, &self.files, c.needs_private_symbols())?;
+                c.check(&model, config)
+            }
+            AnyArchitectureChecker::Declaration(c) => {
+                let components = config.effective_components();
+                let graph = crate::declarations::build(&self.root, &self.files, &components)?;
+                c.check(&graph, config)
+            }
+        })
+    }
+
+    /// Runs the per-file checker `name` on `rel` as the live hook would (real path, so
+    /// repo-root discovery works).
+    pub(crate) fn run_file_checker(&self, name: &str, rel: &str) -> Result<Vec<Finding>> {
+        let checker = crate::checker::lookup(name).with_context(|| format!("no checker {name}"))?;
+        let path = self.root.join(rel);
+        let src = std::fs::read_to_string(&path)?;
+        let tree = match checker.language() {
+            Some(language) => Some(crate::checker::GrammarCache::new().parse(language, &src)?),
+            None => None,
+        };
+        let ctx = CheckContext {
+            source: &src,
+            tree: tree.as_ref(),
+        };
+        checker.check(&path, &ctx)
+    }
+}
+
+impl Drop for TempRepo {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
 #[cfg(test)]
 #[allow(non_snake_case)]
 mod tests {

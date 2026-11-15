@@ -1,0 +1,871 @@
+#![allow(non_snake_case)]
+
+use std::collections::BTreeSet;
+
+use regex::Regex;
+
+use super::fixtures::{Fixture, RUST_FIXTURES};
+use super::*;
+use crate::config::Check;
+use crate::glob::matches_scope;
+use crate::test_support::TempRepo;
+
+const DOC: &str = include_str!("../../docs/rust-parity.md");
+const RUST_PROBE: &str = "src/lib.rs";
+
+// ---- registry helpers ----------------------------------------------------------------
+
+fn default_checks() -> Vec<Check> {
+    crate::config::default_checks()
+}
+
+fn default_names() -> BTreeSet<String> {
+    default_checks().into_iter().map(|c| c.name).collect()
+}
+
+/// Names a default check runs under: its own name plus the engine it dispatches to.
+fn default_covered() -> BTreeSet<String> {
+    default_checks()
+        .into_iter()
+        .flat_map(|c| [Some(c.name), c.checker, c.architecture_checker])
+        .flatten()
+        .collect()
+}
+
+/// Every name resolvable through the four registries.
+fn registry_union() -> BTreeSet<String> {
+    let mut names = BTreeSet::new();
+    names.extend(
+        crate::checker::registry()
+            .iter()
+            .map(|c| c.name().to_string()),
+    );
+    names.extend(
+        crate::architecture_checks::registry()
+            .iter()
+            .map(|c| c.name().to_string()),
+    );
+    names.extend(
+        crate::architecture_checks::model_registry()
+            .iter()
+            .map(|c| c.name().to_string()),
+    );
+    names.extend(
+        crate::declaration_checks::registry()
+            .iter()
+            .map(|c| c.name().to_string()),
+    );
+    names
+}
+
+fn non_default_registry() -> BTreeSet<String> {
+    let covered = default_covered();
+    registry_union()
+        .into_iter()
+        .filter(|n| !covered.contains(n))
+        .collect()
+}
+
+// ---- validators (each returns the failure messages) ------------------------------------
+
+fn validate_default_rows(rows: &[ParityRow], defaults: &BTreeSet<String>) -> Vec<String> {
+    let mut errors = Vec::new();
+    let mut seen = BTreeSet::new();
+    for r in rows {
+        if !seen.insert(r.name) {
+            errors.push(format!("duplicate DEFAULT_PARITY row `{}`", r.name));
+        }
+        if !defaults.contains(r.name) {
+            errors.push(format!(
+                "stale DEFAULT_PARITY row `{}` is not in default_checks()",
+                r.name
+            ));
+        }
+    }
+    for name in defaults {
+        if !seen.contains(name.as_str()) {
+            errors.push(format!(
+                "default check `{name}` has no DEFAULT_PARITY row: classify it as Supported/NotApplicable/Planned"
+            ));
+        }
+    }
+    errors
+}
+
+fn validate_non_default_rows(rows: &[ParityRow], registered: &BTreeSet<String>) -> Vec<String> {
+    let mut errors = Vec::new();
+    let mut seen = BTreeSet::new();
+    for r in rows {
+        if !seen.insert(r.name) {
+            errors.push(format!("duplicate NON_DEFAULT_PARITY row `{}`", r.name));
+        }
+        if !registered.contains(r.name) {
+            errors.push(format!(
+                "stale NON_DEFAULT_PARITY row `{}` is not a registered non-default check",
+                r.name
+            ));
+        }
+    }
+    for name in registered {
+        if !seen.contains(name.as_str()) {
+            errors.push(format!(
+                "registered check `{name}` has no NON_DEFAULT_PARITY row: classify it as Supported/NotApplicable/Planned"
+            ));
+        }
+    }
+    errors
+}
+
+fn is_issue_ref(s: &str) -> bool {
+    Regex::new(r"^#\d+$").unwrap().is_match(s)
+}
+
+fn validate_reason_and_issue(r: &ParityRow) -> Vec<String> {
+    match r.parity {
+        RustParity::NotApplicable(reason) => {
+            let mut errors = Vec::new();
+            if reason.trim().is_empty() {
+                errors.push(format!("`{}`: NotApplicable reason is empty", r.name));
+                return errors;
+            }
+            let quality = |ok: bool, what: &str| {
+                (!ok).then(|| format!("`{}`: N/A reason {what}: {reason:?}", r.name))
+            };
+            errors.extend(quality(reason.len() <= 200, "exceeds 200 characters"));
+            errors.extend(quality(
+                !reason.contains("TODO") && !reason.contains("#TBD"),
+                "contains a placeholder",
+            ));
+            errors.extend(quality(
+                reason.chars().next().is_some_and(char::is_uppercase),
+                "does not start with a capital letter",
+            ));
+            errors
+        }
+        RustParity::Planned { issue, .. } if !is_issue_ref(issue) => {
+            vec![format!(
+                "`{}`: Planned needs an issue ref like #123, got {issue:?}",
+                r.name
+            )]
+        }
+        _ => Vec::new(),
+    }
+}
+
+fn scope_matches_rust(scope: &[String]) -> bool {
+    matches_scope(RUST_PROBE, scope)
+}
+
+fn default_scope(name: &str) -> Option<Vec<String>> {
+    default_checks()
+        .into_iter()
+        .find(|c| c.name == name)
+        .map(|c| c.scope)
+}
+
+fn registered_globs(name: &str) -> Option<Vec<String>> {
+    let checker = crate::checker::lookup(name)?;
+    Some(checker.file_globs().iter().map(|g| g.to_string()).collect())
+}
+
+/// A small Rust repo every `ExtractorEmits` proof runs against.
+fn extractor_repo() -> TempRepo {
+    TempRepo::new(
+        "rust-parity-extractors",
+        &[
+            ("Cargo.toml", "[package]\nname = \"app\"\n"),
+            ("src/lib.rs", "mod a;\nmod b;\n"),
+            (
+                "src/a.rs",
+                "use crate::b;\n\npub struct A;\n\npub fn f(x: i32, y: String) { b::g(); }\n",
+            ),
+            ("src/b.rs", "pub fn g() {}\n"),
+        ],
+    )
+}
+
+/// Output size of the named extractor on `repo`, or an error for an unknown extractor.
+fn extractor_output_len(extractor: &str, repo: &TempRepo) -> Result<usize, String> {
+    let model = || {
+        crate::arch_model::build_model_from_files(
+            repo.root(),
+            repo.files(),
+            &crate::arch_model::PruneConfig::default(),
+        )
+        .map_err(|e| format!("model build failed: {e:#}"))
+    };
+    match extractor {
+        "import_graph" => crate::import_graph::build(repo.root(), repo.files())
+            .map(|g| g.edges.len())
+            .map_err(|e| format!("{e:#}")),
+        "params" => Ok(model()?
+            .packages
+            .values()
+            .flat_map(|p| &p.symbols)
+            .map(|s| s.params.len())
+            .sum()),
+        "type_edges" => Ok(model()?.type_edges.len()),
+        "field_accesses" => Ok(model()?.field_accesses.len()),
+        other => Err(format!("no extractor named `{other}` exists yet")),
+    }
+}
+
+fn check_reach(name: &str, table: Table, via: Reach, repo: &TempRepo) -> Result<(), String> {
+    match via {
+        Reach::ScopeGlob => {
+            let globs = if table == Table::Default {
+                default_scope(name)
+            } else {
+                registered_globs(name)
+            };
+            let globs = globs.ok_or_else(|| format!("`{name}` has no scope to match"))?;
+            if scope_matches_rust(&globs) {
+                Ok(())
+            } else {
+                Err(format!(
+                    "`{name}` marked ScopeGlob but its scope {globs:?} does not match .rs files"
+                ))
+            }
+        }
+        Reach::Sibling(target) => {
+            if !default_names().contains(target) {
+                let hint = if registry_union().contains(target) {
+                    "; it is registered but not default, so the row must be Supported{OptIn}"
+                } else {
+                    ""
+                };
+                return Err(format!(
+                    "`{name}`: sibling `{target}` is not a default check{hint}"
+                ));
+            }
+            match find_checker_row(target) {
+                Some((_, r)) if matches!(r.parity, RustParity::Supported { .. }) => {}
+                _ => {
+                    return Err(format!(
+                        "`{name}`: sibling `{target}` is not itself Supported"
+                    ));
+                }
+            }
+            let scope = default_scope(target).unwrap_or_default();
+            if scope_matches_rust(&scope) {
+                Ok(())
+            } else {
+                Err(format!(
+                    "`{name}`: sibling `{target}` scope {scope:?} does not match .rs files"
+                ))
+            }
+        }
+        Reach::OptIn(target) => {
+            if default_covered().contains(target) {
+                return Err(format!(
+                    "`{name}`: OptIn(`{target}`) is in default_checks()"
+                ));
+            }
+            if !registry_union().contains(target) {
+                return Err(format!("`{name}`: OptIn(`{target}`) is not registered"));
+            }
+            match find_checker_row(target) {
+                Some((_, r)) if matches!(r.parity, RustParity::Supported { .. }) => Ok(()),
+                _ => Err(format!(
+                    "`{name}`: OptIn(`{target}`) is not itself Supported"
+                )),
+            }
+        }
+        Reach::ExtractorEmits(extractor) => match extractor_output_len(extractor, repo)? {
+            0 => Err(format!(
+                "`{name}`: extractor `{extractor}` is empty on the Rust fixture"
+            )),
+            _ => Ok(()),
+        },
+    }
+}
+
+/// The row whose fixture must fire for `r` to be claimed Supported.
+fn fixture_target(r: &ParityRow) -> Option<&'static str> {
+    match r.parity {
+        RustParity::Supported {
+            via: Reach::Sibling(t) | Reach::OptIn(t),
+        } => Some(t),
+        RustParity::Supported { .. } => Some(r.name),
+        _ => None,
+    }
+}
+
+fn validate_fixtures(rows: &[(Table, &ParityRow)], fixtures: &[(&str, Fixture)]) -> Vec<String> {
+    let mut errors = Vec::new();
+    for (_, r) in rows {
+        let Some(target) = fixture_target(r) else {
+            continue;
+        };
+        match fixtures.iter().find(|(n, _)| *n == target) {
+            None => errors.push(format!(
+                "Supported row `{}` has no RUST_FIXTURES entry for `{target}`",
+                r.name
+            )),
+            Some((_, f)) if f() == 0 => errors.push(format!(
+                "Supported row `{}`: fixture for `{target}` produced 0 findings",
+                r.name
+            )),
+            Some(_) => {}
+        }
+    }
+    errors
+}
+
+fn assert_no_errors(errors: Vec<String>) {
+    assert!(errors.is_empty(), "{}", errors.join("\n"));
+}
+
+// ---- tables vs registries ----------------------------------------------------------------
+
+#[test]
+fn rust_parity_tests_should_BeRunnable_When_FilteredByModuleName() {
+    assert!(module_path!().contains("rust_parity"));
+}
+
+#[test]
+fn default_checks_should_AllHaveOneRow_When_DefaultParityChecked() {
+    assert_no_errors(validate_default_rows(DEFAULT_PARITY, &default_names()));
+}
+
+#[test]
+fn default_parity_should_Fail_When_NewDefaultCheckHasNoRow() {
+    let mut defaults = default_names();
+    defaults.insert("foo-check".to_string());
+    let errors = validate_default_rows(DEFAULT_PARITY, &defaults);
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(errors[0].contains("foo-check"));
+    assert!(errors[0].contains("classify it as Supported/NotApplicable/Planned"));
+}
+
+#[test]
+fn default_parity_should_Fail_When_RowNotInDefaultChecks() {
+    let rows = [
+        DEFAULT_PARITY,
+        &[not_applicable("go-blank-imports-old", "Old.")],
+    ]
+    .concat();
+    let errors = validate_default_rows(&rows, &default_names());
+    assert!(
+        errors.iter().any(|e| e.contains("go-blank-imports-old")),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn non_default_parity_should_PassOnHead_When_TablesMatchRegistries() {
+    assert_no_errors(validate_non_default_rows(
+        NON_DEFAULT_PARITY,
+        &non_default_registry(),
+    ));
+}
+
+#[test]
+fn non_default_parity_should_Pass_When_RowIsModelCheckOnlyInLookupModel() {
+    let registered = non_default_registry();
+    for name in ["god-class", "lcom", "content-rules"] {
+        assert!(
+            registered.contains(name),
+            "{name} must resolve via the registry union"
+        );
+        assert!(NON_DEFAULT_PARITY.iter().any(|r| r.name == name));
+    }
+}
+
+#[test]
+fn non_default_parity_should_Fail_When_RowNotInRegistryUnion() {
+    let rows = [NON_DEFAULT_PARITY, &[planned("ghost-check")]].concat();
+    let errors = validate_non_default_rows(&rows, &non_default_registry());
+    assert!(
+        errors.iter().any(|e| e.contains("ghost-check")),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn registry_union_should_CoverAllFourRegistries_When_RowsDerived() {
+    let union = registry_union();
+    // One name from each registry; the count is printed because the plan's "65" is a grep tally.
+    for name in [
+        "duplicate-code",
+        "import-cycles",
+        "instability",
+        "content-rules",
+    ] {
+        assert!(union.contains(name), "{name} missing from the union");
+    }
+    eprintln!("registry union: {} names", union.len());
+}
+
+#[test]
+fn registry_union_should_Fail_When_ModelCheckerMissingFromTables() {
+    let mut registered = non_default_registry();
+    registered.insert("new-model-check".to_string());
+    let errors = validate_non_default_rows(NON_DEFAULT_PARITY, &registered);
+    assert!(
+        errors.iter().any(|e| e.contains("new-model-check")),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn feature_parity_should_BeExemptFromStaleTest_When_RowIsNotAChecker() {
+    let union = registry_union();
+    for name in ["affected", "list_callers", "split-refactor-ops"] {
+        assert!(FEATURE_PARITY.iter().any(|r| r.name == name), "{name}");
+        assert!(!union.contains(name));
+    }
+    for r in FEATURE_PARITY {
+        assert_no_errors(validate_reason_and_issue(r));
+    }
+    assert!(!validate_reason_and_issue(&not_applicable("affected", "")).is_empty());
+}
+
+#[test]
+fn no_row_should_appear_in_two_tables_When_TablesAreDisjoint() {
+    let mut seen = BTreeSet::new();
+    for (_, r) in all_rows() {
+        assert!(
+            seen.insert(r.name),
+            "`{}` appears in more than one table",
+            r.name
+        );
+    }
+}
+
+// ---- reasons and issue refs ----------------------------------------------------------------
+
+#[test]
+fn not_applicable_should_Fail_When_ReasonEmpty() {
+    assert!(!validate_reason_and_issue(&not_applicable("x", "")).is_empty());
+    assert!(
+        validate_reason_and_issue(&not_applicable("x", "Rust has no such construct.")).is_empty()
+    );
+}
+
+#[test]
+fn not_applicable_reasons_should_MeetQualityBar_When_TablesRendered() {
+    for (_, r) in all_rows() {
+        assert_no_errors(validate_reason_and_issue(r));
+    }
+    let too_long: &'static str = "X".repeat(201).leak();
+    for bad in ["lowercase start.", "Contains TODO here.", too_long] {
+        assert!(
+            !validate_reason_and_issue(&not_applicable("x", bad)).is_empty(),
+            "{bad:?}"
+        );
+    }
+}
+
+#[test]
+fn planned_rows_should_HaveIssueRef_When_RowIsPlanned() {
+    let mut planned_rows = 0;
+    for (_, r) in all_rows() {
+        if let RustParity::Planned { issue, .. } = r.parity {
+            planned_rows += 1;
+            assert!(is_issue_ref(issue), "`{}` has {issue:?}", r.name);
+        }
+    }
+    assert!(planned_rows > 0);
+}
+
+#[test]
+fn planned_row_should_Fail_When_ReasonLacksIssueNumber() {
+    for bad in ["later", "#TBD", "", "#12 later"] {
+        let row = row(
+            "x",
+            RustParity::Planned {
+                issue: bad,
+                needs_approval: false,
+            },
+        );
+        assert!(!validate_reason_and_issue(&row).is_empty(), "{bad:?}");
+    }
+}
+
+#[test]
+fn umbrella_ref_should_MatchUmbrellaIssue_When_RowsRendered() {
+    assert_eq!(UMBRELLA_REF, format!("#{UMBRELLA_ISSUE}"));
+}
+
+#[test]
+#[ignore = "owner decision D1 pending: set UMBRELLA_ISSUE to a real issue number"]
+#[allow(clippy::assertions_on_constants, clippy::absurd_extreme_comparisons)]
+fn umbrella_issue_should_BeSetToRealIssue_When_OwnerApprovesD1() {
+    assert!(UMBRELLA_ISSUE > 0);
+}
+
+#[test]
+fn hierarchy_rows_should_HaveNotApplicableReason_When_NoRustAnalogue() {
+    for name in [
+        "remove-subclass",
+        "collapse-hierarchy",
+        "push-down-field",
+        "pull-up-constructor-body",
+        "pull-up-field",
+        "push-down-method",
+    ] {
+        let (_, r) = find_checker_row(name).expect(name);
+        assert!(
+            matches!(r.parity, RustParity::NotApplicable(reason) if !reason.is_empty()),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn deferred_rows_should_BeFlaggedUnapproved_When_OwnerHasNotApprovedThem() {
+    for name in [
+        "go-encapsulate-variable",
+        "feature-envy",
+        "isp-fat-interface",
+        "single-call-site-delegation",
+        "remove-middle-man",
+        "remove-setting-method",
+        "affected",
+        "split-refactor-ops",
+    ] {
+        let (_, r) = all_rows().find(|(_, r)| r.name == name).expect(name);
+        assert!(
+            matches!(
+                r.parity,
+                RustParity::Planned {
+                    needs_approval: true,
+                    ..
+                }
+            ),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn rust_parity_rows_should_BePlanned_When_BehaviorLandsInLaterStories() {
+    for name in ["list_supertypes", "list_subtypes", "hotspots"] {
+        let r = FEATURE_PARITY.iter().find(|r| r.name == name).expect(name);
+        assert!(matches!(r.parity, RustParity::Planned { .. }), "{name}");
+        assert!(DEFAULT_PARITY.iter().all(|d| d.name != name));
+    }
+    for name in ["content-rules", "naming-rules"] {
+        let r = NON_DEFAULT_PARITY
+            .iter()
+            .find(|r| r.name == name)
+            .expect(name);
+        assert!(matches!(r.parity, RustParity::Planned { .. }), "{name}");
+    }
+}
+
+// ---- Reach proofs ----------------------------------------------------------------------
+
+#[test]
+fn every_supported_row_should_ProveItsReach_When_GuardRuns() {
+    let repo = extractor_repo();
+    let errors: Vec<String> = all_rows()
+        .filter_map(|(table, r)| match r.parity {
+            RustParity::Supported { via } => check_reach(r.name, table, via, &repo).err(),
+            _ => None,
+        })
+        .collect();
+    assert_no_errors(errors);
+}
+
+#[test]
+fn scope_glob_reach_should_Fail_When_CheckScopeIsGoOnly() {
+    let repo = extractor_repo();
+    let err = check_reach(
+        "primitive-obsession",
+        Table::Default,
+        Reach::ScopeGlob,
+        &repo,
+    )
+    .unwrap_err();
+    assert!(err.contains("scope"), "{err}");
+    assert!(check_reach("rust-file-size", Table::Default, Reach::ScopeGlob, &repo).is_ok());
+}
+
+#[test]
+fn sibling_reach_should_Pass_When_SiblingRegisteredSupportedAndRustScoped() {
+    let repo = extractor_repo();
+    // `rust-file-size` stands in for a landed sibling until the real ones exist.
+    assert!(
+        check_reach(
+            "go-file-size",
+            Table::Default,
+            Reach::Sibling("rust-file-size"),
+            &repo
+        )
+        .is_ok()
+    );
+    for bad in [
+        "primitive-obsession-rust",
+        "go-file-size",
+        "duplicate-code-fuzzy",
+    ] {
+        assert!(
+            check_reach("x", Table::Default, Reach::Sibling(bad), &repo).is_err(),
+            "{bad}"
+        );
+    }
+}
+
+#[test]
+fn extractor_emits_reach_should_Fail_When_ParamsEmptyOnRustFixture() {
+    let empty = TempRepo::new(
+        "rust-parity-empty",
+        &[
+            ("Cargo.toml", "[package]\nname = \"app\"\n"),
+            ("src/lib.rs", ""),
+        ],
+    );
+    let err = check_reach(
+        "parameter-object",
+        Table::Default,
+        Reach::ExtractorEmits("params"),
+        &empty,
+    )
+    .unwrap_err();
+    assert!(err.contains("params"), "{err}");
+    let err = check_reach(
+        "x",
+        Table::Default,
+        Reach::ExtractorEmits("no_such"),
+        &empty,
+    )
+    .unwrap_err();
+    assert!(err.contains("no extractor"), "{err}");
+}
+
+#[test]
+fn extractor_emits_reach_should_Pass_When_ImportGraphHasEdges() {
+    let repo = extractor_repo();
+    assert!(
+        check_reach(
+            "import-cycles",
+            Table::NonDefault,
+            Reach::ExtractorEmits("import_graph"),
+            &repo
+        )
+        .is_ok()
+    );
+}
+
+#[test]
+fn opt_in_reach_should_Fail_When_TargetIsInDefaultChecks() {
+    let repo = extractor_repo();
+    let err = check_reach("x", Table::Default, Reach::OptIn("rust-file-size"), &repo).unwrap_err();
+    assert!(err.contains("default_checks"), "{err}");
+    assert!(
+        check_reach(
+            "x",
+            Table::Default,
+            Reach::OptIn("duplicate-code-fuzzy"),
+            &repo
+        )
+        .is_ok()
+    );
+    assert!(check_reach("x", Table::Default, Reach::OptIn("not-registered"), &repo).is_err());
+}
+
+#[test]
+fn sibling_row_should_UseOptIn_When_SiblingRegisteredNonDefault() {
+    let repo = extractor_repo();
+    let err = check_reach(
+        "go-ignored-error",
+        Table::Default,
+        Reach::Sibling("duplicate-code-fuzzy"),
+        &repo,
+    )
+    .unwrap_err();
+    assert!(err.contains("Supported{OptIn}"), "{err}");
+}
+
+// ---- fixtures ----------------------------------------------------------------------------
+
+fn zero_fixture() -> usize {
+    0
+}
+
+fn one_fixture() -> usize {
+    1
+}
+
+#[test]
+fn supported_row_should_FireOnRustFixture_When_InRustFixtures() {
+    let rows: Vec<_> = all_rows().collect();
+    assert_no_errors(validate_fixtures(&rows, RUST_FIXTURES));
+}
+
+#[test]
+fn supported_row_should_Fail_When_FixtureMissingOrZeroFindings() {
+    let supported = supported("x", Reach::ScopeGlob);
+    let rows = [(Table::Default, &supported)];
+    let missing = validate_fixtures(&rows, &[]);
+    assert!(missing[0].contains("no RUST_FIXTURES entry") && missing[0].contains("`x`"));
+    let zero = validate_fixtures(&rows, &[("x", zero_fixture as Fixture)]);
+    assert!(zero[0].contains("0 findings"));
+    assert!(validate_fixtures(&rows, &[("x", one_fixture as Fixture)]).is_empty());
+}
+
+#[test]
+fn day_one_rows_should_Fire_When_RustFixturesRun() {
+    // `layering` is reclassified Planned: Rust node keys use `::` and `layer_of` splits on `/`.
+    let day_one = [
+        "duplicate-code",
+        "duplicate-code-cross-file",
+        "duplicate-code-fuzzy",
+        "rust-file-size",
+        "syntax-rules-rust",
+        "comment-quality-rust",
+        "inline-ignore",
+        "import-cycles",
+        "instability",
+        "coupling",
+        "component-deps",
+        "dip-concrete-coupling",
+    ];
+    for name in day_one {
+        let (_, count) = RUST_FIXTURES
+            .iter()
+            .map(|(n, f)| (*n, f()))
+            .find(|(n, _)| *n == name)
+            .unwrap_or_else(|| panic!("no fixture for {name}"));
+        assert!(count > 0, "{name} fixture did not fire");
+        let (_, r) = find_checker_row(name).unwrap();
+        assert!(matches!(r.parity, RustParity::Supported { .. }), "{name}");
+    }
+    let (_, layering) = find_checker_row("layering").unwrap();
+    assert!(matches!(layering.parity, RustParity::Planned { .. }));
+}
+
+#[test]
+fn syntax_rules_rust_should_FireReplaceMagicLiteral_When_NumberRepeated() {
+    let checker = crate::checker::lookup("syntax-rules-rust").unwrap();
+    let findings = crate::test_support::check_rust_source(
+        checker.as_ref(),
+        super::fixtures::MAGIC_LITERAL_SRC,
+    )
+    .unwrap();
+    assert!(
+        findings
+            .iter()
+            .any(|f| f.message.contains("[replace-magic-literal]")),
+        "{findings:?}"
+    );
+}
+
+#[test]
+fn duplicate_code_fixtures_should_NotRelyOnUseBlocks_When_RustFixturesAuthored() {
+    // Issue #102: a variant whose only duplication is `use` lines must not fire.
+    let uses = "use std::collections::HashMap;\nuse std::collections::HashSet;\nuse std::fmt::Display;\nuse std::io::Read;\nuse std::path::Path;\nuse std::sync::Arc;\n";
+    let src = format!("{uses}\nfn a() {{}}\n");
+    let repo = TempRepo::new("rust-parity-use", &[("src/lib.rs", &src)]);
+    let findings = repo
+        .run_file_checker("duplicate-code", "src/lib.rs")
+        .unwrap();
+    assert!(findings.is_empty(), "{findings:?}");
+    let (_, fixture) = RUST_FIXTURES
+        .iter()
+        .find(|(n, _)| *n == "duplicate-code")
+        .unwrap();
+    assert!(fixture() > 0);
+}
+
+// ---- documentation -------------------------------------------------------------------------
+
+fn missing_from_doc(doc: &str) -> Vec<String> {
+    all_rows()
+        .map(|(t, r)| matrix_line(t, r))
+        .filter(|line| !doc.contains(line.as_str()))
+        .collect()
+}
+
+#[test]
+fn doc_matrix_should_ContainEveryRow_When_ParityTablesRendered() {
+    assert_no_errors(
+        missing_from_doc(DOC)
+            .into_iter()
+            .map(|l| format!("missing: {l}"))
+            .collect(),
+    );
+}
+
+#[test]
+fn doc_matrix_should_Fail_When_RowMissingFromDoc() {
+    let (t, r) = find_checker_row("rust-file-size").unwrap();
+    let doc = DOC.replace(&matrix_line(t, r), "");
+    let missing = missing_from_doc(&doc);
+    assert_eq!(missing.len(), 1, "{missing:?}");
+    assert!(missing[0].contains("rust-file-size"));
+}
+
+#[test]
+fn doc_matrix_should_ListOptInNote_When_RowIsSupportedOptIn() {
+    let opt_in: Vec<_> = all_rows()
+        .filter(|(t, r)| status_label(*t, &r.parity) == STATUS_LABELS[2])
+        .collect();
+    assert!(!opt_in.is_empty());
+    for (t, r) in opt_in {
+        let line = matrix_line(t, r);
+        assert!(line.contains("(enable: see [opt-in](#opt-in))"), "{line}");
+        assert!(DOC.contains(&line), "{line}");
+    }
+}
+
+#[test]
+fn doc_mapping_should_ContainEveryCheckerRow_When_MappingTableRendered() {
+    let errors: Vec<String> = all_rows()
+        .filter(|(_, r)| r.group == Group::Checker)
+        .map(|(t, r)| mapping_line(t, r))
+        .filter(|l| !DOC.contains(l.as_str()))
+        .map(|l| format!("missing mapping line: {l}"))
+        .collect();
+    assert_no_errors(errors);
+}
+
+#[test]
+fn doc_should_PinAnchors_When_ToolOutputLinksToThem() {
+    for anchor in ["opt-in", "suppress", "what-changed"] {
+        assert!(
+            DOC.contains(&format!("<a id=\"{anchor}\"></a>")),
+            "{anchor}"
+        );
+    }
+}
+
+#[test]
+fn doc_legend_should_ListEveryStatusLabel_When_LegendRendered() {
+    for label in STATUS_LABELS {
+        assert!(
+            DOC.contains(&format!("| `{label}` |")),
+            "legend lacks {label}"
+        );
+    }
+}
+
+#[test]
+fn doc_should_CarryLastVerifiedDate_When_TablesChange() {
+    assert!(
+        DOC.contains(&format!("Last verified: {TABLE_LAST_VERIFIED}")),
+        "bump the doc date together with TABLE_LAST_VERIFIED"
+    );
+}
+
+#[test]
+fn doc_check_names_should_BeRegistered_When_BacktickedInDoc() {
+    let mut known: BTreeSet<String> = registry_union();
+    known.extend(default_names());
+    known.extend(all_rows().map(|(_, r)| r.name.to_string()));
+    known.extend(planned_sibling_names().into_iter().map(String::from));
+    // Sub-rules inside `syntax-rules-rust`, not checks.
+    known.insert("replace-magic-literal".to_string());
+    let token = Regex::new(r"`([a-z][a-z0-9]*(?:-[a-z0-9]+)+)`").unwrap();
+    let unknown: BTreeSet<&str> = token
+        .captures_iter(DOC)
+        .map(|c| c.get(1).unwrap().as_str())
+        .filter(|t| !known.contains(*t))
+        .collect();
+    assert!(
+        unknown.is_empty(),
+        "unregistered check names in docs/rust-parity.md: {unknown:?}"
+    );
+}
