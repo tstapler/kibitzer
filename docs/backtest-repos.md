@@ -54,3 +54,42 @@ Filter to one rule's findings by grepping the `[rule-id]` prefix in the message,
 To triage findings as true/false positive and track that across repeated runs
 instead of re-reading the same output each time, use
 `scripts/backtest-triage.py` — see `docs/backtest-triage/README.md`.
+
+## Rust corpus harness and transcript coverage (rust-check-parity)
+
+`scripts/rust-backtest.sh <check>` is the one before/after procedure for a Rust-enabled
+checker: it builds the baseline (default: merge-base with `master`; pass `--base` with the
+parent of the story's first commit) and the current tree in their own `CARGO_TARGET_DIR`s,
+snapshots `BurntSushi/ripgrep`, `servo/servo` and `denoland/deno` (whole tree, no file cap;
+`target/`, `third_party/`, `vendor/`, `node_modules/`, `tests/`, `.kibitzer/` and `.claude/`
+excluded), runs each build with its own wiped HOME/XDG cache dirs and the committed
+`scripts/corpus-config.json`, then prints per-repo counts and the finding diff and writes a
+seeded sample to `docs/backtest-triage/<repo-slug>/<check>.sample.txt`. Builds are cached by
+commit SHA under `$KIBITZER_BACKTEST_CACHE` (default `~/.cache/kibitzer-rust-backtest`, not
+`/tmp`). `scripts/registry-diff-gate.sh <expected-diff-file>` runs every registered checker
+plus `architecture_assessment` the same way (DoD-P 7f); expected diffs live in
+`docs/rust-parity-expected-diff/`. `scripts/rust-backtest-selftest.sh` proves both scripts:
+a planted `command` check never runs, the known-different pair diffs non-empty, and the gate
+cannot pass vacuously.
+
+The corpus config is passed with `kibitzer run --config`, which skips the upward search for
+`.kibitzer/inspect.json`. A cloned repo's own config, whose `command` and plugin checks would
+execute, is therefore never loaded.
+
+### Transcript Rust-edit coverage (Task 1.6b), measured 2026-11-14
+
+`kibitzer check backtest` replays `Edit`/`Write` events from `~/.claude/projects`. Counting
+tool-use events whose `file_path` ends in `.rs` (script: `python3 -I`, `json.loads` per line,
+`tool_use` blocks named `Edit`, `Write`, `MultiEdit`):
+
+| Glob | Transcripts | With >= 1 Rust edit | Fraction | Rust `Edit` | Rust `Write` | Projects with Rust edits |
+|---|---|---|---|---|---|---|
+| `~/.claude/projects/*/*.jsonl` (the plan's glob) | 4,931 | 59 | 1.2% | 876 | 110 | 37 |
+| `~/.claude/projects/**/*.jsonl` (adds subagent transcripts) | 9,187 | 224 | 2.4% | 2,541 | 708 | 38 |
+
+Transcript n = **986** Rust edits (876 + 110) on the plan's glob, out of 4,808 `Edit`/`Write`
+events overall (20.5%). The distribution is lumpy: one session (`sleeper-mcp`) holds 427 of the
+986 (43%), so the effective number of independent sessions is far below 59. A per-checker
+transcript backtest on Rust therefore starts from at most 986 edits and usually only the subset
+a given checker can fire on; label transcript results "weak" when the fired count is small and
+let the corpus runs carry the evidence (open question in plan.md, Task 1.6b).
