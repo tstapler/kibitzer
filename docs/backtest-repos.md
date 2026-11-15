@@ -93,3 +93,26 @@ events overall (20.5%). The distribution is lumpy: one session (`sleeper-mcp`) h
 transcript backtest on Rust therefore starts from at most 986 edits and usually only the subset
 a given checker can fire on; label transcript results "weak" when the fired count is small and
 let the corpus runs carry the evidence (open question in plan.md, Task 1.6b).
+
+### First whole-registry gate run (E1-a, 2026-11-14)
+
+Baseline `54dc1c3` (pre-Epic-1) vs head `c49babb`, `scripts/registry-diff-gate.sh
+docs/rust-parity-expected-diff/E1-a.txt --base 54dc1c3`: 95 registered names (66 per-file
+`checker`, 29 `architecture_checker`) plus `architecture_assessment` over the MCP stdio server,
+isolated caches, `scripts/corpus-config.json`, whole tree minus excluded dirs and files over
+1 MB (deno `cli/tsc/00_typescript.js`, 9 MB, made one run exceed 30 minutes). Result: GATE PASS.
+
+| Repo | Files (`.rs`) | Findings baseline -> head | Checks with findings | Wall time baseline / head | Diff |
+|---|---|---|---|---|---|
+| `BurntSushi/ripgrep` | 208 (92) | 580 -> 580 | 14 | 32s / 23s | none |
+| `servo/servo` | 2,576 (1,523) | 5,926 -> 5,924 | 22 | 1,077s / 1,075s | `syntax-rules-rust` -2 files |
+| `denoland/deno` | 2,236 (927) | 12,008 -> 12,003 | 25 | 1,986s / 1,953s | `syntax-rules-rust` -3 files |
+
+Total wall time 1,987s (3 repos x 2 builds in parallel, one single-threaded `kibitzer run` each).
+Every difference is the `replace-magic-literal` rule no longer firing in Rust test code
+(Story 1.1); each file is explained in `docs/rust-parity-expected-diff/E1-a.txt`.
+
+Noise worth knowing: `replace-magic-literal` is nondeterministic in the baseline build (the same
+binary reports a different literal, line and count per run on `cli/tsc/dts/lib.es2020.bigint.d.ts`),
+so the harness compares it per (check, file) rather than per finding. Fixing the tie-break is a
+separate change.
