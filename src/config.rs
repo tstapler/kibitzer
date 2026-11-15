@@ -773,6 +773,16 @@ fn whole_repo_check(name: &str, architecture_checker: &str) -> Check {
 /// conflicts between two PRs adding to the *same* family, but it does mean unrelated
 /// families (a new Go checker vs. a new file-size language) no longer collide.
 pub fn default_checks() -> Vec<Check> {
+    assemble_default_checks(rust_checks())
+}
+
+/// Rust-only sibling checks, each its own named entry (ADR-001); empty until Epic 2 registers
+/// the first one. Kept as its own seam so Rust siblings never collide with another family's edits.
+fn rust_checks() -> Vec<Check> {
+    Vec::new()
+}
+
+fn assemble_default_checks(rust: Vec<Check>) -> Vec<Check> {
     core_checks()
         .into_iter()
         .chain(hierarchy_checks())
@@ -783,6 +793,7 @@ pub fn default_checks() -> Vec<Check> {
         .chain(comment_quality_checks())
         .chain(prose_checks())
         .chain(claude_kb_checks())
+        .chain(rust)
         .collect()
 }
 
@@ -1568,6 +1579,33 @@ mod tests {
         ));
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn rust_checks_should_BeChainedIntoDefaultChecks_When_SeamAdded() {
+        let sibling = native_check("dummy-rust", Severity::Advisory, &["**/*.rs"]);
+        let defaults = assemble_default_checks(vec![sibling]);
+        assert_eq!(
+            defaults.iter().filter(|c| c.name == "dummy-rust").count(),
+            1
+        );
+        assert!(defaults.iter().any(|c| c.name == "rust-file-size"));
+        assert!(rust_checks().is_empty());
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn rust_sibling_should_SurviveDisabling_When_GoEntryIsDisabled() {
+        let defaults = assemble_default_checks(vec![native_check(
+            "file-complexity-rust",
+            Severity::Advisory,
+            &["**/*.rs"],
+        )]);
+        let local: Config = serde_json::from_str(r#"{"disabled": ["file-complexity"]}"#).unwrap();
+        let merged = merge_checks(defaults, &local);
+        assert!(!merged.iter().any(|c| c.name == "file-complexity"));
+        assert!(merged.iter().any(|c| c.name == "file-complexity-rust"));
     }
 
     #[test]
