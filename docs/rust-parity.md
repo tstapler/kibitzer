@@ -40,10 +40,129 @@ An opt-in check is registered and works on Rust, but is off until you add it to
 }
 ```
 
-Per-check copy-paste snippets for every opt-in row and the `kibitzer check enable` command
-arrive with Stories 1.8d and 1.8e; until then use the shape above. The structural opt-in
-checks (`import-cycles`, `instability`, `coupling`, `component-deps`, `dip-concrete-coupling`)
-are whole-repo checks and use `architecture_checker` instead of `checker`.
+Why off by default: an opt-in check is either structural (it needs your architecture
+config to say anything) or still being measured for false positives on real Rust code
+(ADR-006); a check graduates to the defaults once its measured false-positive rate allows it.
+
+The structural opt-in checks are whole-repo checks and use `architecture_checker` instead of
+`checker`. `component-deps`, `content-rules` and `naming-rules` also need an `architecture`
+section that names your components or rules. Each snippet below is generated from the check
+registry and compared with this page by a test, so it cannot drift:
+
+#### `duplicate-code-fuzzy`
+
+```json
+{
+  "checks": [
+    {
+      "name": "duplicate-code-fuzzy",
+      "checker": "duplicate-code-fuzzy",
+      "severity": "advisory",
+      "scope": [
+        "**/*.rs"
+      ]
+    }
+  ]
+}
+```
+
+#### `import-cycles`
+
+```json
+{
+  "checks": [
+    {
+      "name": "import-cycles",
+      "architecture_checker": "import-cycles",
+      "severity": "advisory"
+    }
+  ]
+}
+```
+
+#### `instability`
+
+```json
+{
+  "checks": [
+    {
+      "name": "instability",
+      "architecture_checker": "instability",
+      "severity": "advisory"
+    }
+  ]
+}
+```
+
+#### `coupling`
+
+```json
+{
+  "checks": [
+    {
+      "name": "coupling",
+      "architecture_checker": "coupling",
+      "severity": "advisory"
+    }
+  ]
+}
+```
+
+#### `component-deps`
+
+```json
+{
+  "checks": [
+    {
+      "name": "component-deps",
+      "architecture_checker": "component-deps",
+      "severity": "advisory"
+    }
+  ]
+}
+```
+
+#### `dip-concrete-coupling`
+
+```json
+{
+  "checks": [
+    {
+      "name": "dip-concrete-coupling",
+      "architecture_checker": "dip-concrete-coupling",
+      "severity": "advisory"
+    }
+  ]
+}
+```
+
+#### `content-rules`
+
+```json
+{
+  "checks": [
+    {
+      "name": "content-rules",
+      "architecture_checker": "content-rules",
+      "severity": "advisory"
+    }
+  ]
+}
+```
+
+#### `naming-rules`
+
+```json
+{
+  "checks": [
+    {
+      "name": "naming-rules",
+      "architecture_checker": "naming-rules",
+      "severity": "advisory"
+    }
+  ]
+}
+```
 
 <a id="suppress"></a>
 

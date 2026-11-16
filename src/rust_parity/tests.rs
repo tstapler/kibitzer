@@ -1200,3 +1200,45 @@ fn status_filter_should_MapSlugsToLabels_When_Parsed() {
     assert_eq!(labels_for_status("nope"), None);
     assert_eq!(status_slugs().len(), 9);
 }
+
+#[test]
+fn optin_snippet_should_EnableCheck_When_AppliedToTempRepo() {
+    let rows = optin_rows();
+    let expected: Vec<&str> = all_rows()
+        .filter(|(t, r)| {
+            *t == Table::NonDefault && matches!(r.parity, RustParity::Supported { .. })
+        })
+        .map(|(_, r)| r.name)
+        .collect();
+    assert_eq!(rows, expected, "every opt-in row has a snippet");
+    for name in rows {
+        let snippet = optin_snippet(name).unwrap();
+        assert!(DOC.contains(&snippet), "doc lacks the snippet for `{name}`");
+        let config: crate::config::Config = serde_json::from_str(&snippet).expect(name);
+        assert_eq!(config.checks.len(), 1, "{name}");
+        let check = &config.checks[0];
+        assert_eq!(check.name, name);
+        assert!(
+            check.is_per_file() == check.checker.is_some(),
+            "{name}: kind matches field"
+        );
+        let resolves = match (&check.checker, &check.architecture_checker) {
+            (Some(c), None) => crate::checker::lookup(c).is_some(),
+            (None, Some(a)) => crate::check::lookup_any_architecture_checker(a).is_some(),
+            _ => false,
+        };
+        assert!(resolves, "{name}: snippet names a registered engine");
+        let (_, fixture) = RUST_FIXTURES
+            .iter()
+            .find(|(n, _)| *n == name)
+            .unwrap_or_else(|| panic!("`{name}` has no RUST_FIXTURES entry"));
+        assert!(fixture() > 0, "`{name}` does not fire on its fixture");
+    }
+}
+
+#[test]
+fn optin_snippet_should_BeAbsent_When_CheckIsNotOptIn() {
+    assert_eq!(optin_snippet("rust-file-size"), None);
+    assert_eq!(optin_snippet("lcom"), None);
+    assert_eq!(optin_snippet("nope"), None);
+}

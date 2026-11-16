@@ -413,3 +413,34 @@ impl SkipReason {
         }
     }
 }
+
+/// The `.kibitzer/inspect.json` change that enables the opt-in check `name`, as the doc shows
+/// it; `None` when `name` is not an opt-in row. Generated, so the doc cannot drift (Task 1.8d).
+pub fn optin_snippet(name: &str) -> Option<String> {
+    if coverage_for(name) != Coverage::OptIn || alias_of(name).is_some() {
+        return None;
+    }
+    let entry = if crate::checker::lookup(name).is_some() {
+        serde_json::json!({
+            "name": name,
+            "checker": name,
+            "severity": "advisory",
+            "scope": ["**/*.rs"],
+        })
+    } else {
+        serde_json::json!({
+            "name": name,
+            "architecture_checker": name,
+            "severity": "advisory",
+        })
+    };
+    serde_json::to_string_pretty(&serde_json::json!({ "checks": [entry] })).ok()
+}
+
+/// Names of every opt-in row, in table order.
+pub fn optin_rows() -> Vec<&'static str> {
+    checker_rows()
+        .map(|(_, r)| r.name)
+        .filter(|n| optin_snippet(n).is_some())
+        .collect()
+}
