@@ -298,8 +298,7 @@ pub static NON_DEFAULT_PARITY: &[ParityRow] = &[
     supported("duplicate-code-fuzzy", Reach::ScopeGlob),
     supported("import-cycles", Reach::ExtractorEmits("import_graph")),
     supported("instability", Reach::ExtractorEmits("import_graph")),
-    // Rust node keys use `::`, but `layer_of` splits on `/`, so layer names never match; the fixture found 0 findings.
-    planned("layering"),
+    supported("layering", Reach::ExtractorEmits("import_graph")),
     supported("coupling", Reach::ExtractorEmits("import_graph")),
     supported("component-deps", Reach::ExtractorEmits("import_graph")),
     supported(

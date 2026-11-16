@@ -22,6 +22,7 @@ pub(super) static RUST_FIXTURES: &[(&str, Fixture)] = &[
     ("inline-ignore", inline_ignore),
     ("import-cycles", import_cycles),
     ("instability", instability),
+    ("layering", layering),
     ("coupling", coupling),
     ("component-deps", component_deps),
     ("dip-concrete-coupling", dip_concrete_coupling),
@@ -182,6 +183,14 @@ fn two_module_repo() -> TempRepo {
             ),
         ],
     )
+}
+
+fn layering() -> usize {
+    let config = ArchitectureConfig {
+        layers: vec!["ui".to_string(), "db".to_string()],
+        ..Default::default()
+    };
+    run(&two_module_repo(), "layering", &config).len()
 }
 
 fn component_deps() -> usize {

@@ -45,7 +45,7 @@ config to say anything) or still being measured for false positives on real Rust
 (ADR-006); a check graduates to the defaults once its measured false-positive rate allows it.
 
 The structural opt-in checks are whole-repo checks and use `architecture_checker` instead of
-`checker`. `component-deps`, `content-rules` and `naming-rules` also need an `architecture`
+`checker`. `layering`, `component-deps`, `content-rules` and `naming-rules` also need an `architecture`
 section that names your components or rules. Each snippet below is generated from the check
 registry and compared with this page by a test, so it cannot drift:
 
@@ -93,6 +93,23 @@ registry and compared with this page by a test, so it cannot drift:
   ]
 }
 ```
+
+#### `layering`
+
+```json
+{
+  "checks": [
+    {
+      "name": "layering",
+      "architecture_checker": "layering",
+      "severity": "advisory"
+    }
+  ]
+}
+```
+
+Set `architecture.layers` to module names ordered high to low (for example `["ui", "db"]`);
+a module may import only later layers. Rust modules match by `::` segment.
 
 #### `coupling`
 
@@ -297,17 +314,12 @@ that still needs the owner's approval.
 
 Registered checks that no default entry runs.
 
-Note: `layering` is `Planned`, not supported. Rust import-graph nodes are named `app::module`
-but `layering` matches a layer name against `/`-separated path segments, so a layer called `ui`
-never matches. A fixture with layers `["ui", "db"]` produced 0 findings, while the full node
-names `["app::ui", "app::db"]` produced 1. Fixing the matching is part of the umbrella issue.
-
 | Check | Status | Detail | Owner approval |
 |---|---|---|---|
 | `duplicate-code-fuzzy` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `import-cycles` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `instability` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
-| `layering` | Planned | (see #184) | n/a |
+| `layering` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `coupling` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `component-deps` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `dip-concrete-coupling` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
@@ -397,7 +409,7 @@ check serves every language.
 | `duplicate-code-fuzzy` | same name | opt-in |
 | `import-cycles` | same name | opt-in |
 | `instability` | same name | opt-in |
-| `layering` | same name | not yet available |
+| `layering` | same name | opt-in |
 | `coupling` | same name | opt-in |
 | `component-deps` | same name | opt-in |
 | `dip-concrete-coupling` | same name | opt-in |

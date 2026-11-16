@@ -745,7 +745,6 @@ fn supported_row_should_Fail_When_FixtureMissingOrZeroFindings() {
 
 #[test]
 fn day_one_rows_should_Fire_When_RustFixturesRun() {
-    // `layering` is reclassified Planned: Rust node keys use `::` and `layer_of` splits on `/`.
     let day_one = [
         "duplicate-code",
         "duplicate-code-cross-file",
@@ -756,6 +755,7 @@ fn day_one_rows_should_Fire_When_RustFixturesRun() {
         "inline-ignore",
         "import-cycles",
         "instability",
+        "layering",
         "coupling",
         "component-deps",
         "dip-concrete-coupling",
@@ -770,8 +770,6 @@ fn day_one_rows_should_Fire_When_RustFixturesRun() {
         let (_, r) = find_checker_row(name).unwrap();
         assert!(matches!(r.parity, RustParity::Supported { .. }), "{name}");
     }
-    let (_, layering) = find_checker_row("layering").unwrap();
-    assert!(matches!(layering.parity, RustParity::Planned { .. }));
 }
 
 #[test]
