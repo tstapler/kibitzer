@@ -116,6 +116,10 @@ enum Command {
         /// Load config from this file instead of walking upward for `.kibitzer/inspect.json`.
         #[arg(long, value_name = "PATH")]
         config: Option<PathBuf>,
+        /// Rust coverage commentary: off, summary (default) or full. Overrides the `notes`
+        /// key of `.kibitzer/inspect.json`.
+        #[arg(long, value_name = "off|summary|full")]
+        notes: Option<config::NotesMode>,
     },
     /// Claude Code PostToolUse hook mode: read the event off stdin.
     Hook,
@@ -535,6 +539,7 @@ fn main() -> Result<ExitCode> {
             no_inline_ignores,
             deny_blocking_suppression,
             config,
+            notes,
         } => run::run_batch(
             dir,
             &trigger,
@@ -545,6 +550,7 @@ fn main() -> Result<ExitCode> {
             },
             deny_blocking_suppression,
             config.as_deref(),
+            notes,
         ),
         Command::Hook => hook::run_hook(),
         Command::Mcp {

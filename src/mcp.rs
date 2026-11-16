@@ -14,9 +14,7 @@ use crate::arch_model::{
     ArchModel, CallEdge, ModelCache, ModelLevel, SymbolKind, SymbolNode, TypeRelationEdge,
     load_cached_model,
 };
-use crate::check::{
-    CheckResult, run_architecture_check, run_check, run_checks_for_trigger, walk_and_collect_files,
-};
+use crate::check::{CheckResult, run_architecture_check, run_check, walk_and_collect_files};
 use crate::config::{
     Check, ConfigSource, DEFAULTS_NOTE, Severity, find_config, find_effective_config_with,
     find_repo_root,
@@ -46,6 +44,11 @@ struct RunChecksRequest {
     /// its `command` checks run. Does not affect the write-tool gate.
     #[serde(default)]
     config: Option<String>,
+    /// Rust coverage commentary: `off`, `summary` (default, one `note:` line when the file is
+    /// Rust) or `full` (one line per check that is not Supported for Rust). Overrides the
+    /// `notes` key of `.kibitzer/inspect.json`.
+    #[serde(default)]
+    notes: Option<crate::config::NotesMode>,
 }
 
 fn default_trigger() -> String {
@@ -1084,30 +1087,41 @@ impl KibitzerServer {
         // `load_model_off_stack` uses for the whole-repo model build below) instead of
         // inline on this `async fn`'s stack, where it would tie up a tokio worker thread
         // with no `.await` point for the entire duration.
+        let notes_flag = req.0.notes;
         let outcome = tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
             let (config, repo_root, source) =
                 find_effective_config_with(config_override.as_deref(), &file_path)?;
             let registry = crate::plugin::Registry::load(&crate::plugin::default_registry_path());
             let run_ctx = crate::run_context::RunContext::load(&repo_root)?;
-            let results = run_checks_for_trigger(
+            let mut record =
+                crate::rust_coverage::DispatchRecord::new(crate::rust_coverage::Entry::SingleFile);
+            let results = crate::check::run_checks_for_trigger_recorded(
                 &config.checks,
                 &trigger,
-                &repo_root,
-                &file_path,
-                None,
+                crate::check::DispatchTarget {
+                    repo_root: &repo_root,
+                    file_path: &file_path,
+                    changed_lines: None,
+                },
                 &registry,
                 &run_ctx,
+                &mut record,
             )?;
-            Ok((results, source))
+            let notes = crate::rust_coverage::resolve_notes(notes_flag, &config);
+            let note_lines = crate::rust_coverage::note_lines(&record, &config, notes);
+            Ok((results, source, note_lines))
         })
         .await;
 
         match outcome {
-            Ok(Ok((results, source))) => format!(
-                "{}{}",
-                defaults_note_prefix(&source),
-                render_run_checks_report(&results, &req_path)
-            ),
+            Ok(Ok((results, source, note_lines))) => {
+                let mut report = render_run_checks_report(&results, &req_path);
+                for line in note_lines {
+                    report.push('\n');
+                    report.push_str(&line);
+                }
+                format!("{}{report}", defaults_note_prefix(&source))
+            }
             Ok(Err(e)) => format!("error running checks: {e}"),
             Err(e) => format!("run_checks task failed: {e}"),
         }
@@ -3934,6 +3948,7 @@ mod tests {
             std::fs::write(&path, source).unwrap();
             let server = KibitzerServer::new();
             let req = RunChecksRequest {
+                notes: None,
                 config: None,
                 file_path: path.display().to_string(),
                 trigger: "batch".to_string(),
@@ -4070,6 +4085,85 @@ mod tests {
         }
     }
 
+    mod rust_run_note_tests {
+        #![allow(non_snake_case)]
+        use super::*;
+        use crate::config::NotesMode;
+        use crate::rust_parity::{NOTE_PREFIX, NOTE_ZERO_FINDINGS};
+        use crate::test_support::TempRepo;
+
+        const MAGIC: &str = "fn f() {\n    g(86400);\n    g(86400);\n    g(86400);\n}\n";
+
+        async fn run(repo: &TempRepo, rel: &str, notes: Option<NotesMode>) -> String {
+            KibitzerServer::new()
+                .run_checks(Parameters(RunChecksRequest {
+                    file_path: repo.root().join(rel).display().to_string(),
+                    trigger: "batch".into(),
+                    config: None,
+                    notes,
+                }))
+                .await
+        }
+
+        fn repo(rel: &str, src: &str) -> TempRepo {
+            TempRepo::new("run-note", &[(rel, src), (".kibitzer/inspect.json", "{}")])
+        }
+
+        fn rust_notes(out: &str) -> Vec<&str> {
+            out.lines().filter(|l| l.starts_with("note: ")).collect()
+        }
+
+        #[tokio::test]
+        async fn run_checks_should_EmitOneSummaryLine_When_DefaultConfigHasPlannedAndNaChecks() {
+            let r = repo("src/lib.rs", MAGIC);
+            let out = run(&r, "src/lib.rs", None).await;
+            let notes = rust_notes(&out);
+            assert_eq!(notes.len(), 1, "{out}");
+            assert!(notes[0].starts_with(NOTE_PREFIX) && notes[0].is_ascii());
+            assert!(notes[0].contains("kibitzer explain rust"));
+            assert!(out.contains("replace-magic-literal"), "{out}");
+        }
+
+        #[tokio::test]
+        async fn run_checks_should_ListEveryNonSupportedCheck_When_NotesFull() {
+            let r = repo("src/lib.rs", MAGIC);
+            let out = run(&r, "src/lib.rs", Some(NotesMode::Full)).await;
+            let notes = rust_notes(&out);
+            assert!(notes.len() > 10, "{out}");
+            assert_eq!(
+                notes.iter().filter(|l| l.starts_with(NOTE_PREFIX)).count(),
+                1
+            );
+            for name in ["go-blank-imports", "lcom", "import-cycles"] {
+                assert!(
+                    notes
+                        .iter()
+                        .any(|l| l.starts_with(&format!("note: {name}: "))),
+                    "{name}"
+                );
+            }
+        }
+
+        #[tokio::test]
+        async fn run_checks_should_EmitAffirmativeLine_When_ExplicitRunIsCleanOnRsFile() {
+            let r = repo("src/lib.rs", "pub fn ok() {}\n");
+            let out = run(&r, "src/lib.rs", None).await;
+            assert!(out.starts_with("all checks passed"), "{out}");
+            let notes = rust_notes(&out);
+            assert_eq!(notes.len(), 1, "{out}");
+            assert!(notes[0].contains(NOTE_ZERO_FINDINGS), "{out}");
+        }
+
+        #[tokio::test]
+        async fn run_checks_should_StayByteIdentical_When_FileIsNotRustOrNotesOff() {
+            let go = repo("main.go", "package main\n");
+            assert_eq!(run(&go, "main.go", None).await, "all checks passed");
+            let r = repo("src/lib.rs", MAGIC);
+            let out = run(&r, "src/lib.rs", Some(NotesMode::Off)).await;
+            assert!(rust_notes(&out).is_empty(), "{out}");
+        }
+    }
+
     mod defaults_note_tests {
         use super::*;
 
@@ -4100,6 +4194,7 @@ mod tests {
                 .await;
             let ran = server
                 .run_checks(Parameters(RunChecksRequest {
+                    notes: None,
                     config: None,
                     file_path: file.display().to_string(),
                     trigger: "batch".into(),
@@ -4171,6 +4266,7 @@ mod tests {
                 .await;
             let ran = server
                 .run_checks(Parameters(RunChecksRequest {
+                    notes: None,
                     config: Some(bad.clone()),
                     file_path: file.display().to_string(),
                     trigger: "batch".into(),
@@ -4320,6 +4416,7 @@ mod tests {
 
             let output = KibitzerServer::new()
                 .run_checks(Parameters(RunChecksRequest {
+                    notes: None,
                     config: None,
                     file_path: file_path.display().to_string(),
                     trigger: "batch".to_string(),

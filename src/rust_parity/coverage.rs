@@ -326,3 +326,90 @@ fn own_status(name: &str, state: &CheckState) -> CheckStatus {
 pub fn checker_rows() -> impl Iterator<Item = (Table, &'static super::ParityRow)> {
     super::all_rows().filter(|(t, _)| *t != Table::Feature)
 }
+
+// ---- run summary wording (Story 1.8, policy items 1-2) --------------------------------
+// PROVISIONAL until Task 1.9f passes: tests assert structure against these constants, not
+// their literal text.
+
+pub const NOTE_LINE_PREFIX: &str = "note: ";
+pub const NOTE_PREFIX: &str = "note: Rust: ";
+pub const NOTE_GROUP_SEP: &str = "; ";
+pub const NOTE_CHECKS_RAN: &str = "checks ran on";
+pub const NOTE_FILES: &str = "files";
+pub const NOTE_THIS_EDIT: &str = "this edit";
+pub const NOTE_FINDINGS: &str = "findings";
+pub const NOTE_ZERO_FINDINGS: &str = "0 Rust findings";
+pub const NOTE_NO_CHECKS_RAN: &str = "no checks ran";
+pub const NOTE_NO_PARITY_RECORD: &str = "none of the checks that ran have a Rust parity record";
+pub const NOTE_NO_REASON: &str = "no check applied to these files";
+pub const NOTE_MODEL_BUILD_FAILED_OPEN: &str = "note: Rust model build failed (";
+pub const NOTE_MODEL_BUILD_FAILED_TAIL: &str = "); model-level checks not run";
+pub const NOTE_DETAILS: &str = "details: kibitzer explain rust";
+pub const NOTE_DETAILS_URL_JOIN: &str = " or ";
+/// Longest summary line, in characters.
+pub const MAX_NOTE_CHARS: usize = 240;
+
+pub const GROUP_PLANNED: &str = "not built yet";
+pub const GROUP_NOT_APPLICABLE: &str = "not applicable";
+pub const GROUP_OPT_IN_OFF: &str = "opt-in off";
+pub const GROUP_DISABLED: &str = "disabled";
+pub const GROUP_NOT_RUN: &str = "not run here";
+pub const GROUP_UNMAPPED: &str = "unclassified";
+pub const GROUP_SKIPPED: &str = "skipped files";
+pub const GROUP_ENABLED_OPT_IN: &str = "enabled opt-in";
+pub const GROUP_NEW_DEFAULT_OPEN: &str = "new default in ";
+
+/// The place a user reads what the note's labels mean, pinned to the running release.
+pub fn details_url() -> String {
+    format!(
+        "https://github.com/tstapler/kibitzer/blob/v{}/docs/rust-parity.md",
+        env!("CARGO_PKG_VERSION")
+    )
+}
+
+/// Checks promoted to a Rust default, as `(check, release tag)`; Task 1.9d fills it.
+pub const PROMOTED_IN: &[(&str, &str)] = &[];
+
+pub fn promoted_in(name: &str) -> Option<&'static str> {
+    PROMOTED_IN
+        .iter()
+        .find(|(n, _)| *n == name)
+        .map(|(_, tag)| *tag)
+}
+
+/// Whole-repo-style checks that cannot run from a single-file entry point even though they
+/// are registered per file (they need the repo index).
+pub const SINGLE_FILE_UNSUPPORTED: &[&str] = &["duplicate-code-cross-file"];
+
+/// Why a `.rs` file was not analysed (policy counting definitions, `S`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum SkipReason {
+    SizeCap,
+    DepthCap,
+    TimeCap,
+    ParseError,
+    MacroOnly,
+}
+
+impl SkipReason {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            SkipReason::SizeCap => "size cap",
+            SkipReason::DepthCap => "depth cap",
+            SkipReason::TimeCap => "time cap",
+            SkipReason::ParseError => "parse error",
+            SkipReason::MacroOnly => "macro-only",
+        }
+    }
+
+    /// Keyword used as the JSON `skipped` key.
+    pub fn slug(self) -> &'static str {
+        match self {
+            SkipReason::SizeCap => "size-cap",
+            SkipReason::DepthCap => "depth-cap",
+            SkipReason::TimeCap => "time-cap",
+            SkipReason::ParseError => "parse-error",
+            SkipReason::MacroOnly => "macro-only",
+        }
+    }
+}

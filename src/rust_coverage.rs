@@ -2,13 +2,12 @@
 //! `list_checks` and `kibitzer check list`, and (Task 1.8c) the aggregated run summary.
 //! Every count and label derives from `rust_parity`, never from empty results.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use crate::config::Config;
-use crate::rust_parity::{
-    CheckState, CheckStatus, Label, OPT_IN_POINTER, SECTION_HEADER, checker_rows,
-    labels_for_status, status_for, status_slugs,
-};
+use crate::check_result::CheckResult;
+use crate::config::{Check, Config, NotesMode};
+use crate::rust_parity::*;
 
 /// The language value that turns the coverage section on without a `.rs` file.
 pub const LANGUAGE_RUST: &str = "rust";
@@ -55,6 +54,7 @@ pub fn state_in(config: &Config, name: &str) -> CheckState {
     CheckState {
         in_config: config.checks.iter().any(|c| c.name == name),
         disabled: config.disabled.iter().any(|d| d == name),
+        promoted_in: promoted_in(name),
         ..CheckState::default()
     }
 }
@@ -124,6 +124,513 @@ pub fn list_section(
 /// The nearest root `check list` should inspect: the working directory.
 pub fn cwd_root() -> PathBuf {
     std::env::current_dir().unwrap_or_default()
+}
+
+// ---- run summary (Task 1.8c) ----------------------------------------------------------
+
+/// Which entry point produced a run; it decides the truth-table row and which checks can run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Entry {
+    /// MCP `run_checks`: one file, no repo index.
+    SingleFile,
+    /// `kibitzer run`: every file under a directory, whole-repo checks included.
+    Batch,
+    /// The PostToolUse hook: one edited file (printing rules live in Task 1.8g).
+    Hook,
+}
+
+impl Entry {
+    fn is_single_file(self) -> bool {
+        self != Entry::Batch
+    }
+}
+
+/// What the executor actually did in one invocation. Every count in the summary derives from
+/// this record joined with `coverage_for`, never from empty results or the tables alone.
+#[derive(Debug, Clone)]
+pub struct DispatchRecord {
+    entry: Entry,
+    rust_files: BTreeSet<String>,
+    skipped: BTreeMap<String, SkipReason>,
+    ran: BTreeMap<String, BTreeSet<String>>,
+    findings: BTreeMap<String, usize>,
+    not_run: BTreeMap<String, NotRunReason>,
+    model_build_failed: Option<String>,
+}
+
+/// Findings of a per-file result: the structured count, else the rendered lines (min 1).
+fn finding_count(result: &CheckResult) -> usize {
+    if result.passed {
+        0
+    } else if !result.findings.is_empty() {
+        result.findings.len()
+    } else {
+        result
+            .output
+            .lines()
+            .filter(|l| !l.trim().is_empty())
+            .count()
+            .max(1)
+    }
+}
+
+/// Findings of a whole-repo result that sit in `.rs` files.
+fn rust_finding_count(result: &CheckResult) -> usize {
+    if result.passed {
+        0
+    } else if !result.findings.is_empty() {
+        result
+            .findings
+            .iter()
+            .filter(|f| f.file.as_deref().is_some_and(is_rust_file))
+            .count()
+    } else {
+        result.output.lines().filter(|l| l.contains(".rs")).count()
+    }
+}
+
+fn unsupported_single_file(check: &Check) -> bool {
+    !check.is_per_file() || SINGLE_FILE_UNSUPPORTED.contains(&check.name.as_str())
+}
+
+impl DispatchRecord {
+    pub fn new(entry: Entry) -> Self {
+        DispatchRecord {
+            entry,
+            rust_files: BTreeSet::new(),
+            skipped: BTreeMap::new(),
+            ran: BTreeMap::new(),
+            findings: BTreeMap::new(),
+            not_run: BTreeMap::new(),
+            model_build_failed: None,
+        }
+    }
+
+    fn counts_file(&self, rel: &str) -> bool {
+        let rel = Path::new(rel);
+        match self.entry {
+            Entry::Batch => is_project_rust_file(rel),
+            _ => is_rust_file(rel),
+        }
+    }
+
+    /// Registers a `.rs` file as part of the run (a non-`.rs` file is ignored).
+    pub fn add_rust_file(&mut self, rel: &str) {
+        if self.counts_file(rel) {
+            self.rust_files.insert(rel.to_string());
+        }
+    }
+
+    pub fn has_rust_files(&self) -> bool {
+        !self.rust_files.is_empty()
+    }
+
+    /// Marks `rel` as skipped (cap, parse error, macro-only); F excludes it.
+    pub fn skip_file(&mut self, rel: &str, reason: SkipReason) {
+        if self.counts_file(rel) {
+            self.rust_files.insert(rel.to_string());
+            self.skipped.entry(rel.to_string()).or_insert(reason);
+        }
+    }
+
+    /// Notes that `check` was dispatched against the per-file target `rel` and produced `result`.
+    pub fn dispatched(&mut self, check: &Check, rel: &str, result: &CheckResult) {
+        if !self.counts_file(rel) || (self.entry.is_single_file() && unsupported_single_file(check))
+        {
+            return;
+        }
+        self.rust_files.insert(rel.to_string());
+        self.ran
+            .entry(check.name.clone())
+            .or_default()
+            .insert(rel.to_string());
+        *self.findings.entry(check.name.clone()).or_default() += finding_count(result);
+    }
+
+    /// Notes a whole-repo check that ran once over every `.rs` file of a batch run; a scope
+    /// that matches none of them leaves the check undispatched (counted in X).
+    pub fn dispatched_whole_repo(&mut self, check: &Check, result: &CheckResult) {
+        let matched: Vec<String> = self
+            .rust_files
+            .iter()
+            .filter(|f| check.scope.is_empty() || crate::glob::matches_scope(f, &check.scope))
+            .cloned()
+            .collect();
+        if matched.is_empty() {
+            return;
+        }
+        self.ran
+            .entry(check.name.clone())
+            .or_default()
+            .extend(matched);
+        *self.findings.entry(check.name.clone()).or_default() += rust_finding_count(result);
+    }
+
+    /// Checks dispatched against at least one `.rs` file so far, in name order.
+    #[cfg(test)]
+    pub fn dispatched_checks(&self) -> Vec<&str> {
+        self.ran.keys().map(String::as_str).collect()
+    }
+
+    /// Overrides the default X reason for a Supported check that did not run.
+    #[allow(dead_code)] // wired by the model-build and time-cap paths (Tasks 1.8f, 1.8g)
+    pub fn not_run(&mut self, check: &str, reason: NotRunReason) {
+        self.not_run.insert(check.to_string(), reason);
+    }
+
+    /// The model build failed: model-level checks did not run.
+    #[allow(dead_code)] // wired by the model-build and time-cap paths (Tasks 1.8f, 1.8g)
+    pub fn set_model_build_failed(&mut self, reason: &str) {
+        self.model_build_failed = Some(reason.to_string());
+    }
+
+    /// Absorbs the caps `rust_syntax` recorded on this thread for `rel`.
+    pub fn absorb_skip_caps(&mut self, rel: &str) {
+        use crate::rust_syntax::RustCap;
+        for cap in crate::rust_syntax::drain_skip_caps() {
+            let reason = match cap {
+                RustCap::Size => SkipReason::SizeCap,
+                RustCap::Depth => SkipReason::DepthCap,
+                RustCap::Time => SkipReason::TimeCap,
+            };
+            self.skip_file(rel, reason);
+        }
+    }
+}
+
+/// The counts of one run (glossary: `summary note`).
+#[derive(Debug, Clone, Default)]
+pub struct RustSummary {
+    pub entry: Option<Entry>,
+    pub n: usize,
+    pub f: usize,
+    pub r: usize,
+    pub p: usize,
+    pub a: usize,
+    pub k: usize,
+    pub d: usize,
+    pub x: usize,
+    pub u: usize,
+    pub skipped: BTreeMap<SkipReason, usize>,
+    pub not_run: BTreeMap<NotRunReason, usize>,
+    pub enabled_opt_in: Vec<String>,
+    pub promoted: BTreeMap<String, Vec<String>>,
+    pub unmapped_findings: usize,
+    pub model_build_failed: Option<String>,
+}
+
+impl RustSummary {
+    fn skipped_total(&self) -> usize {
+        self.skipped.values().sum()
+    }
+
+    /// `G`: any gap group, promotion tag or model-build failure is present.
+    pub fn has_gaps(&self) -> bool {
+        [self.p, self.a, self.k, self.d, self.x, self.u]
+            .iter()
+            .any(|c| *c > 0)
+            || self.skipped_total() > 0
+            || !self.promoted.is_empty()
+            || self.model_build_failed.is_some()
+    }
+}
+
+fn default_not_run_reason(rec: &DispatchRecord, check: Option<&Check>, name: &str) -> NotRunReason {
+    if let Some(reason) = rec.not_run.get(name) {
+        return *reason;
+    }
+    match check {
+        Some(c) if rec.model_build_failed.is_some() && c.architecture_checker.is_some() => {
+            NotRunReason::ModelBuildFailed
+        }
+        Some(c) if rec.entry.is_single_file() && unsupported_single_file(c) => {
+            NotRunReason::SingleFileMode
+        }
+        _ => NotRunReason::ScopeExcluded,
+    }
+}
+
+/// Joins the dispatch record with the parity tables and config into the run's counts.
+pub fn summarize(rec: &DispatchRecord, config: &Config) -> RustSummary {
+    let live = |files: &BTreeSet<String>| files.iter().any(|f| !rec.skipped.contains_key(f));
+    let mut s = RustSummary {
+        entry: Some(rec.entry),
+        model_build_failed: rec.model_build_failed.clone(),
+        ..RustSummary::default()
+    };
+    for reason in rec.skipped.values() {
+        *s.skipped.entry(*reason).or_default() += 1;
+    }
+    for name in universe(config) {
+        if alias_of(&name).is_some() {
+            continue;
+        }
+        let state = state_in(config, &name);
+        let label = label_for(&name, &state);
+        let ran = rec.ran.get(&name).is_some_and(live);
+        let found = rec.findings.get(&name).copied().unwrap_or(0);
+        match label {
+            Label::Supported | Label::SupportedOptInEnabled if ran => {
+                s.n += 1;
+                s.r += found;
+                if label == Label::SupportedOptInEnabled {
+                    s.enabled_opt_in.push(name.clone());
+                }
+                if let Some(tag) = state.promoted_in {
+                    s.promoted.entry(tag.to_string()).or_default().push(name);
+                }
+            }
+            Label::Supported | Label::SupportedOptInEnabled => {
+                // A check that only saw skipped files is explained by S, not X.
+                if !rec.ran.contains_key(&name) {
+                    let check = config.checks.iter().find(|c| c.name == name);
+                    let reason = default_not_run_reason(rec, check, &name);
+                    s.x += 1;
+                    *s.not_run.entry(reason).or_default() += 1;
+                }
+            }
+            Label::OptInOff => s.k += 1,
+            Label::Disabled => s.d += 1,
+            Label::NotApplicable => s.a += 1,
+            Label::Planned | Label::PlannedUnapproved => s.p += 1,
+            Label::Unmapped if ran => {
+                s.u += 1;
+                s.unmapped_findings += found;
+            }
+            Label::Unmapped => {}
+        }
+    }
+    let files: BTreeSet<&String> = rec
+        .ran
+        .values()
+        .flatten()
+        .filter(|f| !rec.skipped.contains_key(*f))
+        .collect();
+    s.f = files.len();
+    s
+}
+
+fn count_parts<K: Copy>(map: &BTreeMap<K, usize>, name: impl Fn(K) -> &'static str) -> String {
+    map.iter()
+        .map(|(k, n)| format!("{} {n}", name(*k)))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// How much of the optional detail the 240-character limit still allows (policy item 1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Detail {
+    names: bool,
+    promoted_names: bool,
+    skip_reasons: bool,
+    url: bool,
+}
+
+/// Drop order when the line is too long: enabled names, promoted names, skip reasons, URL.
+const DETAIL_LEVELS: [Detail; 5] = [
+    Detail {
+        names: true,
+        promoted_names: true,
+        skip_reasons: true,
+        url: true,
+    },
+    Detail {
+        names: false,
+        promoted_names: true,
+        skip_reasons: true,
+        url: true,
+    },
+    Detail {
+        names: false,
+        promoted_names: false,
+        skip_reasons: true,
+        url: true,
+    },
+    Detail {
+        names: false,
+        promoted_names: false,
+        skip_reasons: false,
+        url: true,
+    },
+    Detail {
+        names: false,
+        promoted_names: false,
+        skip_reasons: false,
+        url: false,
+    },
+];
+
+impl RustSummary {
+    fn head(&self) -> String {
+        let hook = self.entry == Some(Entry::Hook);
+        let place = if hook {
+            NOTE_THIS_EDIT.to_string()
+        } else {
+            format!("{} {NOTE_FILES}", self.f)
+        };
+        if self.n > 0 {
+            let findings = match (self.r, hook) {
+                (0, true) => String::new(),
+                (0, false) => format!(", {NOTE_ZERO_FINDINGS}"),
+                (r, _) => format!(", {r} {NOTE_FINDINGS}"),
+            };
+            return format!("{} {NOTE_CHECKS_RAN} {place}{findings}", self.n);
+        }
+        if self.unmapped_findings > 0 {
+            return format!(
+                "{NOTE_NO_PARITY_RECORD}{NOTE_GROUP_SEP}{} {GROUP_UNMAPPED}",
+                self.u
+            );
+        }
+        let on = if hook {
+            format!(" on {NOTE_THIS_EDIT}")
+        } else {
+            String::new()
+        };
+        let mut reasons: Vec<String> = Vec::new();
+        for part in [
+            count_parts(&self.skipped, SkipReason::as_str),
+            count_parts(&self.not_run, NotRunReason::as_str),
+        ] {
+            if !part.is_empty() {
+                reasons.push(part);
+            }
+        }
+        let why = if reasons.is_empty() {
+            NOTE_NO_REASON.to_string()
+        } else {
+            reasons.join(", ")
+        };
+        format!("{NOTE_NO_CHECKS_RAN}{on} ({why})")
+    }
+
+    fn groups(&self, detail: Detail) -> Vec<String> {
+        let mut out = Vec::new();
+        let counts = [
+            (GROUP_PLANNED, self.p),
+            (GROUP_NOT_APPLICABLE, self.a),
+            (GROUP_OPT_IN_OFF, self.k),
+            (GROUP_DISABLED, self.d),
+            (GROUP_NOT_RUN, self.x),
+        ];
+        out.extend(
+            counts
+                .iter()
+                .filter(|(_, c)| *c > 0)
+                .map(|(g, c)| format!("{g}: {c}")),
+        );
+        let u_in_head = self.n == 0 && self.unmapped_findings > 0;
+        if self.u > 0 && !u_in_head {
+            out.push(format!("{GROUP_UNMAPPED}: {}", self.u));
+        }
+        let total = self.skipped_total();
+        if total > 0 {
+            let why = count_parts(&self.skipped, SkipReason::as_str);
+            out.push(if detail.skip_reasons {
+                format!("{GROUP_SKIPPED}: {total} ({why})")
+            } else {
+                format!("{GROUP_SKIPPED}: {total}")
+            });
+        }
+        if !self.enabled_opt_in.is_empty() {
+            let v = if detail.names {
+                self.enabled_opt_in.join(", ")
+            } else {
+                self.enabled_opt_in.len().to_string()
+            };
+            out.push(format!("{GROUP_ENABLED_OPT_IN}: {v}"));
+        }
+        for (tag, names) in &self.promoted {
+            let v = if detail.promoted_names {
+                names.join(", ")
+            } else {
+                names.len().to_string()
+            };
+            out.push(format!("{GROUP_NEW_DEFAULT_OPEN}{tag}: {v}"));
+        }
+        if self.has_gaps() || self.n == 0 {
+            out.push(if detail.url {
+                format!("{NOTE_DETAILS}{NOTE_DETAILS_URL_JOIN}{}", details_url())
+            } else {
+                NOTE_DETAILS.to_string()
+            });
+        }
+        out
+    }
+
+    /// The ONE aggregated `note:` line, shortened by the policy-item-1 drop order to fit.
+    pub fn line(&self) -> String {
+        let build = |detail: Detail| {
+            let mut parts = vec![self.head()];
+            parts.extend(self.groups(detail));
+            format!("{NOTE_PREFIX}{}", parts.join(NOTE_GROUP_SEP))
+        };
+        DETAIL_LEVELS
+            .iter()
+            .map(|d| build(*d))
+            .find(|l| l.chars().count() <= MAX_NOTE_CHARS)
+            .unwrap_or_else(|| build(DETAIL_LEVELS[DETAIL_LEVELS.len() - 1]))
+    }
+
+    /// The machine-readable `rust_coverage` field (policy item 5).
+    #[allow(dead_code)] // emitted into JSON/SARIF/structured output by Task 1.8f
+    pub fn to_json(&self) -> serde_json::Value {
+        let skipped: serde_json::Map<String, serde_json::Value> = self
+            .skipped
+            .iter()
+            .map(|(k, n)| (k.slug().to_string(), (*n).into()))
+            .collect();
+        let promoted: Vec<serde_json::Value> = self
+            .promoted
+            .iter()
+            .map(|(tag, names)| serde_json::json!({ "tag": tag, "checks": names }))
+            .collect();
+        serde_json::json!({
+            "n": self.n, "f": self.f, "r": self.r, "p": self.p, "a": self.a,
+            "k": self.k, "d": self.d, "x": self.x, "u": self.u,
+            "skipped": skipped,
+            "enabled_opt_in": self.enabled_opt_in,
+            "promoted": promoted,
+        })
+    }
+}
+
+/// `notes=full` lines: one per check that is not Supported for Rust, in the line grammar.
+pub fn full_note_lines(config: &Config) -> Vec<String> {
+    coverage_entries(config)
+        .into_iter()
+        .filter(|e| !e.status.label.is_supported())
+        .map(|e| format!("{NOTE_LINE_PREFIX}{}", e.status.line(&e.name)))
+        .collect()
+}
+
+/// Every note line a run prints (text output only), or none when notes are off or the run
+/// touched no `.rs` file; a Go-only run stays byte-identical.
+pub fn note_lines(rec: &DispatchRecord, config: &Config, notes: NotesMode) -> Vec<String> {
+    if notes == NotesMode::Off || !rec.has_rust_files() {
+        return Vec::new();
+    }
+    let summary = summarize(rec, config);
+    let mut lines = Vec::new();
+    if let Some(reason) = &summary.model_build_failed {
+        lines.push(format!(
+            "{NOTE_MODEL_BUILD_FAILED_OPEN}{reason}{NOTE_MODEL_BUILD_FAILED_TAIL}"
+        ));
+    }
+    lines.push(summary.line());
+    if notes == NotesMode::Full {
+        lines.extend(full_note_lines(config));
+    }
+    // Check names come from repo config, so they get the same control-character strip as findings.
+    lines
+        .iter()
+        .map(|l| crate::inline_ignores::sanitize::strip_unsafe_with_paths(l, &[]))
+        .collect()
+}
+
+/// `--notes` flag over the config key over the default.
+pub fn resolve_notes(flag: Option<NotesMode>, config: &Config) -> NotesMode {
+    flag.or(config.notes).unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -198,6 +705,498 @@ mod tests {
         assert!(names.contains(&"import-cycles".to_string()));
         let unique: std::collections::BTreeSet<_> = names.iter().collect();
         assert_eq!(unique.len(), names.len());
+    }
+
+    // ---- run summary (Task 1.8c): structure against the constants, never literal text ----
+
+    use crate::check_result::CheckResult;
+
+    fn default_config() -> Config {
+        Config {
+            checks: default_checks(),
+            ..Config::default()
+        }
+    }
+
+    fn check(config: &Config, name: &str) -> Check {
+        config
+            .checks
+            .iter()
+            .find(|c| c.name == name)
+            .unwrap_or_else(|| panic!("no check {name}"))
+            .clone()
+    }
+
+    fn result(name: &str, findings: usize) -> CheckResult {
+        let out = (0..findings)
+            .map(|i| format!("src/a.rs:{i}: finding"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        CheckResult::new(name, Severity::Advisory, findings == 0, out)
+    }
+
+    /// A record of an explicit batch run where `ran` checks hit each file.
+    fn record(entry: Entry, files: &[&str], ran: &[(&str, usize)]) -> (DispatchRecord, Config) {
+        let config = default_config();
+        let mut rec = DispatchRecord::new(entry);
+        for f in files {
+            rec.add_rust_file(f);
+            for (name, findings) in ran {
+                rec.dispatched(&check(&config, name), f, &result(name, *findings));
+            }
+        }
+        (rec, config)
+    }
+
+    fn assert_structure(line: &str) {
+        assert!(line.starts_with(NOTE_PREFIX), "{line}");
+        assert!(!line.contains('\n') && line.is_ascii(), "{line}");
+        assert!(line.chars().count() <= MAX_NOTE_CHARS, "{line}");
+        assert!(!line.contains('\u{1b}'), "{line}");
+    }
+
+    fn summary_line(entry: Entry, files: &[&str], ran: &[(&str, usize)]) -> String {
+        let (rec, config) = record(entry, files, ran);
+        let lines = note_lines(&rec, &config, NotesMode::Summary);
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert_structure(&lines[0]);
+        lines[0].clone()
+    }
+
+    #[test]
+    fn note_lines_should_BeEmpty_When_RunHasNoRsFile() {
+        let (rec, config) = record(Entry::Batch, &[], &[]);
+        assert!(note_lines(&rec, &config, NotesMode::Full).is_empty());
+        let mut go = DispatchRecord::new(Entry::Batch);
+        go.add_rust_file("main.go");
+        go.add_rust_file("vendor/x/y.rs");
+        assert!(!go.has_rust_files());
+        assert!(note_lines(&go, &config, NotesMode::Summary).is_empty());
+    }
+
+    #[test]
+    fn summary_should_FollowFieldOrder_When_AllGroupsPresent() {
+        let (rec, config) = record(Entry::Batch, &["src/a.rs"], &[("rust-file-size", 2)]);
+        let s = summarize(&rec, &config);
+        assert_eq!((s.n, s.f, s.r), (1, 1, 2));
+        assert!(s.p > 0 && s.a > 0 && s.k > 0 && s.x > 0);
+        let line = s.line();
+        assert_structure(&line);
+        let order = [
+            format!("{NOTE_PREFIX}1 {NOTE_CHECKS_RAN} 1 {NOTE_FILES}, 2 {NOTE_FINDINGS}"),
+            format!("{GROUP_PLANNED}: "),
+            format!("{GROUP_NOT_APPLICABLE}: "),
+            format!("{GROUP_OPT_IN_OFF}: "),
+            format!("{GROUP_NOT_RUN}: "),
+            NOTE_DETAILS.to_string(),
+        ];
+        let mut at = 0;
+        for part in &order {
+            let found = line[at..].find(part.as_str());
+            assert!(found.is_some(), "`{part}` after {at} in {line}");
+            at += found.unwrap();
+        }
+        assert!(line.contains(&details_url()));
+    }
+
+    #[test]
+    fn summary_should_OmitDetailsAndZeroGroups_When_NoGaps() {
+        let mut s = RustSummary {
+            entry: Some(Entry::Batch),
+            n: 3,
+            f: 2,
+            r: 4,
+            ..RustSummary::default()
+        };
+        assert_eq!(
+            s.line(),
+            format!("{NOTE_PREFIX}3 {NOTE_CHECKS_RAN} 2 {NOTE_FILES}, 4 {NOTE_FINDINGS}")
+        );
+        s.r = 0;
+        let line = s.line();
+        assert!(line.ends_with(NOTE_ZERO_FINDINGS), "{line}");
+        assert!(!line.contains(NOTE_DETAILS));
+    }
+
+    #[test]
+    fn summary_should_ShowZeroFindingsWithGaps_When_ExplicitCleanRun() {
+        let line = summary_line(Entry::Batch, &["src/a.rs"], &[("rust-file-size", 0)]);
+        assert!(
+            line.contains(NOTE_ZERO_FINDINGS) && line.contains(NOTE_DETAILS),
+            "{line}"
+        );
+    }
+
+    #[test]
+    fn summary_should_NeverSayZeroRustFindings_When_HookEntry() {
+        let line = summary_line(Entry::Hook, &["src/a.rs"], &[("rust-file-size", 0)]);
+        assert!(
+            line.contains(NOTE_THIS_EDIT) && !line.contains(NOTE_ZERO_FINDINGS),
+            "{line}"
+        );
+        let with = summary_line(Entry::Hook, &["src/a.rs"], &[("rust-file-size", 1)]);
+        assert!(with.contains(&format!(", 1 {NOTE_FINDINGS}")), "{with}");
+    }
+
+    #[test]
+    fn explicit_run_should_PrintNoChecksRan_When_NoCheckDispatched() {
+        let (mut rec, config) = record(Entry::Batch, &[], &[]);
+        rec.add_rust_file("src/a.rs");
+        rec.skip_file("src/big.rs", SkipReason::SizeCap);
+        let line = note_lines(&rec, &config, NotesMode::Summary).remove(0);
+        assert_structure(&line);
+        assert!(
+            line.starts_with(&format!("{NOTE_PREFIX}{NOTE_NO_CHECKS_RAN} (")),
+            "{line}"
+        );
+        assert!(line.contains(SkipReason::SizeCap.as_str()));
+        assert!(!line.contains(NOTE_CHECKS_RAN) && !line.contains(NOTE_ZERO_FINDINGS));
+    }
+
+    #[test]
+    fn hook_entry_should_PrintNoChecksRanOnThisEdit_When_NothingDispatched() {
+        let mut rec = DispatchRecord::new(Entry::Hook);
+        rec.skip_file("src/big.rs", SkipReason::SizeCap);
+        let line = note_lines(&rec, &default_config(), NotesMode::Summary).remove(0);
+        assert!(
+            line.starts_with(&format!(
+                "{NOTE_PREFIX}{NOTE_NO_CHECKS_RAN} on {NOTE_THIS_EDIT} ("
+            )),
+            "{line}"
+        );
+    }
+
+    #[test]
+    fn explicit_run_should_NotSayNoChecksRan_When_OnlyUnmappedChecksFound() {
+        let mut config = default_config();
+        let mut plugin = check(&config, "rust-file-size");
+        plugin.name = "my-plugin".to_string();
+        config.checks.push(plugin.clone());
+        let mut rec = DispatchRecord::new(Entry::Batch);
+        rec.add_rust_file("src/a.rs");
+        rec.dispatched(&plugin, "src/a.rs", &result("my-plugin", 1));
+        let s = summarize(&rec, &config);
+        assert_eq!((s.n, s.r, s.u, s.unmapped_findings), (0, 0, 1, 1));
+        let line = s.line();
+        assert!(
+            line.starts_with(&format!("{NOTE_PREFIX}{NOTE_NO_PARITY_RECORD}")),
+            "{line}"
+        );
+        assert!(!line.contains(NOTE_NO_CHECKS_RAN), "{line}");
+        assert_eq!(line.matches(GROUP_UNMAPPED).count(), 1, "{line}");
+    }
+
+    #[test]
+    fn r_should_ExcludeUnmappedCheckFindings_When_CountedCheckAlsoFound() {
+        let mut config = default_config();
+        let mut cmd = check(&config, "rust-file-size");
+        cmd.name = "user-lint".to_string();
+        config.checks.push(cmd.clone());
+        let mut rec = DispatchRecord::new(Entry::Batch);
+        rec.add_rust_file("src/a.rs");
+        rec.dispatched(
+            &check(&config, "rust-file-size"),
+            "src/a.rs",
+            &result("rust-file-size", 1),
+        );
+        rec.dispatched(&cmd, "src/a.rs", &result("user-lint", 1));
+        let s = summarize(&rec, &config);
+        assert_eq!((s.n, s.r, s.u), (1, 1, 1));
+    }
+
+    #[test]
+    fn mixed_run_should_CountOnlyRustFileFindings_When_GoFileAlsoChecked() {
+        let config = default_config();
+        let mut rec = DispatchRecord::new(Entry::Batch);
+        rec.add_rust_file("src/a.rs");
+        let c = check(&config, "rust-file-size");
+        rec.dispatched(&c, "main.go", &result("rust-file-size", 5));
+        rec.dispatched(&c, "src/a.rs", &result("rust-file-size", 0));
+        let s = summarize(&rec, &config);
+        assert_eq!((s.n, s.r, s.f), (1, 0, 1));
+        let go_only = summarize(&rec, &config);
+        assert!(go_only.line().contains(NOTE_ZERO_FINDINGS));
+    }
+
+    #[test]
+    fn skipped_files_should_BeCountedInSNotF_When_CapsHit() {
+        let (mut rec, config) = record(Entry::Batch, &["src/a.rs"], &[("rust-file-size", 0)]);
+        rec.skip_file("src/big.rs", SkipReason::SizeCap);
+        rec.skip_file("src/bad.rs", SkipReason::ParseError);
+        let s = summarize(&rec, &config);
+        assert_eq!(s.f, 1);
+        assert_eq!(s.skipped.values().sum::<usize>(), 2);
+        let full = s.groups(DETAIL_LEVELS[0]).join(NOTE_GROUP_SEP);
+        assert!(full.contains(&format!("{GROUP_SKIPPED}: 2 (")), "{full}");
+        assert!(s.line().contains(&format!("{GROUP_SKIPPED}: 2")));
+    }
+
+    #[test]
+    fn enabled_opt_in_should_CountInNAndBeNamed_When_ConfigEnablesIt() {
+        let mut config = default_config();
+        let mut c = check(&config, "rust-file-size");
+        c.name = "import-cycles".to_string();
+        config.checks.push(c.clone());
+        let mut rec = DispatchRecord::new(Entry::Batch);
+        rec.add_rust_file("src/a.rs");
+        rec.dispatched_whole_repo(&c, &result("import-cycles", 0));
+        let s = summarize(&rec, &config);
+        assert_eq!(s.enabled_opt_in, vec!["import-cycles".to_string()]);
+        assert!(s.n >= 1);
+        let full = s.groups(DETAIL_LEVELS[0]).join(NOTE_GROUP_SEP);
+        assert!(
+            full.contains(&format!("{GROUP_ENABLED_OPT_IN}: import-cycles")),
+            "{full}"
+        );
+        assert!(s.line().contains(GROUP_ENABLED_OPT_IN));
+    }
+
+    #[test]
+    fn truncation_should_DropInFixedOrder_When_LineExceedsLimit() {
+        let long = |n: usize| format!("{}-name", "x".repeat(n));
+        let mut s = RustSummary {
+            entry: Some(Entry::Batch),
+            n: 2,
+            f: 3,
+            r: 1,
+            p: 5,
+            a: 5,
+            ..RustSummary::default()
+        };
+        s.enabled_opt_in = (0..6).map(|_| long(20)).collect();
+        s.promoted
+            .insert("v0.2.0".into(), (0..6).map(|_| long(20)).collect());
+        s.skipped.insert(SkipReason::SizeCap, 2);
+        s.skipped.insert(SkipReason::ParseError, 1);
+        let line = s.line();
+        assert_structure(&line);
+        // Names collapse to counts before the skip breakdown or the URL go.
+        assert!(
+            line.contains(&format!("{GROUP_ENABLED_OPT_IN}: 6")),
+            "{line}"
+        );
+        assert!(
+            line.contains(&format!("{GROUP_NEW_DEFAULT_OPEN}v0.2.0: 6")),
+            "{line}"
+        );
+        for must in [
+            format!("2 {NOTE_CHECKS_RAN}"),
+            format!("1 {NOTE_FINDINGS}"),
+            format!("{GROUP_PLANNED}: 5"),
+            NOTE_DETAILS.to_string(),
+        ] {
+            assert!(line.contains(&must), "{must}: {line}");
+        }
+        // Each level drops strictly more than the previous one.
+        let lens: Vec<usize> = DETAIL_LEVELS
+            .iter()
+            .map(|d| {
+                let mut parts = vec![s.head()];
+                parts.extend(s.groups(*d));
+                parts.join(NOTE_GROUP_SEP).len()
+            })
+            .collect();
+        assert!(lens.windows(2).all(|w| w[0] > w[1]), "{lens:?}");
+    }
+
+    #[test]
+    fn notes_should_ResolveFlagOverConfigOverDefault_When_ResolvingMode() {
+        let mut config = default_config();
+        assert_eq!(resolve_notes(None, &config), NotesMode::Summary);
+        config.notes = Some(NotesMode::Full);
+        assert_eq!(resolve_notes(None, &config), NotesMode::Full);
+        assert_eq!(resolve_notes(Some(NotesMode::Off), &config), NotesMode::Off);
+        let (rec, config) = record(Entry::Batch, &["src/a.rs"], &[("rust-file-size", 1)]);
+        assert!(note_lines(&rec, &config, NotesMode::Off).is_empty());
+    }
+
+    #[test]
+    fn notes_full_should_ListEveryNonSupportedCheck_When_RequestedWithOneSummary() {
+        let (rec, config) = record(Entry::Batch, &["src/a.rs"], &[("rust-file-size", 1)]);
+        let lines = note_lines(&rec, &config, NotesMode::Full);
+        assert_eq!(
+            lines.iter().filter(|l| l.starts_with(NOTE_PREFIX)).count(),
+            1,
+            "exactly one summary line"
+        );
+        let per_check: Vec<&String> = lines
+            .iter()
+            .filter(|l| !l.starts_with(NOTE_PREFIX))
+            .collect();
+        assert!(
+            per_check
+                .iter()
+                .all(|l| l.starts_with(NOTE_LINE_PREFIX) && l.is_ascii())
+        );
+        let has = |name: &str| {
+            per_check
+                .iter()
+                .any(|l| l.starts_with(&format!("{NOTE_LINE_PREFIX}{name}: ")))
+        };
+        assert!(
+            has("go-blank-imports") && has("lcom") && has("feature-envy") && has("import-cycles")
+        );
+        assert!(!has("rust-file-size"));
+        assert!(
+            per_check
+                .iter()
+                .all(|l| l.chars().count() <= MAX_LINE_CHARS + NOTE_LINE_PREFIX.len())
+        );
+    }
+
+    #[test]
+    fn model_check_should_BeCountedUnsupportedOnlyFromParityRow_When_ResultIsEmpty() {
+        let config = default_config();
+        // `parameter-object` has a Planned row: P, whether or not it returned anything.
+        assert!(matches!(
+            coverage_for("parameter-object"),
+            Coverage::Planned { .. }
+        ));
+        let (rec, _) = record(Entry::Batch, &["src/a.rs"], &[("rust-file-size", 0)]);
+        let s = summarize(&rec, &config);
+        let planned_full = full_note_lines(&config);
+        assert!(
+            planned_full
+                .iter()
+                .any(|l| l.contains("parameter-object: Planned"))
+        );
+        assert!(s.p > 0);
+        // A Supported whole-repo check with an empty result is silent and counted in N when run.
+        let mut with = config.clone();
+        let mut c = check(&config, "parameter-object");
+        c.name = "import-cycles".to_string();
+        with.checks.push(c.clone());
+        let mut rec = DispatchRecord::new(Entry::Batch);
+        rec.add_rust_file("src/a.rs");
+        rec.dispatched_whole_repo(&c, &result("import-cycles", 0));
+        assert!(summarize(&rec, &with).n >= 1);
+        // The same check from a single-file entry point lands in X (single-file mode).
+        let mut single = DispatchRecord::new(Entry::SingleFile);
+        single.add_rust_file("src/a.rs");
+        single.dispatched(&c, "src/a.rs", &result("import-cycles", 0));
+        let s = summarize(&single, &with);
+        assert_eq!(s.n, 0);
+        assert!(
+            s.not_run
+                .get(&NotRunReason::SingleFileMode)
+                .is_some_and(|n| *n >= 1)
+        );
+    }
+
+    #[test]
+    fn scope_excluded_check_should_CountInXNotN_When_NoRsFileMatchesScope() {
+        let mut config = default_config();
+        let mut c = check(&config, "rust-file-size");
+        c.name = "import-cycles".to_string();
+        c.scope = vec!["**/*.go".to_string()];
+        config.checks.push(c.clone());
+        let mut rec = DispatchRecord::new(Entry::Batch);
+        rec.add_rust_file("src/a.rs");
+        rec.dispatched_whole_repo(&c, &result("import-cycles", 0));
+        let s = summarize(&rec, &config);
+        assert!(
+            s.not_run
+                .get(&NotRunReason::ScopeExcluded)
+                .is_some_and(|n| *n >= 1)
+        );
+        assert!(!s.enabled_opt_in.contains(&"import-cycles".to_string()));
+    }
+
+    #[test]
+    fn model_build_failure_should_MoveModelChecksToXAndAddLine_When_Reported() {
+        let mut config = default_config();
+        let mut c = check(&config, "rust-file-size");
+        c.name = "import-cycles".to_string();
+        c.checker = None;
+        c.command = None;
+        c.architecture_checker = Some("import-cycles".to_string());
+        config.checks.push(c);
+        let mut rec = DispatchRecord::new(Entry::Batch);
+        rec.add_rust_file("src/a.rs");
+        rec.set_model_build_failed("parse error in src/a.rs");
+        let lines = note_lines(&rec, &config, NotesMode::Summary);
+        assert!(
+            lines[0].starts_with(NOTE_MODEL_BUILD_FAILED_OPEN)
+                && lines[0].ends_with(NOTE_MODEL_BUILD_FAILED_TAIL)
+        );
+        let s = summarize(&rec, &config);
+        assert!(
+            s.not_run
+                .get(&NotRunReason::ModelBuildFailed)
+                .is_some_and(|n| *n >= 1)
+        );
+    }
+
+    #[test]
+    fn alias_rows_should_BeExcludedFromEveryCount_When_RustSiblingServesGoNamedCheck() {
+        // Every alias row is skipped by `summarize`; none exists until a Go-named row gains a
+        // Sibling/OptIn reach, so this iterates whatever rows are aliases today.
+        let config = default_config();
+        let (rec, _) = record(Entry::Batch, &["src/a.rs"], &[("rust-file-size", 0)]);
+        let counted = {
+            let s = summarize(&rec, &config);
+            s.p + s.a + s.k + s.d + s.x + s.u + s.n
+        };
+        let aliases = checker_rows()
+            .filter(|(_, r)| alias_of(r.name).is_some())
+            .count();
+        let non_alias = universe(&config)
+            .iter()
+            .filter(|n| alias_of(n).is_none())
+            .count();
+        assert!(
+            counted <= non_alias,
+            "{counted} > {non_alias} (aliases: {aliases})"
+        );
+    }
+
+    #[test]
+    fn rust_coverage_json_should_CarryCountsAndNoNoteText_When_Serialized() {
+        let (rec, config) = record(Entry::Batch, &["src/a.rs"], &[("rust-file-size", 1)]);
+        let json = summarize(&rec, &config).to_json();
+        for key in ["n", "f", "r", "p", "a", "k", "d", "x", "u"] {
+            assert!(json[key].is_u64(), "{key}");
+        }
+        assert!(json["skipped"].is_object() && json["enabled_opt_in"].is_array());
+        assert!(!json.to_string().contains(NOTE_LINE_PREFIX));
+    }
+
+    #[test]
+    fn single_file_entry_should_NotDispatchCrossFileCheck_When_RunOnRsFile() {
+        let repo = crate::test_support::TempRepo::new(
+            "single-dispatch",
+            &[("src/lib.rs", "pub fn f() {}\n")],
+        );
+        let config = default_config();
+        let registry = crate::plugin::Registry::load(&repo.root().join("no-registry.json"));
+        let run_ctx = crate::run_context::RunContext::load(repo.root()).unwrap();
+        let mut rec = DispatchRecord::new(Entry::SingleFile);
+        let file = repo.root().join("src/lib.rs");
+        crate::check::run_checks_for_trigger_recorded(
+            &config.checks,
+            "batch",
+            crate::check::DispatchTarget {
+                repo_root: repo.root(),
+                file_path: &file,
+                changed_lines: None,
+            },
+            &registry,
+            &run_ctx,
+            &mut rec,
+        )
+        .unwrap();
+        let ran = rec.dispatched_checks();
+        assert!(
+            ran.contains(&"rust-file-size") && ran.contains(&"duplicate-code"),
+            "{ran:?}"
+        );
+        assert!(!ran.contains(&"duplicate-code-cross-file"), "{ran:?}");
+        let s = summarize(&rec, &config);
+        assert!(
+            s.not_run
+                .get(&NotRunReason::SingleFileMode)
+                .is_some_and(|n| *n >= 1)
+        );
     }
 
     #[test]

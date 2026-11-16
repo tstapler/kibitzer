@@ -446,6 +446,36 @@ pub struct Config {
     /// `revert_refactor`). Off unless the repo's own `.kibitzer/inspect.json` sets it.
     #[serde(default)]
     pub allow_write_tools: bool,
+    /// How much Rust coverage commentary a run prints: `off`, `summary` (default: one
+    /// `note:` line) or `full` (one line per check that is not Supported for Rust). The
+    /// `--notes` flag and the MCP `notes` parameter override it.
+    #[serde(default)]
+    pub notes: Option<NotesMode>,
+}
+
+/// Verbosity of the Rust coverage notes (Story 1.8, policy item 3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum NotesMode {
+    Off,
+    #[default]
+    Summary,
+    Full,
+}
+
+impl std::str::FromStr for NotesMode {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, String> {
+        match s {
+            "off" => Ok(NotesMode::Off),
+            "summary" => Ok(NotesMode::Summary),
+            "full" => Ok(NotesMode::Full),
+            other => Err(format!(
+                "unknown notes mode \"{other}\"; expected off, summary or full"
+            )),
+        }
+    }
 }
 
 fn validate(config: &Config, config_path: &Path) -> Result<()> {
@@ -1136,6 +1166,7 @@ fn overlay_local(defaults: Vec<Check>, local: Config) -> Config {
         affected: local.affected,
         disabled: local.disabled,
         allow_write_tools: local.allow_write_tools,
+        notes: local.notes,
     }
 }
 
@@ -1192,6 +1223,7 @@ pub fn find_effective_config_with(
                 affected: AffectedConfig::default(),
                 disabled: Vec::new(),
                 allow_write_tools: false,
+                notes: None,
             },
             start_dir(start),
             ConfigSource::Defaults,

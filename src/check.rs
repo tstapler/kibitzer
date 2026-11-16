@@ -1561,6 +1561,43 @@ pub fn run_checks_for_trigger(
     })
 }
 
+/// [`run_checks_for_trigger`] that also notes in `record` which checks it dispatched on
+/// `file_path` and which Rust caps skipped it, for the Rust coverage summary (Task 1.8c).
+pub fn run_checks_for_trigger_recorded(
+    checks: &[Check],
+    trigger: &str,
+    target: DispatchTarget<'_>,
+    registry: &Registry,
+    run_ctx: &RunContext,
+    record: &mut crate::rust_coverage::DispatchRecord,
+) -> anyhow::Result<Vec<CheckResult>> {
+    let _ = crate::rust_syntax::drain_skip_caps();
+    let rel_path = relativize(target.repo_root, target.file_path);
+    record.add_rust_file(&rel_path);
+    let results = with_git_budget(HOOK_GIT_BUDGET, || {
+        run_checks_for_trigger_inner(
+            checks,
+            trigger,
+            target.repo_root,
+            target.file_path,
+            target.changed_lines,
+            registry,
+            run_ctx,
+            Some(&mut *record),
+        )
+    })?;
+    record.absorb_skip_caps(&rel_path);
+    Ok(results)
+}
+
+/// Where a recorded per-file run happens: the repo, the file and its changed lines.
+#[derive(Clone, Copy)]
+pub struct DispatchTarget<'a> {
+    pub repo_root: &'a Path,
+    pub file_path: &'a Path,
+    pub changed_lines: Option<&'a [(usize, usize)]>,
+}
+
 fn run_checks_for_trigger_unbudgeted(
     checks: &[Check],
     trigger: &str,
@@ -1569,6 +1606,29 @@ fn run_checks_for_trigger_unbudgeted(
     changed_lines: Option<&[(usize, usize)]>,
     registry: &Registry,
     run_ctx: &RunContext,
+) -> anyhow::Result<Vec<CheckResult>> {
+    run_checks_for_trigger_inner(
+        checks,
+        trigger,
+        repo_root,
+        file_path,
+        changed_lines,
+        registry,
+        run_ctx,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_checks_for_trigger_inner(
+    checks: &[Check],
+    trigger: &str,
+    repo_root: &Path,
+    file_path: &Path,
+    changed_lines: Option<&[(usize, usize)]>,
+    registry: &Registry,
+    run_ctx: &RunContext,
+    mut record: Option<&mut crate::rust_coverage::DispatchRecord>,
 ) -> anyhow::Result<Vec<CheckResult>> {
     let rel_path = relativize(repo_root, file_path);
     let mut results = Vec::new();
@@ -1579,14 +1639,18 @@ fn run_checks_for_trigger_unbudgeted(
         if !matches_scope(&rel_path, &check.scope) {
             continue;
         }
-        results.push(run_check(
+        let result = run_check(
             check,
             repo_root,
             file_path,
             changed_lines,
             registry,
             run_ctx,
-        )?);
+        )?;
+        if let Some(rec) = record.as_deref_mut() {
+            rec.dispatched(check, &rel_path, &result);
+        }
+        results.push(result);
     }
     apply_test_quality_cap(
         &mut results,

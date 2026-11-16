@@ -5,11 +5,13 @@ use std::sync::atomic::Ordering;
 use anyhow::Result;
 
 use crate::check::{
-    CheckResult, run_architecture_check, run_check, run_checks_for_trigger, walk_and_collect_files,
+    CheckResult, DispatchTarget, run_architecture_check, run_check,
+    run_checks_for_trigger_recorded, walk_and_collect_files,
 };
-use crate::config::{Check, Severity, find_effective_config_with};
+use crate::config::{Check, NotesMode, Severity, find_effective_config_with};
 use crate::inline_ignores::sanitize::{display_path, strip_unsafe_with_paths};
 use crate::inline_ignores::{InlineIgnoreMode, batch_syntax_hint};
+use crate::rust_coverage::{DispatchRecord, Entry, note_lines, resolve_notes};
 
 fn severity_label(severity: Severity) -> &'static str {
     match severity {
@@ -98,6 +100,13 @@ fn finding_lines(file_display: &str, result: &CheckResult) -> Vec<String> {
         .collect()
 }
 
+fn display_rel(root: &Path, file: &Path) -> String {
+    file.strip_prefix(root)
+        .unwrap_or(file)
+        .to_string_lossy()
+        .into_owned()
+}
+
 /// Batch mode: run every check whose `triggers` includes `trigger` (or has no
 /// triggers at all) against every file under `dir`, reporting all failures.
 ///
@@ -115,13 +124,15 @@ pub fn run_batch(
     mode: InlineIgnoreMode,
     deny_blocking_suppression: bool,
     config_override: Option<&Path>,
+    notes: Option<NotesMode>,
 ) -> Result<ExitCode> {
-    let (any_blocking_failure, lines) = run_batch_collect(
+    let (any_blocking_failure, lines) = run_batch_collect_noted(
         &dir,
         trigger,
         mode,
         deny_blocking_suppression,
         config_override,
+        notes,
     )?;
     for line in &lines {
         println!("{line}");
@@ -137,6 +148,7 @@ pub fn run_batch(
 /// it can be exercised end to end in tests without capturing the process's real stdout:
 /// returns whether any check hit a genuine blocking failure, plus every rendered report
 /// line in print order (see `report_lines`).
+#[cfg(test)]
 fn run_batch_collect(
     dir: &Path,
     trigger: &str,
@@ -144,7 +156,28 @@ fn run_batch_collect(
     deny_blocking_suppression: bool,
     config_override: Option<&Path>,
 ) -> Result<(bool, Vec<String>)> {
+    run_batch_collect_noted(
+        dir,
+        trigger,
+        mode,
+        deny_blocking_suppression,
+        config_override,
+        None,
+    )
+}
+
+/// [`run_batch_collect`] plus the Rust coverage notes (`notes` is the `--notes` flag).
+fn run_batch_collect_noted(
+    dir: &Path,
+    trigger: &str,
+    mode: InlineIgnoreMode,
+    deny_blocking_suppression: bool,
+    config_override: Option<&Path>,
+    notes_flag: Option<NotesMode>,
+) -> Result<(bool, Vec<String>)> {
     let (config, repo_root, _source) = find_effective_config_with(config_override, dir)?;
+    let notes = resolve_notes(notes_flag, &config);
+    let notes_config = config.clone();
 
     let arch_config = config.architecture.clone();
     let (file_checks, repo_checks): (Vec<Check>, Vec<Check>) =
@@ -156,6 +189,10 @@ fn run_batch_collect(
     let mut any_dismissible = false;
 
     let files = walk_and_collect_files(dir)?;
+    let mut record = DispatchRecord::new(Entry::Batch);
+    for file in &files {
+        record.add_rust_file(&display_rel(&repo_root, file));
+    }
     // Loaded once for the whole batch (every repo-level check below, every file-level
     // check for every file) instead of once per (file, check) pair — `run_check`
     // otherwise reloads and reparses `registry.json` from disk on every single
@@ -176,6 +213,7 @@ fn run_batch_collect(
         } else {
             run_check(check, &repo_root, &repo_root, None, &registry, &run_ctx)?
         };
+        record.dispatched_whole_repo(check, &result);
         if !result.passed && has_blocking_finding(&result) {
             any_blocking_failure = true;
         }
@@ -204,14 +242,17 @@ fn run_batch_collect(
         .chain(dangling.iter().map(|f| (f, &inspecting[..])));
 
     for (file, checks_for_file) in targets {
-        let results = run_checks_for_trigger(
+        let results = run_checks_for_trigger_recorded(
             checks_for_file,
             trigger,
-            &repo_root,
-            file,
-            None,
+            DispatchTarget {
+                repo_root: &repo_root,
+                file_path: file,
+                changed_lines: None,
+            },
             &registry,
             &run_ctx,
+            &mut record,
         )?;
         // With ignores disabled nothing is ever dropped, so every rule would look unknown.
         let audit = if mode == InlineIgnoreMode::Disabled {
@@ -234,6 +275,7 @@ fn run_batch_collect(
         }
     }
 
+    let notes_at_end = note_lines(&record, &notes_config, notes);
     if any_dismissible {
         // Teaches the syntax where developers see findings; otherwise it is only in the docs.
         lines.push(batch_syntax_hint());
@@ -247,6 +289,7 @@ fn run_batch_collect(
             "[kibitzer] failing: {blocking_suppressed} blocking finding(s) suppressed inline and --deny-blocking-suppression is set"
         ));
     }
+    lines.extend(notes_at_end);
     Ok((any_blocking_failure, lines))
 }
 
@@ -257,7 +300,7 @@ mod tests {
 
     use crate::config::{Check, Severity};
 
-    use super::run_batch_collect;
+    use super::{run_batch_collect, run_batch_collect_noted};
     use crate::inline_ignores::InlineIgnoreMode;
 
     static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -456,5 +499,30 @@ mod tests {
             checks.into_iter().partition(Check::is_per_file);
         assert_eq!(file_checks.len(), 1);
         assert!(repo_checks.is_empty());
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn run_batch_should_AppendOneRustNote_When_RepoHasRsFileAndNotesNotOff() {
+        let dir = tmp_dir("rust-note");
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(dir.join("src/lib.rs"), "pub fn ok() {}\n").unwrap();
+        let run = |notes| {
+            run_batch_collect_noted(&dir, "batch", InlineIgnoreMode::Apply, false, None, notes)
+                .unwrap()
+                .1
+        };
+        let lines = run(None);
+        let notes: Vec<_> = lines
+            .iter()
+            .filter(|l| l.starts_with("note: Rust: "))
+            .collect();
+        assert_eq!(notes.len(), 1, "{lines:?}");
+        assert_eq!(lines.last(), notes.first().copied());
+        assert!(run(Some(crate::config::NotesMode::Off)).is_empty());
+        std::fs::remove_file(dir.join("src/lib.rs")).unwrap();
+        std::fs::write(dir.join("main.go"), "package main\n").unwrap();
+        assert!(run(None).iter().all(|l| !l.starts_with("note: Rust:")));
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

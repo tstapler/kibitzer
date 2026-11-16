@@ -94,6 +94,16 @@ pub fn skip_note(file: &Path, cap: RustCap) -> String {
 
 thread_local! {
     static SKIP_NOTES: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    static SKIP_CAPS: RefCell<Vec<RustCap>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Bounds `SKIP_CAPS` for a thread that never drains it (the daemon).
+const MAX_PENDING_SKIP_CAPS: usize = 64;
+
+/// Caps recorded on this thread since the last drain, so a run's dispatch record can count
+/// skipped files without re-parsing them (Task 1.8c).
+pub fn drain_skip_caps() -> Vec<RustCap> {
+    SKIP_CAPS.with(|c| std::mem::take(&mut *c.borrow_mut()))
 }
 
 /// Records and prints the skip note once per (file, cap) per process; a file is visited by
@@ -102,6 +112,12 @@ pub fn record_skip(file: &Path, cap: RustCap) {
     static SEEN: Mutex<Option<HashSet<String>>> = Mutex::new(None);
     let note = skip_note(file, cap);
     SKIP_NOTES.with(|n| n.borrow_mut().push(note.clone()));
+    SKIP_CAPS.with(|c| {
+        let mut caps = c.borrow_mut();
+        if caps.len() < MAX_PENDING_SKIP_CAPS {
+            caps.push(cap);
+        }
+    });
     let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
     if seen.get_or_insert_with(HashSet::new).insert(note.clone()) {
         eprintln!("{note}");
