@@ -36,6 +36,7 @@ mod hierarchy_checks;
 mod hook;
 mod hook_footer;
 mod hook_log;
+mod hook_note;
 mod hotspots;
 mod import_graph;
 mod inline_ignores;
