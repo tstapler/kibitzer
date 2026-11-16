@@ -1,0 +1,18 @@
+# Expected whole-registry diff for PR slice E1-b (rust-check-parity Story 1.2, Tasks 1.2a-1.2e).
+# Baseline e9832a7 (parent of the first Story 1.2 commit 032e92f) vs head 3b672d2.
+# Format: `<check> [owner/repo]  # why`; no entries means no diff is allowed.
+#
+# Observed on 2026-11-14/15 (95 registered names, registry delta empty, isolated caches,
+# committed corpus config), every diff opened:
+#   BurntSushi/ripgrep: 580 findings / 14 checks at both builds, no difference.
+#   servo/servo:        5924 findings / 22 checks at both builds, no difference.
+#   denoland/deno:      12003 findings / 25 checks at both builds, no difference.
+#   apache/cassandra (JVM shared-engine repo): 19804 findings / 31 checks at both builds,
+#                       no difference.
+#   microsoft/vscode (TS shared-engine repo): INCOMPLETE. Both builds hit the 7200s run
+#                       timeout (the gate reported 43357 findings in 1 check, identical);
+#                       no per-check comparison exists for it. Not evidence of identity.
+# Why empty: Story 1.2 adds SymbolNode params/provenance fields that only model-level checks
+# can read, and the only consumers (parameter-object, pull-up-method, hierarchy_checks)
+# stay gated off on .rs until Story 3.1 / Epic 7, so no finding output changes.
+# The gate printed "GATE FAIL" only because of the vscode timeout; no diff line was unlisted.
