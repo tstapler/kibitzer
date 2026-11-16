@@ -184,7 +184,7 @@ fn run_batch_collect_noted(
         config.checks.into_iter().partition(Check::is_per_file);
 
     let mut any_blocking_failure = false;
-    let mut lines = Vec::new();
+    let mut lines = crate::config::unknown_name_warnings(&notes_config);
     // Only a native, anchored finding can be dismissed by a directive (as in the hook and MCP).
     let mut any_dismissible = false;
 
@@ -523,6 +523,73 @@ mod tests {
         std::fs::remove_file(dir.join("src/lib.rs")).unwrap();
         std::fs::write(dir.join("main.go"), "package main\n").unwrap();
         assert!(run(None).iter().all(|l| !l.starts_with("note: Rust:")));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn check_enable_should_WriteConfigAndFire_When_OptInCheckEnabled() {
+        let dir = tmp_dir("enable-fires");
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        let body = |n: &str, lit: &str| {
+            format!(
+                "pub fn {n}(conn: &Conn) -> Vec<Row> {{\n    let mut rows = Vec::new();\n    for id in conn.ids(\"{lit}\") {{\n        let row = conn.fetch(id, \"{lit}\");\n        rows.push(row);\n    }}\n    rows\n}}\n\n"
+            )
+        };
+        let src = format!(
+            "{}{}{}",
+            body("a", "active"),
+            body("b", "pending"),
+            body("c", "closed")
+        );
+        std::fs::write(dir.join("src/lib.rs"), src).unwrap();
+        let fires = |lines: &[String]| lines.iter().any(|l| l.contains("duplicate-code-fuzzy"));
+        let before = run_batch_collect(&dir, "batch", InlineIgnoreMode::Apply, false, None)
+            .unwrap()
+            .1;
+        assert!(!fires(&before), "{before:?}");
+        let code = crate::check_enable::run(
+            crate::check_enable::Action::Enable,
+            "duplicate-code-fuzzy",
+            false,
+            false,
+            &dir,
+        );
+        assert_eq!(code, 0);
+        let after = run_batch_collect(&dir, "batch", InlineIgnoreMode::Apply, false, None)
+            .unwrap()
+            .1;
+        assert!(fires(&after), "{after:?}");
+        let note = after
+            .iter()
+            .find(|l| l.starts_with("note: Rust: "))
+            .unwrap();
+        assert!(
+            note.contains(crate::rust_parity::GROUP_ENABLED_OPT_IN),
+            "{note}"
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn run_batch_should_WarnOnFindingsStream_When_ConfigNamesTypoedCheck() {
+        let dir = tmp_dir("typo-warn");
+        std::fs::create_dir_all(dir.join(".kibitzer")).unwrap();
+        std::fs::write(
+            dir.join(".kibitzer/inspect.json"),
+            r#"{"disabled": ["import-cycels"]}"#,
+        )
+        .unwrap();
+        let lines = run_batch_collect(&dir, "batch", InlineIgnoreMode::Apply, false, None)
+            .unwrap()
+            .1;
+        assert_eq!(
+            lines.iter().filter(|l| l.starts_with("warning: ")).count(),
+            1,
+            "{lines:?}"
+        );
+        assert!(lines[0].contains("did you mean \"import-cycles\"?"));
         std::fs::remove_dir_all(&dir).ok();
     }
 }

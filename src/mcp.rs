@@ -825,8 +825,12 @@ impl KibitzerServer {
                 )
                 .map(|s| format!("\n{s}"))
                 .unwrap_or_default();
+                let warnings: String = crate::config::unknown_name_warnings(&config)
+                    .into_iter()
+                    .map(|w| format!("{w}\n"))
+                    .collect();
                 format!(
-                    "{}config root: {}\nchecks:\n{}{rust_section}",
+                    "{}{warnings}config root: {}\nchecks:\n{}{rust_section}",
                     defaults_note_prefix(&source),
                     root.display(),
                     names.join("\n")

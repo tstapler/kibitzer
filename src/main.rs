@@ -8,6 +8,7 @@ mod backtest;
 mod cache;
 mod change_coupling;
 mod check;
+mod check_enable;
 mod check_result;
 mod checker;
 mod checkers;
@@ -388,6 +389,26 @@ enum ArchitectureAction {
 
 #[derive(Subcommand)]
 enum CheckCommand {
+    /// Turn an opt-in Rust check on in `.kibitzer/inspect.json` (or re-enable a default you
+    /// disabled). Exit codes: 0 done or no-op, 1 unknown name, 2 refused, 3 config not plain
+    /// JSON, 4 write failed.
+    Enable {
+        name: String,
+        /// Print the change and write nothing.
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Turn a check off in `.kibitzer/inspect.json`. A Go/Java name disables only that entry;
+    /// pass `--rust` to disable its Rust sibling instead.
+    Disable {
+        name: String,
+        /// Resolve a Go/Java name to its Rust sibling first.
+        #[arg(long)]
+        rust: bool,
+        /// Print the change and write nothing.
+        #[arg(long)]
+        dry_run: bool,
+    },
     /// Run a natively implemented checker (see `checker::registry()`) against a file.
     Native { name: String, file: PathBuf },
     /// Run a whole-repo architecture/declaration checker (see
@@ -662,6 +683,22 @@ fn main() -> Result<ExitCode> {
                     println!("{section}");
                 }
                 Ok(ExitCode::SUCCESS)
+            }
+            CheckCommand::Enable { name, dry_run } => {
+                let cwd = std::env::current_dir().unwrap_or_default();
+                let code =
+                    check_enable::run(check_enable::Action::Enable, &name, false, dry_run, &cwd);
+                Ok(ExitCode::from(code))
+            }
+            CheckCommand::Disable {
+                name,
+                rust,
+                dry_run,
+            } => {
+                let cwd = std::env::current_dir().unwrap_or_default();
+                let code =
+                    check_enable::run(check_enable::Action::Disable, &name, rust, dry_run, &cwd);
+                Ok(ExitCode::from(code))
             }
             CheckCommand::Names => {
                 for name in registry_names() {
