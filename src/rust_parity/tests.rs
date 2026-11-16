@@ -492,8 +492,7 @@ fn umbrella_ref_should_MatchUmbrellaIssue_When_RowsRendered() {
 }
 
 #[test]
-#[ignore = "owner decision D1 pending: set UMBRELLA_ISSUE to a real issue number"]
-#[allow(clippy::assertions_on_constants, clippy::absurd_extreme_comparisons)]
+#[allow(clippy::assertions_on_constants)]
 fn umbrella_issue_should_BeSetToRealIssue_When_OwnerApprovesD1() {
     assert!(UMBRELLA_ISSUE > 0);
 }

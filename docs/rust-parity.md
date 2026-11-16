@@ -6,8 +6,8 @@ Which kibitzer checks serve a Rust project, which do not apply to Rust and why, 
 planned. The tables are generated from `src/rust_parity.rs`, and `cargo test rust_parity` fails
 if this page drifts from them or if a registered check has no row.
 
-> **Provisional.** Every `Planned` row cites `#0`, a placeholder: the tracking issue is not
-> created yet (owner decision D1 is pending). Rows read `(see #0)` until it exists.
+> Every `Planned` row cites the umbrella tracking issue
+> [#184](https://github.com/tstapler/kibitzer/issues/184) (owner decision D1, approved).
 
 ## What you get by default
 
@@ -100,38 +100,38 @@ that still needs the owner's approval.
 |---|---|---|---|
 | `inline-ignore` | Supported |  | n/a |
 | `markdown-link-integrity` | Not applicable for Rust | (reason: Checks Markdown documentation rather than source code, so there is no Rust-specific version.) | n/a |
-| `primitive-obsession` | Planned | (see #0) | n/a |
-| `file-complexity` | Planned | (see #0) | n/a |
+| `primitive-obsession` | Planned | (see #184) | n/a |
+| `file-complexity` | Planned | (see #184) | n/a |
 | `duplicate-code` | Supported |  | n/a |
 | `duplicate-code-cross-file` | Supported |  | n/a |
 | `remove-subclass` | Not applicable for Rust | (reason: Rust has no class inheritance; traits cannot carry fields or constructors, so there is no hierarchy to refactor.) | n/a |
-| `extract-superclass` | Planned | (see #0) | n/a |
+| `extract-superclass` | Planned | (see #184) | n/a |
 | `collapse-hierarchy` | Not applicable for Rust | (reason: Rust has no class inheritance; traits cannot carry fields or constructors, so there is no hierarchy to refactor.) | n/a |
 | `push-down-method` | Not applicable for Rust | (reason: Trait methods cannot be pushed down into implementors the way class methods move to subclasses.) | n/a |
 | `push-down-field` | Not applicable for Rust | (reason: Rust has no class inheritance; traits cannot carry fields or constructors, so there is no hierarchy to refactor.) | n/a |
-| `pull-up-method` | Planned | (see #0) | n/a |
+| `pull-up-method` | Planned | (see #184) | n/a |
 | `pull-up-constructor-body` | Not applicable for Rust | (reason: Rust has no class inheritance; traits cannot carry fields or constructors, so there is no hierarchy to refactor.) | n/a |
 | `pull-up-field` | Not applicable for Rust | (reason: Rust has no class inheritance; traits cannot carry fields or constructors, so there is no hierarchy to refactor.) | n/a |
 | `go-blank-imports` | Not applicable for Rust | (reason: Rust has no blank-import pitfall; `use x as _` is the required form for trait-only imports.) | n/a |
-| `go-ignored-error` | Planned | (see #0) | n/a |
-| `go-error-context` | Planned | (see #0) | n/a |
+| `go-ignored-error` | Planned | (see #184) | n/a |
+| `go-error-context` | Planned | (see #184) | n/a |
 | `go-type-switch-density` | Not applicable for Rust | (reason: Rust `match` is exhaustive, so the compiler already reports a missing variant instead of a density check.) | n/a |
 | `introduce-special-case` | Not applicable for Rust | (reason: Rust `Option` and `Result` combinators already are the special-case object this check suggests.) | n/a |
 | `go-encapsulate-collection` | Not applicable for Rust | (reason: The borrow checker already stops callers mutating a collection field they only hold by shared reference.) | n/a |
-| `go-encapsulate-variable` | Planned-unapproved | (see #0) | no |
+| `go-encapsulate-variable` | Planned-unapproved | (see #184) | no |
 | `go-type-switch-clustering` | Not applicable for Rust | (reason: Rust `match` is exhaustive, so the compiler already reports a missing variant instead of a clustering check.) | n/a |
-| `go-bulk-fetch-linear-scan` | Planned | (see #0) | n/a |
-| `go-table-driven-test-candidate` | Planned | (see #0) | n/a |
-| `java-ignored-error` | Planned | (see #0) | n/a |
-| `java-error-context` | Planned | (see #0) | n/a |
+| `go-bulk-fetch-linear-scan` | Planned | (see #184) | n/a |
+| `go-table-driven-test-candidate` | Planned | (see #184) | n/a |
+| `java-ignored-error` | Planned | (see #184) | n/a |
+| `java-error-context` | Planned | (see #184) | n/a |
 | `java-swallowed-interrupt` | Not applicable for Rust | (reason: Rust has no checked thread interruption, so there is no swallowed interrupt to flag.) | n/a |
-| `java-lost-exception-cause` | Planned | (see #0) | n/a |
-| `sentinel-return-java` | Planned | (see #0) | n/a |
-| `sentinel-return-kotlin` | Planned | (see #0) | n/a |
-| `sentinel-return-javascript` | Planned | (see #0) | n/a |
+| `java-lost-exception-cause` | Planned | (see #184) | n/a |
+| `sentinel-return-java` | Planned | (see #184) | n/a |
+| `sentinel-return-kotlin` | Planned | (see #184) | n/a |
+| `sentinel-return-javascript` | Planned | (see #184) | n/a |
 | `go-file-size` | Not applicable for Rust | (reason: Applies to Go files only; Rust files use `rust-file-size`.) | n/a |
-| `go-package-size` | Planned | (see #0) | n/a |
-| `parameter-object` | Planned | (see #0) | n/a |
+| `go-package-size` | Planned | (see #184) | n/a |
+| `parameter-object` | Planned | (see #184) | n/a |
 | `typescript-file-size` | Not applicable for Rust | (reason: Applies to TypeScript files only; Rust files use `rust-file-size`.) | n/a |
 | `tsx-file-size` | Not applicable for Rust | (reason: Applies to TSX files only; Rust files use `rust-file-size`.) | n/a |
 | `javascript-file-size` | Not applicable for Rust | (reason: Applies to JavaScript files only; Rust files use `rust-file-size`.) | n/a |
@@ -178,27 +178,27 @@ names `["app::ui", "app::db"]` produced 1. Fixing the matching is part of the um
 | `duplicate-code-fuzzy` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `import-cycles` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `instability` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
-| `layering` | Planned | (see #0) | n/a |
+| `layering` | Planned | (see #184) | n/a |
 | `coupling` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `component-deps` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `dip-concrete-coupling` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `content-rules` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `naming-rules` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
-| `lcom` | Planned | (see #0) | n/a |
-| `god-class` | Planned | (see #0) | n/a |
-| `isp-fat-interface` | Planned-unapproved | (see #0) | no |
-| `single-call-site-delegation` | Planned-unapproved | (see #0) | no |
-| `remove-middle-man` | Planned-unapproved | (see #0) | no |
-| `remove-setting-method` | Planned-unapproved | (see #0) | no |
-| `feature-envy` | Planned-unapproved | (see #0) | no |
+| `lcom` | Planned | (see #184) | n/a |
+| `god-class` | Planned | (see #184) | n/a |
+| `isp-fat-interface` | Planned-unapproved | (see #184) | no |
+| `single-call-site-delegation` | Planned-unapproved | (see #184) | no |
+| `remove-middle-man` | Planned-unapproved | (see #184) | no |
+| `remove-setting-method` | Planned-unapproved | (see #184) | no |
+| `feature-envy` | Planned-unapproved | (see #184) | no |
 | `unreferenced-private-symbol` | Not applicable for Rust | (reason: The `dead_code` rustc lint already reports unused private items.) | n/a |
 | `go-package-focus` | Not applicable for Rust | (reason: Measures Go package build cost, which has no equivalent in Cargo crates and modules.) | n/a |
-| `split-loop-go` | Planned | (see #0) | n/a |
-| `test-no-assertion-go` | Planned | (see #0) | n/a |
-| `test-no-assertion-python` | Planned | (see #0) | n/a |
-| `test-no-assertion-kotlin` | Planned | (see #0) | n/a |
-| `sentinel-return-typescript` | Planned | (see #0) | n/a |
-| `sentinel-return-python` | Planned | (see #0) | n/a |
+| `split-loop-go` | Planned | (see #184) | n/a |
+| `test-no-assertion-go` | Planned | (see #184) | n/a |
+| `test-no-assertion-python` | Planned | (see #184) | n/a |
+| `test-no-assertion-kotlin` | Planned | (see #184) | n/a |
+| `sentinel-return-typescript` | Planned | (see #184) | n/a |
+| `sentinel-return-python` | Planned | (see #184) | n/a |
 | `sentence-length-uniformity` | Not applicable for Rust | (reason: Checks Markdown documentation rather than source code, so there is no Rust-specific version.) | n/a |
 | `hollow-qualifier-phrasing` | Not applicable for Rust | (reason: Checks Markdown documentation rather than source code, so there is no Rust-specific version.) | n/a |
 | `filler-phrase-density` | Not applicable for Rust | (reason: Checks Markdown documentation rather than source code, so there is no Rust-specific version.) | n/a |
@@ -216,11 +216,11 @@ count and date here).
 |---|---|---|---|
 | `list_supertypes` | Supported |  | n/a |
 | `list_subtypes` | Supported |  | n/a |
-| `hotspots` | Planned | (see #0) | n/a |
-| `list_callers` | Planned | (see #0) | n/a |
-| `list_callees` | Planned | (see #0) | n/a |
-| `affected` | Planned-unapproved | (see #0) | no |
-| `split-refactor-ops` | Planned-unapproved | (see #0) | no |
+| `hotspots` | Planned | (see #184) | n/a |
+| `list_callers` | Planned | (see #184) | n/a |
+| `list_callees` | Planned | (see #184) | n/a |
+| `affected` | Planned-unapproved | (see #184) | no |
+| `split-refactor-ops` | Planned-unapproved | (see #184) | no |
 | `unwrap-expect-context` | Not applicable for Rust | (reason: Unwrap and expect misuse is already covered by the clippy `unwrap_used` and `expect_used` lints.) | n/a |
 
 ## Mapping table
@@ -335,5 +335,5 @@ No promotions have happened yet.
 
 ## Decisions recorded
 
-- D1 (umbrella issue `Rust check parity: tracking`): not yet approved. `UMBRELLA_ISSUE` is `0`
-  and the guard accepts the `#0` format until a real number replaces it.
+- D1 (umbrella issue `Rust check parity: tracking`): approved; the issue is
+  [#184](https://github.com/tstapler/kibitzer/issues/184) and `UMBRELLA_ISSUE` is `184`.

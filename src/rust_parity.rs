@@ -2,10 +2,10 @@
 //! as `Supported`, `NotApplicable` or `Planned` for Rust, and tests prove the claims
 //! (reachability by `Reach`, a firing fixture, a registered name, a documented row).
 
-// PROVISIONAL: owner decision D1 pending; 0 renders as `#0` until a real issue exists.
-pub const UMBRELLA_ISSUE: u32 = 0;
+// Umbrella tracking issue approved under owner decision D1.
+pub const UMBRELLA_ISSUE: u32 = 184;
 /// The `Planned` issue reference every not-yet-ported row carries (checked against `UMBRELLA_ISSUE`).
-pub const UMBRELLA_REF: &str = "#0";
+pub const UMBRELLA_REF: &str = "#184";
 
 /// Bumped on every change to the tables below; `docs/rust-parity.md` must carry the same date.
 pub const TABLE_LAST_VERIFIED: &str = "2026-11-14";
