@@ -681,6 +681,7 @@ const SYNTAX_RULES_CHECKERS: &[&str] = &[
     "syntax-rules-python",
     "syntax-rules-java",
     "syntax-rules-kotlin",
+    "syntax-rules-rust",
 ];
 
 /// The 7 finding categories every `ArchFinding` message now self-tags with a mandatory
@@ -2463,6 +2464,39 @@ mod tests {
         assert!(
             output.contains("[content]"),
             "expected a content-rules finding, got:\n{output}"
+        );
+    }
+
+    #[tokio::test]
+    async fn architecture_assessment_should_IncludeSyntaxRulesRust_When_RepoHasRustFile() {
+        let dir = tmp_dir("syntax-rules-rust");
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(
+            dir.join("Cargo.toml"),
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("src/lib.rs"),
+            "fn f() {\n    g(86400);\n    g(86400);\n    g(86400);\n}\n",
+        )
+        .unwrap();
+
+        let server = KibitzerServer::new();
+        let output = server
+            .architecture_assessment(Parameters(ArchitectureAssessmentRequest {
+                config: None,
+                path: dir.display().to_string(),
+                scope: None,
+                include_diagram: false,
+            }))
+            .await;
+
+        std::fs::remove_dir_all(&dir).ok();
+
+        assert!(
+            output.contains("replace-magic-literal"),
+            "expected a syntax-rules-rust finding, got:\n{output}"
         );
     }
 
