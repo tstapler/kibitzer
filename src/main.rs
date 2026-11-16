@@ -426,6 +426,9 @@ enum CheckCommand {
         /// Only list coverage lines with this status slug (for example `opt-in-off`).
         #[arg(long)]
         status: Option<String>,
+        /// Print the Rust coverage as one JSON array (needs `--language rust`) instead of text.
+        #[arg(long)]
+        json: bool,
     },
     /// Print `<field>\t<name>` for every checker in all four registries, where `<field>` is
     /// the `.kibitzer/inspect.json` key that resolves it, plus `default\t<name>` for each
@@ -658,7 +661,40 @@ fn main() -> Result<ExitCode> {
             }
         },
         Command::Check { check } => match check {
-            CheckCommand::List { language, status } => {
+            CheckCommand::List {
+                language,
+                status,
+                json: true,
+            } => {
+                let cwd = rust_coverage::cwd_root();
+                let (config, _) = config::find_effective_config(&cwd).unwrap_or_else(|_| {
+                    let c = config::Config {
+                        checks: config::default_checks(),
+                        ..Default::default()
+                    };
+                    (c, cwd.clone())
+                });
+                if !language
+                    .as_deref()
+                    .is_some_and(|l| l.eq_ignore_ascii_case(rust_coverage::LANGUAGE_RUST))
+                {
+                    eprintln!("kibitzer: --json needs --language rust");
+                    return Ok(ExitCode::from(2));
+                }
+                match rust_coverage::coverage_json(&config, status.as_deref()) {
+                    Ok(v) => {
+                        println!("{}", serde_json::to_string_pretty(&v)?);
+                        Ok(ExitCode::SUCCESS)
+                    }
+                    Err(e) => {
+                        eprintln!("kibitzer: {e}");
+                        Ok(ExitCode::from(2))
+                    }
+                }
+            }
+            CheckCommand::List {
+                language, status, ..
+            } => {
                 let enabled = enabled_checker_names();
                 for checker in checker::registry() {
                     let language = checker

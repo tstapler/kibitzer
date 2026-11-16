@@ -110,6 +110,67 @@ pub fn coverage_section(config: &Config, status: Option<&str>) -> String {
     lines.join("\n")
 }
 
+/// One JSON object per check for `check list --json` (policy item 10): `status` is a keyword
+/// slug, never the label string; `reason`, `issue` and `alias_of` appear only when they apply.
+pub fn coverage_json(config: &Config, status: Option<&str>) -> Result<serde_json::Value, String> {
+    let wanted = match status {
+        None => None,
+        Some(s) => Some(labels_for_status(s).ok_or_else(|| {
+            format!(
+                "unknown status \"{s}\"; expected one of: {}",
+                status_slugs().join(", ")
+            )
+        })?),
+    };
+    let items: Vec<serde_json::Value> = coverage_entries(config)
+        .into_iter()
+        .filter(|e| wanted.as_ref().is_none_or(|w| w.contains(&e.status.label)))
+        .map(|e| entry_json(&e))
+        .collect();
+    Ok(serde_json::Value::Array(items))
+}
+
+fn entry_json(e: &CoverageEntry) -> serde_json::Value {
+    let mut obj = serde_json::Map::new();
+    obj.insert("check".into(), e.name.clone().into());
+    obj.insert("status".into(), e.status.label.slug().into());
+    match &e.status.detail {
+        Detail::Reason(r) => {
+            obj.insert("reason".into(), (*r).into());
+        }
+        Detail::Issue(i) => {
+            if let Ok(n) = i.trim_start_matches('#').parse::<u64>() {
+                obj.insert("issue".into(), n.into());
+            }
+        }
+        Detail::Alias(_) | Detail::AliasSiblingUnaffected(_) | Detail::None => {}
+    }
+    if let Some(sibling) = e.status.alias_of {
+        obj.insert("alias_of".into(), sibling.into());
+    }
+    let suffixes: Vec<serde_json::Value> = e
+        .status
+        .suffixes
+        .iter()
+        .map(|s| match s {
+            Suffix::NewDefault(v) => serde_json::json!({"kind": "new_default", "value": v}),
+            Suffix::NotRun(r) => serde_json::json!({"kind": "not_run", "value": r.as_str()}),
+            Suffix::Enable(c) => serde_json::json!({"kind": "enable", "value": c}),
+        })
+        .collect();
+    obj.insert("suffixes".into(), suffixes.into());
+    obj.insert(
+        "opt_in".into(),
+        (coverage_for(&e.name) == Coverage::OptIn).into(),
+    );
+    let rust_name = find_checker_row(&e.name).and_then(|(_, r)| r.rust_name);
+    obj.insert(
+        "rust_name".into(),
+        rust_name.map_or(serde_json::Value::Null, |n| n.into()),
+    );
+    serde_json::Value::Object(obj)
+}
+
 /// The section for `list_checks`/`check list`, or `None` when the repo is not a Rust repo
 /// and neither `language=rust` nor a `status` filter was given (output stays byte-identical).
 pub fn list_section(
@@ -419,7 +480,7 @@ fn count_parts<K: Copy>(map: &BTreeMap<K, usize>, name: impl Fn(K) -> &'static s
 
 /// How much of the optional detail the 240-character limit still allows (policy item 1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Detail {
+struct Keep {
     names: bool,
     promoted_names: bool,
     skip_reasons: bool,
@@ -427,32 +488,32 @@ struct Detail {
 }
 
 /// Drop order when the line is too long: enabled names, promoted names, skip reasons, URL.
-const DETAIL_LEVELS: [Detail; 5] = [
-    Detail {
+const DETAIL_LEVELS: [Keep; 5] = [
+    Keep {
         names: true,
         promoted_names: true,
         skip_reasons: true,
         url: true,
     },
-    Detail {
+    Keep {
         names: false,
         promoted_names: true,
         skip_reasons: true,
         url: true,
     },
-    Detail {
+    Keep {
         names: false,
         promoted_names: false,
         skip_reasons: true,
         url: true,
     },
-    Detail {
+    Keep {
         names: false,
         promoted_names: false,
         skip_reasons: false,
         url: true,
     },
-    Detail {
+    Keep {
         names: false,
         promoted_names: false,
         skip_reasons: false,
@@ -504,7 +565,7 @@ impl RustSummary {
         format!("{NOTE_NO_CHECKS_RAN}{on} ({why})")
     }
 
-    fn groups(&self, detail: Detail) -> Vec<String> {
+    fn groups(&self, detail: Keep) -> Vec<String> {
         let mut out = Vec::new();
         let counts = [
             (GROUP_PLANNED, self.p),
@@ -560,7 +621,7 @@ impl RustSummary {
 
     /// The ONE aggregated `note:` line, shortened by the policy-item-1 drop order to fit.
     pub fn line(&self) -> String {
-        let build = |detail: Detail| {
+        let build = |detail: Keep| {
             let mut parts = vec![self.head()];
             parts.extend(self.groups(detail));
             format!("{NOTE_PREFIX}{}", parts.join(NOTE_GROUP_SEP))
@@ -1197,6 +1258,154 @@ mod tests {
                 .get(&NotRunReason::SingleFileMode)
                 .is_some_and(|n| *n >= 1)
         );
+    }
+
+    // ---- output contract (Task 1.8f) -------------------------------------------------
+
+    /// Parses `<name>: <label>[ <detail>][ <suffix>...]` against the closed constant sets;
+    /// any other token is an error.
+    fn parse_check_line(line: &str) -> Result<(String, Label), String> {
+        let (name, rest) = line.split_once(": ").ok_or("no `: `")?;
+        if name.is_empty() || name.contains(' ') {
+            return Err(format!("bad name {name:?}"));
+        }
+        let label = Label::ALL
+            .iter()
+            .filter(|l| rest.starts_with(l.as_str()))
+            .max_by_key(|l| l.as_str().len())
+            .ok_or_else(|| format!("no closed label in {rest:?}"))?;
+        let mut tail = &rest[label.as_str().len()..];
+        let mut detail_seen = false;
+        let mut suffix_rank = 0;
+        while !tail.is_empty() {
+            let part = tail.strip_prefix(' ').ok_or("missing space")?;
+            // A line cut to the length limit ends in `...` inside its last field.
+            if part.ends_with(LINE_TRUNCATION_MARK) && !part.contains(')') {
+                return Ok((name.to_string(), *label));
+            }
+            let end = part
+                .rfind(')')
+                .map(|_| closing_paren(part))
+                .ok_or("no `)`")?;
+            let token = &part[..=end];
+            tail = &part[end + 1..];
+            let form = |open: &str| token.starts_with(open) && token.ends_with(')');
+            if form(DETAIL_REASON_OPEN) || form(DETAIL_SEE_OPEN) || form(DETAIL_ALIAS_OPEN) {
+                if detail_seen || suffix_rank > 0 {
+                    return Err(format!("detail out of place: {token}"));
+                }
+                detail_seen = true;
+                continue;
+            }
+            let rank = [
+                SUFFIX_NEW_DEFAULT_OPEN,
+                SUFFIX_NOT_RUN_OPEN,
+                SUFFIX_ENABLE_OPEN,
+            ]
+            .iter()
+            .position(|o| form(o))
+            .ok_or_else(|| format!("unknown token {token}"))?
+                + 1;
+            if rank <= suffix_rank {
+                return Err(format!("suffix out of order: {token}"));
+            }
+            suffix_rank = rank;
+        }
+        Ok((name.to_string(), *label))
+    }
+
+    /// Index of the `)` that closes the `(` opening `part` (nesting-aware).
+    fn closing_paren(part: &str) -> usize {
+        let mut depth = 0;
+        for (i, c) in part.char_indices() {
+            match c {
+                '(' => depth += 1,
+                ')' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return i;
+                    }
+                }
+                _ => {}
+            }
+        }
+        part.len() - 1
+    }
+
+    #[test]
+    fn check_lines_should_FollowGrammar_When_ListedOrNotesFull() {
+        let mut config = config_with(vec![command_check("my-lint")], &["rust-file-size"]);
+        let mut on = check_template();
+        on.name = "import-cycles".into();
+        config.checks.push(on);
+        for e in coverage_entries(&config) {
+            let line = e.status.line(&e.name);
+            let (name, label) = parse_check_line(&line).unwrap_or_else(|er| panic!("{line}: {er}"));
+            assert_eq!((name.as_str(), label), (e.name.as_str(), e.status.label));
+        }
+        for line in full_note_lines(&config) {
+            let body = line.strip_prefix(NOTE_LINE_PREFIX).expect("note: prefix");
+            parse_check_line(body).unwrap_or_else(|er| panic!("{line}: {er}"));
+        }
+        for bad in [
+            "x: Mystery",
+            "x: Supported (bogus: 1)",
+            "x: Supported (not run: single-file mode) (new default in v1)",
+            "x: Planned (see #1) (see #2)",
+            "x: Supported extra",
+        ] {
+            assert!(parse_check_line(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn check_list_json_should_UseStatusSlug_When_Serialized() {
+        let config = config_with(vec![command_check("my-lint")], &[]);
+        let json = coverage_json(&config, None).unwrap();
+        let text = json.to_string();
+        assert!(text.is_ascii() && !text.contains(NOTE_LINE_PREFIX) && !text.contains('\u{1b}'));
+        let slugs = status_slugs();
+        let labels: Vec<&str> = Label::ALL.iter().map(|l| l.as_str()).collect();
+        for obj in json.as_array().unwrap() {
+            let status = obj["status"].as_str().unwrap();
+            assert!(
+                slugs.contains(&status) && !labels.contains(&status),
+                "{status}"
+            );
+            for key in ["check", "suffixes", "opt_in", "rust_name"] {
+                assert!(obj.get(key).is_some(), "{key} in {obj}");
+            }
+            if status == "not-applicable" {
+                assert!(obj["reason"].is_string());
+            }
+            if status == "planned" {
+                assert!(obj["issue"].is_u64(), "{obj}");
+            }
+        }
+        let off = coverage_json(&config, Some("opt-in-off")).unwrap();
+        assert!(
+            off.as_array()
+                .unwrap()
+                .iter()
+                .all(|o| o["status"] == "opt-in-off" && o["opt_in"] == true)
+        );
+        assert!(coverage_json(&config, Some("nope")).is_err());
+    }
+
+    #[test]
+    fn notes_should_BeAsciiFixedLabels_When_RunViaCliAndMcpText() {
+        // Both text paths build their note lines with `note_lines`, which emits no ANSI and no
+        // non-ASCII, and prefixes every line with `note: `; machine output never contains one.
+        let (rec, config) = record(Entry::Batch, &["src/a.rs"], &[("rust-file-size", 1)]);
+        let lines = note_lines(&rec, &config, NotesMode::Full);
+        assert!(
+            lines
+                .iter()
+                .all(|l| l.starts_with(NOTE_LINE_PREFIX) && l.is_ascii() && !l.contains('\u{1b}'))
+        );
+        assert!(lines.iter().all(|l| !l.contains('\n')));
+        let json = summarize(&rec, &config).to_json().to_string();
+        assert!(!json.contains(NOTE_LINE_PREFIX));
     }
 
     #[test]

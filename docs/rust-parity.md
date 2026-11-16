@@ -164,6 +164,16 @@ registry and compared with this page by a test, so it cannot drift:
 }
 ```
 
+## Where the notes appear
+
+The `note:` and `warning:` lines travel on the same channel as the findings on every path:
+standard output for `kibitzer run` and the MCP `run_checks` text, the `additionalContext` of
+the hook payload for advisory findings, and standard error before exit code 2 for blocking
+findings. Machine-readable output carries the counts as a `rust_coverage` object and never a
+bare `note:` line; `kibitzer check list --language rust --json` prints one object per check
+with a `status` keyword (never the label text). Set `notes` to `off`, `summary` or `full` in
+`.kibitzer/inspect.json`, or pass `--notes`.
+
 <a id="suppress"></a>
 
 ## How to suppress
