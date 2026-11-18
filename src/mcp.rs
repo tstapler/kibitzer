@@ -705,6 +705,28 @@ const FINDING_CATEGORIES: [&str; 7] = [
 /// complexity finding from `SYNTAX_RULES_CHECKERS`, or an `error running ...` line — is
 /// not counted. A line is credited to at most one category (the first match in
 /// `FINDING_CATEGORIES` order), since every finding carries exactly one category tag.
+/// Findings shown per check in `architecture_assessment`; the rest collapse to a `+M more`
+/// line. Same bound as `check_result::MAX_SUMMARY_LINES`, the existing per-check cap.
+const MAX_FINDINGS_PER_CHECK: usize = 20;
+
+/// Appends at most [`MAX_FINDINGS_PER_CHECK`] of `check_lines` to `lines` (plus a `+M more`
+/// line for the remainder) and all of them to `all`.
+fn push_capped(
+    lines: &mut Vec<String>,
+    all: &mut Vec<String>,
+    check_lines: Vec<String>,
+    check_name: &str,
+) {
+    let hidden = check_lines.len().saturating_sub(MAX_FINDINGS_PER_CHECK);
+    lines.extend(check_lines.iter().take(MAX_FINDINGS_PER_CHECK).cloned());
+    if hidden > 0 {
+        lines.push(format!(
+            "[advisory] {check_name}: +{hidden} more finding(s) not shown (top {MAX_FINDINGS_PER_CHECK} per check)"
+        ));
+    }
+    all.extend(check_lines);
+}
+
 fn category_breakdown(lines: &[String]) -> BTreeMap<String, usize> {
     let mut counts: BTreeMap<String, usize> = BTreeMap::new();
     for line in lines {
@@ -919,6 +941,9 @@ impl KibitzerServer {
         }
 
         let mut lines: Vec<String> = Vec::new();
+        // Uncapped copy of every finding line: the category breakdown counts what was found,
+        // not just what is shown.
+        let mut all_finding_lines: Vec<String> = Vec::new();
         let mut recommendations: Vec<&'static str> = Vec::new();
         let mut finding_count = 0usize;
 
@@ -937,6 +962,7 @@ impl KibitzerServer {
             if result.passed {
                 continue;
             }
+            let mut check_lines: Vec<String> = Vec::new();
             // Render each finding's EFFECTIVE severity — `severity_override.unwrap_or(check.severity)`
             // — rather than `result.severity` once for the whole `Check`. Without this, a
             // zero-match-component advisory (`severity_override: Some(Advisory)`, set
@@ -955,8 +981,7 @@ impl KibitzerServer {
                     Severity::Advisory => "advisory",
                 };
                 for finding_line in result.output.lines().filter(|l| !l.is_empty()) {
-                    lines.push(format!("[{level}] {finding_line}"));
-                    finding_count += 1;
+                    check_lines.push(format!("[{level}] {finding_line}"));
                 }
             } else {
                 for finding in &result.findings {
@@ -971,10 +996,11 @@ impl KibitzerServer {
                         (Some(file), None) => format!("{}: ", display_path(file)),
                         (None, _) => String::new(),
                     };
-                    lines.push(format!("[{level}] {location}{}", finding.message));
-                    finding_count += 1;
+                    check_lines.push(format!("[{level}] {location}{}", finding.message));
                 }
             }
+            finding_count += check_lines.len();
+            push_capped(&mut lines, &mut all_finding_lines, check_lines, &check.name);
             if let Some(rec) = recommendation_for(&check.name) {
                 recommendations.push(rec);
             }
@@ -1005,6 +1031,7 @@ impl KibitzerServer {
             // checker path and never consults the registry — an empty one avoids an
             // unused `registry.json` load on every (file, checker) pair in this loop.
             let no_plugins = crate::plugin::Registry::default();
+            let mut check_lines: Vec<String> = Vec::new();
             for file in &files {
                 let result =
                     match run_check(&synthetic, &repo_root, file, None, &no_plugins, &run_ctx) {
@@ -1025,10 +1052,16 @@ impl KibitzerServer {
                     Severity::Advisory => "advisory",
                 };
                 for finding_line in result.output.lines().filter(|l| !l.is_empty()) {
-                    lines.push(format!("[{level}] {finding_line}"));
-                    finding_count += 1;
+                    check_lines.push(format!("[{level}] {finding_line}"));
                 }
             }
+            finding_count += check_lines.len();
+            push_capped(
+                &mut lines,
+                &mut all_finding_lines,
+                check_lines,
+                checker_name,
+            );
         }
 
         let mut output = format!(
@@ -1037,7 +1070,8 @@ impl KibitzerServer {
             finding_count,
             files.len()
         );
-        if let Some(breakdown) = format_category_breakdown(&category_breakdown(&lines)) {
+        if let Some(breakdown) = format_category_breakdown(&category_breakdown(&all_finding_lines))
+        {
             output.push_str(&breakdown);
             output.push('\n');
         }
@@ -2497,6 +2531,55 @@ mod tests {
         assert!(
             output.contains("replace-magic-literal"),
             "expected a syntax-rules-rust finding, got:\n{output}"
+        );
+    }
+
+    #[tokio::test]
+    async fn architecture_assessment_should_CapFindingsPerCheck_When_CheckExceedsLimit() {
+        let dir = tmp_dir("cap-per-check");
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(
+            dir.join("Cargo.toml"),
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+        )
+        .unwrap();
+        let distinct = MAX_FINDINGS_PER_CHECK + 7;
+        let mut src = String::from("fn f() {\n");
+        for i in 0..distinct {
+            for _ in 0..3 {
+                src.push_str(&format!("    g({});\n", 7000 + i));
+            }
+        }
+        src.push_str("}\n");
+        std::fs::write(dir.join("src/lib.rs"), src).unwrap();
+
+        let server = KibitzerServer::new();
+        let output = server
+            .architecture_assessment(Parameters(ArchitectureAssessmentRequest {
+                config: None,
+                path: dir.display().to_string(),
+                scope: None,
+                include_diagram: false,
+            }))
+            .await;
+        std::fs::remove_dir_all(&dir).ok();
+
+        let shown = output.lines().filter(|l| l.contains("lib.rs:")).count();
+        assert_eq!(shown, MAX_FINDINGS_PER_CHECK, "{output}");
+        let more_line = output
+            .lines()
+            .find(|l| l.contains("more finding(s) not shown"))
+            .unwrap_or_else(|| panic!("no '+M more' line:\n{output}"));
+        let hidden: usize = more_line
+            .split('+')
+            .nth(1)
+            .and_then(|r| r.split_whitespace().next())
+            .and_then(|n| n.parse().ok())
+            .expect("hidden count");
+        assert!(hidden >= distinct - MAX_FINDINGS_PER_CHECK, "{more_line}");
+        assert!(
+            output.contains(&format!("{} finding(s)", shown + hidden)),
+            "header must keep the full count:\n{output}"
         );
     }
 
