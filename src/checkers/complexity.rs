@@ -4,7 +4,7 @@ use anyhow::{Context, Result};
 use tree_sitter::Node;
 
 use crate::checker::{CheckContext, Checker, Finding, Language};
-use crate::node_kind::GoKind;
+use crate::node_kind::{GoKind, RustKind};
 
 /// A function/method whose cyclomatic complexity exceeds this counts toward
 /// `file-complexity`'s per-file aggregate. McCabe's original paper treats 10 as the
@@ -225,6 +225,36 @@ fn count_decision_points(node: Node, source: &[u8], subtests: SubtestHandling) -
     let mut cursor = node.walk();
     for child in node.children(&mut cursor) {
         count += count_decision_points(child, source, subtests);
+    }
+    count
+}
+
+/// Rust counterpart of [`cyclomatic_complexity`] (Epic 2's `ComplexitySpec` lands on top of
+/// this): 1 plus `if`/`for`/`while`/`loop`, each `match` arm and each `&&`/`||`. The `?`
+/// operator (`try_expression`) is deliberately NOT a decision point: it is the idiomatic
+/// error-propagation shorthand, and counting it would make every error-handling function look
+/// branchy. `let_condition` is not counted either (its `if`/`while` already is), and macro
+/// bodies are never walked. Owner decision D4; see `docs/rust-parity.md`.
+#[cfg_attr(not(test), allow(dead_code))] // wired into `file-complexity-rust` by Task 2.2
+pub(crate) fn rust_cyclomatic_complexity(decl: Node) -> usize {
+    1 + rust_decision_points(decl)
+}
+
+fn rust_decision_points(node: Node) -> usize {
+    let mut count = match RustKind::of(node) {
+        RustKind::MacroDefinition => return 0,
+        RustKind::IfExpression
+        | RustKind::ForExpression
+        | RustKind::WhileExpression
+        | RustKind::LoopExpression
+        | RustKind::MatchArm => 1,
+        RustKind::BinaryExpression => usize::from(is_short_circuit(node)),
+        // `?` (RustKind::TryExpression) and `let` conditions add no branch.
+        _ => 0,
+    };
+    let mut cursor = node.walk();
+    for child in node.children(&mut cursor) {
+        count += rust_decision_points(child);
     }
     count
 }

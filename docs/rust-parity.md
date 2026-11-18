@@ -478,3 +478,9 @@ No promotions have happened yet.
 
 - D1 (umbrella issue `Rust check parity: tracking`): approved; the issue is
   [#184](https://github.com/tstapler/kibitzer/issues/184) and `UMBRELLA_ISSUE` is `184`.
+- D4 (`?` in Rust complexity): the `?` operator does not count toward cyclomatic complexity. It
+  is error-propagation shorthand, and counting it would flag every error-handling function.
+  Counted decision points are `if`, `for`, `while`, `loop`, each `match` arm and each `&&`/`||`;
+  `if let`/`while let` conditions and macro bodies add nothing extra. The rule lives in
+  `rust_cyclomatic_complexity` (`src/checkers/complexity.rs`), which the Rust complexity
+  checker reuses.

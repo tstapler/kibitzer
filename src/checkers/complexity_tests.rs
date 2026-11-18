@@ -307,3 +307,48 @@ fn a_genuinely_complex_hand_written_function_still_flags() {
     let findings = check_source_at(Path::new("server.go"), &src);
     assert_eq!(findings.len(), 3);
 }
+
+/// Cyclomatic complexity of the first `function_item` in Rust `src`.
+fn rust_complexity_of(src: &str) -> usize {
+    let cache = GrammarCache::new();
+    let tree = cache.parse(Language::Rust, src).unwrap();
+    let mut cursor = tree.root_node().walk();
+    let decl = tree
+        .root_node()
+        .children(&mut cursor)
+        .find(|n| RustKind::of(*n) == RustKind::FunctionItem)
+        .unwrap();
+    rust_cyclomatic_complexity(decl)
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn rust_try_operator_should_NotCountTowardComplexity_When_ManyQuestionMarks() {
+    let tries: String = (0..30)
+        .map(|i| format!("    let v{i} = g({i})?;\n"))
+        .collect();
+    let src = format!("fn f() -> Result<(), E> {{\n{tries}    Ok(())\n}}\n");
+    assert_eq!(rust_complexity_of(&src), 1);
+    assert!(rust_complexity_of(&src) <= CYCLOMATIC_COMPLEXITY_THRESHOLD);
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn rust_decision_points_should_CountIfForMatchArmsAndShortCircuit_When_Scored() {
+    let src = "fn f(a: bool, b: bool, x: u8) -> Result<u8, E> {\n\
+               if a { g()?; }\n\
+               if let Some(y) = h() { g()?; }\n\
+               for _ in 0..x { g()?; }\n\
+               match x { 0 => {}, 1 => {}, 2 => {}, 3 => {}, _ => {} }\n\
+               if a && b { g()?; }\n\
+               Ok(x)\n}\n";
+    // 1 + 3 if + 1 for + 5 arms + 1 `&&`; the `let` condition and every `?` add nothing.
+    assert_eq!(rust_complexity_of(src), 11);
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn rust_decision_points_should_IgnoreMacroBodies_When_MacroDefinedInsideFunction() {
+    let src = "fn f() {\n    macro_rules! m { ($x:expr) => { if $x {} } }\n}\n";
+    assert_eq!(rust_complexity_of(src), 1);
+}
