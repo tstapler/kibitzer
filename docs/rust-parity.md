@@ -191,6 +191,14 @@ bare `note:` line; `kibitzer check list --language rust --json` prints one objec
 with a `status` keyword (never the label text). Set `notes` to `off`, `summary` or `full` in
 `.kibitzer/inspect.json`, or pass `--notes`.
 
+The one-line `note:` summary reports only what a Rust author can act on: the checks that ran,
+their findings, opt-in checks available to enable, checks disabled or not run, and the
+`kibitzer explain rust` pointer. The "not built yet" and "not applicable" counts are left out
+of that line; `kibitzer explain rust` and `kibitzer check list` still list every check with
+its status. A check configured under its registry name (for example `package-size`, the
+checker behind the default `go-package-size`) is classified as that default check rather than
+counted as unclassified.
+
 <a id="suppress"></a>
 
 ## How to suppress

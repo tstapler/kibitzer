@@ -411,6 +411,30 @@ fn default_not_run_reason(rec: &DispatchRecord, check: Option<&Check>, name: &st
     }
 }
 
+/// The parity-row name a configured check is classified under. A check named after its
+/// registry checker (`encapsulate-variable`) rather than its default entry's name
+/// (`go-encapsulate-variable`) has no row of its own; the parity guard already treats it as
+/// covered by that default entry, so classify it the same way instead of as unclassified.
+fn parity_name(config: &Config, defaults: &[Check], name: &str) -> String {
+    if !matches!(coverage_for(name), Coverage::Unmapped) {
+        return name.to_string();
+    }
+    let Some(configured) = config.checks.iter().find(|c| c.name == name) else {
+        return name.to_string();
+    };
+    let served = |c: &Check| {
+        let same = |a: &Option<String>, b: &Option<String>| a.is_some() && a == b;
+        same(&c.checker, &configured.checker)
+            || same(&c.architecture_checker, &configured.architecture_checker)
+    };
+    defaults
+        .iter()
+        .find(|d| {
+            d.name != name && served(d) && !matches!(coverage_for(&d.name), Coverage::Unmapped)
+        })
+        .map_or_else(|| name.to_string(), |d| d.name.clone())
+}
+
 /// Joins the dispatch record with the parity tables and config into the run's counts.
 pub fn summarize(rec: &DispatchRecord, config: &Config) -> RustSummary {
     let live = |files: &BTreeSet<String>| files.iter().any(|f| !rec.skipped.contains_key(f));
@@ -422,12 +446,19 @@ pub fn summarize(rec: &DispatchRecord, config: &Config) -> RustSummary {
     for reason in rec.skipped.values() {
         *s.skipped.entry(*reason).or_default() += 1;
     }
+    let defaults = crate::config::default_checks();
+    let mut classified: BTreeSet<String> = BTreeSet::new();
     for name in universe(config) {
         if alias_of(&name).is_some() {
             continue;
         }
-        let state = state_in(config, &name);
-        let label = label_for(&name, &state);
+        let row = parity_name(config, &defaults, &name);
+        // Counted once under the row's name even when the config lists both spellings.
+        if !classified.insert(row.clone()) {
+            continue;
+        }
+        let state = state_in(config, &row);
+        let label = label_for(&row, &state);
         let ran = rec.ran.get(&name).is_some_and(live);
         let found = rec.findings.get(&name).copied().unwrap_or(0);
         match label {
@@ -567,9 +598,9 @@ impl RustSummary {
 
     fn groups(&self, detail: Keep) -> Vec<String> {
         let mut out = Vec::new();
+        // Planned (P) and not-applicable (A) are not actionable for a Rust author, so they stay
+        // out of the one-line note; `kibitzer explain rust` and `check list` still show them.
         let counts = [
-            (GROUP_PLANNED, self.p),
-            (GROUP_NOT_APPLICABLE, self.a),
             (GROUP_OPT_IN_OFF, self.k),
             (GROUP_DISABLED, self.d),
             (GROUP_NOT_RUN, self.x),
@@ -840,13 +871,11 @@ mod tests {
         let (rec, config) = record(Entry::Batch, &["src/a.rs"], &[("rust-file-size", 2)]);
         let s = summarize(&rec, &config);
         assert_eq!((s.n, s.f, s.r), (1, 1, 2));
-        assert!(s.p > 0 && s.a > 0 && s.k > 0 && s.x > 0);
+        assert!(s.k > 0 && s.x > 0);
         let line = s.line();
         assert_structure(&line);
         let order = [
             format!("{NOTE_PREFIX}1 {NOTE_CHECKS_RAN} 1 {NOTE_FILES}, 2 {NOTE_FINDINGS}"),
-            format!("{GROUP_PLANNED}: "),
-            format!("{GROUP_NOT_APPLICABLE}: "),
             format!("{GROUP_OPT_IN_OFF}: "),
             format!("{GROUP_NOT_RUN}: "),
             NOTE_DETAILS.to_string(),
@@ -858,6 +887,66 @@ mod tests {
             at += found.unwrap();
         }
         assert!(line.contains(&details_url()));
+    }
+
+    #[test]
+    fn summary_should_OmitPlannedAndNotApplicableCounts_When_TheyAreNonZero() {
+        let (rec, config) = record(Entry::Batch, &["src/a.rs"], &[("rust-file-size", 2)]);
+        let s = summarize(&rec, &config);
+        assert!(s.p > 0 && s.a > 0, "fixture must have both groups non-zero");
+        let line = s.line();
+        assert!(!line.contains(GROUP_PLANNED), "{line}");
+        assert!(!line.contains(GROUP_NOT_APPLICABLE), "{line}");
+        // They stay on the per-check surfaces.
+        let full = full_note_lines(&config).join("\n");
+        assert!(
+            full.contains("Planned") && full.contains("Not applicable"),
+            "{full}"
+        );
+    }
+
+    #[test]
+    fn summary_should_ClassifyRegistryNamedCheck_When_NamedAfterItsChecker() {
+        // `encapsulate-variable` is the registry name behind default `go-encapsulate-variable`.
+        let mut config = default_config();
+        let mut renamed = check(&config, "go-encapsulate-variable");
+        renamed.name = "encapsulate-variable".to_string();
+        config.checks.push(renamed.clone());
+        let mut rec = DispatchRecord::new(Entry::Batch);
+        rec.add_rust_file("src/a.rs");
+        rec.dispatched_whole_repo(&renamed, &result("encapsulate-variable", 1));
+        let s = summarize(&rec, &config);
+        assert_eq!(s.u, 0, "no unclassified check: {}", s.line());
+        assert_eq!(s.unmapped_findings, 0);
+    }
+
+    #[test]
+    fn summary_should_ClassifyEveryRegisteredName_When_ConfiguredUnderItsRegistryName() {
+        // The harness-style config: one check per registry name, all configured.
+        let mut config = default_config();
+        for (field, name) in crate::registry_names() {
+            if field == "default" || config.checks.iter().any(|c| c.name == name) {
+                continue;
+            }
+            let mut c = check(&config, "rust-file-size");
+            c.name = name.clone();
+            c.checker = None;
+            c.architecture_checker = None;
+            match field {
+                "architecture_checker" => c.architecture_checker = Some(name),
+                _ => c.checker = Some(name),
+            }
+            config.checks.push(c);
+        }
+        let mut rec = DispatchRecord::new(Entry::Batch);
+        rec.add_rust_file("src/a.rs");
+        for c in &config.checks {
+            rec.dispatched_whole_repo(c, &result(&c.name, 0));
+        }
+        let s = summarize(&rec, &config);
+        assert!(config.checks.iter().any(|c| c.name == "package-size"));
+        assert!(s.n > 0, "{}", s.line());
+        assert_eq!(s.u, 0, "unclassified checks in: {}", s.line());
     }
 
     #[test]
@@ -932,6 +1021,8 @@ mod tests {
         let mut config = default_config();
         let mut plugin = check(&config, "rust-file-size");
         plugin.name = "my-plugin".to_string();
+        plugin.checker = None;
+        plugin.command = Some("my-plugin-cmd".to_string());
         config.checks.push(plugin.clone());
         let mut rec = DispatchRecord::new(Entry::Batch);
         rec.add_rust_file("src/a.rs");
@@ -952,6 +1043,8 @@ mod tests {
         let mut config = default_config();
         let mut cmd = check(&config, "rust-file-size");
         cmd.name = "user-lint".to_string();
+        cmd.checker = None;
+        cmd.command = Some("user-lint-cmd".to_string());
         config.checks.push(cmd.clone());
         let mut rec = DispatchRecord::new(Entry::Batch);
         rec.add_rust_file("src/a.rs");
@@ -1043,7 +1136,6 @@ mod tests {
         for must in [
             format!("2 {NOTE_CHECKS_RAN}"),
             format!("1 {NOTE_FINDINGS}"),
-            format!("{GROUP_PLANNED}: 5"),
             NOTE_DETAILS.to_string(),
         ] {
             assert!(line.contains(&must), "{must}: {line}");
