@@ -1847,16 +1847,15 @@ fn emit_literal_findings(
     filter: &LiteralFilter,
     findings: &mut Vec<Finding>,
 ) {
-    // `collector.occurrences` is a `HashMap`, whose iteration order is randomized per
-    // process — collected into a local `Vec` and sorted by line so this rule's findings
-    // are deterministic across runs, matching `go_table_driven_test.rs`/
-    // `markdown_link_integrity.rs`'s existing `sort_by_key(|f| f.line)` convention.
+    // `collector.occurrences` is a `HashMap` (randomized iteration order). Sorting by line
+    // alone is not enough: distinct literals first seen on one line tie, so the message
+    // breaks the tie.
     let mut new_findings: Vec<Finding> = collector
         .occurrences
         .iter()
         .filter_map(|(text, occurrences)| build_literal_finding(text, occurrences, cfg, filter))
         .collect();
-    new_findings.sort_by_key(|f| f.line);
+    new_findings.sort_by(|a, b| (a.line, &a.message).cmp(&(b.line, &b.message)));
     findings.extend(new_findings);
 }
 
@@ -2861,6 +2860,24 @@ mod tests {
         assert!(!msg.contains('\n'), "message must be one line: {msg:?}");
         assert!(msg.contains("first line of text…"), "{msg}");
         assert!(!msg.contains("not valid UTF-8"), "{msg}");
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn replace_magic_literal_should_BeDeterministic_When_LiteralsShareFirstLine() {
+        let line = "    g(7001, 7002, 7003, 7004);\n";
+        let src = format!("fn f() {{\n{line}{line}{line}}}\n");
+        let render = || -> Vec<String> {
+            magic_literal_findings(Language::Rust, tree_sitter_rust::LANGUAGE.into(), &src)
+                .into_iter()
+                .map(|f| format!("{}:{}", f.line, f.message))
+                .collect()
+        };
+        let first = render();
+        assert_eq!(first.len(), 4, "{first:?}");
+        for run in 0..100 {
+            assert_eq!(render(), first, "run {run} differed");
+        }
     }
 
     #[test]

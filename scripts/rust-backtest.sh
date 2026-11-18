@@ -218,11 +218,6 @@ import collections, os, re, sys
 label, base_p, head_p, snap = sys.argv[1:5]
 expected = sys.argv[5] if len(sys.argv) > 5 else None
 pat = re.compile(r"^\[[^\]]+\] .*? — ([A-Za-z0-9_.\-]+): ")
-# replace-magic-literal is nondeterministic in the baseline build itself (which literal wins a
-# tie, and so the line, count and "also lines" list, varies run to run; reproduced on one
-# binary). Collapse it to one entry per (check, file) so only real appearance/disappearance
-# of the rule in a file counts as a diff.
-magic = re.compile(r"^(?:\[[^\]]+\] \S+ — [A-Za-z0-9_.\-]+: )?(\S+?):\d+: \[replace-magic-literal\] .*$")
 trunc = re.compile(r"… \d+ more line\(s\) truncated — see everything, run:")
 def load(path):
     by = collections.defaultdict(set)
@@ -235,9 +230,6 @@ def load(path):
         elif line.startswith("[kibitzer]"):
             current = "<unparsed>"
         line = trunc.sub("… N more line(s) truncated — see everything, run:", line)
-        m2 = magic.match(line)
-        if m2:
-            line = f"{m2.group(1)} [replace-magic-literal] (value, line and count vary run to run)"
         by[current].add(line)
     return by
 base, head = load(base_p), load(head_p)

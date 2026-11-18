@@ -19,8 +19,8 @@
 #                              libs/cli_parser/src/tests.rs and libs/core/runtime/ops.rs
 #                              disappearing because those files now have fewer findings.
 #   BurntSushi/ripgrep: no diff.
-# replace-magic-literal is nondeterministic in the BASELINE build itself (same binary, same
-# file, different literal/line/count per run, reproduced on lib.es2020.bigint.d.ts), so
-# scripts/rust-backtest.sh compares it per (check, file), not per finding.
+# Historical: replace-magic-literal was nondeterministic in the baseline build (ties between
+# literals first seen on one line); fixed at the source, so the harness no longer normalizes it.
+# A baseline built before that fix still varies run to run.
 syntax-rules-rust servo/servo     # Story 1.1: Rust test code no longer counts toward magic literals
 syntax-rules-rust denoland/deno   # Story 1.1: same cause, plus the truncation notice of two test files
