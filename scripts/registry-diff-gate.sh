@@ -3,6 +3,7 @@
 #
 #   scripts/registry-diff-gate.sh <expected-diff-file> [--base REV] [--base-bin PATH]
 #       [--head-bin PATH] [--repos a/b,c/d] [--extra-repos x/y] [--no-assessment]
+#       [--extra-disable CHECK[,CHECK]] [--extra-timeout SECS]
 #   scripts/registry-diff-gate.sh --self-test
 #
 # Runs EVERY registered checker (checker::registry, architecture_checks::registry,
@@ -14,7 +15,9 @@
 # findings per (repo, check). Exit 0 only if every differing check is listed in the expected
 # diff file (docs/rust-parity-expected-diff/<pr-or-story>.txt: `<check> [repo]  # why`).
 # Pass --extra-repos (e.g. apache/cassandra,microsoft/vscode) for shared-engine stories; they
-# must show NO diff unless listed.
+# must show NO diff unless listed. --extra-disable switches the named checks off for the extra
+# repos only (duplicate-code-cross-file is O(files^2) and cannot finish on cassandra/vscode);
+# --extra-timeout (or BT_EXTRA_RUN_TIMEOUT) replaces BT_RUN_TIMEOUT for them.
 #
 # A check name present in only one build is probed per build: a checker the baseline does not
 # know is simply not configured there, so a new sibling shows up as `+` findings and must be
@@ -78,16 +81,31 @@ proc.wait(timeout=30)
 PY
 }
 
-# gate_run_repo <repo> <base-bin> <head-bin> <out-dir> <assess 0|1>: all four runs of one repo.
+# gate_without <config-in> <config-out> <check>[,<check>...]: copy of a gate config with the
+# named checks dropped from `checks` and listed in `disabled` (which also turns off defaults).
+gate_without() {
+  python3 -I - "$1" "$2" "$3" <<'PY'
+import json, sys
+cfg = json.load(open(sys.argv[1]))
+drop = set(sys.argv[3].split(","))
+cfg["checks"] = [c for c in cfg["checks"] if c["name"] not in drop]
+cfg["disabled"] = sorted(set(cfg.get("disabled", [])) | drop)
+json.dump(cfg, open(sys.argv[2], "w"), indent=1)
+PY
+}
+
+# gate_run_repo <repo> <base-bin> <head-bin> <out-dir> <assess 0|1> [<config-prefix> [<timeout>]]:
+# all four runs of one repo. The config prefix selects <prefix>base.json/<prefix>head.json.
 gate_run_repo() {
-  local repo=$1 base=$2 head=$3 out=$4 assess=$5 snap tag=${1//\//_}
+  local repo=$1 base=$2 head=$3 out=$4 assess=$5 pre=${6:-} snap tag=${1//\//_}
+  [ -z "${7:-}" ] || BT_RUN_TIMEOUT=$7
   snap=$(bt_snapshot "$repo")
   echo "$snap" >"$out/$tag.snap"
-  bt_run "$base" "$tag-base" "$out/base.json" "$snap" "$out/$tag.base" &
-  bt_run "$head" "$tag-head" "$out/head.json" "$snap" "$out/$tag.head" &
+  bt_run "$base" "$tag-base" "$out/${pre}base.json" "$snap" "$out/$tag.base" &
+  bt_run "$head" "$tag-head" "$out/${pre}head.json" "$snap" "$out/$tag.head" &
   if [ "$assess" = 1 ]; then
-    gate_assess "$base" "$tag-abase" "$out/base.json" "$snap" "$out/$tag.base.assess" &
-    gate_assess "$head" "$tag-ahead" "$out/head.json" "$snap" "$out/$tag.head.assess" &
+    gate_assess "$base" "$tag-abase" "$out/${pre}base.json" "$snap" "$out/$tag.base.assess" &
+    gate_assess "$head" "$tag-ahead" "$out/${pre}head.json" "$snap" "$out/$tag.head.assess" &
   fi
   wait
   if [ "$assess" = 1 ]; then
@@ -98,6 +116,7 @@ gate_run_repo() {
 
 gate_main() {
   local expected="" base_rev="" base_bin="" head_bin="" repos="" extra="" assess=1
+  local extra_disable="" extra_timeout=${BT_EXTRA_RUN_TIMEOUT:-}
   while [ $# -gt 0 ]; do
     case $1 in
       --base) base_rev=$2; shift 2 ;;
@@ -106,6 +125,8 @@ gate_main() {
       --repos) repos=$2; shift 2 ;;
       --extra-repos) extra=$2; shift 2 ;;
       --no-assessment) assess=0; shift ;;
+      --extra-disable) extra_disable=$2; shift 2 ;;
+      --extra-timeout) extra_timeout=$2; shift 2 ;;
       --self-test) bash "$BT_ROOT/scripts/rust-backtest-selftest.sh" gate; return ;;
       -*) bt_log "unknown flag $1"; return 2 ;;
       *) expected=$1; shift ;;
@@ -124,18 +145,28 @@ gate_main() {
   mapfile -t pairs < <(gate_names "$head_bin" "$base_bin" | tr '\t' ':')
   bt_make_config "$out/base.json" "$base_bin" "${pairs[@]}"
   bt_make_config "$out/head.json" "$head_bin" "${pairs[@]}"
+  if [ -n "$extra_disable" ]; then
+    gate_without "$out/base.json" "$out/x-base.json" "$extra_disable"
+    gate_without "$out/head.json" "$out/x-head.json" "$extra_disable"
+  fi
   echo "gate: base=$base_bin head=$head_bin expected=$expected"
   echo "registered names (union of builds): ${#pairs[@]}; configured at baseline: $(wc -l <"$out/base.json.pairs"), at head: $(wc -l <"$out/head.json.pairs")"
   echo "registry delta (head vs baseline): $(comm -13 <(sort "$out/base.json.pairs") <(sort "$out/head.json.pairs") | tr '\t' ':' | paste -sd' ' -)"
   echo "cache mode: isolated per build and per run, wiped before each run; config: $BT_CORPUS_CONFIG"
   if [ -n "$repos" ]; then IFS=, read -ra repo_list <<<"$repos"; else repo_list=("${BT_RUST_REPOS[@]}"); fi
-  [ -z "$extra" ] || { local -a more; IFS=, read -ra more <<<"$extra"; repo_list+=("${more[@]}"); }
+  local -a extra_list=()
+  [ -z "$extra" ] || { IFS=, read -ra extra_list <<<"$extra"; repo_list+=("${extra_list[@]}"); }
 
   local repo start
   start=$(date +%s)
   for repo in "${repo_list[@]}"; do bt_require_repo "$repo"; done
   for repo in "${repo_list[@]}"; do
-    gate_run_repo "$repo" "$base_bin" "$head_bin" "$out" "$assess" &
+    if [[ " ${extra_list[*]:-} " == *" $repo "* ]]; then
+      echo "extra repo $repo: disabled [${extra_disable:-none}], timeout ${extra_timeout:-$BT_RUN_TIMEOUT}s"
+      gate_run_repo "$repo" "$base_bin" "$head_bin" "$out" "$assess" "${extra_disable:+x-}" "$extra_timeout" &
+    else
+      gate_run_repo "$repo" "$base_bin" "$head_bin" "$out" "$assess" "" "" &
+    fi
   done
   wait
   echo "corpus wall time: $(($(date +%s) - start))s (all repos in parallel, baseline and head concurrently)"
