@@ -867,7 +867,9 @@ impl KibitzerServer {
         description = "File a suspected false-positive report for a kibitzer check: a check that \
                         fired on an edit which, on inspection, didn't actually introduce (or \
                         doesn't actually contain) the problem the check claims. Do not use this \
-                        for a check you simply disagree with on a genuine hit. Queues the report \
+                        for a check you simply disagree with on a genuine hit, and not for one \
+                        site you decided is acceptable: use a `kibitzer:ignore <check> -- <why>` \
+                        comment for that. Queues the report \
                         locally (~/.local/share/kibitzer/false-positive-reports.jsonl by default) \
                         for later triage into docs/<check_name>-false-positives.md — see \
                         docs/reporting-false-positives.md. Use `kibitzer check false-positives \
@@ -887,17 +889,11 @@ impl KibitzerServer {
             repo: req.0.repo,
             session: req.0.session,
             file_hash: crate::false_positive::file_content_hash(std::path::Path::new(&file)),
+            language: crate::false_positive::language_for_file(std::path::Path::new(&file)),
         };
         let path = crate::false_positive::default_queue_path();
         match crate::false_positive::append_report(&path, &report) {
-            Ok(()) => format!(
-                "queued false-positive report for `{}` at {}. Run `kibitzer check \
-                 false-positives list` to review queued reports before triaging them into \
-                 docs/{}-false-positives.md.",
-                report.check_name,
-                path.display(),
-                report.check_name,
-            ),
+            Ok(()) => crate::false_positive::confirmation(&report, &path),
             Err(e) => format!("error queuing false-positive report: {e}"),
         }
     }

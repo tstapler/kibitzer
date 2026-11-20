@@ -33,6 +33,13 @@ report is queued locally
 `$XDG_DATA_HOME/kibitzer/false-positive-reports.jsonl`) rather than written
 straight into the doc.
 
+Each queued report records the file's language (`rust`, `go`, ...), taken from
+its extension, so a report on a `.rs` file is grouped under its `*-rust` check
+name and tagged `Language: rust.` when listed. The tool answers with a
+confirmation naming the language, check, file and queue path; if you see no
+confirmation, the report did not land. Reports queued before this field existed
+still parse (the language is simply absent).
+
 A maintainer periodically drains the queue with
 `kibitzer check false-positives list` (optionally `--check <name>` to scope
 it), which prints each entry pre-formatted for its
