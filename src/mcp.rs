@@ -4154,7 +4154,12 @@ mod tests {
                 line.starts_with("import-cycles: Opt-in (off by default)"),
                 "{line}"
             );
-            assert!(lines.last().unwrap().contains("docs/rust-parity.md#opt-in"));
+            assert!(
+                lines
+                    .iter()
+                    .any(|l| l.contains("docs/rust-parity.md#opt-in")),
+                "{lines:?}"
+            );
         }
 
         #[tokio::test]
@@ -4193,7 +4198,7 @@ mod tests {
             for label in Label::ALL {
                 let out = list(&repo, None, Some(label.slug())).await;
                 for line in section_lines(&out) {
-                    if line.starts_with("see ") {
+                    if line.starts_with("see ") || line == crate::rust_parity::PLANNED_LEGEND {
                         continue;
                     }
                     assert!(line.contains(&format!(": {}", label.as_str())), "{line}");

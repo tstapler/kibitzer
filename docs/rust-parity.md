@@ -247,9 +247,27 @@ PROVISIONAL until the formal gate (Task 1.9f) passes.
 - A reader's "9 findings vs 10 printed lines" was checked: the 10 lines are 9 findings plus the
   one-line `kibitzer:ignore` hint, so the count matches the finding entries.
 
-Not passed yet: the OWNER READ of the restructured lines is pending (readers passed the round 2
-wording, not this layout), and `explain` (Task 1.9e) and Task 1.9g are unbuilt, so the formal
-gate (Task 1.9f) has not passed.
+- Round 3 (3 readers, restructured layout): all three passed the pass rule, P3 3 of 3, P4 2 of
+  3 clean. Shared confusions: the `(architecture, duplicate-code)` list read as a partial list
+  of check names (so `duplicate-code`, which is on, looked off); `+4 more` hid which checks
+  ran; `enabled opt-in: layering (did not run: ...)` read as contradictory; "report a general
+  error" did not say when to use it versus `kibitzer:ignore`.
+- Round 3 changes: the opt-in count is back to `9 opt-in checks available but off (enable:
+  ...)`; the note names the checks that produced findings first, then `+N more ran with no
+  findings` (counts only if the line cannot fit); an idle enabled check reads `enabled but
+  idle: layering (no layers declared)` with the hint line carrying the config key (the JSON
+  outcome status for it is unchanged); the false-positive hint says `one-off or accepted:
+  add kibitzer:ignore <rule> -- <why> above the line; a check that is wrong in general: report
+  it (<url>)`, printed only when the run has Rust findings; `kibitzer check list --language
+  rust` ends with a one-line `Planned` / `Planned-unapproved` legend when it shows such rows.
+  The limit is 320 characters (measured 246 by default, 295 with an idle check).
+- The hint carries `kibitzer:ignore` itself because the `[kibitzer] to dismiss...` footer needs
+  an ignorable finding: `kibitzer run`, the hook and MCP `run_checks` each print it only when
+  a failure has an inline anchor, so a Rust run with findings from a non-ignorable check would
+  otherwise carry no `kibitzer:ignore` pointer.
+
+Not passed yet: the OWNER READ of the round 3 wording is pending, and `explain` (Task 1.9e) and
+Task 1.9g are unbuilt, so the formal gate (Task 1.9f) has not passed.
 
 ## How to suppress
 
@@ -277,7 +295,7 @@ The closed label set used by this page and, from Story 1.8, by `list_checks`, `k
 | Label | Meaning |
 |---|---|
 | `Supported` | On by default and fires on Rust. |
-| `Supported (opt-in, enabled)` | Opt-in and enabled in this repo's config. In the `note:` line it reads `enabled opt-in: <name> (ran, N findings)` or `(did not run: <reason>)`. |
+| `Supported (opt-in, enabled)` | Opt-in and enabled in this repo's config. In the `note:` line it reads `enabled opt-in: <name> (ran, N findings)` or `(did not run: <reason>)`, or `enabled but idle: <name> (<why>)` when its config is empty. |
 | `Opt-in (off by default)` | Works on Rust; add it to your config to turn it on. |
 | `Disabled (by config)` | Turned off by `disabled` in this repo's config. |
 | `Not applicable for Rust` | No Rust equivalent; the reason is given. |

@@ -107,6 +107,12 @@ pub fn coverage_section(config: &Config, status: Option<&str>) -> String {
     if entries.iter().any(|e| e.status.label == Label::OptInOff) {
         lines.push(OPT_IN_POINTER.to_string());
     }
+    if entries
+        .iter()
+        .any(|e| matches!(e.status.label, Label::Planned | Label::PlannedUnapproved))
+    {
+        lines.push(PLANNED_LEGEND.to_string());
+    }
     lines.join("\n")
 }
 
@@ -376,7 +382,7 @@ impl EnabledOutcome {
         match self {
             EnabledOutcome::Ran(1) => format!("{OUTCOME_RAN}, 1 finding"),
             EnabledOutcome::Ran(n) => format!("{OUTCOME_RAN}, {n} findings"),
-            EnabledOutcome::NothingToCheck(why, _) => format!("{OUTCOME_DID_NOT_RUN_OPEN}{why}"),
+            EnabledOutcome::NothingToCheck(why, _) => why.to_string(),
             EnabledOutcome::NotRun(r) => format!("{OUTCOME_DID_NOT_RUN_OPEN}{}", r.as_str()),
         }
     }
@@ -422,6 +428,8 @@ pub struct RustSummary {
     pub enabled_outcome: BTreeMap<String, EnabledOutcome>,
     /// Checks counted in N, in config order.
     pub ran_names: Vec<String>,
+    /// Rust findings per name in `ran_names`; a name missing here counts as no findings.
+    pub ran_findings: BTreeMap<String, usize>,
     pub promoted: BTreeMap<String, Vec<String>>,
     pub unmapped_findings: usize,
     pub model_build_failed: Option<String>,
@@ -519,6 +527,7 @@ pub fn summarize(rec: &DispatchRecord, config: &Config) -> RustSummary {
                 s.n += 1;
                 s.r += found;
                 s.ran_names.push(name.clone());
+                s.ran_findings.insert(name.clone(), found);
                 if label == Label::SupportedOptInEnabled {
                     s.enabled_opt_in.push(name.clone());
                     s.enabled_outcome
@@ -576,29 +585,41 @@ struct Keep {
     names: bool,
     promoted_names: bool,
     skip_reasons: bool,
+    ran_names: bool,
 }
 
-/// Drop order when the line is too long: enabled names, promoted names, skip reasons.
-const DETAIL_LEVELS: [Keep; 4] = [
+/// Drop order when the line is too long: enabled names, promoted names, skip reasons, then
+/// the ran-check names (counts only).
+const DETAIL_LEVELS: [Keep; 5] = [
     Keep {
         names: true,
         promoted_names: true,
         skip_reasons: true,
+        ran_names: true,
     },
     Keep {
         names: false,
         promoted_names: true,
         skip_reasons: true,
+        ran_names: true,
     },
     Keep {
         names: false,
         promoted_names: false,
         skip_reasons: true,
+        ran_names: true,
     },
     Keep {
         names: false,
         promoted_names: false,
         skip_reasons: false,
+        ran_names: true,
+    },
+    Keep {
+        names: false,
+        promoted_names: false,
+        skip_reasons: false,
+        ran_names: false,
     },
 ];
 
@@ -621,7 +642,9 @@ impl Hint {
                     .collect();
                 format!("{} ({OPT_IN_DOC_URL})", clauses.join("; "))
             }
-            Hint::FalsePositive => format!("{HINT_FALSE_POSITIVE}{NOTE_WRONG_FINDING_URL}"),
+            Hint::FalsePositive => {
+                format!("{HINT_FALSE_POSITIVE}{NOTE_WRONG_FINDING_URL}{HINT_FALSE_POSITIVE_CLOSE}")
+            }
         };
         format!("{HINT_PREFIX}{body}")
     }
@@ -645,21 +668,46 @@ impl Hint {
 }
 
 impl RustSummary {
-    /// ` (a, b, ..., +N more)`: the checks counted in N, so silence is not read as clean.
+    /// ` (a, b, +N more ran with no findings)`: the checks counted in N, producers of findings
+    /// first, so silence is not read as clean and the names point at where the findings are.
     fn ran_names_suffix(&self) -> String {
         if self.ran_names.is_empty() {
             return String::new();
         }
-        let shown = self.ran_names.iter().take(NOTE_NAMES_CAP);
-        let mut list = shown.cloned().collect::<Vec<_>>().join(", ");
-        let rest = self.ran_names.len().saturating_sub(NOTE_NAMES_CAP);
-        if rest > 0 {
-            list.push_str(&format!(", +{rest} {NOTE_NAMES_MORE}"));
+        let found = |n: &&String| self.ran_findings.get(*n).copied().unwrap_or(0) > 0;
+        let (producers, quiet): (Vec<&String>, Vec<&String>) =
+            self.ran_names.iter().partition(found);
+        // Without producers the quiet checks are the ones named, as before.
+        let (named, rest_with, rest_quiet) = if producers.is_empty() {
+            let named: Vec<&String> = quiet.iter().take(NOTE_NAMES_CAP).copied().collect();
+            let more = quiet.len() - named.len();
+            (named, 0, more)
+        } else {
+            let named: Vec<&String> = producers.iter().take(NOTE_NAMES_CAP).copied().collect();
+            (
+                named,
+                producers.len() - NOTE_NAMES_CAP.min(producers.len()),
+                quiet.len(),
+            )
+        };
+        let mut parts: Vec<String> = named.iter().map(|n| n.to_string()).collect();
+        if rest_with > 0 {
+            parts.push(format!(
+                "+{rest_with} {NOTE_NAMES_MORE} {NOTE_MORE_WITH_FINDINGS}"
+            ));
         }
-        format!(" ({list})")
+        if rest_quiet > 0 {
+            let tail = if producers.is_empty() {
+                NOTE_NAMES_MORE.to_string()
+            } else {
+                format!("{NOTE_NAMES_MORE} {NOTE_MORE_QUIET}")
+            };
+            parts.push(format!("+{rest_quiet} {tail}"));
+        }
+        format!(" ({})", parts.join(", "))
     }
 
-    fn head(&self) -> String {
+    fn head(&self, ran_names: bool) -> String {
         let hook = self.entry == Some(Entry::Hook);
         let place = if hook {
             NOTE_THIS_EDIT.to_string()
@@ -668,7 +716,12 @@ impl RustSummary {
             format!("{} {noun}", self.f)
         };
         if self.n > 0 {
-            let place = format!("{place}{}", self.ran_names_suffix());
+            let names = if ran_names {
+                self.ran_names_suffix()
+            } else {
+                String::new()
+            };
+            let place = format!("{place}{names}");
             let findings = match (self.r, hook) {
                 (0, true) => String::new(),
                 (0, false) => format!(", {NOTE_ZERO_FINDINGS}"),
@@ -704,6 +757,12 @@ impl RustSummary {
         format!("{NOTE_NO_CHECKS_RAN}{on} ({why})")
     }
 
+    fn outcome_text(&self, name: &str) -> String {
+        self.enabled_outcome
+            .get(name)
+            .map_or_else(|| OUTCOME_RAN.to_string(), |o| o.render())
+    }
+
     fn groups(&self, detail: Keep) -> Vec<String> {
         let mut out = Vec::new();
         // Planned (P) and not-applicable (A) are not actionable for a Rust author, so they stay
@@ -715,7 +774,7 @@ impl RustSummary {
                 format!("{GROUP_OPT_IN_OFF_NOUN}s")
             };
             out.push(format!(
-                "{} {noun} {GROUP_OPT_IN_OFF_CLASSES} {GROUP_OPT_IN_OFF_TAIL} {NOTE_ENABLE_HINT}",
+                "{} {noun} {GROUP_OPT_IN_OFF_TAIL} {NOTE_ENABLE_HINT}",
                 self.k
             ));
         }
@@ -739,23 +798,36 @@ impl RustSummary {
                 format!("{GROUP_SKIPPED}: {total}")
             });
         }
-        if !self.enabled_opt_in.is_empty() {
+        let is_idle = |n: &&String| {
+            matches!(
+                self.enabled_outcome.get(*n),
+                Some(EnabledOutcome::NothingToCheck(..))
+            )
+        };
+        let (idle, active): (Vec<&String>, Vec<&String>) =
+            self.enabled_opt_in.iter().partition(is_idle);
+        if !active.is_empty() {
             let v = if detail.names {
-                self.enabled_opt_in
+                active
                     .iter()
-                    .map(|n| {
-                        let outcome = self
-                            .enabled_outcome
-                            .get(n)
-                            .map_or_else(|| OUTCOME_RAN.to_string(), |o| o.render());
-                        format!("{n} ({outcome})")
-                    })
+                    .map(|n| format!("{n} ({})", self.outcome_text(n)))
                     .collect::<Vec<_>>()
                     .join(", ")
             } else {
-                self.enabled_opt_in.len().to_string()
+                active.len().to_string()
             };
             out.push(format!("{GROUP_ENABLED_OPT_IN}: {v}"));
+        }
+        if !idle.is_empty() {
+            let v = if detail.names {
+                idle.iter()
+                    .map(|n| format!("{n} ({})", self.outcome_text(n)))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            } else {
+                idle.len().to_string()
+            };
+            out.push(format!("{GROUP_ENABLED_IDLE}: {v}"));
         }
         for (tag, names) in &self.promoted {
             let v = if detail.promoted_names {
@@ -795,7 +867,7 @@ impl RustSummary {
     /// The ONE aggregated `note:` line, shortened by the policy-item-1 drop order to fit.
     pub fn line(&self) -> String {
         let build = |detail: Keep| {
-            let mut parts = vec![self.head()];
+            let mut parts = vec![self.head(detail.ran_names)];
             parts.extend(self.groups(detail));
             format!("{NOTE_PREFIX}{}", parts.join(NOTE_GROUP_SEP))
         };
@@ -1069,8 +1141,11 @@ mod tests {
         assert_eq!(lines.len(), 2, "{lines:?}");
         assert_eq!(
             lines[1],
-            format!("{HINT_PREFIX}{HINT_FALSE_POSITIVE}{NOTE_WRONG_FINDING_URL}")
+            format!(
+                "{HINT_PREFIX}{HINT_FALSE_POSITIVE}{NOTE_WRONG_FINDING_URL}{HINT_FALSE_POSITIVE_CLOSE}"
+            )
         );
+        assert!(lines[1].contains("kibitzer:ignore"), "{}", lines[1]);
         assert!(!lines[0].contains(NOTE_WRONG_FINDING_URL), "{}", lines[0]);
     }
 
@@ -1161,7 +1236,7 @@ mod tests {
         let order = [
             format!("{NOTE_PREFIX}1 {NOTE_CHECKS_RAN} 1 {NOTE_FILE} ("),
             format!("), 2 {NOTE_FINDINGS}"),
-            format!("{GROUP_OPT_IN_OFF_NOUN}s {GROUP_OPT_IN_OFF_CLASSES} {GROUP_OPT_IN_OFF_TAIL}"),
+            format!("{GROUP_OPT_IN_OFF_NOUN}s {GROUP_OPT_IN_OFF_TAIL}"),
             NOTE_ENABLE_HINT.to_string(),
             format!("{GROUP_NOT_RUN}: "),
             NOTE_DETAILS.to_string(),
@@ -1200,6 +1275,37 @@ mod tests {
     }
 
     #[test]
+    fn note_should_NameFindingProducersFirst_When_SomeRanChecksFoundNothing() {
+        let mut s = RustSummary {
+            entry: Some(Entry::Batch),
+            n: 6,
+            f: 2,
+            r: 3,
+            ..RustSummary::default()
+        };
+        s.ran_names = (0..6).map(|i| format!("c{i}")).collect();
+        s.ran_findings.insert("c4".into(), 2);
+        s.ran_findings.insert("c5".into(), 1);
+        let line = s.line();
+        assert_structure(&line);
+        assert!(
+            line.contains(&format!(
+                "2 {NOTE_FILES} (c4, c5, +4 {NOTE_NAMES_MORE} {NOTE_MORE_QUIET})"
+            )),
+            "{line}"
+        );
+    }
+
+    #[test]
+    fn listing_should_EndWithPlannedLegend_When_PlannedRowsShown() {
+        let config = default_config();
+        let all = coverage_section(&config, None);
+        assert_eq!(all.lines().last(), Some(PLANNED_LEGEND), "{all}");
+        let supported = coverage_section(&config, Some("supported"));
+        assert!(!supported.contains(PLANNED_LEGEND), "{supported}");
+    }
+
+    #[test]
     fn enabled_opt_in_should_ReportOutcomePerCheck_When_Named() {
         let mut s = RustSummary {
             entry: Some(Entry::Batch),
@@ -1226,11 +1332,23 @@ mod tests {
         for part in [
             format!("a ({OUTCOME_RAN}, 0 findings)"),
             format!("b ({OUTCOME_RAN}, 1 finding)"),
-            format!("c ({OUTCOME_DID_NOT_RUN_OPEN}no layers declared)"),
             format!("d ({OUTCOME_DID_NOT_RUN_OPEN}single-file mode)"),
         ] {
             assert!(group.contains(&part), "{part}: {group}");
         }
+        assert!(
+            !group.contains("c ("),
+            "idle check is not in the active group: {group}"
+        );
+        let idle = s
+            .groups(DETAIL_LEVELS[0])
+            .into_iter()
+            .find(|g| g.starts_with(GROUP_ENABLED_IDLE))
+            .expect("idle group");
+        assert_eq!(
+            idle,
+            format!("{GROUP_ENABLED_IDLE}: c (no layers declared)")
+        );
     }
 
     #[test]
@@ -1262,7 +1380,7 @@ mod tests {
             let snippet = optin_snippet(name).expect("opt-in row");
             assert!(
                 name == "duplicate-code-fuzzy" || snippet.contains("architecture_checker"),
-                "{name} is neither architecture nor duplicate-code: {GROUP_OPT_IN_OFF_CLASSES}"
+                "{name} is neither architecture nor duplicate-code"
             );
         }
     }
@@ -1516,6 +1634,8 @@ mod tests {
             ..RustSummary::default()
         };
         s.enabled_opt_in = (0..6).map(|_| long(120)).collect();
+        s.ran_names = vec!["a".into(), "b".into()];
+        s.ran_findings.insert("a".into(), 1);
         s.promoted
             .insert("v0.2.0".into(), (0..6).map(|_| long(120)).collect());
         s.skipped.insert(SkipReason::SizeCap, 2);
@@ -1542,7 +1662,7 @@ mod tests {
         let lens: Vec<usize> = DETAIL_LEVELS
             .iter()
             .map(|d| {
-                let mut parts = vec![s.head()];
+                let mut parts = vec![s.head(d.ran_names)];
                 parts.extend(s.groups(*d));
                 parts.join(NOTE_GROUP_SEP).len()
             })

@@ -20,6 +20,10 @@ pub const SECTION_HEADER: &str = "rust coverage:";
 pub const OPT_IN_POINTER: &str =
     "see docs/rust-parity.md#opt-in for the opt-in checks (off by default)";
 
+/// Closing line of the listing when it shows a planned row; definitions follow the status
+/// legend in `docs/rust-parity.md`.
+pub const PLANNED_LEGEND: &str = "Planned: work is tracked in the linked issue; Planned-unapproved: planned, but the owner has not approved the work yet";
+
 /// The enable command for an opt-in check; the argument is the Rust-served check name.
 pub const ENABLE_COMMAND_PREFIX: &str = "kibitzer check enable ";
 
@@ -340,6 +344,9 @@ pub const NOTE_FILES: &str = "files";
 /// Names listed after the check count; the rest collapse to `+N more`.
 pub const NOTE_NAMES_CAP: usize = 2;
 pub const NOTE_NAMES_MORE: &str = "more";
+/// Checks named first are those that produced findings; the rest are counted, not named.
+pub const NOTE_MORE_WITH_FINDINGS: &str = "with findings";
+pub const NOTE_MORE_QUIET: &str = "ran with no findings";
 pub const NOTE_THIS_EDIT: &str = "this edit";
 pub const NOTE_FINDINGS: &str = "findings";
 pub const NOTE_ZERO_FINDINGS: &str = "0 Rust findings";
@@ -354,11 +361,12 @@ pub const NOTE_DETAILS: &str = "all Rust checks: kibitzer check list --language 
 pub const DOCS_URL_BASE: &str = "https://github.com/tstapler/kibitzer/blob/master/";
 pub const NOTE_WRONG_FINDING_URL: &str =
     "https://github.com/tstapler/kibitzer/blob/master/docs/reporting-false-positives.md";
-/// Second-line guidance, printed only when relevant. The `[kibitzer] to dismiss a finding...`
-/// footer already teaches `kibitzer:ignore <rule> -- <why>` next to findings, so the Rust
-/// hint adds only the report route.
+/// Second-line guidance, printed only when relevant. It carries the `kibitzer:ignore` route
+/// itself because the `[kibitzer] to dismiss...` footer is not printed on every path that
+/// prints the note (it needs an ignorable finding, and MCP/hook notes can arrive without it).
 pub const HINT_PREFIX: &str = "hint: ";
-pub const HINT_FALSE_POSITIVE: &str = "false positive? report a general error: ";
+pub const HINT_FALSE_POSITIVE: &str = "finding wrong? one-off or accepted: add kibitzer:ignore <rule> -- <why> above the line; a check that is wrong in general: report it (";
+pub const HINT_FALSE_POSITIVE_CLOSE: &str = ")";
 pub const HINT_NEEDS: &str = " needs ";
 pub const HINT_IN: &str = " in ";
 /// Where an idle opt-in check's reason points for how to enable it properly.
@@ -366,22 +374,24 @@ pub const OPT_IN_DOC_URL: &str =
     "https://github.com/tstapler/kibitzer/blob/master/docs/rust-parity.md#opt-in";
 /// File that holds the `architecture` keys an idle opt-in check reads.
 pub const OPT_IN_CONFIG_FILE: &str = ".kibitzer/inspect.json";
-/// Longest summary line, in characters: the lowest round value that keeps one idle enabled
-/// opt-in check named (measured 306; a default run is 246).
-pub const MAX_NOTE_CHARS: usize = 310;
+/// Longest summary line, in characters; keeps producer names, `+N more ran with no findings`
+/// and one idle enabled opt-in check (measured 295; a default run is 246).
+pub const MAX_NOTE_CHARS: usize = 320;
 
 pub const GROUP_PLANNED: &str = "not built yet";
 pub const GROUP_NOT_APPLICABLE: &str = "not applicable";
-/// `<K> opt-in check(s) (architecture, duplicate-code) available but off (enable: ...)`:
-/// "off" is spelled out so the count cannot be misread as a finding count. The class list is
-/// valid because every opt-in row is an architecture check or `duplicate-code-fuzzy`.
+/// `<K> opt-in check(s) available but off (enable: ...)`: "off" is spelled out so the count
+/// cannot be misread as a finding count. No class list: readers took it as a partial list of
+/// check names and read `duplicate-code` (on by default) as off.
 pub const GROUP_OPT_IN_OFF_NOUN: &str = "opt-in check";
-pub const GROUP_OPT_IN_OFF_CLASSES: &str = "(architecture, duplicate-code)";
 pub const GROUP_OPT_IN_OFF_TAIL: &str = "available but off";
 pub const NOTE_ENABLE_HINT: &str = "(enable: kibitzer check enable <name>)";
 /// Per-check outcomes inside the enabled opt-in group.
 pub const OUTCOME_RAN: &str = "ran";
 pub const OUTCOME_DID_NOT_RUN_OPEN: &str = "did not run: ";
+/// Enabled opt-in checks that ran with nothing to check (config empty); the hint line names
+/// the config key.
+pub const GROUP_ENABLED_IDLE: &str = "enabled but idle";
 pub const GROUP_DISABLED: &str = "disabled";
 pub const GROUP_NOT_RUN: &str = "not run here";
 pub const GROUP_UNMAPPED: &str = "unclassified";
