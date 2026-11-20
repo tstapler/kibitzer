@@ -4241,7 +4241,7 @@ mod tests {
             let notes = rust_notes(&out);
             assert_eq!(notes.len(), 1, "{out}");
             assert!(notes[0].starts_with(NOTE_PREFIX) && notes[0].is_ascii());
-            assert!(notes[0].contains("kibitzer explain rust"));
+            assert!(notes[0].contains("kibitzer check list --language rust"));
             assert!(out.contains("replace-magic-literal"), "{out}");
         }
 

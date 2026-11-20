@@ -193,8 +193,8 @@ with a `status` keyword (never the label text). Set `notes` to `off`, `summary` 
 
 The one-line `note:` summary reports only what a Rust author can act on: the checks that ran,
 their findings, opt-in checks available to enable, checks disabled or not run, and the
-`kibitzer explain rust` pointer. The "not built yet" and "not applicable" counts are left out
-of that line; `kibitzer explain rust` and `kibitzer check list` still list every check with
+`kibitzer check list --language rust` pointer. The "not built yet" and "not applicable" counts
+are left out of that line; `kibitzer check list --language rust` still lists every check with
 its status. A check configured under its registry name (for example `package-size`, the
 checker behind the default `go-package-size`) is classified as that default check rather than
 counted as unclassified.
@@ -217,13 +217,12 @@ disabled independently of Go for them. Use `kibitzer:ignore` per site.
 
 ## Walkthrough
 
-Placeholder: the end-to-end developer flow (see a finding, read `kibitzer explain`, suppress or
+Placeholder: the end-to-end developer flow (see a finding, read `kibitzer check list --language rust`, suppress or
 report it) is written with Story 1.9.
 
 ## Status legend
 
-The closed label set used by this page and, from Story 1.8, by `list_checks`, `kibitzer check list`
-and `kibitzer explain`.
+The closed label set used by this page and, from Story 1.8, by `list_checks`, `kibitzer check list`.
 
 | Label | Meaning |
 |---|---|

@@ -599,7 +599,7 @@ impl RustSummary {
     fn groups(&self, detail: Keep) -> Vec<String> {
         let mut out = Vec::new();
         // Planned (P) and not-applicable (A) are not actionable for a Rust author, so they stay
-        // out of the one-line note; `kibitzer explain rust` and `check list` still show them.
+        // out of the one-line note; `kibitzer check list --language rust` still shows them.
         let counts = [
             (GROUP_OPT_IN_OFF, self.k),
             (GROUP_DISABLED, self.d),
@@ -731,6 +731,48 @@ mod tests {
 
     use super::*;
     use crate::config::{Check, Severity, default_checks};
+    use clap::CommandFactory;
+
+    /// Fails when a `kibitzer ...` invocation in user-facing text names a subcommand or long
+    /// flag the clap command tree does not define (e.g. a pointer to a command still pending).
+    fn assert_invocation_exists(text: &str) {
+        let start = text
+            .find("kibitzer ")
+            .expect("text names the kibitzer binary");
+        let mut cmd = crate::Cli::command();
+        for tok in text[start..].split_whitespace().skip(1) {
+            let tok = tok.trim_end_matches([',', '.', ';', ')']);
+            if let Some(long) = tok.strip_prefix("--") {
+                assert!(
+                    cmd.get_arguments().any(|a| a.get_long() == Some(long)),
+                    "`{text}`: `{cmd}` has no flag --{long}",
+                    cmd = cmd.get_name()
+                );
+            } else {
+                match cmd.find_subcommand(tok) {
+                    Some(sub) => cmd = sub.clone(),
+                    None => {
+                        assert!(
+                            cmd.get_subcommands().next().is_none(),
+                            "`{text}`: `{}` has no subcommand `{tok}`",
+                            cmd.get_name()
+                        );
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn note_details_should_ReferenceOnlyRegisteredCommands_When_PointingAtDetails() {
+        assert_invocation_exists(NOTE_DETAILS);
+        assert_invocation_exists(&format!("{ENABLE_COMMAND_PREFIX}x"));
+        assert!(
+            std::panic::catch_unwind(|| assert_invocation_exists("kibitzer explain rust")).is_err(),
+            "the guard must reject an unregistered subcommand"
+        );
+    }
 
     fn config_with(extra: Vec<Check>, disabled: &[&str]) -> Config {
         let mut checks = default_checks();

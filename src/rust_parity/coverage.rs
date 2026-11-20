@@ -344,7 +344,7 @@ pub const NOTE_NO_PARITY_RECORD: &str = "none of the checks that ran have a Rust
 pub const NOTE_NO_REASON: &str = "no check applied to these files";
 pub const NOTE_MODEL_BUILD_FAILED_OPEN: &str = "note: Rust model build failed (";
 pub const NOTE_MODEL_BUILD_FAILED_TAIL: &str = "); model-level checks not run";
-pub const NOTE_DETAILS: &str = "details: kibitzer explain rust";
+pub const NOTE_DETAILS: &str = "details: kibitzer check list --language rust";
 pub const NOTE_DETAILS_URL_JOIN: &str = " or ";
 /// Longest summary line, in characters.
 pub const MAX_NOTE_CHARS: usize = 240;
