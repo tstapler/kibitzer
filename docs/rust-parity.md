@@ -279,6 +279,9 @@ All three are described in `docs/suppressing-checks.md`. If a check is wrong in 
 just at one site, report it with `report_false_positive` (`docs/reporting-false-positives.md`)
 instead of suppressing it.
 
+`kibitzer explain <check>` prints a check's Rust status, enable snippet, suppress routes and
+false-positive doc offline; `kibitzer explain rust` prints the overview of labels and counts.
+
 Which to use: `kibitzer:ignore` when this one site is acceptable; `report_false_positive` when
 the check is wrong in general (the report feeds the false-positive docs and does not silence
 anything); `disabled` only when you never want the check.

@@ -1003,7 +1003,8 @@ mod tests {
         assert_invocation_exists(NOTE_ENABLE_HINT);
         assert_invocation_exists(&format!("{ENABLE_COMMAND_PREFIX}x"));
         assert!(
-            std::panic::catch_unwind(|| assert_invocation_exists("kibitzer explain rust")).is_err(),
+            std::panic::catch_unwind(|| assert_invocation_exists("kibitzer frobnicate rust"))
+                .is_err(),
             "the guard must reject an unregistered subcommand"
         );
     }

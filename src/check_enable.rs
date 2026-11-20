@@ -67,7 +67,7 @@ fn rust_sibling(name: &str) -> Option<&'static str> {
         .filter(|rn| find_checker_row(rn).is_some() && *rn != name)
 }
 
-fn is_model_level(name: &str) -> bool {
+pub(crate) fn is_model_level(name: &str) -> bool {
     crate::config::default_checks()
         .iter()
         .find(|c| c.name == name)
