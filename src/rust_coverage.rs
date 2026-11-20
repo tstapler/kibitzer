@@ -365,7 +365,8 @@ pub enum EnabledOutcome {
     /// Ran and reported this many Rust findings.
     Ran(usize),
     /// Dispatched but inert: the repo config it reads is empty, so it checked nothing.
-    NothingToCheck(&'static str),
+    /// Holds the reason and the `architecture` config key that fixes it.
+    NothingToCheck(&'static str, &'static str),
     /// Not dispatched in this invocation.
     NotRun(NotRunReason),
 }
@@ -375,7 +376,9 @@ impl EnabledOutcome {
         match self {
             EnabledOutcome::Ran(1) => format!("{OUTCOME_RAN}, 1 finding"),
             EnabledOutcome::Ran(n) => format!("{OUTCOME_RAN}, {n} findings"),
-            EnabledOutcome::NothingToCheck(why) => format!("{OUTCOME_DID_NOT_RUN_OPEN}{why}"),
+            EnabledOutcome::NothingToCheck(why, key) => format!(
+                "{OUTCOME_DID_NOT_RUN_OPEN}{why}; declare {key} in {OPT_IN_CONFIG_FILE}, see {OPT_IN_DOC_URL}"
+            ),
             EnabledOutcome::NotRun(r) => format!("{OUTCOME_DID_NOT_RUN_OPEN}{}", r.as_str()),
         }
     }
@@ -383,15 +386,20 @@ impl EnabledOutcome {
 
 /// Why an enabled opt-in model check has nothing to analyze with this config, if so. It is
 /// dispatched either way (`check()` returns early), so this is the only place that says so.
-fn idle_reason(name: &str, config: &Config) -> Option<&'static str> {
+/// Returns `(reason, config key under "architecture" that fixes it)`.
+fn idle_reason(name: &str, config: &Config) -> Option<(&'static str, &'static str)> {
     let a = &config.architecture;
     match name {
-        "layering" if a.layers.is_empty() => Some("no layers declared"),
+        "layering" if a.layers.is_empty() => Some(("no layers declared", "architecture.layers")),
         "component-deps" if a.components.is_empty() && a.layers.is_empty() => {
-            Some("no components declared")
+            Some(("no components declared", "architecture.components"))
         }
-        "content-rules" if a.content_rules.is_empty() => Some("no content_rules declared"),
-        "naming-rules" if a.naming_rules.is_empty() => Some("no naming_rules declared"),
+        "content-rules" if a.content_rules.is_empty() => {
+            Some(("no content_rules declared", "architecture.content_rules"))
+        }
+        "naming-rules" if a.naming_rules.is_empty() => {
+            Some(("no naming_rules declared", "architecture.naming_rules"))
+        }
         _ => None,
     }
 }
@@ -504,10 +512,10 @@ pub fn summarize(rec: &DispatchRecord, config: &Config) -> RustSummary {
         let found = rec.findings.get(&name).copied().unwrap_or(0);
         match label {
             Label::SupportedOptInEnabled if ran && idle_reason(&row, config).is_some() => {
-                let why = idle_reason(&row, config).unwrap_or_default();
+                let (why, key) = idle_reason(&row, config).unwrap_or_default();
                 s.enabled_opt_in.push(name.clone());
                 s.enabled_outcome
-                    .insert(name, EnabledOutcome::NothingToCheck(why));
+                    .insert(name, EnabledOutcome::NothingToCheck(why, key));
             }
             Label::Supported | Label::SupportedOptInEnabled if ran => {
                 s.n += 1;
@@ -678,7 +686,7 @@ impl RustSummary {
                 format!("{GROUP_OPT_IN_OFF_NOUN}s")
             };
             out.push(format!(
-                "{} more {noun} {GROUP_OPT_IN_OFF_TAIL} {NOTE_ENABLE_HINT}",
+                "{} {noun} {GROUP_OPT_IN_OFF_CLASSES} {GROUP_OPT_IN_OFF_TAIL} {NOTE_ENABLE_HINT}",
                 self.k
             ));
         }
@@ -734,7 +742,7 @@ impl RustSummary {
         }
         if detail.wrong_finding && (details || self.r > 0) {
             out.push(format!(
-                "{NOTE_WRONG_FINDING_LABEL}{NOTE_WRONG_FINDING_PATH}"
+                "{NOTE_WRONG_FINDING_LABEL}{NOTE_WRONG_FINDING_URL}"
             ));
         }
         out
@@ -768,7 +776,7 @@ impl RustSummary {
             .map(|n| {
                 let (status, detail) = match self.enabled_outcome.get(n) {
                     Some(EnabledOutcome::Ran(f)) => ("ran", serde_json::json!(f)),
-                    Some(EnabledOutcome::NothingToCheck(why)) => {
+                    Some(EnabledOutcome::NothingToCheck(why, _)) => {
                         ("nothing-to-check", serde_json::json!(why))
                     }
                     Some(EnabledOutcome::NotRun(r)) => ("not-run", serde_json::json!(r.as_str())),
@@ -1027,11 +1035,11 @@ mod tests {
         let order = [
             format!("{NOTE_PREFIX}1 {NOTE_CHECKS_RAN} 1 {NOTE_FILE} ("),
             format!("), 2 {NOTE_FINDINGS}"),
-            format!("more {GROUP_OPT_IN_OFF_NOUN}"),
+            format!("{GROUP_OPT_IN_OFF_NOUN}s {GROUP_OPT_IN_OFF_CLASSES} {GROUP_OPT_IN_OFF_TAIL}"),
             NOTE_ENABLE_HINT.to_string(),
             format!("{GROUP_NOT_RUN}: "),
             NOTE_DETAILS.to_string(),
-            format!("{NOTE_WRONG_FINDING_LABEL}{NOTE_WRONG_FINDING_PATH}"),
+            format!("{NOTE_WRONG_FINDING_LABEL}{NOTE_WRONG_FINDING_URL}"),
         ];
         let mut at = 0;
         for part in &order {
@@ -1081,7 +1089,7 @@ mod tests {
         s.enabled_outcome.insert("b".into(), EnabledOutcome::Ran(1));
         s.enabled_outcome.insert(
             "c".into(),
-            EnabledOutcome::NothingToCheck("no layers declared"),
+            EnabledOutcome::NothingToCheck("no layers declared", "architecture.layers"),
         );
         s.enabled_outcome.insert(
             "d".into(),
@@ -1095,7 +1103,9 @@ mod tests {
         for part in [
             format!("a ({OUTCOME_RAN}, 0 findings)"),
             format!("b ({OUTCOME_RAN}, 1 finding)"),
-            format!("c ({OUTCOME_DID_NOT_RUN_OPEN}no layers declared)"),
+            format!(
+                "c ({OUTCOME_DID_NOT_RUN_OPEN}no layers declared; declare architecture.layers in {OPT_IN_CONFIG_FILE}, see {OPT_IN_DOC_URL})"
+            ),
             format!("d ({OUTCOME_DID_NOT_RUN_OPEN}single-file mode)"),
         ] {
             assert!(group.contains(&part), "{part}: {group}");
@@ -1114,7 +1124,7 @@ mod tests {
         let s = summarize(&rec, &config);
         assert_eq!(
             s.enabled_outcome["layering"],
-            EnabledOutcome::NothingToCheck("no layers declared")
+            EnabledOutcome::NothingToCheck("no layers declared", "architecture.layers")
         );
         assert!(!s.ran_names.contains(&"layering".to_string()));
         config.architecture.layers = vec!["domain".into(), "infra".into()];
@@ -1124,13 +1134,35 @@ mod tests {
     }
 
     #[test]
+    fn opt_in_off_classes_should_CoverEveryOptInRow_When_Listed() {
+        let rows = optin_rows();
+        assert!(!rows.is_empty());
+        for name in rows {
+            let snippet = optin_snippet(name).expect("opt-in row");
+            assert!(
+                name == "duplicate-code-fuzzy" || snippet.contains("architecture_checker"),
+                "{name} is neither architecture nor duplicate-code: {GROUP_OPT_IN_OFF_CLASSES}"
+            );
+        }
+    }
+
+    #[test]
     fn note_pointers_should_ResolveToRealFiles_When_Printed() {
-        assert!(
-            Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join(NOTE_WRONG_FINDING_PATH)
-                .is_file(),
-            "{NOTE_WRONG_FINDING_PATH} must exist"
-        );
+        for url in [NOTE_WRONG_FINDING_URL, OPT_IN_DOC_URL] {
+            let rel = url
+                .strip_prefix(DOCS_URL_BASE)
+                .unwrap_or_else(|| panic!("{url} must start with {DOCS_URL_BASE}"));
+            let path = rel.split('#').next().unwrap_or(rel);
+            assert!(
+                Path::new(env!("CARGO_MANIFEST_DIR")).join(path).is_file(),
+                "{path} must exist"
+            );
+        }
+        let doc = std::fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/rust-parity.md"),
+        )
+        .expect("docs/rust-parity.md");
+        assert!(doc.contains("<a id=\"opt-in\"></a>"), "opt-in anchor");
     }
 
     #[test]
@@ -1205,7 +1237,7 @@ mod tests {
         assert_eq!(
             s.line(),
             format!(
-                "{NOTE_PREFIX}3 {NOTE_CHECKS_RAN} 2 {NOTE_FILES}, 4 {NOTE_FINDINGS}{NOTE_GROUP_SEP}{NOTE_WRONG_FINDING_LABEL}{NOTE_WRONG_FINDING_PATH}"
+                "{NOTE_PREFIX}3 {NOTE_CHECKS_RAN} 2 {NOTE_FILES}, 4 {NOTE_FINDINGS}{NOTE_GROUP_SEP}{NOTE_WRONG_FINDING_LABEL}{NOTE_WRONG_FINDING_URL}"
             )
         );
         s.r = 0;
@@ -1363,9 +1395,9 @@ mod tests {
             a: 5,
             ..RustSummary::default()
         };
-        s.enabled_opt_in = (0..6).map(|_| long(40)).collect();
+        s.enabled_opt_in = (0..6).map(|_| long(120)).collect();
         s.promoted
-            .insert("v0.2.0".into(), (0..6).map(|_| long(40)).collect());
+            .insert("v0.2.0".into(), (0..6).map(|_| long(120)).collect());
         s.skipped.insert(SkipReason::SizeCap, 2);
         s.skipped.insert(SkipReason::ParseError, 1);
         let line = s.line();

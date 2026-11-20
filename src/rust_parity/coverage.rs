@@ -348,18 +348,29 @@ pub const NOTE_NO_PARITY_RECORD: &str = "none of the checks that ran have a Rust
 pub const NOTE_NO_REASON: &str = "no check applied to these files";
 pub const NOTE_MODEL_BUILD_FAILED_OPEN: &str = "note: Rust model build failed (";
 pub const NOTE_MODEL_BUILD_FAILED_TAIL: &str = "); model-level checks not run";
-pub const NOTE_DETAILS: &str = "details: kibitzer check list --language rust";
-/// Where to report a finding that looks wrong (repo-relative; the file must exist).
-pub const NOTE_WRONG_FINDING_PATH: &str = "docs/reporting-false-positives.md";
-pub const NOTE_WRONG_FINDING_LABEL: &str = "wrong finding: ";
+pub const NOTE_DETAILS: &str = "all Rust checks: kibitzer check list --language rust";
+/// Absolute URLs (repo-relative paths are unusable for Homebrew installs); the path after
+/// [`DOCS_URL_BASE`] must exist in the repo.
+pub const DOCS_URL_BASE: &str = "https://github.com/tstapler/kibitzer/blob/master/";
+pub const NOTE_WRONG_FINDING_URL: &str =
+    "https://github.com/tstapler/kibitzer/blob/master/docs/reporting-false-positives.md";
+pub const NOTE_WRONG_FINDING_LABEL: &str =
+    "false positive? ignore one site: kibitzer:ignore <rule> -- <why>; report a general error: ";
+/// Where an idle opt-in check's reason points for how to enable it properly.
+pub const OPT_IN_DOC_URL: &str =
+    "https://github.com/tstapler/kibitzer/blob/master/docs/rust-parity.md#opt-in";
+/// File that holds the `architecture` keys an idle opt-in check reads.
+pub const OPT_IN_CONFIG_FILE: &str = ".kibitzer/inspect.json";
 /// Longest summary line, in characters.
-pub const MAX_NOTE_CHARS: usize = 400;
+pub const MAX_NOTE_CHARS: usize = 700;
 
 pub const GROUP_PLANNED: &str = "not built yet";
 pub const GROUP_NOT_APPLICABLE: &str = "not applicable";
-/// `<K> more opt-in check(s) available but off (enable: ...)`: "off" is spelled out so the
-/// count cannot be misread as a finding count.
+/// `<K> opt-in check(s) (architecture, duplicate-code) available but off (enable: ...)`:
+/// "off" is spelled out so the count cannot be misread as a finding count. The class list is
+/// valid because every opt-in row is an architecture check or `duplicate-code-fuzzy`.
 pub const GROUP_OPT_IN_OFF_NOUN: &str = "opt-in check";
+pub const GROUP_OPT_IN_OFF_CLASSES: &str = "(architecture, duplicate-code)";
 pub const GROUP_OPT_IN_OFF_TAIL: &str = "available but off";
 pub const NOTE_ENABLE_HINT: &str = "(enable: kibitzer check enable <name>)";
 /// Per-check outcomes inside the enabled opt-in group.

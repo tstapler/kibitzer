@@ -194,18 +194,23 @@ with a `status` keyword (never the label text). Set `notes` to `off`, `summary` 
 The one-line `note:` summary reports only what a Rust author can act on: the checks that ran
 (named, the first six then `+N more`) with their findings, opt-in checks available to enable,
 checks disabled or not run, and two pointers: `kibitzer check list --language rust` for the full
-status list and `docs/reporting-false-positives.md` for a finding that looks wrong. For
-example (one line):
+status list and a false-positive pointer (ignore one site with `kibitzer:ignore`, or report a
+general error at an absolute URL, since a repo-relative path does not resolve for a Homebrew
+install). For example (one line):
 
 ```text
-note: Rust: 6 checks ran on 1 file (inline-ignore, duplicate-code, ...), 9 findings; 9 more opt-in checks available but off (enable: kibitzer check enable <name>); details: kibitzer check list --language rust; wrong finding: docs/reporting-false-positives.md
+note: Rust: 6 checks ran on 1 file (inline-ignore, duplicate-code, ...), 9 findings; 9 opt-in checks (architecture, duplicate-code) available but off (enable: kibitzer check enable <name>); all Rust checks: kibitzer check list --language rust; false positive? ignore one site: kibitzer:ignore <rule> -- <why>; report a general error: https://github.com/tstapler/kibitzer/blob/master/docs/reporting-false-positives.md
 ```
 
-"N more opt-in checks available but off" is a count of checks you could turn on, not findings.
+"N opt-in checks (architecture, duplicate-code) available but off" is a count of checks you
+could turn on, not findings; every opt-in row is an architecture check or `duplicate-code-fuzzy`.
 Once you enable an opt-in check, it is listed as `enabled opt-in: <name> (<outcome>)`, where the
 outcome is `ran, N findings` (it ran and found N), or `did not run: <reason>` (for example
-`no layers declared` for `layering`, which has nothing to check until
-`architecture.layers` is set, or `single-file mode` when run on one file). A check that ran with
+`no layers declared; declare architecture.layers in .kibitzer/inspect.json, see <url>` for
+`layering`, which has nothing to check until `architecture.layers` is set, or `single-file mode`
+when run on one file). The same next step applies to `component-deps`
+(`architecture.components`), `content-rules` (`architecture.content_rules`) and `naming-rules`
+(`architecture.naming_rules`). A check that ran with
 `0 findings` looked at your code and found nothing; it is not silently off. The "not built yet" and "not applicable" counts
 are left out of that line; `kibitzer check list --language rust` still lists every check with
 its status. A check configured under its registry name (for example `package-size`, the
@@ -213,6 +218,26 @@ checker behind the default `go-package-size`) is classified as that default chec
 counted as unclassified.
 
 <a id="suppress"></a>
+
+## Notes wording
+
+The `note:` line is checked with fresh readers, each shown one real line and asked what it
+means and what to do next. The wording constants in `src/rust_parity/coverage.rs` are
+PROVISIONAL until the formal gate (Task 1.9f) passes.
+
+- Round 1 (3 readers): P1 and P2 passed, P3 0 of 3, P4 half. Caused: naming the checks that
+  ran, spelling out "available but off" so the opt-in count is not read as findings, a
+  per-check outcome for enabled opt-in checks, a false-positive pointer, and singular "file".
+- Round 2 (3 readers): all three passed the pass rule, P3 3 of 3, P4 half. Caused: a next step
+  on an idle opt-in check (config key plus doc URL), a `kibitzer:ignore` hint plus an absolute
+  URL instead of a repo-relative path, `all Rust checks:` in place of `details:`, and the
+  opt-in count naming its classes. The line limit rose from 400 to 700 characters because the
+  next-step and URL text push a line with one idle opt-in check to about 690.
+- A reader's "9 findings vs 10 printed lines" was checked: the 10 lines are 9 findings plus the
+  one-line `kibitzer:ignore` hint, so the count matches the finding entries.
+
+Not passed yet: the OWNER READ is pending, and `explain` (Task 1.9e) and Task 1.9g are unbuilt,
+so the formal gate has not passed.
 
 ## How to suppress
 
