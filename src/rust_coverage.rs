@@ -376,9 +376,7 @@ impl EnabledOutcome {
         match self {
             EnabledOutcome::Ran(1) => format!("{OUTCOME_RAN}, 1 finding"),
             EnabledOutcome::Ran(n) => format!("{OUTCOME_RAN}, {n} findings"),
-            EnabledOutcome::NothingToCheck(why, key) => format!(
-                "{OUTCOME_DID_NOT_RUN_OPEN}{why}; declare {key} in {OPT_IN_CONFIG_FILE}, see {OPT_IN_DOC_URL}"
-            ),
+            EnabledOutcome::NothingToCheck(why, _) => format!("{OUTCOME_DID_NOT_RUN_OPEN}{why}"),
             EnabledOutcome::NotRun(r) => format!("{OUTCOME_DID_NOT_RUN_OPEN}{}", r.as_str()),
         }
     }
@@ -572,48 +570,79 @@ fn count_parts<K: Copy>(map: &BTreeMap<K, usize>, name: impl Fn(K) -> &'static s
         .join(", ")
 }
 
-/// How much of the optional detail the 240-character limit still allows (policy item 1).
+/// How much of the optional detail the line limit still allows (policy item 1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Keep {
     names: bool,
     promoted_names: bool,
     skip_reasons: bool,
-    wrong_finding: bool,
 }
 
-/// Drop order when the line is too long: enabled names, promoted names, skip reasons, URL.
-const DETAIL_LEVELS: [Keep; 5] = [
+/// Drop order when the line is too long: enabled names, promoted names, skip reasons.
+const DETAIL_LEVELS: [Keep; 4] = [
     Keep {
         names: true,
         promoted_names: true,
         skip_reasons: true,
-        wrong_finding: true,
     },
     Keep {
         names: false,
         promoted_names: true,
         skip_reasons: true,
-        wrong_finding: true,
     },
     Keep {
         names: false,
         promoted_names: false,
         skip_reasons: true,
-        wrong_finding: true,
     },
     Keep {
         names: false,
         promoted_names: false,
         skip_reasons: false,
-        wrong_finding: true,
-    },
-    Keep {
-        names: false,
-        promoted_names: false,
-        skip_reasons: false,
-        wrong_finding: false,
     },
 ];
+
+/// A second-line pointer printed only when it applies (never part of the `note:` line).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Hint {
+    /// Enabled opt-in checks that ran with nothing to check: `(check, config key)` each.
+    OptInConfig(Vec<(String, &'static str)>),
+    /// The run produced Rust findings: how to report a general false positive.
+    FalsePositive,
+}
+
+impl Hint {
+    fn render(&self) -> String {
+        let body = match self {
+            Hint::OptInConfig(idle) => {
+                let clauses: Vec<String> = idle
+                    .iter()
+                    .map(|(n, key)| format!("{n}{HINT_NEEDS}{key}{HINT_IN}{OPT_IN_CONFIG_FILE}"))
+                    .collect();
+                format!("{} ({OPT_IN_DOC_URL})", clauses.join("; "))
+            }
+            Hint::FalsePositive => format!("{HINT_FALSE_POSITIVE}{NOTE_WRONG_FINDING_URL}"),
+        };
+        format!("{HINT_PREFIX}{body}")
+    }
+
+    fn to_json(&self) -> serde_json::Value {
+        match self {
+            Hint::OptInConfig(idle) => serde_json::json!({
+                "kind": "opt-in-config",
+                "checks": idle
+                    .iter()
+                    .map(|(n, key)| serde_json::json!({ "check": n, "config_key": key }))
+                    .collect::<Vec<_>>(),
+                "config_file": OPT_IN_CONFIG_FILE,
+                "doc": OPT_IN_DOC_URL,
+            }),
+            Hint::FalsePositive => {
+                serde_json::json!({ "kind": "false-positive", "report": NOTE_WRONG_FINDING_URL })
+            }
+        }
+    }
+}
 
 impl RustSummary {
     /// ` (a, b, ..., +N more)`: the checks counted in N, so silence is not read as clean.
@@ -740,10 +769,25 @@ impl RustSummary {
         if details {
             out.push(NOTE_DETAILS.to_string());
         }
-        if detail.wrong_finding && (details || self.r > 0) {
-            out.push(format!(
-                "{NOTE_WRONG_FINDING_LABEL}{NOTE_WRONG_FINDING_URL}"
-            ));
+        out
+    }
+
+    /// The second-line hints, each present only when it applies.
+    pub fn hints(&self) -> Vec<Hint> {
+        let idle: Vec<(String, &'static str)> = self
+            .enabled_opt_in
+            .iter()
+            .filter_map(|n| match self.enabled_outcome.get(n) {
+                Some(EnabledOutcome::NothingToCheck(_, key)) => Some((n.clone(), *key)),
+                _ => None,
+            })
+            .collect();
+        let mut out = Vec::new();
+        if !idle.is_empty() {
+            out.push(Hint::OptInConfig(idle));
+        }
+        if self.r > 0 {
+            out.push(Hint::FalsePositive);
         }
         out
     }
@@ -798,6 +842,7 @@ impl RustSummary {
             "enabled_opt_in_outcomes": enabled_outcomes,
             "ran_checks": self.ran_names,
             "promoted": promoted,
+            "hints": self.hints().iter().map(Hint::to_json).collect::<Vec<_>>(),
         })
     }
 }
@@ -825,6 +870,7 @@ pub fn note_lines(rec: &DispatchRecord, config: &Config, notes: NotesMode) -> Ve
         ));
     }
     lines.push(summary.line());
+    lines.extend(summary.hints().iter().map(Hint::render));
     if notes == NotesMode::Full {
         lines.extend(full_note_lines(config));
     }
@@ -1008,9 +1054,89 @@ mod tests {
     fn summary_line(entry: Entry, files: &[&str], ran: &[(&str, usize)]) -> String {
         let (rec, config) = record(entry, files, ran);
         let lines = note_lines(&rec, &config, NotesMode::Summary);
-        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(lines.len() <= 2, "{lines:?}");
         assert_structure(&lines[0]);
         lines[0].clone()
+    }
+
+    #[test]
+    fn hints_should_PrintOnlyWhenRelevant_When_RunHasNoFindingsOrIdleOptIn() {
+        let (rec, config) = record(Entry::Batch, &["src/a.rs"], &[("rust-file-size", 0)]);
+        let lines = note_lines(&rec, &config, NotesMode::Summary);
+        assert_eq!(lines.len(), 1, "no findings, no idle opt-in: {lines:?}");
+        let (rec, config) = record(Entry::Batch, &["src/a.rs"], &[("rust-file-size", 2)]);
+        let lines = note_lines(&rec, &config, NotesMode::Summary);
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        assert_eq!(
+            lines[1],
+            format!("{HINT_PREFIX}{HINT_FALSE_POSITIVE}{NOTE_WRONG_FINDING_URL}")
+        );
+        assert!(!lines[0].contains(NOTE_WRONG_FINDING_URL), "{}", lines[0]);
+    }
+
+    #[test]
+    fn hint_should_NameConfigKeyPerIdleCheck_When_OptInRanWithNothingToCheck() {
+        let mut s = RustSummary {
+            entry: Some(Entry::Batch),
+            n: 1,
+            f: 1,
+            ..RustSummary::default()
+        };
+        s.enabled_opt_in = vec!["layering".into(), "naming-rules".into(), "x".into()];
+        s.enabled_outcome.insert(
+            "layering".into(),
+            EnabledOutcome::NothingToCheck("no layers declared", "architecture.layers"),
+        );
+        s.enabled_outcome.insert(
+            "naming-rules".into(),
+            EnabledOutcome::NothingToCheck("no naming_rules declared", "architecture.naming_rules"),
+        );
+        s.enabled_outcome.insert(
+            "x".into(),
+            EnabledOutcome::NotRun(NotRunReason::SingleFileMode),
+        );
+        let hints = s.hints();
+        assert_eq!(hints.len(), 1, "{hints:?}");
+        assert_eq!(
+            hints[0].render(),
+            format!(
+                "{HINT_PREFIX}layering{HINT_NEEDS}architecture.layers{HINT_IN}{OPT_IN_CONFIG_FILE}; naming-rules{HINT_NEEDS}architecture.naming_rules{HINT_IN}{OPT_IN_CONFIG_FILE} ({OPT_IN_DOC_URL})"
+            )
+        );
+        let json = s.to_json();
+        assert_eq!(json["hints"][0]["kind"], "opt-in-config");
+        assert_eq!(json["hints"][0]["checks"][1]["check"], "naming-rules");
+        s.r = 1;
+        assert_eq!(s.to_json()["hints"][1]["kind"], "false-positive");
+    }
+
+    #[test]
+    fn hint_lines_should_ReferenceOnlyRealCommandsAndDocs_When_Rendered() {
+        let hints = [
+            Hint::OptInConfig(vec![("layering".into(), "architecture.layers")]),
+            Hint::FalsePositive,
+        ];
+        for hint in hints {
+            let line = hint.render();
+            assert!(line.starts_with(HINT_PREFIX) && line.is_ascii(), "{line}");
+            assert!(!line.contains('\n') && !line.contains('\u{1b}'), "{line}");
+            if line.contains("kibitzer ") {
+                assert_invocation_exists(&line);
+            }
+            for url in line
+                .split(|c: char| c.is_whitespace() || c == '(' || c == ')')
+                .filter(|t| t.starts_with("https://"))
+            {
+                let rel = url
+                    .strip_prefix(DOCS_URL_BASE)
+                    .unwrap_or_else(|| panic!("{url} must start with {DOCS_URL_BASE}"));
+                let path = rel.split('#').next().unwrap_or(rel);
+                assert!(
+                    Path::new(env!("CARGO_MANIFEST_DIR")).join(path).is_file(),
+                    "{path} must exist"
+                );
+            }
+        }
     }
 
     #[test]
@@ -1039,7 +1165,6 @@ mod tests {
             NOTE_ENABLE_HINT.to_string(),
             format!("{GROUP_NOT_RUN}: "),
             NOTE_DETAILS.to_string(),
-            format!("{NOTE_WRONG_FINDING_LABEL}{NOTE_WRONG_FINDING_URL}"),
         ];
         let mut at = 0;
         for part in &order {
@@ -1069,9 +1194,7 @@ mod tests {
         let line = s.line();
         assert_structure(&line);
         assert!(
-            line.contains(&format!(
-                "2 {NOTE_FILES} (c0, c1, c2, c3, c4, c5, +2 {NOTE_NAMES_MORE})"
-            )),
+            line.contains(&format!("2 {NOTE_FILES} (c0, c1, +6 {NOTE_NAMES_MORE})")),
             "{line}"
         );
     }
@@ -1103,9 +1226,7 @@ mod tests {
         for part in [
             format!("a ({OUTCOME_RAN}, 0 findings)"),
             format!("b ({OUTCOME_RAN}, 1 finding)"),
-            format!(
-                "c ({OUTCOME_DID_NOT_RUN_OPEN}no layers declared; declare architecture.layers in {OPT_IN_CONFIG_FILE}, see {OPT_IN_DOC_URL})"
-            ),
+            format!("c ({OUTCOME_DID_NOT_RUN_OPEN}no layers declared)"),
             format!("d ({OUTCOME_DID_NOT_RUN_OPEN}single-file mode)"),
         ] {
             assert!(group.contains(&part), "{part}: {group}");
@@ -1149,6 +1270,7 @@ mod tests {
     #[test]
     fn note_pointers_should_ResolveToRealFiles_When_Printed() {
         for url in [NOTE_WRONG_FINDING_URL, OPT_IN_DOC_URL] {
+            // Both are printed only on `hint:` lines (see `hint_lines_should_...`).
             let rel = url
                 .strip_prefix(DOCS_URL_BASE)
                 .unwrap_or_else(|| panic!("{url} must start with {DOCS_URL_BASE}"));
@@ -1236,9 +1358,7 @@ mod tests {
         };
         assert_eq!(
             s.line(),
-            format!(
-                "{NOTE_PREFIX}3 {NOTE_CHECKS_RAN} 2 {NOTE_FILES}, 4 {NOTE_FINDINGS}{NOTE_GROUP_SEP}{NOTE_WRONG_FINDING_LABEL}{NOTE_WRONG_FINDING_URL}"
-            )
+            format!("{NOTE_PREFIX}3 {NOTE_CHECKS_RAN} 2 {NOTE_FILES}, 4 {NOTE_FINDINGS}")
         );
         s.r = 0;
         let line = s.line();
@@ -1452,7 +1572,7 @@ mod tests {
         );
         let per_check: Vec<&String> = lines
             .iter()
-            .filter(|l| !l.starts_with(NOTE_PREFIX))
+            .filter(|l| !l.starts_with(NOTE_PREFIX) && !l.starts_with(HINT_PREFIX))
             .collect();
         assert!(
             per_check
@@ -1772,11 +1892,11 @@ mod tests {
         // non-ASCII, and prefixes every line with `note: `; machine output never contains one.
         let (rec, config) = record(Entry::Batch, &["src/a.rs"], &[("rust-file-size", 1)]);
         let lines = note_lines(&rec, &config, NotesMode::Full);
-        assert!(
-            lines
-                .iter()
-                .all(|l| l.starts_with(NOTE_LINE_PREFIX) && l.is_ascii() && !l.contains('\u{1b}'))
-        );
+        assert!(lines.iter().all(|l| {
+            (l.starts_with(NOTE_LINE_PREFIX) || l.starts_with(HINT_PREFIX))
+                && l.is_ascii()
+                && !l.contains('\u{1b}')
+        }));
         assert!(lines.iter().all(|l| !l.contains('\n')));
         let json = summarize(&rec, &config).to_json().to_string();
         assert!(!json.contains(NOTE_LINE_PREFIX));

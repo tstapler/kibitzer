@@ -338,7 +338,7 @@ pub const NOTE_CHECKS_RAN: &str = "checks ran on";
 pub const NOTE_FILE: &str = "file";
 pub const NOTE_FILES: &str = "files";
 /// Names listed after the check count; the rest collapse to `+N more`.
-pub const NOTE_NAMES_CAP: usize = 6;
+pub const NOTE_NAMES_CAP: usize = 2;
 pub const NOTE_NAMES_MORE: &str = "more";
 pub const NOTE_THIS_EDIT: &str = "this edit";
 pub const NOTE_FINDINGS: &str = "findings";
@@ -354,15 +354,21 @@ pub const NOTE_DETAILS: &str = "all Rust checks: kibitzer check list --language 
 pub const DOCS_URL_BASE: &str = "https://github.com/tstapler/kibitzer/blob/master/";
 pub const NOTE_WRONG_FINDING_URL: &str =
     "https://github.com/tstapler/kibitzer/blob/master/docs/reporting-false-positives.md";
-pub const NOTE_WRONG_FINDING_LABEL: &str =
-    "false positive? ignore one site: kibitzer:ignore <rule> -- <why>; report a general error: ";
+/// Second-line guidance, printed only when relevant. The `[kibitzer] to dismiss a finding...`
+/// footer already teaches `kibitzer:ignore <rule> -- <why>` next to findings, so the Rust
+/// hint adds only the report route.
+pub const HINT_PREFIX: &str = "hint: ";
+pub const HINT_FALSE_POSITIVE: &str = "false positive? report a general error: ";
+pub const HINT_NEEDS: &str = " needs ";
+pub const HINT_IN: &str = " in ";
 /// Where an idle opt-in check's reason points for how to enable it properly.
 pub const OPT_IN_DOC_URL: &str =
     "https://github.com/tstapler/kibitzer/blob/master/docs/rust-parity.md#opt-in";
 /// File that holds the `architecture` keys an idle opt-in check reads.
 pub const OPT_IN_CONFIG_FILE: &str = ".kibitzer/inspect.json";
-/// Longest summary line, in characters.
-pub const MAX_NOTE_CHARS: usize = 700;
+/// Longest summary line, in characters: the lowest round value that keeps one idle enabled
+/// opt-in check named (measured 306; a default run is 246).
+pub const MAX_NOTE_CHARS: usize = 310;
 
 pub const GROUP_PLANNED: &str = "not built yet";
 pub const GROUP_NOT_APPLICABLE: &str = "not applicable";

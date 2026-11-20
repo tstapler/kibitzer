@@ -233,11 +233,23 @@ PROVISIONAL until the formal gate (Task 1.9f) passes.
   URL instead of a repo-relative path, `all Rust checks:` in place of `details:`, and the
   opt-in count naming its classes. The line limit rose from 400 to 700 characters because the
   next-step and URL text push a line with one idle opt-in check to about 690.
+- Round 2 passed, but the line was too long: 495 characters by default and 691 with one idle
+  opt-in check, printed on every explicit run. That defeats the one low-noise line the policy
+  asks for, so the wording was restructured rather than the limit raised again.
+- Restructure: the `note:` line keeps the counts, at most two check names then `+N more`, the
+  opt-in-off count with its enable command, and `all Rust checks:`; an enabled opt-in check
+  shows only `layering (did not run: no layers declared)`. The next step and the false-positive
+  route moved to separate `hint:` lines that print only when they apply: one per run naming the
+  `architecture.*` key for each idle enabled check, and one when the run has Rust findings
+  (report a general error; per-site `kibitzer:ignore` is already taught by the `[kibitzer]`
+  footer). The limit is back to 310 characters (measured 246 by default, 306 with one idle
+  check). The JSON form carries the same hints under `hints`.
 - A reader's "9 findings vs 10 printed lines" was checked: the 10 lines are 9 findings plus the
   one-line `kibitzer:ignore` hint, so the count matches the finding entries.
 
-Not passed yet: the OWNER READ is pending, and `explain` (Task 1.9e) and Task 1.9g are unbuilt,
-so the formal gate has not passed.
+Not passed yet: the OWNER READ of the restructured lines is pending (readers passed the round 2
+wording, not this layout), and `explain` (Task 1.9e) and Task 1.9g are unbuilt, so the formal
+gate (Task 1.9f) has not passed.
 
 ## How to suppress
 
