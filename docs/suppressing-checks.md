@@ -71,6 +71,25 @@ checked after the positive patterns — gitignore-style:
 A `checks` entry with only negative patterns (no positive ones) matches
 everything except what it excludes — equivalent to starting from `**/*`.
 
+### Whole-repo model checks ignore `scope` (known gap)
+
+The exclusion above works for per-file checks. It does not work for whole-repo model
+checks (`parameter-object`, `pull-up-method`, `lcom`, `god-class`, `extract-superclass`,
+and the other `architecture_checker` entries): `run_architecture_check`
+(`src/check.rs`) hands them every file and never reads the check's `scope`. Verified by
+running `kibitzer run` on a repo with a Go and a TypeScript cluster of three functions
+sharing `(host, port, tls)`: with `"scope": ["!**/*.go"]` on `parameter-object` both
+findings still appear, and `"!**/*.rs"` changes nothing either. A `kibitzer:ignore
+parameter-object` comment above the flagged function is reported as an unknown rule
+(`[unused-ignore]`), and `.kibitzer/accepted/` does not cover whole-repo checks
+(`docs/accepting-findings.md`).
+
+So today a model check cannot be silenced for Rust alone. The one working route is
+`disabled` (the previous section), which turns it off for every language. The gap is
+pinned by `model_check_scope_exclusion_should_NotApply_When_CheckIsWholeRepo` in
+`src/rust_parity/tests.rs`; when scope starts applying, that test fails and this section
+becomes the `!**/*.rs` recipe.
+
 ## Dismiss one finding inline
 
 The levers above are whole-checker or whole-file/directory. For a genuine hit at

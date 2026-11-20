@@ -1240,3 +1240,56 @@ fn optin_snippet_should_BeAbsent_When_CheckIsNotOptIn() {
     assert_eq!(optin_snippet("lcom"), None);
     assert_eq!(optin_snippet("nope"), None);
 }
+
+// ---- Task 1.9g: Rust-scoped escape for whole-repo model checks ------------------------
+
+const PARAMETER_OBJECT_GO: &str = "package po\n\nfunc A(host string, port int, tls bool) {}\nfunc B(host string, port int, tls bool) {}\nfunc C(host string, port int, tls bool) {}\n";
+const PARAMETER_OBJECT_RUST: &str = "pub fn a(host: String, port: u16, tls: bool) {}\npub fn b(host: String, port: u16, tls: bool) {}\npub fn c(host: String, port: u16, tls: bool) {}\n";
+
+/// `[parameter-object]` lines a batch run prints for a repo with a Go and a Rust cluster and
+/// `scope` as the check's scope override.
+fn parameter_object_lines(scope: &str) -> Vec<String> {
+    let config = format!(
+        r#"{{"checks":[{{"name":"parameter-object","architecture_checker":"parameter-object","severity":"advisory","scope":[{scope}],"triggers":["batch"]}}]}}"#
+    );
+    let repo = TempRepo::new(
+        "rust-parity-scope-recipe",
+        &[
+            ("po.go", PARAMETER_OBJECT_GO),
+            ("src/lib.rs", PARAMETER_OBJECT_RUST),
+            (".kibitzer/inspect.json", &config),
+        ],
+    );
+    let (_, lines) = crate::run::run_batch_collect(
+        repo.root(),
+        "batch",
+        crate::inline_ignores::InlineIgnoreMode::Apply,
+        false,
+        None,
+    )
+    .unwrap();
+    lines
+        .into_iter()
+        .filter(|l| l.contains("[parameter-object]"))
+        .collect()
+}
+
+#[test]
+fn model_check_rust_scope_recipe_should_LeaveGoActive_When_RsExcluded() {
+    let lines = parameter_object_lines(r#""!**/*.rs""#);
+    assert!(lines.iter().any(|l| l.contains("po.go")), "{lines:?}");
+    assert!(lines.iter().all(|l| !l.contains(".rs")), "{lines:?}");
+}
+
+/// Pins the verified gap (Task 1.9g): a whole-repo model check ignores its `scope`, so the
+/// documented `!**/*.rs` route cannot silence Rust yet. When this fails because scope now
+/// applies, replace the gap text in `docs/suppressing-checks.md` and `docs/rust-parity.md`
+/// with the recipe and flip this test.
+#[test]
+fn model_check_scope_exclusion_should_NotApply_When_CheckIsWholeRepo() {
+    let lines = parameter_object_lines(r#""!**/*.go""#);
+    assert!(
+        lines.iter().any(|l| l.contains("po.go")),
+        "scope now silences whole-repo model checks; update the docs: {lines:?}"
+    );
+}

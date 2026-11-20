@@ -96,6 +96,22 @@ Do not remove an entry just because:
   source access, "not fully explained," etc.) — resolve the open question
   first, don't drop the entry because it's inconvenient to chase down
 
+## Report or ignore?
+
+| Situation | Use |
+|---|---|
+| The check is wrong in general: the same misfire would hit other code | `report_false_positive` (feeds `docs/<check>-false-positives.md`; silences nothing) |
+| The finding is correct or harmless at this one site and you are keeping it | `kibitzer:ignore <check> -- <why>` above the line |
+| You never want the check in this repo | `disabled` in `.kibitzer/inspect.json` |
+
+Both can apply: ignore the site to unblock yourself, and report the check if it
+misfired. `kibitzer explain <check>` ends with this same guidance.
+
+Whole-repo model checks (`parameter-object`, `pull-up-method`, `lcom`, `god-class`,
+`extract-superclass`) cannot be ignored per site or scoped away from Rust today; see
+"Whole-repo model checks ignore `scope`" in `docs/suppressing-checks.md`. For those,
+`report_false_positive` plus `disabled` are the available levers.
+
 ## What this is not
 
 This is not a suppression mechanism — filing a report does not silence the

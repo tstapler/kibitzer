@@ -149,7 +149,7 @@ pub fn run_batch(
 /// returns whether any check hit a genuine blocking failure, plus every rendered report
 /// line in print order (see `report_lines`).
 #[cfg(test)]
-fn run_batch_collect(
+pub(crate) fn run_batch_collect(
     dir: &Path,
     trigger: &str,
     mode: InlineIgnoreMode,

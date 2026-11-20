@@ -279,10 +279,17 @@ All three are described in `docs/suppressing-checks.md`. If a check is wrong in 
 just at one site, report it with `report_false_positive` (`docs/reporting-false-positives.md`)
 instead of suppressing it.
 
+Which to use: `kibitzer:ignore` when this one site is acceptable; `report_false_positive` when
+the check is wrong in general (the report feeds the false-positive docs and does not silence
+anything); `disabled` only when you never want the check.
+
 Model-level checks (`parameter-object`, `pull-up-method`, and the Epic 7 checks `lcom`,
 `god-class`, `extract-superclass`) keep one name for every language, so Rust cannot be
-disabled independently of Go for them. Use `kibitzer:ignore` per site.
-
+disabled independently of Go for them. Known gap, verified by running it: a whole-repo model
+check ignores its `scope`, so a `!**/*.rs` entry does not silence Rust, and a `kibitzer:ignore`
+comment is reported as an unknown rule. The only working route today is `disabled`, which turns
+the check off for every language (details in `docs/suppressing-checks.md`, "Whole-repo model
+checks ignore `scope`").
 ## Walkthrough
 
 Placeholder: the end-to-end developer flow (see a finding, read `kibitzer check list --language rust`, suppress or
