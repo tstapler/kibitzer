@@ -359,6 +359,43 @@ impl DispatchRecord {
     }
 }
 
+/// What an enabled opt-in check did in this run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EnabledOutcome {
+    /// Ran and reported this many Rust findings.
+    Ran(usize),
+    /// Dispatched but inert: the repo config it reads is empty, so it checked nothing.
+    NothingToCheck(&'static str),
+    /// Not dispatched in this invocation.
+    NotRun(NotRunReason),
+}
+
+impl EnabledOutcome {
+    fn render(self) -> String {
+        match self {
+            EnabledOutcome::Ran(1) => format!("{OUTCOME_RAN}, 1 finding"),
+            EnabledOutcome::Ran(n) => format!("{OUTCOME_RAN}, {n} findings"),
+            EnabledOutcome::NothingToCheck(why) => format!("{OUTCOME_DID_NOT_RUN_OPEN}{why}"),
+            EnabledOutcome::NotRun(r) => format!("{OUTCOME_DID_NOT_RUN_OPEN}{}", r.as_str()),
+        }
+    }
+}
+
+/// Why an enabled opt-in model check has nothing to analyze with this config, if so. It is
+/// dispatched either way (`check()` returns early), so this is the only place that says so.
+fn idle_reason(name: &str, config: &Config) -> Option<&'static str> {
+    let a = &config.architecture;
+    match name {
+        "layering" if a.layers.is_empty() => Some("no layers declared"),
+        "component-deps" if a.components.is_empty() && a.layers.is_empty() => {
+            Some("no components declared")
+        }
+        "content-rules" if a.content_rules.is_empty() => Some("no content_rules declared"),
+        "naming-rules" if a.naming_rules.is_empty() => Some("no naming_rules declared"),
+        _ => None,
+    }
+}
+
 /// The counts of one run (glossary: `summary note`).
 #[derive(Debug, Clone, Default)]
 pub struct RustSummary {
@@ -375,6 +412,10 @@ pub struct RustSummary {
     pub skipped: BTreeMap<SkipReason, usize>,
     pub not_run: BTreeMap<NotRunReason, usize>,
     pub enabled_opt_in: Vec<String>,
+    /// What each enabled opt-in check did; a name missing here is shown as plain `(ran)`.
+    pub enabled_outcome: BTreeMap<String, EnabledOutcome>,
+    /// Checks counted in N, in config order.
+    pub ran_names: Vec<String>,
     pub promoted: BTreeMap<String, Vec<String>>,
     pub unmapped_findings: usize,
     pub model_build_failed: Option<String>,
@@ -462,11 +503,20 @@ pub fn summarize(rec: &DispatchRecord, config: &Config) -> RustSummary {
         let ran = rec.ran.get(&name).is_some_and(live);
         let found = rec.findings.get(&name).copied().unwrap_or(0);
         match label {
+            Label::SupportedOptInEnabled if ran && idle_reason(&row, config).is_some() => {
+                let why = idle_reason(&row, config).unwrap_or_default();
+                s.enabled_opt_in.push(name.clone());
+                s.enabled_outcome
+                    .insert(name, EnabledOutcome::NothingToCheck(why));
+            }
             Label::Supported | Label::SupportedOptInEnabled if ran => {
                 s.n += 1;
                 s.r += found;
+                s.ran_names.push(name.clone());
                 if label == Label::SupportedOptInEnabled {
                     s.enabled_opt_in.push(name.clone());
+                    s.enabled_outcome
+                        .insert(name.clone(), EnabledOutcome::Ran(found));
                 }
                 if let Some(tag) = state.promoted_in {
                     s.promoted.entry(tag.to_string()).or_default().push(name);
@@ -479,6 +529,11 @@ pub fn summarize(rec: &DispatchRecord, config: &Config) -> RustSummary {
                     let reason = default_not_run_reason(rec, check, &name);
                     s.x += 1;
                     *s.not_run.entry(reason).or_default() += 1;
+                    if label == Label::SupportedOptInEnabled {
+                        s.enabled_opt_in.push(name.clone());
+                        s.enabled_outcome
+                            .insert(name.clone(), EnabledOutcome::NotRun(reason));
+                    }
                 }
             }
             Label::OptInOff => s.k += 1,
@@ -515,7 +570,7 @@ struct Keep {
     names: bool,
     promoted_names: bool,
     skip_reasons: bool,
-    url: bool,
+    wrong_finding: bool,
 }
 
 /// Drop order when the line is too long: enabled names, promoted names, skip reasons, URL.
@@ -524,43 +579,59 @@ const DETAIL_LEVELS: [Keep; 5] = [
         names: true,
         promoted_names: true,
         skip_reasons: true,
-        url: true,
+        wrong_finding: true,
     },
     Keep {
         names: false,
         promoted_names: true,
         skip_reasons: true,
-        url: true,
+        wrong_finding: true,
     },
     Keep {
         names: false,
         promoted_names: false,
         skip_reasons: true,
-        url: true,
+        wrong_finding: true,
     },
     Keep {
         names: false,
         promoted_names: false,
         skip_reasons: false,
-        url: true,
+        wrong_finding: true,
     },
     Keep {
         names: false,
         promoted_names: false,
         skip_reasons: false,
-        url: false,
+        wrong_finding: false,
     },
 ];
 
 impl RustSummary {
+    /// ` (a, b, ..., +N more)`: the checks counted in N, so silence is not read as clean.
+    fn ran_names_suffix(&self) -> String {
+        if self.ran_names.is_empty() {
+            return String::new();
+        }
+        let shown = self.ran_names.iter().take(NOTE_NAMES_CAP);
+        let mut list = shown.cloned().collect::<Vec<_>>().join(", ");
+        let rest = self.ran_names.len().saturating_sub(NOTE_NAMES_CAP);
+        if rest > 0 {
+            list.push_str(&format!(", +{rest} {NOTE_NAMES_MORE}"));
+        }
+        format!(" ({list})")
+    }
+
     fn head(&self) -> String {
         let hook = self.entry == Some(Entry::Hook);
         let place = if hook {
             NOTE_THIS_EDIT.to_string()
         } else {
-            format!("{} {NOTE_FILES}", self.f)
+            let noun = if self.f == 1 { NOTE_FILE } else { NOTE_FILES };
+            format!("{} {noun}", self.f)
         };
         if self.n > 0 {
+            let place = format!("{place}{}", self.ran_names_suffix());
             let findings = match (self.r, hook) {
                 (0, true) => String::new(),
                 (0, false) => format!(", {NOTE_ZERO_FINDINGS}"),
@@ -600,11 +671,18 @@ impl RustSummary {
         let mut out = Vec::new();
         // Planned (P) and not-applicable (A) are not actionable for a Rust author, so they stay
         // out of the one-line note; `kibitzer check list --language rust` still shows them.
-        let counts = [
-            (GROUP_OPT_IN_OFF, self.k),
-            (GROUP_DISABLED, self.d),
-            (GROUP_NOT_RUN, self.x),
-        ];
+        if self.k > 0 {
+            let noun = if self.k == 1 {
+                GROUP_OPT_IN_OFF_NOUN.to_string()
+            } else {
+                format!("{GROUP_OPT_IN_OFF_NOUN}s")
+            };
+            out.push(format!(
+                "{} more {noun} {GROUP_OPT_IN_OFF_TAIL} {NOTE_ENABLE_HINT}",
+                self.k
+            ));
+        }
+        let counts = [(GROUP_DISABLED, self.d), (GROUP_NOT_RUN, self.x)];
         out.extend(
             counts
                 .iter()
@@ -626,7 +704,17 @@ impl RustSummary {
         }
         if !self.enabled_opt_in.is_empty() {
             let v = if detail.names {
-                self.enabled_opt_in.join(", ")
+                self.enabled_opt_in
+                    .iter()
+                    .map(|n| {
+                        let outcome = self
+                            .enabled_outcome
+                            .get(n)
+                            .map_or_else(|| OUTCOME_RAN.to_string(), |o| o.render());
+                        format!("{n} ({outcome})")
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ")
             } else {
                 self.enabled_opt_in.len().to_string()
             };
@@ -640,12 +728,14 @@ impl RustSummary {
             };
             out.push(format!("{GROUP_NEW_DEFAULT_OPEN}{tag}: {v}"));
         }
-        if self.has_gaps() || self.n == 0 {
-            out.push(if detail.url {
-                format!("{NOTE_DETAILS}{NOTE_DETAILS_URL_JOIN}{}", details_url())
-            } else {
-                NOTE_DETAILS.to_string()
-            });
+        let details = self.has_gaps() || self.n == 0;
+        if details {
+            out.push(NOTE_DETAILS.to_string());
+        }
+        if detail.wrong_finding && (details || self.r > 0) {
+            out.push(format!(
+                "{NOTE_WRONG_FINDING_LABEL}{NOTE_WRONG_FINDING_PATH}"
+            ));
         }
         out
     }
@@ -672,6 +762,21 @@ impl RustSummary {
             .iter()
             .map(|(k, n)| (k.slug().to_string(), (*n).into()))
             .collect();
+        let enabled_outcomes: Vec<serde_json::Value> = self
+            .enabled_opt_in
+            .iter()
+            .map(|n| {
+                let (status, detail) = match self.enabled_outcome.get(n) {
+                    Some(EnabledOutcome::Ran(f)) => ("ran", serde_json::json!(f)),
+                    Some(EnabledOutcome::NothingToCheck(why)) => {
+                        ("nothing-to-check", serde_json::json!(why))
+                    }
+                    Some(EnabledOutcome::NotRun(r)) => ("not-run", serde_json::json!(r.as_str())),
+                    None => ("ran", serde_json::Value::Null),
+                };
+                serde_json::json!({ "check": n, "status": status, "detail": detail })
+            })
+            .collect();
         let promoted: Vec<serde_json::Value> = self
             .promoted
             .iter()
@@ -682,6 +787,8 @@ impl RustSummary {
             "k": self.k, "d": self.d, "x": self.x, "u": self.u,
             "skipped": skipped,
             "enabled_opt_in": self.enabled_opt_in,
+            "enabled_opt_in_outcomes": enabled_outcomes,
+            "ran_checks": self.ran_names,
             "promoted": promoted,
         })
     }
@@ -767,6 +874,7 @@ mod tests {
     #[test]
     fn note_details_should_ReferenceOnlyRegisteredCommands_When_PointingAtDetails() {
         assert_invocation_exists(NOTE_DETAILS);
+        assert_invocation_exists(NOTE_ENABLE_HINT);
         assert_invocation_exists(&format!("{ENABLE_COMMAND_PREFIX}x"));
         assert!(
             std::panic::catch_unwind(|| assert_invocation_exists("kibitzer explain rust")).is_err(),
@@ -917,10 +1025,13 @@ mod tests {
         let line = s.line();
         assert_structure(&line);
         let order = [
-            format!("{NOTE_PREFIX}1 {NOTE_CHECKS_RAN} 1 {NOTE_FILES}, 2 {NOTE_FINDINGS}"),
-            format!("{GROUP_OPT_IN_OFF}: "),
+            format!("{NOTE_PREFIX}1 {NOTE_CHECKS_RAN} 1 {NOTE_FILE} ("),
+            format!("), 2 {NOTE_FINDINGS}"),
+            format!("more {GROUP_OPT_IN_OFF_NOUN}"),
+            NOTE_ENABLE_HINT.to_string(),
             format!("{GROUP_NOT_RUN}: "),
             NOTE_DETAILS.to_string(),
+            format!("{NOTE_WRONG_FINDING_LABEL}{NOTE_WRONG_FINDING_PATH}"),
         ];
         let mut at = 0;
         for part in &order {
@@ -928,7 +1039,98 @@ mod tests {
             assert!(found.is_some(), "`{part}` after {at} in {line}");
             at += found.unwrap();
         }
-        assert!(line.contains(&details_url()));
+        assert!(
+            !line.contains(&format!("{NOTE_FILE}s")),
+            "singular for one file: {line}"
+        );
+        assert!(
+            !line.contains("opt-in off"),
+            "the old count label read as a finding count: {line}"
+        );
+    }
+
+    #[test]
+    fn note_should_NameRanChecksWithCap_When_MoreThanCapRan() {
+        let mut s = RustSummary {
+            entry: Some(Entry::Batch),
+            n: 8,
+            f: 2,
+            ..RustSummary::default()
+        };
+        s.ran_names = (0..8).map(|i| format!("c{i}")).collect();
+        let line = s.line();
+        assert_structure(&line);
+        assert!(
+            line.contains(&format!(
+                "2 {NOTE_FILES} (c0, c1, c2, c3, c4, c5, +2 {NOTE_NAMES_MORE})"
+            )),
+            "{line}"
+        );
+    }
+
+    #[test]
+    fn enabled_opt_in_should_ReportOutcomePerCheck_When_Named() {
+        let mut s = RustSummary {
+            entry: Some(Entry::Batch),
+            n: 1,
+            f: 1,
+            ..RustSummary::default()
+        };
+        s.enabled_opt_in = vec!["a".into(), "b".into(), "c".into(), "d".into()];
+        s.enabled_outcome.insert("a".into(), EnabledOutcome::Ran(0));
+        s.enabled_outcome.insert("b".into(), EnabledOutcome::Ran(1));
+        s.enabled_outcome.insert(
+            "c".into(),
+            EnabledOutcome::NothingToCheck("no layers declared"),
+        );
+        s.enabled_outcome.insert(
+            "d".into(),
+            EnabledOutcome::NotRun(NotRunReason::SingleFileMode),
+        );
+        let group = s
+            .groups(DETAIL_LEVELS[0])
+            .into_iter()
+            .find(|g| g.starts_with(GROUP_ENABLED_OPT_IN))
+            .expect("enabled group");
+        for part in [
+            format!("a ({OUTCOME_RAN}, 0 findings)"),
+            format!("b ({OUTCOME_RAN}, 1 finding)"),
+            format!("c ({OUTCOME_DID_NOT_RUN_OPEN}no layers declared)"),
+            format!("d ({OUTCOME_DID_NOT_RUN_OPEN}single-file mode)"),
+        ] {
+            assert!(group.contains(&part), "{part}: {group}");
+        }
+    }
+
+    #[test]
+    fn layering_should_ReportDidNotRun_When_NoLayersDeclared() {
+        let mut config = default_config();
+        let mut c = check(&config, "rust-file-size");
+        c.name = "layering".to_string();
+        config.checks.push(c.clone());
+        let mut rec = DispatchRecord::new(Entry::Batch);
+        rec.add_rust_file("src/a.rs");
+        rec.dispatched_whole_repo(&c, &result("layering", 0));
+        let s = summarize(&rec, &config);
+        assert_eq!(
+            s.enabled_outcome["layering"],
+            EnabledOutcome::NothingToCheck("no layers declared")
+        );
+        assert!(!s.ran_names.contains(&"layering".to_string()));
+        config.architecture.layers = vec!["domain".into(), "infra".into()];
+        let s = summarize(&rec, &config);
+        assert_eq!(s.enabled_outcome["layering"], EnabledOutcome::Ran(0));
+        assert!(s.ran_names.contains(&"layering".to_string()));
+    }
+
+    #[test]
+    fn note_pointers_should_ResolveToRealFiles_When_Printed() {
+        assert!(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join(NOTE_WRONG_FINDING_PATH)
+                .is_file(),
+            "{NOTE_WRONG_FINDING_PATH} must exist"
+        );
     }
 
     #[test]
@@ -1002,7 +1204,9 @@ mod tests {
         };
         assert_eq!(
             s.line(),
-            format!("{NOTE_PREFIX}3 {NOTE_CHECKS_RAN} 2 {NOTE_FILES}, 4 {NOTE_FINDINGS}")
+            format!(
+                "{NOTE_PREFIX}3 {NOTE_CHECKS_RAN} 2 {NOTE_FILES}, 4 {NOTE_FINDINGS}{NOTE_GROUP_SEP}{NOTE_WRONG_FINDING_LABEL}{NOTE_WRONG_FINDING_PATH}"
+            )
         );
         s.r = 0;
         let line = s.line();
@@ -1159,9 +1363,9 @@ mod tests {
             a: 5,
             ..RustSummary::default()
         };
-        s.enabled_opt_in = (0..6).map(|_| long(20)).collect();
+        s.enabled_opt_in = (0..6).map(|_| long(40)).collect();
         s.promoted
-            .insert("v0.2.0".into(), (0..6).map(|_| long(20)).collect());
+            .insert("v0.2.0".into(), (0..6).map(|_| long(40)).collect());
         s.skipped.insert(SkipReason::SizeCap, 2);
         s.skipped.insert(SkipReason::ParseError, 1);
         let line = s.line();
@@ -1294,7 +1498,11 @@ mod tests {
                 .get(&NotRunReason::ScopeExcluded)
                 .is_some_and(|n| *n >= 1)
         );
-        assert!(!s.enabled_opt_in.contains(&"import-cycles".to_string()));
+        assert!(!s.ran_names.contains(&"import-cycles".to_string()));
+        assert_eq!(
+            s.enabled_outcome["import-cycles"],
+            EnabledOutcome::NotRun(NotRunReason::ScopeExcluded)
+        );
     }
 
     #[test]

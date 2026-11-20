@@ -191,9 +191,22 @@ bare `note:` line; `kibitzer check list --language rust --json` prints one objec
 with a `status` keyword (never the label text). Set `notes` to `off`, `summary` or `full` in
 `.kibitzer/inspect.json`, or pass `--notes`.
 
-The one-line `note:` summary reports only what a Rust author can act on: the checks that ran,
-their findings, opt-in checks available to enable, checks disabled or not run, and the
-`kibitzer check list --language rust` pointer. The "not built yet" and "not applicable" counts
+The one-line `note:` summary reports only what a Rust author can act on: the checks that ran
+(named, the first six then `+N more`) with their findings, opt-in checks available to enable,
+checks disabled or not run, and two pointers: `kibitzer check list --language rust` for the full
+status list and `docs/reporting-false-positives.md` for a finding that looks wrong. For
+example (one line):
+
+```text
+note: Rust: 6 checks ran on 1 file (inline-ignore, duplicate-code, ...), 9 findings; 9 more opt-in checks available but off (enable: kibitzer check enable <name>); details: kibitzer check list --language rust; wrong finding: docs/reporting-false-positives.md
+```
+
+"N more opt-in checks available but off" is a count of checks you could turn on, not findings.
+Once you enable an opt-in check, it is listed as `enabled opt-in: <name> (<outcome>)`, where the
+outcome is `ran, N findings` (it ran and found N), or `did not run: <reason>` (for example
+`no layers declared` for `layering`, which has nothing to check until
+`architecture.layers` is set, or `single-file mode` when run on one file). A check that ran with
+`0 findings` looked at your code and found nothing; it is not silently off. The "not built yet" and "not applicable" counts
 are left out of that line; `kibitzer check list --language rust` still lists every check with
 its status. A check configured under its registry name (for example `package-size`, the
 checker behind the default `go-package-size`) is classified as that default check rather than
@@ -227,7 +240,7 @@ The closed label set used by this page and, from Story 1.8, by `list_checks`, `k
 | Label | Meaning |
 |---|---|
 | `Supported` | On by default and fires on Rust. |
-| `Supported (opt-in, enabled)` | Opt-in and enabled in this repo's config. |
+| `Supported (opt-in, enabled)` | Opt-in and enabled in this repo's config. In the `note:` line it reads `enabled opt-in: <name> (ran, N findings)` or `(did not run: <reason>)`. |
 | `Opt-in (off by default)` | Works on Rust; add it to your config to turn it on. |
 | `Disabled (by config)` | Turned off by `disabled` in this repo's config. |
 | `Not applicable for Rust` | No Rust equivalent; the reason is given. |

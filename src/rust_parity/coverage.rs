@@ -335,7 +335,11 @@ pub const NOTE_LINE_PREFIX: &str = "note: ";
 pub const NOTE_PREFIX: &str = "note: Rust: ";
 pub const NOTE_GROUP_SEP: &str = "; ";
 pub const NOTE_CHECKS_RAN: &str = "checks ran on";
+pub const NOTE_FILE: &str = "file";
 pub const NOTE_FILES: &str = "files";
+/// Names listed after the check count; the rest collapse to `+N more`.
+pub const NOTE_NAMES_CAP: usize = 6;
+pub const NOTE_NAMES_MORE: &str = "more";
 pub const NOTE_THIS_EDIT: &str = "this edit";
 pub const NOTE_FINDINGS: &str = "findings";
 pub const NOTE_ZERO_FINDINGS: &str = "0 Rust findings";
@@ -345,27 +349,28 @@ pub const NOTE_NO_REASON: &str = "no check applied to these files";
 pub const NOTE_MODEL_BUILD_FAILED_OPEN: &str = "note: Rust model build failed (";
 pub const NOTE_MODEL_BUILD_FAILED_TAIL: &str = "); model-level checks not run";
 pub const NOTE_DETAILS: &str = "details: kibitzer check list --language rust";
-pub const NOTE_DETAILS_URL_JOIN: &str = " or ";
+/// Where to report a finding that looks wrong (repo-relative; the file must exist).
+pub const NOTE_WRONG_FINDING_PATH: &str = "docs/reporting-false-positives.md";
+pub const NOTE_WRONG_FINDING_LABEL: &str = "wrong finding: ";
 /// Longest summary line, in characters.
-pub const MAX_NOTE_CHARS: usize = 240;
+pub const MAX_NOTE_CHARS: usize = 400;
 
 pub const GROUP_PLANNED: &str = "not built yet";
 pub const GROUP_NOT_APPLICABLE: &str = "not applicable";
-pub const GROUP_OPT_IN_OFF: &str = "opt-in off";
+/// `<K> more opt-in check(s) available but off (enable: ...)`: "off" is spelled out so the
+/// count cannot be misread as a finding count.
+pub const GROUP_OPT_IN_OFF_NOUN: &str = "opt-in check";
+pub const GROUP_OPT_IN_OFF_TAIL: &str = "available but off";
+pub const NOTE_ENABLE_HINT: &str = "(enable: kibitzer check enable <name>)";
+/// Per-check outcomes inside the enabled opt-in group.
+pub const OUTCOME_RAN: &str = "ran";
+pub const OUTCOME_DID_NOT_RUN_OPEN: &str = "did not run: ";
 pub const GROUP_DISABLED: &str = "disabled";
 pub const GROUP_NOT_RUN: &str = "not run here";
 pub const GROUP_UNMAPPED: &str = "unclassified";
 pub const GROUP_SKIPPED: &str = "skipped files";
 pub const GROUP_ENABLED_OPT_IN: &str = "enabled opt-in";
 pub const GROUP_NEW_DEFAULT_OPEN: &str = "new default in ";
-
-/// The place a user reads what the note's labels mean, pinned to the running release.
-pub fn details_url() -> String {
-    format!(
-        "https://github.com/tstapler/kibitzer/blob/v{}/docs/rust-parity.md",
-        env!("CARGO_PKG_VERSION")
-    )
-}
 
 /// Checks promoted to a Rust default, as `(check, release tag)`; Task 1.9d fills it.
 pub const PROMOTED_IN: &[(&str, &str)] = &[];
