@@ -21,7 +21,8 @@ pub const EXIT_REFUSED: u8 = 2;
 pub const EXIT_UNREADABLE: u8 = 3;
 pub const EXIT_WRITE_FAILED: u8 = 4;
 
-const ALL_LANGUAGES_NOTE: &str = "applies to every language, not only Rust";
+const ALL_LANGUAGES_NOTE: &str =
+    "this check is not Rust-specific: it also applies to other languages in this repo";
 const MODEL_DISABLE_ROUTE: &str = "one name serves every language; to silence it for Rust only, add \"!**/*.rs\" to its scope or use a kibitzer:ignore comment (see docs/suppressing-checks.md)";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -449,6 +450,11 @@ mod tests {
             o.lines.iter().any(|l| l == ALL_LANGUAGES_NOTE),
             "{:?}",
             o.lines
+        );
+        assert!(
+            ALL_LANGUAGES_NOTE.contains("not Rust-specific")
+                && !ALL_LANGUAGES_NOTE.contains("every language"),
+            "{ALL_LANGUAGES_NOTE}"
         );
     }
 
