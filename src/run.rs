@@ -189,6 +189,7 @@ fn run_batch_collect_noted(
     let mut any_dismissible = false;
 
     let files = walk_and_collect_files(dir)?;
+    let dup_index_session = crate::checkers::duplicate_cross_file_checker::BatchSession::begin();
     let mut record = DispatchRecord::new(Entry::Batch);
     for file in &files {
         record.add_rust_file(&display_rel(&repo_root, file));
@@ -275,6 +276,7 @@ fn run_batch_collect_noted(
         }
     }
 
+    dup_index_session.finish()?;
     let notes_at_end = note_lines(&record, &notes_config, notes);
     if any_dismissible {
         // Teaches the syntax where developers see findings; otherwise it is only in the docs.

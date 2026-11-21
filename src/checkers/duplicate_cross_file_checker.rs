@@ -40,10 +40,64 @@ impl Checker for CrossFileDuplicateChecker {
 
     fn check(&self, file: &Path, ctx: &CheckContext) -> Result<Vec<Finding>> {
         let index_path = index_path_for_repo(&discover_repo_root(file));
+        if let Some(findings) = BatchSession::with_active(&index_path, |index| {
+            index.reindex_file_and_find_duplicates(file, ctx.source)
+        }) {
+            return Ok(findings);
+        }
         let mut index = DuplicateIndex::load(&index_path);
         let findings = index.reindex_file_and_find_duplicates(file, ctx.source);
         index.save(&index_path)?;
         Ok(findings)
+    }
+}
+
+thread_local! {
+    static BATCH_INDEXES: std::cell::RefCell<Option<HashMap<PathBuf, DuplicateIndex>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Keeps each repo's index in memory for the duration of one serial batch run on this
+/// thread: loaded on first use, saved once by [`BatchSession::finish`]. Per-file `check`
+/// otherwise loads, mutates and saves the whole JSON index for every file, which is
+/// quadratic in repo size. Findings are identical to the per-file path because files are
+/// still indexed one at a time, in the same order, from the same starting index.
+pub(crate) struct BatchSession;
+
+impl BatchSession {
+    pub(crate) fn begin() -> Self {
+        BATCH_INDEXES.with(|b| *b.borrow_mut() = Some(HashMap::new()));
+        BatchSession
+    }
+
+    fn with_active<T>(index_path: &Path, f: impl FnOnce(&mut DuplicateIndex) -> T) -> Option<T> {
+        BATCH_INDEXES.with(|b| {
+            let mut guard = b.borrow_mut();
+            let indexes = guard.as_mut()?;
+            let index = indexes
+                .entry(index_path.to_path_buf())
+                .or_insert_with(|| DuplicateIndex::load(index_path));
+            Some(f(index))
+        })
+    }
+
+    /// Writes every index touched during the session, once each.
+    pub(crate) fn finish(self) -> Result<()> {
+        let indexes = BATCH_INDEXES.with(|b| b.borrow_mut().take());
+        for (path, index) in indexes.into_iter().flatten() {
+            index.save(&path)?;
+        }
+        Ok(())
+    }
+}
+
+impl Drop for BatchSession {
+    /// Early exit (an error mid-batch): still persist what was indexed, as the per-file path would have.
+    fn drop(&mut self) {
+        let indexes = BATCH_INDEXES.with(|b| b.borrow_mut().take());
+        for (path, index) in indexes.into_iter().flatten() {
+            let _ = index.save(&path);
+        }
     }
 }
 
@@ -546,5 +600,49 @@ mod tests {
 
         assert_eq!(findings.len(), 1, "got: {findings:?}");
         assert!(findings[0].message.contains("2 other file(s)"));
+    }
+
+    fn summarize(runs: &[Vec<Finding>]) -> Vec<Vec<(usize, String)>> {
+        runs.iter()
+            .map(|r| r.iter().map(|f| (f.line, f.message.clone())).collect())
+            .collect()
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn batch_session_should_MatchPerFilePath_When_FilesIndexedInOrder() {
+        let src = other_file_src();
+        let files = ["/r/a.go", "/r/b.go", "/r/c.go"];
+
+        let mut per_file = DuplicateIndex::default();
+        let expected: Vec<_> = files
+            .iter()
+            .map(|f| per_file.reindex_file_and_find_duplicates(Path::new(f), &src))
+            .collect();
+
+        let dir =
+            std::env::temp_dir().join(format!("kibitzer-batch-session-{}", std::process::id()));
+        let path = dir.join("idx.json");
+        let session = BatchSession::begin();
+        let actual: Vec<_> = files
+            .iter()
+            .map(|f| {
+                BatchSession::with_active(&path, |i| {
+                    i.reindex_file_and_find_duplicates(Path::new(f), &src)
+                })
+                .unwrap()
+            })
+            .collect();
+        assert!(!path.exists(), "nothing is written until finish");
+        session.finish().unwrap();
+
+        assert_eq!(summarize(&actual), summarize(&expected));
+        let saved = DuplicateIndex::load(&path);
+        assert_eq!(saved.files.len(), 3);
+        assert!(
+            BatchSession::with_active(&path, |_| ()).is_none(),
+            "session ended"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
