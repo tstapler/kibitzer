@@ -23,7 +23,7 @@ pub const EXIT_WRITE_FAILED: u8 = 4;
 
 const ALL_LANGUAGES_NOTE: &str =
     "this check is not Rust-specific: it also applies to other languages in this repo";
-const MODEL_DISABLE_ROUTE: &str = "one name serves every language, so it cannot be turned off for Rust alone; a scope entry such as \"!**/*.rs\" and a kibitzer:ignore comment do not apply to whole-repo checks yet, so `kibitzer check disable <name>` (without --rust) is the only route and turns it off for every language (see docs/suppressing-checks.md)";
+const MODEL_DISABLE_ROUTE: &str = "one name serves every language, so `check disable --rust` cannot do it; to turn it off for Rust alone add a scope entry such as \"!**/*.rs\" to the check in .kibitzer/inspect.json (a kibitzer:ignore comment does not apply to whole-repo checks), or run `kibitzer check disable <name>` (without --rust) to turn it off for every language (see docs/suppressing-checks.md)";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
@@ -517,7 +517,7 @@ mod tests {
     fn disable_rust_should_Refuse_When_CheckIsModelLevel() {
         let o = plan(Action::Disable, "import-cycles", true, None);
         assert_eq!(o.code, EXIT_REFUSED);
-        assert!(o.lines[0].contains("do not apply") && o.lines[0].contains("check disable"));
+        assert!(o.lines[0].contains("scope entry") && o.lines[0].contains("check disable"));
     }
 
     #[test]

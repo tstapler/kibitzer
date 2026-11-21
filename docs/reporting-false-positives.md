@@ -108,9 +108,9 @@ Both can apply: ignore the site to unblock yourself, and report the check if it
 misfired. `kibitzer explain <check>` ends with this same guidance.
 
 Whole-repo model checks (`parameter-object`, `pull-up-method`, `lcom`, `god-class`,
-`extract-superclass`) cannot be ignored per site or scoped away from Rust today; see
-"Whole-repo model checks ignore `scope`" in `docs/suppressing-checks.md`. For those,
-`report_false_positive` plus `disabled` are the available levers.
+`extract-superclass`) cannot be ignored per site, but a `scope` entry such as `"!**/*.rs"` skips
+Rust; see "Whole-repo model checks and `scope`" in `docs/suppressing-checks.md`. Besides that,
+`report_false_positive` and `disabled` are the available levers.
 
 ## What this is not
 

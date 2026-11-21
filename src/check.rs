@@ -1240,6 +1240,21 @@ pub(crate) fn model_for_import_checker(
     build_arch_model_for_check(repo_root, files, checker.needs_private_symbols()).map(Some)
 }
 
+/// Whole-repo checks see every file; honor the check's `scope` by dropping findings in files
+/// it excludes. A finding with no file is repo-level and always kept.
+fn retain_in_scope(
+    mut findings: Vec<crate::architecture_checks::ArchFinding>,
+    check: &Check,
+    repo_root: &Path,
+) -> Vec<crate::architecture_checks::ArchFinding> {
+    findings.retain(|f| {
+        f.file
+            .as_ref()
+            .is_none_or(|file| matches_scope(&relativize(repo_root, file), &check.scope))
+    });
+    findings
+}
+
 /// Runs a whole-repo, in-process architecture/declaration checker resolved through
 /// [`lookup_any_architecture_checker`] — the native counterpart to `run_check`'s
 /// shell-out path for `WholeRepoNative` checks. `files` is expected to already be
@@ -1281,7 +1296,8 @@ pub fn run_architecture_check(
                 Ok(model) => model,
                 Err(err) => return Ok(error_result(format!("{err:#}"))),
             };
-            checker.check(&graph, arch_config, model.as_ref())
+            let found = checker.check(&graph, arch_config, model.as_ref());
+            retain_in_scope(found, check, repo_root)
         }
         AnyArchitectureChecker::Model(checker) => {
             let model =
@@ -1290,7 +1306,8 @@ pub fn run_architecture_check(
                     Ok(model) => model,
                     Err(err) => return Ok(error_result(format!("{err:#}"))),
                 };
-            checker.check(&model, arch_config)
+            let found = checker.check(&model, arch_config);
+            retain_in_scope(found, check, repo_root)
         }
         AnyArchitectureChecker::Declaration(checker) => {
             let components = arch_config.effective_components();

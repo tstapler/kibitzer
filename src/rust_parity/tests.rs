@@ -1281,15 +1281,11 @@ fn model_check_rust_scope_recipe_should_LeaveGoActive_When_RsExcluded() {
     assert!(lines.iter().all(|l| !l.contains(".rs")), "{lines:?}");
 }
 
-/// Pins the verified gap (Task 1.9g): a whole-repo model check ignores its `scope`, so the
-/// documented `!**/*.rs` route cannot silence Rust yet. When this fails because scope now
-/// applies, replace the gap text in `docs/suppressing-checks.md` and `docs/rust-parity.md`
-/// with the recipe and flip this test.
+/// A whole-repo model check honors `scope`: excluding Go drops the Go finding and keeps Rust.
 #[test]
-fn model_check_scope_exclusion_should_NotApply_When_CheckIsWholeRepo() {
+fn model_check_scope_exclusion_should_FilterFindings_When_ScopeExcludesTheFile() {
     let lines = parameter_object_lines(r#""!**/*.go""#);
-    assert!(
-        lines.iter().any(|l| l.contains("po.go")),
-        "scope now silences whole-repo model checks; update the docs: {lines:?}"
-    );
+    assert!(lines.iter().all(|l| !l.contains("po.go")), "{lines:?}");
+    let unscoped = parameter_object_lines(r#""**/*""#);
+    assert!(unscoped.iter().any(|l| l.contains("po.go")), "{unscoped:?}");
 }
