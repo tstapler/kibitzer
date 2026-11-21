@@ -1022,6 +1022,8 @@ fn core_checks() -> Vec<Check> {
                 "**/*.rs",
                 "**/*.sh",
                 "**/*.bash",
+                // Vendored web-platform-tests: 94% of servo's findings, none actionable.
+                "!**/tests/wpt/**",
             ],
         ),
     ]
@@ -1740,6 +1742,23 @@ mod tests {
         let merged = merge_checks(defaults, &local);
         assert!(!merged.iter().any(|c| c.name == "file-complexity"));
         assert!(merged.iter().any(|c| c.name == "file-complexity-rust"));
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn default_checks_should_ExcludeVendoredWpt_When_CrossFileDuplicateScoped() {
+        let check = default_checks()
+            .into_iter()
+            .find(|c| c.name == "duplicate-code-cross-file")
+            .unwrap();
+        assert!(crate::glob::matches_scope(
+            "components/script/dom/a.rs",
+            &check.scope
+        ));
+        assert!(!crate::glob::matches_scope(
+            "tests/wpt/tests/FileAPI/a.js",
+            &check.scope
+        ));
     }
 
     #[test]

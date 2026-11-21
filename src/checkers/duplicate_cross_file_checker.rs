@@ -105,6 +105,10 @@ inventory::submit! {
     crate::checker::CheckerFactory(|| vec![Box::new(CrossFileDuplicateChecker)])
 }
 
+/// Locations named in one finding; the rest collapse to "+N more". A block repeated across
+/// hundreds of files otherwise produced multi-kilobyte lines (servo: 90 KB, 102 MB total).
+const MAX_LISTED_LOCATIONS: usize = 3;
+
 /// Shared scope for any file with no discoverable `.git` ancestor — grouping these
 /// together (rather than, say, each file's own directory) matters because the whole
 /// point of this checker is catching duplication *across* directories/packages; scoping
@@ -331,12 +335,17 @@ impl DuplicateIndex {
         other_locations.sort();
         other_locations.dedup();
 
+        let total = other_locations.len();
+        other_locations.truncate(MAX_LISTED_LOCATIONS);
+        if total > MAX_LISTED_LOCATIONS {
+            other_locations.push(format!("+{} more", total - MAX_LISTED_LOCATIONS));
+        }
+
         Some(Finding {
             line: start + 1,
             message: format!(
-                "{MIN_BLOCK_LINES}-line block also duplicated in {} other file(s) ({}) — \
+                "{MIN_BLOCK_LINES}-line block also duplicated in {total} other file(s) ({}) — \
                  consider extracting a shared function",
-                other_locations.len(),
                 other_locations.join(", ")
             ),
         })
@@ -644,5 +653,26 @@ mod tests {
             "session ended"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn finding_should_CollapseExtraLocations_When_MoreThanThreeOtherFiles() {
+        let src = other_file_src();
+        let others: Vec<(String, String)> = (1..=5)
+            .map(|i| (format!("/r/f{i}.go"), src.clone()))
+            .collect();
+        let refs: Vec<(&str, &str)> = others
+            .iter()
+            .map(|(p, s)| (p.as_str(), s.as_str()))
+            .collect();
+        let findings = findings_with_siblings(&refs, "/r/a.go", &src);
+        let message = &findings[0].message;
+        assert!(message.contains("5 other file(s)"), "{message}");
+        assert!(
+            message.contains("/r/f1.go:3, /r/f2.go:3, /r/f3.go:3, +2 more"),
+            "{message}"
+        );
+        assert!(!message.contains("f4.go"), "{message}");
     }
 }
