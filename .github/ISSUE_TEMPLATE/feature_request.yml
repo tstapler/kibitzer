@@ -1,0 +1,48 @@
+name: Feature request
+description: Propose a user-facing capability or a new/expanded Kibitzer check.
+title: "feat: "
+labels:
+  - enhancement
+body:
+  - type: markdown
+    attributes:
+      value: |
+        ## Language scope
+
+        Requests that analyze, validate, transform, or report on source code must apply to **all languages Kibitzer supports by default**. Narrow the scope only when there is a language-specific reason, and state the reason plus the follow-up needed for the remaining supported languages.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What user or developer problem should this solve?
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behavior
+      description: Describe the desired behavior and expected findings or output.
+    validations:
+      required: true
+
+  - type: textarea
+    id: language_scope
+    attributes:
+      label: Language scope
+      description: List the supported languages this request covers. If it does not cover all of them, explain why and link the follow-up work.
+      value: |
+        Covered languages: all languages currently supported by Kibitzer.
+
+        Exception and follow-up (if any):
+    validations:
+      required: true
+
+  - type: textarea
+    id: acceptance_criteria
+    attributes:
+      label: Acceptance criteria
+      description: Define observable completion criteria, including per-language fixtures where applicable.
+    validations:
+      required: true
