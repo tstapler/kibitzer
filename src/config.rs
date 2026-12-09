@@ -212,6 +212,10 @@ pub struct ArchitectureConfig {
     /// (even to `[]`) to replace that default outright.
     #[serde(default)]
     pub parameter_object_suppress: Option<Vec<(String, String)>>,
+    /// Type-node count above which `go-package-focus` skips type clustering and emits the
+    /// file-level fallback instead. Unset means `go_package_focus::DEFAULT_MAX_TYPE_NODES` (60).
+    #[serde(default)]
+    pub go_package_focus_max_type_nodes: Option<usize>,
 }
 
 /// Hardcoded, portable Go-ecosystem bail-out globs `affected.rs` always checks, on top
@@ -1017,6 +1021,12 @@ fn file_size_checks() -> Vec<Check> {
     vec![
         native_check("go-file-size", Severity::Advisory, &["**/*.go"]),
         whole_repo_check("go-package-size", "package-size"),
+        // Hook-only twin of the batch `go-package-size`: an architecture checker cannot run
+        // on PostToolUse, and under its own name the two would collide in `default_checks()`.
+        Check {
+            triggers: vec!["PostToolUse".to_string()],
+            ..native_check("go-package-size-hook", Severity::Advisory, &["**/*.go"])
+        },
         whole_repo_check("parameter-object", "parameter-object"),
         native_check("typescript-file-size", Severity::Advisory, &["**/*.ts"]),
         native_check("tsx-file-size", Severity::Advisory, &["**/*.tsx"]),

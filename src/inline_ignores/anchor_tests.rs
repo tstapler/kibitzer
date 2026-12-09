@@ -144,6 +144,10 @@ const ANCHOR_EXEMPT: &[(&str, &str)] = &[
         "whole-repo architecture check, reports packages rather than file rows",
     ),
     (
+        "go-package-size-hook",
+        "package-directory aggregate, always reported at line 1 of the saved file rather than at a code row",
+    ),
+    (
         "parameter-object",
         "whole-repo architecture check, reports a cluster of functions at its first member",
     ),

@@ -33,7 +33,8 @@ type Anchor = (PathBuf, usize);
 /// Provisional thresholds; `docs/go-package-focus.md` ("Threshold decisions") records why.
 const MIN_TYPES_PER_COMPONENT: usize = 2;
 const MIN_TYPE_NODES: usize = 4;
-const MAX_TYPE_NODES: usize = 60;
+/// Default for `architecture.go_package_focus_max_type_nodes`.
+pub const DEFAULT_MAX_TYPE_NODES: usize = 60;
 /// Size-only mode: packages at or above either bound are reported as informational leads.
 const SIZE_ONLY_MIN_FILES: usize = 15;
 const SIZE_ONLY_MIN_SYMBOLS: usize = 120;
@@ -125,17 +126,22 @@ impl ArchModelChecker for GoPackageFocusChecker {
         true
     }
 
-    fn check(&self, model: &ArchModel, _config: &ArchitectureConfig) -> Vec<ArchFinding> {
-        analyze(model, self.mode)
+    fn check(&self, model: &ArchModel, config: &ArchitectureConfig) -> Vec<ArchFinding> {
+        let max = config
+            .go_package_focus_max_type_nodes
+            .unwrap_or(DEFAULT_MAX_TYPE_NODES);
+        analyze_with_cap(model, self.mode, max)
             .into_iter()
             .map(|mut report| {
                 let message = render::render(&report);
+                // Bind before `take()` mutably borrows `report`.
+                let level = report.level;
                 let (file, line) = report.anchor.take().unzip();
                 ArchFinding {
                     file,
                     line,
                     message,
-                    severity_override: Some(Severity::Advisory),
+                    severity_override: (level == Level::Advisory).then_some(Severity::Advisory),
                     operation: None,
                 }
             })
@@ -145,10 +151,19 @@ impl ArchModelChecker for GoPackageFocusChecker {
 
 /// One report per qualifying package, ordered by package path.
 pub fn analyze(model: &ArchModel, mode: EvidenceMode) -> Vec<PackageFocusReport> {
+    analyze_with_cap(model, mode, DEFAULT_MAX_TYPE_NODES)
+}
+
+/// [`analyze`] with an explicit type-node cap (see `go_package_focus_max_type_nodes`).
+pub fn analyze_with_cap(
+    model: &ArchModel,
+    mode: EvidenceMode,
+    max_type_nodes: usize,
+) -> Vec<PackageFocusReport> {
     model
         .packages
         .values()
-        .filter_map(|pkg| analyze_package(model, pkg, mode))
+        .filter_map(|pkg| analyze_package(model, pkg, mode, max_type_nodes))
         .map(|mut report| {
             report.available_operations =
                 crate::refactor::catalog::list_operations_for_package(model, &report.package);
@@ -178,6 +193,7 @@ fn analyze_package(
     model: &ArchModel,
     pkg: &PackageNode,
     mode: EvidenceMode,
+    max_type_nodes: usize,
 ) -> Option<PackageFocusReport> {
     let symbols = go_symbols(model, pkg);
     if symbols.is_empty() {
@@ -188,8 +204,14 @@ fn analyze_package(
     }
 
     let mut graph = TypeGraph::build(model, pkg, &symbols);
-    if graph.type_count() > MAX_TYPE_NODES {
-        return Some(too_large_report(model, pkg, &graph));
+    if graph.type_count() > max_type_nodes {
+        return Some(too_large_report(
+            model,
+            pkg,
+            &graph,
+            &symbols,
+            max_type_nodes,
+        ));
     }
     let (min_types, min_total) = match mode {
         EvidenceMode::GraphOnly => (1, 2),
@@ -629,18 +651,133 @@ fn size_only_report(
     ))
 }
 
-fn too_large_report(model: &ArchModel, pkg: &PackageNode, graph: &TypeGraph) -> PackageFocusReport {
-    PackageFocusReport::informational(
+/// Above the type-node cap: groups files that share a type (a receiver or the type's own
+/// declaration) and reports each group as a component. Files with no type symbol share one
+/// extra "helpers" group that is not counted: fewer than two typed groups yields the plain
+/// "skipped" lead, since there is no split to suggest.
+fn too_large_report(
+    model: &ArchModel,
+    pkg: &PackageNode,
+    graph: &TypeGraph,
+    symbols: &[&SymbolNode],
+    max_type_nodes: usize,
+) -> PackageFocusReport {
+    let mut report = PackageFocusReport::informational(
         pkg,
         pkg.files
             .iter()
             .find(|f| !is_test_path(model, f))
             .map(|f| (f.clone(), 1)),
         format!(
-            "package too large to cluster ({} type nodes > {MAX_TYPE_NODES})",
+            "package too large to cluster ({} type nodes > {max_type_nodes})",
             graph.type_count()
         ),
         "clustering skipped, so no evidence for or against a split",
         coverage_for(model, pkg, &PackageSource::read(model, pkg)),
-    )
+    );
+    let (clusters, typed_groups) = file_clusters(symbols);
+    if typed_groups < 2 {
+        return report;
+    }
+    report.hypothesis = format!(
+        "package too large to cluster by type ({} type nodes > {max_type_nodes}); \
+         file-level grouping by shared receiver types found {typed_groups} type groups",
+        graph.type_count()
+    );
+    report.contrary_evidence =
+        vec!["file grouping uses shared types only; calls between groups are not evaluated".into()];
+    report.components = clusters;
+    report
+}
+
+/// Union of files that define or have methods on the same type, one [`Component`] each,
+/// largest group first, plus the number of groups that hold a type (excluding the loose group).
+fn file_clusters(symbols: &[&SymbolNode]) -> (Vec<Component>, usize) {
+    let mut files: Vec<&std::path::Path> = symbols.iter().map(|s| s.file.as_path()).collect();
+    files.sort();
+    files.dedup();
+    let index: HashMap<&std::path::Path, usize> =
+        files.iter().enumerate().map(|(i, f)| (*f, i)).collect();
+    let mut parent: Vec<usize> = (0..files.len()).collect();
+    let mut typed = vec![false; files.len()];
+    let mut first_file_of_type: HashMap<&str, usize> = HashMap::new();
+    for sym in symbols {
+        let owner = match sym.kind {
+            SymbolKind::Type | SymbolKind::Interface => Some(sym.name.as_str()),
+            SymbolKind::Method => sym.parent.as_deref(),
+            _ => None,
+        };
+        let Some(owner) = owner else { continue };
+        let file = index[sym.file.as_path()];
+        typed[file] = true;
+        let first = *first_file_of_type.entry(owner).or_insert(file);
+        crate::union_find::union(&mut parent, first, file);
+    }
+    // Files declaring no type and owning no method constrain nothing: one shared group.
+    let loose_root = typed.iter().position(|t| !t);
+    if let Some(first_loose) = loose_root {
+        for i in (first_loose..files.len()).filter(|&i| !typed[i]) {
+            crate::union_find::union(&mut parent, first_loose, i);
+        }
+    }
+    let mut groups: BTreeMap<usize, Component> = BTreeMap::new();
+    for sym in symbols {
+        let root = crate::union_find::root(&mut parent, index[sym.file.as_path()]);
+        let comp = groups.entry(root).or_insert_with(|| Component {
+            label: String::new(),
+            types: vec![],
+            symbols: vec![],
+            state_fields: vec![],
+            external_calls: vec![],
+        });
+        if matches!(sym.kind, SymbolKind::Type | SymbolKind::Interface) {
+            comp.types.push(sym.name.clone());
+        }
+        comp.symbols.push(sym.id.clone());
+    }
+    let typed_groups = (0..files.len())
+        .filter(|&i| typed[i])
+        .map(|i| crate::union_find::root(&mut parent, i))
+        .collect::<BTreeSet<_>>()
+        .len();
+    let mut files_by_root: BTreeMap<usize, Vec<String>> = BTreeMap::new();
+    for (i, f) in files.iter().enumerate() {
+        let root = crate::union_find::root(&mut parent, i);
+        let name = f
+            .file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+        files_by_root.entry(root).or_default().push(name);
+    }
+    let mut out: Vec<Component> = groups
+        .into_iter()
+        .map(|(root, mut c)| {
+            c.types.sort();
+            c.types.dedup();
+            c.symbols.sort();
+            c.label = cap_label(files_by_root.remove(&root).unwrap_or_default());
+            c
+        })
+        .collect();
+    out.sort_by(|a, b| {
+        b.symbols
+            .len()
+            .cmp(&a.symbols.len())
+            .then_with(|| a.label.cmp(&b.label))
+    });
+    (out, typed_groups)
+}
+
+/// First five file names, then `+N more`.
+fn cap_label(names: Vec<String>) -> String {
+    const SHOWN: usize = 5;
+    let mut label = names
+        .iter()
+        .take(SHOWN)
+        .cloned()
+        .collect::<Vec<_>>()
+        .join(", ");
+    if names.len() > SHOWN {
+        label.push_str(&format!(" +{} more", names.len() - SHOWN));
+    }
+    label
 }

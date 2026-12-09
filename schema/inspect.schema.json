@@ -74,6 +74,16 @@
             "$ref": "#/definitions/DependencyRule"
           }
         },
+        "go_package_focus_max_type_nodes": {
+          "description": "Type-node count above which `go-package-focus` skips type clustering and emits the file-level fallback instead. Unset means `go_package_focus::DEFAULT_MAX_TYPE_NODES` (60).",
+          "default": null,
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0.0
+        },
         "layers": {
           "description": "Declared layers, highest-level first (e.g. `[\"handlers\", \"domain\", \"infra\"]`). A package/module belongs to the first layer whose name matches one of its path segments exactly; packages matching no layer are ignored by `layering`. An import edge from a package in an earlier layer to one in a later layer is expected (higher layers depend on lower ones); an edge running the other way — a later layer reaching back into an earlier one — is flagged.\n\n`layers` desugars into `components`/`dependency_rules` via [`ArchitectureConfig::effective_components`]/[`ArchitectureConfig::effective_dependency_rules`] — declaring a component with the same name as a layer is a config-load error.",
           "default": [],

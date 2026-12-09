@@ -91,7 +91,11 @@ use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 
 #[derive(Parser)]
-#[command(name = "kibitzer", about = "Cross-language code/doc inspection")]
+#[command(
+    name = "kibitzer",
+    about = "Cross-language code/doc inspection",
+    version
+)]
 struct Cli {
     #[command(subcommand)]
     command: Command,
@@ -118,6 +122,8 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Print the version (same as `--version`) and exit.
+    Version,
     /// Claude Code PostToolUse hook mode: read the event off stdin.
     Hook,
     /// Run kibitzer as an MCP server over stdio; or as one shared server on a Unix socket
@@ -338,6 +344,12 @@ enum ArchitectureAction {
         /// How many top-scoring files to report, same convention as `change-coupling --top`.
         #[arg(long, default_value_t = 20)]
         top: usize,
+        /// Exclude `_test.go` files from the report.
+        #[arg(long)]
+        exclude_tests: bool,
+        /// Exclude files matching this glob (repeatable; invalid patterns are ignored).
+        #[arg(long = "exclude-glob", value_name = "GLOB")]
+        exclude_globs: Vec<String>,
     },
     /// Diffs the working tree against `--base`, walks `ArchModel.import_edges` in
     /// reverse from the changed files' packages, and prints the affected package set
@@ -372,14 +384,26 @@ enum ArchitectureAction {
         /// Package key as it appears in the model (the Go import path).
         package: String,
         /// One part: `NAME=file1.go,file2.go`. Repeat for each part (at least two).
-        #[arg(long = "partition", required = true)]
+        #[arg(
+            long = "partition",
+            required_unless_present = "suggest",
+            conflicts_with = "suggest"
+        )]
         partitions: Vec<String>,
+        /// Propose candidate partitions (receiver types kept with their methods) and report
+        /// each one's feasibility, instead of simulating a partition you supply.
+        #[arg(long)]
+        suggest: bool,
         /// Directory to model (the Go module root); partition files are relative to it.
         #[arg(long, default_value = ".")]
         path: PathBuf,
         /// `json` (machine-readable) or `text`.
         #[arg(long, default_value = "json")]
         format: String,
+        /// Max symbols/sites listed per cycle edge or surface entry; the rest are
+        /// summarized as `(+N more)`.
+        #[arg(long, default_value_t = split_sim::DEFAULT_MAX_REF_SITES)]
+        max_ref_sites: usize,
     },
 }
 
@@ -514,6 +538,10 @@ fn main() -> Result<ExitCode> {
             config.as_deref(),
             json,
         ),
+        Command::Version => {
+            println!("kibitzer {}", env!("CARGO_PKG_VERSION"));
+            Ok(ExitCode::SUCCESS)
+        }
         Command::Hook => hook::run_hook(),
         Command::Mcp {
             action: Some(McpAction::List),
@@ -779,18 +807,31 @@ fn main() -> Result<ExitCode> {
                 ArchitectureAction::RootCauseClusters { path, limit, top } => {
                     run_root_cause_clusters(&path, limit, top)
                 }
-                ArchitectureAction::Hotspots { path, limit, top } => {
-                    run_hotspots(&path, limit, top)
-                }
+                ArchitectureAction::Hotspots {
+                    path,
+                    limit,
+                    top,
+                    exclude_tests,
+                    exclude_globs,
+                } => run_hotspots(&path, limit, top, exclude_tests, &exclude_globs),
                 ArchitectureAction::Affected { path, base } => {
                     run_affected(&path, &base, config.as_deref())
                 }
                 ArchitectureAction::SplitSim {
                     package,
                     partitions,
+                    suggest,
                     path,
                     format,
-                } => run_split_sim(&path, &package, &partitions, &format),
+                    max_ref_sites,
+                } => run_split_sim(
+                    &path,
+                    &package,
+                    &partitions,
+                    suggest,
+                    &format,
+                    max_ref_sites,
+                ),
             }
         }
         Command::Go { action } => match action {
@@ -1039,8 +1080,14 @@ fn run_root_cause_clusters(path: &Path, limit: usize, top: usize) -> Result<Exit
 /// (see `hotspots.rs`) over `path`'s git history. Same "report, don't gate" convention
 /// as `run_change_coupling`/`run_root_cause_clusters` — always `ExitCode::SUCCESS` when
 /// the analysis itself succeeds.
-fn run_hotspots(path: &Path, limit: usize, top: usize) -> Result<ExitCode> {
-    let hotspots = hotspots::analyze(path, limit, top)
+fn run_hotspots(
+    path: &Path,
+    limit: usize,
+    top: usize,
+    exclude_tests: bool,
+    exclude_globs: &[String],
+) -> Result<ExitCode> {
+    let hotspots = hotspots::analyze(path, limit, top, exclude_tests, exclude_globs)
         .with_context(|| format!("analyzing hotspots for {}", path.display()))?;
 
     if hotspots.is_empty() {
@@ -1105,7 +1152,9 @@ fn run_split_sim(
     path: &Path,
     package: &str,
     partitions: &[String],
+    suggest: bool,
     format: &str,
+    max_ref_sites: usize,
 ) -> Result<ExitCode> {
     let specs = split_sim::parse_partition_flags(partitions)?;
     let repo_root = path.to_path_buf();
@@ -1113,7 +1162,17 @@ fn run_split_sim(
         .with_context(|| format!("walking {}", repo_root.display()))?;
     let model = check::build_arch_model_for_check(&repo_root, &files, true)
         .with_context(|| format!("building architecture model for {}", repo_root.display()))?;
-    let result = split_sim::run(&model, package, &specs, &split_sim::SplitSimOpts::default());
+    let opts = split_sim::SplitSimOpts { max_ref_sites };
+    if suggest {
+        let suggestions = split_sim::suggest::suggest(&model, package, &opts);
+        match format {
+            "json" => println!("{}", serde_json::to_string_pretty(&suggestions)?),
+            "text" => print!("{}", split_sim::suggest::render_text(&suggestions)),
+            other => anyhow::bail!("unknown --format '{other}' (expected json or text)"),
+        }
+        return Ok(ExitCode::SUCCESS);
+    }
+    let result = split_sim::run(&model, package, &specs, &opts);
     match format {
         "json" => println!("{}", serde_json::to_string_pretty(&result)?),
         "text" => print!("{}", split_sim::render_text(&result)),
@@ -1186,6 +1245,20 @@ fn print_cross_file_duplicates(duplicates: &[checkers::duplicate_code::CrossFile
             dup.occurrences.len(),
             locations.join(", ")
         );
+    }
+}
+
+#[cfg(test)]
+mod version_flag_tests {
+    use super::*;
+
+    #[test]
+    fn version_flag_reports_the_crate_version() {
+        let err = Cli::try_parse_from(["kibitzer", "--version"])
+            .err()
+            .expect("--version short-circuits parsing");
+        assert_eq!(err.kind(), clap::error::ErrorKind::DisplayVersion);
+        assert!(err.to_string().contains(env!("CARGO_PKG_VERSION")));
     }
 }
 
@@ -1383,7 +1456,7 @@ mod architecture_cli_tests {
         git(&["add", "a.go"]);
         git(&["commit", "-q", "-m", "add a.go"]);
 
-        let exit = run_hotspots(&repo.dir, 1000, 20).unwrap();
+        let exit = run_hotspots(&repo.dir, 1000, 20, false, &[]).unwrap();
         assert_eq!(exit, ExitCode::SUCCESS);
     }
 

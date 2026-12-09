@@ -447,3 +447,240 @@ fn reverse_dep_counts_match_affected_after_the_real_split_fanout_split() {
     // The split narrows fan-out: P2 is reached by fewer packages than the original package was.
     assert!(sim.reverse_dep_impact.after[1].transitive < sim.reverse_dep_impact.before.transitive);
 }
+
+/// Copies `cycle-creating` into a fresh temp dir and adds the given `lib/` files.
+fn fixture_with_extra_lib_files(tag: &str, extra: &[(&str, &str)]) -> (PathBuf, ArchModel) {
+    let dir = std::env::temp_dir().join(format!("kibitzer-splitsim-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("lib")).unwrap();
+    let src = fixture_dir("cycle-creating");
+    std::fs::copy(src.join("go.mod"), dir.join("go.mod")).unwrap();
+    for f in ["a.go", "b.go"] {
+        std::fs::copy(src.join("lib").join(f), dir.join("lib").join(f)).unwrap();
+    }
+    for (name, body) in extra {
+        std::fs::write(dir.join("lib").join(name), body).unwrap();
+    }
+    let m = model(&dir, true);
+    (dir, m)
+}
+
+fn run_default(m: &ArchModel, parts: &[PartitionSpec]) -> SplitSimResult {
+    run(m, PKG, parts, &SplitSimOpts::default())
+}
+
+#[test]
+fn unlisted_test_file_follows_its_source_file() {
+    let (dir, m) = fixture_with_extra_lib_files(
+        "stem",
+        &[
+            ("a_test.go", "package lib\n"),
+            ("b_test.go", "package lib\n"),
+        ],
+    );
+    let r = run_default(&m, &ab());
+    assert!(r.abstained.is_none(), "{:?}", r.abstained);
+    assert!(r.parts["P1"].iter().any(|f| f.ends_with("a_test.go")));
+    assert!(r.parts["P2"].iter().any(|f| f.ends_with("b_test.go")));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn explicit_test_file_assignment_beats_auto_assignment() {
+    let (dir, m) = fixture_with_extra_lib_files("explicit", &[("a_test.go", "package lib\n")]);
+    let parts = [spec("P1", &["a.go"]), spec("P2", &["b.go", "a_test.go"])];
+    let r = run_default(&m, &parts);
+    assert!(r.abstained.is_none(), "{:?}", r.abstained);
+    assert!(r.parts["P2"].iter().any(|f| f.ends_with("a_test.go")));
+    assert!(!r.parts["P1"].iter().any(|f| f.ends_with("a_test.go")));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn orphan_and_external_test_files_are_noted_not_abstained() {
+    let (dir, m) = fixture_with_extra_lib_files(
+        "orphan",
+        &[
+            ("zzz_integration_test.go", "package lib_test\n"),
+            ("a_test.go", "package lib_test\n"),
+        ],
+    );
+    let r = run_default(&m, &ab());
+    assert!(r.abstained.is_none(), "{:?}", r.abstained);
+    let notes = r.coverage.notes.join("\n");
+    assert!(
+        notes.contains("zzz_integration_test.go: no matching source file"),
+        "{notes}"
+    );
+    assert!(
+        notes.contains("external test file") && notes.contains("a_test.go"),
+        "{notes}"
+    );
+    assert!(
+        r.parts["P1"]
+            .iter()
+            .any(|f| f.ends_with("zzz_integration_test.go"))
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn unassigned_source_file_still_abstains_even_with_test_files() {
+    let (dir, m) =
+        fixture_with_extra_lib_files("unassigned-src", &[("b_test.go", "package lib\n")]);
+    let r = run_default(&m, &[spec("P1", &["a.go"]), spec("P2", &["a.go"])]);
+    assert!(r.abstained.is_some());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn cycle_edge_symbols_are_capped_with_an_omitted_count() {
+    let m = model(&fixture_dir("cycle-creating"), true);
+    let r = run(&m, PKG, &ab(), &SplitSimOpts { max_ref_sites: 0 });
+    let edge = &r.cycles[0].edges[0];
+    assert!(edge.symbols.is_empty());
+    assert_eq!(edge.symbols_omitted, 1);
+    assert!(render_text(&r).contains("(+1 more)"));
+    let full = run_default(&m, &ab());
+    assert_eq!(full.cycles[0].edges[0].symbols_omitted, 0);
+}
+
+fn lib_model(tag: &str, files: &[(&str, &str)]) -> (PathBuf, ArchModel) {
+    let dir = std::env::temp_dir().join(format!("kibitzer-suggest-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("lib")).unwrap();
+    std::fs::write(dir.join("go.mod"), "module ex.com/ss\n\ngo 1.21\n").unwrap();
+    for (name, body) in files {
+        std::fs::write(dir.join("lib").join(name), body).unwrap();
+    }
+    let m = model(&dir, true);
+    (dir, m)
+}
+
+const SERVER: &str =
+    "package lib\n\ntype Server struct{ n int }\n\nfunc (s *Server) Start() int { return s.n }\n";
+const CLIENT: &str =
+    "package lib\n\ntype Client struct{ n int }\n\nfunc (c *Client) Dial() int { return c.n }\n";
+
+#[test]
+fn suggest_groups_files_by_receiver_type_and_checks_feasibility() {
+    let (dir, m) = lib_model(
+        "two",
+        &[
+            ("server.go", SERVER),
+            (
+                "server_extra.go",
+                "package lib\n\nfunc (s *Server) Stop() {}\n",
+            ),
+            ("client.go", CLIENT),
+            ("server_test.go", "package lib\n"),
+        ],
+    );
+    let r = suggest::suggest(&m, PKG, &SplitSimOpts::default());
+    assert!(!r.candidates.is_empty(), "{:?}", r.notes);
+    let c = &r.candidates[0];
+    assert_eq!(c.partitions.len(), 2);
+    let with_server = c
+        .partitions
+        .iter()
+        .find(|p| p.files.contains(&"server.go".to_string()))
+        .expect("a part holds server.go");
+    assert!(with_server.files.contains(&"server_extra.go".to_string()));
+    assert!(!with_server.files.contains(&"server_test.go".to_string()));
+    assert!(c.result.abstained.is_none(), "{:?}", c.result.abstained);
+    assert!(
+        c.result
+            .blockers
+            .iter()
+            .all(|b| b.kind != "method_separated_from_receiver_type")
+    );
+    assert!(c.result.feasible, "{:?}", c.result.blockers);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn suggest_render_leads_with_the_verdict_before_the_flags() {
+    let (dir, m) = lib_model("render", &[("server.go", SERVER), ("client.go", CLIENT)]);
+    let r = suggest::suggest(&m, PKG, &SplitSimOpts::default());
+    let text = suggest::render_text(&r);
+    let block = text
+        .split("--- candidate 1")
+        .nth(1)
+        .expect("candidate 1 rendered");
+    let verdict = block.find("FEASIBLE").expect("verdict present");
+    let flags = block.find("--partition").expect("flags present");
+    assert!(verdict < flags, "{block}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn suggest_render_surfaces_the_must_export_count_in_the_feasible_verdict() {
+    let (dir, m) = lib_model(
+        "must-export",
+        &[
+            ("h.go", "package lib\n\nfunc helper() int { return 1 }\n"),
+            (
+                "b.go",
+                "package lib\n\ntype B struct{ n int }\n\nfunc (b *B) Get() int { return helper() + b.n }\n",
+            ),
+            ("c.go", CLIENT),
+        ],
+    );
+    let r = suggest::suggest(&m, PKG, &SplitSimOpts::default());
+    let text = suggest::render_text(&r);
+    assert!(text.contains("FEASIBLE (must export 1)"), "{text}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn suggest_helpers_part_name_does_not_collide_with_a_typed_group_file_named_helpers() {
+    let (dir, m) = lib_model(
+        "helpers-collide",
+        &[
+            ("helpers.go", SERVER),
+            ("client.go", CLIENT),
+            ("util.go", "package lib\n\nfunc Util() int { return 1 }\n"),
+        ],
+    );
+    let r = suggest::suggest(&m, PKG, &SplitSimOpts::default());
+    for c in &r.candidates {
+        let names: std::collections::BTreeSet<_> = c.partitions.iter().map(|p| &p.name).collect();
+        assert_eq!(names.len(), c.partitions.len(), "{:?}", c.partitions);
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn suggest_reports_a_note_when_one_type_spans_every_file() {
+    let (dir, m) = lib_model(
+        "one",
+        &[
+            ("a.go", SERVER),
+            ("b.go", "package lib\n\nfunc (s *Server) Stop() {}\n"),
+        ],
+    );
+    let r = suggest::suggest(&m, PKG, &SplitSimOpts::default());
+    assert!(r.candidates.is_empty());
+    assert!(r.notes.iter().any(|n| n.contains("cohesive")));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn suggest_puts_function_only_files_in_a_helpers_part() {
+    let (dir, m) = lib_model(
+        "helpers",
+        &[
+            ("server.go", SERVER),
+            ("client.go", CLIENT),
+            ("util.go", "package lib\n\nfunc Util() int { return 1 }\n"),
+        ],
+    );
+    let r = suggest::suggest(&m, PKG, &SplitSimOpts::default());
+    let c = &r.candidates[0];
+    assert!(
+        c.partitions
+            .iter()
+            .any(|p| p.name == "helpers" && p.files == ["util.go"])
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}

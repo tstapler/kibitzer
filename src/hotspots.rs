@@ -63,7 +63,13 @@ fn git_toplevel(path: &Path) -> Result<PathBuf> {
 /// `complexity::total_complexity`). Generated files (`file_size::is_generated`) and files
 /// no longer present on disk (deleted or renamed since) are skipped — churn history for a
 /// file that isn't there to fix isn't actionable.
-pub fn analyze(path: &Path, limit: usize, top_n: usize) -> Result<Vec<Hotspot>> {
+pub fn analyze(
+    path: &Path,
+    limit: usize,
+    top_n: usize,
+    exclude_tests: bool,
+    exclude_globs: &[String],
+) -> Result<Vec<Hotspot>> {
     let toplevel = git_toplevel(path)?;
     let commits = crate::change_coupling::git_log_commits(path, limit.min(MAX_LIMIT))?;
     let revisions = crate::change_coupling::file_revisions(&commits);
@@ -79,12 +85,26 @@ pub fn analyze(path: &Path, limit: usize, top_n: usize) -> Result<Vec<Hotspot>> 
 
     let mut hotspots: Vec<Hotspot> = revisions
         .into_iter()
+        .filter(|(file, _)| !is_excluded(file, exclude_tests, exclude_globs))
         .filter_map(|(file, revs)| score_file(&toplevel, &scope, file, revs))
         .collect();
 
     hotspots.sort_by(|a, b| b.score.cmp(&a.score).then_with(|| a.file.cmp(&b.file)));
     hotspots.truncate(top_n);
     Ok(hotspots)
+}
+
+/// True when `file` (repo-root-relative) is a `_test.go` file under `exclude_tests`, or
+/// matches any of `exclude_globs`. A glob only ever excludes: a leading `!` is dropped
+/// rather than interpreted as a negation, and an unparseable pattern matches nothing.
+fn is_excluded(file: &str, exclude_tests: bool, exclude_globs: &[String]) -> bool {
+    if exclude_tests && file.ends_with("_test.go") {
+        return true;
+    }
+    exclude_globs
+        .iter()
+        .filter(|g| !g.starts_with('!'))
+        .any(|g| crate::glob::matches_scope(file, std::slice::from_ref(g)))
 }
 
 /// Scores one churned `file` (repo-root-relative, as `git log` emits it), or `None` if
@@ -133,6 +153,19 @@ fn score_file(toplevel: &Path, scope: &Path, file: String, revs: u32) -> Option<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn is_excluded_handles_tests_globs_and_invalid_patterns() {
+        assert!(is_excluded("pkg/a_test.go", true, &[]));
+        assert!(!is_excluded("pkg/a_test.go", false, &[]));
+        assert!(is_excluded("gen/x.go", false, &["gen/**".to_string()]));
+        assert!(!is_excluded(
+            "pkg/a.go",
+            false,
+            &["gen/**".to_string(), "[".to_string()]
+        ));
+        assert!(!is_excluded("pkg/a.go", false, &["!pkg/a.go".to_string()]));
+    }
 
     struct TempGitRepo {
         dir: std::path::PathBuf,
@@ -206,7 +239,7 @@ mod tests {
         }
         repo.write_and_commit("simple.go", SIMPLE_GO, "add simple");
 
-        let hotspots = analyze(&repo.dir, 1000, 20).unwrap();
+        let hotspots = analyze(&repo.dir, 1000, 20, false, &[]).unwrap();
         let files: Vec<&str> = hotspots.iter().map(|h| h.file.as_str()).collect();
         assert_eq!(files, vec!["complex.go", "simple.go"]);
         assert!(hotspots[0].score > hotspots[1].score);
@@ -220,7 +253,7 @@ mod tests {
         repo.write_and_commit("README.md", "# hi\n", "add readme");
         repo.write_and_commit("keep.go", SIMPLE_GO, "add keep");
 
-        let hotspots = analyze(&repo.dir, 1000, 20).unwrap();
+        let hotspots = analyze(&repo.dir, 1000, 20, false, &[]).unwrap();
         let files: Vec<&str> = hotspots.iter().map(|h| h.file.as_str()).collect();
         assert_eq!(
             files,
@@ -235,8 +268,31 @@ mod tests {
         repo.write_and_commit("gone.go", SIMPLE_GO, "add gone");
         repo.remove_and_commit("gone.go");
 
-        let hotspots = analyze(&repo.dir, 1000, 20).unwrap();
+        let hotspots = analyze(&repo.dir, 1000, 20, false, &[]).unwrap();
         assert!(hotspots.is_empty());
+    }
+
+    #[test]
+    fn exclude_tests_and_globs_drop_matching_files() {
+        let repo = TempGitRepo::new("exclude");
+        repo.write_and_commit("a.go", SIMPLE_GO, "add a");
+        repo.write_and_commit("a_test.go", SIMPLE_GO, "add a_test");
+        repo.write_and_commit("gen_x.go", SIMPLE_GO, "add gen_x");
+        let names = |tests: bool, globs: &[String]| -> Vec<String> {
+            let mut v: Vec<String> = analyze(&repo.dir, 1000, 20, tests, globs)
+                .unwrap()
+                .into_iter()
+                .map(|h| h.file)
+                .collect();
+            v.sort();
+            v
+        };
+        assert_eq!(names(false, &[]), ["a.go", "a_test.go", "gen_x.go"]);
+        assert_eq!(names(true, &[]), ["a.go", "gen_x.go"]);
+        assert_eq!(
+            names(false, &["gen_*.go".to_string()]),
+            ["a.go", "a_test.go"]
+        );
     }
 
     /// `total_complexity` sums cyclomatic complexity across a file's functions — a file
@@ -254,7 +310,7 @@ mod tests {
             "add types",
         );
 
-        let hotspots = analyze(&repo.dir, 1000, 20).unwrap();
+        let hotspots = analyze(&repo.dir, 1000, 20, false, &[]).unwrap();
         assert!(hotspots.is_empty());
     }
 
@@ -263,7 +319,7 @@ mod tests {
         let dir = crate::test_support::unique_temp_dir("hotspots-not-a-repo");
         std::fs::create_dir_all(&dir).unwrap();
 
-        let result = analyze(&dir, 1000, 20);
+        let result = analyze(&dir, 1000, 20, false, &[]);
 
         let _ = std::fs::remove_dir_all(&dir);
         assert!(result.is_err());
@@ -275,7 +331,7 @@ mod tests {
         let generated = format!("// Code generated by foo; DO NOT EDIT.\n{SIMPLE_GO}");
         repo.write_and_commit("generated.go", &generated, "add generated");
 
-        let hotspots = analyze(&repo.dir, 1000, 20).unwrap();
+        let hotspots = analyze(&repo.dir, 1000, 20, false, &[]).unwrap();
         assert!(hotspots.is_empty());
     }
 
@@ -285,7 +341,7 @@ mod tests {
         repo.write_and_commit("a.go", COMPLEX_GO, "add a");
         repo.write_and_commit("b.go", COMPLEX_GO, "add b");
 
-        let hotspots = analyze(&repo.dir, 1000, 1).unwrap();
+        let hotspots = analyze(&repo.dir, 1000, 1, false, &[]).unwrap();
         assert_eq!(hotspots.len(), 1);
     }
 
@@ -301,11 +357,11 @@ mod tests {
         repo.write_and_commit("sub/a.go", COMPLEX_GO, "add sub/a.go");
         repo.write_and_commit("other/b.go", COMPLEX_GO, "add other/b.go");
 
-        let scoped = analyze(&repo.dir.join("sub"), 1000, 20).unwrap();
+        let scoped = analyze(&repo.dir.join("sub"), 1000, 20, false, &[]).unwrap();
         let files: Vec<&str> = scoped.iter().map(|h| h.file.as_str()).collect();
         assert_eq!(files, vec!["sub/a.go"]);
 
-        let unscoped = analyze(&repo.dir, 1000, 20).unwrap();
+        let unscoped = analyze(&repo.dir, 1000, 20, false, &[]).unwrap();
         assert_eq!(unscoped.len(), 2);
     }
 
@@ -327,7 +383,7 @@ mod tests {
         TempGitRepo::run(&repo.dir, &["add", "evil.go"]);
         TempGitRepo::run(&repo.dir, &["commit", "-q", "-m", "add symlink"]);
 
-        let hotspots = analyze(&repo.dir, 1000, 20).unwrap();
+        let hotspots = analyze(&repo.dir, 1000, 20, false, &[]).unwrap();
 
         let _ = std::fs::remove_dir_all(&outside);
         assert!(

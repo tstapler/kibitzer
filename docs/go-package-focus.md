@@ -124,8 +124,50 @@ Provisional, not calibrated. Constants live in `src/go_package_focus.rs`.
 | --- | --- | --- |
 | types per component | 2 | graph-only mode uses 1, and requires at least 2 type nodes in total |
 | minimum type nodes | 4 | the plan proposed 6, but 2 components x 2 types already implies 4, and 6 would reject the decoder/storage case |
-| maximum type nodes | 60 | above it clustering is skipped and an `[informational]` note is emitted |
+| maximum type nodes | 60 | above it type clustering is skipped; an `[informational]` file-level fallback is emitted instead (see "Large packages"). Configurable, see below |
 | size-only | 15 files or 120 symbols | informational only |
+
+### Large packages
+
+Above the type-node cap the report stays informational (never `advisory`) and, instead of
+an empty note, groups the package's files by shared types: two files land in one group when
+they declare, or define methods on, the same type. Each group is a `components` entry labelled
+with its file names. When every file is linked through shared types there are fewer than two
+groups, so no split is suggested and only the "too large to cluster" lead remains. The grouping
+ignores calls between groups, so treat it as a starting point for `split-sim`.
+
+Raise or lower the cap in `.kibitzer/inspect.json`:
+
+```json
+{ "architecture": { "go_package_focus_max_type_nodes": 120 } }
+```
+
+### Package size in hook mode
+
+`go-package-size-hook` is a default check that fires on `PostToolUse` when a saved `.go` file's
+package directory passes 2000 non-test, non-generated lines or 20 files. It reports once per saved
+file at line 1, and saves of `_test.go` files never trigger it. The batch `go-package-size`
+check is separate. Override the thresholds in `.kibitzer/inspect.json` (unknown keys are ignored):
+
+```json
+{ "checks": [{ "name": "go-package-size-hook", "options": { "lines": 3000, "files": 30 } }] }
+```
+
+`architecture hotspots --exclude-tests` and `--exclude-glob <glob>` drop test and generated files
+from the churn report.
+
+### Backtest of the large-package fallback and hook check (2026-12-08)
+
+Against `stapler-squad` (debug build, `--mode combined`): 8 reports, 3 of them above the 60-type
+cap (`server/mcp`, `server/services`, `session`). Before this change all 3 were an empty
+"too large to cluster" note; now they carry 14, 93 and 103 file groups. Most groups are
+single-type files, so the grouping is a starting point rather than a recommendation.
+`split-sim --suggest` on `server/mcp`, `session/mux` and `executor` produced 1-3 candidates
+each with no `method_separated_from_receiver_type` blocker; every candidate was still
+infeasible, for real reasons (build-tagged/platform files, production import cycles).
+`kibitzer check backtest go-package-size-hook`: 15 snapshots, 2 findings, both packages genuinely
+over the limit (9637 lines/48 files, 5548 lines). `architecture hotspots --exclude-tests` removed
+the two `_test.go` entries from a top-8 list.
 
 ### Mode comparison
 
