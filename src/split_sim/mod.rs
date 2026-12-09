@@ -12,6 +12,7 @@ mod cycles;
 mod refs;
 mod scan;
 mod sections;
+pub mod suggest;
 
 #[cfg(test)]
 mod tests;

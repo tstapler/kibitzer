@@ -380,8 +380,12 @@ enum ArchitectureAction {
         /// Package key as it appears in the model (the Go import path).
         package: String,
         /// One part: `NAME=file1.go,file2.go`. Repeat for each part (at least two).
-        #[arg(long = "partition", required = true)]
+        #[arg(long = "partition", required_unless_present = "suggest", conflicts_with = "suggest")]
         partitions: Vec<String>,
+        /// Propose candidate partitions (receiver types kept with their methods) and report
+        /// each one's feasibility, instead of simulating a partition you supply.
+        #[arg(long)]
+        suggest: bool,
         /// Directory to model (the Go module root); partition files are relative to it.
         #[arg(long, default_value = ".")]
         path: PathBuf,
@@ -808,10 +812,11 @@ fn main() -> Result<ExitCode> {
                 ArchitectureAction::SplitSim {
                     package,
                     partitions,
+                    suggest,
                     path,
                     format,
                     max_ref_sites,
-                } => run_split_sim(&path, &package, &partitions, &format, max_ref_sites),
+                } => run_split_sim(&path, &package, &partitions, suggest, &format, max_ref_sites),
             }
         }
         Command::Go { action } => match action {
@@ -1132,6 +1137,7 @@ fn run_split_sim(
     path: &Path,
     package: &str,
     partitions: &[String],
+    suggest: bool,
     format: &str,
     max_ref_sites: usize,
 ) -> Result<ExitCode> {
@@ -1141,11 +1147,20 @@ fn run_split_sim(
         .with_context(|| format!("walking {}", repo_root.display()))?;
     let model = check::build_arch_model_for_check(&repo_root, &files, true)
         .with_context(|| format!("building architecture model for {}", repo_root.display()))?;
-    let result = split_sim::run(&model, package, &specs, &split_sim::SplitSimOpts {
-            max_ref_sites,
-            ..split_sim::SplitSimOpts::default()
-        },
-    );
+    let opts = split_sim::SplitSimOpts {
+        max_ref_sites,
+        ..split_sim::SplitSimOpts::default()
+    };
+    if suggest {
+        let suggestions = split_sim::suggest::suggest(&model, package, &opts);
+        match format {
+            "json" => println!("{}", serde_json::to_string_pretty(&suggestions)?),
+            "text" => print!("{}", split_sim::suggest::render_text(&suggestions)),
+            other => anyhow::bail!("unknown --format '{other}' (expected json or text)"),
+        }
+        return Ok(ExitCode::SUCCESS);
+    }
+    let result = split_sim::run(&model, package, &specs, &opts);
     match format {
         "json" => println!("{}", serde_json::to_string_pretty(&result)?),
         "text" => print!("{}", split_sim::render_text(&result)),

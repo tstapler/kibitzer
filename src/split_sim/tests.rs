@@ -530,3 +530,86 @@ fn cycle_edge_symbols_are_capped_with_an_omitted_count() {
     let full = run_default(&m, &ab());
     assert_eq!(full.cycles[0].edges[0].symbols_omitted, 0);
 }
+
+fn lib_model(tag: &str, files: &[(&str, &str)]) -> (PathBuf, ArchModel) {
+    let dir = std::env::temp_dir().join(format!("kibitzer-suggest-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("lib")).unwrap();
+    std::fs::write(dir.join("go.mod"), "module ex.com/ss\n\ngo 1.21\n").unwrap();
+    for (name, body) in files {
+        std::fs::write(dir.join("lib").join(name), body).unwrap();
+    }
+    let m = model(&dir, true);
+    (dir, m)
+}
+
+const SERVER: &str = "package lib\n\ntype Server struct{ n int }\n\nfunc (s *Server) Start() int { return s.n }\n";
+const CLIENT: &str = "package lib\n\ntype Client struct{ n int }\n\nfunc (c *Client) Dial() int { return c.n }\n";
+
+#[test]
+fn suggest_groups_files_by_receiver_type_and_checks_feasibility() {
+    let (dir, m) = lib_model(
+        "two",
+        &[
+            ("server.go", SERVER),
+            ("server_extra.go", "package lib\n\nfunc (s *Server) Stop() {}\n"),
+            ("client.go", CLIENT),
+            ("server_test.go", "package lib\n"),
+        ],
+    );
+    let r = suggest::suggest(&m, PKG, &SplitSimOpts::default());
+    assert!(!r.candidates.is_empty(), "{:?}", r.notes);
+    let c = &r.candidates[0];
+    assert_eq!(c.partitions.len(), 2);
+    let with_server = c
+        .partitions
+        .iter()
+        .find(|p| p.files.contains(&"server.go".to_string()))
+        .unwrap();
+    assert!(with_server.files.contains(&"server_extra.go".to_string()));
+    assert!(!with_server.files.contains(&"server_test.go".to_string()));
+    assert!(c.result.abstained.is_none(), "{:?}", c.result.abstained);
+    assert!(
+        c.result
+            .blockers
+            .iter()
+            .all(|b| b.kind != "method_separated_from_receiver_type")
+    );
+    let text = suggest::render_text(&r);
+    let block = text.split("--- candidate 1").nth(1).unwrap();
+    let first = block.lines().nth(1).unwrap();
+    assert!(first.starts_with("FEASIBLE") || first.contains("BLOCKER"), "{first}");
+    assert!(block.find("FEASIBLE").or(block.find("BLOCKER")) < block.find("--partition"));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn suggest_reports_a_note_when_one_type_spans_every_file() {
+    let (dir, m) = lib_model(
+        "one",
+        &[
+            ("a.go", SERVER),
+            ("b.go", "package lib\n\nfunc (s *Server) Stop() {}\n"),
+        ],
+    );
+    let r = suggest::suggest(&m, PKG, &SplitSimOpts::default());
+    assert!(r.candidates.is_empty());
+    assert!(r.notes.iter().any(|n| n.contains("cohesive")));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn suggest_puts_function_only_files_in_a_helpers_part() {
+    let (dir, m) = lib_model(
+        "helpers",
+        &[
+            ("server.go", SERVER),
+            ("client.go", CLIENT),
+            ("util.go", "package lib\n\nfunc Util() int { return 1 }\n"),
+        ],
+    );
+    let r = suggest::suggest(&m, PKG, &SplitSimOpts::default());
+    let c = &r.candidates[0];
+    assert!(c.partitions.iter().any(|p| p.name == "helpers" && p.files == ["util.go"]));
+    let _ = std::fs::remove_dir_all(dir);
+}
