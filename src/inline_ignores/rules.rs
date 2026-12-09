@@ -112,6 +112,7 @@ pub(crate) const RULES: &[RuleInfo] = &[
     rule("single-call-site-delegation", OwnerMatch::Unowned),
     rule("god-class", OwnerMatch::Unowned),
     rule("go-package-focus", OwnerMatch::Unowned),
+    rule("go-package-size", OwnerMatch::Prefix("go-package-size")),
     rule("isp-fat-interface", OwnerMatch::Unowned),
     rule("remove-middle-man", OwnerMatch::Unowned),
     rule("encapsulate-variable", OwnerMatch::Unowned),

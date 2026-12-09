@@ -140,6 +140,11 @@ pub const GAPS: &[Gap] = &[
         status: Status::Planned,
         rationale: "Go package aggregate size; Rust has `rust-file-size` per file but no crate/module aggregate yet.",
     },
+    Gap {
+        check: "go-package-size-hook",
+        status: Status::Planned,
+        rationale: "Hook-mode twin of `go-package-size`; no Rust crate/module aggregate yet.",
+    },
 ];
 
 /// Per-language variants of one concept are not gaps: they map to the Rust-scoped check named

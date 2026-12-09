@@ -1,0 +1,190 @@
+//! Hook-mode package size check: the batch-only `go-package-size` (an architecture checker)
+//! cannot run on `PostToolUse`, so this per-file `Checker` sums the saved file's package
+//! directory instead. Test files are skipped as the trigger, since the sum already ignores them.
+
+use std::path::Path;
+
+use anyhow::Result;
+
+use crate::checker::{CheckContext, Checker, Finding, Language};
+use crate::checkers::file_size::is_generated;
+
+const DEFAULT_MAX_LINES: usize = 2000;
+const DEFAULT_MAX_FILES: usize = 20;
+
+pub struct GoPackageSizeHookChecker {
+    max_lines: usize,
+    max_files: usize,
+}
+
+impl Default for GoPackageSizeHookChecker {
+    fn default() -> Self {
+        Self {
+            max_lines: DEFAULT_MAX_LINES,
+            max_files: DEFAULT_MAX_FILES,
+        }
+    }
+}
+
+/// Non-test, non-generated `.go` files directly in `dir`, as `(file count, line count)`.
+fn package_totals(dir: &Path) -> (usize, usize) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return (0, 0);
+    };
+    let mut files = 0;
+    let mut lines = 0;
+    for path in entries.flatten().map(|e| e.path()) {
+        let is_source = path.extension().is_some_and(|e| e == "go")
+            && !path.to_string_lossy().ends_with("_test.go");
+        if !is_source {
+            continue;
+        }
+        let Ok(source) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        if is_generated(&source) {
+            continue;
+        }
+        files += 1;
+        lines += source.lines().count();
+    }
+    (files, lines)
+}
+
+impl Checker for GoPackageSizeHookChecker {
+    fn name(&self) -> &str {
+        "go-package-size-hook"
+    }
+
+    fn description(&self) -> &str {
+        "flags a Go package whose directory grows past a line or file-count threshold (hook mode)"
+    }
+
+    fn language(&self) -> Option<Language> {
+        None
+    }
+
+    fn file_globs(&self) -> &[&str] {
+        &["**/*.go"]
+    }
+
+    fn check(&self, file: &Path, _ctx: &CheckContext) -> Result<Vec<Finding>> {
+        if file.to_string_lossy().ends_with("_test.go") {
+            return Ok(Vec::new());
+        }
+        let dir = match file.parent() {
+            Some(p) if !p.as_os_str().is_empty() => p,
+            _ => Path::new("."),
+        };
+        let (files, lines) = package_totals(dir);
+        if lines <= self.max_lines && files <= self.max_files {
+            return Ok(Vec::new());
+        }
+        Ok(vec![Finding {
+            line: 1,
+            message: format!(
+                "[go-package-size] package in {} has {lines} lines across {files} files \
+                 (thresholds: lines={}, files={}) — consider splitting it (see `kibitzer architecture split-sim --help`)",
+                dir.display(),
+                self.max_lines,
+                self.max_files
+            ),
+        }])
+    }
+
+    /// `options`: `{"lines": N, "files": M}`; absent or non-numeric keys keep the defaults and
+    /// unknown keys are ignored.
+    fn configure(&self, options: &serde_json::Value) -> Result<Option<Box<dyn Checker>>> {
+        let read = |key: &str, default: usize| {
+            options
+                .get(key)
+                .and_then(serde_json::Value::as_u64)
+                .map_or(default, |n| n as usize)
+        };
+        Ok(Some(Box::new(Self {
+            max_lines: read("lines", DEFAULT_MAX_LINES),
+            max_files: read("files", DEFAULT_MAX_FILES),
+        })))
+    }
+}
+
+inventory::submit! {
+    crate::checker::CheckerFactory(|| vec![Box::new(GoPackageSizeHookChecker::default()) as Box<dyn Checker>])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pkg_dir(tag: &str, files: &[(&str, usize)]) -> std::path::PathBuf {
+        let dir = crate::test_support::unique_temp_dir(tag);
+        for (name, lines) in files {
+            std::fs::write(dir.join(name), "package p\n".repeat(*lines)).unwrap();
+        }
+        dir
+    }
+
+    fn run(checker: &dyn Checker, file: &Path) -> Vec<Finding> {
+        checker
+            .check(file, &CheckContext { source: "", tree: None })
+            .unwrap()
+    }
+
+    #[test]
+    fn flags_a_package_over_the_line_threshold() {
+        let dir = pkg_dir("gpsh-over", &[("a.go", 1500), ("b.go", 600)]);
+        let findings = run(&GoPackageSizeHookChecker::default(), &dir.join("a.go"));
+        assert_eq!(findings.len(), 1);
+        assert!(findings[0].message.contains("2100 lines across 2 files"));
+    }
+
+    #[test]
+    fn ignores_a_package_under_both_thresholds() {
+        let dir = pkg_dir("gpsh-under", &[("a.go", 1000), ("b.go", 500)]);
+        assert!(run(&GoPackageSizeHookChecker::default(), &dir.join("a.go")).is_empty());
+    }
+
+    #[test]
+    fn flags_a_package_over_the_file_threshold() {
+        let names: Vec<String> = (0..21).map(|i| format!("f{i}.go")).collect();
+        let files: Vec<(&str, usize)> = names.iter().map(|n| (n.as_str(), 1)).collect();
+        let dir = pkg_dir("gpsh-files", &files);
+        assert_eq!(run(&GoPackageSizeHookChecker::default(), &dir.join("f0.go")).len(), 1);
+    }
+
+    #[test]
+    fn test_files_neither_trigger_nor_count() {
+        let dir = pkg_dir("gpsh-tests", &[("a.go", 1500), ("a_test.go", 1500)]);
+        let checker = GoPackageSizeHookChecker::default();
+        assert!(run(&checker, &dir.join("a_test.go")).is_empty());
+        assert!(run(&checker, &dir.join("a.go")).is_empty());
+    }
+
+    #[test]
+    fn generated_files_do_not_count() {
+        let dir = pkg_dir("gpsh-gen", &[("a.go", 1500)]);
+        let generated = format!("// Code generated by x. DO NOT EDIT.\n{}", "package p\n".repeat(900));
+        std::fs::write(dir.join("gen.go"), generated).unwrap();
+        assert!(run(&GoPackageSizeHookChecker::default(), &dir.join("a.go")).is_empty());
+    }
+
+    #[test]
+    fn options_override_thresholds_and_unknown_keys_are_ignored() {
+        let dir = pkg_dir("gpsh-cfg", &[("a.go", 1500), ("b.go", 600)]);
+        let raised = GoPackageSizeHookChecker::default()
+            .configure(&serde_json::json!({"lines": 3000, "bogus": true}))
+            .unwrap()
+            .unwrap();
+        assert!(run(raised.as_ref(), &dir.join("a.go")).is_empty());
+        let lowered = GoPackageSizeHookChecker::default()
+            .configure(&serde_json::json!({"files": 1}))
+            .unwrap()
+            .unwrap();
+        assert_eq!(run(lowered.as_ref(), &dir.join("a.go")).len(), 1);
+    }
+
+    #[test]
+    fn is_registered_by_name() {
+        assert!(crate::checker::lookup("go-package-size-hook").is_some());
+    }
+}

@@ -142,6 +142,17 @@ Raise or lower the cap in `.kibitzer/inspect.json`:
 { "architecture": { "go_package_focus_max_type_nodes": 120 } }
 ```
 
+### Package size in hook mode
+
+`go-package-size-hook` is a default check that fires on `PostToolUse` when a saved `.go` file's
+package directory passes 2000 non-test, non-generated lines or 20 files. It reports once per saved
+file at line 1, and saves of `_test.go` files never trigger it. The batch `go-package-size`
+check is separate. Override the thresholds in `.kibitzer/inspect.json` (unknown keys are ignored):
+
+```json
+{ "checks": [{ "name": "go-package-size-hook", "options": { "lines": 3000, "files": 30 } }] }
+```
+
 `architecture hotspots --exclude-tests` and `--exclude-glob <glob>` drop test and generated files
 from the churn report.
 

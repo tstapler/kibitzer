@@ -50,3 +50,4 @@ Checks for other languages with no Rust counterpart. N/A is intentional; Planned
 | `java-lost-exception-cause` | Planned | Analogue is `map_err(|_| NewError)` dropping the source error; no Rust port yet. |
 | `parameter-object` | Planned | Parameter data exists for Go and TypeScript only (docs/parameter-object-false-positives.md); Rust function parameters are not extracted into the architecture model yet. |
 | `go-package-size` | Planned | Go package aggregate size; Rust has `rust-file-size` per file but no crate/module aggregate yet. |
+| `go-package-size-hook` | Planned | Hook-mode twin of `go-package-size`; no Rust crate/module aggregate yet. |
