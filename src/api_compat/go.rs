@@ -64,7 +64,10 @@ fn result_of(node: Node, src: &str) -> Option<String> {
             return clean(r, src);
         }
         // Rebuilt from the entries so a trailing comma or line breaks don't read as a change.
-        let items: Vec<String> = named_children(r).into_iter().map(|p| clean(p, src)).collect();
+        let items: Vec<String> = named_children(r)
+            .into_iter()
+            .map(|p| clean(p, src))
+            .collect();
         format!("({})", items.join(", "))
     })
 }
