@@ -132,7 +132,8 @@ Provisional, not calibrated. Constants live in `src/go_package_focus.rs`.
 Above the type-node cap the report stays informational (never `advisory`) and, instead of
 an empty note, groups the package's files by shared types: two files land in one group when
 they declare, or define methods on, the same type. Each group is a `components` entry labelled
-with its file names. When every file is linked through shared types there are fewer than two
+with its file names; files declaring no types form their own group, labelled with the
+prefix `(files declaring no types) `. When every file is linked through shared types there are fewer than two
 groups, so no split is suggested and only the "too large to cluster" lead remains. The grouping
 ignores calls between groups, so treat it as a starting point for `split-sim`.
 

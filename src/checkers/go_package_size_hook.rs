@@ -238,6 +238,15 @@ mod tests {
     }
 
     #[test]
+    fn oversized_file_counts_toward_files_but_not_lines() {
+        let dir = pkg_dir("gpsh-toolarge", &[("a.go", 10)]);
+        let big = std::fs::File::create(dir.join("big.go")).unwrap();
+        big.set_len(crate::checker::MAX_NATIVE_CHECK_BYTES + 1)
+            .unwrap();
+        assert_eq!(package_totals(&dir), (2, 10));
+    }
+
+    #[test]
     fn is_registered_by_name() {
         assert!(crate::checker::lookup("go-package-size-hook").is_some());
     }

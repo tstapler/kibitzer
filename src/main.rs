@@ -928,14 +928,18 @@ fn run_go_build_cost(dir: &Path) -> Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
+fn resolve_max_type_nodes(dir: &Path) -> Result<usize> {
+    Ok(config::find_config(dir)?
+        .and_then(|(cfg, _)| cfg.architecture.go_package_focus_max_type_nodes)
+        .unwrap_or(go_package_focus::DEFAULT_MAX_TYPE_NODES))
+}
+
 fn run_go_package_focus(dir: &Path, mode: go_package_focus::EvidenceMode) -> Result<ExitCode> {
     let files =
         check::walk_and_collect_files(dir).with_context(|| format!("walking {}", dir.display()))?;
     let model = check::build_arch_model_for_check(dir, &files, true)
         .with_context(|| format!("building architecture model for {}", dir.display()))?;
-    let max_type_nodes = config::find_config(dir)?
-        .and_then(|(cfg, _)| cfg.architecture.go_package_focus_max_type_nodes)
-        .unwrap_or(go_package_focus::DEFAULT_MAX_TYPE_NODES);
+    let max_type_nodes = resolve_max_type_nodes(dir)?;
     println!(
         "{}",
         serde_json::to_string_pretty(&go_package_focus::analyze_with_cap(
@@ -1568,5 +1572,28 @@ mod architecture_cli_tests {
 
         let exit = run_duplicates_cli(&repo.dir).unwrap();
         assert_eq!(exit, ExitCode::SUCCESS);
+    }
+}
+
+#[cfg(test)]
+mod go_package_focus_cap_tests {
+    use super::*;
+
+    #[test]
+    fn resolve_max_type_nodes_reads_config_or_defaults() {
+        let dir = crate::test_support::unique_temp_dir("main-gpf-cap-cfg");
+        std::fs::create_dir_all(dir.join(".kibitzer")).unwrap();
+        std::fs::write(
+            dir.join(".kibitzer/inspect.json"),
+            r#"{"architecture":{"go_package_focus_max_type_nodes":5}}"#,
+        )
+        .unwrap();
+        assert_eq!(resolve_max_type_nodes(&dir).unwrap(), 5);
+
+        let bare = crate::test_support::unique_temp_dir("main-gpf-cap-none");
+        assert_eq!(
+            resolve_max_type_nodes(&bare).unwrap(),
+            go_package_focus::DEFAULT_MAX_TYPE_NODES
+        );
     }
 }

@@ -442,6 +442,13 @@ impl std::fmt::Debug for GrammarCache {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reports_whole_file_findings_is_true_only_for_opted_in_checkers() {
+        assert!(reports_whole_file_findings("go-package-size-hook"));
+        assert!(!reports_whole_file_findings("primitive-obsession"));
+        assert!(!reports_whole_file_findings("no-such"));
+    }
     use std::cell::Cell;
     use std::path::PathBuf;
 

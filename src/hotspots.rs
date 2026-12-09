@@ -176,6 +176,23 @@ mod tests {
         assert!(!is_excluded("pkg/a.go", false, &["?".repeat(30_000)]));
     }
 
+    #[test]
+    fn glob_length_limit_is_inclusive() {
+        let at_limit = "a".repeat(MAX_GLOB_LEN);
+        let over_limit = "a".repeat(MAX_GLOB_LEN + 1);
+        assert_eq!(MAX_GLOB_LEN, 512);
+        assert!(is_excluded(
+            &at_limit,
+            false,
+            std::slice::from_ref(&at_limit)
+        ));
+        assert!(!is_excluded(
+            &over_limit,
+            false,
+            std::slice::from_ref(&over_limit)
+        ));
+    }
+
     struct TempGitRepo {
         dir: std::path::PathBuf,
     }
