@@ -265,7 +265,16 @@ fn repo_wide_baseline_cleans_up_snapshot_dir_when_archive_fails_to_spawn() {
     let result = check_against_git_head_repo(&repo_wide_bad_marker_check(), &missing_repo_root);
     assert_eq!(result, None);
 
-    let after = list_matching();
+    // Other tests in this process snapshot concurrently and clean up right after, so give
+    // those in-flight dirs a moment to vanish; a real leak never does.
+    let mut after = list_matching();
+    for _ in 0..50 {
+        if after.is_subset(&before) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        after = list_matching();
+    }
     assert!(
         after.is_subset(&before),
         "check_against_git_head_repo leaked a snapshot dir on spawn failure: {:?}",
