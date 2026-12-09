@@ -333,7 +333,11 @@ fn assign(
             }
         }
     }
-    let first_part = specs.iter().map(|s| s.name.as_str()).min().unwrap_or_default();
+    let first_part = specs
+        .iter()
+        .map(|s| s.name.as_str())
+        .min()
+        .unwrap_or_default();
     let notes = auto_assign_tests(&pkg_files, &mut file_part, first_part, read);
     let unassigned: Vec<&String> = pkg_files
         .iter()

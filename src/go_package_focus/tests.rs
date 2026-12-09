@@ -362,16 +362,34 @@ fn large_package_with_disjoint_files_gets_file_level_components() {
     let model = model_of(
         "gpf-large-files",
         &[
-            ("big/a.go", &format!("package big\n\n{}", many_types("A", 35))),
-            ("big/b.go", &format!("package big\n\n{}", many_types("B", 35))),
+            (
+                "big/a.go",
+                &format!("package big\n\n{}", many_types("A", 35)),
+            ),
+            (
+                "big/b.go",
+                &format!("package big\n\n{}", many_types("B", 35)),
+            ),
         ],
     );
     let reports = analyze(&model, EvidenceMode::Combined);
     assert_eq!(reports.len(), 1);
     assert_eq!(reports[0].level, Level::Informational);
-    assert_eq!(reports[0].components.len(), 2, "{:?}", reports[0].components);
-    let labels: Vec<&str> = reports[0].components.iter().map(|c| c.label.as_str()).collect();
-    assert!(labels.contains(&"a.go") && labels.contains(&"b.go"), "{labels:?}");
+    assert_eq!(
+        reports[0].components.len(),
+        2,
+        "{:?}",
+        reports[0].components
+    );
+    let labels: Vec<&str> = reports[0]
+        .components
+        .iter()
+        .map(|c| c.label.as_str())
+        .collect();
+    assert!(
+        labels.contains(&"a.go") && labels.contains(&"b.go"),
+        "{labels:?}"
+    );
 }
 
 #[test]
@@ -379,7 +397,10 @@ fn large_package_sharing_a_receiver_type_across_files_is_one_group() {
     let model = model_of(
         "gpf-large-shared",
         &[
-            ("big/a.go", &format!("package big\n\n{}", many_types("A", 61))),
+            (
+                "big/a.go",
+                &format!("package big\n\n{}", many_types("A", 61)),
+            ),
             ("big/b.go", "package big\n\nfunc (t *A0) Extra() {}\n"),
         ],
     );
@@ -394,8 +415,14 @@ fn severity_gate_does_not_upgrade_informational() {
     let model = model_of(
         "gpf-large-severity",
         &[
-            ("big/a.go", &format!("package big\n\n{}", many_types("A", 35))),
-            ("big/b.go", &format!("package big\n\n{}", many_types("B", 35))),
+            (
+                "big/a.go",
+                &format!("package big\n\n{}", many_types("A", 35)),
+            ),
+            (
+                "big/b.go",
+                &format!("package big\n\n{}", many_types("B", 35)),
+            ),
         ],
     );
     let findings = run(&model, EvidenceMode::Combined);
@@ -407,14 +434,25 @@ fn severity_gate_does_not_upgrade_informational() {
 fn configured_type_node_cap_is_honored() {
     let model = model_of(
         "gpf-cap-config",
-        &[("big/a.go", &format!("package big\n\n{}", many_types("A", 10)))],
+        &[(
+            "big/a.go",
+            &format!("package big\n\n{}", many_types("A", 10)),
+        )],
     );
     let low = ArchitectureConfig {
         go_package_focus_max_type_nodes: Some(5),
         ..ArchitectureConfig::default()
     };
     let findings = GoPackageFocusChecker::default().check(&model, &low);
-    assert!(findings.iter().any(|f| f.message.contains("too large to cluster")));
+    assert!(
+        findings
+            .iter()
+            .any(|f| f.message.contains("too large to cluster"))
+    );
     let default_findings = run(&model, EvidenceMode::Combined);
-    assert!(default_findings.iter().all(|f| !f.message.contains("too large to cluster")));
+    assert!(
+        default_findings
+            .iter()
+            .all(|f| !f.message.contains("too large to cluster"))
+    );
 }

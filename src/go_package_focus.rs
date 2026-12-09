@@ -205,7 +205,13 @@ fn analyze_package(
 
     let mut graph = TypeGraph::build(model, pkg, &symbols);
     if graph.type_count() > max_type_nodes {
-        return Some(too_large_report(model, pkg, &graph, &symbols, max_type_nodes));
+        return Some(too_large_report(
+            model,
+            pkg,
+            &graph,
+            &symbols,
+            max_type_nodes,
+        ));
     }
     let (min_types, min_total) = match mode {
         EvidenceMode::GraphOnly => (1, 2),
@@ -693,6 +699,7 @@ fn file_clusters(symbols: &[&SymbolNode]) -> Vec<Component> {
     let index: HashMap<&std::path::Path, usize> =
         files.iter().enumerate().map(|(i, f)| (*f, i)).collect();
     let mut parent: Vec<usize> = (0..files.len()).collect();
+    let mut typed = vec![false; files.len()];
     let mut first_file_of_type: HashMap<&str, usize> = HashMap::new();
     for sym in symbols {
         let owner = match sym.kind {
@@ -702,8 +709,16 @@ fn file_clusters(symbols: &[&SymbolNode]) -> Vec<Component> {
         };
         let Some(owner) = owner else { continue };
         let file = index[sym.file.as_path()];
+        typed[file] = true;
         let first = *first_file_of_type.entry(owner).or_insert(file);
         crate::union_find::union(&mut parent, first, file);
+    }
+    // Files declaring no type and owning no method constrain nothing: one shared group.
+    let loose_root = typed.iter().position(|t| !t);
+    if let Some(first_loose) = loose_root {
+        for i in (first_loose..files.len()).filter(|&i| !typed[i]) {
+            crate::union_find::union(&mut parent, first_loose, i);
+        }
     }
     let mut groups: BTreeMap<usize, Component> = BTreeMap::new();
     for sym in symbols {
@@ -723,7 +738,9 @@ fn file_clusters(symbols: &[&SymbolNode]) -> Vec<Component> {
     let mut files_by_root: BTreeMap<usize, Vec<String>> = BTreeMap::new();
     for (i, f) in files.iter().enumerate() {
         let root = crate::union_find::root(&mut parent, i);
-        let name = f.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+        let name = f
+            .file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
         files_by_root.entry(root).or_default().push(name);
     }
     let mut out: Vec<Component> = groups
@@ -736,6 +753,11 @@ fn file_clusters(symbols: &[&SymbolNode]) -> Vec<Component> {
             c
         })
         .collect();
-    out.sort_by(|a, b| b.symbols.len().cmp(&a.symbols.len()).then_with(|| a.label.cmp(&b.label)));
+    out.sort_by(|a, b| {
+        b.symbols
+            .len()
+            .cmp(&a.symbols.len())
+            .then_with(|| a.label.cmp(&b.label))
+    });
     out
 }

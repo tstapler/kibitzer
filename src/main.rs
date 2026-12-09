@@ -91,7 +91,11 @@ use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 
 #[derive(Parser)]
-#[command(name = "kibitzer", about = "Cross-language code/doc inspection", version)]
+#[command(
+    name = "kibitzer",
+    about = "Cross-language code/doc inspection",
+    version
+)]
 struct Cli {
     #[command(subcommand)]
     command: Command,
@@ -380,7 +384,11 @@ enum ArchitectureAction {
         /// Package key as it appears in the model (the Go import path).
         package: String,
         /// One part: `NAME=file1.go,file2.go`. Repeat for each part (at least two).
-        #[arg(long = "partition", required_unless_present = "suggest", conflicts_with = "suggest")]
+        #[arg(
+            long = "partition",
+            required_unless_present = "suggest",
+            conflicts_with = "suggest"
+        )]
         partitions: Vec<String>,
         /// Propose candidate partitions (receiver types kept with their methods) and report
         /// each one's feasibility, instead of simulating a partition you supply.
@@ -816,7 +824,14 @@ fn main() -> Result<ExitCode> {
                     path,
                     format,
                     max_ref_sites,
-                } => run_split_sim(&path, &package, &partitions, suggest, &format, max_ref_sites),
+                } => run_split_sim(
+                    &path,
+                    &package,
+                    &partitions,
+                    suggest,
+                    &format,
+                    max_ref_sites,
+                ),
             }
         }
         Command::Go { action } => match action {
@@ -1147,10 +1162,7 @@ fn run_split_sim(
         .with_context(|| format!("walking {}", repo_root.display()))?;
     let model = check::build_arch_model_for_check(&repo_root, &files, true)
         .with_context(|| format!("building architecture model for {}", repo_root.display()))?;
-    let opts = split_sim::SplitSimOpts {
-        max_ref_sites,
-        ..split_sim::SplitSimOpts::default()
-    };
+    let opts = split_sim::SplitSimOpts { max_ref_sites };
     if suggest {
         let suggestions = split_sim::suggest::suggest(&model, package, &opts);
         match format {

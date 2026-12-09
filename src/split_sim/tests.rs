@@ -473,7 +473,10 @@ fn run_default(m: &ArchModel, parts: &[PartitionSpec]) -> SplitSimResult {
 fn unlisted_test_file_follows_its_source_file() {
     let (dir, m) = fixture_with_extra_lib_files(
         "stem",
-        &[("a_test.go", "package lib\n"), ("b_test.go", "package lib\n")],
+        &[
+            ("a_test.go", "package lib\n"),
+            ("b_test.go", "package lib\n"),
+        ],
     );
     let r = run_default(&m, &ab());
     assert!(r.abstained.is_none(), "{:?}", r.abstained);
@@ -505,15 +508,26 @@ fn orphan_and_external_test_files_are_noted_not_abstained() {
     let r = run_default(&m, &ab());
     assert!(r.abstained.is_none(), "{:?}", r.abstained);
     let notes = r.coverage.notes.join("\n");
-    assert!(notes.contains("zzz_integration_test.go: no matching source file"), "{notes}");
-    assert!(notes.contains("external test file") && notes.contains("a_test.go"), "{notes}");
-    assert!(r.parts["P1"].iter().any(|f| f.ends_with("zzz_integration_test.go")));
+    assert!(
+        notes.contains("zzz_integration_test.go: no matching source file"),
+        "{notes}"
+    );
+    assert!(
+        notes.contains("external test file") && notes.contains("a_test.go"),
+        "{notes}"
+    );
+    assert!(
+        r.parts["P1"]
+            .iter()
+            .any(|f| f.ends_with("zzz_integration_test.go"))
+    );
     let _ = std::fs::remove_dir_all(dir);
 }
 
 #[test]
 fn unassigned_source_file_still_abstains_even_with_test_files() {
-    let (dir, m) = fixture_with_extra_lib_files("unassigned-src", &[("b_test.go", "package lib\n")]);
+    let (dir, m) =
+        fixture_with_extra_lib_files("unassigned-src", &[("b_test.go", "package lib\n")]);
     let r = run_default(&m, &[spec("P1", &["a.go"]), spec("P2", &["a.go"])]);
     assert!(r.abstained.is_some());
     let _ = std::fs::remove_dir_all(dir);
@@ -543,8 +557,10 @@ fn lib_model(tag: &str, files: &[(&str, &str)]) -> (PathBuf, ArchModel) {
     (dir, m)
 }
 
-const SERVER: &str = "package lib\n\ntype Server struct{ n int }\n\nfunc (s *Server) Start() int { return s.n }\n";
-const CLIENT: &str = "package lib\n\ntype Client struct{ n int }\n\nfunc (c *Client) Dial() int { return c.n }\n";
+const SERVER: &str =
+    "package lib\n\ntype Server struct{ n int }\n\nfunc (s *Server) Start() int { return s.n }\n";
+const CLIENT: &str =
+    "package lib\n\ntype Client struct{ n int }\n\nfunc (c *Client) Dial() int { return c.n }\n";
 
 #[test]
 fn suggest_groups_files_by_receiver_type_and_checks_feasibility() {
@@ -552,7 +568,10 @@ fn suggest_groups_files_by_receiver_type_and_checks_feasibility() {
         "two",
         &[
             ("server.go", SERVER),
-            ("server_extra.go", "package lib\n\nfunc (s *Server) Stop() {}\n"),
+            (
+                "server_extra.go",
+                "package lib\n\nfunc (s *Server) Stop() {}\n",
+            ),
             ("client.go", CLIENT),
             ("server_test.go", "package lib\n"),
         ],
@@ -578,7 +597,10 @@ fn suggest_groups_files_by_receiver_type_and_checks_feasibility() {
     let text = suggest::render_text(&r);
     let block = text.split("--- candidate 1").nth(1).unwrap();
     let first = block.lines().nth(1).unwrap();
-    assert!(first.starts_with("FEASIBLE") || first.contains("BLOCKER"), "{first}");
+    assert!(
+        first.starts_with("FEASIBLE") || first.contains("BLOCKER"),
+        "{first}"
+    );
     assert!(block.find("FEASIBLE").or(block.find("BLOCKER")) < block.find("--partition"));
     let _ = std::fs::remove_dir_all(dir);
 }
@@ -610,6 +632,10 @@ fn suggest_puts_function_only_files_in_a_helpers_part() {
     );
     let r = suggest::suggest(&m, PKG, &SplitSimOpts::default());
     let c = &r.candidates[0];
-    assert!(c.partitions.iter().any(|p| p.name == "helpers" && p.files == ["util.go"]));
+    assert!(
+        c.partitions
+            .iter()
+            .any(|p| p.name == "helpers" && p.files == ["util.go"])
+    );
     let _ = std::fs::remove_dir_all(dir);
 }

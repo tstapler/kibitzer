@@ -156,6 +156,19 @@ check is separate. Override the thresholds in `.kibitzer/inspect.json` (unknown 
 `architecture hotspots --exclude-tests` and `--exclude-glob <glob>` drop test and generated files
 from the churn report.
 
+### Backtest of the large-package fallback and hook check (2026-12-08)
+
+Against `stapler-squad` (debug build, `--mode combined`): 8 reports, 3 of them above the 60-type
+cap (`server/mcp`, `server/services`, `session`). Before this change all 3 were an empty
+"too large to cluster" note; now they carry 14, 93 and 103 file groups. Most groups are
+single-type files, so the grouping is a starting point rather than a recommendation.
+`split-sim --suggest` on `server/mcp`, `session/mux` and `executor` produced 1-3 candidates
+each with no `method_separated_from_receiver_type` blocker; every candidate was still
+infeasible, for real reasons (build-tagged/platform files, production import cycles).
+`kibitzer check backtest go-package-size-hook`: 15 snapshots, 2 findings, both packages genuinely
+over the limit (9637 lines/48 files, 5548 lines). `architecture hotspots --exclude-tests` removed
+the two `_test.go` entries from a top-8 list.
+
 ### Mode comparison
 
 Fixtures (`testdata/dogfood-architecture/`):

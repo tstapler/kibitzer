@@ -159,7 +159,11 @@ mod tests {
         assert!(is_excluded("pkg/a_test.go", true, &[]));
         assert!(!is_excluded("pkg/a_test.go", false, &[]));
         assert!(is_excluded("gen/x.go", false, &["gen/**".to_string()]));
-        assert!(!is_excluded("pkg/a.go", false, &["gen/**".to_string(), "[".to_string()]));
+        assert!(!is_excluded(
+            "pkg/a.go",
+            false,
+            &["gen/**".to_string(), "[".to_string()]
+        ));
         assert!(!is_excluded("pkg/a.go", false, &["!pkg/a.go".to_string()]));
     }
 

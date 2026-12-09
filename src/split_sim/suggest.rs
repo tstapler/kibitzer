@@ -90,7 +90,11 @@ fn part_name(files: &[String], taken: &mut BTreeSet<String>) -> String {
         .first()
         .map(|f| bare(f).trim_end_matches(".go").to_string())
         .unwrap_or_default();
-    let mut name = if stem.is_empty() { "part".to_string() } else { stem };
+    let mut name = if stem.is_empty() {
+        "part".to_string()
+    } else {
+        stem
+    };
     while !taken.insert(name.clone()) {
         name.push('_');
     }
@@ -113,7 +117,8 @@ pub fn suggest(model: &ArchModel, package: &str, opts: &SplitSimOpts) -> Suggest
         notes: Vec::new(),
     };
     let Some((groups, loose)) = receiver_groups(model, package) else {
-        out.notes.push(format!("package {package} is not in the model"));
+        out.notes
+            .push(format!("package {package} is not in the model"));
         return out;
     };
     if groups.len() < 2 {
@@ -130,7 +135,12 @@ pub fn suggest(model: &ArchModel, package: &str, opts: &SplitSimOpts) -> Suggest
     }
     proposals.push(("one part per receiver-type group".into(), all));
     if groups.len() > 2 {
-        let rest: Vec<String> = groups[1..].iter().flatten().chain(&loose).cloned().collect();
+        let rest: Vec<String> = groups[1..]
+            .iter()
+            .flatten()
+            .chain(&loose)
+            .cloned()
+            .collect();
         proposals.push((
             "largest receiver-type group vs. everything else".into(),
             vec![groups[0].clone(), rest],
@@ -142,7 +152,10 @@ pub fn suggest(model: &ArchModel, package: &str, opts: &SplitSimOpts) -> Suggest
         with_helpers.push(rest);
         with_helpers.push(loose.clone());
         if groups.len() > 2 {
-            proposals.push(("types in two parts, free-function files in a third".into(), with_helpers));
+            proposals.push((
+                "types in two parts, free-function files in a third".into(),
+                with_helpers,
+            ));
         }
     }
     for (label, parts) in proposals.into_iter().take(MAX_CANDIDATES) {
@@ -183,14 +196,30 @@ pub fn render_text(r: &SuggestResult) -> String {
         } else if c.result.feasible {
             "FEASIBLE: no hard blockers, no production cycles".to_string()
         } else {
-            let mut why: Vec<String> = c
+            let mut kinds: BTreeMap<&str, usize> = BTreeMap::new();
+            for b in c
                 .result
                 .blockers
                 .iter()
                 .filter(|b| b.severity == super::BlockerSeverity::Hard)
-                .map(|b| b.kind.clone())
+            {
+                *kinds.entry(b.kind.as_str()).or_default() += 1;
+            }
+            let mut why: Vec<String> = kinds
+                .into_iter()
+                .map(|(kind, n)| {
+                    if n > 1 {
+                        format!("{kind} x{n}")
+                    } else {
+                        kind.to_string()
+                    }
+                })
                 .collect();
-            if c.result.cycles.iter().any(|c| c.severity == super::CycleSeverity::Production) {
+            if c.result
+                .cycles
+                .iter()
+                .any(|c| c.severity == super::CycleSeverity::Production)
+            {
                 why.push("production import cycle".into());
             }
             format!("NOT FEASIBLE: BLOCKER: {}", why.join(", "))
