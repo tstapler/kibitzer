@@ -928,14 +928,20 @@ fn run_go_build_cost(dir: &Path) -> Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
+/// `architecture.go_package_focus_max_type_nodes` from the `.kibitzer/inspect.json` governing
+/// `dir`, or the built-in default.
+fn configured_max_type_nodes(dir: &Path) -> Result<usize> {
+    Ok(config::find_config(dir)?
+        .and_then(|(cfg, _)| cfg.architecture.go_package_focus_max_type_nodes)
+        .unwrap_or(go_package_focus::DEFAULT_MAX_TYPE_NODES))
+}
+
 fn run_go_package_focus(dir: &Path, mode: go_package_focus::EvidenceMode) -> Result<ExitCode> {
     let files =
         check::walk_and_collect_files(dir).with_context(|| format!("walking {}", dir.display()))?;
     let model = check::build_arch_model_for_check(dir, &files, true)
         .with_context(|| format!("building architecture model for {}", dir.display()))?;
-    let max_type_nodes = config::find_config(dir)?
-        .and_then(|(cfg, _)| cfg.architecture.go_package_focus_max_type_nodes)
-        .unwrap_or(go_package_focus::DEFAULT_MAX_TYPE_NODES);
+    let max_type_nodes = configured_max_type_nodes(dir)?;
     println!(
         "{}",
         serde_json::to_string_pretty(&go_package_focus::analyze_with_cap(
@@ -1258,6 +1264,23 @@ fn print_cross_file_duplicates(duplicates: &[checkers::duplicate_code::CrossFile
 
 #[cfg(test)]
 mod version_flag_tests {
+    #[test]
+    fn go_package_focus_reads_the_configured_type_node_cap() {
+        let dir = crate::test_support::unique_temp_dir("pf-cap");
+        assert_eq!(
+            super::configured_max_type_nodes(&dir).unwrap(),
+            crate::go_package_focus::DEFAULT_MAX_TYPE_NODES
+        );
+        std::fs::create_dir_all(dir.join(".kibitzer")).unwrap();
+        std::fs::write(
+            dir.join(".kibitzer/inspect.json"),
+            r#"{"architecture":{"go_package_focus_max_type_nodes":123}}"#,
+        )
+        .unwrap();
+        assert_eq!(super::configured_max_type_nodes(&dir).unwrap(), 123);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     use super::*;
 
     #[test]

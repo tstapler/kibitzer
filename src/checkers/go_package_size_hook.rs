@@ -134,6 +134,32 @@ inventory::submit! {
 mod tests {
     use super::*;
 
+    /// The overlay example in docs/go-package-focus.md must load through the real config
+    /// loader; an earlier draft omitted `checker`/`severity` and was rejected.
+    #[test]
+    fn documented_config_example_loads_and_applies_its_thresholds() {
+        let doc = include_str!("../../docs/go-package-focus.md");
+        let marker = doc
+            .find("\"name\": \"go-package-size-hook\"")
+            .expect("doc example");
+        let start = doc[..marker].rfind("```json").expect("json fence") + "```json".len();
+        let end = start + doc[start..].find("```").expect("closing fence");
+        let dir = crate::test_support::unique_temp_dir("pkg-size-doc-example");
+        std::fs::create_dir_all(dir.join(".kibitzer")).unwrap();
+        std::fs::write(dir.join(".kibitzer/inspect.json"), &doc[start..end]).unwrap();
+        let (config, _) = crate::config::find_config(&dir)
+            .unwrap()
+            .expect("config found");
+        let check = config
+            .checks
+            .iter()
+            .find(|c| c.name == "go-package-size-hook")
+            .expect("hook entry");
+        assert_eq!(check.options.as_ref().unwrap()["lines"], 3000);
+        assert_eq!(check.options.as_ref().unwrap()["files"], 30);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     fn pkg_dir(tag: &str, files: &[(&str, usize)]) -> std::path::PathBuf {
         let dir = crate::test_support::unique_temp_dir(tag);
         for (name, lines) in files {

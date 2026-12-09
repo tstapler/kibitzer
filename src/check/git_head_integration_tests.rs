@@ -614,3 +614,41 @@ fn architecture_check_should_NotApplyInlineIgnores_When_WholeRepoCheck() {
     assert!(!result.passed, "{result:?}");
     assert!(result.inline.dropped.is_empty(), "{result:?}");
 }
+
+#[test]
+fn whole_file_hook_finding_that_predates_the_edit_is_downgraded_even_when_the_edit_misses_line_one()
+{
+    let repo = TempRepo::new("pkg-size-hook-baseline");
+    let body = "package p\n".repeat(80);
+    repo.write_and_commit("a.go", &body, "a");
+    repo.write_and_commit("b.go", &body, "b");
+    repo.write_uncommitted(
+        "b.go",
+        &body.replacen("package p", "package p // edited", 1),
+    );
+    let check = Check {
+        name: "go-package-size-hook".to_string(),
+        command: None,
+        checker: Some("go-package-size-hook".to_string()),
+        architecture_checker: None,
+        severity: Severity::Blocking,
+        scope: vec![],
+        triggers: vec![],
+        message: None,
+        output_format: None,
+        options: Some(serde_json::json!({"lines": 100})),
+    };
+    // The edit touches line 50 only; the finding sits on line 1 in both HEAD and the working copy.
+    let result = run_check(
+        &check,
+        &repo.dir,
+        &repo.path("b.go"),
+        Some(&[(50, 50)]),
+        &Registry::default(),
+        &RunContext::default(),
+    )
+    .unwrap();
+    assert!(!result.passed, "{result:?}");
+    assert_eq!(result.severity, Severity::Advisory, "{result:?}");
+    assert!(result.message.unwrap().contains("predates your edits"));
+}

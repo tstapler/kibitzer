@@ -188,6 +188,12 @@ struct GetArchitectureNodeRequest {
 /// Upper bound on `split_sim`'s `max_ref_sites`, so one call cannot request an unbounded response.
 const MAX_REF_SITES_CAP: usize = 1000;
 
+fn effective_max_ref_sites(requested: Option<usize>) -> usize {
+    requested
+        .unwrap_or(crate::split_sim::DEFAULT_MAX_REF_SITES)
+        .min(MAX_REF_SITES_CAP)
+}
+
 #[derive(Serialize, Deserialize, JsonSchema)]
 struct SplitSimRequest {
     /// Directory to model (the Go module root); partition files are relative to it.
@@ -1523,10 +1529,7 @@ impl KibitzerServer {
             &req.package,
             &req.partitions,
             &crate::split_sim::SplitSimOpts {
-                max_ref_sites: req
-                    .max_ref_sites
-                    .unwrap_or(crate::split_sim::DEFAULT_MAX_REF_SITES)
-                    .min(MAX_REF_SITES_CAP),
+                max_ref_sites: effective_max_ref_sites(req.max_ref_sites),
             },
         );
         serde_json::to_string(&result)
@@ -1925,6 +1928,16 @@ mod tests {
 
     use super::*;
     use crate::arch_model::TypeRelationKind;
+
+    #[test]
+    fn split_sim_max_ref_sites_defaults_and_is_clamped() {
+        assert_eq!(
+            effective_max_ref_sites(None),
+            crate::split_sim::DEFAULT_MAX_REF_SITES
+        );
+        assert_eq!(effective_max_ref_sites(Some(5)), 5);
+        assert_eq!(effective_max_ref_sites(Some(usize::MAX)), MAX_REF_SITES_CAP);
+    }
 
     #[test]
     fn recommendation_for_covers_all_five_native_architecture_checkers() {
