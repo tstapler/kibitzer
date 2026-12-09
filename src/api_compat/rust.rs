@@ -38,9 +38,17 @@ fn name_of<'a>(node: Node, src: &'a str) -> Option<&'a str> {
 }
 
 fn items(parent: Node, src: &str, prefix: &str, out: &mut Vec<PublicSymbol>) {
-    for node in named_children(parent) {
+    let siblings = named_children(parent);
+    let pub_types: Vec<&str> = siblings
+        .iter()
+        .filter(|n| {
+            matches!(n.kind(), "struct_item" | "enum_item" | "union_item") && is_pub(**n, src)
+        })
+        .filter_map(|n| name_of(*n, src))
+        .collect();
+    for node in siblings {
         match node.kind() {
-            "impl_item" => impl_block(node, src, prefix, out),
+            "impl_item" => impl_block(node, src, prefix, &pub_types, out),
             "function_item" | "struct_item" | "enum_item" | "trait_item" | "type_item"
             | "const_item" | "static_item" | "mod_item" | "union_item"
                 if is_pub(node, src) =>
@@ -126,7 +134,9 @@ fn function(node: Node, src: &str, key: String, kind: &'static str) -> PublicSym
                 .into_iter()
                 .filter(|p| !matches!(p.kind(), "attribute_item"))
                 .map(|p| Param {
-                    text: strip_mut(&clean(p, src)),
+                    text: p
+                        .child_by_field_name("type")
+                        .map_or_else(|| strip_mut(&clean(p, src)), |t| clean(t, src)),
                     optional: false,
                 })
                 .collect()
@@ -138,7 +148,13 @@ fn function(node: Node, src: &str, key: String, kind: &'static str) -> PublicSym
     PublicSymbol::new(key, kind, header(node, src, "body"), line_of(node)).callable(params, ret)
 }
 
-fn impl_block(node: Node, src: &str, prefix: &str, out: &mut Vec<PublicSymbol>) {
+fn impl_block(
+    node: Node,
+    src: &str,
+    prefix: &str,
+    pub_types: &[&str],
+    out: &mut Vec<PublicSymbol>,
+) {
     if node.child_by_field_name("trait").is_some() {
         return;
     }
@@ -146,7 +162,11 @@ fn impl_block(node: Node, src: &str, prefix: &str, out: &mut Vec<PublicSymbol>) 
         return;
     };
     let ty_name = normalize(text(ty, src));
-    let owner = qualify(prefix, ty_name.split('<').next().unwrap_or(&ty_name));
+    let bare = ty_name.split('<').next().unwrap_or(&ty_name);
+    if !pub_types.contains(&bare) {
+        return; // a private type's methods are not reachable API
+    }
+    let owner = qualify(prefix, bare);
     let Some(body) = node.child_by_field_name("body") else {
         return;
     };
@@ -155,7 +175,9 @@ fn impl_block(node: Node, src: &str, prefix: &str, out: &mut Vec<PublicSymbol>) 
             && is_pub(member, src)
             && let Some(name) = name_of(member, src)
         {
-            out.push(function(member, src, format!("{owner}::{name}"), "method"));
+            out.push(
+                function(member, src, format!("{owner}::{name}"), "method").member_of(&owner, None),
+            );
         }
     }
 }

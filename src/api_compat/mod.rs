@@ -245,6 +245,15 @@ fn changed_signature(old: &PublicSymbol, new: &PublicSymbol) -> Option<ApiChange
     })
 }
 
+/// `new` is `old` made optional: same text once `?` and a default value are dropped.
+fn loosened(old: &Param, new: &Param) -> bool {
+    let bare = |p: &Param| {
+        let t = p.text.replace('?', "");
+        t.split('=').next().unwrap_or(&t).trim().to_string()
+    };
+    new.optional && !old.optional && bare(old) == bare(new)
+}
+
 fn classify_callable(
     old: &PublicSymbol,
     new: &PublicSymbol,
@@ -261,6 +270,13 @@ fn classify_callable(
         return Some((
             ChangeKind::Additive,
             format!("{} `{name}` gained an optional parameter", old.kind),
+        ));
+    }
+    if op.len() == np.len() && ret_same && op.iter().zip(np).all(|(o, n)| o == n || loosened(o, n))
+    {
+        return Some((
+            ChangeKind::Additive,
+            format!("{} `{name}` made a parameter optional", old.kind),
         ));
     }
     let what = if op == np {
@@ -280,13 +296,12 @@ fn classify_callable(
 
 /// One-line report for a change; single-line because findings render as `file:line: message`.
 pub(crate) fn format_finding(check: &str, change: &ApiChange) -> String {
-    let one_line = |s: &str| normalize(s);
     let mut msg = format!("[{check}] {}: {}", change.kind.label(), change.summary);
     if let Some(before) = &change.before {
-        msg.push_str(&format!(" | before: `{}`", one_line(before)));
+        msg.push_str(&format!(" | before: `{}`", normalize(before)));
     }
     if let Some(after) = &change.after {
-        msg.push_str(&format!(" | after: `{}`", one_line(after)));
+        msg.push_str(&format!(" | after: `{}`", normalize(after)));
     }
     let remedy = match change.kind {
         ChangeKind::Breaking => REMEDIATION_BREAKING,

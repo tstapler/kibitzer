@@ -110,7 +110,13 @@ fn methods(class: Node, src: &str, owner: &str, out: &mut Vec<PublicSymbol>) {
         if name.starts_with('_') && name != "__init__" {
             continue;
         }
-        out.push(function(def, src, format!("{owner}.{name}"), "method"));
+        let decorators = text(member, src);
+        if decorators.contains(&format!("@{name}.setter"))
+            || decorators.contains(&format!("@{name}.deleter"))
+        {
+            continue; // shares its key with the getter; only the getter defines the contract
+        }
+        out.push(function(def, src, format!("{owner}.{name}"), "method").member_of(owner, None));
     }
 }
 

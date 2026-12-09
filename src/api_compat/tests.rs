@@ -428,3 +428,89 @@ fn rename_hint_needs_a_nonempty_parameter_list() {
         found[0].summary
     );
 }
+
+#[test]
+fn property_setters_do_not_change_the_getter_contract() {
+    let before = "class C:\n    @property\n    def x(self): return 1\n";
+    let after = "class C:\n    @property\n    def x(self): return 1\n    @x.setter\n    def x(self, v): pass\n";
+    assert!(changes(Language::Python, before, after).is_empty());
+    let ts_b = "export class C { get x(): number { return 1 } }\n";
+    let ts_a = "export class C { get x(): number { return 1 } set x(v: number) {} }\n";
+    assert!(changes(Language::TypeScript, ts_b, ts_a).is_empty());
+}
+
+#[test]
+fn making_a_parameter_optional_is_additive_not_breaking() {
+    let found = changes(
+        Language::Python,
+        "def g(a, b=1):\n    pass\n",
+        "def g(a=1, b=1):\n    pass\n",
+    );
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].kind, ChangeKind::Additive);
+    let ts = changes(
+        Language::TypeScript,
+        "export function g(a: string) {}\n",
+        "export function g(a?: string) {}\n",
+    );
+    assert_eq!(ts[0].kind, ChangeKind::Additive);
+}
+
+#[test]
+fn removing_a_type_reports_once_not_once_per_method() {
+    let go = changes(
+        Language::Go,
+        "package a\ntype S struct{}\nfunc (s S) A() {}\nfunc (s S) B() {}\n",
+        "package a\n",
+    );
+    assert_eq!(go.len(), 1, "{go:?}");
+    let rs = changes(
+        Language::Rust,
+        "pub struct S;\nimpl S { pub fn a(&self) {} pub fn b(&self) {} }\n",
+        "",
+    );
+    assert_eq!(rs.len(), 1, "{rs:?}");
+}
+
+#[test]
+fn rust_methods_of_private_types_are_not_public_api() {
+    let src = |p: &str| format!("struct Hidden;\nimpl Hidden {{ pub fn h({p}) {{}} }}\n");
+    assert!(changes(Language::Rust, &src(""), &src("a: u8")).is_empty());
+}
+
+#[test]
+fn go_and_rust_parameter_renames_are_not_changes() {
+    assert!(
+        changes(
+            Language::Go,
+            "package a\nfunc G(id string) {}\n",
+            "package a\nfunc G(name string) {}\n"
+        )
+        .is_empty()
+    );
+    assert!(
+        changes(
+            Language::Go,
+            "package a\nfunc G(a, b int) {}\n",
+            "package a\nfunc G(a int, b int) {}\n"
+        )
+        .is_empty()
+    );
+    assert!(
+        changes(
+            Language::Rust,
+            "pub fn g(a: u8) {}\n",
+            "pub fn g(b: u8) {}\n"
+        )
+        .is_empty()
+    );
+    assert_eq!(
+        changes(
+            Language::Go,
+            "package a\nfunc G(id string) {}\n",
+            "package a\nfunc G(id int) {}\n"
+        )
+        .len(),
+        1
+    );
+}

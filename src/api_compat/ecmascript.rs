@@ -348,6 +348,10 @@ fn class_members(body: Node, src: &str, ts: bool, owner: &str, out: &mut Vec<Pub
             continue;
         }
         let mut cursor = member.walk();
+        if member.children(&mut cursor).any(|c| c.kind() == "set") {
+            continue; // setter shares the getter's key
+        }
+        let mut cursor = member.walk();
         let is_static = member.children(&mut cursor).any(|c| c.kind() == "static");
         let key = format!("{owner}.{}{name}", if is_static { "static " } else { "" });
         match member.kind() {
@@ -355,12 +359,15 @@ fn class_members(body: Node, src: &str, ts: bool, owner: &str, out: &mut Vec<Pub
                 let sig = header(member, src, "body");
                 let sym = PublicSymbol::new(key, "method", sig, line_of(member))
                     .callable(params_of(member, src), return_type(member, src))
-                    .lenient_ret();
+                    .lenient_ret()
+                    .member_of(owner, None);
                 out.push(sym);
             }
             "public_field_definition" | "field_definition" => {
                 let sig = header(member, src, "value");
-                out.push(PublicSymbol::new(key, "property", sig, line_of(member)));
+                out.push(
+                    PublicSymbol::new(key, "property", sig, line_of(member)).member_of(owner, None),
+                );
             }
             _ => {}
         }

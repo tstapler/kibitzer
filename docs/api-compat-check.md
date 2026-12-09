@@ -15,7 +15,10 @@ and diffs the **public symbols** of the two. Only `git` (`rev-parse`, `merge-bas
 all bounded by `git_cmd`'s budget) and tree-sitter are used; no compiler, type-checker or
 build. The merge base is `HEAD` against the first of `origin/HEAD`, `origin/master`,
 `origin/main`, `master`, `main` that resolves, else `HEAD` itself (uncommitted edits against
-the last commit). Set `KIBITZER_API_COMPAT_BASE=<rev>` to pin the comparison ref.
+the last commit). Set `KIBITZER_API_COMPAT_BASE=<rev>` to pin the comparison ref (used by
+the backtest script; it overrides the default for the whole process). The resolved merge base
+and repo root are cached for 30 s, so a long-lived daemon can compare against a stale base for
+that long after a rebase.
 
 No finding when the file is new, outside a git repo, the baseline cannot be read in budget,
 or the file is a test file or generated (`*.pb.go`, `zz_generated*`, `*_pb.ts`, `/gen/`,
@@ -57,7 +60,7 @@ reason (Java, Kotlin and Bash currently carry one).
 
 Parameter comparison ignores what a caller cannot observe: Rust `mut` bindings, destructured
 parameter names (TS compares the type annotation), Python annotations and default values,
-and comments. Unannotated-to-annotated return types in Python/JS/TS are not changes.
+and comments. Making a parameter optional is reported as additive, not breaking. Unannotated-to-annotated return types in Python/JS/TS are not changes.
 
 ## Known limits (non-detections and noise)
 
@@ -72,8 +75,12 @@ and comments. Unannotated-to-annotated return types in Python/JS/TS are not chan
   missing from `__all__` is not covered. A list built dynamically (`__all__ += other.__all__`)
   contributes only its literal names.
 - **No type resolution.** Type changes are textual: `string` to `str` alias, or a type alias
-  whose target changed, are not seen through. Generic bounds changes in Rust are part of the
-  header text and report as a changed declaration.
+  whose target changed, are not seen through. Changes that touch only generics or bounds
+  (`F[T any]` to `F[T comparable]`, `f<T>` to `f<T: Copy>`) or qualifiers (`async`, `unsafe`)
+  with identical parameters and return type are not reported. Parameter *names* are ignored
+  in Go, Rust and TypeScript (not API there) but compared in Python (keyword arguments).
+- **Property setters** (`@x.setter`, `set x()`) share the getter's key and are not tracked
+  separately; tuple-struct fields and Go `type A = B` aliases are not tracked.
 - **Reflection, macros and conventions the grammar cannot see**: Rust `macro_rules!`
   generated items, `#[non_exhaustive]`, Go build tags (platform variants of one function
   compare as separate files), Python decorators that register a function with a framework
@@ -109,19 +116,19 @@ Run 2026-12-08, 150 commits per repo (100 for the smaller ones):
 | Repo | Language | Files checked | Findings | Of which removals | Removed name still referenced elsewhere |
 |---|---|---|---|---|---|
 | tstapler/go-git | Go | 368 | 6 | 3 | 1 |
-| tstapler/stapler-squad | Go | 1153 | 56 | 5 | 5 |
+| tstapler/stapler-squad | Go | 1153 | 55 | 5 | 5 |
 | tstapler/stapler-squad `web-app` | TypeScript | 403 | 34 | 3 | 2 |
-| tstapler/kibitzer | Rust | 652 | 34 | 12 | 10 |
+| tstapler/kibitzer | Rust | 656 | 32 | 11 | 9 |
 | tstapler/stelekit | Python | 34 | 5 | 0 | 0 |
 | tstapler/dotfiles | Python | 224 | 33 | 5 | 1 |
 | tstapler/stelekit | JavaScript | 16 | 0 | 0 | 0 |
 
-168 findings. Triage: every non-removal finding (140) was a real contract change (a new or
+165 findings. Triage: every non-removal finding (138) was a real contract change (a new or
 changed parameter, return type, declaration, or an interface member) and counts as a true
-positive, whether or not the maintainer intended it. Of the 28 removals, 19 name a symbol that
-is still referenced somewhere in the repo at that commit, so up to 19 may be moves or
+positive, whether or not the maintainer intended it. Of the 27 removals, 18 name a symbol that
+is still referenced somewhere in the repo at that commit, so up to 18 may be moves or
 splits (mostly Rust, where a refactor split `check.rs`/`daemon.rs`); that is the **false-positive
-upper bound: 19/168 = 11%** (23% of removals alone). The measured rate excludes the noise
+upper bound: 18/165 = 11%** (67% of removals alone). The measured rate excludes the noise
 classes already removed below. JavaScript history was too thin (26 commits, 16 files) to
 exercise the checker; its behavior rests on the unit fixtures.
 

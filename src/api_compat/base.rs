@@ -32,6 +32,7 @@ fn git_stdout(root: &Path, args: &[&str]) -> Option<String> {
 fn base_ref(root: &Path) -> String {
     if let Ok(pinned) = std::env::var(BASE_ENV)
         && !pinned.trim().is_empty()
+        && !pinned.trim().starts_with('-')
     {
         return pinned.trim().to_string();
     }
@@ -43,12 +44,15 @@ fn base_ref(root: &Path) -> String {
     {
         return sha.clone();
     }
-    let resolved = BASE_CANDIDATES
+    let found = BASE_CANDIDATES
         .iter()
         .find_map(|cand| git_stdout(root, &["merge-base", "HEAD", cand]))
         .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "HEAD".to_string());
+        .filter(|s| !s.is_empty());
+    // A failed lookup (timeout, no default branch) is not cached: the next file retries.
+    let Some(resolved) = found else {
+        return "HEAD".to_string();
+    };
     if let Ok(mut map) = cache.lock() {
         map.insert(root.to_path_buf(), (Instant::now(), resolved.clone()));
     }

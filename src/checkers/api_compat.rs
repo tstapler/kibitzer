@@ -21,18 +21,16 @@ pub struct ApiCompatChecker {
 
 /// Path fragments of machine-generated sources (API follows a schema, not an author) and of
 /// vanilla-extract `.css.ts` style modules, whose exports are consumed only by their component.
-const GENERATED_MARKERS: [&str; 11] = [
+const GENERATED_MARKERS: [&str; 9] = [
     ".css.ts",
     "_pb.ts",
     "_pb.js",
     "_connect.ts",
-    "/gen/",
     ".pb.go",
     "_generated.go",
     "zz_generated",
     ".gen.ts",
     ".d.ts",
-    "/generated/",
 ];
 
 /// `@generated` / `DO NOT EDIT` banners in the first lines (protoc-gen-es, openapi, ...).
@@ -62,6 +60,9 @@ impl Checker for ApiCompatChecker {
     fn check(&self, file: &Path, ctx: &CheckContext) -> Result<Vec<Finding>> {
         let path = file.to_string_lossy();
         if GENERATED_MARKERS.iter().any(|m| path.contains(m))
+            || file
+                .components()
+                .any(|c| matches!(c.as_os_str().to_str(), Some("gen" | "generated")))
             || is_generated(ctx.source)
             || has_generated_banner(ctx.source)
             || is_test_file(file)
@@ -93,6 +94,14 @@ impl Checker for ApiCompatChecker {
     }
 }
 
+/// The `package x` name of a Go source, for matching sibling files of one package.
+fn package_clause(source: &str) -> Option<&str> {
+    source
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("package "))
+        .map(str::trim)
+}
+
 /// Keys of public symbols declared in the other `.go` files of `file`'s directory: Go's unit
 /// of API is the package, so a symbol that moved to a sibling file was not removed.
 fn go_sibling_symbols(file: &Path, own_source: &str) -> std::collections::HashSet<String> {
@@ -106,13 +115,14 @@ fn go_sibling_symbols(file: &Path, own_source: &str) -> std::collections::HashSe
     for entry in entries.flatten() {
         let path = entry.path();
         let is_go = path.extension().is_some_and(|e| e == "go");
-        if !is_go || path.file_name() == file.file_name() {
+        let is_test = path.to_string_lossy().ends_with("_test.go");
+        if !is_go || is_test || path.file_name() == file.file_name() {
             continue;
         }
         let Ok(src) = std::fs::read_to_string(&path) else {
             continue;
         };
-        if src == own_source {
+        if package_clause(&src) != package_clause(own_source) {
             continue;
         }
         let Ok(tree) = GrammarCache::new().parse(Language::Go, &src) else {

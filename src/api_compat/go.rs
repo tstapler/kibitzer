@@ -32,13 +32,22 @@ pub(super) fn extract(root: Node, src: &str) -> Vec<PublicSymbol> {
 fn params_of(node: Node, field: &str, src: &str) -> Vec<Param> {
     node.child_by_field_name(field)
         .map(|list| {
-            named_children(list)
-                .into_iter()
-                .map(|p| Param {
-                    text: clean(p, src),
-                    optional: p.kind() == "variadic_parameter_declaration",
-                })
-                .collect()
+            let mut params = Vec::new();
+            for p in named_children(list) {
+                let variadic = p.kind() == "variadic_parameter_declaration";
+                let ty = p
+                    .child_by_field_name("type")
+                    .map_or_else(|| clean(p, src), |t| clean(t, src));
+                let mut cursor = p.walk();
+                let names = p.children_by_field_name("name", &mut cursor).count().max(1);
+                let text = if variadic { format!("...{ty}") } else { ty };
+                // `a, b int` is two parameters of type int; names are not part of the contract.
+                params.extend((0..names).map(|_| Param {
+                    text: text.clone(),
+                    optional: variadic,
+                }));
+            }
+            params
         })
         .unwrap_or_default()
 }
@@ -60,7 +69,10 @@ fn function(node: Node, src: &str, recv: Option<&str>, out: &mut Vec<PublicSymbo
     };
     let sym = PublicSymbol::new(key, kind, header(node, src, "body"), line_of(node))
         .callable(params_of(node, "parameters", src), result_of(node, src));
-    out.push(sym);
+    out.push(match recv {
+        Some(r) => sym.member_of(r, None),
+        None => sym,
+    });
 }
 
 fn receiver_type(node: Node, src: &str) -> Option<String> {

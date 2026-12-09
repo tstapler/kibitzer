@@ -115,3 +115,10 @@ If `__all__` is defined but incomplete, public symbols not listed may be missed.
 
 **Risk: Counter-example — deliberate API evolution**
 A maintainer who intentionally adds an optional parameter with full backward compatibility (default value preserves old behavior exactly) will get an `additive` finding. This is correct: the check is advisory, and the finding's remediation says "document or version the intentional change." The maintainer suppresses it via `kibitzer:ignore api-compat-<lang>` with a rationale comment.
+
+## Implementation deviations (recorded at verify)
+
+- One `src/api_compat/` module (types, diff, per-language extractors) plus a single parametrized `ApiCompatChecker` registering six names, instead of one checker file per language.
+- `kind` is a `&'static str`, not a `SymbolKind` enum.
+- Chained into `default_checks()` at Advisory after the backtest in `docs/api-compat-check.md`.
+- Generated/test-file exclusion is in the checker, not `api_compat_checks()` scope.
