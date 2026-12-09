@@ -17,7 +17,11 @@ const BASE_CANDIDATES: [&str; 5] = [
 ];
 /// Pins the comparison ref (any `git show`-able rev), e.g. `HEAD~1` for historical backtests.
 pub(crate) const BASE_ENV: &str = "KIBITZER_API_COMPAT_BASE";
-const MERGE_BASE_TTL: Duration = Duration::from_secs(30);
+/// How long a resolved `repo_root` is reused; the toplevel of a directory does not move.
+const REPO_ROOT_TTL: Duration = Duration::from_secs(30);
+/// How long the ref state is trusted before re-reading it. A batch resolves hundreds of files
+/// inside this window; a hook or daemon request after an edit sees a commit or fetch at once.
+const REF_STATE_TTL: Duration = Duration::from_secs(1);
 
 fn git_stdout(root: &Path, args: &[&str]) -> Option<String> {
     let mut cmd = git_command(root);
@@ -26,9 +30,25 @@ fn git_stdout(root: &Path, args: &[&str]) -> Option<String> {
     String::from_utf8(out.stdout).ok()
 }
 
+/// Commit ids of `HEAD` and every ref `base_ref` may merge-base against; changes when a commit,
+/// checkout, fetch or rebase moves the comparison base.
+fn ref_state(root: &Path) -> Option<String> {
+    let head = git_stdout(root, &["rev-parse", "HEAD"])?;
+    let mut args = vec!["for-each-ref", "--format=%(objectname) %(refname)"];
+    args.extend([
+        "refs/remotes/origin/HEAD",
+        "refs/remotes/origin/master",
+        "refs/remotes/origin/main",
+        "refs/heads/master",
+        "refs/heads/main",
+    ]);
+    let refs = git_stdout(root, &args)?;
+    Some(format!("{}\n{refs}", head.trim()))
+}
+
 /// The ref a file is compared against: merge-base of `HEAD` with the first resolvable default
-/// branch, else `HEAD` itself (uncommitted edits against the last commit). Cached briefly so a
-/// batch run does not re-resolve it per file.
+/// branch, else `HEAD` itself (uncommitted edits against the last commit). Reused only while
+/// the ref state is unchanged, re-checked at most once per `REF_STATE_TTL`.
 fn base_ref(root: &Path) -> String {
     if let Ok(pinned) = std::env::var(BASE_ENV)
         && !pinned.trim().is_empty()
@@ -36,13 +56,32 @@ fn base_ref(root: &Path) -> String {
     {
         return pinned.trim().to_string();
     }
-    static CACHE: OnceLock<Mutex<HashMap<PathBuf, (Instant, String)>>> = OnceLock::new();
+    struct Resolved {
+        checked: Instant,
+        state: String,
+        base: String,
+    }
+    static CACHE: OnceLock<Mutex<HashMap<PathBuf, Resolved>>> = OnceLock::new();
     let cache = CACHE.get_or_init(Default::default);
-    if let Ok(map) = cache.lock()
-        && let Some((at, sha)) = map.get(root)
-        && at.elapsed() < MERGE_BASE_TTL
+    let cached = cache.lock().ok().and_then(|m| {
+        m.get(root)
+            .map(|r| (r.checked, r.state.clone(), r.base.clone()))
+    });
+    if let Some((checked, _, base)) = &cached
+        && checked.elapsed() < REF_STATE_TTL
     {
-        return sha.clone();
+        return base.clone();
+    }
+    let state = ref_state(root);
+    if let (Some((_, old, base)), Some(now)) = (&cached, &state)
+        && old == now
+    {
+        if let Ok(mut map) = cache.lock()
+            && let Some(r) = map.get_mut(root)
+        {
+            r.checked = Instant::now();
+        }
+        return base.clone();
     }
     let found = BASE_CANDIDATES
         .iter()
@@ -50,11 +89,18 @@ fn base_ref(root: &Path) -> String {
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
     // A failed lookup (timeout, no default branch) is not cached: the next file retries.
-    let Some(resolved) = found else {
+    let (Some(resolved), Some(state)) = (found, state) else {
         return "HEAD".to_string();
     };
     if let Ok(mut map) = cache.lock() {
-        map.insert(root.to_path_buf(), (Instant::now(), resolved.clone()));
+        map.insert(
+            root.to_path_buf(),
+            Resolved {
+                checked: Instant::now(),
+                state,
+                base: resolved.clone(),
+            },
+        );
     }
     resolved
 }
@@ -65,7 +111,7 @@ fn repo_root(dir: &Path) -> Option<PathBuf> {
     let cache = CACHE.get_or_init(Default::default);
     if let Ok(map) = cache.lock()
         && let Some((at, root)) = map.get(dir)
-        && at.elapsed() < MERGE_BASE_TTL
+        && at.elapsed() < REPO_ROOT_TTL
     {
         return Some(root.clone());
     }
@@ -84,7 +130,31 @@ pub(crate) fn baseline_fingerprint(file: &Path) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
     base_source(file).hash(&mut h);
+    if file.extension().is_some_and(|e| e == "go") {
+        go_siblings_stamp(file).hash(&mut h);
+    }
     h.finish()
+}
+
+/// (name, length, mtime) of the same-directory `.go` files the Go checker reads to decide a
+/// symbol moved rather than vanished, so adding, editing or deleting one invalidates a cache.
+fn go_siblings_stamp(file: &Path) -> Vec<(String, u64, Option<std::time::SystemTime>)> {
+    let Some(entries) = file.parent().and_then(|d| std::fs::read_dir(d).ok()) else {
+        return Vec::new();
+    };
+    let mut stamps: Vec<_> = entries
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            if !name.ends_with(".go") || name.ends_with("_test.go") {
+                return None;
+            }
+            let meta = e.metadata().ok()?;
+            Some((name, meta.len(), meta.modified().ok()))
+        })
+        .collect();
+    stamps.sort();
+    stamps
 }
 
 /// Contents of `file` at the merge base, or `None` when it is new, outside a repo, or git is

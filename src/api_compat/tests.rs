@@ -581,3 +581,62 @@ fn go_main_package_is_not_an_api_and_multi_declarator_exports_stay_distinct() {
     let src = "const loc1 = 1, loc2 = 2;\nexport { loc1, loc2 };\n";
     assert!(changes(Language::JavaScript, src, &format!("// c\n{src}")).is_empty());
 }
+
+fn git_in(dir: &Path, args: &[&str]) {
+    let out = std::process::Command::new("git")
+        .args([
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.com",
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "init.defaultBranch=master",
+        ])
+        .args(args)
+        .current_dir(dir)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "git {args:?}: {:?}", out);
+}
+
+fn scratch(name: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("kibitzer-apicompat-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+#[test]
+fn base_follows_a_new_commit_within_a_second_not_thirty() {
+    let dir = scratch("base-moves");
+    git_in(&dir, &["init", "-q"]);
+    let file = dir.join("a.py");
+    std::fs::write(&file, "def f(): pass\n").unwrap();
+    git_in(&dir, &["add", "a.py"]);
+    git_in(&dir, &["commit", "-qm", "v1"]);
+    assert_eq!(base_source(&file).as_deref(), Some("def f(): pass\n"));
+
+    std::fs::write(&file, "def f(a): pass\n").unwrap();
+    git_in(&dir, &["commit", "-qam", "v2"]);
+    // Past the 1 s ref-state window, the next lookup must see the new HEAD as the base.
+    std::thread::sleep(std::time::Duration::from_millis(1200));
+    let seen = base_source(&file);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(seen.as_deref(), Some("def f(a): pass\n"));
+}
+
+#[test]
+fn a_new_go_sibling_file_changes_the_baseline_fingerprint() {
+    let dir = scratch("go-sibling-fp");
+    let a = dir.join("a.go");
+    std::fs::write(&a, "package a\nfunc Moved() {}\n").unwrap();
+    let before = baseline_fingerprint(&a);
+    std::fs::write(dir.join("b.go"), "package a\nfunc Moved() {}\n").unwrap();
+    let after = baseline_fingerprint(&a);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_ne!(before, after);
+}

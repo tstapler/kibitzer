@@ -17,8 +17,10 @@ build. The merge base is `HEAD` against the first of `origin/HEAD`, `origin/mast
 `origin/main`, `master`, `main` that resolves, else `HEAD` itself (uncommitted edits against
 the last commit). Set `KIBITZER_API_COMPAT_BASE=<rev>` to pin the comparison ref (used by
 the backtest script; it overrides the default for the whole process). The resolved merge base
-and repo root are cached for 30 s, so a long-lived daemon can compare against a stale base for
-that long after a rebase.
+is reused only while `HEAD` and the candidate refs are unchanged (re-checked at most once per
+second), so a commit, rebase or fetch is seen by the next request; the repo root is cached for
+30 s. The daemon's result cache is also keyed on the baseline file, and for Go on the sibling
+`.go` files, so those events invalidate cached findings too.
 
 No finding when the file is new, outside a git repo, the baseline cannot be read in budget,
 or the file is a test file or generated (`*.pb.go`, `zz_generated*`, `*_pb.ts`, `/gen/`,
@@ -163,6 +165,6 @@ False-positive classes found by the first replays, each fixed and covered by a t
 
 ## Cost
 
-Per file: one `git show` (repo root and merge base are cached for 30 s per directory), then
+Per file: one `git show` (repo root is cached for 30 s per directory; the merge base is re-validated once per second), then
 two tree-sitter parses only when the file differs from its baseline. In a hook the root and
 merge-base lookups add up to a few extra git calls per edit, all inside the 5 s hook git budget.
