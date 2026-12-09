@@ -59,7 +59,14 @@ fn params_of(node: Node, field: &str, src: &str) -> Vec<Param> {
 }
 
 fn result_of(node: Node, src: &str) -> Option<String> {
-    node.child_by_field_name("result").map(|r| clean(r, src))
+    node.child_by_field_name("result").map(|r| {
+        if r.kind() != "parameter_list" {
+            return clean(r, src);
+        }
+        // Rebuilt from the entries so a trailing comma or line breaks don't read as a change.
+        let items: Vec<String> = named_children(r).into_iter().map(|p| clean(p, src)).collect();
+        format!("({})", items.join(", "))
+    })
 }
 
 fn function(node: Node, src: &str, recv: Option<&str>, out: &mut Vec<PublicSymbol>) {

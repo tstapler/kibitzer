@@ -641,3 +641,10 @@ fn a_new_go_sibling_file_changes_the_baseline_fingerprint() {
     let _ = std::fs::remove_dir_all(&dir);
     assert_ne!(before, after);
 }
+
+#[test]
+fn go_trailing_comma_in_multi_value_return_is_not_a_change() {
+    let before = "package p\nfunc F(h int) ( size int64, err error)\n";
+    let after = "package p\nfunc F(h int) (\n\tsize int64,\n\terr error,\n)\n";
+    assert!(changes(Language::Go, before, after).is_empty());
+}

@@ -1,0 +1,5 @@
+{"file": "scripts/kmp-module-tests-sync.py", "line": 232, "note": "real contract change visible to callers/implementers (commit c028c7ac4f3c, replay vs parent)", "rule": "api-compat-python", "verdict": "true_positive"}
+{"file": "scripts/kmp-module-tests-sync.py", "line": 252, "note": "real contract change visible to callers/implementers (commit c028c7ac4f3c, replay vs parent)", "rule": "api-compat-python", "verdict": "true_positive"}
+{"file": "scripts/kmp-module-tests-sync.py", "line": 323, "note": "real contract change visible to callers/implementers (commit c028c7ac4f3c, replay vs parent)", "rule": "api-compat-python", "verdict": "true_positive"}
+{"file": "scripts/kmp-module-tests-sync.py", "line": 349, "note": "real contract change visible to callers/implementers (commit c028c7ac4f3c, replay vs parent)", "rule": "api-compat-python", "verdict": "true_positive"}
+{"file": "vendor/rules_android+/tools/android/aar_embedded_proguard_extractor.py", "line": 46, "note": "real contract change visible to callers/implementers (commit 68dd48146475, replay vs parent)", "rule": "api-compat-python", "verdict": "true_positive"}

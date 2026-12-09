@@ -122,29 +122,40 @@ checker on every modified file with the comparison ref pinned to the commit's pa
 (`KIBITZER_API_COMPAT_BASE=<sha>~1`). That is the same comparison a PR review sees, applied
 to real history. The corpus repos in `docs/backtest-repos.md` are shallow clones with no
 history to replay, so repos with local history were used. `scripts/backtest-triage.py run`
-re-executes a checker on a clean checkout, where a diff-based check finds nothing by design,
-so its per-line verdict store does not apply; verdicts are recorded here instead.
+re-executes a checker on a clean checkout, where a diff-based check finds nothing by design, so
+the replay's findings are recorded with `scripts/backtest-triage.py mark` instead: one verdict per
+finding in `docs/backtest-triage/<repo-slug>/api-compat-<lang>.jsonl`, the commit in the note.
+The store is keyed by `(file, line, rule)`, so findings from different commits that share a key
+(for example several removals anchored to line 1 of one file) collapse to one record.
 
-Run 2026-12-08, 150 commits per repo (100 for the smaller ones):
+Run 2026-12-08 on the final build, 150 commits per repo (100 for the smaller ones; kibitzer has
+69 Rust commits):
 
-| Repo | Language | Files checked | Findings | Of which removals | Removed name still referenced elsewhere |
+| Repo | Language | Findings | True positive | Needs discussion | False positive |
 |---|---|---|---|---|---|
-| tstapler/go-git | Go | 368 | 6 | 3 | 1 |
-| tstapler/stapler-squad | Go | 1153 | 55 | 5 | 5 |
-| tstapler/stapler-squad `web-app` | TypeScript | 403 | 34 | 3 | 2 |
-| tstapler/kibitzer | Rust | 656 | 32 | 11 | 9 |
-| tstapler/stelekit | Python | 34 | 5 | 0 | 0 |
-| tstapler/dotfiles | Python | 224 | 33 | 5 | 1 |
-| tstapler/stelekit | JavaScript | 16 | 0 | 0 | 0 |
+| tstapler/go-git | Go | 5 | 2 | 2 | 1 |
+| tstapler/stapler-squad | Go | 55 | 47 | 8 | 0 |
+| tstapler/stapler-squad `web-app` | TypeScript | 32 | 15 | 17 | 0 |
+| tstapler/kibitzer | Rust | 31 | 15 | 13 | 3 |
+| tstapler/stelekit | Python | 5 | 5 | 0 | 0 |
 
-165 findings. Triage: every non-removal finding (138) was a real contract change (a new or
-changed parameter, return type, declaration, or an interface member) and counts as a true
-positive, whether or not the maintainer intended it. Of the 27 removals, 18 name a symbol that
-is still referenced somewhere in the repo at that commit, so up to 18 may be moves or
-splits (mostly Rust, where a refactor split `check.rs`/`daemon.rs`); that is the **false-positive
-upper bound: 18/165 = 11%** (67% of removals alone). The measured rate excludes the noise
-classes already removed below. JavaScript history was too thin (26 commits, 16 files) to
-exercise the checker; its behavior rests on the unit fixtures.
+128 findings, 4 false positives (3%), 120 verdicts stored (8 key collisions). Verdict rules:
+a change to a callable's parameters, return type or declaration is a **true positive** whether or
+not the maintainer intended it; a new member on an existing interface/trait is **needs
+discussion** (it breaks implementers, not callers), as is a declaration that was only extended;
+a removal is a **false positive** when `git grep` finds a definition of the same name in the same
+directory at that commit (a move or split), otherwise a true positive. The rule is mechanical, so
+a removal whose name is redefined for an unrelated purpose would be misjudged; the three Rust
+false positives are `Finding` structs moved between modules. The replay of the first run
+(165 findings, including tstapler/dotfiles Python and stapler-squad's earlier history) bounded the
+false-positive rate at 11% (removals whose name was still referenced); the 3% above is the
+measured rate for removals under the stricter definition test, and 11% stays the conservative
+bound. Not re-run this time: tstapler/dotfiles (history needs a clean checkout of git-lfs
+pointer files) and stelekit JavaScript (16 files, too thin to exercise the checker).
+
+The replay also surfaced one real false positive, now fixed: a Go multi-value return list that
+only gained a trailing comma was reported as a return-type change
+(`go_trailing_comma_in_multi_value_return_is_not_a_change`).
 
 False-positive classes found by the first replays, each fixed and covered by a test:
 
