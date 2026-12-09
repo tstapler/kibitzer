@@ -272,12 +272,6 @@ mod tests {
         assert!(hotspots.is_empty());
     }
 
-    /// `total_complexity` sums cyclomatic complexity across a file's functions — a file
-    /// with no function/method declarations at all (a pure `types.go`/interface-only
-    /// file, common in real Go code) sums to zero and is excluded rather than reported
-    /// with a score of zero. Locks that in as an intentional decision (a zero score
-    /// carries no "look here" signal for this report) rather than an untested side
-    /// effect.
     #[test]
     fn exclude_tests_and_globs_drop_matching_files() {
         let repo = TempGitRepo::new("exclude");
@@ -301,6 +295,12 @@ mod tests {
         );
     }
 
+    /// `total_complexity` sums cyclomatic complexity across a file's functions — a file
+    /// with no function/method declarations at all (a pure `types.go`/interface-only
+    /// file, common in real Go code) sums to zero and is excluded rather than reported
+    /// with a score of zero. Locks that in as an intentional decision (a zero score
+    /// carries no "look here" signal for this report) rather than an untested side
+    /// effect.
     #[test]
     fn excludes_a_go_file_with_no_function_declarations() {
         let repo = TempGitRepo::new("no-funcs");

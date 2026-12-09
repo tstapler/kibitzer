@@ -614,6 +614,25 @@ fn suggest_render_leads_with_the_verdict_before_the_flags() {
 }
 
 #[test]
+fn suggest_render_surfaces_the_must_export_count_in_the_feasible_verdict() {
+    let (dir, m) = lib_model(
+        "must-export",
+        &[
+            ("h.go", "package lib\n\nfunc helper() int { return 1 }\n"),
+            (
+                "b.go",
+                "package lib\n\ntype B struct{ n int }\n\nfunc (b *B) Get() int { return helper() + b.n }\n",
+            ),
+            ("c.go", CLIENT),
+        ],
+    );
+    let r = suggest::suggest(&m, PKG, &SplitSimOpts::default());
+    let text = suggest::render_text(&r);
+    assert!(text.contains("FEASIBLE (must export 1)"), "{text}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn suggest_helpers_part_name_does_not_collide_with_a_typed_group_file_named_helpers() {
     let (dir, m) = lib_model(
         "helpers-collide",

@@ -84,7 +84,7 @@ impl Checker for GoPackageSizeHookChecker {
         Ok(vec![Finding {
             line: 1,
             message: format!(
-                "[go-package-size] package in {} has {lines} lines across {files} files \
+                "[go-package-size-hook] package in {} has {lines} lines across {files} files \
                  (thresholds: lines={}, files={}) — consider splitting it (see `kibitzer architecture split-sim --help`)",
                 dir.display(),
                 self.max_lines,

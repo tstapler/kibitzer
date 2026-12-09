@@ -195,7 +195,14 @@ pub fn render_text(r: &SuggestResult) -> String {
         let verdict = if let Some(reason) = &c.result.abstained {
             format!("ABSTAINED: {reason}")
         } else if c.result.feasible {
-            "FEASIBLE: no hard blockers, no production cycles".to_string()
+            let must_export = c.result.exported_surface_delta.must_export.len();
+            if must_export > 0 {
+                format!(
+                    "FEASIBLE (must export {must_export}): no hard blockers, no production cycles"
+                )
+            } else {
+                "FEASIBLE: no hard blockers, no production cycles".to_string()
+            }
         } else {
             let mut kinds: BTreeMap<&str, usize> = BTreeMap::new();
             for b in c
