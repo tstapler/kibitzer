@@ -195,10 +195,12 @@ mod tests {
 
     #[test]
     fn test_files_neither_trigger_nor_count() {
-        let dir = pkg_dir("gpsh-tests", &[("a.go", 1500), ("a_test.go", 1500)]);
+        let dir = pkg_dir("gpsh-tests", &[("a.go", 2100), ("a_test.go", 1500)]);
         let checker = GoPackageSizeHookChecker::default();
         assert!(run(&checker, &dir.join("a_test.go")).is_empty());
-        assert!(run(&checker, &dir.join("a.go")).is_empty());
+        let findings = run(&checker, &dir.join("a.go"));
+        assert_eq!(findings.len(), 1);
+        assert!(findings[0].message.contains("2100 lines across 1 files"));
     }
 
     #[test]
