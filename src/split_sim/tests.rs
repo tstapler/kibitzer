@@ -694,3 +694,25 @@ fn external_test_clause_is_found_behind_comments() {
     assert!(!is_external_test_package("/* a */\npackage p\n"));
     assert!(!is_external_test_package("package p\n"));
 }
+
+#[test]
+fn suggest_offers_three_candidates_for_three_type_groups_plus_helpers() {
+    let third =
+        "package lib\n\ntype Cache struct{ n int }\n\nfunc (c *Cache) Get() int { return c.n }\n";
+    let (dir, m) = lib_model(
+        "three",
+        &[
+            ("server.go", SERVER),
+            ("client.go", CLIENT),
+            ("cache.go", third),
+            ("util.go", "package lib\n\nfunc Util() int { return 1 }\n"),
+        ],
+    );
+    let r = suggest::suggest(&m, PKG, &SplitSimOpts::default());
+    assert_eq!(r.candidates.len(), 3, "{:?}", r.notes);
+    assert_eq!(r.candidates[0].partitions.len(), 4);
+    assert_eq!(r.candidates[1].partitions.len(), 2);
+    assert_eq!(r.candidates[2].partitions.len(), 3);
+    assert!(r.candidates.iter().all(|c| c.result.abstained.is_none()));
+    let _ = std::fs::remove_dir_all(dir);
+}

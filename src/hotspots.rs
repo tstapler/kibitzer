@@ -94,6 +94,10 @@ pub fn analyze(
     Ok(hotspots)
 }
 
+/// Longer `--exclude-glob` patterns are ignored: `glob::glob_to_regex` panics once the compiled
+/// regex passes the regex crate's size limit (reproduced at 30000 `?`).
+const MAX_GLOB_LEN: usize = 512;
+
 /// True when `file` (repo-root-relative) is a `_test.go` file under `exclude_tests`, or
 /// matches any of `exclude_globs`. A glob only ever excludes: a leading `!` is dropped
 /// rather than interpreted as a negation, and a pattern with no match excludes nothing. Globs
@@ -104,7 +108,7 @@ fn is_excluded(file: &str, exclude_tests: bool, exclude_globs: &[String]) -> boo
     }
     exclude_globs
         .iter()
-        .filter(|g| !g.starts_with('!'))
+        .filter(|g| !g.starts_with('!') && g.len() <= MAX_GLOB_LEN)
         .any(|g| crate::glob::matches_scope(file, std::slice::from_ref(g)))
 }
 
@@ -156,7 +160,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn is_excluded_handles_tests_globs_and_invalid_patterns() {
+    fn is_excluded_handles_tests_globs_negation_and_oversized_patterns() {
         assert!(is_excluded("pkg/a_test.go", true, &[]));
         assert!(!is_excluded("pkg/a_test.go", false, &[]));
         assert!(is_excluded("gen/x.go", false, &["gen/**".to_string()]));
@@ -166,6 +170,10 @@ mod tests {
             &["gen/**".to_string(), "[".to_string()]
         ));
         assert!(!is_excluded("pkg/a.go", false, &["!pkg/a.go".to_string()]));
+        // A leading `!` must be dropped, not read as "everything except this file".
+        assert!(!is_excluded("pkg/b.go", false, &["!pkg/a.go".to_string()]));
+        // An oversized pattern is ignored instead of panicking in glob_to_regex.
+        assert!(!is_excluded("pkg/a.go", false, &["?".repeat(30_000)]));
     }
 
     struct TempGitRepo {

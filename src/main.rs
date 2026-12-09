@@ -1268,6 +1268,51 @@ mod version_flag_tests {
         assert_eq!(err.kind(), clap::error::ErrorKind::DisplayVersion);
         assert!(err.to_string().contains(env!("CARGO_PKG_VERSION")));
     }
+
+    #[test]
+    fn version_subcommand_parses() {
+        let cli = Cli::try_parse_from(["kibitzer", "version"]).unwrap();
+        assert!(matches!(cli.command, Command::Version));
+    }
+
+    fn split_sim_args(extra: &[&str]) -> Result<Cli, clap::Error> {
+        let mut args = vec!["kibitzer", "architecture", "split-sim", "ex.com/p"];
+        args.extend_from_slice(extra);
+        Cli::try_parse_from(args)
+    }
+
+    #[test]
+    fn split_sim_requires_exactly_one_of_partition_or_suggest() {
+        assert!(split_sim_args(&[]).is_err());
+        assert!(split_sim_args(&["--suggest"]).is_ok());
+        assert!(split_sim_args(&["--partition", "a=a.go", "--partition", "b=b.go"]).is_ok());
+        let both = split_sim_args(&["--suggest", "--partition", "a=a.go"])
+            .err()
+            .expect("--suggest conflicts with --partition");
+        assert_eq!(both.kind(), clap::error::ErrorKind::ArgumentConflict);
+    }
+
+    #[test]
+    fn hotspots_exclude_glob_is_repeatable() {
+        let cli = Cli::try_parse_from([
+            "kibitzer",
+            "architecture",
+            "hotspots",
+            "--exclude-glob",
+            "**/*_gen.go",
+            "--exclude-glob",
+            "vendor/**",
+        ])
+        .unwrap();
+        let Command::Architecture {
+            action: ArchitectureAction::Hotspots { exclude_globs, .. },
+            ..
+        } = cli.command
+        else {
+            panic!("expected hotspots");
+        };
+        assert_eq!(exclude_globs, ["**/*_gen.go", "vendor/**"]);
+    }
 }
 
 #[cfg(test)]
