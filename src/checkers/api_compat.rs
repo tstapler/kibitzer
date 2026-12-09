@@ -57,6 +57,10 @@ impl Checker for ApiCompatChecker {
         self.globs
     }
 
+    fn depends_on_git_state(&self) -> bool {
+        true
+    }
+
     fn check(&self, file: &Path, ctx: &CheckContext) -> Result<Vec<Finding>> {
         let path = file.to_string_lossy();
         if GENERATED_MARKERS.iter().any(|m| path.contains(m))

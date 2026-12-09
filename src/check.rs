@@ -329,7 +329,12 @@ fn run_native_check(
     };
 
     let mut lines = FindingLines::new(&kept_findings, file_path);
-    let passed = apply_diff_scope(&mut lines, file_path, changed_lines, passed_raw);
+    let scope = if crate::checker::depends_on_git_state(checker_name) {
+        None
+    } else {
+        changed_lines
+    };
+    let passed = apply_diff_scope(&mut lines, file_path, scope, passed_raw);
     let passed = passed
         || apply_accepted(
             &mut lines,

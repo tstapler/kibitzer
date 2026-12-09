@@ -78,6 +78,15 @@ fn repo_root(dir: &Path) -> Option<PathBuf> {
     Some(root)
 }
 
+/// Hash of the baseline a file is compared against, so a result cache can tell that a commit,
+/// rebase or fetch moved the base even though the file itself did not change.
+pub(crate) fn baseline_fingerprint(file: &Path) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    base_source(file).hash(&mut h);
+    h.finish()
+}
+
 /// Contents of `file` at the merge base, or `None` when it is new, outside a repo, or git is
 /// unavailable or out of budget (no baseline means nothing to compare, not a finding).
 pub(crate) fn base_source(file: &Path) -> Option<String> {

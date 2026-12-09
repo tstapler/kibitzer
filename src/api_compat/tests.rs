@@ -514,3 +514,56 @@ fn go_and_rust_parameter_renames_are_not_changes() {
         1
     );
 }
+
+#[test]
+fn shared_keys_do_not_pair_unrelated_declarations() {
+    let rust =
+        "#[cfg(unix)]\npub fn open(p: &str) {}\n#[cfg(windows)]\npub fn open(p: &OsStr) {}\n";
+    assert!(changes(Language::Rust, rust, &format!("// c\n{rust}")).is_empty());
+    let py = "from typing import overload\n@overload\ndef ov(x: int) -> int: ...\n@overload\ndef ov(x: str) -> str: ...\ndef ov(x): return x\n";
+    assert!(changes(Language::Python, py, &format!("# c\n{py}")).is_empty());
+    let dropped = changes(
+        Language::Rust,
+        rust,
+        "#[cfg(unix)]\npub fn open(p: &str) {}\n",
+    );
+    assert_eq!(dropped.len(), 1, "{dropped:?}");
+}
+
+#[test]
+fn breaking_and_additive_findings_carry_their_label_and_remediation() {
+    let c = changes(
+        Language::Go,
+        "package a\nfunc F(a int) {}\n",
+        "package a\nfunc F(a int, b int) {}\n",
+    );
+    let text = format_finding("api-compat-x", &c[0]);
+    assert!(
+        text.contains("breaking") && text.contains(REMEDIATION_BREAKING),
+        "{text}"
+    );
+    assert!(!text.contains(REMEDIATION_ADDITIVE), "{text}");
+    let c = changes(
+        Language::Python,
+        "def f(a): pass\n",
+        "def f(a, b=1): pass\n",
+    );
+    let text = format_finding("api-compat-x", &c[0]);
+    assert!(
+        text.contains("additive") && text.contains(REMEDIATION_ADDITIVE),
+        "{text}"
+    );
+}
+
+#[test]
+fn inserting_an_optional_parameter_before_an_existing_one_is_breaking() {
+    let c = changes(
+        Language::Python,
+        "def f(a): pass\n",
+        "def f(b=1, a): pass\n",
+    );
+    assert!(
+        c.iter().all(|x| x.kind == ChangeKind::Breaking) && !c.is_empty(),
+        "{c:?}"
+    );
+}

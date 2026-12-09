@@ -9,13 +9,13 @@ mod go;
 mod python;
 mod rust;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use tree_sitter::Node;
 
 use crate::checker::Language;
 
-pub(crate) use base::base_source;
+pub(crate) use base::{base_source, baseline_fingerprint};
 
 /// How risky a change to a public symbol is for its callers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -145,32 +145,58 @@ pub(crate) const REMEDIATION_ADDITIVE: &str = "keep the original signature and m
 
 /// Differences between `base` and `head` public symbols. New top-level symbols are not reported.
 pub(crate) fn diff_symbols(base: &[PublicSymbol], head: &[PublicSymbol]) -> Vec<ApiChange> {
-    let head_by_key: HashMap<&str, &PublicSymbol> =
-        head.iter().map(|s| (s.key.as_str(), s)).collect();
-    let base_keys: HashSet<&str> = base.iter().map(|s| s.key.as_str()).collect();
+    let group = |syms: &[PublicSymbol]| -> HashMap<String, Vec<usize>> {
+        let mut map: HashMap<String, Vec<usize>> = HashMap::new();
+        for (i, s) in syms.iter().enumerate() {
+            map.entry(s.key.clone()).or_default().push(i);
+        }
+        map
+    };
+    let (base_g, head_g) = (group(base), group(head));
     let added: Vec<&PublicSymbol> = head
         .iter()
-        .filter(|s| !base_keys.contains(s.key.as_str()))
+        .filter(|s| !base_g.contains_key(&s.key))
         .collect();
+    let shapes = shape_index(&added);
     let mut changes = Vec::new();
     for old in base {
-        match head_by_key.get(old.key.as_str()) {
-            None => {
-                // A removed type already reports; do not repeat it per member.
-                let owner_gone = old
-                    .parent
-                    .as_deref()
-                    .is_some_and(|p| !head_by_key.contains_key(p));
-                if !owner_gone {
-                    changes.push(removed_change(old, &added));
-                }
+        let heads = head_g.get(&old.key);
+        let Some(heads) = heads else {
+            // A removed type already reports; do not repeat it per member.
+            let owner_gone = old
+                .parent
+                .as_deref()
+                .is_some_and(|p| !head_g.contains_key(p));
+            if !owner_gone {
+                changes.push(removed_change(old, &shapes));
             }
-            Some(new) => changes.extend(changed_signature(old, new)),
+            continue;
+        };
+        if base_g[&old.key].len() == 1 && heads.len() == 1 {
+            changes.extend(changed_signature(old, &head[heads[0]]));
+        } else if !heads.iter().any(|&i| head[i].signature == old.signature) {
+            // Overloads, `cfg` variants or per-type impls share a key: pairing them is
+            // meaningless, so only a declaration that vanished is a change.
+            changes.push(ApiChange {
+                key: old.key.clone(),
+                removed: false,
+                kind: ChangeKind::Breaking,
+                line: head[heads[0]].line,
+                summary: format!(
+                    "{} `{}` has several declarations and one was changed or removed",
+                    old.kind, old.key
+                ),
+                before: Some(old.signature.clone()),
+                after: None,
+            });
         }
     }
     for new in added {
         let Some(kind) = new.on_add else { continue };
-        let parent_is_old = new.parent.as_deref().is_some_and(|p| base_keys.contains(p));
+        let parent_is_old = new
+            .parent
+            .as_deref()
+            .is_some_and(|p| base_g.contains_key(p));
         if parent_is_old {
             changes.push(ApiChange {
                 key: new.key.clone(),
@@ -189,10 +215,24 @@ pub(crate) fn diff_symbols(base: &[PublicSymbol], head: &[PublicSymbol]) -> Vec<
     changes
 }
 
-fn removed_change(old: &PublicSymbol, added: &[&PublicSymbol]) -> ApiChange {
-    let rename = added
-        .iter()
-        .find(|n| n.kind == old.kind && n.parent == old.parent && same_shape(old, n));
+/// Newly added callables by (kind, owner, parameters, return), for the rename hint in O(1).
+fn shape_index<'a>(added: &[&'a PublicSymbol]) -> HashMap<String, &'a PublicSymbol> {
+    let mut map = HashMap::new();
+    for n in added {
+        if let Some(k) = shape_key(n) {
+            map.entry(k).or_insert(*n);
+        }
+    }
+    map
+}
+
+fn shape_key(s: &PublicSymbol) -> Option<String> {
+    let params = s.params.as_ref().filter(|p| !p.is_empty())?;
+    Some(format!("{}|{:?}|{params:?}|{:?}", s.kind, s.parent, s.ret))
+}
+
+fn removed_change(old: &PublicSymbol, shapes: &HashMap<String, &PublicSymbol>) -> ApiChange {
+    let rename = shape_key(old).and_then(|k| shapes.get(&k));
     let summary = match rename {
         Some(n) => format!(
             "{} `{}` is gone, likely renamed to `{}` (or no longer public)",
@@ -212,10 +252,6 @@ fn removed_change(old: &PublicSymbol, added: &[&PublicSymbol]) -> ApiChange {
         before: Some(old.signature.clone()),
         after: None,
     }
-}
-
-fn same_shape(a: &PublicSymbol, b: &PublicSymbol) -> bool {
-    a.params.as_ref().is_some_and(|p| !p.is_empty()) && a.params == b.params && a.ret == b.ret
 }
 
 fn changed_signature(old: &PublicSymbol, new: &PublicSymbol) -> Option<ApiChange> {
@@ -355,7 +391,7 @@ pub(crate) fn header(node: Node, source: &str, stop: &str) -> String {
         .child_by_field_name(stop)
         .map_or(node.end_byte(), |n| n.start_byte());
     clean_range(node, end, source)
-        .trim_end_matches([';', ':', '{', ' '])
+        .trim_end_matches([';', ':', '{', '=', ' '])
         .to_string()
 }
 
