@@ -1,0 +1,149 @@
+# api-compat: public API compatibility check
+
+`api-compat-<lang>` flags a changed public contract before a reviewer has to spot it by hand.
+It was raised by a Netflix Deck review where an exported method gained an optional parameter
+whose call sites were safe but whose new contract exposed internal-only behavior.
+
+Default check, **advisory** (`Severity::Advisory`), for Go, Rust, Python, JavaScript,
+TypeScript and TSX: `api-compat-go`, `-rust`, `-python`, `-javascript`, `-typescript`,
+`-tsx`. Run one by name: `kibitzer check native api-compat-go path/to/file.go`.
+
+## How it works
+
+For each file the checker compares the working-tree version with the file at the merge base
+and diffs the **public symbols** of the two. Only `git` (`rev-parse`, `merge-base`, `show`,
+all bounded by `git_cmd`'s budget) and tree-sitter are used; no compiler, type-checker or
+build. The merge base is `HEAD` against the first of `origin/HEAD`, `origin/master`,
+`origin/main`, `master`, `main` that resolves, else `HEAD` itself (uncommitted edits against
+the last commit). Set `KIBITZER_API_COMPAT_BASE=<rev>` to pin the comparison ref.
+
+No finding when the file is new, outside a git repo, the baseline cannot be read in budget,
+or the file is a test file or generated (`*.pb.go`, `zz_generated*`, `*_pb.ts`, `/gen/`,
+`.d.ts`, `.css.ts`, or a `@generated` / `DO NOT EDIT` / `Code generated` banner).
+
+## What it reports
+
+| Change | Class |
+|---|---|
+| Public symbol removed, renamed, or no longer public/exported | breaking |
+| Parameter removed, reordered, retyped, or a required one added | breaking |
+| Return type changed | breaking |
+| Optional parameter added (variadic, default value, `?`) | additive (review needed) |
+| Member added to an existing Go interface / Rust trait (no default) | breaking |
+| Required member added to an existing TS interface, variant added to a Rust enum | additive (review needed) |
+| Only private / unexported code changed | no finding |
+| New public symbol | no finding |
+
+A finding is one line: the symbol, the class, `before:`/`after:` declarations, and a
+remediation sentence. Breaking: *preserve the public contract, keep a deprecated alias or
+compatible shim, or document and version the intentional break*. Additive: *keep the original
+signature and move specialized behavior behind a private helper, or document the intentional
+API change*. A removal is reported at line 1 (the symbol no longer has a line); when an added
+symbol has the same parameters and return type the message names it as the likely rename.
+
+## Language scope
+
+| Language | Public means | Tracked |
+|---|---|---|
+| Go | Capitalized names | functions, methods (exported receiver only), types, consts, vars, struct fields (changed/removed), interface methods (changed/removed/added) |
+| Rust | bare `pub`, reached through `pub mod` | functions, inherent `pub fn` methods, structs, enums, traits, aliases, consts, statics, mods, `pub` fields, variants, trait methods. `pub(crate)`/`pub(super)`/`pub(in ..)` are internal; trait-impl methods are not checked |
+| Python | no leading `_`; a top-level `__all__` list replaces the convention | functions, classes, public methods and `__init__` |
+| JavaScript | ES `export` (declarations, `export { a as b }`, `export default`, re-exports) | functions, classes and public members (not `#x` or `_x`), consts, arrow functions |
+| TypeScript / TSX | as JavaScript, plus `private`/`protected` members are non-public | also interfaces and their members, type aliases, enums |
+
+Coverage is a compile-time decision: `api_compat::supports` matches `Language`
+exhaustively, so adding a language fails to build until it is marked supported or given a
+reason (Java, Kotlin and Bash currently carry one).
+
+Parameter comparison ignores what a caller cannot observe: Rust `mut` bindings, destructured
+parameter names (TS compares the type annotation), Python annotations and default values,
+and comments. Unannotated-to-annotated return types in Python/JS/TS are not changes.
+
+## Known limits (non-detections and noise)
+
+- **Per-file view.** A symbol moved to another file reports as removed. Go is exempt: a
+  symbol that now lives in a sibling `.go` file of the same package is not reported. Moves
+  between Rust modules or JS/TS/Python files are indistinguishable from removals.
+- **Dynamic exports are invisible**: CommonJS `module.exports`/`exports.x`, `__getattr__`,
+  `globals()` assignment, `Object.assign` on exports, computed export names.
+- **Re-exports are opaque**: `export * from`, `from x import *`, Rust `pub use` are not
+  resolved; only the re-export statement itself is compared.
+- **`__all__` is trusted.** When present, only listed names are checked, so a public name
+  missing from `__all__` is not covered. A list built dynamically (`__all__ += other.__all__`)
+  contributes only its literal names.
+- **No type resolution.** Type changes are textual: `string` to `str` alias, or a type alias
+  whose target changed, are not seen through. Generic bounds changes in Rust are part of the
+  header text and report as a changed declaration.
+- **Reflection, macros and conventions the grammar cannot see**: Rust `macro_rules!`
+  generated items, `#[non_exhaustive]`, Go build tags (platform variants of one function
+  compare as separate files), Python decorators that register a function with a framework
+  (the function reads as removed when deleted), `__slots__`/dataclass fields.
+- **Generated code** is skipped by the path and banner rules above; other generators with
+  no recognizable banner will produce findings. Disable per repo with `disabled` in
+  `.kibitzer/inspect.json` or scope the check (docs/suppressing-checks.md).
+- **Binaries and applications.** `pub` in a Rust binary crate, or `export` in an app's
+  internal TS modules, is not a published API. The findings are correct about the contract
+  but may not matter; scope the check to library paths.
+- Interface/trait additions are judged without knowing who implements versus calls.
+
+## Suppressing
+
+Same mechanism as every check (docs/suppressing-checks.md): put
+`kibitzer:ignore api-compat-go -- <concrete reason>` on the row above the flagged
+declaration. A removal is anchored to line 1, so put the directive on the first line of the
+file. Turn a language off with `"disabled": ["api-compat-tsx"]`.
+
+## Backtest
+
+Replay: `scripts/api-compat-backtest.sh <repo> <lang> <ext> [N]` checks out each of a
+repo's last N non-merge commits touching `*.<ext>` in a throwaway worktree and runs the
+checker on every modified file with the comparison ref pinned to the commit's parent
+(`KIBITZER_API_COMPAT_BASE=<sha>~1`). That is the same comparison a PR review sees, applied
+to real history. The corpus repos in `docs/backtest-repos.md` are shallow clones with no
+history to replay, so repos with local history were used. `scripts/backtest-triage.py run`
+re-executes a checker on a clean checkout, where a diff-based check finds nothing by design,
+so its per-line verdict store does not apply; verdicts are recorded here instead.
+
+Run 2026-12-08, 150 commits per repo (100 for the smaller ones):
+
+| Repo | Language | Files checked | Findings | Of which removals | Removed name still referenced elsewhere |
+|---|---|---|---|---|---|
+| tstapler/go-git | Go | 368 | 6 | 3 | 1 |
+| tstapler/stapler-squad | Go | 1153 | 56 | 5 | 5 |
+| tstapler/stapler-squad `web-app` | TypeScript | 403 | 34 | 3 | 2 |
+| tstapler/kibitzer | Rust | 652 | 34 | 12 | 10 |
+| tstapler/stelekit | Python | 34 | 5 | 0 | 0 |
+| tstapler/dotfiles | Python | 224 | 33 | 5 | 1 |
+| tstapler/stelekit | JavaScript | 16 | 0 | 0 | 0 |
+
+168 findings. Triage: every non-removal finding (140) was a real contract change (a new or
+changed parameter, return type, declaration, or an interface member) and counts as a true
+positive, whether or not the maintainer intended it. Of the 28 removals, 19 name a symbol that
+is still referenced somewhere in the repo at that commit, so up to 19 may be moves or
+splits (mostly Rust, where a refactor split `check.rs`/`daemon.rs`); that is the **false-positive
+upper bound: 19/168 = 11%** (23% of removals alone). The measured rate excludes the noise
+classes already removed below. JavaScript history was too thin (26 commits, 16 files) to
+exercise the checker; its behavior rests on the unit fixtures.
+
+False-positive classes found by the first replays, each fixed and covered by a test:
+
+| Class | Example | Fix |
+|---|---|---|
+| Test files and `Test*` functions | `func TestWindowsValidPath` removed | skip files `is_test_file` matches |
+| Generated protobuf TS | 9,553 findings from `*_pb.ts` | path markers and `@generated` banner |
+| Added struct field / optional TS member / enum member | 25 of 58 Rust findings | no longer reported (adding is compatible for callers) |
+| Comment-only edit inside a multi-line type | Go `Config.Core` anonymous struct | comments stripped from compared text |
+| `mut self` to `self` | `Pending::commit` | binding modes ignored |
+| Destructured parameters | `useTerminalStream({ a, b })` | compared by type annotation |
+| Typing an untyped Python signature | `def main(args)` to `args: Namespace` | annotations and defaults ignored |
+| Return annotation added in JS/TS/Python | `close()` to `close(): number` | not a change |
+| `const` turned into a re-export | `visuallyHidden` | not a change |
+| Symbol moved within a Go package | `Repository` split into another file | sibling files consulted |
+| Rename hint on empty parameter lists | `startup()` "renamed to" `endpoint()` | hint needs parameters |
+| Vanilla-extract `.css.ts` exports | 13 removed style constants | skipped |
+
+## Cost
+
+Per file: one `git show` (repo root and merge base are cached for 30 s per directory), then
+two tree-sitter parses only when the file differs from its baseline. In a hook the root and
+merge-base lookups add up to a few extra git calls per edit, all inside the 5 s hook git budget.

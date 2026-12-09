@@ -1,0 +1,199 @@
+//! Go public API: every exported (capitalized) function, method, type, const, var, struct field
+//! and interface method. A method counts only when its receiver type is exported too.
+
+use tree_sitter::Node;
+
+use super::{
+    ChangeKind, Param, PublicSymbol, clean, header, line_of, named_children, normalize, text,
+};
+
+fn exported(name: &str) -> bool {
+    name.chars().next().is_some_and(char::is_uppercase)
+}
+
+pub(super) fn extract(root: Node, src: &str) -> Vec<PublicSymbol> {
+    let mut out = Vec::new();
+    for node in named_children(root) {
+        match node.kind() {
+            "function_declaration" => function(node, src, None, &mut out),
+            "method_declaration" => method(node, src, &mut out),
+            "type_declaration" => {
+                for spec in named_children(node) {
+                    type_spec(spec, src, &mut out);
+                }
+            }
+            "const_declaration" | "var_declaration" => value_specs(node, src, &mut out),
+            _ => {}
+        }
+    }
+    out
+}
+
+fn params_of(node: Node, field: &str, src: &str) -> Vec<Param> {
+    node.child_by_field_name(field)
+        .map(|list| {
+            named_children(list)
+                .into_iter()
+                .map(|p| Param {
+                    text: clean(p, src),
+                    optional: p.kind() == "variadic_parameter_declaration",
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn result_of(node: Node, src: &str) -> Option<String> {
+    node.child_by_field_name("result").map(|r| clean(r, src))
+}
+
+fn function(node: Node, src: &str, recv: Option<&str>, out: &mut Vec<PublicSymbol>) {
+    let Some(name) = node.child_by_field_name("name").map(|n| text(n, src)) else {
+        return;
+    };
+    if !exported(name) {
+        return;
+    }
+    let (key, kind) = match recv {
+        Some(r) => (format!("{r}.{name}"), "method"),
+        None => (name.to_string(), "function"),
+    };
+    let sym = PublicSymbol::new(key, kind, header(node, src, "body"), line_of(node))
+        .callable(params_of(node, "parameters", src), result_of(node, src));
+    out.push(sym);
+}
+
+fn receiver_type(node: Node, src: &str) -> Option<String> {
+    let recv = node.child_by_field_name("receiver")?;
+    let decl = named_children(recv).into_iter().next()?;
+    let ty = text(decl.child_by_field_name("type")?, src);
+    let base = ty.trim_start_matches('*');
+    let base = base.split('[').next().unwrap_or(base);
+    Some(base.to_string())
+}
+
+fn method(node: Node, src: &str, out: &mut Vec<PublicSymbol>) {
+    if let Some(recv) = receiver_type(node, src)
+        && exported(&recv)
+    {
+        function(node, src, Some(&recv), out);
+    }
+}
+
+fn value_specs(decl: Node, src: &str, out: &mut Vec<PublicSymbol>) {
+    let keyword = if decl.kind() == "const_declaration" {
+        "const"
+    } else {
+        "var"
+    };
+    let mut specs = Vec::new();
+    for child in named_children(decl) {
+        if child.kind().ends_with("_spec_list") {
+            specs.extend(named_children(child));
+        } else {
+            specs.push(child);
+        }
+    }
+    for spec in specs {
+        let ty = spec
+            .child_by_field_name("type")
+            .map(|t| format!(" {}", normalize(text(t, src))))
+            .unwrap_or_default();
+        let mut cursor = spec.walk();
+        for name in spec.children_by_field_name("name", &mut cursor) {
+            let n = text(name, src);
+            if exported(n) {
+                let sig = format!("{keyword} {n}{ty}");
+                out.push(PublicSymbol::new(
+                    n.to_string(),
+                    keyword,
+                    sig,
+                    line_of(name),
+                ));
+            }
+        }
+    }
+}
+
+fn type_spec(spec: Node, src: &str, out: &mut Vec<PublicSymbol>) {
+    let Some(name_node) = spec.child_by_field_name("name") else {
+        return;
+    };
+    let name = text(name_node, src);
+    if !exported(name) {
+        return;
+    }
+    let ty = spec.child_by_field_name("type");
+    let tparams = spec
+        .child_by_field_name("type_parameters")
+        .map(|t| text(t, src))
+        .unwrap_or_default();
+    let shape = match ty.map(|t| t.kind()) {
+        Some("struct_type") => "struct".to_string(),
+        Some("interface_type") => "interface".to_string(),
+        _ => ty.map(|t| clean(t, src)).unwrap_or_default(),
+    };
+    let sig = format!("type {name}{tparams} {shape}");
+    out.push(PublicSymbol::new(
+        name.to_string(),
+        "type",
+        sig,
+        line_of(spec),
+    ));
+    match ty {
+        Some(t) if t.kind() == "struct_type" => struct_fields(name, t, src, out),
+        Some(t) if t.kind() == "interface_type" => interface_methods(name, t, src, out),
+        _ => {}
+    }
+}
+
+fn struct_fields(owner: &str, struct_ty: Node, src: &str, out: &mut Vec<PublicSymbol>) {
+    let Some(list) = named_children(struct_ty).into_iter().next() else {
+        return;
+    };
+    for field in named_children(list) {
+        let ty = field
+            .child_by_field_name("type")
+            .map(|t| clean(t, src))
+            .unwrap_or_default();
+        let mut cursor = field.walk();
+        for name in field.children_by_field_name("name", &mut cursor) {
+            let n = text(name, src);
+            if exported(n) {
+                let sym = PublicSymbol::new(
+                    format!("{owner}.{n}"),
+                    "field",
+                    format!("{owner}.{n} {ty}"),
+                    line_of(name),
+                );
+                out.push(sym.member_of(owner, None));
+            }
+        }
+    }
+}
+
+fn interface_methods(owner: &str, iface: Node, src: &str, out: &mut Vec<PublicSymbol>) {
+    for member in named_children(iface) {
+        if !matches!(member.kind(), "method_elem" | "method_spec") {
+            continue;
+        }
+        let Some(name) = member.child_by_field_name("name").map(|n| text(n, src)) else {
+            continue;
+        };
+        if !exported(name) {
+            continue;
+        }
+        let params = params_of(member, "parameters", src);
+        let ret = result_of(member, src);
+        let sig = format!("{owner}.{}", clean(member, src));
+        let sym = PublicSymbol::new(
+            format!("{owner}.{name}"),
+            "interface method",
+            sig,
+            line_of(member),
+        )
+        .callable(params, ret)
+        .member_of(owner, Some(ChangeKind::Breaking));
+        out.push(sym);
+    }
+}

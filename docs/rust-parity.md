@@ -10,6 +10,7 @@ Default checks whose scope includes `**/*.rs`.
 
 | Check | Status | Ported from |
 |---|---|---|
+| `api-compat-rust` | Shipped | language-agnostic |
 | `comment-quality-rust` | Shipped | `comment-quality-<lang>` family |
 | `duplicate-code` | Shipped | language-agnostic |
 | `duplicate-code-cross-file` | Shipped | language-agnostic |
