@@ -351,7 +351,7 @@ fn run_native_check(
 
     let (severity, message) =
         downgrade_if_predates(passed, check.severity, check.message.clone(), || {
-            check_native_against_git_head(run, repo_root, file_path, changed_lines)
+            check_native_against_git_head(run, repo_root, file_path, scope)
         });
 
     capture_inline_anchors(&mut inline_outcome, checker_name, &kept_findings, &lines);

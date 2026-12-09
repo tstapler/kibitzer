@@ -693,6 +693,9 @@ fn external_test_clause_is_found_behind_comments() {
     assert!(is_external_test_package("package p_test // x\n"));
     assert!(!is_external_test_package("/* a */\npackage p\n"));
     assert!(!is_external_test_package("package p\n"));
+    assert!(is_external_test_package("/* x */ package foo_test\n"));
+    assert!(is_external_test_package("/*\nmulti\n*/ package foo_test\n"));
+    assert!(!is_external_test_package("package foo // package x_test\n"));
 }
 
 #[test]
