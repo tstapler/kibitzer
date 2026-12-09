@@ -224,7 +224,12 @@ fn declaration(
         }
         "lexical_declaration" | "variable_declaration" => {
             for d in named_children(decl) {
-                if d.kind() == "variable_declarator" {
+                if d.kind() == "variable_declarator"
+                    && export_as.is_none_or(|want| {
+                        d.child_by_field_name("name")
+                            .is_some_and(|n| text(n, src) == want)
+                    })
+                {
                     variable(d, src, export_as, out);
                 }
             }

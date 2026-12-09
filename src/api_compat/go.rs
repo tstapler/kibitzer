@@ -13,6 +13,12 @@ fn exported(name: &str) -> bool {
 
 pub(super) fn extract(root: Node, src: &str) -> Vec<PublicSymbol> {
     let mut out = Vec::new();
+    // A `main` package cannot be imported, so its exported names are not an API.
+    if named_children(root).into_iter().any(|n| {
+        n.kind() == "package_clause" && text(n, src).split_whitespace().nth(1) == Some("main")
+    }) {
+        return out;
+    }
     for node in named_children(root) {
         match node.kind() {
             "function_declaration" => function(node, src, None, &mut out),

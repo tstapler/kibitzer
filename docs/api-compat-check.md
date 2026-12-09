@@ -92,6 +92,18 @@ and comments. Making a parameter optional is reported as additive, not breaking.
   internal TS modules, is not a published API. The findings are correct about the contract
   but may not matter; scope the check to library paths.
 - Interface/trait additions are judged without knowing who implements versus calls.
+- **Not detected (reported in review, left as known limits)**: Go value-to-pointer receiver
+  changes; a Rust trait method losing its default body; Rust `#[doc(hidden)]` and
+  `#[non_exhaustive]` are not read, so a hidden `pub` item is treated as API and adding an
+  enum variant is reported as additive even though it breaks exhaustive matches; `pub fn`
+  replaced by a `pub use`/`from m import f` re-export reads as removed; inherent `impl`
+  blocks for types declared in another file are not tracked; TS overload implementation
+  signatures are compared like the overloads; `.mts`/`.cts` files and Go `internal/`
+  packages are not special-cased.
+- **A bad `KIBITZER_API_COMPAT_BASE`** (unresolvable ref) disables the check silently.
+- **Edit-time anchoring.** These findings are exempt from the hook's changed-line scoping
+  (a removal has no line in the edited file) and are reported at the declaration, or line 1
+  for removals.
 
 ## Suppressing
 

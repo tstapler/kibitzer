@@ -567,3 +567,17 @@ fn inserting_an_optional_parameter_before_an_existing_one_is_breaking() {
         "{c:?}"
     );
 }
+
+#[test]
+fn go_main_package_is_not_an_api_and_multi_declarator_exports_stay_distinct() {
+    assert!(
+        changes(
+            Language::Go,
+            "package main\nfunc Helper(a int) {}\n",
+            "package main\n"
+        )
+        .is_empty()
+    );
+    let src = "const loc1 = 1, loc2 = 2;\nexport { loc1, loc2 };\n";
+    assert!(changes(Language::JavaScript, src, &format!("// c\n{src}")).is_empty());
+}

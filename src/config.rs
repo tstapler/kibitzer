@@ -941,16 +941,43 @@ fn rust_checks() -> Vec<Check> {
 /// whose `api_compat::supports` decision is yes.
 fn api_compat_checks() -> Vec<Check> {
     vec![
-        native_check("api-compat-go", Severity::Advisory, &["**/*.go"]),
-        native_check("api-compat-rust", Severity::Advisory, &["**/*.rs"]),
-        native_check("api-compat-python", Severity::Advisory, &["**/*.py"]),
+        native_check(
+            "api-compat-go",
+            Severity::Advisory,
+            &["**/*.go", "!**/vendor/**", "!**/node_modules/**"],
+        ),
+        native_check(
+            "api-compat-rust",
+            Severity::Advisory,
+            &["**/*.rs", "!**/vendor/**", "!**/node_modules/**"],
+        ),
+        native_check(
+            "api-compat-python",
+            Severity::Advisory,
+            &["**/*.py", "!**/vendor/**", "!**/node_modules/**"],
+        ),
         native_check(
             "api-compat-javascript",
             Severity::Advisory,
-            &["**/*.js", "**/*.mjs", "**/*.cjs", "**/*.jsx"],
+            &[
+                "**/*.js",
+                "**/*.mjs",
+                "**/*.cjs",
+                "**/*.jsx",
+                "!**/vendor/**",
+                "!**/node_modules/**",
+            ],
         ),
-        native_check("api-compat-typescript", Severity::Advisory, &["**/*.ts"]),
-        native_check("api-compat-tsx", Severity::Advisory, &["**/*.tsx"]),
+        native_check(
+            "api-compat-typescript",
+            Severity::Advisory,
+            &["**/*.ts", "!**/vendor/**", "!**/node_modules/**"],
+        ),
+        native_check(
+            "api-compat-tsx",
+            Severity::Advisory,
+            &["**/*.tsx", "!**/vendor/**", "!**/node_modules/**"],
+        ),
     ]
 }
 
