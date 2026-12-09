@@ -74,17 +74,17 @@ fn finding(
     }
     let edges = groups
         .into_iter()
-        .map(|((from, to), rs)| CycleEdge {
-            from: node(ctx.package, &from),
-            to: node(ctx.package, &to),
-            symbols: rs
-                .iter()
-                .map(|r| r.symbol.clone())
-                .collect::<BTreeSet<_>>()
-                .into_iter()
-                .collect(),
-            sites: capped(rs.iter().map(|r| site(r)).collect(), max_sites),
-            test_only: rs.iter().all(|r| r.test),
+        .map(|((from, to), rs)| {
+            let all_symbols: BTreeSet<String> = rs.iter().map(|r| r.symbol.clone()).collect();
+            let symbols_omitted = all_symbols.len().saturating_sub(max_sites);
+            CycleEdge {
+                from: node(ctx.package, &from),
+                to: node(ctx.package, &to),
+                symbols: capped(all_symbols, max_sites),
+                symbols_omitted,
+                sites: capped(rs.iter().map(|r| site(r)).collect(), max_sites),
+                test_only: rs.iter().all(|r| r.test),
+            }
         })
         .collect();
     CycleFinding {

@@ -54,8 +54,15 @@ pub struct CycleEdge {
     pub from: String,
     pub to: String,
     pub symbols: Vec<String>,
+    /// Symbols dropped by the `max_ref_sites` cap (0 when nothing was truncated).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub symbols_omitted: usize,
     pub sites: Vec<String>,
     pub test_only: bool,
+}
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -211,6 +218,57 @@ const MAX_SOURCE_BYTES: u64 = 4 << 20;
 struct Assignment {
     file_part: BTreeMap<String, String>,
     warnings: Vec<Blocker>,
+    /// Explanations for auto-assigned `_test.go` files, surfaced in `coverage.notes`.
+    notes: Vec<String>,
+}
+
+/// True when `src`'s package clause names an external test package (`package foo_test`).
+fn is_external_test_package(src: &str) -> bool {
+    src.lines()
+        .map(str::trim)
+        .find_map(|l| l.strip_prefix("package "))
+        .is_some_and(|name| {
+            name.split(|c: char| c.is_whitespace() || c == '/')
+                .next()
+                .is_some_and(|n| n.ends_with("_test"))
+        })
+}
+
+/// Places `_test.go` files the caller left unlisted: with the part owning `foo.go` when
+/// that is assigned, else (no `foo.go` in the package) in the lexically first part. An
+/// explicit assignment is never touched since only still-unassigned files are visited.
+fn auto_assign_tests(
+    pkg_files: &BTreeSet<String>,
+    file_part: &mut BTreeMap<String, String>,
+    first_part: &str,
+    read: &dyn Fn(&str) -> Option<String>,
+) -> Vec<String> {
+    let mut notes = Vec::new();
+    let tests: Vec<String> = pkg_files
+        .iter()
+        .filter(|f| f.ends_with("_test.go") && !file_part.contains_key(*f))
+        .cloned()
+        .collect();
+    for test in tests {
+        let source = format!("{}.go", test.trim_end_matches("_test.go"));
+        let part = if let Some(part) = file_part.get(&source) {
+            part.clone()
+        } else if !pkg_files.contains(&source) {
+            notes.push(format!(
+                "{test}: no matching source file in the package; auto-assigned to part {first_part}"
+            ));
+            first_part.to_string()
+        } else {
+            continue; // source exists but is unassigned: reported by the caller
+        };
+        if read(&test).is_some_and(|src| is_external_test_package(&src)) {
+            notes.push(format!(
+                "external test file {test} imports the full package; after the split it will only import part {part} — verify its imports compile before executing this split"
+            ));
+        }
+        file_part.insert(test, part);
+    }
+    notes
 }
 
 fn assign(
@@ -274,6 +332,8 @@ fn assign(
             }
         }
     }
+    let first_part = specs.iter().map(|s| s.name.as_str()).min().unwrap_or_default();
+    let notes = auto_assign_tests(&pkg_files, &mut file_part, first_part, read);
     let unassigned: Vec<&String> = pkg_files
         .iter()
         .filter(|f| !file_part.contains_key(*f))
@@ -291,6 +351,7 @@ fn assign(
     Ok(Assignment {
         file_part,
         warnings,
+        notes,
     })
 }
 
@@ -446,6 +507,7 @@ pub fn run_with_sources(
             .any(|c| c.severity == CycleSeverity::Production);
     let mut coverage = base_coverage(model);
     coverage.unresolved_call_sites_in_package = collected.unresolved_call_sites;
+    coverage.notes.extend(assignment.notes);
     SplitSimResult {
         package: package.to_string(),
         abstained: None,
@@ -503,7 +565,19 @@ pub fn render_text(r: &SplitSimResult) -> String {
         };
         let _ = writeln!(s, "{label} among {}", c.nodes.join(", "));
         for e in &c.edges {
-            let _ = writeln!(s, "  {} -> {} via {}", e.from, e.to, e.symbols.join(", "));
+            let more = if e.symbols_omitted > 0 {
+                format!(" (+{} more)", e.symbols_omitted)
+            } else {
+                String::new()
+            };
+            let _ = writeln!(
+                s,
+                "  {} -> {} via {}{}",
+                e.from,
+                e.to,
+                e.symbols.join(", "),
+                more
+            );
         }
     }
     for b in &r.blockers {

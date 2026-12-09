@@ -194,6 +194,9 @@ struct SplitSimRequest {
     /// The proposed parts: at least two `{name, files}` objects covering every file of the
     /// package exactly once. File names are relative to `path` or to the package directory.
     partitions: Vec<crate::split_sim::PartitionSpec>,
+    /// Max symbols/sites listed per cycle edge or surface entry (default 20).
+    #[serde(default)]
+    max_ref_sites: Option<usize>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -1516,7 +1519,9 @@ impl KibitzerServer {
             &model,
             &req.package,
             &req.partitions,
-            &crate::split_sim::SplitSimOpts::default(),
+            &crate::split_sim::SplitSimOpts {
+                max_ref_sites: req.max_ref_sites.unwrap_or(20),
+            },
         );
         serde_json::to_string(&result)
             .unwrap_or_else(|e| json_error(format!("error serializing response: {e}")))
@@ -3459,6 +3464,7 @@ mod tests {
                     r#"[{"name":"P1","files":["a.go"]},{"name":"P2","files":["b.go"]}]"#,
                 )
                 .unwrap(),
+                max_ref_sites: None,
             }))
             .await;
         let json: serde_json::Value = serde_json::from_str(&output).expect("valid JSON");

@@ -447,3 +447,86 @@ fn reverse_dep_counts_match_affected_after_the_real_split_fanout_split() {
     // The split narrows fan-out: P2 is reached by fewer packages than the original package was.
     assert!(sim.reverse_dep_impact.after[1].transitive < sim.reverse_dep_impact.before.transitive);
 }
+
+/// Copies `cycle-creating` into a fresh temp dir and adds the given `lib/` files.
+fn fixture_with_extra_lib_files(tag: &str, extra: &[(&str, &str)]) -> (PathBuf, ArchModel) {
+    let dir = std::env::temp_dir().join(format!("kibitzer-splitsim-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("lib")).unwrap();
+    let src = fixture_dir("cycle-creating");
+    std::fs::copy(src.join("go.mod"), dir.join("go.mod")).unwrap();
+    for f in ["a.go", "b.go"] {
+        std::fs::copy(src.join("lib").join(f), dir.join("lib").join(f)).unwrap();
+    }
+    for (name, body) in extra {
+        std::fs::write(dir.join("lib").join(name), body).unwrap();
+    }
+    let m = model(&dir, true);
+    (dir, m)
+}
+
+fn run_default(m: &ArchModel, parts: &[PartitionSpec]) -> SplitSimResult {
+    run(m, PKG, parts, &SplitSimOpts::default())
+}
+
+#[test]
+fn unlisted_test_file_follows_its_source_file() {
+    let (dir, m) = fixture_with_extra_lib_files(
+        "stem",
+        &[("a_test.go", "package lib\n"), ("b_test.go", "package lib\n")],
+    );
+    let r = run_default(&m, &ab());
+    assert!(r.abstained.is_none(), "{:?}", r.abstained);
+    assert!(r.parts["P1"].iter().any(|f| f.ends_with("a_test.go")));
+    assert!(r.parts["P2"].iter().any(|f| f.ends_with("b_test.go")));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn explicit_test_file_assignment_beats_auto_assignment() {
+    let (dir, m) = fixture_with_extra_lib_files("explicit", &[("a_test.go", "package lib\n")]);
+    let parts = [spec("P1", &["a.go"]), spec("P2", &["b.go", "a_test.go"])];
+    let r = run_default(&m, &parts);
+    assert!(r.abstained.is_none(), "{:?}", r.abstained);
+    assert!(r.parts["P2"].iter().any(|f| f.ends_with("a_test.go")));
+    assert!(!r.parts["P1"].iter().any(|f| f.ends_with("a_test.go")));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn orphan_and_external_test_files_are_noted_not_abstained() {
+    let (dir, m) = fixture_with_extra_lib_files(
+        "orphan",
+        &[
+            ("zzz_integration_test.go", "package lib_test\n"),
+            ("a_test.go", "package lib_test\n"),
+        ],
+    );
+    let r = run_default(&m, &ab());
+    assert!(r.abstained.is_none(), "{:?}", r.abstained);
+    let notes = r.coverage.notes.join("\n");
+    assert!(notes.contains("zzz_integration_test.go: no matching source file"), "{notes}");
+    assert!(notes.contains("external test file") && notes.contains("a_test.go"), "{notes}");
+    assert!(r.parts["P1"].iter().any(|f| f.ends_with("zzz_integration_test.go")));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn unassigned_source_file_still_abstains_even_with_test_files() {
+    let (dir, m) = fixture_with_extra_lib_files("unassigned-src", &[("b_test.go", "package lib\n")]);
+    let r = run_default(&m, &[spec("P1", &["a.go"]), spec("P2", &["a.go"])]);
+    assert!(r.abstained.is_some());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn cycle_edge_symbols_are_capped_with_an_omitted_count() {
+    let m = model(&fixture_dir("cycle-creating"), true);
+    let r = run(&m, PKG, &ab(), &SplitSimOpts { max_ref_sites: 0 });
+    let edge = &r.cycles[0].edges[0];
+    assert!(edge.symbols.is_empty());
+    assert_eq!(edge.symbols_omitted, 1);
+    assert!(render_text(&r).contains("(+1 more)"));
+    let full = run_default(&m, &ab());
+    assert_eq!(full.cycles[0].edges[0].symbols_omitted, 0);
+}
