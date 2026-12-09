@@ -212,6 +212,10 @@ pub struct ArchitectureConfig {
     /// (even to `[]`) to replace that default outright.
     #[serde(default)]
     pub parameter_object_suppress: Option<Vec<(String, String)>>,
+    /// Type-node count above which `go-package-focus` skips type clustering and emits the
+    /// file-level fallback instead. Unset means `go_package_focus::DEFAULT_MAX_TYPE_NODES` (60).
+    #[serde(default)]
+    pub go_package_focus_max_type_nodes: Option<usize>,
 }
 
 /// Hardcoded, portable Go-ecosystem bail-out globs `affected.rs` always checks, on top
