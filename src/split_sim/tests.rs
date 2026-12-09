@@ -684,3 +684,13 @@ fn suggest_puts_function_only_files_in_a_helpers_part() {
     );
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn external_test_clause_is_found_behind_comments() {
+    assert!(is_external_test_package(
+        "// c\n/*\npackage docs say\n*/\npackage p_test\n"
+    ));
+    assert!(is_external_test_package("package p_test // x\n"));
+    assert!(!is_external_test_package("/* a */\npackage p\n"));
+    assert!(!is_external_test_package("package p\n"));
+}

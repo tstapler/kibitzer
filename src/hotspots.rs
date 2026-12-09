@@ -96,7 +96,8 @@ pub fn analyze(
 
 /// True when `file` (repo-root-relative) is a `_test.go` file under `exclude_tests`, or
 /// matches any of `exclude_globs`. A glob only ever excludes: a leading `!` is dropped
-/// rather than interpreted as a negation, and an unparseable pattern matches nothing.
+/// rather than interpreted as a negation, and a pattern with no match excludes nothing. Globs
+/// are anchored at the repo root (`glob.rs`: `*` stops at `/`), so use `**/` for any depth.
 fn is_excluded(file: &str, exclude_tests: bool, exclude_globs: &[String]) -> bool {
     if exclude_tests && file.ends_with("_test.go") {
         return true;

@@ -230,6 +230,12 @@ pub trait Checker {
         false
     }
 
+    /// Whether findings describe the whole file or package rather than particular lines, so
+    /// hook-mode diff scoping must not drop them for sitting outside the edited range.
+    fn reports_whole_file_findings(&self) -> bool {
+        false
+    }
+
     /// Whether a file that cannot be read as UTF-8 text is a pass rather than a failure.
     /// True only for a checker that runs on every walked file, binary ones included.
     fn tolerates_unreadable_files(&self) -> bool {
@@ -271,6 +277,21 @@ pub fn registry() -> Vec<Box<dyn Checker>> {
     inventory::iter::<CheckerFactory>()
         .flat_map(|factory| (factory.0)())
         .collect()
+}
+
+/// Whether `name` is a registered checker whose findings are exempt from diff scoping (built once).
+pub fn reports_whole_file_findings(name: &str) -> bool {
+    static EXEMPT: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    EXEMPT
+        .get_or_init(|| {
+            registry()
+                .iter()
+                .filter(|c| c.reports_whole_file_findings())
+                .map(|c| c.name().to_string())
+                .collect()
+        })
+        .iter()
+        .any(|n| n == name)
 }
 
 pub fn lookup(name: &str) -> Option<Box<dyn Checker>> {

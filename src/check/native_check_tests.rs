@@ -511,3 +511,56 @@ fn read_native_source_rejects_non_regular_and_oversized_files() {
     ));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+fn package_size_hook_check() -> Check {
+    Check {
+        checker: Some("go-package-size-hook".to_string()),
+        options: Some(serde_json::json!({"lines": 100})),
+        ..primitive_obsession_check()
+    }
+}
+
+fn package_over_limit(tag: &str) -> (PathBuf, PathBuf) {
+    let dir = tmp_dir(tag);
+    std::fs::write(dir.join("a.go"), "package p\n".repeat(80)).unwrap();
+    let saved = dir.join("b.go");
+    std::fs::write(&saved, "package p\n".repeat(80)).unwrap();
+    (dir, saved)
+}
+
+#[test]
+fn package_size_hook_reports_even_when_the_edit_misses_line_one() {
+    let (dir, saved) = package_over_limit("pkg-size-scope");
+    let result = run_check(
+        &package_size_hook_check(),
+        &dir,
+        &saved,
+        Some(&[(50, 50)]),
+        &Registry::default(),
+        &RunContext::default(),
+    )
+    .unwrap();
+    assert!(!result.passed, "{result:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn package_size_hook_does_not_hang_on_a_fifo_sibling() {
+    let (dir, saved) = package_over_limit("pkg-size-fifo");
+    let fifo = dir.join("pipe.go");
+    make_fifo(&fifo);
+    let (check, dir2, saved2) = (package_size_hook_check(), dir.clone(), saved.clone());
+    let result = finishes_within(&fifo, move || {
+        run_check(
+            &check,
+            &dir2,
+            &saved2,
+            None,
+            &Registry::default(),
+            &RunContext::default(),
+        )
+    })
+    .expect("go-package-size-hook hung on a FIFO sibling");
+    assert!(!result.unwrap().passed);
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -185,6 +185,9 @@ struct GetArchitectureNodeRequest {
     node: String,
 }
 
+/// Upper bound on `split_sim`'s `max_ref_sites`, so one call cannot request an unbounded response.
+const MAX_REF_SITES_CAP: usize = 1000;
+
 #[derive(Serialize, Deserialize, JsonSchema)]
 struct SplitSimRequest {
     /// Directory to model (the Go module root); partition files are relative to it.
@@ -1522,7 +1525,8 @@ impl KibitzerServer {
             &crate::split_sim::SplitSimOpts {
                 max_ref_sites: req
                     .max_ref_sites
-                    .unwrap_or(crate::split_sim::DEFAULT_MAX_REF_SITES),
+                    .unwrap_or(crate::split_sim::DEFAULT_MAX_REF_SITES)
+                    .min(MAX_REF_SITES_CAP),
             },
         );
         serde_json::to_string(&result)

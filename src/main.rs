@@ -347,7 +347,8 @@ enum ArchitectureAction {
         /// Exclude `_test.go` files from the report.
         #[arg(long)]
         exclude_tests: bool,
-        /// Exclude files matching this glob (repeatable; invalid patterns are ignored).
+        /// Exclude files whose repo-root-relative path matches this glob (repeatable). Anchored at
+        /// the repo root, so use `**/*_gen.go` rather than `*_gen.go`; unusable patterns match nothing.
         #[arg(long = "exclude-glob", value_name = "GLOB")]
         exclude_globs: Vec<String>,
     },
@@ -932,9 +933,16 @@ fn run_go_package_focus(dir: &Path, mode: go_package_focus::EvidenceMode) -> Res
         check::walk_and_collect_files(dir).with_context(|| format!("walking {}", dir.display()))?;
     let model = check::build_arch_model_for_check(dir, &files, true)
         .with_context(|| format!("building architecture model for {}", dir.display()))?;
+    let max_type_nodes = config::find_config(dir)?
+        .and_then(|(cfg, _)| cfg.architecture.go_package_focus_max_type_nodes)
+        .unwrap_or(go_package_focus::DEFAULT_MAX_TYPE_NODES);
     println!(
         "{}",
-        serde_json::to_string_pretty(&go_package_focus::analyze(&model, mode))?
+        serde_json::to_string_pretty(&go_package_focus::analyze_with_cap(
+            &model,
+            mode,
+            max_type_nodes
+        ))?
     );
     Ok(ExitCode::SUCCESS)
 }
