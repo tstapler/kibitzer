@@ -265,7 +265,16 @@ fn repo_wide_baseline_cleans_up_snapshot_dir_when_archive_fails_to_spawn() {
     let result = check_against_git_head_repo(&repo_wide_bad_marker_check(), &missing_repo_root);
     assert_eq!(result, None);
 
-    let after = list_matching();
+    // Other tests in this process snapshot concurrently and clean up right after, so give
+    // those in-flight dirs a moment to vanish; a real leak never does.
+    let mut after = list_matching();
+    for _ in 0..50 {
+        if after.is_subset(&before) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        after = list_matching();
+    }
     assert!(
         after.is_subset(&before),
         "check_against_git_head_repo leaked a snapshot dir on spawn failure: {:?}",
@@ -604,4 +613,42 @@ fn architecture_check_should_NotApplyInlineIgnores_When_WholeRepoCheck() {
 
     assert!(!result.passed, "{result:?}");
     assert!(result.inline.dropped.is_empty(), "{result:?}");
+}
+
+#[test]
+fn whole_file_hook_finding_that_predates_the_edit_is_downgraded_even_when_the_edit_misses_line_one()
+{
+    let repo = TempRepo::new("pkg-size-hook-baseline");
+    let body = "package p\n".repeat(80);
+    repo.write_and_commit("a.go", &body, "a");
+    repo.write_and_commit("b.go", &body, "b");
+    repo.write_uncommitted(
+        "b.go",
+        &body.replacen("package p", "package p // edited", 1),
+    );
+    let check = Check {
+        name: "go-package-size-hook".to_string(),
+        command: None,
+        checker: Some("go-package-size-hook".to_string()),
+        architecture_checker: None,
+        severity: Severity::Blocking,
+        scope: vec![],
+        triggers: vec![],
+        message: None,
+        output_format: None,
+        options: Some(serde_json::json!({"lines": 100})),
+    };
+    // The edit touches line 50 only; the finding sits on line 1 in both HEAD and the working copy.
+    let result = run_check(
+        &check,
+        &repo.dir,
+        &repo.path("b.go"),
+        Some(&[(50, 50)]),
+        &Registry::default(),
+        &RunContext::default(),
+    )
+    .unwrap();
+    assert!(!result.passed, "{result:?}");
+    assert_eq!(result.severity, Severity::Advisory, "{result:?}");
+    assert!(result.message.unwrap().contains("predates your edits"));
 }

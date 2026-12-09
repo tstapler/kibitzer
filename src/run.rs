@@ -518,6 +518,11 @@ mod tests {
     }
 
     fn run_lines(dir: &std::path::Path) -> Vec<String> {
+        // Plugin checks come from the `XDG_DATA_HOME` registry; hold the shared lock so a
+        // plugin test that repoints it cannot inject a stub-plugin finding into this run.
+        let _guard = crate::plugin::XDG_DATA_HOME_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         run_batch_collect(dir, "batch", InlineIgnoreMode::Apply, false, None)
             .unwrap()
             .1

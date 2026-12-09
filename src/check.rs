@@ -329,7 +329,12 @@ fn run_native_check(
     };
 
     let mut lines = FindingLines::new(&kept_findings, file_path);
-    let passed = apply_diff_scope(&mut lines, file_path, changed_lines, passed_raw);
+    let scope = if crate::checker::reports_whole_file_findings(checker_name) {
+        None
+    } else {
+        changed_lines
+    };
+    let passed = apply_diff_scope(&mut lines, file_path, scope, passed_raw);
     let passed = passed
         || apply_accepted(
             &mut lines,
@@ -346,7 +351,7 @@ fn run_native_check(
 
     let (severity, message) =
         downgrade_if_predates(passed, check.severity, check.message.clone(), || {
-            check_native_against_git_head(run, repo_root, file_path, changed_lines)
+            check_native_against_git_head(run, repo_root, file_path, scope)
         });
 
     capture_inline_anchors(&mut inline_outcome, checker_name, &kept_findings, &lines);

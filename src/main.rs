@@ -347,7 +347,8 @@ enum ArchitectureAction {
         /// Exclude `_test.go` files from the report.
         #[arg(long)]
         exclude_tests: bool,
-        /// Exclude files matching this glob (repeatable; invalid patterns are ignored).
+        /// Exclude files whose repo-root-relative path matches this glob (repeatable). Anchored at
+        /// the repo root, so use `**/*_gen.go` rather than `*_gen.go`; unusable patterns match nothing.
         #[arg(long = "exclude-glob", value_name = "GLOB")]
         exclude_globs: Vec<String>,
     },
@@ -927,14 +928,27 @@ fn run_go_build_cost(dir: &Path) -> Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
+/// `architecture.go_package_focus_max_type_nodes` from the `.kibitzer/inspect.json` governing
+/// `dir`, or the built-in default.
+fn configured_max_type_nodes(dir: &Path) -> Result<usize> {
+    Ok(config::find_config(dir)?
+        .and_then(|(cfg, _)| cfg.architecture.go_package_focus_max_type_nodes)
+        .unwrap_or(go_package_focus::DEFAULT_MAX_TYPE_NODES))
+}
+
 fn run_go_package_focus(dir: &Path, mode: go_package_focus::EvidenceMode) -> Result<ExitCode> {
     let files =
         check::walk_and_collect_files(dir).with_context(|| format!("walking {}", dir.display()))?;
     let model = check::build_arch_model_for_check(dir, &files, true)
         .with_context(|| format!("building architecture model for {}", dir.display()))?;
+    let max_type_nodes = configured_max_type_nodes(dir)?;
     println!(
         "{}",
-        serde_json::to_string_pretty(&go_package_focus::analyze(&model, mode))?
+        serde_json::to_string_pretty(&go_package_focus::analyze_with_cap(
+            &model,
+            mode,
+            max_type_nodes
+        ))?
     );
     Ok(ExitCode::SUCCESS)
 }
@@ -1250,6 +1264,23 @@ fn print_cross_file_duplicates(duplicates: &[checkers::duplicate_code::CrossFile
 
 #[cfg(test)]
 mod version_flag_tests {
+    #[test]
+    fn go_package_focus_reads_the_configured_type_node_cap() {
+        let dir = crate::test_support::unique_temp_dir("pf-cap");
+        assert_eq!(
+            super::configured_max_type_nodes(&dir).unwrap(),
+            crate::go_package_focus::DEFAULT_MAX_TYPE_NODES
+        );
+        std::fs::create_dir_all(dir.join(".kibitzer")).unwrap();
+        std::fs::write(
+            dir.join(".kibitzer/inspect.json"),
+            r#"{"architecture":{"go_package_focus_max_type_nodes":123}}"#,
+        )
+        .unwrap();
+        assert_eq!(super::configured_max_type_nodes(&dir).unwrap(), 123);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     use super::*;
 
     #[test]
@@ -1259,6 +1290,51 @@ mod version_flag_tests {
             .expect("--version short-circuits parsing");
         assert_eq!(err.kind(), clap::error::ErrorKind::DisplayVersion);
         assert!(err.to_string().contains(env!("CARGO_PKG_VERSION")));
+    }
+
+    #[test]
+    fn version_subcommand_parses() {
+        let cli = Cli::try_parse_from(["kibitzer", "version"]).unwrap();
+        assert!(matches!(cli.command, Command::Version));
+    }
+
+    fn split_sim_args(extra: &[&str]) -> Result<Cli, clap::Error> {
+        let mut args = vec!["kibitzer", "architecture", "split-sim", "ex.com/p"];
+        args.extend_from_slice(extra);
+        Cli::try_parse_from(args)
+    }
+
+    #[test]
+    fn split_sim_requires_exactly_one_of_partition_or_suggest() {
+        assert!(split_sim_args(&[]).is_err());
+        assert!(split_sim_args(&["--suggest"]).is_ok());
+        assert!(split_sim_args(&["--partition", "a=a.go", "--partition", "b=b.go"]).is_ok());
+        let both = split_sim_args(&["--suggest", "--partition", "a=a.go"])
+            .err()
+            .expect("--suggest conflicts with --partition");
+        assert_eq!(both.kind(), clap::error::ErrorKind::ArgumentConflict);
+    }
+
+    #[test]
+    fn hotspots_exclude_glob_is_repeatable() {
+        let cli = Cli::try_parse_from([
+            "kibitzer",
+            "architecture",
+            "hotspots",
+            "--exclude-glob",
+            "**/*_gen.go",
+            "--exclude-glob",
+            "vendor/**",
+        ])
+        .unwrap();
+        let Command::Architecture {
+            action: ArchitectureAction::Hotspots { exclude_globs, .. },
+            ..
+        } = cli.command
+        else {
+            panic!("expected hotspots");
+        };
+        assert_eq!(exclude_globs, ["**/*_gen.go", "vendor/**"]);
     }
 }
 
