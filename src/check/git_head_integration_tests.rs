@@ -242,34 +242,28 @@ fn repo_wide_baseline_concurrent_calls_do_not_interfere() {
 #[test]
 fn repo_wide_baseline_cleans_up_snapshot_dir_when_archive_fails_to_spawn() {
     let pid = std::process::id();
-    let prefix = format!("kibitzer-head-snapshot-{pid}-");
-    let list_matching = || -> std::collections::HashSet<PathBuf> {
-        std::fs::read_dir(std::env::temp_dir())
-            .unwrap()
-            .filter_map(|e| e.ok())
-            .map(|e| e.path())
-            .filter(|p| {
-                p.file_name()
-                    .and_then(|n| n.to_str())
-                    .map(|n| n.starts_with(&prefix))
-                    .unwrap_or(false)
-            })
-            .collect()
-    };
-
-    let before = list_matching();
+    // A private base dir: the shared temp dir also holds snapshots other tests are mid-way
+    // through creating, which a before/after listing would misreport as leaks.
+    let base = std::env::temp_dir().join(format!("kibitzer-snapshot-leak-test-{pid}"));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
     // A nonexistent repo_root makes `Command::current_dir` fail at the OS level before
     // `git` even execs, exercising the same "archive command fails to spawn" path a
     // missing `git` binary would hit.
     let missing_repo_root = std::env::temp_dir().join(format!("kibitzer-does-not-exist-{pid}"));
-    let result = check_against_git_head_repo(&repo_wide_bad_marker_check(), &missing_repo_root);
+    let result =
+        check_against_git_head_repo_in(&repo_wide_bad_marker_check(), &missing_repo_root, &base);
     assert_eq!(result, None);
 
-    let after = list_matching();
+    let leaked: Vec<PathBuf> = std::fs::read_dir(&base)
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .collect();
+    let _ = std::fs::remove_dir_all(&base);
     assert!(
-        after.is_subset(&before),
-        "check_against_git_head_repo leaked a snapshot dir on spawn failure: {:?}",
-        after.difference(&before).collect::<Vec<_>>()
+        leaked.is_empty(),
+        "check_against_git_head_repo leaked a snapshot dir on spawn failure: {leaked:?}"
     );
 }
 

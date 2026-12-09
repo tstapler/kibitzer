@@ -1126,8 +1126,18 @@ fn check_against_git_head(
 /// baseline also fails (pre-existing, not introduced by the current edit), or `None` if the
 /// baseline can't be determined (no HEAD, not a git repo, archive/tar failure, etc.).
 fn check_against_git_head_repo(check: &Check, repo_root: &Path) -> Option<bool> {
+    check_against_git_head_repo_in(check, repo_root, &std::env::temp_dir())
+}
+
+/// `snapshot_base` is where the scratch snapshot is created; a test passes a private one so it
+/// can assert on that directory's contents without seeing other tests' in-flight snapshots.
+fn check_against_git_head_repo_in(
+    check: &Check,
+    repo_root: &Path,
+    snapshot_base: &Path,
+) -> Option<bool> {
     let nonce = TMP_FILE_COUNTER.fetch_add(1, Ordering::Relaxed);
-    let snapshot_dir = std::env::temp_dir().join(format!(
+    let snapshot_dir = snapshot_base.join(format!(
         "kibitzer-head-snapshot-{}-{}",
         std::process::id(),
         nonce
