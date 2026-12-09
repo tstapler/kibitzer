@@ -230,14 +230,28 @@ struct Assignment {
 
 /// True when `src`'s package clause names an external test package (`package foo_test`).
 fn is_external_test_package(src: &str) -> bool {
-    src.lines()
-        .map(str::trim)
-        .find_map(|l| l.strip_prefix("package "))
-        .is_some_and(|name| {
-            name.split(|c: char| c.is_whitespace() || c == '/')
-                .next()
-                .is_some_and(|n| n.ends_with("_test"))
-        })
+    let mut in_block = false;
+    for line in src.lines().map(str::trim) {
+        if in_block {
+            in_block = !line.contains("*/");
+            continue;
+        }
+        if line.starts_with("//") || line.is_empty() {
+            continue;
+        }
+        if line.starts_with("/*") {
+            in_block = !line.contains("*/");
+            continue;
+        }
+        let Some(rest) = line.strip_prefix("package") else {
+            return false;
+        };
+        return rest
+            .split(|c: char| c.is_whitespace() || c == '/')
+            .find(|t| !t.is_empty())
+            .is_some_and(|n| n.ends_with("_test"));
+    }
+    false
 }
 
 /// Places `_test.go` files the caller left unlisted: with the part owning `foo.go` when

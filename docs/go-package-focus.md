@@ -154,7 +154,9 @@ check is separate. Override the thresholds in `.kibitzer/inspect.json` (unknown 
 ```
 
 `architecture hotspots --exclude-tests` and `--exclude-glob <glob>` drop test and generated files
-from the churn report.
+from the churn report. Globs match the repo-root-relative path and are anchored there (`*` does
+not cross `/`), so write `**/*_gen.go`, not `*_gen.go`. `[` is a literal, not a character class;
+a pattern that matches nothing excludes nothing.
 
 ### Backtest of the large-package fallback and hook check (2026-12-08)
 
