@@ -30,6 +30,9 @@ pub struct PartitionSpec {
     pub files: Vec<String>,
 }
 
+/// Default cap on `file:line` sites listed per symbol or edge.
+pub const DEFAULT_MAX_REF_SITES: usize = 20;
+
 #[derive(Debug, Clone)]
 pub struct SplitSimOpts {
     /// Cap on `file:line` sites listed per symbol or edge (counts are never capped).
@@ -38,7 +41,9 @@ pub struct SplitSimOpts {
 
 impl Default for SplitSimOpts {
     fn default() -> Self {
-        Self { max_ref_sites: 20 }
+        Self {
+            max_ref_sites: DEFAULT_MAX_REF_SITES,
+        }
     }
 }
 

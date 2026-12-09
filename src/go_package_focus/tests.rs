@@ -393,6 +393,54 @@ fn large_package_with_disjoint_files_gets_file_level_components() {
 }
 
 #[test]
+fn large_package_typeless_file_lands_in_a_helpers_group_not_counted_as_type_group() {
+    let model = model_of(
+        "gpf-large-typeless",
+        &[
+            (
+                "big/a.go",
+                &format!("package big\n\n{}", many_types("A", 35)),
+            ),
+            (
+                "big/b.go",
+                &format!("package big\n\n{}", many_types("B", 35)),
+            ),
+            (
+                "big/util.go",
+                "package big\n\nfunc Util() int { return 1 }\n",
+            ),
+        ],
+    );
+    let reports = analyze(&model, EvidenceMode::Combined);
+    let labels: Vec<&str> = reports[0]
+        .components
+        .iter()
+        .map(|c| c.label.as_str())
+        .collect();
+    assert!(labels.contains(&"util.go"), "{labels:?}");
+    assert!(reports[0].hypothesis.contains("found 2 type groups"));
+}
+
+#[test]
+fn large_package_with_one_type_group_plus_helpers_has_no_split_hypothesis() {
+    let model = model_of(
+        "gpf-large-one-typed",
+        &[
+            (
+                "big/a.go",
+                &format!("package big\n\n{}", many_types("A", 61)),
+            ),
+            (
+                "big/util.go",
+                "package big\n\nfunc Util() int { return 1 }\n",
+            ),
+        ],
+    );
+    let reports = analyze(&model, EvidenceMode::Combined);
+    assert!(reports[0].components.is_empty());
+}
+
+#[test]
 fn large_package_sharing_a_receiver_type_across_files_is_one_group() {
     let model = model_of(
         "gpf-large-shared",

@@ -6,10 +6,11 @@ use std::path::Path;
 
 use anyhow::Result;
 
+use crate::architecture_checks::MAX_PACKAGE_LINES;
 use crate::checker::{CheckContext, Checker, Finding, Language};
 use crate::checkers::file_size::is_generated;
 
-const DEFAULT_MAX_LINES: usize = 2000;
+const DEFAULT_MAX_LINES: usize = MAX_PACKAGE_LINES;
 const DEFAULT_MAX_FILES: usize = 20;
 
 pub struct GoPackageSizeHookChecker {
@@ -148,6 +149,20 @@ mod tests {
     fn ignores_a_package_under_both_thresholds() {
         let dir = pkg_dir("gpsh-under", &[("a.go", 1000), ("b.go", 500)]);
         assert!(run(&GoPackageSizeHookChecker::default(), &dir.join("a.go")).is_empty());
+    }
+
+    #[test]
+    fn exactly_the_line_threshold_is_not_flagged() {
+        let dir = pkg_dir("gpsh-line-edge", &[("a.go", 1500), ("b.go", 500)]);
+        assert!(run(&GoPackageSizeHookChecker::default(), &dir.join("a.go")).is_empty());
+    }
+
+    #[test]
+    fn exactly_the_file_threshold_is_not_flagged() {
+        let names: Vec<String> = (0..20).map(|i| format!("f{i}.go")).collect();
+        let files: Vec<(&str, usize)> = names.iter().map(|n| (n.as_str(), 1)).collect();
+        let dir = pkg_dir("gpsh-file-edge", &files);
+        assert!(run(&GoPackageSizeHookChecker::default(), &dir.join("f0.go")).is_empty());
     }
 
     #[test]

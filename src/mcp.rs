@@ -1520,7 +1520,9 @@ impl KibitzerServer {
             &req.package,
             &req.partitions,
             &crate::split_sim::SplitSimOpts {
-                max_ref_sites: req.max_ref_sites.unwrap_or(20),
+                max_ref_sites: req
+                    .max_ref_sites
+                    .unwrap_or(crate::split_sim::DEFAULT_MAX_REF_SITES),
             },
         );
         serde_json::to_string(&result)

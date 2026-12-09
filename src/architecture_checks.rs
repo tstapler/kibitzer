@@ -314,7 +314,7 @@ impl ArchitectureChecker for CouplingChecker {
 /// Aggregate Go line count per package beyond which `package-size` suggests splitting it
 /// into sub-packages — set at roughly 4x [`crate::checkers::file_size`]'s single-file threshold,
 /// since a package this large is usually several oversized files, not just one.
-const MAX_PACKAGE_LINES: usize = 2000;
+pub(crate) const MAX_PACKAGE_LINES: usize = 2000;
 
 pub struct PackageSizeChecker;
 

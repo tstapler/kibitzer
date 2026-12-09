@@ -85,20 +85,24 @@ fn bare(file: &str) -> String {
         .map_or_else(|| file.to_string(), |n| n.to_string_lossy().into_owned())
 }
 
+fn unique_name(mut name: String, taken: &mut BTreeSet<String>) -> String {
+    while !taken.insert(name.clone()) {
+        name.push('_');
+    }
+    name
+}
+
 fn part_name(files: &[String], taken: &mut BTreeSet<String>) -> String {
     let stem = files
         .first()
         .map(|f| bare(f).trim_end_matches(".go").to_string())
         .unwrap_or_default();
-    let mut name = if stem.is_empty() {
+    let name = if stem.is_empty() {
         "part".to_string()
     } else {
         stem
     };
-    while !taken.insert(name.clone()) {
-        name.push('_');
-    }
-    name
+    unique_name(name, taken)
 }
 
 fn spec_for(files: &[String], taken: &mut BTreeSet<String>) -> PartitionSpec {
@@ -146,30 +150,27 @@ pub fn suggest(model: &ArchModel, package: &str, opts: &SplitSimOpts) -> Suggest
             vec![groups[0].clone(), rest],
         ));
     }
-    if !loose.is_empty() {
-        let mut with_helpers = vec![groups[0].clone()];
+    if !loose.is_empty() && groups.len() > 2 {
         let rest: Vec<String> = groups[1..].iter().flatten().cloned().collect();
-        with_helpers.push(rest);
-        with_helpers.push(loose.clone());
-        if groups.len() > 2 {
-            proposals.push((
-                "types in two parts, free-function files in a third".into(),
-                with_helpers,
-            ));
-        }
+        proposals.push((
+            "types in two parts, free-function files in a third".into(),
+            vec![groups[0].clone(), rest, loose.clone()],
+        ));
     }
-    for (label, parts) in proposals.into_iter().take(MAX_CANDIDATES) {
+    debug_assert!(proposals.len() <= MAX_CANDIDATES);
+    for (label, parts) in proposals {
         let mut taken = BTreeSet::new();
         let partitions: Vec<PartitionSpec> = parts
             .iter()
             .map(|files| {
-                let mut spec = spec_for(files, &mut taken);
                 if files == &loose {
-                    taken.remove(&spec.name);
-                    spec.name = HELPERS_PART.to_string();
-                    taken.insert(spec.name.clone());
+                    let name = unique_name(HELPERS_PART.to_string(), &mut taken);
+                    return PartitionSpec {
+                        name,
+                        files: files.iter().map(|f| bare(f)).collect(),
+                    };
                 }
-                spec
+                spec_for(files, &mut taken)
             })
             .collect();
         let result = run(model, package, &partitions, opts);

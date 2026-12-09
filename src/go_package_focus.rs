@@ -652,8 +652,9 @@ fn size_only_report(
 }
 
 /// Above the type-node cap: groups files that share a type (a receiver or the type's own
-/// declaration) and reports each group as a component. Files with no type symbol stay out,
-/// and fewer than two groups yields the plain "skipped" lead, since there is no split to suggest.
+/// declaration) and reports each group as a component. Files with no type symbol share one
+/// extra "helpers" group that is not counted: fewer than two typed groups yields the plain
+/// "skipped" lead, since there is no split to suggest.
 fn too_large_report(
     model: &ArchModel,
     pkg: &PackageNode,
@@ -674,15 +675,14 @@ fn too_large_report(
         "clustering skipped, so no evidence for or against a split",
         coverage_for(model, pkg, &PackageSource::read(model, pkg)),
     );
-    let clusters = file_clusters(symbols);
-    if clusters.len() < 2 {
+    let (clusters, typed_groups) = file_clusters(symbols);
+    if typed_groups < 2 {
         return report;
     }
     report.hypothesis = format!(
         "package too large to cluster by type ({} type nodes > {max_type_nodes}); \
-         file-level grouping by shared receiver types found {} groups",
-        graph.type_count(),
-        clusters.len()
+         file-level grouping by shared receiver types found {typed_groups} type groups",
+        graph.type_count()
     );
     report.contrary_evidence =
         vec!["file grouping uses shared types only; calls between groups are not evaluated".into()];
@@ -691,8 +691,8 @@ fn too_large_report(
 }
 
 /// Union of files that define or have methods on the same type, one [`Component`] each,
-/// largest group first.
-fn file_clusters(symbols: &[&SymbolNode]) -> Vec<Component> {
+/// largest group first, plus the number of groups that hold a type (excluding the loose group).
+fn file_clusters(symbols: &[&SymbolNode]) -> (Vec<Component>, usize) {
     let mut files: Vec<&std::path::Path> = symbols.iter().map(|s| s.file.as_path()).collect();
     files.sort();
     files.dedup();
@@ -735,6 +735,11 @@ fn file_clusters(symbols: &[&SymbolNode]) -> Vec<Component> {
         }
         comp.symbols.push(sym.id.clone());
     }
+    let typed_groups = (0..files.len())
+        .filter(|&i| typed[i])
+        .map(|i| crate::union_find::root(&mut parent, i))
+        .collect::<BTreeSet<_>>()
+        .len();
     let mut files_by_root: BTreeMap<usize, Vec<String>> = BTreeMap::new();
     for (i, f) in files.iter().enumerate() {
         let root = crate::union_find::root(&mut parent, i);
@@ -749,7 +754,7 @@ fn file_clusters(symbols: &[&SymbolNode]) -> Vec<Component> {
             c.types.sort();
             c.types.dedup();
             c.symbols.sort();
-            c.label = files_by_root.remove(&root).unwrap_or_default().join(", ");
+            c.label = cap_label(files_by_root.remove(&root).unwrap_or_default());
             c
         })
         .collect();
@@ -759,5 +764,20 @@ fn file_clusters(symbols: &[&SymbolNode]) -> Vec<Component> {
             .cmp(&a.symbols.len())
             .then_with(|| a.label.cmp(&b.label))
     });
-    out
+    (out, typed_groups)
+}
+
+/// First five file names, then `+N more`.
+fn cap_label(names: Vec<String>) -> String {
+    const SHOWN: usize = 5;
+    let mut label = names
+        .iter()
+        .take(SHOWN)
+        .cloned()
+        .collect::<Vec<_>>()
+        .join(", ");
+    if names.len() > SHOWN {
+        label.push_str(&format!(" +{} more", names.len() - SHOWN));
+    }
+    label
 }

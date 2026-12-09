@@ -584,7 +584,7 @@ fn suggest_groups_files_by_receiver_type_and_checks_feasibility() {
         .partitions
         .iter()
         .find(|p| p.files.contains(&"server.go".to_string()))
-        .unwrap();
+        .expect("a part holds server.go");
     assert!(with_server.files.contains(&"server_extra.go".to_string()));
     assert!(!with_server.files.contains(&"server_test.go".to_string()));
     assert!(c.result.abstained.is_none(), "{:?}", c.result.abstained);
@@ -594,14 +594,40 @@ fn suggest_groups_files_by_receiver_type_and_checks_feasibility() {
             .iter()
             .all(|b| b.kind != "method_separated_from_receiver_type")
     );
+    assert!(c.result.feasible, "{:?}", c.result.blockers);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn suggest_render_leads_with_the_verdict_before_the_flags() {
+    let (dir, m) = lib_model("render", &[("server.go", SERVER), ("client.go", CLIENT)]);
+    let r = suggest::suggest(&m, PKG, &SplitSimOpts::default());
     let text = suggest::render_text(&r);
-    let block = text.split("--- candidate 1").nth(1).unwrap();
-    let first = block.lines().nth(1).unwrap();
-    assert!(
-        first.starts_with("FEASIBLE") || first.contains("BLOCKER"),
-        "{first}"
+    let block = text
+        .split("--- candidate 1")
+        .nth(1)
+        .expect("candidate 1 rendered");
+    let verdict = block.find("FEASIBLE").expect("verdict present");
+    let flags = block.find("--partition").expect("flags present");
+    assert!(verdict < flags, "{block}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn suggest_helpers_part_name_does_not_collide_with_a_typed_group_file_named_helpers() {
+    let (dir, m) = lib_model(
+        "helpers-collide",
+        &[
+            ("helpers.go", SERVER),
+            ("client.go", CLIENT),
+            ("util.go", "package lib\n\nfunc Util() int { return 1 }\n"),
+        ],
     );
-    assert!(block.find("FEASIBLE").or(block.find("BLOCKER")) < block.find("--partition"));
+    let r = suggest::suggest(&m, PKG, &SplitSimOpts::default());
+    for c in &r.candidates {
+        let names: std::collections::BTreeSet<_> = c.partitions.iter().map(|p| &p.name).collect();
+        assert_eq!(names.len(), c.partitions.len(), "{:?}", c.partitions);
+    }
     let _ = std::fs::remove_dir_all(dir);
 }
 

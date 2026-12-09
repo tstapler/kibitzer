@@ -402,7 +402,7 @@ enum ArchitectureAction {
         format: String,
         /// Max symbols/sites listed per cycle edge or surface entry; the rest are
         /// summarized as `(+N more)`.
-        #[arg(long, default_value_t = 20)]
+        #[arg(long, default_value_t = split_sim::DEFAULT_MAX_REF_SITES)]
         max_ref_sites: usize,
     },
 }
@@ -1245,6 +1245,20 @@ fn print_cross_file_duplicates(duplicates: &[checkers::duplicate_code::CrossFile
             dup.occurrences.len(),
             locations.join(", ")
         );
+    }
+}
+
+#[cfg(test)]
+mod version_flag_tests {
+    use super::*;
+
+    #[test]
+    fn version_flag_reports_the_crate_version() {
+        let err = Cli::try_parse_from(["kibitzer", "--version"])
+            .err()
+            .expect("--version short-circuits parsing");
+        assert_eq!(err.kind(), clap::error::ErrorKind::DisplayVersion);
+        assert!(err.to_string().contains(env!("CARGO_PKG_VERSION")));
     }
 }
 

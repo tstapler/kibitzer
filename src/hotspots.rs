@@ -279,6 +279,29 @@ mod tests {
     /// carries no "look here" signal for this report) rather than an untested side
     /// effect.
     #[test]
+    fn exclude_tests_and_globs_drop_matching_files() {
+        let repo = TempGitRepo::new("exclude");
+        repo.write_and_commit("a.go", SIMPLE_GO, "add a");
+        repo.write_and_commit("a_test.go", SIMPLE_GO, "add a_test");
+        repo.write_and_commit("gen_x.go", SIMPLE_GO, "add gen_x");
+        let names = |tests: bool, globs: &[String]| -> Vec<String> {
+            let mut v: Vec<String> = analyze(&repo.dir, 1000, 20, tests, globs)
+                .unwrap()
+                .into_iter()
+                .map(|h| h.file)
+                .collect();
+            v.sort();
+            v
+        };
+        assert_eq!(names(false, &[]), ["a.go", "a_test.go", "gen_x.go"]);
+        assert_eq!(names(true, &[]), ["a.go", "gen_x.go"]);
+        assert_eq!(
+            names(false, &["gen_*.go".to_string()]),
+            ["a.go", "a_test.go"]
+        );
+    }
+
+    #[test]
     fn excludes_a_go_file_with_no_function_declarations() {
         let repo = TempGitRepo::new("no-funcs");
         repo.write_and_commit(
