@@ -148,8 +148,9 @@ Raise or lower the cap in `.kibitzer/inspect.json`:
 `go-package-size-hook` is a default check that fires on `PostToolUse` when a saved `.go` file's
 package directory passes 2000 non-test, non-generated lines or 20 files. It reports once per saved
 file at line 1, and saves of `_test.go` files never trigger it. The batch `go-package-size`
-check is separate. Override the thresholds in `.kibitzer/inspect.json`; the entry must repeat
-`checker` and `severity`, unknown option keys are ignored, and a non-integer value is a config error:
+check is separate. Override the thresholds in `.kibitzer/inspect.json`; the entry replaces the
+default, so it must repeat `checker`, `severity` and `triggers` (omitting `triggers` runs it on
+every trigger). Unknown option keys are ignored, and a non-integer value is a config error:
 
 ```json
 {
@@ -157,10 +158,14 @@ check is separate. Override the thresholds in `.kibitzer/inspect.json`; the entr
     "name": "go-package-size-hook",
     "checker": "go-package-size-hook",
     "severity": "advisory",
+    "triggers": ["PostToolUse"],
     "options": { "lines": 3000, "files": 30 }
   }]
 }
 ```
+
+With `"severity": "blocking"`, edits to an already oversized package are blocked too, including
+edits that shrink it: this check has no git-HEAD baseline.
 
 `architecture hotspots --exclude-tests` and `--exclude-glob <glob>` drop test and generated files
 from the churn report. Globs match the repo-root-relative path and are anchored there (`*` does

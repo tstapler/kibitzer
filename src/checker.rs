@@ -238,7 +238,8 @@ pub trait Checker {
     }
 
     /// Whether findings describe the whole file or package rather than particular lines, so
-    /// hook-mode diff scoping must not drop them for sitting outside the edited range.
+    /// hook-mode diff scoping must not drop them for sitting outside the edited range. Also
+    /// disables the git-HEAD baseline, so a finding is never downgraded as pre-existing.
     fn reports_whole_file_findings(&self) -> bool {
         false
     }
