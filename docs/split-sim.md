@@ -15,6 +15,30 @@ syntactic, so strings, comments and shadowing locals can add spurious references
 
 `path` is the Go module root (the MCP tool does not walk up to the enclosing repo).
 
+## `--suggest`
+
+`split-sim <package> --suggest` proposes up to three partitions and simulates each. Files that share a
+receiver type stay in one part, because Go forbids declaring a method outside its type's package. A type
+is matched by package clause and name, through parentheses and local aliases, so a `foo_test` type is
+never confused with a `foo` type. `_test.go` files that must stay together but have no source file among
+them join the part holding a member's `foo.go`, else the lexically first part.
+
+A package file that fails to parse makes `split-sim` abstain. A file skipped as generated that declares
+methods or receiver types is a warning when it has Go's `// Code generated ... DO NOT EDIT.` header, and
+an `unanalyzed_file` blocker when it only mentions "do not edit".
+
+Limitations:
+
+- A generated file is not placed in any part, so a split that separates the methods of a type it declares
+  can read as feasible. Regenerate after splitting.
+- A suggested split is not guaranteed to compile. Using a `_test.go` identifier from another part is
+  reported as `test_symbol_used_across_parts`, but only for functions and types.
+- A hand-written `--partition` that omits `_test.go` files places them by filename. If that separates a
+  type from its methods, the blocker says so; list the files to fix it.
+- Call and type references resolve by name; when `foo` and `foo_test` declare the same one, they resolve
+  to `foo`'s.
+- Unexported field access through an alias receiver is not detected.
+
 ## Verification
 
 Ground truth: the real split is performed in a sibling fixture (`testdata/split-sim/*-after`), and

@@ -6,13 +6,19 @@ use std::path::Path;
 
 use serde::Serialize;
 
+use super::receivers::{FileDecls, ReceiverTypes, file_decls};
 use super::refs::{is_test_file, norm};
-use super::{PartitionSpec, SplitSimOpts, SplitSimResult, run};
-use crate::arch_model::{ArchModel, PackageNode, SymbolKind};
+use super::{
+    BlockerSeverity, PartitionSpec, SplitSimOpts, SplitSimResult, base_coverage, blocker_line,
+    external_test_note, read_regular_in_root, run,
+};
+use crate::arch_model::{ArchModel, PackageNode};
 
 /// Most candidates returned for one package.
 const MAX_CANDIDATES: usize = 3;
 const HELPERS_PART: &str = "helpers";
+/// Most blockers, and most warnings, printed per candidate.
+const MAX_LISTED: usize = 5;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct SplitCandidate {
@@ -25,86 +31,142 @@ pub struct SplitCandidate {
 #[derive(Debug, Clone, Serialize)]
 pub struct SuggestResult {
     pub package: String,
+    /// Set, with no candidates, when a package file can't be analysed.
+    pub abstained: Option<String>,
     pub candidates: Vec<SplitCandidate>,
     /// Why no candidate was produced (or other caveats).
     pub notes: Vec<String>,
+    /// Limits of the analysis that apply to every candidate.
+    pub caveats: Vec<String>,
 }
 
-/// `(test file, type)` for each method a test file adds to a type declared in source, as in
-/// `export_test.go`. A type the test file declares itself is its own, whatever its name.
-fn test_file_methods(model: &ArchModel, pkg: &PackageNode) -> BTreeSet<(String, String)> {
-    let types: BTreeSet<(String, &str)> = pkg
-        .symbols
-        .iter()
-        .filter(|s| matches!(s.kind, SymbolKind::Type | SymbolKind::Interface))
-        .map(|s| (norm(&model.repo_root, &s.file), s.name.as_str()))
-        .collect();
-    pkg.symbols
-        .iter()
-        .filter(|s| s.kind == SymbolKind::Method)
-        .filter_map(|s| Some((norm(&model.repo_root, &s.file), s.parent.clone()?)))
-        .filter(|(file, owner)| {
-            is_test_file(file)
-                && !types.contains(&(file.clone(), owner.as_str()))
-                && types
+/// How a package's files must be kept together.
+struct ReceiverGroups {
+    /// Files linked by a shared receiver type, each with a source file; largest first.
+    groups: Vec<Vec<String>>,
+    /// Source files that declare no type and hold no method: they constrain nothing.
+    loose: Vec<String>,
+    /// Linked files that are all `_test.go`: they join a part, never form one.
+    test_only: Vec<Vec<String>>,
+}
+
+/// Links files that share a receiver type, since Go forbids separating a type from its
+/// methods. A test file counts only for a type that has methods and spans several files; the
+/// others are left for `split-sim` to place by name.
+fn receiver_groups(
+    files: &BTreeMap<String, FileDecls>,
+    receivers: &ReceiverTypes,
+) -> ReceiverGroups {
+    let names: Vec<&str> = files.keys().map(String::as_str).collect();
+    let mut parent: Vec<usize> = (0..names.len()).collect();
+    let mut typed = vec![false; names.len()];
+    for receiver in receivers.types.values() {
+        let linked: BTreeSet<&str> = receiver
+            .declarations
+            .iter()
+            .map(|(file, _)| file)
+            .chain(
+                receiver
+                    .methods
                     .iter()
-                    .any(|(f, name)| name == owner && !is_test_file(f))
-        })
-        .collect()
-}
-
-/// Groups of files linked by a shared receiver type, largest first. Test files take part only
-/// when they add methods to a source type, since Go forbids separating the two. Source files
-/// that declare no type and hold no method are returned separately: they constrain nothing.
-fn receiver_groups(model: &ArchModel, package: &str) -> Option<(Vec<Vec<String>>, Vec<String>)> {
-    let pkg = model.packages.get(package)?;
-    let extensions = test_file_methods(model, pkg);
-    let files: BTreeSet<String> = pkg
-        .files
-        .iter()
-        .map(|f| norm(&model.repo_root, f))
-        .filter(|f| !is_test_file(f) || extensions.iter().any(|(test, _)| test == f))
-        .collect();
-    let files: Vec<String> = files.into_iter().collect();
-    let index: BTreeMap<&str, usize> = files
-        .iter()
-        .enumerate()
-        .map(|(i, f)| (f.as_str(), i))
-        .collect();
-    let mut parent: Vec<usize> = (0..files.len()).collect();
-    let mut typed = vec![false; files.len()];
-    let mut first_file_of_type: BTreeMap<&str, usize> = BTreeMap::new();
-    for sym in &pkg.symbols {
-        let owner = match sym.kind {
-            SymbolKind::Type | SymbolKind::Interface => Some(sym.name.as_str()),
-            SymbolKind::Method => sym.parent.as_deref(),
-            SymbolKind::Function => None,
-        };
-        let Some(owner) = owner else { continue };
-        let path = norm(&model.repo_root, &sym.file);
-        let Some(&file) = index.get(path.as_str()) else {
-            continue;
-        };
-        if is_test_file(&path) && !extensions.contains(&(path, owner.to_string())) {
-            continue;
+                    .flat_map(|m| std::iter::once(&m.file).chain(&m.alias_files)),
+            )
+            .map(String::as_str)
+            .collect();
+        let tests_matter = !receiver.methods.is_empty() && linked.len() > 1;
+        let mut first = None;
+        for file in linked {
+            if is_test_file(file) && !tests_matter {
+                continue;
+            }
+            if let Ok(i) = names.binary_search(&file) {
+                typed[i] = true;
+                crate::union_find::union(&mut parent, *first.get_or_insert(i), i);
+            }
         }
-        typed[file] = true;
-        let first = *first_file_of_type.entry(owner).or_insert(file);
-        crate::union_find::union(&mut parent, first, file);
     }
-    let mut groups: BTreeMap<usize, Vec<String>> = BTreeMap::new();
+    let mut components: BTreeMap<usize, Vec<String>> = BTreeMap::new();
     let mut loose = Vec::new();
-    for (i, f) in files.iter().enumerate() {
+    for (i, file) in names.iter().enumerate() {
         if typed[i] {
             let root = crate::union_find::root(&mut parent, i);
-            groups.entry(root).or_default().push(f.clone());
-        } else {
-            loose.push(f.clone());
+            components.entry(root).or_default().push(file.to_string());
+        } else if !is_test_file(file) {
+            loose.push(file.to_string());
         }
     }
-    let mut groups: Vec<Vec<String>> = groups.into_values().collect();
+    let (mut groups, mut test_only): (Vec<_>, Vec<_>) = components
+        .into_values()
+        .partition(|g| g.iter().any(|f| !is_test_file(f)));
     groups.sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
-    Some((groups, loose))
+    test_only.sort();
+    ReceiverGroups {
+        groups,
+        loose,
+        test_only,
+    }
+}
+
+/// Adds each test-only group to the part holding the `foo.go` of one of its `foo_test.go`
+/// files, else to the lexically first part.
+fn attach_test_only(partitions: &mut [PartitionSpec], test_only: &[Vec<String>]) {
+    for group in test_only {
+        let anchor = group
+            .iter()
+            .find_map(|test| {
+                let source = format!("{}.go", bare(test).trim_end_matches("_test.go"));
+                partitions.iter().position(|p| p.files.contains(&source))
+            })
+            .or_else(|| (0..partitions.len()).min_by_key(|&i| &partitions[i].name));
+        if let Some(i) = anchor {
+            partitions[i].files.extend(group.iter().map(|f| bare(f)));
+        }
+    }
+}
+
+/// `split-sim` notes external test files it places itself; this covers the listed ones.
+fn note_listed_external_tests(
+    files: &BTreeMap<String, FileDecls>,
+    partitions: &[PartitionSpec],
+    result: &mut SplitSimResult,
+) {
+    for (file, decls) in files {
+        if !is_test_file(file) || !decls.package.ends_with("_test") {
+            continue;
+        }
+        let name = bare(file);
+        if let Some(part) = partitions.iter().find(|p| p.files.contains(&name)) {
+            result
+                .coverage
+                .notes
+                .push(external_test_note(file, &part.name));
+        }
+    }
+}
+
+fn read_package(
+    model: &ArchModel,
+    pkg: &PackageNode,
+) -> Result<BTreeMap<String, FileDecls>, String> {
+    let mut files = BTreeMap::new();
+    let mut unreadable = Vec::new();
+    for f in &pkg.files {
+        let file = norm(&model.repo_root, f);
+        match read_regular_in_root(&model.repo_root, &file) {
+            Some(src) => {
+                files.insert(file, file_decls(&src));
+            }
+            None => unreadable.push(file),
+        }
+    }
+    if unreadable.is_empty() {
+        Ok(files)
+    } else {
+        Err(format!(
+            "could not read source files: {}",
+            unreadable.join(", ")
+        ))
+    }
 }
 
 /// File name relative to the package directory, as `--partition` accepts it.
@@ -142,19 +204,41 @@ fn spec_for(files: &[String], taken: &mut BTreeSet<String>) -> PartitionSpec {
     }
 }
 
-/// Up to [`MAX_CANDIDATES`] partitions of `package`, each simulated with `opts`. Most test files
-/// are left out: `split-sim` follows each to the part holding its source file.
+/// Up to [`MAX_CANDIDATES`] partitions of `package`, each simulated with `opts`. Test files
+/// that constrain nothing are left out: `split-sim` follows each to the part holding its
+/// source file.
 pub fn suggest(model: &ArchModel, package: &str, opts: &SplitSimOpts) -> SuggestResult {
     let mut out = SuggestResult {
         package: package.to_string(),
+        abstained: None,
         candidates: Vec::new(),
         notes: Vec::new(),
+        caveats: base_coverage(model).notes,
     };
-    let Some((groups, loose)) = receiver_groups(model, package) else {
+    let Some(pkg) = model.packages.get(package) else {
         out.notes
             .push(format!("package {package} is not in the model"));
         return out;
     };
+    // Before grouping, so an incomplete package is never reported as cohesive.
+    let files = match super::skipped::inspect(model, package).and_then(|_| read_package(model, pkg))
+    {
+        Ok(files) => files,
+        Err(reason) => {
+            out.abstained = Some(reason);
+            return out;
+        }
+    };
+    let receivers = ReceiverTypes::new(
+        &model.repo_root,
+        pkg,
+        files.iter().map(|(f, d)| (f.as_str(), d)),
+    );
+    let ReceiverGroups {
+        groups,
+        loose,
+        test_only,
+    } = receiver_groups(&files, &receivers);
     if groups.len() < 2 {
         let note = if groups.is_empty() {
             "no file declares a type or method, so there is nothing to group by receiver"
@@ -192,7 +276,7 @@ pub fn suggest(model: &ArchModel, package: &str, opts: &SplitSimOpts) -> Suggest
     debug_assert!(proposals.len() <= MAX_CANDIDATES);
     for (label, parts) in proposals {
         let mut taken = BTreeSet::new();
-        let partitions: Vec<PartitionSpec> = parts
+        let mut partitions: Vec<PartitionSpec> = parts
             .iter()
             .map(|files| {
                 if files == &loose {
@@ -205,7 +289,9 @@ pub fn suggest(model: &ArchModel, package: &str, opts: &SplitSimOpts) -> Suggest
                 spec_for(files, &mut taken)
             })
             .collect();
-        let result = run(model, package, &partitions, opts);
+        attach_test_only(&mut partitions, &test_only);
+        let mut result = run(model, package, &partitions, opts);
+        note_listed_external_tests(&files, &partitions, &mut result);
         out.candidates.push(SplitCandidate {
             label,
             partitions,
@@ -219,6 +305,10 @@ pub fn suggest(model: &ArchModel, package: &str, opts: &SplitSimOpts) -> Suggest
 pub fn render_text(r: &SuggestResult) -> String {
     use std::fmt::Write as _;
     let mut s = format!("split-sim --suggest {}\n", r.package);
+    if let Some(reason) = &r.abstained {
+        let _ = writeln!(s, "ABSTAINED: {reason}");
+        return s;
+    }
     for note in &r.notes {
         let _ = writeln!(s, "NOTE: {note}");
     }
@@ -265,6 +355,9 @@ pub fn render_text(r: &SuggestResult) -> String {
             format!("NOT FEASIBLE: BLOCKER: {}", why.join(", "))
         };
         let _ = writeln!(s, "{verdict}");
+        for line in details(&c.result, &r.caveats) {
+            let _ = writeln!(s, "  {line}");
+        }
         let flags: Vec<String> = c
             .partitions
             .iter()
@@ -272,5 +365,40 @@ pub fn render_text(r: &SuggestResult) -> String {
             .collect();
         let _ = writeln!(s, "{}", flags.join(" \\\n"));
     }
+    if !r.candidates.is_empty() {
+        s.push('\n');
+        for caveat in &r.caveats {
+            let _ = writeln!(s, "note: {caveat}");
+        }
+    }
     s
+}
+
+/// A candidate's hard blockers, then the warnings specific to it, each list capped.
+fn details(result: &SplitSimResult, caveats: &[String]) -> Vec<String> {
+    let of = |severity: BlockerSeverity| {
+        result
+            .blockers
+            .iter()
+            .filter(move |b| b.severity == severity)
+            .map(blocker_line)
+    };
+    let notes = result
+        .coverage
+        .notes
+        .iter()
+        .filter(|n| !caveats.contains(n))
+        .map(|n| format!("WARNING {n}"));
+    let mut out = capped(of(BlockerSeverity::Hard).collect());
+    out.extend(capped(of(BlockerSeverity::Warning).chain(notes).collect()));
+    out
+}
+
+fn capped(mut lines: Vec<String>) -> Vec<String> {
+    if lines.len() > MAX_LISTED {
+        let more = lines.len() - MAX_LISTED;
+        lines.truncate(MAX_LISTED);
+        lines.push(format!("(+{more} more)"));
+    }
+    lines
 }

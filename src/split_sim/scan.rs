@@ -6,6 +6,8 @@
 
 use std::collections::HashMap;
 
+use super::receivers::{FileDecls, file_decls};
+
 #[derive(Debug, Default)]
 pub(super) struct ValueDecl {
     pub name: String,
@@ -20,6 +22,7 @@ pub(super) struct FileScan {
     /// `package foo_test` — an external test package, which imports the package under test
     /// rather than being part of it.
     pub external_test: bool,
+    pub decls: FileDecls,
     pub values: Vec<ValueDecl>,
     /// Every identifier-shaped token outside `//` comments, with the first line it occurs on.
     pub idents: HashMap<String, usize>,
@@ -118,8 +121,10 @@ struct ScanState {
 }
 
 pub(super) fn scan(source: &str) -> FileScan {
+    let decls = file_decls(source);
     let mut out = FileScan {
-        external_test: super::is_external_test_package(source),
+        external_test: decls.package.ends_with("_test"),
+        decls,
         ..FileScan::default()
     };
     let mut st = ScanState::default();

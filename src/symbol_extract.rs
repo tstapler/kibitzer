@@ -335,7 +335,7 @@ fn build_id(package_path: &str, parent: Option<&str>, name: &str) -> String {
 
 /// Go method/parent detection: the `receiver` field is a `parameter_list` wrapping one
 /// `parameter_declaration`, whose `type` field is either the receiver type's identifier
-/// directly (value receiver) or a `pointer_type` wrapping it (pointer receiver). Type
+/// directly (value receiver) or a `pointer_type` wrapping it, either possibly parenthesized. Type
 /// arguments are dropped (`*Stack[T]` -> `Stack`) so the name matches the type's declaration.
 pub(crate) fn go_receiver_type_name(method: Node, source: &str) -> Option<String> {
     let receiver = method.child_by_field_name("receiver")?;
@@ -343,12 +343,13 @@ pub(crate) fn go_receiver_type_name(method: Node, source: &str) -> Option<String
     let decl = receiver
         .children(&mut cursor)
         .find(|c| GoKind::of(*c) == GoKind::ParameterDeclaration)?;
-    let ty = decl.child_by_field_name("type")?;
-    let ty = if GoKind::of(ty) == GoKind::PointerType {
-        ty.named_child(0)?
-    } else {
-        ty
-    };
+    let mut ty = decl.child_by_field_name("type")?;
+    while matches!(
+        GoKind::of(ty),
+        GoKind::PointerType | GoKind::ParenthesizedType
+    ) {
+        ty = ty.named_child(0)?;
+    }
     let ident = if GoKind::of(ty) == GoKind::GenericType {
         ty.child_by_field_name("type")?
     } else {

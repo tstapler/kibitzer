@@ -1,0 +1,139 @@
+//! Package files the model left out. Dropping one silently would let a split that separates
+//! its methods from their type read as feasible.
+
+use std::collections::BTreeSet;
+
+use super::receivers::file_decls;
+use super::refs::{is_test_file, norm};
+use super::{Blocker, BlockerSeverity, read_regular_in_root};
+use crate::arch_model::{ArchModel, PackageNode, looks_generated};
+use crate::go_syntax::package_name;
+
+/// Blockers and warnings for the skipped files of `package` that hold methods or receiver
+/// types. `Err` (a reason to abstain) when one failed to parse.
+pub(super) fn inspect(model: &ArchModel, package: &str) -> Result<Vec<Blocker>, String> {
+    let Some(pkg) = model.packages.get(package) else {
+        return Ok(Vec::new());
+    };
+    let known: BTreeSet<String> = pkg
+        .files
+        .iter()
+        .map(|f| norm(&model.repo_root, f))
+        .collect();
+    let parse_failed = parse_failures(model);
+    let package_clause = clause_of(model, &known);
+    let mut unparsed = Vec::new();
+    let mut out = Vec::new();
+    for file in sibling_go_files(model, &known) {
+        let Some(src) = read_regular_in_root(&model.repo_root, &file) else {
+            continue;
+        };
+        let clause = package_name(&src).map(|n| n.trim_end_matches("_test").to_string());
+        if is_build_ignored(&src) || clause.is_some_and(|c| Some(c) != package_clause) {
+            continue;
+        }
+        if parse_failed.contains(&file) {
+            unparsed.push(file);
+        } else if looks_generated(&src) && holds_receivers(pkg, &src) {
+            out.push(finding(file, &src));
+        }
+    }
+    if unparsed.is_empty() {
+        Ok(out)
+    } else {
+        Err(format!(
+            "files failed to parse, so the model is incomplete: {}",
+            unparsed.join(", ")
+        ))
+    }
+}
+
+fn parse_failures(model: &ArchModel) -> BTreeSet<String> {
+    model
+        .pruning
+        .files_with_parse_errors
+        .iter()
+        .map(|f| norm(&model.repo_root, f))
+        .collect()
+}
+
+/// The analysed files' package name, without any `_test` suffix.
+fn clause_of(model: &ArchModel, known: &BTreeSet<String>) -> Option<String> {
+    known
+        .iter()
+        .filter(|f| !is_test_file(f))
+        .chain(known)
+        .find_map(|f| read_regular_in_root(&model.repo_root, f).and_then(|s| package_name(&s)))
+        .map(|n| n.trim_end_matches("_test").to_string())
+}
+
+/// `.go` files beside the package's files that the model doesn't list. Go itself ignores
+/// names starting with `_` or `.`.
+fn sibling_go_files(model: &ArchModel, known: &BTreeSet<String>) -> BTreeSet<String> {
+    let Some(first) = known.iter().next() else {
+        return BTreeSet::new();
+    };
+    let dir = first.rsplit_once('/').map_or("", |(d, _)| d);
+    let Ok(entries) = std::fs::read_dir(model.repo_root.join(dir)) else {
+        return BTreeSet::new();
+    };
+    entries
+        .filter_map(|e| e.ok()?.file_name().into_string().ok())
+        .filter(|n| n.ends_with(".go") && !n.starts_with(['_', '.']))
+        .map(|n| {
+            if dir.is_empty() {
+                n
+            } else {
+                format!("{dir}/{n}")
+            }
+        })
+        .filter(|f| !known.contains(f))
+        .collect()
+}
+
+fn is_build_ignored(src: &str) -> bool {
+    src.lines()
+        .take_while(|l| !l.starts_with("package "))
+        .any(|l| matches!(l.trim(), "//go:build ignore" | "// +build ignore"))
+}
+
+/// True when `src` declares a method, or a type that analysed files have methods on.
+fn holds_receivers(pkg: &PackageNode, src: &str) -> bool {
+    let decls = file_decls(src);
+    !decls.receivers.is_empty()
+        || pkg
+            .symbols
+            .iter()
+            .filter_map(|s| s.parent.as_ref())
+            .any(|owner| decls.types.contains(owner))
+}
+
+/// Go's convention for generated files.
+fn has_generated_header(src: &str) -> bool {
+    src.lines()
+        .any(|l| l.starts_with("// Code generated ") && l.ends_with(" DO NOT EDIT."))
+}
+
+fn finding(file: String, src: &str) -> Blocker {
+    let (kind, severity, detail) = if has_generated_header(src) {
+        (
+            "generated_file_with_receivers",
+            BlockerSeverity::Warning,
+            "generated file declares methods or receiver types and is not analysed: regenerate it after splitting",
+        )
+    } else {
+        (
+            "unanalyzed_file",
+            BlockerSeverity::Hard,
+            "declares methods or receiver types but was skipped because a line contains \"do not edit\" or \"code generated\" without Go's standard header; reword that line so the file is analysed, or add the `// Code generated ... DO NOT EDIT.` header if it really is generated",
+        )
+    };
+    Blocker {
+        kind: kind.into(),
+        severity,
+        file: Some(file),
+        line: None,
+        part: None,
+        detail: detail.into(),
+    }
+}
