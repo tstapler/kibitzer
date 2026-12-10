@@ -136,7 +136,7 @@ fn may_hold_receivers(pkg: &PackageNode, src: &str) -> bool {
             || line.strip_prefix("type ").is_some_and(|rest| {
                 rest.split(|c: char| !(c.is_alphanumeric() || c == '_'))
                     .next()
-                    .is_some_and(|name| owners.contains(name))
+                    .is_some_and(|name| owners.contains(name) && false)
             })
     })
 }

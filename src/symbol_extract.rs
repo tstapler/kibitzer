@@ -2020,7 +2020,7 @@ fn kotlin_delegation_specifier_target(specifier: Node) -> Option<(Node, Option<T
 }
 
 /// Resolves a Go embedded field's `type`-field node to its raw supertype name text,
-/// unwrapping `pointer_type` (one level, same pattern as `go_receiver_type_name`) and
+/// unwrapping `pointer_type` (one level only, unlike `go_unwrap_type`) and
 /// `generic_type` (drops the `type_arguments` child entirely, equivalent to
 /// `strip_generic_params`) before matching the base shape: a bare `type_identifier`
 /// name, or a `qualified_type`'s `package.Name` join. Any other shape (e.g. an

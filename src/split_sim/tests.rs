@@ -1444,3 +1444,228 @@ fn skipped_file_with_a_self_contained_type_is_not_a_blocker() {
     assert!(result.feasible, "{:?}", result.blockers);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn skipped_siblings_that_go_would_not_build_here_raise_nothing() {
+    const METHOD: &str = "package lib\n\nfunc (a *Alpha) Hidden() {}\n";
+    const OTHER: &str = "package other\n\nfunc (a *Alpha) Hidden() {}\n";
+    let go_build = format!("//go:build ignore\n\n{METHOD}");
+    let plus_build = format!("// +build ignore\n\n{METHOD}");
+    // (case, excluded file, its body)
+    let cases = [
+        ("go-build-ignore", "hidden.go", go_build.as_str()),
+        ("plus-build-ignore", "hidden.go", plus_build.as_str()),
+        ("other-package", "hidden.go", OTHER),
+        ("underscore-name", "_hidden.go", METHOD),
+        ("dot-name", ".hidden.go", METHOD),
+    ];
+    for (case, name, body) in cases {
+        // Written after the model is built, so each is a sibling the model doesn't list.
+        let (dir, m) = lib_model(case, &[("alpha.go", ALPHA), ("beta.go", BETA)]);
+        std::fs::write(dir.join("lib").join(name), body).unwrap();
+        let found = skipped::inspect(&m, PKG).unwrap();
+        assert!(found.is_empty(), "{case}: {found:?}");
+
+        // Control: without the excluding feature the same sibling is a blocker.
+        std::fs::remove_file(dir.join("lib").join(name)).unwrap();
+        std::fs::write(dir.join("lib/hidden.go"), METHOD).unwrap();
+        let found = skipped::inspect(&m, PKG).unwrap();
+        assert_eq!(found.len(), 1, "{case}: {found:?}");
+        assert_eq!(found[0].kind, "unanalyzed_file", "{case}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+fn assert_only_unreadable_warning(m: &ArchModel, file: &str) {
+    let found = skipped::inspect(m, PKG).unwrap();
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(
+        (found[0].kind.as_str(), found[0].severity),
+        ("unreadable_file", BlockerSeverity::Warning)
+    );
+    assert_eq!(found[0].file.as_deref(), Some(file));
+}
+
+#[test]
+fn oversized_sibling_is_an_unreadable_file_warning() {
+    let (dir, m) = lib_model("oversized-sibling", &[("alpha.go", ALPHA)]);
+    let big = std::fs::File::create(dir.join("lib/big.go")).unwrap();
+    big.set_len(MAX_SOURCE_BYTES + 1).unwrap();
+    assert_only_unreadable_warning(&m, "lib/big.go");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn sibling_linking_outside_the_root_is_an_unreadable_file_warning() {
+    let (dir, m) = lib_model("outside-link", &[("alpha.go", ALPHA)]);
+    let outside = dir.with_extension("outside.go");
+    std::fs::write(&outside, "package lib\n\nfunc (a *Alpha) Out() {}\n").unwrap();
+    std::os::unix::fs::symlink(&outside, dir.join("lib/link.go")).unwrap();
+    assert_only_unreadable_warning(&m, "lib/link.go");
+    let _ = std::fs::remove_file(outside);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// For a file that fails to parse, a `type (` block or a declaration of a type that has methods
+/// elsewhere may tie it to the split; any other type does not. The leading broken `func` keeps
+/// the parser from recovering the declarations, so only the line match can see them.
+#[test]
+fn unparsed_file_abstains_only_for_a_type_block_or_a_receiver_type() {
+    let cases = [
+        ("block", "type (\n\trow int\n)\n", true),
+        ("indented-block", "  type (\n\trow int\n)\n", false),
+        ("receiver-type", "type Alpha struct{}\n", true),
+        ("unrelated-type", "type row struct{}\n", false),
+    ];
+    for (case, decl, abstains) in cases {
+        let body = format!("package lib\n\nfunc broken( {{\n{decl}");
+        let (dir, m, r) = suggest_with(&format!("unparsed-{case}"), &[("broken.go", &body)]);
+        assert!(
+            m.pruning
+                .files_with_parse_errors
+                .iter()
+                .any(|f| f.ends_with("broken.go")),
+            "{case}: fixture must fail to parse"
+        );
+        if abstains {
+            assert!(
+                r.abstained
+                    .as_deref()
+                    .is_some_and(|a| a.contains("broken.go")),
+                "{case}: {:?}",
+                r.abstained
+            );
+        } else {
+            assert!(r.abstained.is_none(), "{case}: {:?}", r.abstained);
+            let found = skipped::inspect(&m, PKG).unwrap();
+            assert_eq!(found.len(), 1, "{case}: {found:?}");
+            assert_eq!(found[0].kind, "unparsed_file", "{case}");
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+#[test]
+fn suggest_abstains_when_a_package_file_cannot_be_read() {
+    let (dir, m) = lib_model(
+        "unreadable-member",
+        &[("alpha.go", ALPHA), ("beta.go", BETA)],
+    );
+    let grown = std::fs::OpenOptions::new()
+        .write(true)
+        .open(dir.join("lib/beta.go"))
+        .unwrap();
+    grown.set_len(MAX_SOURCE_BYTES + 1).unwrap();
+    let r = suggest::suggest(&m, PKG, &SplitSimOpts::default());
+    assert!(r.candidates.is_empty());
+    assert_eq!(
+        r.abstained.as_deref(),
+        Some("could not read source files: lib/beta.go")
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A method on `Alpha` behind a "do not edit" line, which the model skips.
+const SKIPPED_METHOD: &str = "// Please do not edit by hand.\n\npackage lib\n\n";
+
+#[test]
+fn skipped_files_are_listed_in_notes_when_there_is_nothing_to_split() {
+    let hidden = format!("{SKIPPED_METHOD}func (a *Alpha) Hidden() {{}}\n");
+    let (dir, m) = lib_model(
+        "cohesive-skipped",
+        &[("alpha.go", ALPHA), ("hidden.go", &hidden)],
+    );
+    let r = suggest::suggest(&m, PKG, &SplitSimOpts::default());
+    assert!(r.candidates.is_empty());
+    assert!(
+        r.notes
+            .iter()
+            .any(|n| n.starts_with("BLOCKER unanalyzed_file lib/hidden.go")),
+        "{:?}",
+        r.notes
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn each_candidate_lists_at_most_five_blockers_and_counts_the_rest() {
+    let files: Vec<(String, String)> = (0..7)
+        .map(|i| {
+            (
+                format!("hidden{i}.go"),
+                format!("{SKIPPED_METHOD}func (a *Alpha) H{i}() {{}}\n"),
+            )
+        })
+        .collect();
+    let extra: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(f, s)| (f.as_str(), s.as_str()))
+        .collect();
+    let (dir, _, r) = suggest_with("capped-details", &extra);
+    assert_eq!(r.candidates.len(), 1);
+    let text = suggest::render_text(&r);
+    assert_eq!(
+        text.matches("  BLOCKER unanalyzed_file").count(),
+        5,
+        "{text}"
+    );
+    assert!(text.contains("\n  (+2 more)\n"), "{text}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn suggested_partition_flags_quote_a_hostile_file_name() {
+    let (dir, _, r) = suggest_with(
+        "hostile-name",
+        &[("b;id;$(id).go", "package lib\n\ntype Evil struct{}\n")],
+    );
+    let text = suggest::render_text(&r);
+    assert!(
+        text.contains("--partition 'b;id;$(id)=b;id;$(id).go'"),
+        "{text}"
+    );
+    assert!(text.contains("--partition alpha=alpha.go"), "{text}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_method_may_join_any_build_variant_of_its_type() {
+    let (dir, m) = lib_model(
+        "variant-parts",
+        &[
+            ("a.go", "//go:build x\n\npackage lib\n\ntype T struct{}\n"),
+            ("b.go", "//go:build !x\n\npackage lib\n\ntype T struct{}\n"),
+            ("run.go", "package lib\n\nfunc (t *T) Run() {}\n"),
+            ("other.go", "package lib\n\nfunc Other() {}\n"),
+        ],
+    );
+    // `run.go` shares a part with the second-sorted variant, so "first declaration only" fails.
+    let with_variant = run_default(
+        &m,
+        &[
+            spec("p", &["a.go", "other.go"]),
+            spec("q", &["b.go", "run.go"]),
+        ],
+    );
+    assert!(
+        with_variant.abstained.is_none(),
+        "{:?}",
+        with_variant.abstained
+    );
+    assert!(
+        separated(&with_variant).is_empty(),
+        "{:?}",
+        with_variant.blockers
+    );
+    let third = run_default(
+        &m,
+        &[
+            spec("p", &["a.go", "other.go"]),
+            spec("q", &["b.go"]),
+            spec("r", &["run.go"]),
+        ],
+    );
+    assert_eq!(separated(&third).len(), 1, "{:?}", third.blockers);
+    let _ = std::fs::remove_dir_all(dir);
+}

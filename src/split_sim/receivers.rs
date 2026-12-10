@@ -11,6 +11,10 @@ use super::refs::norm;
 use crate::arch_model::{PackageNode, SymbolKind, SymbolNode};
 use crate::node_kind::GoKind;
 
+/// Longest alias chain followed. Real code uses one or two; without a cap, every method on a
+/// long chain or cycle records every link, which is O(aliases * methods) memory.
+const MAX_ALIAS_DEPTH: usize = 16;
+
 /// Facts about one file that `ArchModel` doesn't carry.
 #[derive(Debug, Default)]
 pub(super) struct FileDecls {
@@ -181,16 +185,22 @@ impl<'a> ReceiverTypes<'a> {
     }
 
     /// Follows aliases, but never past a name that some file declares as a real type (an
-    /// alias in one build variant must not steal the struct's methods in another).
+    /// alias in one build variant must not steal the struct's methods in another). Stops at a
+    /// repeated name or after [`MAX_ALIAS_DEPTH`] links; also returns the distinct files used.
     fn resolve(&self, package: &str, name: &str) -> (ReceiverKey, Vec<String>) {
         let mut key = ReceiverKey::new(package, name);
-        let mut through = Vec::new();
-        // Bounded so that invalid, cyclic aliases terminate.
-        while through.len() < self.aliases.len() && !self.concrete.contains(&key) {
+        let mut through: Vec<String> = Vec::new();
+        let mut visited = BTreeSet::new();
+        while visited.len() < MAX_ALIAS_DEPTH && !self.concrete.contains(&key) {
             let Some((target, file)) = self.aliases.get(&key) else {
                 break;
             };
-            through.push(file.clone());
+            if !visited.insert(key.clone()) {
+                break;
+            }
+            if !through.contains(file) {
+                through.push(file.clone());
+            }
             key = ReceiverKey::new(package, target);
         }
         (key, through)
@@ -244,6 +254,43 @@ mod tests {
         ]);
         assert_eq!(t.key_for("lib", "H"), ReceiverKey::new("lib", "Alpha"));
         let _ = t.key_for("lib", "X");
+    }
+
+    /// `type A0 = A1` ... `type A{n-1} = A0`, one source per alias.
+    fn alias_cycle(n: usize) -> Vec<String> {
+        (0..n)
+            .map(|i| format!("package lib\ntype A{i} = A{}\n", (i + 1) % n))
+            .collect()
+    }
+
+    #[test]
+    fn a_long_alias_cycle_costs_a_bounded_amount_per_method() {
+        let sources = alias_cycle(8000);
+        let names: Vec<String> = (0..sources.len()).map(|i| format!("f{i}.go")).collect();
+        let files: Vec<(&str, &str)> = names
+            .iter()
+            .zip(&sources)
+            .map(|(f, s)| (f.as_str(), s.as_str()))
+            .collect();
+        let (_, through) = types_from(&files).resolve("lib", "A0");
+        assert_eq!(through.len(), MAX_ALIAS_DEPTH);
+    }
+
+    #[test]
+    fn alias_files_are_listed_once_and_a_short_cycle_stops_at_the_repeat() {
+        let source: String = std::iter::once("package lib\n".to_string())
+            .chain((0..8000).map(|i| format!("type A{i} = A{}\n", (i + 1) % 8000)))
+            .collect();
+        let (_, through) = types_from(&[("a.go", &source)]).resolve("lib", "A0");
+        assert_eq!(through, ["a.go"]);
+
+        let t = types_from(&[
+            ("x.go", "package lib\ntype X = Y\n"),
+            ("y.go", "package lib\ntype Y = X\n"),
+        ]);
+        let (key, through) = t.resolve("lib", "X");
+        assert_eq!(key, ReceiverKey::new("lib", "X"));
+        assert_eq!(through, ["x.go", "y.go"]);
     }
 
     #[test]

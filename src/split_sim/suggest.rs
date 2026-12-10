@@ -1,6 +1,7 @@
 //! `split-sim --suggest`: proposes partitions that keep every receiver type with its methods,
 //! then runs each through the same simulation as a user-supplied partition.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -371,7 +372,10 @@ pub fn render_text(r: &SuggestResult) -> String {
         let flags: Vec<String> = c
             .partitions
             .iter()
-            .map(|p| format!("--partition {}={}", p.name, p.files.join(",")))
+            .map(|p| {
+                let arg = format!("{}={}", p.name, p.files.join(","));
+                format!("--partition {}", shell_word(&arg))
+            })
             .collect();
         let _ = writeln!(s, "{}", flags.join(" \\\n"));
     }
@@ -382,6 +386,33 @@ pub fn render_text(r: &SuggestResult) -> String {
         }
     }
     s
+}
+
+/// `arg` as one shell word, since file names are untrusted and the line is meant to be pasted.
+/// Control characters use bash/zsh `$'...'` so none reaches the terminal raw.
+fn shell_word(arg: &str) -> Cow<'_, str> {
+    let plain = |c: char| c.is_ascii_alphanumeric() || "._/,=-".contains(c);
+    if arg.chars().all(plain) {
+        return Cow::Borrowed(arg);
+    }
+    if !arg.contains(char::is_control) {
+        return Cow::Owned(format!("'{}'", arg.replace('\'', r"'\''")));
+    }
+    let mut out = String::from("$'");
+    for c in arg.chars() {
+        if c.is_control() {
+            for byte in c.encode_utf8(&mut [0; 4]).bytes() {
+                out.push_str(&format!("\\x{byte:02x}"));
+            }
+        } else {
+            if matches!(c, '\\' | '\'') {
+                out.push('\\');
+            }
+            out.push(c);
+        }
+    }
+    out.push('\'');
+    Cow::Owned(out)
 }
 
 /// A candidate's hard blockers, then the warnings specific to it, each list capped.
@@ -411,4 +442,47 @@ fn capped(mut lines: Vec<String>) -> Vec<String> {
         lines.push(format!("(+{more} more)"));
     }
     lines
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shell_word_leaves_ordinary_arguments_untouched() {
+        let arg = "server=server.go,server_test.go,a-b/c.go";
+        assert_eq!(shell_word(arg), arg);
+    }
+
+    #[test]
+    fn shell_word_quotes_metacharacters_and_escapes_control_characters() {
+        assert_eq!(shell_word("a=b;id;$(id).go"), "'a=b;id;$(id).go'");
+        assert_eq!(shell_word("a=it's.go"), r"'a=it'\''s.go'");
+        assert_eq!(shell_word("a=x\ny\x1b'\\.go"), r"$'a=x\x0ay\x1b\'\\.go'");
+        assert_eq!(shell_word("a=\u{85}.go"), r"$'a=\xc2\x85.go'");
+    }
+
+    /// The real contract: a shell reads each word back as exactly the original argument.
+    #[cfg(unix)]
+    #[test]
+    fn shell_word_round_trips_through_bash() {
+        let args = [
+            "plain=a.go,b.go",
+            "b;id;$(id)=b;id;$(id).go",
+            "q=it's \"quoted\" `id` &|<>*?~#!.go",
+            "n=line\nbreak\ttab\x1b[31m'\\.go",
+            "u=caf\u{e9}\u{85}.go",
+        ];
+        let words: Vec<_> = args.iter().map(|a| shell_word(a)).collect();
+        let out = std::process::Command::new("bash")
+            .arg("-c")
+            .arg(format!("printf '%s\\0' {}", words.join(" \\\n")))
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let read: Vec<&[u8]> = out.stdout.split(|b| *b == 0).collect();
+        let mut expected: Vec<&[u8]> = args.iter().map(|a| a.as_bytes()).collect();
+        expected.push(b"");
+        assert_eq!(read, expected);
+    }
 }
