@@ -119,7 +119,19 @@ Both reviews returned CONCERNS with no blockers. These amend the tasks below and
 | Minor: `--suggest` text omits the external-test note | Print each candidate's `coverage.notes` | 1.1.2a |
 | Minor: anchor fallback differs from unlisted-test placement | Fallback is the lexically first part name | 1.1.2a |
 | Minor: an alias-only file has no symbols | `ReceiverTypes::new` iterates `pkg.files` | 1.1.1a |
-| Minor: field access through an alias receiver is dropped | Resolve through `key_for` in `field_blockers` | 1.1.3b |
+| Minor: field access through an alias receiver is dropped | Documented limitation: `resolve_field_access_edges` in `arch_model.rs` drops the access before `split_sim` sees it | 1.1.4a |
+
+## Pre-mortem preventions
+
+From [`pre-mortem.md`](pre-mortem.md). All are in scope and amend the tasks below.
+
+| # | Risk | Prevention | Task |
+|---|---|---|---|
+| P1-1 | Verification is circular: grouping and blockers share one index | Independent oracle: a scratch `go/types` program checks that every method shares a part with its receiver type's file and no `.go` file goes missing. Zero violations over the corpus and the fixtures is the exit criterion | 1.1.4a |
+| P1-2 | A file the model skips (generated-looking, or unparseable) takes its methods with it while the result reads feasible | `split_sim` detects package `.go` files absent from the model: abstain on a parse failure; for a generated-looking file that declares methods or types, group it by receiver, or emit a hard blocker. Test both | 1.1.5 (new) |
+| P2-3 | Alias resolution too broad | Resolve through an alias only when no concrete declaration of that name exists in the clause; link an alias file only when a method uses that alias. One test each | 1.1.3b |
+| P2-4 | A moved test-only group strands test files that use its helpers | Add a `coverage.notes` warning when a `_test.go` symbol is referenced from another part (supersedes "documented limitation" for Adv 1) | 1.1.2a |
+| P3-5 | Relative `--path` silently empties `FileDecls` | Read the `norm`-ed path, abstain on read failure, run the reproduction with a relative `--path` | 1.1.2a, 1.1.4b |
 
 ---
 
@@ -219,6 +231,18 @@ Both reviews returned CONCERNS with no blockers. These amend the tasks below and
 - `ReceiverTypes`: merge aliases per package clause and resolve each method's owner through them before building its key. Bound the chain by the alias count so invalid cyclic input terminates.
 - Tests: C1 (both assertions above), C2 (`export_test.go` aliasing `Beta`, which is not the first part), alias of an alias.
 - Files: `src/split_sim/receivers.rs`, `src/split_sim/tests.rs`
+
+#### Story 1.1.5: Files the model skips are never silently dropped
+**As a** `split-sim` user, **I want** to be told when a file with methods is outside the analysis, **so that** "feasible" is not reported for a split Go would reject.
+
+**Acceptance Criteria**:
+- *Given* a package `.go` file that fails to parse, *When* `split-sim` runs, *Then* it abstains and names the file.
+- *Given* a file skipped as generated-looking that declares a method on a package type, *When* `--suggest` runs, *Then* the file shares that type's part, or the result carries a hard blocker naming it.
+
+##### Task 1.1.5a: Detect skipped files (S)
+- In `split_sim`, compare the package directory's `.go` files with `pkg.files`. Apply the criteria above.
+- Tests: one per criterion (P1-2 fixtures in `pre-mortem.md`).
+- Files: `src/split_sim/mod.rs`, `src/split_sim/suggest.rs`, `src/split_sim/tests.rs`
 
 #### Story 1.1.4: Backtest, document, verify
 **As a** maintainer, **I want** before/after numbers on real Go code, **so that** every changed result is explained.
