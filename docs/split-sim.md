@@ -76,22 +76,26 @@ directories with at least two source files and one test file in `stapler-squad` 
 |---|---|---|
 | Packages with candidates | 184 | 183 |
 | Candidates / feasible | 393 / 195 | 391 / 193 |
+| Candidates abstaining | 2 | 0 |
 | Candidates separating a method from its type | 0 | 0 |
 | `unanalyzed_file` blockers | n/a | 3 |
-| Warnings: generated file / test symbol across parts | n/a | 78 / 749 |
-| Summed wall time | 969 s | 972 s |
+| Warnings: generated file / test symbol across parts | n/a | 78 / 942 |
+| Summed wall time | 1017 s | 1017 s |
 
 Every change in partitions or feasibility:
 
 - `apiserver/pkg/admission/plugin/webhook/generic` now abstains (its 2 candidates were both feasible):
   `composite_webhook_source_test.go` declares methods and uses Go 1.26's `new(value)`, which does not parse.
   Two other packages with such files, but no methods in them, get an `unparsed_file` warning instead.
+- `stapler-squad/session` and `stapler-squad/server/services` have 103 and 93 receiver groups, over the
+  64-part limit, so candidate 1 used to abstain. The smallest groups now share its last part (both
+  candidates are infeasible, and account for 193 of the test-symbol warnings).
 - `stapler-squad/session`: `history_detector.go` and `pty_discovery.go` are no longer glued to
   `hibernation_sweeper.go` by a function-local `type candidate` that all three declare.
 
 The 3 `unanalyzed_file` blockers are one file, `meta/v1/types_swagger_doc_generated.go` (38 methods under a
 non-standard "DO NOT EDIT" banner), across that package's candidates, which were already infeasible.
 
-An independent check using `go/types` found every method in a part with its receiver type (25,073
+An independent check using `go/types` found every method in a part with its receiver type (27,840
 placements, 0 violations). No method in the corpus has a parenthesized receiver, so the receiver-name fix
 changes nothing for other checks there.
