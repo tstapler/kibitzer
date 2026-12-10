@@ -223,6 +223,13 @@ pub trait Checker {
         false
     }
 
+    /// Whether the findings depend on git state (merge base, refs) rather than only the file
+    /// and edit: such findings are not confined to an edit's changed lines (a removal has no
+    /// line in the edited file) and a cached result goes stale when HEAD or the base moves.
+    fn depends_on_git_state(&self) -> bool {
+        false
+    }
+
     /// Whether the runner should call [`check`](Checker::check) with an empty source for a
     /// path it cannot read (a dangling symlink, say), instead of treating the read error
     /// as a pass or a failure. True only for a checker whose subject is the path itself.
@@ -307,6 +314,22 @@ pub fn reads_cross_run_state(name: &str) -> bool {
             registry()
                 .iter()
                 .filter(|c| c.reads_cross_run_state())
+                .map(|c| c.name().to_string())
+                .collect()
+        })
+        .iter()
+        .any(|n| n == name)
+}
+
+/// Whether `name` is a registered checker whose findings depend on git state; see
+/// [`Checker::depends_on_git_state`].
+pub fn depends_on_git_state(name: &str) -> bool {
+    static GIT_DEPENDENT: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    GIT_DEPENDENT
+        .get_or_init(|| {
+            registry()
+                .iter()
+                .filter(|c| c.depends_on_git_state())
                 .map(|c| c.name().to_string())
                 .collect()
         })

@@ -1,5 +1,6 @@
 mod accepted_findings;
 mod affected;
+mod api_compat;
 mod arch_diagram;
 mod arch_export;
 mod arch_model;

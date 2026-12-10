@@ -286,6 +286,17 @@ fn handle_run_checks(
     );
     let (config, repo_root) = find_effective_config(cwd)?;
 
+    // api-compat results depend on the git baseline too, so it is part of the cache key.
+    let cache_trigger = if crate::checker::Language::for_path(file_path)
+        .is_some_and(|l| crate::api_compat::supports(l).is_ok())
+    {
+        format!(
+            "{trigger}#{:x}",
+            crate::api_compat::baseline_fingerprint(file_path)
+        )
+    } else {
+        trigger.to_string()
+    };
     // Cached entries aren't keyed by changed_lines — only bypass the cache lookup when a
     // diff-aware caller actually passed ranges, so the common no-diff path keeps caching.
     if changed_lines.is_none()
@@ -293,7 +304,7 @@ fn handle_run_checks(
             file_path,
             &config_path,
             &crate::plugin::default_registry_path(),
-            trigger,
+            &cache_trigger,
         )
     {
         return Ok(cached);
@@ -323,7 +334,7 @@ fn handle_run_checks(
         // concern (it's not part of `entries`, the file-results cache `put` populates), so
         // `save` still needs to run unconditionally below to persist it.
         if changed_lines.is_none() {
-            guard.put(before, trigger, results.clone());
+            guard.put(before, &cache_trigger, results.clone());
         }
         // Persist regardless of `changed_lines`: without this, a diff-scoped (Edit-tool)
         // call under this daemon would still work correctly in-memory for as long as the
@@ -889,7 +900,7 @@ mod inline_cache_tests {
                     &file,
                     &crate::config::resolve_config_path(&dir),
                     &crate::plugin::default_registry_path(),
-                    "batch"
+                    &format!("batch#{:x}", crate::api_compat::baseline_fingerprint(&file))
                 )
                 .is_some(),
             "second request would not be a cache hit"

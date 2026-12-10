@@ -306,7 +306,8 @@ mod tests {
                 || c.name.ends_with("-file-size")
                 || c.name.starts_with("syntax-rules-")
                 || c.name.starts_with("comment-quality-")
-                || c.name.starts_with("test-no-assertion-");
+                || c.name.starts_with("test-no-assertion-")
+                || c.name.starts_with("api-compat-");
             let has_gap = GAPS.iter().any(|g| g.check == c.name);
             assert!(
                 family || has_gap,

@@ -136,6 +136,30 @@ const ANCHOR_FIXTURES: &[(&str, &str, Source)] = &[
 /// Default checks with no per-file anchor to place a directive on, each with the reason.
 const ANCHOR_EXEMPT: &[(&str, &str)] = &[
     (
+        "api-compat-go",
+        "needs a git baseline to fire; end-to-end coverage lives in src/checkers/api_compat.rs",
+    ),
+    (
+        "api-compat-rust",
+        "needs a git baseline to fire; end-to-end coverage lives in src/checkers/api_compat.rs",
+    ),
+    (
+        "api-compat-python",
+        "needs a git baseline to fire; end-to-end coverage lives in src/checkers/api_compat.rs",
+    ),
+    (
+        "api-compat-javascript",
+        "needs a git baseline to fire; end-to-end coverage lives in src/checkers/api_compat.rs",
+    ),
+    (
+        "api-compat-typescript",
+        "needs a git baseline to fire; end-to-end coverage lives in src/checkers/api_compat.rs",
+    ),
+    (
+        "api-compat-tsx",
+        "needs a git baseline to fire; end-to-end coverage lives in src/checkers/api_compat.rs",
+    ),
+    (
         "inline-ignore",
         "meta checker: emits only meta rules, which no directive can cover",
     ),
