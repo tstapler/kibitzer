@@ -185,6 +185,15 @@ struct GetArchitectureNodeRequest {
     node: String,
 }
 
+/// Upper bound on `split_sim`'s `max_ref_sites`, so one call cannot request an unbounded response.
+const MAX_REF_SITES_CAP: usize = 1000;
+
+fn effective_max_ref_sites(requested: Option<usize>) -> usize {
+    requested
+        .unwrap_or(crate::split_sim::DEFAULT_MAX_REF_SITES)
+        .min(MAX_REF_SITES_CAP)
+}
+
 #[derive(Serialize, Deserialize, JsonSchema)]
 struct SplitSimRequest {
     /// Directory to model (the Go module root); partition files are relative to it.
@@ -194,7 +203,7 @@ struct SplitSimRequest {
     /// The proposed parts: at least two `{name, files}` objects covering every file of the
     /// package exactly once. File names are relative to `path` or to the package directory.
     partitions: Vec<crate::split_sim::PartitionSpec>,
-    /// Max symbols/sites listed per cycle edge or surface entry (default 20).
+    /// Max symbols/sites listed per cycle edge or surface entry (default 20, capped at 1000).
     #[serde(default)]
     max_ref_sites: Option<usize>,
 }
@@ -1520,9 +1529,7 @@ impl KibitzerServer {
             &req.package,
             &req.partitions,
             &crate::split_sim::SplitSimOpts {
-                max_ref_sites: req
-                    .max_ref_sites
-                    .unwrap_or(crate::split_sim::DEFAULT_MAX_REF_SITES),
+                max_ref_sites: effective_max_ref_sites(req.max_ref_sites),
             },
         );
         serde_json::to_string(&result)
@@ -1921,6 +1928,18 @@ mod tests {
 
     use super::*;
     use crate::arch_model::TypeRelationKind;
+
+    #[test]
+    fn effective_max_ref_sites_defaults_and_caps() {
+        assert_eq!(
+            effective_max_ref_sites(None),
+            crate::split_sim::DEFAULT_MAX_REF_SITES
+        );
+        assert_eq!(effective_max_ref_sites(Some(10)), 10);
+        assert_eq!(effective_max_ref_sites(Some(1000)), 1000);
+        assert_eq!(effective_max_ref_sites(Some(1001)), 1000);
+        assert_eq!(effective_max_ref_sites(Some(usize::MAX)), 1000);
+    }
 
     #[test]
     fn recommendation_for_covers_all_five_native_architecture_checkers() {

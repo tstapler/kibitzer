@@ -329,7 +329,9 @@ fn run_native_check(
     };
 
     let mut lines = FindingLines::new(&kept_findings, file_path);
-    let scope = if crate::checker::depends_on_git_state(checker_name) {
+    let scope = if crate::checker::reports_whole_file_findings(checker_name)
+        || crate::checker::depends_on_git_state(checker_name)
+    {
         None
     } else {
         changed_lines
@@ -702,6 +704,10 @@ fn check_native_against_git_head(
     file_path: &Path,
     changed_lines: Option<&[(usize, usize)]>,
 ) -> Option<bool> {
+    // A package-wide checker reads the working tree, not the replayed source, so it has no baseline.
+    if crate::checker::reports_whole_file_findings(run.checker_name) {
+        return None;
+    }
     let rel_path = relativize(repo_root, file_path);
     let mut show_cmd = git_command(repo_root);
     show_cmd.args(["show", &format!("HEAD:{rel_path}")]);

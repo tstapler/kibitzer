@@ -417,7 +417,10 @@ fn large_package_typeless_file_lands_in_a_helpers_group_not_counted_as_type_grou
         .iter()
         .map(|c| c.label.as_str())
         .collect();
-    assert!(labels.contains(&"util.go"), "{labels:?}");
+    assert!(
+        labels.contains(&"(files declaring no types) util.go"),
+        "{labels:?}"
+    );
     assert!(reports[0].hypothesis.contains("found 2 type groups"));
 }
 
@@ -459,7 +462,7 @@ fn large_package_sharing_a_receiver_type_across_files_is_one_group() {
 }
 
 #[test]
-fn severity_gate_does_not_upgrade_informational() {
+fn informational_reports_are_still_capped_at_advisory_never_blocking() {
     let model = model_of(
         "gpf-large-severity",
         &[
@@ -475,7 +478,7 @@ fn severity_gate_does_not_upgrade_informational() {
     );
     let findings = run(&model, EvidenceMode::Combined);
     assert_eq!(findings.len(), 1);
-    assert_eq!(findings[0].severity_override, None);
+    assert_eq!(findings[0].severity_override, Some(Severity::Advisory));
 }
 
 #[test]
@@ -502,5 +505,39 @@ fn configured_type_node_cap_is_honored() {
         default_findings
             .iter()
             .all(|f| !f.message.contains("too large to cluster"))
+    );
+}
+
+#[test]
+fn large_package_fallback_groups_a_generic_type_with_its_methods() {
+    let model = model_of(
+        "gpf-large-generic",
+        &[
+            (
+                "big/stack.go",
+                "package big\n\ntype Stack[T any] struct{}\n",
+            ),
+            (
+                "big/push.go",
+                "package big\n\nfunc (s *Stack[T]) Push(v T) {}\n",
+            ),
+            (
+                "big/other.go",
+                &format!("package big\n\n{}", many_types("A", 61)),
+            ),
+        ],
+    );
+    let reports = analyze(&model, EvidenceMode::Combined);
+    let labels: Vec<&str> = reports[0]
+        .components
+        .iter()
+        .map(|c| c.label.as_str())
+        .collect();
+    assert_eq!(labels.len(), 2, "{labels:?}");
+    assert!(
+        labels
+            .iter()
+            .any(|l| l.contains("stack.go") && l.contains("push.go")),
+        "{labels:?}"
     );
 }

@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::cycles::{Graph, cyclic_components};
+use super::receivers::{Method, Receiver, ReceiverTypes};
 use super::refs::{Collected, Ctx, Ref, is_test_file, norm};
 use super::scan::platform_suffix;
 use super::{
@@ -10,7 +11,6 @@ use super::{
     ExportedSurfaceDelta, ReverseDepImpact, SurfaceEntry,
 };
 use crate::affected::{build_reverse_adjacency, reverse_bfs};
-use crate::arch_model::SymbolKind;
 use crate::import_graph::ImportEdge;
 
 pub(super) fn node(package: &str, part: &str) -> String {
@@ -183,13 +183,41 @@ fn hard(kind: &str, file: &str, line: Option<usize>, part: &str, detail: String)
 
 pub(super) fn blockers(ctx: &Ctx, refs: &[Ref]) -> Vec<Blocker> {
     let mut out = file_blockers(ctx);
-    out.extend(method_blockers(ctx));
-    out.extend(field_blockers(ctx));
+    let receivers = ctx.receivers();
+    out.extend(method_blockers(ctx, &receivers));
+    out.extend(field_blockers(ctx, &receivers));
     out.extend(lock_blockers(refs));
+    out.extend(test_symbol_warnings(ctx, refs));
     out.sort_by(|a, b| {
         (&a.kind, &a.file, a.line, &a.detail).cmp(&(&b.kind, &b.file, b.line, &b.detail))
     });
     out
+}
+
+/// `_test.go` identifiers can't be imported, so a use from another part stops compiling.
+fn test_symbol_warnings(ctx: &Ctx, refs: &[Ref]) -> Vec<Blocker> {
+    let syms = ctx.symbols();
+    let mut seen = BTreeSet::new();
+    refs.iter()
+        .filter(|r| !r.from_outside && r.from != r.to)
+        .filter_map(|r| {
+            let sym = syms.get(r.symbol.as_str())?;
+            let defined = norm(&ctx.model.repo_root, &sym.file);
+            (is_test_file(&defined) && seen.insert((r.symbol.clone(), r.from.clone()))).then(
+                || Blocker {
+                    kind: "test_symbol_used_across_parts".into(),
+                    severity: BlockerSeverity::Warning,
+                    file: Some(r.file.clone()),
+                    line: Some(r.line),
+                    part: Some(r.from.clone()),
+                    detail: format!(
+                        "{} is declared in {defined} (part {}); test files cannot import it from another part",
+                        r.symbol, r.to
+                    ),
+                },
+            )
+        })
+        .collect()
 }
 
 fn file_blockers(ctx: &Ctx) -> Vec<Blocker> {
@@ -232,45 +260,47 @@ fn file_blockers(ctx: &Ctx) -> Vec<Blocker> {
     out
 }
 
-/// Go forbids declaring a method outside the package that declares its receiver type.
-fn method_blockers(ctx: &Ctx) -> Vec<Blocker> {
-    let syms = ctx.symbols();
-    let mut out = Vec::new();
-    for m in ctx
-        .pkg
-        .symbols
-        .iter()
-        .filter(|s| s.kind == SymbolKind::Method)
+/// Why `method`'s part makes it illegal, if it does.
+fn separation_detail(ctx: &Ctx, receiver: &Receiver, method: &Method) -> Option<String> {
+    let part = ctx.part_of(&method.file);
+    let id = &method.symbol.id;
+    let decls = &receiver.declarations;
+    // Build-tag variants declare a type several times; any one in this part will do.
+    if let Some((file, ty)) = decls.first()
+        && decls.iter().all(|(f, _)| ctx.part_of(f) != part)
     {
-        let Some(ty) = m
-            .parent
-            .as_ref()
-            .and_then(|p| syms.get(format!("{}::{p}", ctx.package).as_str()))
-        else {
-            continue;
-        };
-        let (mf, tf) = (
-            norm(&ctx.model.repo_root, &m.file),
-            norm(&ctx.model.repo_root, &ty.file),
-        );
-        if ctx.part_of(&mf) != ctx.part_of(&tf) {
+        return Some(format!(
+            "method {id} is in a different part than its receiver type {} ({file})",
+            ty.id
+        ));
+    }
+    let alias = method.alias_files.iter().find(|f| ctx.part_of(f) != part)?;
+    Some(format!(
+        "method {id} is in a different part than the type alias it is declared on ({alias})"
+    ))
+}
+
+/// Go forbids declaring a method outside the package that declares its receiver type.
+fn method_blockers(ctx: &Ctx, receivers: &ReceiverTypes) -> Vec<Blocker> {
+    let mut out = Vec::new();
+    for receiver in receivers.types.values() {
+        for m in &receiver.methods {
+            let Some(detail) = separation_detail(ctx, receiver, m) else {
+                continue;
+            };
             out.push(hard(
                 "method_separated_from_receiver_type",
-                &mf,
-                Some(m.line),
-                ctx.part_of(&mf).unwrap_or_default(),
-                format!(
-                    "method {} is in a different part than its receiver type {} ({tf})",
-                    m.id, ty.id
-                ),
+                &m.file,
+                Some(m.symbol.line),
+                ctx.part_of(&m.file).unwrap_or_default(),
+                detail,
             ));
         }
     }
     out
 }
 
-fn field_blockers(ctx: &Ctx) -> Vec<Blocker> {
-    let syms = ctx.symbols();
+fn field_blockers(ctx: &Ctx, receivers: &ReceiverTypes) -> Vec<Blocker> {
     let mut seen: BTreeSet<(String, String)> = BTreeSet::new();
     let mut out = Vec::new();
     for fa in &ctx.model.field_accesses {
@@ -280,19 +310,22 @@ fn field_blockers(ctx: &Ctx) -> Vec<Blocker> {
         let Some((ty, field)) = rest.rsplit_once('.') else {
             continue;
         };
-        let Some(ty_sym) = (pkg == ctx.package)
-            .then(|| syms.get(format!("{pkg}::{ty}").as_str()))
-            .flatten()
-        else {
+        let file = norm(&ctx.model.repo_root, &fa.file);
+        let Some(scan) = ctx.scans.get(&file).filter(|_| pkg == ctx.package) else {
             continue;
         };
-        let file = norm(&ctx.model.repo_root, &fa.file);
-        let (ap, tp) = (
-            ctx.part_of(&file),
-            ctx.part_of(&norm(&ctx.model.repo_root, &ty_sym.file)),
-        );
+        let key = receivers.key_for(&scan.decls.package, ty);
+        let Some(decls) = receivers.types.get(&key).map(|r| &r.declarations) else {
+            continue;
+        };
+        let ap = ctx.part_of(&file);
+        let Some((type_file, _)) = decls.first() else {
+            continue;
+        };
+        let tp = ctx.part_of(type_file);
+        let local = decls.iter().any(|(f, _)| ctx.part_of(f) == ap);
         let exported = field.starts_with(char::is_uppercase);
-        if exported || ap.is_none() || ap == tp || !seen.insert((fa.to.clone(), file.clone())) {
+        if exported || ap.is_none() || local || !seen.insert((fa.to.clone(), file.clone())) {
             continue;
         }
         out.push(hard(

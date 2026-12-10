@@ -7,7 +7,7 @@ use std::path::Path;
 use anyhow::Result;
 
 use crate::architecture_checks::MAX_PACKAGE_LINES;
-use crate::checker::{CheckContext, Checker, Finding, Language};
+use crate::checker::{CheckContext, Checker, Finding, Language, NativeSource, read_native_source};
 use crate::checkers::file_size::is_generated;
 
 const DEFAULT_MAX_LINES: usize = MAX_PACKAGE_LINES;
@@ -40,14 +40,19 @@ fn package_totals(dir: &Path) -> (usize, usize) {
         if !is_source {
             continue;
         }
-        let Ok(source) = std::fs::read_to_string(&path) else {
-            continue;
-        };
-        if is_generated(&source) {
-            continue;
+        // Guarded read: FIFOs and devices are skipped, and an oversized file counts toward the
+        // file total but not the line total rather than being read whole.
+        match read_native_source(&path) {
+            Ok(NativeSource::Text(source)) => {
+                if is_generated(&source) {
+                    continue;
+                }
+                files += 1;
+                lines += source.lines().count();
+            }
+            Ok(NativeSource::TooLarge) => files += 1,
+            Err(_) => {}
         }
-        files += 1;
-        lines += source.lines().count();
     }
     (files, lines)
 }
@@ -67,6 +72,11 @@ impl Checker for GoPackageSizeHookChecker {
 
     fn file_globs(&self) -> &[&str] {
         &["**/*.go"]
+    }
+
+    /// The finding is about the package, anchored at line 1 only by convention.
+    fn reports_whole_file_findings(&self) -> bool {
+        true
     }
 
     fn check(&self, file: &Path, _ctx: &CheckContext) -> Result<Vec<Finding>> {
@@ -93,18 +103,25 @@ impl Checker for GoPackageSizeHookChecker {
         }])
     }
 
-    /// `options`: `{"lines": N, "files": M}`; absent or non-numeric keys keep the defaults and
-    /// unknown keys are ignored.
+    /// `options`: `{"lines": N, "files": M}`; absent keys keep the defaults, unknown keys are
+    /// ignored, and a non-integer value is a config error.
     fn configure(&self, options: &serde_json::Value) -> Result<Option<Box<dyn Checker>>> {
-        let read = |key: &str, default: usize| {
-            options
-                .get(key)
-                .and_then(serde_json::Value::as_u64)
-                .map_or(default, |n| n as usize)
+        let read = |key: &str, default: usize| -> Result<usize> {
+            match options.get(key) {
+                None | Some(serde_json::Value::Null) => Ok(default),
+                Some(v) => v
+                    .as_u64()
+                    .and_then(|n| usize::try_from(n).ok())
+                    .ok_or_else(|| {
+                        anyhow::anyhow!(
+                            "go-package-size-hook option `{key}` must be a non-negative integer"
+                        )
+                    }),
+            }
         };
         Ok(Some(Box::new(Self {
-            max_lines: read("lines", DEFAULT_MAX_LINES),
-            max_files: read("files", DEFAULT_MAX_FILES),
+            max_lines: read("lines", DEFAULT_MAX_LINES)?,
+            max_files: read("files", DEFAULT_MAX_FILES)?,
         })))
     }
 }
@@ -178,10 +195,12 @@ mod tests {
 
     #[test]
     fn test_files_neither_trigger_nor_count() {
-        let dir = pkg_dir("gpsh-tests", &[("a.go", 1500), ("a_test.go", 1500)]);
+        let dir = pkg_dir("gpsh-tests", &[("a.go", 2100), ("a_test.go", 1500)]);
         let checker = GoPackageSizeHookChecker::default();
         assert!(run(&checker, &dir.join("a_test.go")).is_empty());
-        assert!(run(&checker, &dir.join("a.go")).is_empty());
+        let findings = run(&checker, &dir.join("a.go"));
+        assert_eq!(findings.len(), 1);
+        assert!(findings[0].message.contains("2100 lines across 1 files"));
     }
 
     #[test]
@@ -208,6 +227,23 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(run(lowered.as_ref(), &dir.join("a.go")).len(), 1);
+    }
+
+    #[test]
+    fn non_integer_option_is_a_config_error() {
+        let c = GoPackageSizeHookChecker::default();
+        assert!(c.configure(&serde_json::json!({"lines": "3000"})).is_err());
+        assert!(c.configure(&serde_json::json!({"files": -1})).is_err());
+        assert!(c.configure(&serde_json::json!({"files": null})).is_ok());
+    }
+
+    #[test]
+    fn oversized_file_counts_toward_files_but_not_lines() {
+        let dir = pkg_dir("gpsh-toolarge", &[("a.go", 10)]);
+        let big = std::fs::File::create(dir.join("big.go")).unwrap();
+        big.set_len(crate::checker::MAX_NATIVE_CHECK_BYTES + 1)
+            .unwrap();
+        assert_eq!(package_totals(&dir), (2, 10));
     }
 
     #[test]

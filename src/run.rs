@@ -316,8 +316,29 @@ mod tests {
 
     use crate::config::{Check, Severity};
 
-    use super::run_batch_collect;
+    use super::run_batch_collect as run_batch_collect_unlocked;
     use crate::inline_ignores::InlineIgnoreMode;
+
+    /// Plugin checks come from the `XDG_DATA_HOME` registry; hold the shared lock so a
+    /// plugin test that repoints it cannot inject a stub-plugin finding into any run here.
+    fn run_batch_collect(
+        dir: &std::path::Path,
+        trigger: &str,
+        mode: InlineIgnoreMode,
+        deny_blocking_suppression: bool,
+        config_override: Option<&std::path::Path>,
+    ) -> anyhow::Result<(bool, Vec<String>)> {
+        let _guard = crate::plugin::XDG_DATA_HOME_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        run_batch_collect_unlocked(
+            dir,
+            trigger,
+            mode,
+            deny_blocking_suppression,
+            config_override,
+        )
+    }
 
     static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -522,7 +543,8 @@ mod tests {
     /// is about to delete) leaks in as a "plugin not found" finding.
     fn run_lines(dir: &std::path::Path) -> Vec<String> {
         crate::plugin::test_support::with_xdg_data_home("run-batch", |_| {
-            run_batch_collect(dir, "batch", InlineIgnoreMode::Apply, false, None)
+            // The unlocked form: `with_xdg_data_home` already holds the non-reentrant lock.
+            run_batch_collect_unlocked(dir, "batch", InlineIgnoreMode::Apply, false, None)
                 .unwrap()
                 .1
         })

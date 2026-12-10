@@ -134,14 +134,12 @@ impl ArchModelChecker for GoPackageFocusChecker {
             .into_iter()
             .map(|mut report| {
                 let message = render::render(&report);
-                // Bind before `take()` mutably borrows `report`.
-                let level = report.level;
                 let (file, line) = report.anchor.take().unzip();
                 ArchFinding {
                     file,
                     line,
                     message,
-                    severity_override: (level == Level::Advisory).then_some(Severity::Advisory),
+                    severity_override: Some(Severity::Advisory),
                     operation: None,
                 }
             })
@@ -150,11 +148,13 @@ impl ArchModelChecker for GoPackageFocusChecker {
 }
 
 /// One report per qualifying package, ordered by package path.
+#[cfg(test)]
 pub fn analyze(model: &ArchModel, mode: EvidenceMode) -> Vec<PackageFocusReport> {
     analyze_with_cap(model, mode, DEFAULT_MAX_TYPE_NODES)
 }
 
-/// [`analyze`] with an explicit type-node cap (see `go_package_focus_max_type_nodes`).
+/// Reports for every qualifying package, with an explicit type-node cap
+/// (see `go_package_focus_max_type_nodes`).
 pub fn analyze_with_cap(
     model: &ArchModel,
     mode: EvidenceMode,
@@ -735,11 +735,11 @@ fn file_clusters(symbols: &[&SymbolNode]) -> (Vec<Component>, usize) {
         }
         comp.symbols.push(sym.id.clone());
     }
-    let typed_groups = (0..files.len())
+    let typed_roots: BTreeSet<usize> = (0..files.len())
         .filter(|&i| typed[i])
         .map(|i| crate::union_find::root(&mut parent, i))
-        .collect::<BTreeSet<_>>()
-        .len();
+        .collect();
+    let typed_groups = typed_roots.len();
     let mut files_by_root: BTreeMap<usize, Vec<String>> = BTreeMap::new();
     for (i, f) in files.iter().enumerate() {
         let root = crate::union_find::root(&mut parent, i);
@@ -754,7 +754,12 @@ fn file_clusters(symbols: &[&SymbolNode]) -> (Vec<Component>, usize) {
             c.types.sort();
             c.types.dedup();
             c.symbols.sort();
-            c.label = cap_label(files_by_root.remove(&root).unwrap_or_default());
+            let files = cap_label(files_by_root.remove(&root).unwrap_or_default());
+            c.label = if typed_roots.contains(&root) {
+                files
+            } else {
+                format!("(files declaring no types) {files}")
+            };
             c
         })
         .collect();

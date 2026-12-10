@@ -599,3 +599,57 @@ fn architecture_check_should_NotApplyInlineIgnores_When_WholeRepoCheck() {
     assert!(!result.passed, "{result:?}");
     assert!(result.inline.dropped.is_empty(), "{result:?}");
 }
+
+#[test]
+fn run_check_keeps_blocking_severity_when_the_edit_grows_a_package_past_the_limit() {
+    let repo = TempRepo::new("package-size-not-predating");
+    repo.write_and_commit("a.go", &"package p\n".repeat(40), "init");
+    repo.write_uncommitted("a.go", &"package p\n".repeat(160));
+    let check = Check {
+        checker: Some("go-package-size-hook".to_string()),
+        command: None,
+        options: Some(serde_json::json!({"lines": 100})),
+        ..repo_wide_bad_marker_check()
+    };
+
+    let result = run_check(
+        &check,
+        &repo.dir,
+        &repo.path("a.go"),
+        None,
+        &Registry::default(),
+        &RunContext::default(),
+    )
+    .unwrap();
+    assert!(!result.passed, "{result:?}");
+    assert_eq!(result.severity, Severity::Blocking, "{result:?}");
+}
+
+#[test]
+fn run_check_keeps_blocking_for_a_new_api_break_beside_an_already_committed_one() {
+    let source = |a: &str, b: &str| {
+        format!("package p\n\nfunc A({a}) {{}}\n\n\n\n\n\n\n\nfunc B({b}) {{}}\n")
+    };
+    let repo = TempRepo::new("api-compat-new-break");
+    repo.write_and_commit("a.go", &source("x int", "x int"), "base");
+    run(&repo.dir, &["checkout", "-q", "-b", "feature"]);
+    repo.write_and_commit("a.go", &source("x, y int", "x int"), "break A");
+    repo.write_uncommitted("a.go", &source("x int, y int", "x, y int"));
+    let check = Check {
+        checker: Some("api-compat-go".to_string()),
+        command: None,
+        ..repo_wide_bad_marker_check()
+    };
+
+    let result = run_check(
+        &check,
+        &repo.dir,
+        &repo.path("a.go"),
+        Some(&[(11, 11)]),
+        &Registry::default(),
+        &RunContext::default(),
+    )
+    .unwrap();
+    assert!(!result.passed, "{result:?}");
+    assert_eq!(result.severity, Severity::Blocking, "{result:?}");
+}

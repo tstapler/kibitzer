@@ -5,8 +5,9 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
+use super::receivers::ReceiverTypes;
 use super::scan::{FileScan, ValueDecl};
-use crate::arch_model::{ArchModel, PackageNode, SymbolNode};
+use crate::arch_model::{ArchModel, PackageNode, SymbolKind, SymbolNode};
 
 /// `path` as the model stores it (relative to the scan root, possibly `./`-prefixed or
 /// prefixed with the scan root itself), reduced to a root-relative form.
@@ -47,12 +48,36 @@ pub(super) struct Ctx<'a> {
 }
 
 impl Ctx<'_> {
+    /// Symbols by id. Ids ignore the package clause, so on a clash the in-package, top-level
+    /// declaration wins over a `foo_test` or function-local one.
     pub fn symbols(&self) -> HashMap<&str, &SymbolNode> {
-        self.pkg
+        let mut ranked: Vec<_> = self
+            .pkg
             .symbols
             .iter()
-            .map(|s| (s.id.as_str(), s))
+            .map(|s| {
+                let file = norm(&self.model.repo_root, &s.file);
+                let scan = self.scans.get(&file);
+                let external = scan.is_some_and(|f| f.external_test);
+                let local = matches!(s.kind, SymbolKind::Type | SymbolKind::Interface)
+                    && scan.is_some_and(|f| !f.decls.types.contains(&s.name));
+                ((external, local, file, s.line), s)
+            })
+            .collect();
+        // Best rank last, so it is the one `collect` keeps.
+        ranked.sort_by(|a, b| b.0.cmp(&a.0));
+        ranked
+            .into_iter()
+            .map(|(_, s)| (s.id.as_str(), s))
             .collect()
+    }
+
+    pub fn receivers(&self) -> ReceiverTypes<'_> {
+        ReceiverTypes::new(
+            &self.model.repo_root,
+            self.pkg,
+            self.scans.iter().map(|(f, s)| (f.as_str(), &s.decls)),
+        )
     }
 
     pub fn part_of(&self, file: &str) -> Option<&str> {

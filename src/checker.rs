@@ -237,6 +237,13 @@ pub trait Checker {
         false
     }
 
+    /// Whether findings describe the whole file or package rather than particular lines, so
+    /// hook-mode diff scoping must not drop them for sitting outside the edited range. Also
+    /// disables the git-HEAD baseline, so a finding is never downgraded as pre-existing.
+    fn reports_whole_file_findings(&self) -> bool {
+        false
+    }
+
     /// Whether a file that cannot be read as UTF-8 text is a pass rather than a failure.
     /// True only for a checker that runs on every walked file, binary ones included.
     fn tolerates_unreadable_files(&self) -> bool {
@@ -278,6 +285,21 @@ pub fn registry() -> Vec<Box<dyn Checker>> {
     inventory::iter::<CheckerFactory>()
         .flat_map(|factory| (factory.0)())
         .collect()
+}
+
+/// Whether `name` is a registered checker whose findings are exempt from diff scoping (built once).
+pub fn reports_whole_file_findings(name: &str) -> bool {
+    static EXEMPT: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    EXEMPT
+        .get_or_init(|| {
+            registry()
+                .iter()
+                .filter(|c| c.reports_whole_file_findings())
+                .map(|c| c.name().to_string())
+                .collect()
+        })
+        .iter()
+        .any(|n| n == name)
 }
 
 pub fn lookup(name: &str) -> Option<Box<dyn Checker>> {
@@ -446,6 +468,13 @@ mod tests {
     use super::*;
     use std::cell::Cell;
     use std::path::PathBuf;
+
+    #[test]
+    fn reports_whole_file_findings_is_true_only_for_opted_in_checkers() {
+        assert!(reports_whole_file_findings("go-package-size-hook"));
+        assert!(!reports_whole_file_findings("primitive-obsession"));
+        assert!(!reports_whole_file_findings("no-such"));
+    }
 
     /// Regression guard for the class of bug this file's `Language::ALL`/`extensions`/
     /// `from_extension` consolidation was written to close: a real backtest found

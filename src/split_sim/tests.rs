@@ -684,3 +684,988 @@ fn suggest_puts_function_only_files_in_a_helpers_part() {
     );
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn external_test_clause_is_found_behind_comments() {
+    assert!(is_external_test_package(
+        "// c\n/*\npackage docs say\n*/\npackage p_test\n"
+    ));
+    assert!(is_external_test_package("package p_test // x\n"));
+    assert!(!is_external_test_package("/* a */\npackage p\n"));
+    assert!(!is_external_test_package("package p\n"));
+    assert!(is_external_test_package("/* x */ package foo_test\n"));
+    assert!(is_external_test_package("/*\nmulti\n*/ package foo_test\n"));
+    assert!(!is_external_test_package("package foo // package x_test\n"));
+}
+
+#[test]
+fn suggest_offers_three_candidates_for_three_type_groups_plus_helpers() {
+    let third =
+        "package lib\n\ntype Cache struct{ n int }\n\nfunc (c *Cache) Get() int { return c.n }\n";
+    let (dir, m) = lib_model(
+        "three",
+        &[
+            ("server.go", SERVER),
+            ("client.go", CLIENT),
+            ("cache.go", third),
+            ("util.go", "package lib\n\nfunc Util() int { return 1 }\n"),
+        ],
+    );
+    let r = suggest::suggest(&m, PKG, &SplitSimOpts::default());
+    assert_eq!(r.candidates.len(), 3, "{:?}", r.notes);
+    assert_eq!(r.candidates[0].partitions.len(), 4);
+    assert_eq!(r.candidates[1].partitions.len(), 2);
+    assert_eq!(r.candidates[2].partitions.len(), 3);
+    assert!(r.candidates.iter().all(|c| c.result.abstained.is_none()));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn suggest_says_so_when_a_package_has_no_types_to_group_by() {
+    let (dir, m) = lib_model(
+        "no-types",
+        &[
+            ("a.go", "package lib\n\nfunc A() int { return 1 }\n"),
+            ("b.go", "package lib\n\nfunc B() int { return 2 }\n"),
+        ],
+    );
+    let r = suggest::suggest(&m, PKG, &SplitSimOpts::default());
+    assert!(r.candidates.is_empty());
+    assert!(
+        r.notes[0].contains("no file declares a type"),
+        "{:?}",
+        r.notes
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+const GENERIC_TYPES: [(&str, &str); 2] = [
+    // One type parameter with a pointer receiver; several with a value receiver.
+    ("[T any]", "func (s *Stack[T]) Push(v T) {}\n"),
+    (
+        "[K comparable, V any]",
+        "func (s Stack[K, V]) Push(k K) {}\n",
+    ),
+];
+
+fn generic_stack_model(tag: &str, params: &str, method: &str) -> (PathBuf, ArchModel) {
+    lib_model(
+        tag,
+        &[
+            (
+                "stack.go",
+                &format!("package lib\n\ntype Stack{params} struct{{ n int }}\n"),
+            ),
+            ("push.go", &format!("package lib\n\n{method}")),
+            ("client.go", CLIENT),
+        ],
+    )
+}
+
+#[test]
+fn suggest_keeps_a_generic_type_with_its_methods() {
+    for (i, (params, method)) in GENERIC_TYPES.iter().enumerate() {
+        let (dir, m) = generic_stack_model(&format!("generic-suggest-{i}"), params, method);
+        let r = suggest::suggest(&m, PKG, &SplitSimOpts::default());
+        let with_type = r.candidates[0]
+            .partitions
+            .iter()
+            .find(|p| p.files.contains(&"stack.go".to_string()))
+            .expect("a part holds stack.go");
+        assert!(
+            with_type.files.contains(&"push.go".to_string()),
+            "{params}: {:?}",
+            r.candidates[0].partitions
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+#[test]
+fn separating_a_generic_type_from_its_method_is_a_blocker() {
+    for (i, (params, method)) in GENERIC_TYPES.iter().enumerate() {
+        let (dir, m) = generic_stack_model(&format!("generic-blocker-{i}"), params, method);
+        let parts = [
+            PartitionSpec {
+                name: "types".into(),
+                files: vec!["stack.go".into()],
+            },
+            PartitionSpec {
+                name: "rest".into(),
+                files: vec!["push.go".into(), "client.go".into()],
+            },
+        ];
+        let r = run(&m, PKG, &parts, &SplitSimOpts::default());
+        assert!(!r.feasible, "{params}");
+        assert!(
+            r.blockers
+                .iter()
+                .any(|b| b.kind == "method_separated_from_receiver_type"),
+            "{params}: {:?}",
+            r.blockers
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+/// Every candidate must satisfy Go's rule that a method lives with its receiver type.
+fn assert_no_separated_methods(r: &suggest::SuggestResult) {
+    assert!(!r.candidates.is_empty(), "{:?}", r.notes);
+    for c in &r.candidates {
+        assert!(
+            c.result
+                .blockers
+                .iter()
+                .all(|b| b.kind != "method_separated_from_receiver_type"),
+            "{}: {:?}",
+            c.label,
+            c.result.blockers
+        );
+    }
+}
+
+fn part_holding<'a>(r: &'a suggest::SuggestResult, file: &str) -> &'a PartitionSpec {
+    r.candidates[0]
+        .partitions
+        .iter()
+        .find(|p| p.files.iter().any(|f| f == file))
+        .unwrap_or_else(|| panic!("{file} is in no part: {:?}", r.candidates[0].partitions))
+}
+
+#[test]
+fn suggest_keeps_test_file_methods_with_their_receiver_type() {
+    // `export_test.go` has no source counterpart; `client_test.go` has one, but its method
+    // belongs to a type from another file.
+    for (i, test_file) in ["export_test.go", "client_test.go"].iter().enumerate() {
+        let (dir, m) = lib_model(
+            &format!("test-methods-{i}"),
+            &[
+                ("client.go", CLIENT),
+                ("server.go", SERVER),
+                (
+                    test_file,
+                    "package lib\n\nfunc (s *Server) Peek() int { return s.n }\n",
+                ),
+            ],
+        );
+        let r = suggest::suggest(&m, PKG, &SplitSimOpts::default());
+        assert_no_separated_methods(&r);
+        let part = part_holding(&r, "server.go");
+        assert!(part.files.iter().any(|f| f == test_file), "{part:?}");
+        assert_eq!(part.name, "server", "a part is named after a source file");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+#[test]
+fn suggest_joins_types_that_one_test_file_extends() {
+    let third =
+        "package lib\n\ntype Cache struct{ n int }\n\nfunc (c *Cache) Get() int { return c.n }\n";
+    let (dir, m) = lib_model(
+        "test-methods-joined",
+        &[
+            ("cache.go", third),
+            ("client.go", CLIENT),
+            ("server.go", SERVER),
+            (
+                "export_test.go",
+                "package lib\n\nfunc (s *Server) Peek() {}\n\nfunc (c *Client) Peek() {}\n",
+            ),
+        ],
+    );
+    let r = suggest::suggest(&m, PKG, &SplitSimOpts::default());
+    assert_no_separated_methods(&r);
+    let part = part_holding(&r, "server.go");
+    assert!(part.files.iter().any(|f| f == "client.go"), "{part:?}");
+    assert!(!part.files.iter().any(|f| f == "cache.go"), "{part:?}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn suggest_ignores_a_test_double_that_reuses_a_type_name() {
+    let (dir, m) = lib_model(
+        "test-double",
+        &[
+            ("client.go", CLIENT),
+            ("server.go", SERVER),
+            (
+                "fake_test.go",
+                "package lib_test\n\ntype Server struct{}\n\nfunc (Server) Start() {}\n\ntype Client struct{}\n\nfunc (Client) Dial() {}\n",
+            ),
+        ],
+    );
+    let r = suggest::suggest(&m, PKG, &SplitSimOpts::default());
+    assert!(!r.candidates.is_empty(), "{:?}", r.notes);
+    let listed = r.candidates[0]
+        .partitions
+        .iter()
+        .any(|p| p.files.iter().any(|f| f == "fake_test.go"));
+    assert!(!listed, "{:?}", r.candidates[0].partitions);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+const ALPHA: &str = "package lib\n\ntype Alpha struct{ n int }\n\nfunc (a *Alpha) A() {}\n";
+const BETA: &str = "package lib\n\ntype Beta struct{ n int }\n\nfunc (b *Beta) B() {}\n";
+
+/// Suggests splits of `alpha.go` + `beta.go` plus `extra`, so there are always two groups.
+fn suggest_with(tag: &str, extra: &[(&str, &str)]) -> (PathBuf, ArchModel, suggest::SuggestResult) {
+    let mut files = vec![("alpha.go", ALPHA), ("beta.go", BETA)];
+    files.extend_from_slice(extra);
+    let (dir, m) = lib_model(tag, &files);
+    let r = suggest::suggest(&m, PKG, &SplitSimOpts::default());
+    (dir, m, r)
+}
+
+/// `files` share a part in every candidate: several separations used to raise no blocker.
+fn assert_same_part(r: &suggest::SuggestResult, files: &[&str]) {
+    assert!(!r.candidates.is_empty(), "{:?}", r.notes);
+    for c in &r.candidates {
+        let holds = |p: &&PartitionSpec| files.iter().all(|f| p.files.iter().any(|g| g == f));
+        assert!(
+            c.partitions.iter().any(|p| holds(&p)),
+            "{files:?} are not together in {}: {:?}",
+            c.label,
+            c.partitions
+        );
+    }
+}
+
+fn separated(r: &SplitSimResult) -> Vec<&str> {
+    r.blockers
+        .iter()
+        .filter(|b| b.kind == "method_separated_from_receiver_type")
+        .map(|b| b.detail.as_str())
+        .collect()
+}
+
+#[test]
+fn suggest_keeps_a_test_only_type_with_its_methods() {
+    const TYPE: &str = "package lib\n\ntype fake struct{}\n";
+    const RUN: &str = "package lib\n\nfunc (f *fake) Run() {}\n";
+    const X_TYPE: &str = "package lib_test\n\ntype fake struct{}\n";
+    const X_RUN: &str = "package lib_test\n\nfunc (f *fake) Run() {}\n";
+    let cases: [&[(&str, &str)]; 5] = [
+        &[("helpers_test.go", TYPE), ("beta_test.go", RUN)],
+        &[("alpha_test.go", TYPE), ("beta_test.go", RUN)],
+        &[("fakes_test.go", TYPE), ("run_test.go", RUN)],
+        &[("helpers_test.go", X_TYPE), ("beta_test.go", X_RUN)],
+        &[
+            ("helpers_test.go", TYPE),
+            ("beta_test.go", RUN),
+            ("alpha_test.go", "package lib\n\nfunc (f fake) Stop() {}\n"),
+        ],
+    ];
+    for (i, case) in cases.iter().enumerate() {
+        let (dir, _, r) = suggest_with(&format!("test-only-{i}"), case);
+        let files: Vec<&str> = case.iter().map(|(f, _)| *f).collect();
+        assert_same_part(&r, &files);
+        assert_no_separated_methods(&r);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+#[test]
+fn test_only_group_follows_the_counterpart_of_one_of_its_files() {
+    let (dir, _, r) = suggest_with(
+        "anchor",
+        &[
+            ("helpers_test.go", "package lib\n\ntype fake struct{}\n"),
+            ("beta_test.go", "package lib\n\nfunc (f *fake) Run() {}\n"),
+        ],
+    );
+    assert_same_part(&r, &["beta.go", "beta_test.go", "helpers_test.go"]);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn suggest_keeps_a_test_only_type_declared_under_two_build_tags() {
+    let (dir, _, r) = suggest_with(
+        "tagged-fake",
+        &[
+            (
+                "a_test.go",
+                "//go:build x\n\npackage lib\n\ntype fake struct{}\n",
+            ),
+            (
+                "b_test.go",
+                "//go:build !x\n\npackage lib\n\ntype fake struct{}\n",
+            ),
+            ("run_test.go", "package lib\n\nfunc (f *fake) Run() {}\n"),
+        ],
+    );
+    assert_same_part(&r, &["a_test.go", "b_test.go", "run_test.go"]);
+    assert_no_separated_methods(&r);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn suggest_joins_a_source_type_and_a_test_only_type_in_export_test() {
+    let (dir, m, r) = suggest_with(
+        "export-and-fake",
+        &[
+            (
+                "export_test.go",
+                "package lib\n\nfunc (a *Alpha) Peek() {}\n\ntype fake struct{}\n",
+            ),
+            ("beta_test.go", "package lib\n\nfunc (f *fake) Run() {}\n"),
+        ],
+    );
+    assert_same_part(&r, &["alpha.go", "export_test.go", "beta_test.go"]);
+    let split = run_default(
+        &m,
+        &[
+            spec("a", &["alpha.go", "beta_test.go"]),
+            spec("b", &["beta.go", "export_test.go"]),
+        ],
+    );
+    assert_eq!(separated(&split).len(), 2, "{:?}", split.blockers);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn explicit_partition_wins_and_separating_a_test_only_type_is_a_blocker() {
+    let (dir, m, _) = suggest_with(
+        "explicit-fake",
+        &[
+            ("helpers_test.go", "package lib\n\ntype fake struct{}\n"),
+            ("beta_test.go", "package lib\n\nfunc (f *fake) Run() {}\n"),
+        ],
+    );
+    let r = run_default(
+        &m,
+        &[
+            spec("a", &["alpha.go", "helpers_test.go"]),
+            spec("b", &["beta.go"]),
+        ],
+    );
+    assert!(r.parts["a"].iter().any(|f| f.ends_with("helpers_test.go")));
+    assert!(
+        separated(&r).iter().any(|d| d.contains("fake.Run")),
+        "{:?}",
+        r.blockers
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn suggest_does_not_group_by_function_local_types() {
+    let (dir, m) = lib_model(
+        "local-types",
+        &[
+            (
+                "alpha.go",
+                "package lib\n\ntype Alpha struct{}\n\nfunc fa() { type row struct{}; _ = row{} }\n",
+            ),
+            (
+                "beta.go",
+                "package lib\n\ntype Beta struct{}\n\nfunc fb() { type row struct{}; _ = row{} }\n",
+            ),
+            (
+                "x_test.go",
+                "package lib\n\nfunc tx() { type tc struct{}; _ = tc{} }\n",
+            ),
+            (
+                "y_test.go",
+                "package lib\n\nfunc ty() { type tc struct{}; _ = tc{} }\n",
+            ),
+        ],
+    );
+    let r = suggest::suggest(&m, PKG, &SplitSimOpts::default());
+    assert!(!r.candidates.is_empty(), "{:?}", r.notes);
+    assert_ne!(
+        part_holding(&r, "alpha.go").name,
+        part_holding(&r, "beta.go").name
+    );
+    for p in r.candidates.iter().flat_map(|c| &c.partitions) {
+        assert!(!p.files.iter().any(|f| f.ends_with("_test.go")), "{p:?}");
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn suggest_keeps_parenthesized_receivers_with_their_type() {
+    let receivers = [
+        "(a (*Alpha))",
+        "(a *(Alpha))",
+        "(a (Alpha))",
+        "(a * /* c */ Alpha)",
+        "(a ( /* c */ Alpha))",
+    ];
+    for (i, receiver) in receivers.iter().enumerate() {
+        let body = format!("package lib\n\nfunc {receiver} Paren() {{}}\n");
+        let (dir, _, r) = suggest_with(&format!("paren-{i}"), &[("delta.go", &body)]);
+        assert_same_part(&r, &["alpha.go", "delta.go"]);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+#[test]
+fn suggest_keeps_alias_receivers_with_the_aliased_type_and_the_alias() {
+    let (dir, m, r) = suggest_with(
+        "alias",
+        &[
+            ("gamma.go", "package lib\n\ntype G = Alpha\ntype H = G\n"),
+            ("delta.go", "package lib\n\nfunc (h *H) Extra() {}\n"),
+        ],
+    );
+    assert_same_part(&r, &["alpha.go", "gamma.go", "delta.go"]);
+    assert_no_separated_methods(&r);
+    for apart in ["delta.go", "gamma.go"] {
+        let together: Vec<&str> = ["alpha.go", "gamma.go", "delta.go"]
+            .into_iter()
+            .filter(|f| *f != apart)
+            .collect();
+        let split = run_default(&m, &[spec("a", &together), spec("b", &["beta.go", apart])]);
+        assert!(
+            !separated(&split).is_empty(),
+            "{apart}: {:?}",
+            split.blockers
+        );
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn an_alias_no_method_uses_links_nothing() {
+    let (dir, _, r) = suggest_with(
+        "unused-alias",
+        &[(
+            "names.go",
+            "package lib\n\ntype Name = Alpha\ntype Text = string\n",
+        )],
+    );
+    assert_ne!(
+        part_holding(&r, "names.go").name,
+        part_holding(&r, "alpha.go").name
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn same_named_external_test_type_causes_no_blocker() {
+    for (i, name) in ["aaa_test.go", "zzz_test.go"].iter().enumerate() {
+        let (dir, _, r) = suggest_with(
+            &format!("xtest-same-name-{i}"),
+            &[(
+                name,
+                "package lib_test\n\ntype Beta struct{ n int }\n\nfunc (b *Beta) Z() int { return b.n }\n",
+            )],
+        );
+        assert_no_separated_methods(&r);
+        for c in &r.candidates {
+            assert!(c.result.feasible, "{name}: {:?}", c.result.blockers);
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+#[test]
+fn external_test_methods_stay_with_the_external_test_type_and_keep_the_warning() {
+    let (dir, m, r) = suggest_with(
+        "xtest-methods",
+        &[
+            ("h_test.go", "package lib\n\ntype double struct{}\n"),
+            ("i_test.go", "package lib_test\n\ntype double struct{}\n"),
+            (
+                "j_test.go",
+                "package lib_test\n\nfunc (d double) Run() {}\n",
+            ),
+        ],
+    );
+    assert_same_part(&r, &["i_test.go", "j_test.go"]);
+    assert_no_separated_methods(&r);
+    let text = suggest::render_text(&r);
+    assert!(text.contains("WARNING external test file"), "{text}");
+    let split = run_default(
+        &m,
+        &[
+            spec("a", &["alpha.go", "h_test.go", "j_test.go"]),
+            spec("b", &["beta.go", "i_test.go"]),
+        ],
+    );
+    let blockers = separated(&split);
+    assert!(
+        blockers.len() == 1 && blockers[0].contains("i_test.go"),
+        "{blockers:?}"
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn using_a_test_helper_from_another_part_is_warned() {
+    let (dir, m, _) = suggest_with(
+        "stranded-helper",
+        &[
+            ("alpha_test.go", "package lib\n\nfunc use() { helper() }\n"),
+            ("beta_test.go", "package lib\n\nfunc helper() {}\n"),
+        ],
+    );
+    let r = run_default(&m, &[spec("a", &["alpha.go"]), spec("b", &["beta.go"])]);
+    let warning = r
+        .blockers
+        .iter()
+        .find(|b| b.kind == "test_symbol_used_across_parts")
+        .expect("warning");
+    assert_eq!(warning.severity, BlockerSeverity::Warning);
+    assert!(
+        warning.detail.contains("beta_test.go"),
+        "{}",
+        warning.detail
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn unparseable_package_file_abstains_and_names_it() {
+    let (dir, m, r) = suggest_with(
+        "unparseable",
+        &[("broken.go", "package lib\n\nfunc (a *Alpha) Broken( {\n")],
+    );
+    assert!(r.candidates.is_empty());
+    let text = suggest::render_text(&r);
+    assert!(
+        text.contains("ABSTAINED:") && text.contains("broken.go"),
+        "{text}"
+    );
+    let split = run_default(&m, &[spec("a", &["alpha.go"]), spec("b", &["beta.go"])]);
+    assert!(
+        split
+            .abstained
+            .as_deref()
+            .is_some_and(|a| a.contains("broken.go")),
+        "{:?}",
+        split.abstained
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn unparseable_file_without_receivers_is_a_warning_not_an_abstention() {
+    let (dir, _, r) = suggest_with(
+        "unparseable-no-methods",
+        &[(
+            "broken_test.go",
+            "package lib
+
+type row struct{}
+
+func broken( {\n",
+        )],
+    );
+    assert!(r.abstained.is_none(), "{:?}", r.abstained);
+    assert!(!r.candidates.is_empty(), "{:?}", r.notes);
+    let text = suggest::render_text(&r);
+    assert!(
+        text.contains("WARNING unparsed_file lib/broken_test.go"),
+        "{text}"
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn skipped_file_with_methods_is_a_blocker_unless_really_generated() {
+    let cases = [
+        ("// Please do not edit by hand.\n", "unanalyzed_file", false),
+        (
+            "// Code generated by gen. DO NOT EDIT.\n",
+            "generated_file_with_receivers",
+            true,
+        ),
+    ];
+    for (i, (header, kind, feasible)) in cases.iter().enumerate() {
+        let body = format!("{header}\npackage lib\n\nfunc (a *Alpha) Hidden() {{}}\n");
+        let (dir, _, r) = suggest_with(&format!("skipped-{i}"), &[("hidden.go", &body)]);
+        let result = &r.candidates[0].result;
+        assert!(
+            result.blockers.iter().any(|b| b.kind == *kind),
+            "{:?}",
+            result.blockers
+        );
+        assert_eq!(result.feasible, *feasible, "{:?}", result.blockers);
+        let text = suggest::render_text(&r);
+        assert!(text.contains("hidden.go"), "{text}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+#[test]
+fn methods_of_a_generated_type_stay_together() {
+    let (dir, _, r) = suggest_with(
+        "generated-type",
+        &[
+            (
+                "zz_generated.go",
+                "// Code generated by gen. DO NOT EDIT.\n\npackage lib\n\ntype Gen struct{}\n",
+            ),
+            ("gen_methods.go", "package lib\n\nfunc (g *Gen) One() {}\n"),
+            ("export_test.go", "package lib\n\nfunc (g *Gen) Two() {}\n"),
+        ],
+    );
+    assert_same_part(&r, &["gen_methods.go", "export_test.go"]);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_generated_header_only_counts_before_the_package_clause() {
+    let (dir, _, r) = suggest_with(
+        "header-in-string",
+        &[(
+            "emit.go",
+            "package lib\n\nconst header = `\n// Code generated by p. DO NOT EDIT.\n`\n\nfunc (a *Alpha) Header() string { return header }\n",
+        )],
+    );
+    let result = &r.candidates[0].result;
+    assert!(!result.feasible, "{:?}", result.blockers);
+    assert!(result.blockers.iter().any(|b| b.kind == "unanalyzed_file"));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn unparsed_file_with_an_unformatted_method_abstains() {
+    let (dir, _, r) = suggest_with(
+        "unformatted-method",
+        &[("n.go", "package lib\n\nfunc(a Alpha) N( {\n")],
+    );
+    assert!(r.abstained.is_some(), "{:?}", r.candidates);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn listing_an_unparsed_file_does_not_abstain() {
+    let (dir, m, _) = suggest_with(
+        "listed-unparsed",
+        &[("broken.go", "package lib\n\nfunc broken( {\n")],
+    );
+    let r = run_default(
+        &m,
+        &[
+            spec("a", &["alpha.go", "broken.go"]),
+            spec("b", &["beta.go"]),
+        ],
+    );
+    assert!(r.abstained.is_none(), "{:?}", r.abstained);
+    assert!(r.blockers.iter().any(|b| b.kind == "unparsed_file"));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn gitignored_file_with_methods_is_a_blocker() {
+    let (dir, _) = lib_model(
+        "gitignored",
+        &[
+            ("alpha.go", ALPHA),
+            ("beta.go", BETA),
+            ("local.go", "package lib\n\nfunc (a *Alpha) Local() {}\n"),
+        ],
+    );
+    std::fs::write(dir.join(".gitignore"), "local.go\n").unwrap();
+    git(&dir, &["init", "-q"]);
+    let r = suggest::suggest(&model(&dir, true), PKG, &SplitSimOpts::default());
+    let result = &r.candidates[0].result;
+    assert!(!result.feasible, "{:?}", result.blockers);
+    assert!(result.blockers.iter().any(|b| b.kind == "unanalyzed_file"));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn more_receiver_groups_than_the_part_limit_still_simulate() {
+    let files: Vec<(String, String)> = (0..MAX_PARTS + 2)
+        .map(|i| {
+            (
+                format!("t{i:02}.go"),
+                format!("package lib\n\ntype T{i} int\n\nfunc (T{i}) M() {{}}\n"),
+            )
+        })
+        .collect();
+    let refs: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(f, s)| (f.as_str(), s.as_str()))
+        .collect();
+    let (dir, m) = lib_model("many-groups", &refs);
+    let r = suggest::suggest(&m, PKG, &SplitSimOpts::default());
+    let first = &r.candidates[0];
+    assert_eq!(first.partitions.len(), MAX_PARTS);
+    assert!(
+        first.result.abstained.is_none(),
+        "{:?}",
+        first.result.abstained
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn test_only_group_anchored_on_a_loose_file_follows_it_in_every_candidate() {
+    let (dir, _, r) = suggest_with(
+        "loose-anchor",
+        &[
+            ("gamma.go", "package lib\n\ntype Gamma struct{}\n"),
+            ("util.go", "package lib\n\nfunc Util() {}\n"),
+            ("helpers_test.go", "package lib\n\ntype fake struct{}\n"),
+            ("util_test.go", "package lib\n\nfunc (f *fake) Run() {}\n"),
+        ],
+    );
+    assert_eq!(r.candidates.len(), 3);
+    assert_same_part(&r, &["util.go", "util_test.go", "helpers_test.go"]);
+    assert_eq!(part_holding(&r, "util.go").name, "helpers");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_part_holding_only_a_skipped_file_abstains() {
+    let (dir, m, _) = suggest_with(
+        "empty-part",
+        &[("broken.go", "package lib\n\nfunc broken( {\n")],
+    );
+    let r = run_default(
+        &m,
+        &[
+            spec("a", &["alpha.go", "beta.go"]),
+            spec("b", &["broken.go"]),
+        ],
+    );
+    assert!(
+        r.abstained.as_deref().is_some_and(|a| a.contains("part b")),
+        "{:?}",
+        r.abstained
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn skipped_file_with_a_self_contained_type_is_not_a_blocker() {
+    let (dir, _, r) = suggest_with(
+        "self-contained",
+        &[(
+            "debug.go",
+            "// Please do not edit by hand.\n\npackage lib\n\ntype dbg struct{}\n\nfunc (dbg) Do() {}\n",
+        )],
+    );
+    let result = &r.candidates[0].result;
+    assert!(result.feasible, "{:?}", result.blockers);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn skipped_siblings_that_go_would_not_build_here_raise_nothing() {
+    const METHOD: &str = "package lib\n\nfunc (a *Alpha) Hidden() {}\n";
+    const OTHER: &str = "package other\n\nfunc (a *Alpha) Hidden() {}\n";
+    let go_build = format!("//go:build ignore\n\n{METHOD}");
+    let plus_build = format!("// +build ignore\n\n{METHOD}");
+    // (case, excluded file, its body)
+    let cases = [
+        ("go-build-ignore", "hidden.go", go_build.as_str()),
+        ("plus-build-ignore", "hidden.go", plus_build.as_str()),
+        ("other-package", "hidden.go", OTHER),
+        ("underscore-name", "_hidden.go", METHOD),
+        ("dot-name", ".hidden.go", METHOD),
+    ];
+    for (case, name, body) in cases {
+        // Written after the model is built, so each is a sibling the model doesn't list.
+        let (dir, m) = lib_model(case, &[("alpha.go", ALPHA), ("beta.go", BETA)]);
+        std::fs::write(dir.join("lib").join(name), body).unwrap();
+        let found = skipped::inspect(&m, PKG).unwrap();
+        assert!(found.is_empty(), "{case}: {found:?}");
+
+        // Control: without the excluding feature the same sibling is a blocker.
+        std::fs::remove_file(dir.join("lib").join(name)).unwrap();
+        std::fs::write(dir.join("lib/hidden.go"), METHOD).unwrap();
+        let found = skipped::inspect(&m, PKG).unwrap();
+        assert_eq!(found.len(), 1, "{case}: {found:?}");
+        assert_eq!(found[0].kind, "unanalyzed_file", "{case}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+fn assert_only_unreadable_warning(m: &ArchModel, file: &str) {
+    let found = skipped::inspect(m, PKG).unwrap();
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(
+        (found[0].kind.as_str(), found[0].severity),
+        ("unreadable_file", BlockerSeverity::Warning)
+    );
+    assert_eq!(found[0].file.as_deref(), Some(file));
+}
+
+#[test]
+fn oversized_sibling_is_an_unreadable_file_warning() {
+    let (dir, m) = lib_model("oversized-sibling", &[("alpha.go", ALPHA)]);
+    let big = std::fs::File::create(dir.join("lib/big.go")).unwrap();
+    big.set_len(MAX_SOURCE_BYTES + 1).unwrap();
+    assert_only_unreadable_warning(&m, "lib/big.go");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn sibling_linking_outside_the_root_is_an_unreadable_file_warning() {
+    let (dir, m) = lib_model("outside-link", &[("alpha.go", ALPHA)]);
+    let outside = dir.with_extension("outside.go");
+    std::fs::write(&outside, "package lib\n\nfunc (a *Alpha) Out() {}\n").unwrap();
+    std::os::unix::fs::symlink(&outside, dir.join("lib/link.go")).unwrap();
+    assert_only_unreadable_warning(&m, "lib/link.go");
+    let _ = std::fs::remove_file(outside);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// For a file that fails to parse, a `type (` block or a declaration of a type that has methods
+/// elsewhere may tie it to the split; any other type does not. The leading broken `func` keeps
+/// the parser from recovering the declarations, so only the line match can see them.
+#[test]
+fn unparsed_file_abstains_only_for_a_type_block_or_a_receiver_type() {
+    let cases = [
+        ("block", "type (\n\trow int\n)\n", true),
+        ("indented-block", "  type (\n\trow int\n)\n", false),
+        ("receiver-type", "type Alpha struct{}\n", true),
+        ("unrelated-type", "type row struct{}\n", false),
+    ];
+    for (case, decl, abstains) in cases {
+        let body = format!("package lib\n\nfunc broken( {{\n{decl}");
+        let (dir, m, r) = suggest_with(&format!("unparsed-{case}"), &[("broken.go", &body)]);
+        assert!(
+            m.pruning
+                .files_with_parse_errors
+                .iter()
+                .any(|f| f.ends_with("broken.go")),
+            "{case}: fixture must fail to parse"
+        );
+        if abstains {
+            assert!(
+                r.abstained
+                    .as_deref()
+                    .is_some_and(|a| a.contains("broken.go")),
+                "{case}: {:?}",
+                r.abstained
+            );
+        } else {
+            assert!(r.abstained.is_none(), "{case}: {:?}", r.abstained);
+            let found = skipped::inspect(&m, PKG).unwrap();
+            assert_eq!(found.len(), 1, "{case}: {found:?}");
+            assert_eq!(found[0].kind, "unparsed_file", "{case}");
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+#[test]
+fn suggest_abstains_when_a_package_file_cannot_be_read() {
+    let (dir, m) = lib_model(
+        "unreadable-member",
+        &[("alpha.go", ALPHA), ("beta.go", BETA)],
+    );
+    let grown = std::fs::OpenOptions::new()
+        .write(true)
+        .open(dir.join("lib/beta.go"))
+        .unwrap();
+    grown.set_len(MAX_SOURCE_BYTES + 1).unwrap();
+    let r = suggest::suggest(&m, PKG, &SplitSimOpts::default());
+    assert!(r.candidates.is_empty());
+    assert_eq!(
+        r.abstained.as_deref(),
+        Some("could not read source files: lib/beta.go")
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A method on `Alpha` behind a "do not edit" line, which the model skips.
+const SKIPPED_METHOD: &str = "// Please do not edit by hand.\n\npackage lib\n\n";
+
+#[test]
+fn skipped_files_are_listed_in_notes_when_there_is_nothing_to_split() {
+    let hidden = format!("{SKIPPED_METHOD}func (a *Alpha) Hidden() {{}}\n");
+    let (dir, m) = lib_model(
+        "cohesive-skipped",
+        &[("alpha.go", ALPHA), ("hidden.go", &hidden)],
+    );
+    let r = suggest::suggest(&m, PKG, &SplitSimOpts::default());
+    assert!(r.candidates.is_empty());
+    assert!(
+        r.notes
+            .iter()
+            .any(|n| n.starts_with("BLOCKER unanalyzed_file lib/hidden.go")),
+        "{:?}",
+        r.notes
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn each_candidate_lists_at_most_five_blockers_and_counts_the_rest() {
+    let files: Vec<(String, String)> = (0..7)
+        .map(|i| {
+            (
+                format!("hidden{i}.go"),
+                format!("{SKIPPED_METHOD}func (a *Alpha) H{i}() {{}}\n"),
+            )
+        })
+        .collect();
+    let extra: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(f, s)| (f.as_str(), s.as_str()))
+        .collect();
+    let (dir, _, r) = suggest_with("capped-details", &extra);
+    assert_eq!(r.candidates.len(), 1);
+    let text = suggest::render_text(&r);
+    assert_eq!(
+        text.matches("  BLOCKER unanalyzed_file").count(),
+        5,
+        "{text}"
+    );
+    assert!(text.contains("\n  (+2 more)\n"), "{text}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn suggested_partition_flags_quote_a_hostile_file_name() {
+    let (dir, _, r) = suggest_with(
+        "hostile-name",
+        &[("b;id;$(id).go", "package lib\n\ntype Evil struct{}\n")],
+    );
+    let text = suggest::render_text(&r);
+    assert!(
+        text.contains("--partition 'b;id;$(id)=b;id;$(id).go'"),
+        "{text}"
+    );
+    assert!(text.contains("--partition alpha=alpha.go"), "{text}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_method_may_join_any_build_variant_of_its_type() {
+    let (dir, m) = lib_model(
+        "variant-parts",
+        &[
+            ("a.go", "//go:build x\n\npackage lib\n\ntype T struct{}\n"),
+            ("b.go", "//go:build !x\n\npackage lib\n\ntype T struct{}\n"),
+            ("run.go", "package lib\n\nfunc (t *T) Run() {}\n"),
+            ("other.go", "package lib\n\nfunc Other() {}\n"),
+        ],
+    );
+    // `run.go` shares a part with the second-sorted variant, so "first declaration only" fails.
+    let with_variant = run_default(
+        &m,
+        &[
+            spec("p", &["a.go", "other.go"]),
+            spec("q", &["b.go", "run.go"]),
+        ],
+    );
+    assert!(
+        with_variant.abstained.is_none(),
+        "{:?}",
+        with_variant.abstained
+    );
+    assert!(
+        separated(&with_variant).is_empty(),
+        "{:?}",
+        with_variant.blockers
+    );
+    let third = run_default(
+        &m,
+        &[
+            spec("p", &["a.go", "other.go"]),
+            spec("q", &["b.go"]),
+            spec("r", &["run.go"]),
+        ],
+    );
+    assert_eq!(separated(&third).len(), 1, "{:?}", third.blockers);
+    let _ = std::fs::remove_dir_all(dir);
+}
