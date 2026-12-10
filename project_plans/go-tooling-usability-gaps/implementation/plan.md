@@ -141,7 +141,7 @@ These are the latest amendments and win over any earlier text, including the lim
 
 **Skipped files (Task 1.1.5a)**
 - List the package directory's `.go` files in `split_sim/mod.rs`, from the model's repo root. Ignore names starting with `_` or `.`, files with `//go:build ignore`, and files whose package clause is neither the package's nor its `_test` form.
-- Parse failure (`model.pruning.files_with_parse_errors`): abstain and name the file.
+- Parse failure (`model.pruning.files_with_parse_errors`): abstain and name the file if it may declare a method or receiver type; otherwise an `unparsed_file` warning. (Amended after the backtest: Go 1.26 `new(value)` does not parse, and abstaining on files with no methods lost suggestions for two Kubernetes packages.)
 - Standard Go generated header (`^// Code generated .* DO NOT EDIT\.$`) with methods or receiver types: a **warning** note naming the file ("regenerate after splitting"). A hard blocker would mark most generated-code packages infeasible.
 - Skipped by the model's looser heuristic but without that header, and declaring a method or receiver type: **hard blocker** `unanalyzed_file` naming the file.
 - A skipped file is never added to `partitions` or `result.parts`.

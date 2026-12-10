@@ -23,7 +23,8 @@ is matched by package clause and name, through parentheses and local aliases, so
 never confused with a `foo` type. `_test.go` files that must stay together but have no source file among
 them join the part holding a member's `foo.go`, else the lexically first part.
 
-A package file that fails to parse makes `split-sim` abstain. A file skipped as generated that declares
+A package file that fails to parse makes `split-sim` abstain if it declares a method or a receiver type,
+and is an `unparsed_file` warning otherwise. A file skipped as generated that declares
 methods or receiver types is a warning when it has Go's `// Code generated ... DO NOT EDIT.` header, and
 an `unanalyzed_file` blocker when it only mentions "do not edit".
 
@@ -61,3 +62,33 @@ Result: not feasible; 1 production cycle, 22 blockers (platform-tagged files, `i
 methods separated from receivers, `Storage.repo` accessed across parts, a package-level lock), 1 generated-file
 warning. The findings match what a real split of that package would hit. Only this one package was run;
 the larger corpus repos (`docs/backtest-repos.md`) have not been run.
+
+## `--suggest` backtest: receiver grouping
+
+Before (`0f764c4`) and after release builds, `split-sim <package> --suggest --format json`, on all 237
+directories with at least two source files and one test file in `stapler-squad` and Kubernetes'
+`apimachinery`, `client-go` and `apiserver`.
+
+| | Before | After |
+|---|---|---|
+| Packages with candidates | 184 | 183 |
+| Candidates / feasible | 393 / 195 | 391 / 193 |
+| Candidates separating a method from its type | 0 | 0 |
+| `unanalyzed_file` blockers | n/a | 3 |
+| Warnings: generated file / test symbol across parts | n/a | 78 / 749 |
+| Summed wall time | 969 s | 972 s |
+
+Every change in partitions or feasibility:
+
+- `apiserver/pkg/admission/plugin/webhook/generic` now abstains (its 2 candidates were both feasible):
+  `composite_webhook_source_test.go` declares methods and uses Go 1.26's `new(value)`, which does not parse.
+  Two other packages with such files, but no methods in them, get an `unparsed_file` warning instead.
+- `stapler-squad/session`: `history_detector.go` and `pty_discovery.go` are no longer glued to
+  `hibernation_sweeper.go` by a function-local `type candidate` that all three declare.
+
+The 3 `unanalyzed_file` blockers are one file, `meta/v1/types_swagger_doc_generated.go` (38 methods under a
+non-standard "DO NOT EDIT" banner), across that package's candidates, which were already infeasible.
+
+An independent check using `go/types` found every method in a part with its receiver type (25,073
+placements, 0 violations). No method in the corpus has a parenthesized receiver, so the receiver-name fix
+changes nothing for other checks there.

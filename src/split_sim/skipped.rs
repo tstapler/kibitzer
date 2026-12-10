@@ -9,8 +9,8 @@ use super::{Blocker, BlockerSeverity, read_regular_in_root};
 use crate::arch_model::{ArchModel, PackageNode, looks_generated};
 use crate::go_syntax::package_name;
 
-/// Blockers and warnings for the skipped files of `package` that hold methods or receiver
-/// types. `Err` (a reason to abstain) when one failed to parse.
+/// Blockers and warnings for the skipped files of `package`. `Err` (a reason to abstain)
+/// when one that failed to parse may hold methods or receiver types.
 pub(super) fn inspect(model: &ArchModel, package: &str) -> Result<Vec<Blocker>, String> {
     let Some(pkg) = model.packages.get(package) else {
         return Ok(Vec::new());
@@ -33,7 +33,11 @@ pub(super) fn inspect(model: &ArchModel, package: &str) -> Result<Vec<Blocker>, 
             continue;
         }
         if parse_failed.contains(&file) {
-            unparsed.push(file);
+            if may_hold_receivers(pkg, &src) {
+                unparsed.push(file);
+            } else {
+                out.push(unparsed_warning(file));
+            }
         } else if looks_generated(&src) && holds_receivers(pkg, &src) {
             out.push(finding(file, &src));
         }
@@ -106,6 +110,37 @@ fn holds_receivers(pkg: &PackageNode, src: &str) -> bool {
             .iter()
             .filter_map(|s| s.parent.as_ref())
             .any(|owner| decls.types.contains(owner))
+}
+
+/// `holds_receivers` for source that has no usable syntax tree: gofmt puts methods and
+/// types at the start of a line. Errs towards true for grouped `type (` blocks.
+fn may_hold_receivers(pkg: &PackageNode, src: &str) -> bool {
+    let owners: BTreeSet<&str> = pkg
+        .symbols
+        .iter()
+        .filter_map(|s| s.parent.as_deref())
+        .collect();
+    src.lines().any(|line| {
+        line.starts_with("func (")
+            || line.starts_with("type (")
+            || line.strip_prefix("type ").is_some_and(|rest| {
+                rest.split(|c: char| !(c.is_alphanumeric() || c == '_'))
+                    .next()
+                    .is_some_and(|name| owners.contains(name))
+            })
+    })
+}
+
+/// Common with syntax newer than the grammar, such as Go 1.26's `new(value)`.
+fn unparsed_warning(file: String) -> Blocker {
+    Blocker {
+        kind: "unparsed_file".into(),
+        severity: BlockerSeverity::Warning,
+        file: Some(file),
+        line: None,
+        part: None,
+        detail: "failed to parse; it declares no methods, but its references are not analysed and you must assign it to a part".into(),
+    }
 }
 
 /// Go's convention for generated files.

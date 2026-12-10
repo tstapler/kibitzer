@@ -1236,6 +1236,29 @@ fn unparseable_package_file_abstains_and_names_it() {
 }
 
 #[test]
+fn unparseable_file_without_receivers_is_a_warning_not_an_abstention() {
+    let (dir, _, r) = suggest_with(
+        "unparseable-no-methods",
+        &[(
+            "broken_test.go",
+            "package lib
+
+type row struct{}
+
+func broken( {\n",
+        )],
+    );
+    assert!(r.abstained.is_none(), "{:?}", r.abstained);
+    assert!(!r.candidates.is_empty(), "{:?}", r.notes);
+    let text = suggest::render_text(&r);
+    assert!(
+        text.contains("WARNING unparsed_file lib/broken_test.go"),
+        "{text}"
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn skipped_file_with_methods_is_a_blocker_unless_really_generated() {
     let cases = [
         ("// Please do not edit by hand.\n", "unanalyzed_file", false),
