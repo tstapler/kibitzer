@@ -106,10 +106,11 @@ fn is_build_ignored(src: &str) -> bool {
         .any(|l| matches!(l.trim(), "//go:build ignore" | "// +build ignore"))
 }
 
-/// True when `src` declares a method, or a type that analysed files have methods on.
+/// True when `src` ties itself to other files: a method on a type it doesn't declare, or a
+/// type that analysed files have methods on. A self-contained type constrains no split.
 fn holds_receivers(pkg: &PackageNode, src: &str) -> bool {
     let decls = file_decls(src);
-    !decls.receivers.is_empty()
+    !decls.receivers.is_subset(&decls.types)
         || pkg
             .symbols
             .iter()
@@ -120,7 +121,7 @@ fn holds_receivers(pkg: &PackageNode, src: &str) -> bool {
 /// `holds_receivers` for source whose syntax tree has errors, so also matched by line:
 /// gofmt puts methods and types at the start of one. Errs towards true.
 fn may_hold_receivers(pkg: &PackageNode, src: &str) -> bool {
-    if holds_receivers(pkg, src) {
+    if !file_decls(src).receivers.is_empty() || holds_receivers(pkg, src) {
         return true;
     }
     let owners: BTreeSet<&str> = pkg

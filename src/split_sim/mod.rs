@@ -344,6 +344,13 @@ fn assign(
             }
         }
     }
+    // A part listing only skipped or generated files would be empty in the result.
+    if let Some(empty) = specs
+        .iter()
+        .find(|s| !file_part.values().any(|part| *part == s.name))
+    {
+        return Err(format!("part {} has no analysed files", empty.name));
+    }
     let first_part = specs
         .iter()
         .map(|s| s.name.as_str())

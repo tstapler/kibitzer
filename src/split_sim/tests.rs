@@ -1409,3 +1409,38 @@ fn test_only_group_anchored_on_a_loose_file_follows_it_in_every_candidate() {
     assert_eq!(part_holding(&r, "util.go").name, "helpers");
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn a_part_holding_only_a_skipped_file_abstains() {
+    let (dir, m, _) = suggest_with(
+        "empty-part",
+        &[("broken.go", "package lib\n\nfunc broken( {\n")],
+    );
+    let r = run_default(
+        &m,
+        &[
+            spec("a", &["alpha.go", "beta.go"]),
+            spec("b", &["broken.go"]),
+        ],
+    );
+    assert!(
+        r.abstained.as_deref().is_some_and(|a| a.contains("part b")),
+        "{:?}",
+        r.abstained
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn skipped_file_with_a_self_contained_type_is_not_a_blocker() {
+    let (dir, _, r) = suggest_with(
+        "self-contained",
+        &[(
+            "debug.go",
+            "// Please do not edit by hand.\n\npackage lib\n\ntype dbg struct{}\n\nfunc (dbg) Do() {}\n",
+        )],
+    );
+    let result = &r.candidates[0].result;
+    assert!(result.feasible, "{:?}", result.blockers);
+    let _ = std::fs::remove_dir_all(dir);
+}
