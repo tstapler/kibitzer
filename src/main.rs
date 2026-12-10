@@ -1596,5 +1596,7 @@ mod go_package_focus_cap_tests {
             resolve_max_type_nodes(&bare).unwrap(),
             go_package_focus::DEFAULT_MAX_TYPE_NODES
         );
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&bare);
     }
 }

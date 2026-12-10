@@ -203,7 +203,7 @@ struct SplitSimRequest {
     /// The proposed parts: at least two `{name, files}` objects covering every file of the
     /// package exactly once. File names are relative to `path` or to the package directory.
     partitions: Vec<crate::split_sim::PartitionSpec>,
-    /// Max symbols/sites listed per cycle edge or surface entry (default 20).
+    /// Max symbols/sites listed per cycle edge or surface entry (default 20, capped at 1000).
     #[serde(default)]
     max_ref_sites: Option<usize>,
 }

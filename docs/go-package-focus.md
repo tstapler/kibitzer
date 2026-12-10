@@ -180,6 +180,15 @@ infeasible, for real reasons (build-tagged/platform files, production import cyc
 over the limit (9637 lines/48 files, 5548 lines). `architecture hotspots --exclude-tests` removed
 the two `_test.go` entries from a top-8 list.
 
+### Backtest of the follow-up fixes (2026-12-10)
+
+Release builds of `master` (3254a59) and this change. `check native go-package-size-hook`, one
+file per package directory: identical output on 127 `stapler-squad` directories (16 fire) and the
+first 600 of `kubernetes` (27 fire). `split-sim --suggest` is identical on the 9 `stapler-squad`
+packages with external test files. Intended differences, covered by tests rather than this
+comparison: hook mode reports the size finding even when the edit misses line 1, and a `blocking`
+size finding is no longer downgraded as predating the edit.
+
 ### Mode comparison
 
 Fixtures (`testdata/dogfood-architecture/`):

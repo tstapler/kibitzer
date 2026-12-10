@@ -118,7 +118,10 @@ struct ScanState {
 }
 
 pub(super) fn scan(source: &str) -> FileScan {
-    let mut out = FileScan::default();
+    let mut out = FileScan {
+        external_test: super::is_external_test_package(source),
+        ..FileScan::default()
+    };
     let mut st = ScanState::default();
     for (idx, raw) in source.lines().enumerate() {
         let line_no = idx + 1;
@@ -137,9 +140,8 @@ fn scan_header_line(trimmed: &str, line_no: usize, st: &mut ScanState, out: &mut
     if trimmed.starts_with("//go:build") || trimmed.starts_with("// +build") {
         out.build_tag_line.get_or_insert(line_no);
     }
-    if let Some(rest) = trimmed.strip_prefix("package ") {
+    if trimmed.starts_with("package ") {
         st.seen_package = true;
-        out.external_test = first_ident(rest).is_some_and(|n| n.ends_with("_test"));
     }
 }
 

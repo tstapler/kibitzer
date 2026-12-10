@@ -465,6 +465,8 @@ impl std::fmt::Debug for GrammarCache {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::Cell;
+    use std::path::PathBuf;
 
     #[test]
     fn reports_whole_file_findings_is_true_only_for_opted_in_checkers() {
@@ -472,8 +474,6 @@ mod tests {
         assert!(!reports_whole_file_findings("primitive-obsession"));
         assert!(!reports_whole_file_findings("no-such"));
     }
-    use std::cell::Cell;
-    use std::path::PathBuf;
 
     /// Regression guard for the class of bug this file's `Language::ALL`/`extensions`/
     /// `from_extension` consolidation was written to close: a real backtest found

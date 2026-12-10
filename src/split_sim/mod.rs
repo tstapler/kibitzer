@@ -230,29 +230,7 @@ struct Assignment {
 
 /// True when `src`'s package clause names an external test package (`package foo_test`).
 fn is_external_test_package(src: &str) -> bool {
-    // Blank out comments first so a clause after `/* .. */` on the same line still parses.
-    let mut code = String::with_capacity(src.len());
-    let mut rest = src;
-    while !rest.is_empty() {
-        if let Some(after) = rest.strip_prefix("/*") {
-            rest = after.split_once("*/").map_or("", |(_, tail)| tail);
-            code.push(' ');
-        } else if let Some(after) = rest.strip_prefix("//") {
-            rest = after.find('\n').map_or("", |n| &after[n..]);
-        } else {
-            let ch = rest.chars().next().unwrap();
-            code.push(ch);
-            rest = &rest[ch.len_utf8()..];
-        }
-    }
-    let Some(line) = code.lines().map(str::trim).find(|l| !l.is_empty()) else {
-        return false;
-    };
-    line.strip_prefix("package").is_some_and(|rest| {
-        rest.split_whitespace()
-            .next()
-            .is_some_and(|name| name.ends_with("_test"))
-    })
+    crate::go_syntax::package_name(src).is_some_and(|name| name.ends_with("_test"))
 }
 
 /// Places `_test.go` files the caller left unlisted: with the part owning `foo.go` when

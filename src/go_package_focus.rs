@@ -153,7 +153,8 @@ pub fn analyze(model: &ArchModel, mode: EvidenceMode) -> Vec<PackageFocusReport>
     analyze_with_cap(model, mode, DEFAULT_MAX_TYPE_NODES)
 }
 
-/// [`analyze`] with an explicit type-node cap (see `go_package_focus_max_type_nodes`).
+/// Reports for every qualifying package, with an explicit type-node cap
+/// (see `go_package_focus_max_type_nodes`).
 pub fn analyze_with_cap(
     model: &ArchModel,
     mode: EvidenceMode,
