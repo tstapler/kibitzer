@@ -145,6 +145,9 @@ These are the latest amendments and win over any earlier text, including the lim
 - Standard Go generated header (`^// Code generated .* DO NOT EDIT\.$`) with methods or receiver types: a **warning** note naming the file ("regenerate after splitting"). A hard blocker would mark most generated-code packages infeasible.
 - Skipped by the model's looser heuristic but without that header, and declaring a method or receiver type: **hard blocker** `unanalyzed_file` naming the file.
 - A skipped file is never added to `partitions` or `result.parts`.
+- The `unanalyzed_file` detail states cause and fix: a line contains "do not edit" or "code generated" without the standard header; reword it so the file is analyzed, or add the header if it really is generated.
+- `SuggestResult` gains `abstained: Option<String>` (candidates empty), rendered as a top-level `ABSTAINED: <reason>` line.
+- Oracle: files reported by `unanalyzed_file`, and skipped files with no methods or types, are not violations.
 
 **`--suggest` abstain and text output**
 - Check read and parse failures before the `groups.len() < 2` gate; print `ABSTAINED:` naming the file. A read failure never defaults to empty `FileDecls`.
