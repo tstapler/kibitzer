@@ -719,3 +719,22 @@ fn suggest_offers_three_candidates_for_three_type_groups_plus_helpers() {
     assert!(r.candidates.iter().all(|c| c.result.abstained.is_none()));
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn suggest_says_so_when_a_package_has_no_types_to_group_by() {
+    let (dir, m) = lib_model(
+        "no-types",
+        &[
+            ("a.go", "package lib\n\nfunc A() int { return 1 }\n"),
+            ("b.go", "package lib\n\nfunc B() int { return 2 }\n"),
+        ],
+    );
+    let r = suggest::suggest(&m, PKG, &SplitSimOpts::default());
+    assert!(r.candidates.is_empty());
+    assert!(
+        r.notes[0].contains("no file declares a type"),
+        "{:?}",
+        r.notes
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}

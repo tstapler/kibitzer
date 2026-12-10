@@ -126,10 +126,12 @@ pub fn suggest(model: &ArchModel, package: &str, opts: &SplitSimOpts) -> Suggest
         return out;
     };
     if groups.len() < 2 {
-        out.notes.push(
+        let note = if groups.is_empty() {
+            "no file declares a type or method, so there is nothing to group by receiver"
+        } else {
             "every receiver type is linked through shared files, so no split keeps types with their methods; the package looks cohesive"
-                .into(),
-        );
+        };
+        out.notes.push(note.into());
         return out;
     }
     let mut proposals: Vec<(String, Vec<Vec<String>>)> = Vec::new();
