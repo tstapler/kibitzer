@@ -517,10 +517,15 @@ mod tests {
         assert!(repo_checks.is_empty());
     }
 
+    /// Batch runs load the plugin registry from `$XDG_DATA_HOME`. Pin it to an empty private
+    /// directory under the shared lock, or a concurrent plugin test's registry (whose binary it
+    /// is about to delete) leaks in as a "plugin not found" finding.
     fn run_lines(dir: &std::path::Path) -> Vec<String> {
-        run_batch_collect(dir, "batch", InlineIgnoreMode::Apply, false, None)
-            .unwrap()
-            .1
+        crate::plugin::test_support::with_xdg_data_home("run-batch", |_| {
+            run_batch_collect(dir, "batch", InlineIgnoreMode::Apply, false, None)
+                .unwrap()
+                .1
+        })
     }
 
     #[test]

@@ -788,6 +788,7 @@ pub fn default_checks() -> Vec<Check> {
         .chain(comment_quality_checks())
         .chain(prose_checks())
         .chain(claude_kb_checks())
+        .chain(api_compat_checks())
         .collect()
 }
 
@@ -937,6 +938,50 @@ fn rust_checks() -> Vec<Check> {
         native_check("rust-ignored-error", Severity::Advisory, &["**/*.rs"]),
         native_check("rust-error-context", Severity::Advisory, &["**/*.rs"]),
         native_check("split-loop-rust", Severity::Advisory, &["**/*.rs"]),
+    ]
+}
+
+/// Advisory public-API compatibility checks (docs/api-compat-check.md), one per language
+/// whose `api_compat::supports` decision is yes.
+fn api_compat_checks() -> Vec<Check> {
+    vec![
+        native_check(
+            "api-compat-go",
+            Severity::Advisory,
+            &["**/*.go", "!**/vendor/**", "!**/node_modules/**"],
+        ),
+        native_check(
+            "api-compat-rust",
+            Severity::Advisory,
+            &["**/*.rs", "!**/vendor/**", "!**/node_modules/**"],
+        ),
+        native_check(
+            "api-compat-python",
+            Severity::Advisory,
+            &["**/*.py", "!**/vendor/**", "!**/node_modules/**"],
+        ),
+        native_check(
+            "api-compat-javascript",
+            Severity::Advisory,
+            &[
+                "**/*.js",
+                "**/*.mjs",
+                "**/*.cjs",
+                "**/*.jsx",
+                "!**/vendor/**",
+                "!**/node_modules/**",
+            ],
+        ),
+        native_check(
+            "api-compat-typescript",
+            Severity::Advisory,
+            &["**/*.ts", "!**/vendor/**", "!**/node_modules/**"],
+        ),
+        native_check(
+            "api-compat-tsx",
+            Severity::Advisory,
+            &["**/*.tsx", "!**/vendor/**", "!**/node_modules/**"],
+        ),
     ]
 }
 
@@ -1629,6 +1674,23 @@ mod tests {
                 names.contains(expected),
                 "missing default check: {expected}"
             );
+        }
+    }
+
+    #[test]
+    fn default_checks_register_api_compat_for_every_supported_language_as_advisory() {
+        let defaults = default_checks();
+        for lang in crate::checker::Language::ALL {
+            let name = format!("api-compat-{}", format!("{lang:?}").to_lowercase());
+            let found = defaults.iter().find(|c| c.name == name);
+            assert_eq!(
+                found.is_some(),
+                crate::api_compat::supports(*lang).is_ok(),
+                "{name}"
+            );
+            if let Some(check) = found {
+                assert_eq!(check.severity, Severity::Advisory, "{name}");
+            }
         }
     }
 

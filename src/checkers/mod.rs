@@ -1,4 +1,5 @@
 pub mod ai_vocabulary_density;
+pub mod api_compat;
 pub mod claude_skill_common;
 pub mod claude_skill_dangling_symlink;
 pub mod claude_skill_frontmatter;
