@@ -135,6 +135,30 @@ From [`pre-mortem.md`](pre-mortem.md). All are in scope and amend the tasks belo
 
 ---
 
+## Triad review decisions
+
+These are the latest amendments and win over any earlier text, including the limitation lists.
+
+**Skipped files (Task 1.1.5a)**
+- List the package directory's `.go` files in `split_sim/mod.rs`, from the model's repo root. Ignore names starting with `_` or `.`, files with `//go:build ignore`, and files whose package clause is neither the package's nor its `_test` form.
+- Parse failure (`model.pruning.files_with_parse_errors`): abstain and name the file.
+- Standard Go generated header (`^// Code generated .* DO NOT EDIT\.$`) with methods or receiver types: a **warning** note naming the file ("regenerate after splitting"). A hard blocker would mark most generated-code packages infeasible.
+- Skipped by the model's looser heuristic but without that header, and declaring a method or receiver type: **hard blocker** `unanalyzed_file` naming the file.
+- A skipped file is never added to `partitions` or `result.parts`.
+
+**`--suggest` abstain and text output**
+- Check read and parse failures before the `groups.len() < 2` gate; print `ABSTAINED:` naming the file. A read failure never defaults to empty `FileDecls`.
+- Under each verdict, print hard blocker details (first 5, then `(+N more)`) and candidate-specific warnings (stranded test helper, external test file, generated file) as `WARNING:` lines. Print generic caveats once.
+
+**Order and tasks**
+- `(1.1.1a | 1.1.3a) -> 1.1.1b -> 1.1.2a -> 1.1.3b -> 1.1.5a -> 1.1.4a -> 1.1.4c -> 1.1.4b`: 9 tasks.
+- New Task 1.1.4c: the `go/types` oracle. Exit criterion is zero violations (warnings from generated files excepted).
+- 1.1.3a also touches `src/node_kind.rs`; 1.1.3b may touch `suggest.rs` and `sections.rs`.
+- The backtest records before/after wall time. Parse each file once for `FileDecls`.
+- The anchor fallback is the lexically first part name. No suggested split is claimed to compile.
+
+---
+
 ## Phase 1: Keep receiver types with their methods
 
 ### Epic 1.1: AC6
