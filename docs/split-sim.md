@@ -39,6 +39,9 @@ Limitations:
 - Call and type references resolve by name; when `foo` and `foo_test` declare the same one, they resolve
   to `foo`'s.
 - Unexported field access through an alias receiver is not detected.
+- A file whose name starts with `_` is analyzed although Go ignores it.
+- A hand-written file that merely mentions "do not edit" or "code generated" is skipped by the model; if it
+  declares methods, no split of that package reads as feasible until the line is reworded.
 
 ## Verification
 

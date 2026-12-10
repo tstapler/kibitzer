@@ -333,6 +333,22 @@ fn build_id(package_path: &str, parent: Option<&str>, name: &str) -> String {
     }
 }
 
+/// The type inside any pointers and parentheses: `T` for `*(T)`.
+pub(crate) fn go_unwrap_type(mut ty: Node<'_>) -> Option<Node<'_>> {
+    while matches!(
+        GoKind::of(ty),
+        GoKind::PointerType | GoKind::ParenthesizedType
+    ) {
+        let mut cursor = ty.walk();
+        // A comment is a named child too: `* /* c */ T`.
+        let inner = ty
+            .named_children(&mut cursor)
+            .find(|c| GoKind::of(*c) != GoKind::Comment);
+        ty = inner?;
+    }
+    Some(ty)
+}
+
 /// Go method/parent detection: the `receiver` field is a `parameter_list` wrapping one
 /// `parameter_declaration`, whose `type` field is either the receiver type's identifier
 /// directly (value receiver) or a `pointer_type` wrapping it, either possibly parenthesized. Type
@@ -343,13 +359,7 @@ pub(crate) fn go_receiver_type_name(method: Node, source: &str) -> Option<String
     let decl = receiver
         .children(&mut cursor)
         .find(|c| GoKind::of(*c) == GoKind::ParameterDeclaration)?;
-    let mut ty = decl.child_by_field_name("type")?;
-    while matches!(
-        GoKind::of(ty),
-        GoKind::PointerType | GoKind::ParenthesizedType
-    ) {
-        ty = ty.named_child(0)?;
-    }
+    let ty = go_unwrap_type(decl.child_by_field_name("type")?)?;
     let ident = if GoKind::of(ty) == GoKind::GenericType {
         ty.child_by_field_name("type")?
     } else {

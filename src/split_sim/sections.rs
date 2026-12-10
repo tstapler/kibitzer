@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::cycles::{Graph, cyclic_components};
-use super::receivers::ReceiverTypes;
+use super::receivers::{Method, Receiver, ReceiverTypes};
 use super::refs::{Collected, Ctx, Ref, is_test_file, norm};
 use super::scan::platform_suffix;
 use super::{
@@ -260,32 +260,39 @@ fn file_blockers(ctx: &Ctx) -> Vec<Blocker> {
     out
 }
 
+/// Why `method`'s part makes it illegal, if it does.
+fn separation_detail(ctx: &Ctx, receiver: &Receiver, method: &Method) -> Option<String> {
+    let part = ctx.part_of(&method.file);
+    let id = &method.symbol.id;
+    let decls = &receiver.declarations;
+    // Build-tag variants declare a type several times; any one in this part will do.
+    if let Some((file, ty)) = decls.first()
+        && decls.iter().all(|(f, _)| ctx.part_of(f) != part)
+    {
+        return Some(format!(
+            "method {id} is in a different part than its receiver type {} ({file})",
+            ty.id
+        ));
+    }
+    let alias = method.alias_files.iter().find(|f| ctx.part_of(f) != part)?;
+    Some(format!(
+        "method {id} is in a different part than the type alias it is declared on ({alias})"
+    ))
+}
+
 /// Go forbids declaring a method outside the package that declares its receiver type.
 fn method_blockers(ctx: &Ctx, receivers: &ReceiverTypes) -> Vec<Blocker> {
     let mut out = Vec::new();
     for receiver in receivers.types.values() {
         for m in &receiver.methods {
-            let part = ctx.part_of(&m.file);
-            let decls = &receiver.declarations;
-            // Build-tag variants declare a type several times; any one in this part will do.
-            let detail = match decls.first() {
-                Some((file, ty)) if decls.iter().all(|(f, _)| ctx.part_of(f) != part) => format!(
-                    "method {} is in a different part than its receiver type {} ({file})",
-                    m.symbol.id, ty.id
-                ),
-                _ => match m.alias_files.iter().find(|f| ctx.part_of(f) != part) {
-                    Some(alias) => format!(
-                        "method {} is in a different part than the type alias it is declared on ({alias})",
-                        m.symbol.id
-                    ),
-                    None => continue,
-                },
+            let Some(detail) = separation_detail(ctx, receiver, m) else {
+                continue;
             };
             out.push(hard(
                 "method_separated_from_receiver_type",
                 &m.file,
                 Some(m.symbol.line),
-                part.unwrap_or_default(),
+                ctx.part_of(&m.file).unwrap_or_default(),
                 detail,
             ));
         }

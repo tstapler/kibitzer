@@ -9,8 +9,8 @@ use super::{Blocker, BlockerSeverity, read_regular_in_root};
 use crate::arch_model::{ArchModel, PackageNode, looks_generated};
 use crate::go_syntax::package_name;
 
-/// Blockers and warnings for the skipped files of `package`. `Err` (a reason to abstain)
-/// when one that failed to parse may hold methods or receiver types.
+/// Blockers and warnings for the files beside `package`'s that the model skipped. `Err` (a
+/// reason to abstain) when one that failed to parse may hold methods or receiver types.
 pub(super) fn inspect(model: &ArchModel, package: &str) -> Result<Vec<Blocker>, String> {
     let Some(pkg) = model.packages.get(package) else {
         return Ok(Vec::new());
@@ -26,9 +26,10 @@ pub(super) fn inspect(model: &ArchModel, package: &str) -> Result<Vec<Blocker>, 
     let mut out = Vec::new();
     for file in sibling_go_files(model, &known) {
         let Some(src) = read_regular_in_root(&model.repo_root, &file) else {
+            out.push(unreadable_warning(file));
             continue;
         };
-        let clause = package_name(&src).map(|n| n.trim_end_matches("_test").to_string());
+        let clause = package_name(&src).map(|n| base_name(&n));
         if is_build_ignored(&src) || clause.is_some_and(|c| Some(c) != package_clause) {
             continue;
         }
@@ -38,7 +39,7 @@ pub(super) fn inspect(model: &ArchModel, package: &str) -> Result<Vec<Blocker>, 
             } else {
                 out.push(unparsed_warning(file));
             }
-        } else if looks_generated(&src) && holds_receivers(pkg, &src) {
+        } else if holds_receivers(pkg, &src) {
             out.push(finding(file, &src));
         }
     }
@@ -61,6 +62,10 @@ fn parse_failures(model: &ArchModel) -> BTreeSet<String> {
         .collect()
 }
 
+fn base_name(package: &str) -> String {
+    package.strip_suffix("_test").unwrap_or(package).to_string()
+}
+
 /// The analysed files' package name, without any `_test` suffix.
 fn clause_of(model: &ArchModel, known: &BTreeSet<String>) -> Option<String> {
     known
@@ -68,13 +73,13 @@ fn clause_of(model: &ArchModel, known: &BTreeSet<String>) -> Option<String> {
         .filter(|f| !is_test_file(f))
         .chain(known)
         .find_map(|f| read_regular_in_root(&model.repo_root, f).and_then(|s| package_name(&s)))
-        .map(|n| n.trim_end_matches("_test").to_string())
+        .map(|n| base_name(&n))
 }
 
 /// `.go` files beside the package's files that the model doesn't list. Go itself ignores
 /// names starting with `_` or `.`.
 fn sibling_go_files(model: &ArchModel, known: &BTreeSet<String>) -> BTreeSet<String> {
-    let Some(first) = known.iter().next() else {
+    let Some(first) = known.first() else {
         return BTreeSet::new();
     };
     let dir = first.rsplit_once('/').map_or("", |(d, _)| d);
@@ -112,9 +117,12 @@ fn holds_receivers(pkg: &PackageNode, src: &str) -> bool {
             .any(|owner| decls.types.contains(owner))
 }
 
-/// `holds_receivers` for source that has no usable syntax tree: gofmt puts methods and
-/// types at the start of a line. Errs towards true for grouped `type (` blocks.
+/// `holds_receivers` for source whose syntax tree has errors, so also matched by line:
+/// gofmt puts methods and types at the start of one. Errs towards true.
 fn may_hold_receivers(pkg: &PackageNode, src: &str) -> bool {
+    if holds_receivers(pkg, src) {
+        return true;
+    }
     let owners: BTreeSet<&str> = pkg
         .symbols
         .iter()
@@ -122,6 +130,7 @@ fn may_hold_receivers(pkg: &PackageNode, src: &str) -> bool {
         .collect();
     src.lines().any(|line| {
         line.starts_with("func (")
+            || line.starts_with("func(")
             || line.starts_with("type (")
             || line.strip_prefix("type ").is_some_and(|rest| {
                 rest.split(|c: char| !(c.is_alphanumeric() || c == '_'))
@@ -139,13 +148,26 @@ fn unparsed_warning(file: String) -> Blocker {
         file: Some(file),
         line: None,
         part: None,
-        detail: "failed to parse; it declares no methods, but its references are not analysed and you must assign it to a part".into(),
+        detail: "failed to parse; no methods were found in it, but its references are not analysed and you must move it by hand".into(),
     }
 }
 
-/// Go's convention for generated files.
+/// Too large, or a link that leaves the repository.
+fn unreadable_warning(file: String) -> Blocker {
+    Blocker {
+        kind: "unreadable_file".into(),
+        severity: BlockerSeverity::Warning,
+        file: Some(file),
+        line: None,
+        part: None,
+        detail: "could not be read, so it is not analysed".into(),
+    }
+}
+
+/// Go's convention for generated files: the header precedes the package clause.
 fn has_generated_header(src: &str) -> bool {
     src.lines()
+        .take_while(|l| !l.starts_with("package "))
         .any(|l| l.starts_with("// Code generated ") && l.ends_with(" DO NOT EDIT."))
 }
 
@@ -155,6 +177,12 @@ fn finding(file: String, src: &str) -> Blocker {
             "generated_file_with_receivers",
             BlockerSeverity::Warning,
             "generated file declares methods or receiver types and is not analysed: regenerate it after splitting",
+        )
+    } else if !looks_generated(src) {
+        (
+            "unanalyzed_file",
+            BlockerSeverity::Hard,
+            "declares methods or receiver types but is not in the model (is it excluded by .gitignore?), so no part holds it",
         )
     } else {
         (

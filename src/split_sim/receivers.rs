@@ -77,13 +77,8 @@ fn type_declaration(node: Node, src: &str, out: &mut FileDecls) {
 }
 
 /// `B` for `B`, `*B` or `(B)`; `None` for qualified, generic or composite types.
-fn local_type_name(mut node: Node, src: &str) -> Option<String> {
-    while matches!(
-        GoKind::of(node),
-        GoKind::PointerType | GoKind::ParenthesizedType
-    ) {
-        node = node.named_child(0)?;
-    }
+fn local_type_name(node: Node, src: &str) -> Option<String> {
+    let node = crate::symbol_extract::go_unwrap_type(node)?;
     (GoKind::of(node) == GoKind::TypeIdentifier).then(|| text(node, src).to_string())
 }
 

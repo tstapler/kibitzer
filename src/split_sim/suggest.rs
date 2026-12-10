@@ -9,8 +9,8 @@ use serde::Serialize;
 use super::receivers::{FileDecls, ReceiverTypes, file_decls};
 use super::refs::{is_test_file, norm};
 use super::{
-    BlockerSeverity, PartitionSpec, SplitSimOpts, SplitSimResult, base_coverage, blocker_line,
-    external_test_note, read_regular_in_root, run,
+    BlockerSeverity, MAX_PARTS, PartitionSpec, SplitSimOpts, SplitSimResult, base_coverage,
+    blocker_line, external_test_note, read_regular_in_root, run,
 };
 use crate::arch_model::{ArchModel, PackageNode};
 
@@ -221,9 +221,10 @@ pub fn suggest(model: &ArchModel, package: &str, opts: &SplitSimOpts) -> Suggest
         return out;
     };
     // Before grouping, so an incomplete package is never reported as cohesive.
-    let files = match super::skipped::inspect(model, package).and_then(|_| read_package(model, pkg))
-    {
-        Ok(files) => files,
+    let loaded = super::skipped::inspect(model, package)
+        .and_then(|skipped| Ok((skipped, read_package(model, pkg)?)));
+    let (skipped, files) = match loaded {
+        Ok(loaded) => loaded,
         Err(reason) => {
             out.abstained = Some(reason);
             return out;
@@ -246,12 +247,21 @@ pub fn suggest(model: &ArchModel, package: &str, opts: &SplitSimOpts) -> Suggest
             "every receiver type is linked through shared files, so no split keeps types with their methods; the package looks cohesive"
         };
         out.notes.push(note.into());
+        // No candidate will carry these.
+        out.notes.extend(skipped.iter().map(blocker_line));
         return out;
     }
     let mut proposals: Vec<(String, Vec<Vec<String>>)> = Vec::new();
     let mut all = groups.clone();
     if !loose.is_empty() {
         all.push(loose.clone());
+    }
+    if all.len() > MAX_PARTS {
+        let rest = all.split_off(MAX_PARTS - 1).concat();
+        all.push(rest);
+        out.notes.push(format!(
+            "more than {MAX_PARTS} groups: the smallest share the last part of candidate 1"
+        ));
     }
     proposals.push(("one part per receiver-type group".into(), all));
     if groups.len() > 2 {

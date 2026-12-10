@@ -280,6 +280,7 @@ fn assign(
     model: &ArchModel,
     package: &str,
     specs: &[PartitionSpec],
+    skipped: &[Blocker],
     read: &dyn Fn(&str) -> Option<String>,
 ) -> Result<Assignment, String> {
     let pkg = model
@@ -321,12 +322,18 @@ fn assign(
         .next()
         .and_then(|f| f.rsplit_once('/'))
         .map_or(String::new(), |(d, _)| d.to_string());
+    let skipped_files: BTreeSet<String> = skipped.iter().filter_map(|b| b.file.clone()).collect();
     let mut file_part = BTreeMap::new();
     let mut warnings = Vec::new();
     for spec in specs {
         for raw in &spec.files {
             let Some(file) = resolve_file(&pkg_files, raw, &pkg_dir) else {
-                warnings.push(generated_or_unknown(raw, &spec.name, &pkg_dir, read)?);
+                match generated_or_unknown(raw, &spec.name, &pkg_dir, read) {
+                    Ok(warning) => warnings.push(warning),
+                    // Listing a skipped file is fine: it already has its own finding.
+                    Err(_) if resolve_file(&skipped_files, raw, &pkg_dir).is_some() => {}
+                    Err(reason) => return Err(reason),
+                }
                 continue;
             };
             if let Some(prev) = file_part.insert(file.clone(), spec.name.clone()) {
@@ -458,7 +465,7 @@ pub fn run_with_sources(
         Ok(findings) => findings,
         Err(reason) => return SplitSimResult::abstain(package, reason, model),
     };
-    let assignment = match assign(model, package, specs, read) {
+    let assignment = match assign(model, package, specs, &skipped, read) {
         Ok(a) => a,
         Err(reason) => return SplitSimResult::abstain(package, reason, model),
     };
