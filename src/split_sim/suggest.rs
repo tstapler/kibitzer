@@ -8,7 +8,7 @@ use serde::Serialize;
 
 use super::refs::{is_test_file, norm};
 use super::{PartitionSpec, SplitSimOpts, SplitSimResult, run};
-use crate::arch_model::{ArchModel, SymbolKind};
+use crate::arch_model::{ArchModel, PackageNode, SymbolKind};
 
 /// Most candidates returned for one package.
 const MAX_CANDIDATES: usize = 3;
@@ -30,15 +30,40 @@ pub struct SuggestResult {
     pub notes: Vec<String>,
 }
 
-/// Groups of non-test files linked by a shared receiver type, largest first. Files that
-/// declare no type and hold no method are returned separately: they constrain nothing.
+/// `(test file, type)` for each method a test file adds to a type declared in source, as in
+/// `export_test.go`. A type the test file declares itself is its own, whatever its name.
+fn test_file_methods(model: &ArchModel, pkg: &PackageNode) -> BTreeSet<(String, String)> {
+    let types: BTreeSet<(String, &str)> = pkg
+        .symbols
+        .iter()
+        .filter(|s| matches!(s.kind, SymbolKind::Type | SymbolKind::Interface))
+        .map(|s| (norm(&model.repo_root, &s.file), s.name.as_str()))
+        .collect();
+    pkg.symbols
+        .iter()
+        .filter(|s| s.kind == SymbolKind::Method)
+        .filter_map(|s| Some((norm(&model.repo_root, &s.file), s.parent.clone()?)))
+        .filter(|(file, owner)| {
+            is_test_file(file)
+                && !types.contains(&(file.clone(), owner.as_str()))
+                && types
+                    .iter()
+                    .any(|(f, name)| name == owner && !is_test_file(f))
+        })
+        .collect()
+}
+
+/// Groups of files linked by a shared receiver type, largest first. Test files take part only
+/// when they add methods to a source type, since Go forbids separating the two. Source files
+/// that declare no type and hold no method are returned separately: they constrain nothing.
 fn receiver_groups(model: &ArchModel, package: &str) -> Option<(Vec<Vec<String>>, Vec<String>)> {
     let pkg = model.packages.get(package)?;
+    let extensions = test_file_methods(model, pkg);
     let files: BTreeSet<String> = pkg
         .files
         .iter()
         .map(|f| norm(&model.repo_root, f))
-        .filter(|f| !is_test_file(f))
+        .filter(|f| !is_test_file(f) || extensions.iter().any(|(test, _)| test == f))
         .collect();
     let files: Vec<String> = files.into_iter().collect();
     let index: BTreeMap<&str, usize> = files
@@ -56,9 +81,13 @@ fn receiver_groups(model: &ArchModel, package: &str) -> Option<(Vec<Vec<String>>
             SymbolKind::Function => None,
         };
         let Some(owner) = owner else { continue };
-        let Some(&file) = index.get(norm(&model.repo_root, &sym.file).as_str()) else {
+        let path = norm(&model.repo_root, &sym.file);
+        let Some(&file) = index.get(path.as_str()) else {
             continue;
         };
+        if is_test_file(&path) && !extensions.contains(&(path, owner.to_string())) {
+            continue;
+        }
         typed[file] = true;
         let first = *first_file_of_type.entry(owner).or_insert(file);
         crate::union_find::union(&mut parent, first, file);
@@ -94,7 +123,8 @@ fn unique_name(mut name: String, taken: &mut BTreeSet<String>) -> String {
 
 fn part_name(files: &[String], taken: &mut BTreeSet<String>) -> String {
     let stem = files
-        .first()
+        .iter()
+        .find(|f| !is_test_file(f))
         .map(|f| bare(f).trim_end_matches(".go").to_string())
         .unwrap_or_default();
     let name = if stem.is_empty() {
@@ -112,7 +142,7 @@ fn spec_for(files: &[String], taken: &mut BTreeSet<String>) -> PartitionSpec {
     }
 }
 
-/// Up to [`MAX_CANDIDATES`] partitions of `package`, each simulated with `opts`. Test files
+/// Up to [`MAX_CANDIDATES`] partitions of `package`, each simulated with `opts`. Most test files
 /// are left out: `split-sim` follows each to the part holding its source file.
 pub fn suggest(model: &ArchModel, package: &str, opts: &SplitSimOpts) -> SuggestResult {
     let mut out = SuggestResult {

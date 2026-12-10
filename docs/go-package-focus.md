@@ -206,6 +206,13 @@ Methods on `Stack[T]` were owned by `Stack[T]`, never matching type `Stack`. Com
   `extract-superclass` on `synctrack`'s `AsyncTracker[T]` and `SingleFileTracker`, which do share
   three fields. `stapler-squad/session` exceeded the 90s limit and was not compared this way.
 
+### Backtest of test-file methods in `--suggest` (2026-12-10)
+
+Compared with 0a7a827 on 58 packages (Go standard library, `stapler-squad`, `apimachinery`,
+`client-go`): candidates with a `method_separated_from_receiver_type` blocker fell from 14 of 101 to
+1. The remaining one (`net/http`) is a false blocker: `package http` and `package http_test` test
+files each declare `dumpConn` and `roundTripFunc`, and the blocker check matches types by name.
+
 ### Mode comparison
 
 Fixtures (`testdata/dogfood-architecture/`):

@@ -807,3 +807,99 @@ fn separating_a_generic_type_from_its_method_is_a_blocker() {
         let _ = std::fs::remove_dir_all(dir);
     }
 }
+
+/// Every candidate must satisfy Go's rule that a method lives with its receiver type.
+fn assert_no_separated_methods(r: &suggest::SuggestResult) {
+    assert!(!r.candidates.is_empty(), "{:?}", r.notes);
+    for c in &r.candidates {
+        assert!(
+            c.result
+                .blockers
+                .iter()
+                .all(|b| b.kind != "method_separated_from_receiver_type"),
+            "{}: {:?}",
+            c.label,
+            c.result.blockers
+        );
+    }
+}
+
+fn part_holding<'a>(r: &'a suggest::SuggestResult, file: &str) -> &'a PartitionSpec {
+    r.candidates[0]
+        .partitions
+        .iter()
+        .find(|p| p.files.iter().any(|f| f == file))
+        .unwrap_or_else(|| panic!("{file} is in no part: {:?}", r.candidates[0].partitions))
+}
+
+#[test]
+fn suggest_keeps_test_file_methods_with_their_receiver_type() {
+    // `export_test.go` has no source counterpart; `client_test.go` has one, but its method
+    // belongs to a type from another file.
+    for (i, test_file) in ["export_test.go", "client_test.go"].iter().enumerate() {
+        let (dir, m) = lib_model(
+            &format!("test-methods-{i}"),
+            &[
+                ("client.go", CLIENT),
+                ("server.go", SERVER),
+                (
+                    test_file,
+                    "package lib\n\nfunc (s *Server) Peek() int { return s.n }\n",
+                ),
+            ],
+        );
+        let r = suggest::suggest(&m, PKG, &SplitSimOpts::default());
+        assert_no_separated_methods(&r);
+        let part = part_holding(&r, "server.go");
+        assert!(part.files.iter().any(|f| f == test_file), "{part:?}");
+        assert_eq!(part.name, "server", "a part is named after a source file");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+#[test]
+fn suggest_joins_types_that_one_test_file_extends() {
+    let third =
+        "package lib\n\ntype Cache struct{ n int }\n\nfunc (c *Cache) Get() int { return c.n }\n";
+    let (dir, m) = lib_model(
+        "test-methods-joined",
+        &[
+            ("cache.go", third),
+            ("client.go", CLIENT),
+            ("server.go", SERVER),
+            (
+                "export_test.go",
+                "package lib\n\nfunc (s *Server) Peek() {}\n\nfunc (c *Client) Peek() {}\n",
+            ),
+        ],
+    );
+    let r = suggest::suggest(&m, PKG, &SplitSimOpts::default());
+    assert_no_separated_methods(&r);
+    let part = part_holding(&r, "server.go");
+    assert!(part.files.iter().any(|f| f == "client.go"), "{part:?}");
+    assert!(!part.files.iter().any(|f| f == "cache.go"), "{part:?}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn suggest_ignores_a_test_double_that_reuses_a_type_name() {
+    let (dir, m) = lib_model(
+        "test-double",
+        &[
+            ("client.go", CLIENT),
+            ("server.go", SERVER),
+            (
+                "fake_test.go",
+                "package lib_test\n\ntype Server struct{}\n\nfunc (Server) Start() {}\n\ntype Client struct{}\n\nfunc (Client) Dial() {}\n",
+            ),
+        ],
+    );
+    let r = suggest::suggest(&m, PKG, &SplitSimOpts::default());
+    assert!(!r.candidates.is_empty(), "{:?}", r.notes);
+    let listed = r.candidates[0]
+        .partitions
+        .iter()
+        .any(|p| p.files.iter().any(|f| f == "fake_test.go"));
+    assert!(!listed, "{:?}", r.candidates[0].partitions);
+    let _ = std::fs::remove_dir_all(dir);
+}
