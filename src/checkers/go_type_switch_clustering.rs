@@ -108,10 +108,9 @@ fn collect_method_switches(
     file: &Path,
     out: &mut Vec<TypeSwitchSite>,
 ) {
-    let Some(owner) = crate::symbol_extract::go_receiver_type_name(method, source) else {
+    let Some(owner_type) = crate::symbol_extract::go_receiver_type_name(method, source) else {
         return;
     };
-    let owner_type = owner.split('[').next().unwrap_or(&owner).to_string();
     let Some(method_name) = method
         .child_by_field_name("name")
         .map(|n| node_text(n, source.as_bytes()))

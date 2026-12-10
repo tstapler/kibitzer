@@ -738,3 +738,72 @@ fn suggest_says_so_when_a_package_has_no_types_to_group_by() {
     );
     let _ = std::fs::remove_dir_all(dir);
 }
+
+const GENERIC_TYPES: [(&str, &str); 2] = [
+    // One type parameter with a pointer receiver; several with a value receiver.
+    ("[T any]", "func (s *Stack[T]) Push(v T) {}\n"),
+    (
+        "[K comparable, V any]",
+        "func (s Stack[K, V]) Push(k K) {}\n",
+    ),
+];
+
+fn generic_stack_model(tag: &str, params: &str, method: &str) -> (PathBuf, ArchModel) {
+    lib_model(
+        tag,
+        &[
+            (
+                "stack.go",
+                &format!("package lib\n\ntype Stack{params} struct{{ n int }}\n"),
+            ),
+            ("push.go", &format!("package lib\n\n{method}")),
+            ("client.go", CLIENT),
+        ],
+    )
+}
+
+#[test]
+fn suggest_keeps_a_generic_type_with_its_methods() {
+    for (i, (params, method)) in GENERIC_TYPES.iter().enumerate() {
+        let (dir, m) = generic_stack_model(&format!("generic-suggest-{i}"), params, method);
+        let r = suggest::suggest(&m, PKG, &SplitSimOpts::default());
+        let with_type = r.candidates[0]
+            .partitions
+            .iter()
+            .find(|p| p.files.contains(&"stack.go".to_string()))
+            .expect("a part holds stack.go");
+        assert!(
+            with_type.files.contains(&"push.go".to_string()),
+            "{params}: {:?}",
+            r.candidates[0].partitions
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+#[test]
+fn separating_a_generic_type_from_its_method_is_a_blocker() {
+    for (i, (params, method)) in GENERIC_TYPES.iter().enumerate() {
+        let (dir, m) = generic_stack_model(&format!("generic-blocker-{i}"), params, method);
+        let parts = [
+            PartitionSpec {
+                name: "types".into(),
+                files: vec!["stack.go".into()],
+            },
+            PartitionSpec {
+                name: "rest".into(),
+                files: vec!["push.go".into(), "client.go".into()],
+            },
+        ];
+        let r = run(&m, PKG, &parts, &SplitSimOpts::default());
+        assert!(!r.feasible, "{params}");
+        assert!(
+            r.blockers
+                .iter()
+                .any(|b| b.kind == "method_separated_from_receiver_type"),
+            "{params}: {:?}",
+            r.blockers
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}

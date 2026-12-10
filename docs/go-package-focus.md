@@ -194,6 +194,18 @@ packages with external test files. Intended differences, covered by tests rather
 comparison: hook mode reports the size finding even when the edit misses line 1, and a `blocking`
 size finding is no longer downgraded as predating the edit.
 
+### Backtest of the generic receiver fix (2026-12-10)
+
+Methods on `Stack[T]` were owned by `Stack[T]`, never matching type `Stack`. Compared with 33c9604:
+
+- `go package-focus` on `stapler-squad`, `client-go`, `apiserver`, `apimachinery`: owners lose
+  their type parameters and methods and fields join their type; `apimachinery` is unchanged.
+- The six architecture checkers on the same four trees, and `split-sim --suggest` on their 12
+  packages with generic receivers: identical.
+- `kibitzer run` on 11 of the 12 directories with generic receivers: one new finding,
+  `extract-superclass` on `synctrack`'s `AsyncTracker[T]` and `SingleFileTracker`, which do share
+  three fields. `stapler-squad/session` exceeded the 90s limit and was not compared this way.
+
 ### Mode comparison
 
 Fixtures (`testdata/dogfood-architecture/`):

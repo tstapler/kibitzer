@@ -507,3 +507,37 @@ fn configured_type_node_cap_is_honored() {
             .all(|f| !f.message.contains("too large to cluster"))
     );
 }
+
+#[test]
+fn large_package_fallback_groups_a_generic_type_with_its_methods() {
+    let model = model_of(
+        "gpf-large-generic",
+        &[
+            (
+                "big/stack.go",
+                "package big\n\ntype Stack[T any] struct{}\n",
+            ),
+            (
+                "big/push.go",
+                "package big\n\nfunc (s *Stack[T]) Push(v T) {}\n",
+            ),
+            (
+                "big/other.go",
+                &format!("package big\n\n{}", many_types("A", 61)),
+            ),
+        ],
+    );
+    let reports = analyze(&model, EvidenceMode::Combined);
+    let labels: Vec<&str> = reports[0]
+        .components
+        .iter()
+        .map(|c| c.label.as_str())
+        .collect();
+    assert_eq!(labels.len(), 2, "{labels:?}");
+    assert!(
+        labels
+            .iter()
+            .any(|l| l.contains("stack.go") && l.contains("push.go")),
+        "{labels:?}"
+    );
+}
