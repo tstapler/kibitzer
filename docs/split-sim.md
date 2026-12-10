@@ -25,7 +25,7 @@ them join the part holding a member's `foo.go`, else the lexically first part.
 
 A package file that fails to parse makes `split-sim` abstain if it declares a method or a receiver type,
 and is an `unparsed_file` warning otherwise. A file skipped as generated that declares
-methods or receiver types is a warning when it has Go's `// Code generated ... DO NOT EDIT.` header, and
+methods on other files' types, or types other files have methods on, is a warning when it has Go's `// Code generated ... DO NOT EDIT.` header, and
 an `unanalyzed_file` blocker when it only mentions "do not edit".
 
 Limitations:
@@ -79,8 +79,8 @@ directories with at least two source files and one test file in `stapler-squad` 
 | Candidates abstaining | 2 | 0 |
 | Candidates separating a method from its type | 0 | 0 |
 | `unanalyzed_file` blockers | n/a | 3 |
-| Warnings: generated file / test symbol across parts | n/a | 78 / 942 |
-| Summed wall time | 1017 s | 1017 s |
+| Warnings: generated file / test symbol across parts | n/a | 60 / 942 |
+| Summed wall time | 967 s | 970 s |
 
 Every change in partitions or feasibility:
 
