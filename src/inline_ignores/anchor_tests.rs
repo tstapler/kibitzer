@@ -375,7 +375,7 @@ fn real_findings(check: &Check, path: &str, source: &str) -> Vec<Finding> {
     let checker = check.checker.as_deref().expect("per-file check");
     // The sibling files seed the cross-run index so the third file crosses the threshold.
     let _isolation = if check.name == "introduce-special-case" {
-        let isolation = crate::backtest::IndexIsolation::new();
+        let isolation = crate::backtest::IndexIsolation::new().unwrap();
         for sibling in ["a.go", "b.go"] {
             run_checker_configured(checker, Path::new(sibling), source, check.options.as_ref())
                 .unwrap_or_else(|e| panic!("{}: {e:#}", check.name));

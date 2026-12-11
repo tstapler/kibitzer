@@ -170,18 +170,29 @@ pub(crate) mod fixtures {
     use crate::arch_model::{PackageNode, TypeRelationEdge};
     use std::collections::BTreeMap;
     use std::path::PathBuf;
-    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    /// A model plus the temp dir holding the sources it points at.
+    pub struct OnDisk {
+        pub model: ArchModel,
+        pub _dir: crate::test_dir::TestDir,
+    }
+
+    impl std::ops::Deref for OnDisk {
+        type Target = ArchModel;
+        fn deref(&self) -> &ArchModel {
+            &self.model
+        }
+    }
+
+    impl std::ops::DerefMut for OnDisk {
+        fn deref_mut(&mut self) -> &mut ArchModel {
+            &mut self.model
+        }
+    }
 
     /// Fresh scratch dir (no "test" path component: `is_test_file` would skip it).
-    pub fn scratch_dir() -> PathBuf {
-        static N: AtomicUsize = AtomicUsize::new(0);
-        let dir = std::env::temp_dir().join(format!(
-            "kib-hier-{}-{}",
-            std::process::id(),
-            N.fetch_add(1, Ordering::Relaxed)
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
+    pub fn scratch_dir() -> crate::test_dir::TestDir {
+        crate::test_dir::TestDir::new("kib-hier-")
     }
 
     pub fn sym(pkg: &str, name: &str, kind: SymbolKind, parent: Option<&str>) -> SymbolNode {

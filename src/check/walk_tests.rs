@@ -66,14 +66,8 @@ fn git(dir: &Path, args: &[&str]) {
     assert!(status.success(), "git {args:?} failed");
 }
 
-fn scratch_dir(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "kibitzer-walk-test-{}-{name}-{}",
-        std::process::id(),
-        TMP_FILE_COUNTER.fetch_add(1, Ordering::Relaxed)
-    ));
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
+fn scratch_dir(name: &str) -> crate::test_dir::TestDir {
+    crate::test_dir::TestDir::new(&format!("kibitzer-walk-test-{name}-"))
 }
 
 fn write(dir: &Path, rel: &str, content: &str) {

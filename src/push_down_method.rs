@@ -175,7 +175,7 @@ fn called_through_own_receiver(
 mod tests {
     use super::*;
     use crate::arch_model::SymbolKind;
-    use crate::hierarchy_checks::fixtures::{edge, model, scratch_dir, sym};
+    use crate::hierarchy_checks::fixtures::{OnDisk, edge, model, scratch_dir, sym};
     use std::path::PathBuf;
 
     fn call(from: &str, to: &str) -> CallEdge {
@@ -401,12 +401,12 @@ mod tests {
         assert!(run(&m).is_empty(), "A.Ghost is unmodeled");
     }
 
-    fn ts_call_model(src: &str, relative: bool) -> ArchModel {
+    fn ts_call_model(src: &str, relative: bool) -> OnDisk {
         let dir = scratch_dir();
         let f = dir.join("a.ts");
         std::fs::write(&f, src).unwrap();
         let mut m = hierarchy();
-        m.repo_root = dir;
+        m.repo_root = dir.to_path_buf();
         let file = if relative { PathBuf::from("a.ts") } else { f };
         for s in &mut m.packages.get_mut("pkg").unwrap().symbols {
             if s.id == "pkg::A.RunA" {
@@ -418,7 +418,10 @@ mod tests {
             line: 1,
             ..call("pkg::A.RunA", "pkg::Base.Shared")
         }];
-        m
+        OnDisk {
+            model: m,
+            _dir: dir,
+        }
     }
 
     #[test]

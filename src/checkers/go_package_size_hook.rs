@@ -134,7 +134,7 @@ inventory::submit! {
 mod tests {
     use super::*;
 
-    fn pkg_dir(tag: &str, files: &[(&str, usize)]) -> std::path::PathBuf {
+    fn pkg_dir(tag: &str, files: &[(&str, usize)]) -> crate::test_dir::TestDir {
         let dir = crate::test_support::unique_temp_dir(tag);
         for (name, lines) in files {
             std::fs::write(dir.join(name), "package p\n".repeat(*lines)).unwrap();

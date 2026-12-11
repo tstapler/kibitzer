@@ -16,7 +16,7 @@ const USER1: &str = "package user1\n\nimport \"example.com/app/a\"\n\nfunc U() {
 const USER2: &str =
     "package user2\n\nimport \"example.com/app/a\"\n\nfunc U() int { return a.A2() }\n";
 
-fn fixture(label: &str, files: &[(&str, &str)]) -> (PathBuf, ArchModel) {
+fn fixture(label: &str, files: &[(&str, &str)]) -> (crate::test_dir::TestDir, ArchModel) {
     let dir = crate::test_support::unique_temp_dir(label);
     std::fs::write(dir.join("go.mod"), format!("module {MOD}\n\ngo 1.21\n")).unwrap();
     let mut paths = Vec::new();
@@ -398,7 +398,7 @@ mod apply_tests {
         label: &str,
         files: &[(&str, &str)],
         o: &RefactorOperation,
-    ) -> (PathBuf, RefactorPlan) {
+    ) -> (crate::test_dir::TestDir, RefactorPlan) {
         let (dir, model) = fixture(label, files);
         let plan = plan_move_files(&model, o).unwrap();
         (dir, plan)
@@ -635,13 +635,13 @@ mod apply_tests {
         let plans = dir.join(".kibitzer/plans");
         std::fs::create_dir_all(plans.join(".wal-backup")).unwrap();
         std::fs::write(plans.join(".wal-backup/0"), "owned").unwrap();
-        let victim = crate::test_support::unique_temp_dir("hostile-victim").join("bashrc");
+        let victim = crate::test_support::unique_temp_dir("hostile-victim").child("bashrc");
         std::fs::write(&victim, "original").unwrap();
         let wal = serde_json::json!({
             "plan_id": "x",
             "created_dirs": [],
             "entries": [{
-                "path": victim, "backup": plans.join(".wal-backup/0"),
+                "path": victim.to_path_buf(), "backup": plans.join(".wal-backup/0"),
                 "temp": dir.join("t.go.tmp")
             }]
         });

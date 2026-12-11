@@ -2,13 +2,15 @@
 //! `inline-ignore` checker's end-to-end contract (output lines, exit status).
 #![allow(non_snake_case)]
 
+#[path = "../src/test_dir.rs"]
+mod test_dir;
+
 use std::path::PathBuf;
 use std::process::{Command, Output};
+use test_dir::TestDir;
 
-fn temp_dir(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("kibitzer-cli-ii-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+fn temp_dir(name: &str) -> TestDir {
+    let dir = TestDir::new(&format!("kibitzer-cli-ii-{name}-"));
     let status = Command::new("git")
         .args(["init", "-q"])
         .current_dir(&dir)
@@ -18,7 +20,7 @@ fn temp_dir(name: &str) -> PathBuf {
     dir
 }
 
-fn kibitzer_run(dir: &PathBuf) -> Output {
+fn kibitzer_run(dir: &std::path::Path) -> Output {
     Command::new(env!("CARGO_BIN_EXE_kibitzer"))
         .arg("run")
         .arg(dir)
@@ -58,7 +60,7 @@ fn kibitzer_run_should_PrintNoInlineIgnoreOutput_When_DirHasBinaryFiles() {
 
 const COVERED_GO: &str = "package main\n\n// kibitzer:ignore flag-argument -- legacy api pinned\nfunc f(b bool) {\n\tif b {\n\t\tprintln(\"x\")\n\t}\n}\n";
 
-fn run_with_args(dir: &PathBuf, extra: &[&str]) -> String {
+fn run_with_args(dir: &std::path::Path, extra: &[&str]) -> String {
     let out = Command::new(env!("CARGO_BIN_EXE_kibitzer"))
         .arg("run")
         .arg(dir)
@@ -506,7 +508,7 @@ fn docs_should_StateHookStaleIgnoreGapAndCheckNativeBypass_When_Read() {
     );
 }
 
-fn exit_code_with_args(dir: &PathBuf, extra: &[&str]) -> (Option<i32>, String) {
+fn exit_code_with_args(dir: &std::path::Path, extra: &[&str]) -> (Option<i32>, String) {
     let out = Command::new(env!("CARGO_BIN_EXE_kibitzer"))
         .arg("run")
         .arg(dir)

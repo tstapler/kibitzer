@@ -71,12 +71,15 @@ mod run_context;
 mod rust_parity;
 mod schema;
 mod scope;
+mod scratch;
 mod single_call_site_delegation;
 mod split_sim;
 mod status;
 mod symbol_extract;
 mod task_stop;
 mod test_code;
+#[cfg(test)]
+mod test_dir;
 mod test_effectiveness;
 #[cfg(test)]
 mod test_support;
@@ -1325,7 +1328,7 @@ mod architecture_cli_tests {
     use super::*;
 
     struct TempRepo {
-        dir: PathBuf,
+        dir: crate::test_dir::TestDir,
     }
 
     impl TempRepo {
@@ -1340,12 +1343,6 @@ mod architecture_cli_tests {
                 std::fs::create_dir_all(parent).unwrap();
             }
             std::fs::write(path, content).unwrap();
-        }
-    }
-
-    impl Drop for TempRepo {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.dir);
         }
     }
 

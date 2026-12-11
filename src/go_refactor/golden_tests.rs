@@ -17,17 +17,8 @@ fn data_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/refactor")
 }
 
-static COUNTER: AtomicUsize = AtomicUsize::new(0);
-
-fn temp_dir(tag: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!(
-        "kibitzer-refactor-{}-{}-{tag}",
-        std::process::id(),
-        COUNTER.fetch_add(1, Ordering::SeqCst)
-    ));
-    let _ = std::fs::remove_dir_all(&d);
-    std::fs::create_dir_all(&d).unwrap();
-    d
+fn temp_dir(tag: &str) -> crate::test_dir::TestDir {
+    crate::test_dir::TestDir::new(&format!("kibitzer-refactor-{tag}-"))
 }
 
 fn copy_dir(src: &Path, dst: &Path) {
@@ -43,7 +34,7 @@ fn copy_dir(src: &Path, dst: &Path) {
     }
 }
 
-fn input_copy(name: &str) -> PathBuf {
+fn input_copy(name: &str) -> crate::test_dir::TestDir {
     let d = temp_dir(name);
     copy_dir(&data_root().join("_inputs").join(name), &d);
     d
@@ -818,7 +809,7 @@ fn rename_blocks_when_testdata_would_be_stranded_but_partial_moves_only_warn() {
     assert!(mv.blockers.is_empty() && mv.warnings.iter().any(|w| w.contains("testdata")));
 }
 
-fn scratch(tag: &str, files: &[(&str, &str)]) -> PathBuf {
+fn scratch(tag: &str, files: &[(&str, &str)]) -> crate::test_dir::TestDir {
     let d = temp_dir(tag);
     std::fs::write(d.join("go.mod"), "module example.com/m\n\ngo 1.21\n").unwrap();
     for (path, body) in files {

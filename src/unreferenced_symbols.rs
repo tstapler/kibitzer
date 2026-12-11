@@ -227,6 +227,7 @@ fn unreferenced_findings_for_model(model: &ArchModel) -> Vec<ArchFinding> {
 mod tests {
     use super::*;
     use crate::arch_model::{PruneConfig, build_model};
+    use crate::hierarchy_checks::fixtures::OnDisk;
     use crate::import_graph::ImportGraph;
     use std::path::PathBuf;
 
@@ -250,7 +251,7 @@ mod tests {
     /// `model_from`'s fake, unreadable paths) — needed whenever a test's assertion depends
     /// on `build_word_occurrence_counts`'s `std::fs::read_to_string` actually reading
     /// something, not silently no-op'ing on a path that was never written.
-    fn model_from_disk(label: &str, files: Vec<(&str, &str)>) -> ArchModel {
+    fn model_from_disk(label: &str, files: Vec<(&str, &str)>) -> OnDisk {
         let dir = crate::test_support::unique_temp_dir(label);
         let paths: Vec<PathBuf> = files
             .into_iter()
@@ -260,14 +261,15 @@ mod tests {
                 path
             })
             .collect();
-        crate::arch_model::build_model_from_files(
+        let model = crate::arch_model::build_model_from_files(
             &dir,
             &paths,
             &PruneConfig {
                 include_private: true,
             },
         )
-        .unwrap()
+        .unwrap();
+        OnDisk { model, _dir: dir }
     }
 
     #[test]

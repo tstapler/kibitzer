@@ -16,17 +16,8 @@ fn primitive_obsession_check() -> Check {
     }
 }
 
-// Predates `test_support::unique_temp_dir` and stays on its own atomic-counter
-// scheme rather than migrating: it's already collision-resistant even under
-// parallel test threads, which nanosecond-timestamp uniqueness alone is not.
-fn tmp_dir(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "kibitzer-native-check-test-{}-{name}-{}",
-        std::process::id(),
-        TMP_FILE_COUNTER.fetch_add(1, Ordering::Relaxed)
-    ));
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
+fn tmp_dir(name: &str) -> crate::test_dir::TestDir {
+    crate::test_dir::TestDir::new(&format!("kibitzer-native-check-test-{name}-"))
 }
 
 #[test]
@@ -470,7 +461,7 @@ fn run_check_does_not_hang_on_a_fifo() {
     let dir = tmp_dir("fifo");
     let fifo = dir.join("pipe.go");
     make_fifo(&fifo);
-    let (check, dir2, fifo2) = (primitive_obsession_check(), dir.clone(), fifo.clone());
+    let (check, dir2, fifo2) = (primitive_obsession_check(), dir.to_path_buf(), fifo.clone());
     let result = finishes_within(&fifo, move || {
         run_check(
             &check,
@@ -520,7 +511,7 @@ fn package_size_hook_check() -> Check {
     }
 }
 
-fn package_over_limit(tag: &str) -> (PathBuf, PathBuf) {
+fn package_over_limit(tag: &str) -> (crate::test_dir::TestDir, PathBuf) {
     let dir = tmp_dir(tag);
     std::fs::write(dir.join("a.go"), "package p\n".repeat(80)).unwrap();
     let saved = dir.join("b.go");
@@ -549,7 +540,7 @@ fn package_size_hook_does_not_hang_on_a_fifo_sibling() {
     let (dir, saved) = package_over_limit("pkg-size-fifo");
     let fifo = dir.join("pipe.go");
     make_fifo(&fifo);
-    let (check, dir2, saved2) = (package_size_hook_check(), dir.clone(), saved.clone());
+    let (check, dir2, saved2) = (package_size_hook_check(), dir.to_path_buf(), saved.clone());
     let result = finishes_within(&fifo, move || {
         run_check(
             &check,

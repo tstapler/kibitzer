@@ -1924,7 +1924,6 @@ pub async fn run_mcp_server() -> Result<()> {
 #[allow(non_snake_case)]
 mod tests {
     use std::process::Command;
-    use std::sync::atomic::{AtomicU64, Ordering};
 
     use super::*;
     use crate::arch_model::TypeRelationKind;
@@ -2063,16 +2062,8 @@ mod tests {
         );
     }
 
-    static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
-
-    fn tmp_dir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "kibitzer-mcp-test-{}-{name}-{}",
-            std::process::id(),
-            TMP_COUNTER.fetch_add(1, Ordering::Relaxed)
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
+    fn tmp_dir(name: &str) -> crate::test_dir::TestDir {
+        crate::test_dir::TestDir::new(&format!("kibitzer-mcp-test-{name}-"))
     }
 
     /// Builds a two-package Go fixture with a real import cycle and a declared-layers
@@ -4033,7 +4024,7 @@ mod tests {
         /// on drop even if the test panics.
         struct RegisteredMissingPlugin {
             _lock: std::sync::MutexGuard<'static, ()>,
-            xdg_dir: PathBuf,
+            _xdg_dir: crate::test_dir::TestDir,
             previous_xdg_data_home: Option<String>,
         }
 
@@ -4074,7 +4065,7 @@ mod tests {
 
                 Self {
                     _lock: lock,
-                    xdg_dir,
+                    _xdg_dir: xdg_dir,
                     previous_xdg_data_home,
                 }
             }
@@ -4089,7 +4080,6 @@ mod tests {
                         None => std::env::remove_var("XDG_DATA_HOME"),
                     }
                 }
-                let _ = std::fs::remove_dir_all(&self.xdg_dir);
             }
         }
 

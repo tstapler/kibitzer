@@ -603,12 +603,8 @@ fn git_in(dir: &Path, args: &[&str]) {
     assert!(out.status.success(), "git {args:?}: {:?}", out);
 }
 
-fn scratch(name: &str) -> std::path::PathBuf {
-    let dir =
-        std::env::temp_dir().join(format!("kibitzer-apicompat-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
+fn scratch(name: &str) -> crate::test_dir::TestDir {
+    crate::test_dir::TestDir::new(&format!("kibitzer-apicompat-{name}-"))
 }
 
 #[test]

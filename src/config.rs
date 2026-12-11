@@ -1628,15 +1628,8 @@ mod tests {
         assert!(!msg.contains("did you mean"));
     }
 
-    fn tmp_dir(name: &str) -> PathBuf {
-        static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let dir = std::env::temp_dir().join(format!(
-            "kibitzer-config-test-{}-{name}-{}",
-            std::process::id(),
-            COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
+    fn tmp_dir(name: &str) -> crate::test_dir::TestDir {
+        crate::test_dir::TestDir::new(&format!("kibitzer-config-test-{name}-"))
     }
 
     #[test]
@@ -1771,7 +1764,7 @@ mod tests {
         let (config, root) = find_effective_config(&dir).unwrap();
         std::fs::remove_dir_all(&dir).ok();
 
-        assert_eq!(root, dir);
+        assert_eq!(root, *dir);
         assert_eq!(config.checks.len(), default_checks().len());
         assert!(
             config
@@ -1802,7 +1795,7 @@ mod tests {
         std::fs::write(dir.join(".kibitzer/inspect.json"), "{}").unwrap();
         let (_, root, source) = find_effective_config_with(None, &dir).unwrap();
         std::fs::remove_dir_all(&dir).ok();
-        assert_eq!(root, dir);
+        assert_eq!(root, *dir);
         assert_eq!(
             source,
             ConfigSource::File(dir.join(".kibitzer/inspect.json"))
@@ -1829,7 +1822,7 @@ mod tests {
         std::fs::remove_dir_all(&repo).ok();
         std::fs::remove_dir_all(&cfg_dir).ok();
 
-        assert_eq!(root, repo);
+        assert_eq!(root, *repo);
         assert_eq!(source, ConfigSource::File(cfg));
         assert!(config.checks.iter().any(|c| c.name == "only-mine"));
         assert!(
@@ -1848,7 +1841,7 @@ mod tests {
         std::fs::write(dir.join(".claude/inspect.json"), "{}").unwrap();
         let (_, root, source) = find_effective_config_with(None, &dir).unwrap();
         std::fs::remove_dir_all(&dir).ok();
-        assert_eq!(root, dir);
+        assert_eq!(root, *dir);
         assert_eq!(source, ConfigSource::File(dir.join(".claude/inspect.json")));
     }
 
@@ -1864,7 +1857,7 @@ mod tests {
             r#"{"checks": [{"name": "in-repo", "checker": "primitive-obsession", "severity": "advisory"}]}"#,
         )
         .unwrap();
-        let cfg = tmp_dir("override-precedence-cfg").join("c.json");
+        let cfg = tmp_dir("override-precedence-cfg").child("c.json");
         std::fs::write(
             &cfg,
             r#"{"checks": [{"name": "override-only", "checker": "primitive-obsession", "severity": "advisory"}]}"#,
@@ -1912,7 +1905,7 @@ mod tests {
         let root = find_repo_root(&nested);
         std::fs::remove_dir_all(&dir).ok();
 
-        assert_eq!(root, dir);
+        assert_eq!(root, *dir);
     }
 
     #[test]
@@ -1927,7 +1920,7 @@ mod tests {
         let root = find_repo_root(&nested);
         std::fs::remove_dir_all(&dir).ok();
 
-        assert_eq!(root, dir);
+        assert_eq!(root, *dir);
     }
 
     #[test]
@@ -1938,7 +1931,7 @@ mod tests {
         let root = find_repo_root(&dir);
         std::fs::remove_dir_all(&dir).ok();
 
-        assert_eq!(root, dir);
+        assert_eq!(root, *dir);
     }
 
     #[test]
@@ -2077,7 +2070,7 @@ mod tests {
         let (config, root) = find_config(&dir).unwrap().expect("config found");
         std::fs::remove_dir_all(&dir).ok();
 
-        assert_eq!(root, dir);
+        assert_eq!(root, *dir);
         assert_eq!(config.disabled, vec!["primitive-obsession".to_string()]);
     }
 
@@ -2094,7 +2087,7 @@ mod tests {
         let (config, root) = find_config(&dir).unwrap().expect("config found");
         std::fs::remove_dir_all(&dir).ok();
 
-        assert_eq!(root, dir);
+        assert_eq!(root, *dir);
         assert_eq!(config.disabled, vec!["primitive-obsession".to_string()]);
     }
 

@@ -311,8 +311,6 @@ fn run_batch_inner(
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
-    use std::sync::atomic::{AtomicU64, Ordering};
 
     use crate::config::{Check, Severity};
 
@@ -340,16 +338,8 @@ mod tests {
         )
     }
 
-    static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
-
-    fn tmp_dir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "kibitzer-run-test-{}-{name}-{}",
-            std::process::id(),
-            TMP_COUNTER.fetch_add(1, Ordering::Relaxed)
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
+    fn tmp_dir(name: &str) -> crate::test_dir::TestDir {
+        crate::test_dir::TestDir::new(&format!("kibitzer-run-test-{name}-"))
     }
 
     /// Same fixture as `mcp.rs`'s `write_zero_match_only_component_deps_fixture` (the
@@ -417,7 +407,7 @@ mod tests {
     fn run_batch_config_override_applies_a_config_kept_outside_the_repo() {
         let dir = tmp_dir("config-override-repo");
         write_zero_match_only_component_deps_fixture(&dir);
-        let external = tmp_dir("config-override-external").join("inspect.json");
+        let external = tmp_dir("config-override-external").child("inspect.json");
         std::fs::rename(dir.join(".kibitzer/inspect.json"), &external).unwrap();
 
         let (_, without) =

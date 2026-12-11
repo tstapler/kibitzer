@@ -118,18 +118,9 @@ pub fn run_export(
 mod tests {
     use super::*;
     use crate::test_support::run_kibitzer;
-    use std::sync::atomic::{AtomicU64, Ordering};
 
-    static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
-
-    fn tmp_dir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "kibitzer-arch-export-test-{}-{name}-{}",
-            std::process::id(),
-            TMP_COUNTER.fetch_add(1, Ordering::Relaxed)
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
+    fn tmp_dir(name: &str) -> crate::test_dir::TestDir {
+        crate::test_dir::TestDir::new(&format!("kibitzer-arch-export-test-{name}-"))
     }
 
     fn write_fixture(dir: &Path, rel: &str, contents: &str) -> PathBuf {
@@ -146,7 +137,7 @@ mod tests {
         write_fixture(&dir, "pkg/a.go", "package pkg\n\nfunc A() {}\n");
         let out = dir.join("arch.json");
 
-        let result = run_export(dir.clone(), None, out.clone(), false, false).unwrap();
+        let result = run_export(dir.to_path_buf(), None, out.clone(), false, false).unwrap();
         assert_eq!(result, ExitCode::SUCCESS);
 
         let contents = std::fs::read_to_string(&out).unwrap();
@@ -174,7 +165,7 @@ mod tests {
             "package pkg\n\ntype Base struct{ N int }\n\ntype A struct{ Base }\n\nfunc (a *A) Bump() {\n\ta.N++\n}\n",
         );
         let out = dir.join("arch.json");
-        let _ = run_export(dir.clone(), None, out.clone(), false, true).unwrap();
+        let _ = run_export(dir.to_path_buf(), None, out.clone(), false, true).unwrap();
 
         let parsed: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(&out).unwrap()).unwrap();
@@ -241,7 +232,7 @@ mod tests {
         let out = dir.join("arch.json");
 
         let result = run_export(
-            dir.clone(),
+            dir.to_path_buf(),
             Some("web/**".to_string()),
             out.clone(),
             false,
@@ -471,7 +462,7 @@ mod tests {
         let out = dir.join("arch.json");
 
         let start = std::time::Instant::now();
-        let result = run_export(dir.clone(), None, out.clone(), false, false).unwrap();
+        let result = run_export(dir.to_path_buf(), None, out.clone(), false, false).unwrap();
         let elapsed = start.elapsed();
 
         assert_eq!(result, ExitCode::SUCCESS);

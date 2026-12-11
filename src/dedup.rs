@@ -17,7 +17,7 @@ fn dedup_dir() -> PathBuf {
     crate::cache::default_cache_path()
         .parent()
         .map(|p| p.join("hook-dedup"))
-        .unwrap_or_else(|| std::env::temp_dir().join("kibitzer-hook-dedup"))
+        .unwrap_or_else(|| crate::scratch::system_temp_dir().join("kibitzer-hook-dedup"))
 }
 
 /// Attempts to atomically claim `tool_use_id` as "being handled by this invocation".

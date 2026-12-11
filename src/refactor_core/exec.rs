@@ -291,9 +291,7 @@ mod tests {
 
     #[test]
     fn timeout_kills_the_command_and_its_descendants_quickly() {
-        let pidfile =
-            std::env::temp_dir().join(format!("kibitzer-exec-pid-{}", std::process::id()));
-        let _ = std::fs::remove_file(&pidfile);
+        let pidfile = crate::test_dir::TestDir::new("kibitzer-exec-pid-").child("pid");
         let started = Instant::now();
         let o = sh(
             &format!("sleep 60 & echo $! > {}; wait", pidfile.display()),
@@ -321,7 +319,6 @@ mod tests {
             wait_until(Duration::from_secs(5), || !process_exists(grandchild)),
             "grandchild {grandchild} survived the timeout"
         );
-        let _ = std::fs::remove_file(&pidfile);
     }
 
     #[test]
@@ -401,13 +398,8 @@ mod tests {
 
     #[test]
     fn locked_goflags_keeps_operator_flags_and_respects_vendor_mode() {
-        let scratch = |tag: &str| {
-            let d =
-                std::env::temp_dir().join(format!("kibitzer-goflags-{tag}-{}", std::process::id()));
-            let _ = std::fs::remove_dir_all(&d);
-            std::fs::create_dir_all(&d).unwrap();
-            d
-        };
+        let scratch =
+            |tag: &str| crate::test_dir::TestDir::new(&format!("kibitzer-goflags-{tag}-"));
         let plain = scratch("plain");
         assert_eq!(locked_goflags(None, &plain), "-mod=readonly");
         assert_eq!(

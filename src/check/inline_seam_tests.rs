@@ -156,14 +156,8 @@ fn ignore_should_StopSuppressing_When_FindingMovesAwayFromComment() {
     assert_eq!(out.findings[0].line, 5);
 }
 
-fn tmp_dir(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "kibitzer-inline-seam-{}-{name}-{}",
-        std::process::id(),
-        TMP_FILE_COUNTER.fetch_add(1, Ordering::Relaxed)
-    ));
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
+fn tmp_dir(name: &str) -> crate::test_dir::TestDir {
+    crate::test_dir::TestDir::new(&format!("kibitzer-inline-seam-{name}-"))
 }
 
 fn flag_check(severity: Severity) -> Check {

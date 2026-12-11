@@ -400,20 +400,13 @@ mod tests {
     }
 
     struct TempGitRepo {
-        dir: std::path::PathBuf,
+        dir: crate::test_dir::TestDir,
     }
 
     impl TempGitRepo {
         fn new(name: &str) -> Self {
-            let dir = std::env::temp_dir().join(format!(
-                "kibitzer-change-coupling-test-{}-{name}-{}",
-                std::process::id(),
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap()
-                    .as_nanos()
-            ));
-            std::fs::create_dir_all(&dir).unwrap();
+            let dir =
+                crate::test_dir::TestDir::new(&format!("kibitzer-change-coupling-test-{name}-"));
             Self::run(&dir, &["init", "-q"]);
             Self::run(&dir, &["config", "user.email", "test@example.com"]);
             Self::run(&dir, &["config", "user.name", "test"]);
@@ -435,12 +428,6 @@ mod tests {
             }
             Self::run(&self.dir, &[&["add"], files].concat());
             Self::run(&self.dir, &["commit", "-q", "-m", msg]);
-        }
-    }
-
-    impl Drop for TempGitRepo {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.dir);
         }
     }
 

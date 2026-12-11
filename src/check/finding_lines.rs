@@ -170,8 +170,7 @@ mod tests {
         };
         use crate::config::Severity;
         use crate::run_context::RunContext;
-        let dir = std::env::temp_dir().join(format!("kibitzer-multiline-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::test_dir::TestDir::new("kibitzer-multiline-");
         let file = dir.join("main.rs");
         std::fs::write(&file, multiline_literals_source()).unwrap();
         let ctx = crate::inline_ignores::InlineIgnoreContext::default();

@@ -576,7 +576,6 @@ mod tests {
     use super::*;
     use crate::arch_model::{PruningSummary, SymbolKind as ArchSymbolKind};
     use crate::config::Severity;
-    use std::sync::atomic::AtomicU64 as TestAtomicU64;
 
     fn result(severity: Severity, passed: bool, output: &str) -> CheckResult {
         CheckResult::new(
@@ -643,16 +642,8 @@ mod tests {
 
     // --- test helpers ---
 
-    static TMP_COUNTER: TestAtomicU64 = TestAtomicU64::new(0);
-
-    fn tmp_dir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "kibitzer-lsp-test-{}-{name}-{}",
-            std::process::id(),
-            TMP_COUNTER.fetch_add(1, Ordering::Relaxed)
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
+    fn tmp_dir(name: &str) -> crate::test_dir::TestDir {
+        crate::test_dir::TestDir::new(&format!("kibitzer-lsp-test-{name}-"))
     }
 
     fn write_fixture(dir: &Path, rel: &str, contents: &str) -> PathBuf {
@@ -855,7 +846,7 @@ mod tests {
         // wall-clock timing.
         let (unblock_tx, unblock_rx) = std::sync::mpsc::channel::<()>();
         let repo_root = tmp_dir("initialized-bg-build");
-        let repo_root_for_build = repo_root.clone();
+        let repo_root_for_build = repo_root.to_path_buf();
         backend.spawn_indexed_build(move || {
             unblock_rx.recv().expect("test unblock channel");
             Ok(Arc::new(arch_model_with_symbols(
@@ -886,7 +877,7 @@ mod tests {
         let backend2 = test_backend();
         let fixture_root = tmp_dir("initialized-e2e");
         write_fixture(&fixture_root, "a.go", "package pkg\n\nfunc A() {}\n");
-        *backend2.workspace_root.lock().unwrap() = Some(fixture_root);
+        *backend2.workspace_root.lock().unwrap() = Some(fixture_root.to_path_buf());
         backend2.initialized(InitializedParams {}).await;
         wait_until(|| !matches!(&*backend2.index_state.lock().unwrap(), IndexState::Building))
             .await;
@@ -904,7 +895,7 @@ mod tests {
         *backend.index_state.lock().unwrap() = IndexState::Ready(Arc::clone(&model_v1));
 
         let (unblock_tx, unblock_rx) = std::sync::mpsc::channel::<()>();
-        let repo_root_for_build = repo_root.clone();
+        let repo_root_for_build = repo_root.to_path_buf();
         backend.rebuilding.store(true, Ordering::SeqCst);
         backend.spawn_indexed_build(move || {
             unblock_rx.recv().expect("test unblock channel");
@@ -966,7 +957,7 @@ mod tests {
         let repo_root = tmp_dir("dedup-rebuild-burst");
         *backend.index_state.lock().unwrap() =
             IndexState::Ready(Arc::new(arch_model_with_symbols(&repo_root, &["Initial"])));
-        *backend.workspace_root.lock().unwrap() = Some(repo_root.clone());
+        *backend.workspace_root.lock().unwrap() = Some(repo_root.to_path_buf());
 
         let generation_before = backend.build_generation.load(Ordering::SeqCst);
 
@@ -1007,7 +998,7 @@ mod tests {
             IndexState::Ready(Arc::new(arch_model_with_symbols(&repo_root, &["Initial"])));
 
         let (a_release_tx, a_release_rx) = std::sync::mpsc::channel::<()>();
-        let a_root = repo_root.clone();
+        let a_root = repo_root.to_path_buf();
         // Rebuild A (older generation) — parked until we explicitly release it below.
         backend.spawn_indexed_build(move || {
             a_release_rx.recv().expect("A's unblock channel");
@@ -1015,7 +1006,7 @@ mod tests {
         });
 
         // Rebuild B (newer generation) — completes immediately.
-        let b_root = repo_root.clone();
+        let b_root = repo_root.to_path_buf();
         backend.spawn_indexed_build(move || {
             Ok(Arc::new(arch_model_with_symbols(&b_root, &["FromB"])))
         });

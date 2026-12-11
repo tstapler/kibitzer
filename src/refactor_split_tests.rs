@@ -1,8 +1,6 @@
 use super::*;
 use crate::arch_model::{ModelCache, load_cached_model};
 
-static N: AtomicU64 = AtomicU64::new(0);
-
 fn run_git(dir: &Path, args: &[&str]) {
     let st = Command::new("git")
         .args([
@@ -22,12 +20,8 @@ fn run_git(dir: &Path, args: &[&str]) {
 
 /// Go module where `a` (x.go, y.go; independent files) and `b` form an import cycle that
 /// splitting `a` into its two files resolves.
-fn fixture() -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "kibitzer-refactor-{}-{}",
-        std::process::id(),
-        N.fetch_add(1, Ordering::Relaxed)
-    ));
+fn fixture() -> crate::test_dir::TestDir {
+    let dir = crate::test_dir::TestDir::new("kibitzer-refactor-");
     std::fs::create_dir_all(dir.join("a")).unwrap();
     std::fs::create_dir_all(dir.join("b")).unwrap();
     let w = |p: &str, c: &str| std::fs::write(dir.join(p), c).unwrap();

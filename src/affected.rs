@@ -624,20 +624,12 @@ mod tests {
     use super::*;
 
     struct TempGitRepo {
-        dir: PathBuf,
+        dir: crate::test_dir::TestDir,
     }
 
     impl TempGitRepo {
         fn new(name: &str) -> Self {
-            let dir = std::env::temp_dir().join(format!(
-                "kibitzer-affected-test-{}-{name}-{}",
-                std::process::id(),
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap()
-                    .as_nanos()
-            ));
-            std::fs::create_dir_all(&dir).unwrap();
+            let dir = crate::test_dir::TestDir::new(&format!("kibitzer-affected-test-{name}-"));
             Self::run(&dir, &["init", "-q", "-b", "main"]);
             Self::run(&dir, &["config", "user.email", "test@example.com"]);
             Self::run(&dir, &["config", "user.name", "test"]);
@@ -673,12 +665,6 @@ mod tests {
             String::from_utf8_lossy(&Self::run(&self.dir, &["rev-parse", "HEAD"]).stdout)
                 .trim()
                 .to_string()
-        }
-    }
-
-    impl Drop for TempGitRepo {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.dir);
         }
     }
 
@@ -1143,11 +1129,7 @@ mod tests {
 
     #[test]
     fn compute_affected_returns_err_when_repo_root_is_not_a_git_repository() {
-        let dir = std::env::temp_dir().join(format!(
-            "kibitzer-affected-not-a-repo-{}",
-            std::process::id()
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::test_dir::TestDir::new("kibitzer-affected-not-a-repo-");
 
         let result = compute_affected(&dir, "main", &AffectedConfig::default());
 

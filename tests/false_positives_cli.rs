@@ -1,17 +1,19 @@
 //! Exercises the real `kibitzer check false-positives list` binary against a private
 //! `XDG_DATA_HOME`, so it never reads the queue of the machine running the tests.
 
-use std::path::PathBuf;
-use std::process::Command;
+#[path = "../src/test_dir.rs"]
+mod test_dir;
 
-fn data_dir(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("kibitzer-fp-cli-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+use std::process::Command;
+use test_dir::TestDir;
+
+fn data_dir(name: &str) -> TestDir {
+    let dir = TestDir::new(&format!("kibitzer-fp-cli-{name}-"));
     std::fs::create_dir_all(dir.join("kibitzer")).unwrap();
     dir
 }
 
-fn list(dir: &PathBuf) -> String {
+fn list(dir: &std::path::Path) -> String {
     let out = Command::new(env!("CARGO_BIN_EXE_kibitzer"))
         .args(["check", "false-positives", "list"])
         .env("XDG_DATA_HOME", dir)

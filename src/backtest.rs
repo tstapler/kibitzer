@@ -5,6 +5,7 @@
 //! See `docs/backtesting.md` for the methodology, limitations, and the recommended
 //! workflow for validating a new or changed checker before it ships.
 
+use crate::scratch::ScratchDir;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -255,7 +256,7 @@ static INDEX_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 pub(crate) struct IndexIsolation {
     _lock: std::sync::MutexGuard<'static, ()>,
     previous: Vec<(&'static str, Option<std::ffi::OsString>)>,
-    dir: PathBuf,
+    dir: ScratchDir,
 }
 
 /// Every stateful checker's index-dir override with its own scratch subdirectory: both
@@ -267,7 +268,7 @@ const INDEX_DIR_ENVS: [(&str, &str); 2] = [
 ];
 
 impl IndexIsolation {
-    pub(crate) fn new() -> Self {
+    pub(crate) fn new() -> std::io::Result<Self> {
         // A single test panicking while holding this lock must not poison it for
         // every other test that acquires it afterward — same reasoning as
         // `plugin::test_support::with_xdg_data_home`.
@@ -276,20 +277,19 @@ impl IndexIsolation {
             .iter()
             .map(|(env, _)| (*env, std::env::var_os(env)))
             .collect();
-        let dir =
-            std::env::temp_dir().join(format!("kibitzer-backtest-index-{}", std::process::id()));
+        let dir = ScratchDir::new("kibitzer-backtest-index-")?;
         // SAFETY: `lock` serializes every `run_backtest` call in this process that
         // touches this var.
         unsafe {
             for (env, subdir) in INDEX_DIR_ENVS {
-                std::env::set_var(env, dir.join(subdir));
+                std::env::set_var(env, dir.path().join(subdir));
             }
         }
-        Self {
+        Ok(Self {
             _lock: lock,
             previous,
             dir,
-        }
+        })
     }
 }
 
@@ -306,7 +306,7 @@ impl IndexIsolation {
                 }
             }
         }
-        let _ = std::fs::remove_dir_all(&self.dir);
+        let _ = std::fs::remove_dir_all(self.dir.path());
     }
 }
 
@@ -331,7 +331,7 @@ pub fn run_backtest(
     // file's real current content, so replaying them through a stateful checker (e.g.
     // `duplicate-code-cross-file`) must never touch that checker's real persistent
     // index — see `IndexIsolation`'s doc comment.
-    let _index_isolation = IndexIsolation::new();
+    let _index_isolation = IndexIsolation::new()?;
 
     let mut checkers: Vec<Box<dyn crate::checker::Checker>> = Vec::new();
     let mut model_checkers: Vec<Box<dyn ArchModelChecker>> = Vec::new();
@@ -787,18 +787,9 @@ fn apply_edit(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicUsize, Ordering};
 
-    /// A transcript file under the OS temp dir that deletes itself on drop — a
-    /// hand-rolled stand-in for `tempfile::NamedTempFile`, since this crate has no
-    /// dev-dependency on `tempfile`.
-    struct TempTranscript(PathBuf);
-
-    impl Drop for TempTranscript {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_file(&self.0);
-        }
-    }
+    /// A transcript file in its own temp dir.
+    struct TempTranscript(crate::test_dir::TestDir);
 
     impl TempTranscript {
         fn path(&self) -> &Path {
@@ -807,12 +798,8 @@ mod tests {
     }
 
     fn write_transcript(lines: &[Value]) -> TempTranscript {
-        static COUNTER: AtomicUsize = AtomicUsize::new(0);
-        let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-        let path = std::env::temp_dir().join(format!(
-            "kibitzer-backtest-test-{}-{n}.jsonl",
-            std::process::id()
-        ));
+        let path =
+            crate::test_dir::TestDir::new("kibitzer-backtest-test-").child("transcript.jsonl");
         let body = lines
             .iter()
             .map(|l| serde_json::to_string(l).unwrap())
@@ -1089,16 +1076,10 @@ mod tests {
         write_transcript(&lines)
     }
 
-    /// The scratch dir `IndexIsolation::new` derives for this process — asserted
-    /// against directly since it's cleaned up on drop and so can't be observed any other way.
-    fn duplicate_index_scratch_dir() -> PathBuf {
-        std::env::temp_dir().join(format!("kibitzer-backtest-index-{}", std::process::id()))
-    }
-
     #[test]
     #[allow(non_snake_case)]
     fn index_isolation_should_GiveEachCheckerItsOwnDir_And_RestoreEnvAndCleanUp_When_Restored() {
-        let mut isolation = IndexIsolation::new();
+        let mut isolation = IndexIsolation::new().unwrap();
         let dirs: Vec<_> = INDEX_DIR_ENVS
             .iter()
             .map(|(env, _)| PathBuf::from(std::env::var_os(env).expect("set under isolation")))
@@ -1114,7 +1095,7 @@ mod tests {
         for (env, previous) in &isolation.previous {
             assert_eq!(std::env::var_os(env).as_ref(), previous.as_ref(), "{env}");
         }
-        assert!(!duplicate_index_scratch_dir().exists());
+        assert!(!isolation.dir.path().exists());
     }
 
     #[test]

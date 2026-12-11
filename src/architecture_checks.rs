@@ -1834,19 +1834,13 @@ mod tests {
     /// (unlike this module's other checkers, which only ever construct an `ImportGraph`
     /// by hand) its tests need actual files to point `graph.file_packages` at.
     struct TempDir {
-        path: PathBuf,
+        path: crate::test_dir::TestDir,
     }
 
     impl TempDir {
         fn new(name: &str) -> Self {
-            use std::sync::atomic::{AtomicU64, Ordering};
-            static COUNTER: AtomicU64 = AtomicU64::new(0);
-            let path = std::env::temp_dir().join(format!(
-                "kibitzer-package-size-test-{}-{name}-{}",
-                std::process::id(),
-                COUNTER.fetch_add(1, Ordering::Relaxed)
-            ));
-            std::fs::create_dir_all(&path).unwrap();
+            let path =
+                crate::test_dir::TestDir::new(&format!("kibitzer-package-size-test-{name}-"));
             Self { path }
         }
 
@@ -1854,12 +1848,6 @@ mod tests {
             let file = self.path.join(rel_path);
             std::fs::write(&file, "x\n".repeat(lines)).unwrap();
             file
-        }
-    }
-
-    impl Drop for TempDir {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.path);
         }
     }
 

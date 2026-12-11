@@ -719,17 +719,7 @@ pub(crate) static XDG_DATA_HOME_LOCK: std::sync::Mutex<()> = std::sync::Mutex::n
 #[cfg(test)]
 pub(crate) mod test_support {
     use super::XDG_DATA_HOME_LOCK;
-    use std::path::{Path, PathBuf};
-    use std::sync::atomic::{AtomicU64, Ordering};
-
-    fn unique_temp_dir(name: &str) -> PathBuf {
-        static COUNTER: AtomicU64 = AtomicU64::new(0);
-        std::env::temp_dir().join(format!(
-            "kibitzer-xdg-data-home-test-{name}-{}-{}",
-            std::process::id(),
-            COUNTER.fetch_add(1, Ordering::Relaxed)
-        ))
-    }
+    use std::path::Path;
 
     /// Points `default_plugin_dir()`/`default_registry_path()` at a private, unique temp
     /// directory named after `name` for the duration of `f`, serialized against every
@@ -749,8 +739,7 @@ pub(crate) mod test_support {
     ///   fixes; the `unwrap_or_else` above is defense in depth, not a substitute).
     pub(crate) fn with_xdg_data_home<R>(name: &str, f: impl FnOnce(&Path) -> R) -> R {
         let guard = XDG_DATA_HOME_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let dir = unique_temp_dir(name);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::test_dir::TestDir::new(&format!("kibitzer-xdg-data-home-test-{name}-"));
         let previous = std::env::var("XDG_DATA_HOME").ok();
         // SAFETY: `guard` serializes every test in the process that touches this var.
         unsafe {
@@ -765,7 +754,7 @@ pub(crate) mod test_support {
                 None => std::env::remove_var("XDG_DATA_HOME"),
             }
         }
-        let _ = std::fs::remove_dir_all(&dir);
+        drop(dir);
         drop(guard);
 
         result.unwrap_or_else(|e| std::panic::resume_unwind(e))
@@ -776,16 +765,9 @@ pub(crate) mod test_support {
 mod tests {
     use super::test_support::with_xdg_data_home;
     use super::*;
-    use std::sync::atomic::{AtomicU64, Ordering};
 
-    fn unique_temp_path(name: &str) -> PathBuf {
-        static COUNTER: AtomicU64 = AtomicU64::new(0);
-        let unique = format!(
-            "{}-{name}-{}",
-            std::process::id(),
-            COUNTER.fetch_add(1, Ordering::Relaxed)
-        );
-        std::env::temp_dir().join(format!("kibitzer-plugin-test-{unique}"))
+    fn unique_temp_path(name: &str) -> crate::test_dir::TestDir {
+        crate::test_dir::TestDir::new("kibitzer-plugin-test-").child(name)
     }
 
     #[test]
@@ -1173,7 +1155,7 @@ mod tests {
         let binary_path = unique_temp_path("missing-binary-present-ok-binary");
         fs::write(&binary_path, b"binary").unwrap();
         let mut plugin = sample_installed_plugin("kibitzer-stub-plugin", "0.1.0");
-        plugin.binary_path = binary_path.clone();
+        plugin.binary_path = binary_path.to_path_buf();
         let registry = Registry {
             plugins: vec![plugin],
         };

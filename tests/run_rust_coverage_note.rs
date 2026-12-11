@@ -1,12 +1,14 @@
 //! `kibitzer run` on a clean Rust-only directory: text mode prints the coverage note, `--json`
 //! prints a parseable object without it.
 
-use std::process::Command;
+#[path = "../src/test_dir.rs"]
+mod test_dir;
 
-fn clean_rust_dir() -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!("kibitzer-run-note-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+use std::process::Command;
+use test_dir::TestDir;
+
+fn clean_rust_dir() -> TestDir {
+    let dir = TestDir::new("kibitzer-run-note-");
     std::fs::write(dir.join("lib.rs"), "pub fn one() -> i32 {\n    1\n}\n").unwrap();
     dir
 }

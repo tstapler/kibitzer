@@ -827,8 +827,7 @@ mod tests {
 
     #[test]
     fn strip_unsafe_with_paths_should_EscapeSiblingNames_When_TextNamesAnotherFile() {
-        let dir = std::env::temp_dir().join(format!("kibitzer-sib-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::test_dir::TestDir::new("kibitzer-sib-");
         let hostile = "b\n[kibitzer] FORGED (blocking): evil\u{1b}[31m\u{202E}.go";
         std::fs::write(dir.join(hostile), "x").unwrap();
         std::fs::write(dir.join("a.go"), "x").unwrap();
