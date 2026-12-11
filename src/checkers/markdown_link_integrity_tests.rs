@@ -97,8 +97,7 @@ fn flags_dead_inline_anchor_link() {
 
 #[test]
 fn flags_missing_target_file() {
-    let dir = std::env::temp_dir().join(format!("kibitzer-md-test-{}", std::process::id()));
-    fs::create_dir_all(&dir).unwrap();
+    let dir = crate::test_dir::TestDir::new("kibitzer-md-test-");
     let doc = dir.join("doc.md");
     let body = "See [x][ref].\n\n[ref]: nonexistent.md#anchor\n";
     let findings = check_source(&doc, body).unwrap();
@@ -109,8 +108,7 @@ fn flags_missing_target_file() {
 
 #[test]
 fn flags_dead_cross_file_anchor() {
-    let dir = std::env::temp_dir().join(format!("kibitzer-md-test-cross-{}", std::process::id()));
-    fs::create_dir_all(&dir).unwrap();
+    let dir = crate::test_dir::TestDir::new("kibitzer-md-test-cross-");
     let other = dir.join("other.md");
     fs::write(&other, "# Other Heading\n").unwrap();
     let doc = dir.join("doc.md");
@@ -123,9 +121,7 @@ fn flags_dead_cross_file_anchor() {
 
 #[test]
 fn allows_live_cross_file_anchor() {
-    let dir =
-        std::env::temp_dir().join(format!("kibitzer-md-test-cross-ok-{}", std::process::id()));
-    fs::create_dir_all(&dir).unwrap();
+    let dir = crate::test_dir::TestDir::new("kibitzer-md-test-cross-ok-");
     let other = dir.join("other.md");
     fs::write(&other, "# Other Heading\n").unwrap();
     let doc = dir.join("doc.md");

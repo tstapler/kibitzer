@@ -1,0 +1,5 @@
+# A directory joined onto `temp_dir()` by hand is never removed when a test panics or a code path
+# returns early; leaked fixtures once filled a tmpfs /tmp.
+disallowed-methods = [
+    { path = "std::env::temp_dir", reason = "use test_dir::TestDir in tests or scratch::ScratchDir in the binary, which delete on drop" },
+]

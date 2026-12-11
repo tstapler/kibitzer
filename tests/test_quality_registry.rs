@@ -2,17 +2,19 @@
 //! off by default, opt-in through `.kibitzer/inspect.json`, typos fail at config load.
 #![allow(non_snake_case)]
 
-use std::path::{Path, PathBuf};
+#[path = "../src/test_dir.rs"]
+mod test_dir;
+
+use std::path::Path;
 use std::process::{Command, Output};
+use test_dir::TestDir;
 
 const VACUOUS_GO: &str =
     "package p\n\nimport \"testing\"\n\nfunc TestA(t *testing.T) {\n\tParse(\"\")\n}\n";
 const CLEAN_GO: &str = "package p\n\nimport \"testing\"\n\nfunc TestA(t *testing.T) {\n\tif Parse(\"\") == nil {\n\t\tt.Fatal(\"nil\")\n\t}\n}\n";
 
-fn temp_dir(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("kibitzer-tqreg-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+fn temp_dir(name: &str) -> TestDir {
+    let dir = TestDir::new(&format!("kibitzer-tqreg-{name}-"));
     let status = Command::new("git")
         .args(["init", "-q"])
         .current_dir(&dir)

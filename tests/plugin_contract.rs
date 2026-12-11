@@ -9,11 +9,15 @@
 //! local path, so a plain temp file plus a hand-built manifest JSON exercises the exact
 //! same downstream verify/place/register logic a real HTTPS install would.
 
+#[path = "../src/test_dir.rs"]
+mod test_dir;
+
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use test_dir::TestDir;
 
 #[cfg(all(target_arch = "aarch64", target_os = "macos"))]
 const CURRENT_TARGET_TRIPLE: &str = "aarch64-apple-darwin";
@@ -78,23 +82,16 @@ fn sibling_workspace_binary(name: &str) -> PathBuf {
 }
 
 struct TempRepo {
-    dir: PathBuf,
-    data_dir: PathBuf,
-    cache_dir: PathBuf,
+    dir: TestDir,
+    data_dir: TestDir,
+    cache_dir: TestDir,
 }
 
 impl TempRepo {
     fn new(name: &str) -> Self {
-        static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let unique = format!(
-            "{}-{name}-{}",
-            std::process::id(),
-            COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-        );
-        let dir = std::env::temp_dir().join(format!("kibitzer-plugin-contract-{unique}"));
-        let data_dir = std::env::temp_dir().join(format!("kibitzer-plugin-contract-data-{unique}"));
-        let cache_dir =
-            std::env::temp_dir().join(format!("kibitzer-plugin-contract-cache-{unique}"));
+        let dir = TestDir::new(&format!("kibitzer-plugin-contract-{name}-"));
+        let data_dir = TestDir::new(&format!("kibitzer-plugin-contract-data-{name}-"));
+        let cache_dir = TestDir::new(&format!("kibitzer-plugin-contract-cache-{name}-"));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::create_dir_all(&data_dir).unwrap();
         std::fs::create_dir_all(&cache_dir).unwrap();
@@ -274,14 +271,6 @@ impl TempRepo {
             manifest_path.to_str().unwrap(),
         ]);
         assert_eq!(code, 0, "stdout: {stdout}\nstderr: {stderr}");
-    }
-}
-
-impl Drop for TempRepo {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
-        let _ = std::fs::remove_dir_all(&self.data_dir);
-        let _ = std::fs::remove_dir_all(&self.cache_dir);
     }
 }
 

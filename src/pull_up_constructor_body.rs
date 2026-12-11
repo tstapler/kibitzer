@@ -28,7 +28,7 @@ impl ArchModelChecker for PullUpConstructorBodyChecker {
 mod tests {
     use super::*;
     use crate::arch_model::SymbolKind;
-    use crate::hierarchy_checks::fixtures::{edge, model, scratch_dir, sym};
+    use crate::hierarchy_checks::fixtures::{OnDisk, edge, model, scratch_dir, sym};
 
     fn build(
         ext: &str,
@@ -36,7 +36,7 @@ mod tests {
         src: (&str, &str),
         line: usize,
         end: usize,
-    ) -> ArchModel {
+    ) -> OnDisk {
         let dir = scratch_dir();
         let (fa, fb) = (dir.join(format!("A.{ext}")), dir.join(format!("B.{ext}")));
         std::fs::write(&fa, src.0).unwrap();
@@ -63,8 +63,11 @@ mod tests {
                 edge("pkg::B", "pkg::Base", true),
             ],
         );
-        m.repo_root = dir;
-        m
+        m.repo_root = dir.to_path_buf();
+        OnDisk {
+            model: m,
+            _dir: dir,
+        }
     }
 
     fn run(m: &ArchModel) -> Vec<ArchFinding> {
@@ -96,7 +99,7 @@ mod tests {
         assert!(run(&build("ts", ("run", "run"), (a, a), 2, 5)).is_empty());
     }
 
-    fn java_ctor_pair(a_sig: &str, b_sig: &str, body: &str) -> ArchModel {
+    fn java_ctor_pair(a_sig: &str, b_sig: &str, body: &str) -> OnDisk {
         let a = format!("class A {{\n  {a_sig} {{\n    {body}\n    this.x = x;\n  }}\n}}\n");
         let b = format!("class B {{\n  {b_sig} {{\n    {body}\n    this.x = x;\n  }}\n}}\n");
         build("java", ("A", "B"), (&a, &b), 2, 5)

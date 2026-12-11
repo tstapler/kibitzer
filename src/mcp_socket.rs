@@ -506,9 +506,8 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn bind_socket_should_BindPathAtTheLimit_And_RefuseLongerWithClearError() {
-        let dir = PathBuf::from(format!("/tmp/kbz-len-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        // Directly under /tmp: the test pads the path to an exact length.
+        let dir = crate::test_dir::TestDir::new_in(Path::new("/tmp"), "kbz-len-");
         let at_limit = path_of_len(&dir, MAX_SOCKET_PATH);
         let bound = bind_socket(&at_limit).unwrap();
         assert_eq!(mode(&at_limit), OWNER_ONLY_FILE);

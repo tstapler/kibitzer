@@ -561,11 +561,8 @@ fn ux_h10_finding_should_NameBothQuietPaths_When_AnyHookOrRunChecksFinding() {
 
 // ---------- pipeline behavior in hook mode (UX-H3, H6, H7, H9) ----------
 
-fn temp_repo(tag: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("kibitzer-tq-{tag}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
+fn temp_repo(tag: &str) -> crate::test_dir::TestDir {
+    crate::test_dir::TestDir::new(&format!("kibitzer-tq-{tag}-"))
 }
 
 fn hook_run(root: &Path, file: &Path, ranges: Option<&[(usize, usize)]>) -> Vec<CheckResult> {

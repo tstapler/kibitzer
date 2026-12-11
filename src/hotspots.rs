@@ -194,7 +194,7 @@ mod tests {
     }
 
     struct TempGitRepo {
-        dir: std::path::PathBuf,
+        dir: crate::test_dir::TestDir,
     }
 
     impl TempGitRepo {
@@ -230,12 +230,6 @@ mod tests {
             std::fs::remove_file(self.dir.join(rel_path)).unwrap();
             Self::run(&self.dir, &["rm", "-q", rel_path]);
             Self::run(&self.dir, &["commit", "-q", "-m", "remove"]);
-        }
-    }
-
-    impl Drop for TempGitRepo {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.dir);
         }
     }
 

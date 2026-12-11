@@ -127,11 +127,8 @@ pub fn open_bounded(path: &Path, max_input_bytes: u64) -> Result<std::fs::File, 
 mod tests {
     use super::*;
 
-    fn scratch(name: &str) -> PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("kibitzer-guard-{}-{name}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
+    fn scratch(name: &str) -> crate::test_dir::TestDir {
+        crate::test_dir::TestDir::new(&format!("kibitzer-guard-{name}-"))
     }
 
     #[cfg(unix)]
@@ -268,7 +265,7 @@ mod tests {
 mod malformed_corpus {
     use std::panic::{AssertUnwindSafe, catch_unwind};
     use std::path::{Path, PathBuf};
-    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::atomic::AtomicU64;
     use std::sync::mpsc;
     use std::time::Duration;
 
@@ -360,15 +357,10 @@ mod malformed_corpus {
         }
     }
 
-    fn scratch_dir() -> PathBuf {
+    fn scratch_dir() -> crate::test_dir::TestDir {
         static NEXT: AtomicU64 = AtomicU64::new(0);
-        let dir = std::env::temp_dir().join(format!(
-            "kibitzer-malformed-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
+
+        crate::test_dir::TestDir::new("kibitzer-malformed-")
     }
 
     /// Runs the adapter's file-level entry point; `true` when it returned `Ok`.

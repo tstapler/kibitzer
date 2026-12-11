@@ -819,8 +819,7 @@ mod tests {
     #[test]
     fn parse_should_NotReadLocalFile_When_DoctypeDeclaresExternalEntity() {
         // Given a local file that exists (holding a canary) and a path that does not
-        let dir = std::env::temp_dir().join(format!("kibitzer-pit-xxe-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::test_dir::TestDir::new("kibitzer-pit-xxe-");
         let existing = dir.join("secret.txt");
         std::fs::write(&existing, CANARY).unwrap();
         let missing = dir.join("does-not-exist.txt");

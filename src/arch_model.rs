@@ -1406,7 +1406,6 @@ mod tests {
     use super::*;
     use std::cell::Cell;
     use std::rc::Rc;
-    use std::sync::atomic::{AtomicU64, Ordering};
 
     /// Regression guard: `language_for_path` is a separate extension->Language table
     /// from `checker.rs`'s registry, verified independently by a real-world backtest
@@ -1434,16 +1433,8 @@ mod tests {
         );
     }
 
-    static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
-
-    fn tmp_dir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "kibitzer-arch-model-test-{}-{name}-{}",
-            std::process::id(),
-            TMP_COUNTER.fetch_add(1, Ordering::Relaxed)
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
+    fn tmp_dir(name: &str) -> crate::test_dir::TestDir {
+        crate::test_dir::TestDir::new(&format!("kibitzer-arch-model-test-{name}-"))
     }
 
     fn write_fixture(dir: &Path, rel: &str, contents: &str) -> PathBuf {
@@ -2557,13 +2548,13 @@ mod tests {
 
         let cache = ModelCache::new();
         let key = ModelCacheKey {
-            repo_root: dir.clone(),
+            repo_root: dir.to_path_buf(),
             include_private: false,
         };
         let calls = Rc::new(Cell::new(0));
 
         let calls1 = calls.clone();
-        let dir1 = dir.clone();
+        let dir1 = dir.to_path_buf();
         let first = cache
             .get_or_build(key.clone(), &files, move || {
                 calls1.set(calls1.get() + 1);
@@ -2572,7 +2563,7 @@ mod tests {
             .unwrap();
 
         let calls2 = calls.clone();
-        let dir2 = dir.clone();
+        let dir2 = dir.to_path_buf();
         let second = cache
             .get_or_build(key, &files, move || {
                 calls2.set(calls2.get() + 1);
@@ -2594,20 +2585,20 @@ mod tests {
 
         let cache = ModelCache::new();
         let key_a = ModelCacheKey {
-            repo_root: dir.clone(),
+            repo_root: dir.to_path_buf(),
             include_private: false,
         };
         let key_b = ModelCacheKey {
-            repo_root: dir.clone(),
+            repo_root: dir.to_path_buf(),
             include_private: true,
         };
 
-        let dir1 = dir.clone();
+        let dir1 = dir.to_path_buf();
         let first = cache
             .get_or_build(key_a, &files, move || Ok(empty_model(&dir1)))
             .unwrap();
 
-        let dir2 = dir.clone();
+        let dir2 = dir.to_path_buf();
         let second = cache
             .get_or_build(key_b, &files, move || {
                 let mut m = empty_model(&dir2);
@@ -2630,11 +2621,11 @@ mod tests {
 
         let cache = ModelCache::new();
         let key = ModelCacheKey {
-            repo_root: dir.clone(),
+            repo_root: dir.to_path_buf(),
             include_private: false,
         };
 
-        let dir1 = dir.clone();
+        let dir1 = dir.to_path_buf();
         let first = cache
             .get_or_build(key.clone(), &files, move || Ok(empty_model(&dir1)))
             .unwrap();
@@ -2642,7 +2633,7 @@ mod tests {
         // Changing the file's length changes its Stamp regardless of mtime resolution.
         std::fs::write(&file, "package pkg\n\nfunc A() {}\n// touched\n").unwrap();
 
-        let dir2 = dir.clone();
+        let dir2 = dir.to_path_buf();
         let second = cache
             .get_or_build(key, &files, move || Ok(empty_model(&dir2)))
             .unwrap();
@@ -2660,18 +2651,18 @@ mod tests {
 
         let cache = ModelCache::new();
         let key = ModelCacheKey {
-            repo_root: dir.clone(),
+            repo_root: dir.to_path_buf(),
             include_private: false,
         };
 
-        let dir1 = dir.clone();
+        let dir1 = dir.to_path_buf();
         let first = cache
             .get_or_build(key.clone(), std::slice::from_ref(&file_a), move || {
                 Ok(empty_model(&dir1))
             })
             .unwrap();
 
-        let dir2 = dir.clone();
+        let dir2 = dir.to_path_buf();
         let second = cache
             .get_or_build(key, &[file_a, file_b], move || Ok(empty_model(&dir2)))
             .unwrap();

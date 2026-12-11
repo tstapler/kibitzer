@@ -1,8 +1,8 @@
 //! Turns a mutated [`Workspace`] plus operation findings into a reviewable [`MovePlan`].
 
+use crate::scratch::ScratchDir;
 use std::collections::{BTreeSet, HashMap};
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::path::Path;
 use std::time::Duration;
 
 use super::ops::Findings;
@@ -23,42 +23,6 @@ type Source<'a> = (&'a str, &'a str);
 
 const GOFMT_TIMEOUT: Duration = Duration::from_secs(300);
 
-/// A private (0700) directory removed on drop.
-struct TempDir(PathBuf);
-
-impl TempDir {
-    fn new() -> std::io::Result<Self> {
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.subsec_nanos());
-        let mut builder = std::fs::DirBuilder::new();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::DirBuilderExt as _;
-            builder.mode(0o700);
-        }
-        loop {
-            let dir = std::env::temp_dir().join(format!(
-                "kibitzer-gofmt-{}-{nanos}-{}",
-                std::process::id(),
-                NEXT.fetch_add(1, Ordering::SeqCst)
-            ));
-            match builder.create(&dir) {
-                Ok(()) => return Ok(Self(dir)),
-                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-                Err(e) => return Err(e),
-            }
-        }
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
 /// Formats every source with ONE `gofmt -w` run over a private temp directory, instead of one
 /// process per file (a rename touching hundreds of importers would otherwise spawn hundreds).
 /// Results are keyed by the caller's id.
@@ -72,7 +36,7 @@ fn gofmt_batch(srcs: &[Source]) -> HashMap<String, Formatted> {
             out.insert((*id).to_string(), r());
         }
     };
-    let dir = match TempDir::new() {
+    let dir = match ScratchDir::new("kibitzer-gofmt-") {
         Ok(d) => d,
         Err(e) => {
             all(&mut out, &|| {
@@ -82,7 +46,7 @@ fn gofmt_batch(srcs: &[Source]) -> HashMap<String, Formatted> {
         }
     };
     for (i, (_, src)) in srcs.iter().enumerate() {
-        if let Err(e) = std::fs::write(dir.0.join(format!("{i}.go")), src) {
+        if let Err(e) = std::fs::write(dir.path().join(format!("{i}.go")), src) {
             all(&mut out, &|| {
                 Err(format!("cannot stage files for gofmt: {e}"))
             });
@@ -91,7 +55,7 @@ fn gofmt_batch(srcs: &[Source]) -> HashMap<String, Formatted> {
     }
     let run = exec::run(&exec::Spec {
         program: "gofmt",
-        args: &["-w".to_string(), dir.0.display().to_string()],
+        args: &["-w".to_string(), dir.path().display().to_string()],
         dir: Path::new("/"),
         timeout: GOFMT_TIMEOUT,
         env: EnvPolicy::Inherit,
@@ -100,7 +64,7 @@ fn gofmt_batch(srcs: &[Source]) -> HashMap<String, Formatted> {
         all(&mut out, &|| Ok(None)); // gofmt is not installed
         return out;
     }
-    let errors = gofmt_errors(&run.output, &dir.0);
+    let errors = gofmt_errors(&run.output, dir.path());
     if run.exit_code.is_none() || (run.exit_code != Some(0) && errors.is_empty()) {
         all(&mut out, &|| Err(run.output.trim().to_string()));
         return out;
@@ -108,7 +72,7 @@ fn gofmt_batch(srcs: &[Source]) -> HashMap<String, Formatted> {
     for (i, (id, _)) in srcs.iter().enumerate() {
         let r = match errors.get(&i) {
             Some(msg) => Err(msg.clone()),
-            None => std::fs::read_to_string(dir.0.join(format!("{i}.go")))
+            None => std::fs::read_to_string(dir.path().join(format!("{i}.go")))
                 .map(Some)
                 .map_err(|e| e.to_string()),
         };
@@ -441,23 +405,5 @@ mod tests {
         assert_eq!(e.len(), 2);
         assert!(e[&0].contains("<file>:2:5: expected ')'") && e[&0].contains("too many errors"));
         assert_eq!(e[&2], "<file>:1:1: x");
-    }
-
-    #[test]
-    fn the_temp_dir_is_private_and_removed() {
-        let path = {
-            let d = TempDir::new().unwrap();
-            assert!(d.0.is_dir());
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt as _;
-                assert_eq!(
-                    std::fs::metadata(&d.0).unwrap().permissions().mode() & 0o777,
-                    0o700
-                );
-            }
-            d.0.clone()
-        };
-        assert!(!path.exists());
     }
 }

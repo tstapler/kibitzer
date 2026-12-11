@@ -164,12 +164,9 @@ inventory::submit! {
 #[allow(non_snake_case)]
 mod tests {
     use std::path::{Path, PathBuf};
-    use std::sync::atomic::{AtomicUsize, Ordering};
 
     use crate::checker::run_checker_configured;
     use crate::git_cmd::git_command;
-
-    static COUNTER: AtomicUsize = AtomicUsize::new(0);
 
     fn git(dir: &Path, args: &[&str]) {
         let status = git_command(dir)
@@ -188,13 +185,8 @@ mod tests {
     }
 
     /// Commits `before` as `file`, then overwrites it with `after`; returns the file path.
-    fn repo_with(file: &str, before: &str, after: &str) -> (PathBuf, PathBuf) {
-        let dir = std::env::temp_dir().join(format!(
-            "kibitzer-apicompat-{}-{}",
-            std::process::id(),
-            COUNTER.fetch_add(1, Ordering::Relaxed)
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
+    fn repo_with(file: &str, before: &str, after: &str) -> (crate::test_dir::TestDir, PathBuf) {
+        let dir = crate::test_dir::TestDir::new("kibitzer-apicompat-");
         git(&dir, &["init", "-q"]);
         let path = dir.join(file);
         std::fs::write(&path, before).unwrap();
@@ -273,9 +265,7 @@ mod tests {
             )
             .is_empty()
         );
-        let dir =
-            std::env::temp_dir().join(format!("kibitzer-apicompat-new-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::test_dir::TestDir::new("kibitzer-apicompat-new-");
         git(&dir, &["init", "-q"]);
         let path = dir.join("new.go");
         std::fs::write(&path, "package a\nfunc F(){}\n").unwrap();
@@ -304,9 +294,7 @@ mod tests {
 mod sibling_tests {
     #[test]
     fn check_should_NotReportRemoval_When_GoSymbolMovedToSiblingFile() {
-        let dir =
-            std::env::temp_dir().join(format!("kibitzer-apicompat-move-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::test_dir::TestDir::new("kibitzer-apicompat-move-");
         let git = |args: &[&str]| {
             assert!(
                 crate::git_cmd::git_command(&dir)

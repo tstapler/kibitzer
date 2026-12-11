@@ -1,3 +1,4 @@
+use crate::scratch::ScratchDir;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -1132,7 +1133,7 @@ fn check_against_git_head(
 /// baseline also fails (pre-existing, not introduced by the current edit), or `None` if the
 /// baseline can't be determined (no HEAD, not a git repo, archive/tar failure, etc.).
 fn check_against_git_head_repo(check: &Check, repo_root: &Path) -> Option<bool> {
-    check_against_git_head_repo_in(check, repo_root, &std::env::temp_dir())
+    check_against_git_head_repo_in(check, repo_root, &crate::scratch::system_temp_dir())
 }
 
 /// `snapshot_base` is where the scratch snapshot is created; a test passes a private one so it
@@ -1142,37 +1143,22 @@ fn check_against_git_head_repo_in(
     repo_root: &Path,
     snapshot_base: &Path,
 ) -> Option<bool> {
-    let nonce = TMP_FILE_COUNTER.fetch_add(1, Ordering::Relaxed);
-    let snapshot_dir = snapshot_base.join(format!(
-        "kibitzer-head-snapshot-{}-{}",
-        std::process::id(),
-        nonce
-    ));
-    std::fs::create_dir_all(&snapshot_dir).ok()?;
+    let snapshot = ScratchDir::new_in(snapshot_base, "kibitzer-head-snapshot-").ok()?;
+    let snapshot_dir = snapshot.path();
 
     let mut archive_cmd = git_command(repo_root);
     archive_cmd.args(["archive", "HEAD"]);
-    let Some(archive) = bounded_output(archive_cmd, ARCHIVE_TIMEOUT) else {
-        let _ = std::fs::remove_dir_all(&snapshot_dir);
-        return None;
-    };
+    let archive = bounded_output(archive_cmd, ARCHIVE_TIMEOUT)?;
     if !archive.status.success() {
-        let _ = std::fs::remove_dir_all(&snapshot_dir);
         return None;
     }
 
-    let mut tar = match Command::new("tar")
+    let mut tar = Command::new("tar")
         .args(["-x", "-C"])
-        .arg(&snapshot_dir)
+        .arg(snapshot_dir)
         .stdin(Stdio::piped())
         .spawn()
-    {
-        Ok(tar) => tar,
-        Err(_) => {
-            let _ = std::fs::remove_dir_all(&snapshot_dir);
-            return None;
-        }
-    };
+        .ok()?;
     let write_ok = tar
         .stdin
         .take()
@@ -1180,7 +1166,6 @@ fn check_against_git_head_repo_in(
         .unwrap_or(false);
     let wait_ok = tar.wait().map(|s| s.success()).unwrap_or(false);
     if !write_ok || !wait_ok {
-        let _ = std::fs::remove_dir_all(&snapshot_dir);
         return None;
     }
 
@@ -1188,14 +1173,12 @@ fn check_against_git_head_repo_in(
         .command
         .as_deref()
         .expect("config-load validation guarantees command is set when checker is not");
-    let cmd_str = substitute_command(command, &snapshot_dir, None);
+    let cmd_str = substitute_command(command, snapshot_dir, None);
     let result = Command::new("sh")
         .arg("-c")
         .arg(&cmd_str)
-        .current_dir(&snapshot_dir)
+        .current_dir(snapshot_dir)
         .output();
-
-    let _ = std::fs::remove_dir_all(&snapshot_dir);
 
     Some(result.ok()?.status.success())
 }
@@ -1359,37 +1342,22 @@ fn check_native_against_git_head_repo(
 ) -> Option<bool> {
     let any_checker = lookup_any_architecture_checker(arch_name)?;
 
-    let nonce = TMP_FILE_COUNTER.fetch_add(1, Ordering::Relaxed);
-    let snapshot_dir = std::env::temp_dir().join(format!(
-        "kibitzer-arch-head-snapshot-{}-{}",
-        std::process::id(),
-        nonce
-    ));
-    std::fs::create_dir_all(&snapshot_dir).ok()?;
+    let snapshot = ScratchDir::new("kibitzer-arch-head-snapshot-").ok()?;
+    let snapshot_dir = snapshot.path();
 
     let mut archive_cmd = git_command(repo_root);
     archive_cmd.args(["archive", "HEAD"]);
-    let Some(archive) = bounded_output(archive_cmd, ARCHIVE_TIMEOUT) else {
-        let _ = std::fs::remove_dir_all(&snapshot_dir);
-        return None;
-    };
+    let archive = bounded_output(archive_cmd, ARCHIVE_TIMEOUT)?;
     if !archive.status.success() {
-        let _ = std::fs::remove_dir_all(&snapshot_dir);
         return None;
     }
 
-    let mut tar = match Command::new("tar")
+    let mut tar = Command::new("tar")
         .args(["-x", "-C"])
-        .arg(&snapshot_dir)
+        .arg(snapshot_dir)
         .stdin(Stdio::piped())
         .spawn()
-    {
-        Ok(tar) => tar,
-        Err(_) => {
-            let _ = std::fs::remove_dir_all(&snapshot_dir);
-            return None;
-        }
-    };
+        .ok()?;
     let write_ok = tar
         .stdin
         .take()
@@ -1397,41 +1365,35 @@ fn check_native_against_git_head_repo(
         .unwrap_or(false);
     let wait_ok = tar.wait().map(|s| s.success()).unwrap_or(false);
     if !write_ok || !wait_ok {
-        let _ = std::fs::remove_dir_all(&snapshot_dir);
         return None;
     }
 
-    let files = walk_and_collect_files(&snapshot_dir).ok();
-    let result = files.and_then(|files| match any_checker {
-        AnyArchitectureChecker::Import(checker) => {
-            crate::import_graph::build(&snapshot_dir, &files)
-                .ok()
-                .and_then(|graph| {
-                    let model =
-                        model_for_import_checker(checker.as_ref(), &snapshot_dir, &files).ok()?;
-                    Some(
-                        checker
-                            .check(&graph, arch_config, model.as_ref())
-                            .is_empty(),
-                    )
-                })
-        }
+    let files = walk_and_collect_files(snapshot_dir).ok();
+
+    files.and_then(|files| match any_checker {
+        AnyArchitectureChecker::Import(checker) => crate::import_graph::build(snapshot_dir, &files)
+            .ok()
+            .and_then(|graph| {
+                let model =
+                    model_for_import_checker(checker.as_ref(), snapshot_dir, &files).ok()?;
+                Some(
+                    checker
+                        .check(&graph, arch_config, model.as_ref())
+                        .is_empty(),
+                )
+            }),
         AnyArchitectureChecker::Model(checker) => {
-            build_arch_model_for_check(&snapshot_dir, &files, checker.needs_private_symbols())
+            build_arch_model_for_check(snapshot_dir, &files, checker.needs_private_symbols())
                 .ok()
                 .map(|model| checker.check(&model, arch_config).is_empty())
         }
         AnyArchitectureChecker::Declaration(checker) => {
             let components = arch_config.effective_components();
-            crate::declarations::build(&snapshot_dir, &files, &components)
+            crate::declarations::build(snapshot_dir, &files, &components)
                 .ok()
                 .map(|graph| checker.check(&graph, arch_config).is_empty())
         }
-    });
-
-    let _ = std::fs::remove_dir_all(&snapshot_dir);
-
-    result
+    })
 }
 
 struct DiffHunk {

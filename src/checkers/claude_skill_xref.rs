@@ -103,7 +103,7 @@ mod tests {
 
     /// A tree with skills `alpha`, flat `flat`, and namespaced `ns:sub`; returns a path to
     /// a command file inside it.
-    fn tree() -> std::path::PathBuf {
+    fn tree() -> crate::test_dir::TestDir {
         let root = scratch_dir("xref");
         let skills = root.join(".claude/skills");
         for rel in ["alpha/SKILL.md", "ns/skills/sub/SKILL.md"] {
@@ -112,7 +112,7 @@ mod tests {
         }
         std::fs::write(skills.join("flat.md"), "x").unwrap();
         std::fs::create_dir_all(root.join(".claude/commands")).unwrap();
-        root.join(".claude/commands/cmd.md")
+        root.child(".claude/commands/cmd.md")
     }
 
     fn run(checker: &ClaudeSkillXrefChecker, file: &Path, src: &str) -> Vec<(usize, String)> {

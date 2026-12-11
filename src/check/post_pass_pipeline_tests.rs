@@ -10,8 +10,7 @@ use std::sync::atomic::Ordering;
 #[test]
 fn run_checks_for_trigger_should_EmitBlockingSuppressedAdvisory_When_AddedDirectiveSilencesBlocking()
  {
-    let dir = std::env::temp_dir().join(format!("kibitzer-post-pass-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = crate::test_dir::TestDir::new("kibitzer-post-pass-");
     let file = dir.join("notes.md");
     std::fs::write(
         &file,
@@ -68,14 +67,12 @@ struct Hook {
 }
 
 fn run_hook(name: &str, source: &str, changed: Option<&[(usize, usize)]>) -> Hook {
-    let dir =
-        std::env::temp_dir().join(format!("kibitzer-post-pass-{name}-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = crate::test_dir::TestDir::new(&format!("kibitzer-post-pass-{name}-"));
     let file = dir.join("x.go");
     std::fs::write(&file, source).unwrap();
     let run_ctx = RunContext::default();
     // Default checks include the stateful index checkers; keep them off the real cache.
-    let _isolation = crate::backtest::IndexIsolation::new();
+    let _isolation = crate::backtest::IndexIsolation::new().unwrap();
     let results = crate::check::run_checks_for_trigger(
         &crate::config::default_checks(),
         "PostToolUse",

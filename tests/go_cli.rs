@@ -1,8 +1,12 @@
 //! CLI-contract tests for `kibitzer go package-focus` and `kibitzer go build-cost`,
 //! spawning the real built binary against the dogfood Go fixtures.
 
+#[path = "../src/test_dir.rs"]
+mod test_dir;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+use test_dir::TestDir;
 
 const MIXED: &str = "mixed_concerns";
 const PACKAGE: &str = "package";
@@ -122,8 +126,7 @@ fn build_cost_exits_zero_with_a_summary_or_a_diagnostic() {
 
 #[test]
 fn package_focus_honors_the_configured_type_node_cap() {
-    let dir = std::env::temp_dir().join(format!("kibitzer-go-cli-cap-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    let dir = TestDir::new("kibitzer-go-cli-cap-");
     std::fs::create_dir_all(dir.join(MIXED)).unwrap();
     std::fs::create_dir_all(dir.join(".kibitzer")).unwrap();
     std::fs::copy(fixtures().join("go.mod"), dir.join("go.mod")).unwrap();

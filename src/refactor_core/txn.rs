@@ -812,11 +812,9 @@ fn swap(wal: &Wal, changes: &[Change], rename: Rename) -> Result<()> {
 mod tests {
     use super::*;
 
-    fn scratch(tag: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("kibitzer-txn-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(&d).unwrap();
-        d.canonicalize().unwrap()
+    fn scratch(tag: &str) -> crate::test_dir::TestDir {
+        let d = crate::test_dir::TestDir::new(&format!("kibitzer-txn-{tag}-"));
+        d.canonical()
     }
 
     fn put(path: PathBuf, text: &str) -> Change {
@@ -1023,7 +1021,7 @@ mod tests {
     #[test]
     fn a_symlinked_backup_and_a_mismatched_temp_are_refused() {
         let root = scratch("hostile-backup");
-        let secret = scratch("hostile-secret").join("key");
+        let secret = scratch("hostile-secret").child("key");
         std::fs::write(&secret, "SECRET").unwrap();
         std::fs::write(root.join("a.go"), "package a\n").unwrap();
         std::fs::write(root.join("victim.go"), "keep me\n").unwrap();
@@ -1232,7 +1230,7 @@ mod tests {
     #[test]
     fn a_symlink_planted_at_the_temp_name_is_replaced_not_followed() {
         let root = scratch("temp-symlink");
-        let outside = scratch("temp-outside").join("target");
+        let outside = scratch("temp-outside").child("target");
         std::fs::write(&outside, "UNTOUCHED").unwrap();
         std::fs::write(root.join("a"), "old").unwrap();
         std::os::unix::fs::symlink(&outside, root.join(".a.kibitzer-tmp")).unwrap();
@@ -1331,7 +1329,7 @@ mod tests {
         let root = scratch("lock");
         let first = session(&root).unwrap();
         let (tx, rx) = std::sync::mpsc::channel();
-        let r2 = root.clone();
+        let r2 = root.to_path_buf();
         let t = std::thread::spawn(move || {
             let _second = session(&r2).unwrap();
             tx.send(()).unwrap();

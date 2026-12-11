@@ -304,18 +304,20 @@ mod tests {
     use crate::arch_model::{PackageNode, PruningSummary, TypeRelationKind};
     use std::path::PathBuf;
 
-    fn write_files(label: &str, files: &[(&str, &str)]) -> Vec<PathBuf> {
-        let dir = std::env::temp_dir().join(format!("kibitzer-tsc-{}-{label}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        files
+    fn write_files(
+        label: &str,
+        files: &[(&str, &str)],
+    ) -> (crate::test_dir::TestDir, Vec<PathBuf>) {
+        let dir = crate::test_dir::TestDir::new(&format!("kibitzer-tsc-{label}-"));
+        let paths = files
             .iter()
             .map(|(name, body)| {
                 let p = dir.join(name);
                 std::fs::write(&p, body).unwrap();
                 p
             })
-            .collect()
+            .collect();
+        (dir, paths)
     }
 
     fn model(files: Vec<PathBuf>, type_edges: Vec<TypeRelationEdge>) -> ArchModel {
@@ -340,7 +342,7 @@ mod tests {
     }
 
     fn run(label: &str, files: &[(&str, &str)], edges: Vec<TypeRelationEdge>) -> Vec<ArchFinding> {
-        let paths = write_files(label, files);
+        let (_dir, paths) = write_files(label, files);
         TypeSwitchClusteringChecker.check(&model(paths, edges), &ArchitectureConfig::default())
     }
 

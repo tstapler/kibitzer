@@ -500,9 +500,8 @@ mod tests {
         assert!(TestCodeProfile::for_path(Path::new("a/foo_test.go")).is_some());
     }
 
-    fn repo_with_helpers(tag: &str, check_name: &str, options: &str) -> std::path::PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("kibitzer-test-code-{tag}-{}", std::process::id()));
+    fn repo_with_helpers(tag: &str, check_name: &str, options: &str) -> crate::test_dir::TestDir {
+        let dir = crate::test_dir::TestDir::new(&format!("kibitzer-test-code-{tag}-"));
         std::fs::create_dir_all(dir.join(".kibitzer")).unwrap();
         let json = format!(
             r#"{{"checks":[{{"name":"{check_name}","checker":"x","severity":"advisory","options":{options}}}]}}"#

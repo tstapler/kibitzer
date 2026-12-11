@@ -36,12 +36,7 @@ fn write_zero_match_only_fixture(dir: &Path) {
 
 #[test]
 fn component_deps_flags_zero_match_component_as_advisory_even_when_check_is_blocking() {
-    let dir = std::env::temp_dir().join(format!(
-        "kibitzer-findings-wiring-test-{}-{}",
-        std::process::id(),
-        TMP_FILE_COUNTER.fetch_add(1, Ordering::Relaxed)
-    ));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = crate::test_dir::TestDir::new("kibitzer-findings-wiring-test-");
     write_zero_match_only_fixture(&dir);
 
     let arch_config = ArchitectureConfig {

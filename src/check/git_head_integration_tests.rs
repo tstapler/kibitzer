@@ -2,17 +2,12 @@ use super::*;
 use crate::config::Severity;
 
 struct TempRepo {
-    dir: PathBuf,
+    dir: crate::test_dir::TestDir,
 }
 
 impl TempRepo {
     fn new(name: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!(
-            "kibitzer-check-test-{}-{name}-{}",
-            std::process::id(),
-            TMP_FILE_COUNTER.fetch_add(1, Ordering::Relaxed)
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::test_dir::TestDir::new(&format!("kibitzer-check-test-{name}-"));
         run(&dir, &["init", "-q"]);
         run(&dir, &["config", "user.email", "test@example.com"]);
         run(&dir, &["config", "user.name", "test"]);
@@ -35,12 +30,6 @@ impl TempRepo {
 
     fn path(&self, rel_path: &str) -> PathBuf {
         self.dir.join(rel_path)
-    }
-}
-
-impl Drop for TempRepo {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 
@@ -227,7 +216,7 @@ fn repo_wide_baseline_concurrent_calls_do_not_interfere() {
 
     let handles: Vec<_> = (0..8)
         .map(|_| {
-            let dir = repo.dir.clone();
+            let dir = repo.dir.to_path_buf();
             std::thread::spawn(move || {
                 check_against_git_head_repo(&repo_wide_bad_marker_check(), &dir)
             })
@@ -241,16 +230,14 @@ fn repo_wide_baseline_concurrent_calls_do_not_interfere() {
 
 #[test]
 fn repo_wide_baseline_cleans_up_snapshot_dir_when_archive_fails_to_spawn() {
-    let pid = std::process::id();
     // A private base dir: the shared temp dir also holds snapshots other tests are mid-way
     // through creating, which a before/after listing would misreport as leaks.
-    let base = std::env::temp_dir().join(format!("kibitzer-snapshot-leak-test-{pid}"));
-    let _ = std::fs::remove_dir_all(&base);
-    std::fs::create_dir_all(&base).unwrap();
+    let base = crate::test_dir::TestDir::new("kibitzer-snapshot-leak-test-");
     // A nonexistent repo_root makes `Command::current_dir` fail at the OS level before
     // `git` even execs, exercising the same "archive command fails to spawn" path a
     // missing `git` binary would hit.
-    let missing_repo_root = std::env::temp_dir().join(format!("kibitzer-does-not-exist-{pid}"));
+    let missing_repo_root =
+        crate::test_dir::TestDir::new("kibitzer-does-not-exist-").child("missing");
     let result =
         check_against_git_head_repo_in(&repo_wide_bad_marker_check(), &missing_repo_root, &base);
     assert_eq!(result, None);
@@ -260,7 +247,6 @@ fn repo_wide_baseline_cleans_up_snapshot_dir_when_archive_fails_to_spawn() {
         .filter_map(|e| e.ok())
         .map(|e| e.path())
         .collect();
-    let _ = std::fs::remove_dir_all(&base);
     assert!(
         leaked.is_empty(),
         "check_against_git_head_repo leaked a snapshot dir on spawn failure: {leaked:?}"

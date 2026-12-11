@@ -28,12 +28,12 @@ impl ArchModelChecker for PullUpMethodChecker {
 mod tests {
     use super::*;
     use crate::arch_model::SymbolKind;
-    use crate::hierarchy_checks::fixtures::{edge, model, scratch_dir, sym};
+    use crate::hierarchy_checks::fixtures::{OnDisk, edge, model, scratch_dir, sym};
 
     const GO_A: &str = "package pkg\n\nfunc (a *A) Do() {\n\ta.n++\n\ta.log()\n}\n";
     const GO_B: &str = "package pkg\n\nfunc (b *B) Do() {\n\tb.n++\n\tb.log()\n}\n";
 
-    fn build(src_a: &str, src_b: &str, with_end: bool, base_has_method: bool) -> ArchModel {
+    fn build(src_a: &str, src_b: &str, with_end: bool, base_has_method: bool) -> OnDisk {
         let dir = scratch_dir();
         let (fa, fb) = (dir.join("a.go"), dir.join("b.go"));
         std::fs::write(&fa, src_a).unwrap();
@@ -68,10 +68,13 @@ mod tests {
                 edge("pkg::B", "pkg::Base", true),
             ],
         );
-        m.repo_root = dir;
+        m.repo_root = dir.to_path_buf();
         m.struct_field_names
             .insert("pkg::Base".into(), ["n".to_string()].into());
-        m
+        OnDisk {
+            model: m,
+            _dir: dir,
+        }
     }
 
     fn run(m: &ArchModel) -> Vec<ArchFinding> {
@@ -198,7 +201,7 @@ mod tests {
     /// Two TypeScript siblings of `pkg::Base` (`pkg::A` and `<second_pkg>::<second>`) with a
     /// `Do` method whose body is `body_line` plus a fixed second line. Non-Go on purpose: the
     /// Go package guard must not be what explains a silent result.
-    fn ts_siblings(second_pkg: &str, second: &str, body_line: &str) -> ArchModel {
+    fn ts_siblings(second_pkg: &str, second: &str, body_line: &str) -> OnDisk {
         use crate::hierarchy_checks::fixtures::model_pkgs;
         let dir = scratch_dir();
         let src = format!("class X {{\n  Do() {{\n    {body_line}\n    this.log();\n  }}\n}}\n");
@@ -234,8 +237,11 @@ mod tests {
             edge("pkg::A", "pkg::Base", true),
             edge(&format!("{second_pkg}::{second}"), "pkg::Base", true),
         ];
-        m.repo_root = dir;
-        m
+        m.repo_root = dir.to_path_buf();
+        OnDisk {
+            model: m,
+            _dir: dir,
+        }
     }
 
     #[test]

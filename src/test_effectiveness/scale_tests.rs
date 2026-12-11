@@ -9,7 +9,7 @@
 
 use std::collections::BTreeMap;
 use std::io::{BufWriter, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -76,7 +76,7 @@ fn measure<T>(label: &str, f: impl FnOnce() -> T) -> (T, u64, Duration) {
 }
 
 /// A temp directory removed on drop, including when an assertion panics.
-struct TempTree(PathBuf);
+struct TempTree(crate::test_dir::TestDir);
 
 impl TempTree {
     fn new(label: &str) -> Self {
@@ -85,12 +85,6 @@ impl TempTree {
 
     fn path(&self) -> &Path {
         &self.0
-    }
-}
-
-impl Drop for TempTree {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 

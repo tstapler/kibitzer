@@ -1,11 +1,12 @@
 use super::*;
 use crate::arch_model::{PruneConfig, build_model_from_files};
+use crate::hierarchy_checks::fixtures::OnDisk;
 use std::path::PathBuf;
 
 const MIXED_DECODE: &str = "package pkg\n\ntype Decoder struct{ pos int }\ntype Token struct{ kind string }\nfunc (d *Decoder) Next() int { d.pos++; return d.pos }\nfunc (t *Token) Kind() string { return t.kind }\nfunc ReadToken(d *Decoder, t *Token) string { d.Next(); return t.Kind() }\n";
 const MIXED_STORE: &str = "package pkg\n\ntype Store struct{ rows []string }\ntype Record struct{ id string }\nfunc (s *Store) Put(r *Record) { s.rows = append(s.rows, r.ID()) }\nfunc (r *Record) ID() string { return r.id }\nfunc Save(s *Store, r *Record) { s.Put(r) }\n";
 
-fn model_of(label: &str, files: &[(&str, &str)]) -> ArchModel {
+fn model_of(label: &str, files: &[(&str, &str)]) -> OnDisk {
     let dir = crate::test_support::unique_temp_dir(label);
     std::fs::write(dir.join("go.mod"), "module example.test/app\n\ngo 1.21\n").unwrap();
     let paths: Vec<PathBuf> = files
@@ -17,14 +18,15 @@ fn model_of(label: &str, files: &[(&str, &str)]) -> ArchModel {
             path
         })
         .collect();
-    build_model_from_files(
+    let model = build_model_from_files(
         &dir,
         &paths,
         &PruneConfig {
             include_private: true,
         },
     )
-    .unwrap()
+    .unwrap();
+    OnDisk { model, _dir: dir }
 }
 
 fn fixture_model(package: &str) -> ArchModel {

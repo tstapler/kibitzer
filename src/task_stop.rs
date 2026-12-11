@@ -332,7 +332,6 @@ fn predates_git_head(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicUsize, Ordering};
 
     fn tool_use_line(name: &str, file_path: &str) -> String {
         serde_json::json!({
@@ -342,13 +341,8 @@ mod tests {
         .to_string()
     }
 
-    fn tmp_path(name: &str) -> PathBuf {
-        static COUNTER: AtomicUsize = AtomicUsize::new(0);
-        let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-        std::env::temp_dir().join(format!(
-            "kibitzer-task-stop-test-{}-{name}-{n}",
-            std::process::id()
-        ))
+    fn tmp_path(name: &str) -> crate::test_dir::TestDir {
+        crate::test_dir::TestDir::new("kibitzer-task-stop-test-").child(name)
     }
 
     #[test]
@@ -508,7 +502,11 @@ mod tests {
         let handles: Vec<_> = transcripts
             .iter()
             .map(|transcript| {
-                let (dir, offsets, transcript) = (dir.clone(), offsets.clone(), transcript.clone());
+                let (dir, offsets, transcript) = (
+                    dir.to_path_buf(),
+                    offsets.to_path_buf(),
+                    transcript.to_path_buf(),
+                );
                 std::thread::spawn(move || {
                     run_stop_hook_with_offsets_dir(&dir, Some(&transcript), &offsets).unwrap()
                 })

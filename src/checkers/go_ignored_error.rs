@@ -252,7 +252,7 @@ mod tests {
     /// module root and the path of a `main.go` file (not yet written) the caller
     /// should check against.
     struct TempModule {
-        root: std::path::PathBuf,
+        root: crate::test_dir::TestDir,
     }
 
     impl TempModule {
@@ -289,12 +289,6 @@ mod tests {
             IgnoredErrorChecker
                 .check(&self.root.join("main.go"), &ctx)
                 .unwrap()
-        }
-    }
-
-    impl Drop for TempModule {
-        fn drop(&mut self) {
-            std::fs::remove_dir_all(&self.root).ok();
         }
     }
 

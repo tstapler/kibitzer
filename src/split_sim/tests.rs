@@ -376,7 +376,7 @@ fn affected_importers(repo: &Path, package_dir: &str, package_key: &str) -> Vec<
     pkgs
 }
 
-fn committed_copy(fixture: &str) -> PathBuf {
+fn committed_copy(fixture: &str) -> crate::test_dir::TestDir {
     let dir = crate::test_support::unique_temp_dir(&format!("split-sim-gt-{fixture}"));
     copy_tree(&fixture_dir(fixture), &dir);
     git(&dir, &["init", "-q"]);
@@ -449,9 +449,11 @@ fn reverse_dep_counts_match_affected_after_the_real_split_fanout_split() {
 }
 
 /// Copies `cycle-creating` into a fresh temp dir and adds the given `lib/` files.
-fn fixture_with_extra_lib_files(tag: &str, extra: &[(&str, &str)]) -> (PathBuf, ArchModel) {
-    let dir = std::env::temp_dir().join(format!("kibitzer-splitsim-{tag}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+fn fixture_with_extra_lib_files(
+    tag: &str,
+    extra: &[(&str, &str)],
+) -> (crate::test_dir::TestDir, ArchModel) {
+    let dir = crate::test_dir::TestDir::new(&format!("kibitzer-splitsim-{tag}-"));
     std::fs::create_dir_all(dir.join("lib")).unwrap();
     let src = fixture_dir("cycle-creating");
     std::fs::copy(src.join("go.mod"), dir.join("go.mod")).unwrap();
@@ -545,9 +547,8 @@ fn cycle_edge_symbols_are_capped_with_an_omitted_count() {
     assert_eq!(full.cycles[0].edges[0].symbols_omitted, 0);
 }
 
-fn lib_model(tag: &str, files: &[(&str, &str)]) -> (PathBuf, ArchModel) {
-    let dir = std::env::temp_dir().join(format!("kibitzer-suggest-{tag}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+fn lib_model(tag: &str, files: &[(&str, &str)]) -> (crate::test_dir::TestDir, ArchModel) {
+    let dir = crate::test_dir::TestDir::new(&format!("kibitzer-suggest-{tag}-"));
     std::fs::create_dir_all(dir.join("lib")).unwrap();
     std::fs::write(dir.join("go.mod"), "module ex.com/ss\n\ngo 1.21\n").unwrap();
     for (name, body) in files {
@@ -748,7 +749,11 @@ const GENERIC_TYPES: [(&str, &str); 2] = [
     ),
 ];
 
-fn generic_stack_model(tag: &str, params: &str, method: &str) -> (PathBuf, ArchModel) {
+fn generic_stack_model(
+    tag: &str,
+    params: &str,
+    method: &str,
+) -> (crate::test_dir::TestDir, ArchModel) {
     lib_model(
         tag,
         &[
@@ -908,7 +913,10 @@ const ALPHA: &str = "package lib\n\ntype Alpha struct{ n int }\n\nfunc (a *Alpha
 const BETA: &str = "package lib\n\ntype Beta struct{ n int }\n\nfunc (b *Beta) B() {}\n";
 
 /// Suggests splits of `alpha.go` + `beta.go` plus `extra`, so there are always two groups.
-fn suggest_with(tag: &str, extra: &[(&str, &str)]) -> (PathBuf, ArchModel, suggest::SuggestResult) {
+fn suggest_with(
+    tag: &str,
+    extra: &[(&str, &str)],
+) -> (crate::test_dir::TestDir, ArchModel, suggest::SuggestResult) {
     let mut files = vec![("alpha.go", ALPHA), ("beta.go", BETA)];
     files.extend_from_slice(extra);
     let (dir, m) = lib_model(tag, &files);
