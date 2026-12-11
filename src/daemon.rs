@@ -224,8 +224,7 @@ fn handle_conn(stream: UnixStream, cache: &Arc<Mutex<Cache>>, cache_path: &Path)
                 };
                 writeln!(writer, "{}", serde_json::to_string(&ack)?)?;
                 writer.flush()?;
-                crate::scratch::remove_all_before_exit();
-                std::process::exit(0);
+                crate::scratch::exit(0);
             }
             Ok(Request::RunChecks {
                 cwd,

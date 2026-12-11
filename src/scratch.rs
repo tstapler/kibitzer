@@ -1,5 +1,5 @@
 //! Temp directories for the shipped binary. Each is removed on drop (every return path and
-//! panics), and by [`remove_all_before_exit`] where `process::exit` would skip destructors.
+//! panics), and by [`exit`] where `process::exit` would skip destructors.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
@@ -33,8 +33,12 @@ impl ScratchDir {
             use std::os::unix::fs::PermissionsExt as _;
             builder.permissions(std::fs::Permissions::from_mode(0o700));
         }
+        // A `TMPDIR` that doesn't exist yet is created rather than failing the check.
+        std::fs::create_dir_all(base)?;
+        // Locked across creation so `exit` can't sweep between the mkdir and the registration.
+        let mut registry = live();
         let dir = builder.tempdir_in(base)?;
-        live().push(dir.path().to_path_buf());
+        registry.push(dir.path().to_path_buf());
         Ok(Self(dir))
     }
 
@@ -45,21 +49,30 @@ impl ScratchDir {
 
 impl Drop for ScratchDir {
     fn drop(&mut self) {
+        // Delete while still registered, so an `exit` mid-delete finishes the job.
+        let _ = std::fs::remove_dir_all(self.0.path());
         live().retain(|p| p != self.0.path());
     }
 }
 
-/// Removes every live scratch directory. Call right before `std::process::exit` in a process
-/// whose other threads may still hold one.
-pub(crate) fn remove_all_before_exit() {
-    remove_live_under(Path::new("/"));
+/// `std::process::exit` after removing every live scratch directory. The registry stays locked,
+/// so other threads can't create a new one, or act on one that vanished, before the process ends.
+pub(crate) fn exit(code: i32) -> ! {
+    let mut registry = live();
+    remove_under(&mut registry, Path::new("/"));
+    std::process::exit(code);
 }
 
-fn remove_live_under(base: &Path) {
-    live().retain(|p| {
+fn remove_under(registry: &mut Vec<PathBuf>, base: &Path) {
+    registry.retain(|p| {
         let doomed = p.starts_with(base);
         if doomed {
-            let _ = std::fs::remove_dir_all(p);
+            // Retried because a child process may still be writing into the directory.
+            for _ in 0..3 {
+                if std::fs::remove_dir_all(p).is_ok() || !p.exists() {
+                    break;
+                }
+            }
         }
         !doomed
     });
@@ -88,8 +101,15 @@ mod tests {
         let base = TestDir::new("kibitzer-scratch-exit-");
         let held = ScratchDir::new_in(&base, "s-").unwrap();
         // Scoped to `base` so scratch dirs held by concurrently running tests survive.
-        remove_live_under(&base);
+        remove_under(&mut live(), &base);
         assert!(!held.path().exists());
+    }
+
+    #[test]
+    fn scratch_dir_should_BeCreated_When_BaseDoesNotExistYet() {
+        let parent = TestDir::new("kibitzer-scratch-base-");
+        let dir = ScratchDir::new_in(&parent.join("missing"), "s-").unwrap();
+        assert!(dir.path().is_dir());
     }
 
     #[cfg(unix)]

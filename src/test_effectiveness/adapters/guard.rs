@@ -265,7 +265,6 @@ mod tests {
 mod malformed_corpus {
     use std::panic::{AssertUnwindSafe, catch_unwind};
     use std::path::{Path, PathBuf};
-    use std::sync::atomic::AtomicU64;
     use std::sync::mpsc;
     use std::time::Duration;
 
@@ -358,8 +357,6 @@ mod malformed_corpus {
     }
 
     fn scratch_dir() -> crate::test_dir::TestDir {
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-
         crate::test_dir::TestDir::new("kibitzer-malformed-")
     }
 

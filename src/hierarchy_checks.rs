@@ -171,7 +171,6 @@ pub(crate) mod fixtures {
     use std::collections::BTreeMap;
     use std::path::PathBuf;
 
-    /// Fresh scratch dir (no "test" path component: `is_test_file` would skip it).
     /// A model plus the temp dir holding the sources it points at.
     pub struct OnDisk {
         pub model: ArchModel,
@@ -191,6 +190,7 @@ pub(crate) mod fixtures {
         }
     }
 
+    /// Fresh scratch dir (no "test" path component: `is_test_file` would skip it).
     pub fn scratch_dir() -> crate::test_dir::TestDir {
         crate::test_dir::TestDir::new("kib-hier-")
     }

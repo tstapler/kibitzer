@@ -16,9 +16,6 @@ fn primitive_obsession_check() -> Check {
     }
 }
 
-// Predates `test_support::unique_temp_dir` and stays on its own atomic-counter
-// scheme rather than migrating: it's already collision-resistant even under
-// parallel test threads, which nanosecond-timestamp uniqueness alone is not.
 fn tmp_dir(name: &str) -> crate::test_dir::TestDir {
     crate::test_dir::TestDir::new(&format!("kibitzer-native-check-test-{name}-"))
 }
