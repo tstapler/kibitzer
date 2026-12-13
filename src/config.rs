@@ -212,6 +212,10 @@ pub struct ArchitectureConfig {
     /// (even to `[]`) to replace that default outright.
     #[serde(default)]
     pub parameter_object_suppress: Option<Vec<(String, String)>>,
+    /// Type-node count above which `go-package-focus` skips type clustering and emits the
+    /// file-level fallback instead. Unset means `go_package_focus::DEFAULT_MAX_TYPE_NODES` (60).
+    #[serde(default)]
+    pub go_package_focus_max_type_nodes: Option<usize>,
 }
 
 /// Hardcoded, portable Go-ecosystem bail-out globs `affected.rs` always checks, on top
@@ -778,11 +782,13 @@ pub fn default_checks() -> Vec<Check> {
         .chain(hierarchy_checks())
         .chain(go_exception_checks())
         .chain(java_exception_checks())
+        .chain(rust_checks())
         .chain(file_size_checks())
         .chain(syntax_rules_checks())
         .chain(comment_quality_checks())
         .chain(prose_checks())
         .chain(claude_kb_checks())
+        .chain(api_compat_checks())
         .collect()
 }
 
@@ -914,6 +920,68 @@ fn hierarchy_checks() -> Vec<Check> {
         whole_repo_check("remove-subclass", "remove-subclass"),
         whole_repo_check("extract-superclass", "extract-superclass"),
         whole_repo_check("collapse-hierarchy", "collapse-hierarchy"),
+        whole_repo_check("push-down-method", "push-down-method"),
+        whole_repo_check("push-down-field", "push-down-field"),
+        whole_repo_check("pull-up-method", "pull-up-method"),
+        whole_repo_check("pull-up-constructor-body", "pull-up-constructor-body"),
+        whole_repo_check("pull-up-field", "pull-up-field"),
+    ]
+}
+
+/// Rust-specific and Rust-ported checks (docs/rust-parity.md).
+fn rust_checks() -> Vec<Check> {
+    vec![
+        native_check("test-no-assertion-rust", Severity::Advisory, &["**/*.rs"]),
+        native_check("primitive-obsession-rust", Severity::Advisory, &["**/*.rs"]),
+        native_check("file-complexity-rust", Severity::Advisory, &["**/*.rs"]),
+        native_check("sentinel-return-rust", Severity::Advisory, &["**/*.rs"]),
+        native_check("rust-ignored-error", Severity::Advisory, &["**/*.rs"]),
+        native_check("rust-error-context", Severity::Advisory, &["**/*.rs"]),
+        native_check("split-loop-rust", Severity::Advisory, &["**/*.rs"]),
+    ]
+}
+
+/// Advisory public-API compatibility checks (docs/api-compat-check.md), one per language
+/// whose `api_compat::supports` decision is yes.
+fn api_compat_checks() -> Vec<Check> {
+    vec![
+        native_check(
+            "api-compat-go",
+            Severity::Advisory,
+            &["**/*.go", "!**/vendor/**", "!**/node_modules/**"],
+        ),
+        native_check(
+            "api-compat-rust",
+            Severity::Advisory,
+            &["**/*.rs", "!**/vendor/**", "!**/node_modules/**"],
+        ),
+        native_check(
+            "api-compat-python",
+            Severity::Advisory,
+            &["**/*.py", "!**/vendor/**", "!**/node_modules/**"],
+        ),
+        native_check(
+            "api-compat-javascript",
+            Severity::Advisory,
+            &[
+                "**/*.js",
+                "**/*.mjs",
+                "**/*.cjs",
+                "**/*.jsx",
+                "!**/vendor/**",
+                "!**/node_modules/**",
+            ],
+        ),
+        native_check(
+            "api-compat-typescript",
+            Severity::Advisory,
+            &["**/*.ts", "!**/vendor/**", "!**/node_modules/**"],
+        ),
+        native_check(
+            "api-compat-tsx",
+            Severity::Advisory,
+            &["**/*.tsx", "!**/vendor/**", "!**/node_modules/**"],
+        ),
     ]
 }
 
@@ -998,6 +1066,12 @@ fn file_size_checks() -> Vec<Check> {
     vec![
         native_check("go-file-size", Severity::Advisory, &["**/*.go"]),
         whole_repo_check("go-package-size", "package-size"),
+        // Hook-only twin of the batch `go-package-size`: an architecture checker cannot run
+        // on PostToolUse, and under its own name the two would collide in `default_checks()`.
+        Check {
+            triggers: vec!["PostToolUse".to_string()],
+            ..native_check("go-package-size-hook", Severity::Advisory, &["**/*.go"])
+        },
         whole_repo_check("parameter-object", "parameter-object"),
         native_check("typescript-file-size", Severity::Advisory, &["**/*.ts"]),
         native_check("tsx-file-size", Severity::Advisory, &["**/*.tsx"]),
@@ -1554,15 +1628,8 @@ mod tests {
         assert!(!msg.contains("did you mean"));
     }
 
-    fn tmp_dir(name: &str) -> PathBuf {
-        static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let dir = std::env::temp_dir().join(format!(
-            "kibitzer-config-test-{}-{name}-{}",
-            std::process::id(),
-            COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
+    fn tmp_dir(name: &str) -> crate::test_dir::TestDir {
+        crate::test_dir::TestDir::new(&format!("kibitzer-config-test-{name}-"))
     }
 
     #[test]
@@ -1600,6 +1667,23 @@ mod tests {
                 names.contains(expected),
                 "missing default check: {expected}"
             );
+        }
+    }
+
+    #[test]
+    fn default_checks_register_api_compat_for_every_supported_language_as_advisory() {
+        let defaults = default_checks();
+        for lang in crate::checker::Language::ALL {
+            let name = format!("api-compat-{}", format!("{lang:?}").to_lowercase());
+            let found = defaults.iter().find(|c| c.name == name);
+            assert_eq!(
+                found.is_some(),
+                crate::api_compat::supports(*lang).is_ok(),
+                "{name}"
+            );
+            if let Some(check) = found {
+                assert_eq!(check.severity, Severity::Advisory, "{name}");
+            }
         }
     }
 
@@ -1680,7 +1764,7 @@ mod tests {
         let (config, root) = find_effective_config(&dir).unwrap();
         std::fs::remove_dir_all(&dir).ok();
 
-        assert_eq!(root, dir);
+        assert_eq!(root, *dir);
         assert_eq!(config.checks.len(), default_checks().len());
         assert!(
             config
@@ -1711,7 +1795,7 @@ mod tests {
         std::fs::write(dir.join(".kibitzer/inspect.json"), "{}").unwrap();
         let (_, root, source) = find_effective_config_with(None, &dir).unwrap();
         std::fs::remove_dir_all(&dir).ok();
-        assert_eq!(root, dir);
+        assert_eq!(root, *dir);
         assert_eq!(
             source,
             ConfigSource::File(dir.join(".kibitzer/inspect.json"))
@@ -1738,7 +1822,7 @@ mod tests {
         std::fs::remove_dir_all(&repo).ok();
         std::fs::remove_dir_all(&cfg_dir).ok();
 
-        assert_eq!(root, repo);
+        assert_eq!(root, *repo);
         assert_eq!(source, ConfigSource::File(cfg));
         assert!(config.checks.iter().any(|c| c.name == "only-mine"));
         assert!(
@@ -1757,7 +1841,7 @@ mod tests {
         std::fs::write(dir.join(".claude/inspect.json"), "{}").unwrap();
         let (_, root, source) = find_effective_config_with(None, &dir).unwrap();
         std::fs::remove_dir_all(&dir).ok();
-        assert_eq!(root, dir);
+        assert_eq!(root, *dir);
         assert_eq!(source, ConfigSource::File(dir.join(".claude/inspect.json")));
     }
 
@@ -1773,7 +1857,7 @@ mod tests {
             r#"{"checks": [{"name": "in-repo", "checker": "primitive-obsession", "severity": "advisory"}]}"#,
         )
         .unwrap();
-        let cfg = tmp_dir("override-precedence-cfg").join("c.json");
+        let cfg = tmp_dir("override-precedence-cfg").child("c.json");
         std::fs::write(
             &cfg,
             r#"{"checks": [{"name": "override-only", "checker": "primitive-obsession", "severity": "advisory"}]}"#,
@@ -1821,7 +1905,7 @@ mod tests {
         let root = find_repo_root(&nested);
         std::fs::remove_dir_all(&dir).ok();
 
-        assert_eq!(root, dir);
+        assert_eq!(root, *dir);
     }
 
     #[test]
@@ -1836,7 +1920,7 @@ mod tests {
         let root = find_repo_root(&nested);
         std::fs::remove_dir_all(&dir).ok();
 
-        assert_eq!(root, dir);
+        assert_eq!(root, *dir);
     }
 
     #[test]
@@ -1847,7 +1931,7 @@ mod tests {
         let root = find_repo_root(&dir);
         std::fs::remove_dir_all(&dir).ok();
 
-        assert_eq!(root, dir);
+        assert_eq!(root, *dir);
     }
 
     #[test]
@@ -1986,7 +2070,7 @@ mod tests {
         let (config, root) = find_config(&dir).unwrap().expect("config found");
         std::fs::remove_dir_all(&dir).ok();
 
-        assert_eq!(root, dir);
+        assert_eq!(root, *dir);
         assert_eq!(config.disabled, vec!["primitive-obsession".to_string()]);
     }
 
@@ -2003,7 +2087,7 @@ mod tests {
         let (config, root) = find_config(&dir).unwrap().expect("config found");
         std::fs::remove_dir_all(&dir).ok();
 
-        assert_eq!(root, dir);
+        assert_eq!(root, *dir);
         assert_eq!(config.disabled, vec!["primitive-obsession".to_string()]);
     }
 

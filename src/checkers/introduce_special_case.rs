@@ -143,7 +143,7 @@ fn special_case_index_dir() -> PathBuf {
     crate::cache::default_cache_path()
         .parent()
         .map(|dir| dir.join("special-case-index"))
-        .unwrap_or_else(|| std::env::temp_dir().join("kibitzer-special-case-index"))
+        .unwrap_or_else(|| crate::scratch::system_temp_dir().join("kibitzer-special-case-index"))
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -678,8 +678,7 @@ mod tests {
 
     #[test]
     fn corrupt_or_wrong_version_index_is_discarded() {
-        let dir = std::env::temp_dir().join(format!("kibitzer-isc-load-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::test_dir::TestDir::new("kibitzer-isc-load-");
         let path = dir.join("idx.json");
         std::fs::write(&path, "not json").unwrap();
         assert!(SpecialCaseIndex::load(&path).occurrences.is_empty());
@@ -770,8 +769,8 @@ mod tests {
     #[test]
     #[allow(non_snake_case)]
     fn check_should_StillFire_When_RepoRootSitsUnderATestNamedDir() {
-        let _isolation = crate::backtest::IndexIsolation::new();
-        let base = std::env::temp_dir().join(format!("kibitzer-isc-{}", std::process::id()));
+        let _isolation = crate::backtest::IndexIsolation::new().unwrap();
+        let base = crate::test_dir::TestDir::new("kibitzer-isc-");
         let repo = base.join("test").join("repo");
         std::fs::create_dir_all(repo.join(".git")).unwrap();
         let fixtures =
@@ -795,7 +794,7 @@ mod tests {
     }
 
     fn run_fixture(dir: &str, checker: &IntroduceSpecialCaseChecker) -> Vec<Vec<Finding>> {
-        let _isolation = crate::backtest::IndexIsolation::new();
+        let _isolation = crate::backtest::IndexIsolation::new().unwrap();
         let root = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("testdata/introduce-special-case")
             .join(dir);

@@ -183,18 +183,9 @@ mod tests {
     use crate::arch_model::{PackageNode, PruningSummary, SymbolNode};
     use crate::test_support::run_kibitzer;
     use std::collections::BTreeMap;
-    use std::sync::atomic::{AtomicU64, Ordering};
 
-    static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
-
-    fn tmp_dir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "kibitzer-arch-diagram-test-{}-{name}-{}",
-            std::process::id(),
-            TMP_COUNTER.fetch_add(1, Ordering::Relaxed)
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
+    fn tmp_dir(name: &str) -> crate::test_dir::TestDir {
+        crate::test_dir::TestDir::new(&format!("kibitzer-arch-diagram-test-{name}-"))
     }
 
     fn write_fixture(dir: &std::path::Path, rel: &str, contents: &str) -> PathBuf {
@@ -231,6 +222,7 @@ mod tests {
             delegation_field: None,
             params: vec![],
             used_as_value: false,
+            end_line: None,
         }
     }
 
@@ -256,6 +248,9 @@ mod tests {
             field_accesses: vec![],
             type_edges: vec![],
             file_import_aliases: BTreeMap::new(),
+            struct_field_names: Default::default(),
+            struct_field_types: Default::default(),
+            promoted_field_accesses: Default::default(),
             pruning: empty_pruning(),
         }
     }
@@ -343,6 +338,9 @@ mod tests {
             field_accesses: vec![],
             type_edges: vec![],
             file_import_aliases: BTreeMap::new(),
+            struct_field_names: Default::default(),
+            struct_field_types: Default::default(),
+            promoted_field_accesses: Default::default(),
             pruning: empty_pruning(),
         };
 

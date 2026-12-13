@@ -12,28 +12,26 @@
 //! test's own `XDG_RUNTIME_DIR`) that could then race to life and answer a later call in
 //! the same test, the same problem as the stray-daemon case above.
 
+#[path = "../src/test_dir.rs"]
+mod test_dir;
+
 use serde_json::json;
 use std::io::Write as _;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
+use test_dir::TestDir;
 
 struct TempRepo {
-    dir: PathBuf,
-    cache_dir: PathBuf,
-    runtime_dir: PathBuf,
+    dir: TestDir,
+    cache_dir: TestDir,
+    runtime_dir: TestDir,
 }
 
 impl TempRepo {
     fn new(name: &str, check_json: serde_json::Value) -> Self {
-        static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let unique = format!(
-            "{}-{name}-{}",
-            std::process::id(),
-            COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-        );
-        let dir = std::env::temp_dir().join(format!("kibitzer-hook-contract-{unique}"));
-        let cache_dir = std::env::temp_dir().join(format!("kibitzer-hook-cache-{unique}"));
-        let runtime_dir = std::env::temp_dir().join(format!("kibitzer-hook-runtime-{unique}"));
+        let dir = TestDir::new(&format!("kibitzer-hook-contract-{name}-"));
+        let cache_dir = TestDir::new(&format!("kibitzer-hook-cache-{name}-"));
+        let runtime_dir = TestDir::new(&format!("kibitzer-hook-runtime-{name}-"));
         std::fs::create_dir_all(dir.join(".kibitzer")).unwrap();
         std::fs::create_dir_all(&runtime_dir).unwrap();
         std::fs::write(
@@ -62,7 +60,7 @@ impl TempRepo {
         std::fs::write(&file_path, content).unwrap();
 
         let payload = json!({
-            "cwd": self.dir,
+            "cwd": self.dir.to_path_buf(),
             "hook_event_name": "PostToolUse",
             "tool_input": {
                 "file_path": file_path,
@@ -89,7 +87,7 @@ impl TempRepo {
         std::fs::write(&file_path, final_content).unwrap();
 
         let payload = json!({
-            "cwd": self.dir,
+            "cwd": self.dir.to_path_buf(),
             "hook_event_name": "PostToolUse",
             "tool_input": {
                 "file_path": file_path,
@@ -120,7 +118,7 @@ impl TempRepo {
     /// working tree (renames, submodules) themselves.
     fn edit_payload(&self, rel_path: &str, old: &str, new: &str) -> serde_json::Value {
         json!({
-            "cwd": self.dir,
+            "cwd": self.dir.to_path_buf(),
             "hook_event_name": "PostToolUse",
             "tool_input": {
                 "file_path": self.path(rel_path),
@@ -190,14 +188,6 @@ impl TempRepo {
             String::from_utf8_lossy(&output.stdout).into_owned(),
             String::from_utf8_lossy(&output.stderr).into_owned(),
         )
-    }
-}
-
-impl Drop for TempRepo {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
-        let _ = std::fs::remove_dir_all(&self.cache_dir);
-        let _ = std::fs::remove_dir_all(&self.runtime_dir);
     }
 }
 
@@ -702,7 +692,7 @@ fn hook_should_EmitBlockingSuppressedAdvisory_When_MultiEditMixesDeletionWithOth
     // The removed statements used to separate the directive's covered row from the call.
     let after = "package main\n\nfunc main() {\n\t// kibitzer:ignore go-ignored-error -- fine here ok\n\tv, _ := f()\n\tw := 1\n}\n";
     let payload = json!({
-        "cwd": repo.dir,
+        "cwd": repo.dir.to_path_buf(),
         "hook_event_name": "PostToolUse",
         "tool_input": {
             "file_path": repo.path("a.go"),
@@ -896,7 +886,7 @@ fn hook_should_UseRepoUnderEdit_When_GitDirEnvPointsElsewhere() {
     let other = mli_repo("poisoned-git-dir-other");
     other.commit_files(&[("doc.md", &after)]);
     let git_dir = other.path(".git");
-    let git_work = other.dir.clone();
+    let git_work = other.dir.to_path_buf();
     std::fs::write(repo.path("doc.md"), &after).unwrap();
     let payload = repo.edit_payload("doc.md", "note", "note");
     let (code, stdout, stderr) = repo.spawn_hook_with(

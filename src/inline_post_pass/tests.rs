@@ -347,9 +347,7 @@ fn judge_unowned_should_SkipOwnedRulesAndDirectivesOutsideRows() {
 
 #[test]
 fn run_should_EmitUnusedIgnore_When_UnownedRuleOnWrongRowAndSurvivingFindingExists() {
-    let dir =
-        std::env::temp_dir().join(format!("kibitzer-post-pass-unowned-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = crate::test_dir::TestDir::new("kibitzer-post-pass-unowned-");
     let file = dir.join("x.go");
     let mut rows = vec![String::new(); 19];
     rows[0] = "package main".to_string();
@@ -408,9 +406,7 @@ fn run_with_fake_rerun(
     raw: Vec<RawFinding>,
     changed: (usize, usize),
 ) -> (Vec<CheckResult>, usize) {
-    let dir =
-        std::env::temp_dir().join(format!("kibitzer-fake-rerun-{name}-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = crate::test_dir::TestDir::new(&format!("kibitzer-fake-rerun-{name}-"));
     let file = dir.join("x.go");
     let mut rows = vec![String::new(); 19];
     rows[0] = "package main".to_string();
@@ -521,8 +517,7 @@ fn marker_source() -> String {
 #[test]
 fn read_markered_source_should_ReturnNone_When_FileOverSizeCapOrNotRegular() {
     use crate::checker::MAX_NATIVE_CHECK_BYTES;
-    let dir = std::env::temp_dir().join(format!("kibitzer-pp-read-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = crate::test_dir::TestDir::new("kibitzer-pp-read-");
     let ok = dir.join("ok.md");
     std::fs::write(&ok, marker_source()).unwrap();
     assert!(read_markered_source(&ok).is_some());
@@ -557,7 +552,7 @@ fn read_markered_source_should_ReturnNone_When_FileOverSizeCapOrNotRegular() {
 /// A scratch markdown file whose rows 2, 4 and 6 are the same dangling link, each under its
 /// own directive row (1, 3, 5), plus the injected git-HEAD baseline the post-pass compares to.
 struct Baselined {
-    dir: std::path::PathBuf,
+    _dir: crate::test_dir::TestDir,
     file: std::path::PathBuf,
     checks: Vec<Check>,
 }
@@ -566,10 +561,7 @@ const LINK_ROW: &str = "[t](#nope)";
 
 impl Baselined {
     fn new(name: &str) -> Self {
-        let dir =
-            std::env::temp_dir().join(format!("kibitzer-pp-base-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::test_dir::TestDir::new(&format!("kibitzer-pp-base-{name}-"));
         let file = dir.join("x.md");
         let mut rows = Vec::new();
         for _ in 0..3 {
@@ -582,7 +574,11 @@ impl Baselined {
             owning_check("markdown-link-integrity", "markdown-link-integrity"),
             owning_check("go-file-size", "go-file-size"),
         ];
-        Self { dir, file, checks }
+        Self {
+            _dir: dir,
+            file,
+            checks,
+        }
     }
 
     /// `n` link rows are suppressed now (rows 2, 4, 6); HEAD held `head_drops` of them.
@@ -665,12 +661,6 @@ impl Baselined {
             })
             .collect();
         (Self::head_link_drops(), drops)
-    }
-}
-
-impl Drop for Baselined {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 

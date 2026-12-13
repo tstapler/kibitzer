@@ -272,13 +272,8 @@ mod registry_invalidation_tests {
     use super::*;
     use crate::check::CheckResult;
 
-    fn tmp_path(name: &str) -> PathBuf {
-        static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        std::env::temp_dir().join(format!(
-            "kibitzer-cache-registry-test-{}-{name}-{}",
-            std::process::id(),
-            COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-        ))
+    fn tmp_path(name: &str) -> crate::test_dir::TestDir {
+        crate::test_dir::TestDir::new("kibitzer-cache-registry-test-").child(name)
     }
 
     fn sample_result() -> CheckResult {
@@ -635,11 +630,8 @@ mod grace_tests {
 mod stamp_ordering_tests {
     use super::*;
 
-    fn tmp(name: &str) -> PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("kibitzer-cache-stamps-{}", std::process::id()));
-        fs::create_dir_all(&dir).unwrap();
-        dir.join(name)
+    fn tmp(name: &str) -> crate::test_dir::TestDir {
+        crate::test_dir::TestDir::new("kibitzer-cache-stamps-").child(name)
     }
 
     fn result(output: &str) -> CheckResult {
@@ -673,7 +665,7 @@ mod stamp_ordering_tests {
 
     #[test]
     fn save_should_LeaveNoTempFileAndRoundTrip_When_WritingAtomically() {
-        let path = tmp("atomic").join("cache.json");
+        let path = tmp("atomic").child("cache.json");
         let mut cache = Cache::default();
         cache.grace_pending.insert("k::c".to_string(), true);
         cache.save(&path).unwrap();
@@ -694,16 +686,8 @@ mod durability_tests {
     use super::*;
     use std::io::Read;
 
-    fn scratch(name: &str) -> PathBuf {
-        static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let dir = std::env::temp_dir().join(format!(
-            "kibitzer-cache-dur-{}-{name}-{}",
-            std::process::id(),
-            COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-        ));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        dir
+    fn scratch(name: &str) -> crate::test_dir::TestDir {
+        crate::test_dir::TestDir::new(&format!("kibitzer-cache-dur-{name}-"))
     }
 
     fn sample() -> CheckResult {

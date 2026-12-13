@@ -108,10 +108,9 @@ fn collect_method_switches(
     file: &Path,
     out: &mut Vec<TypeSwitchSite>,
 ) {
-    let Some(owner) = crate::symbol_extract::go_receiver_type_name(method, source) else {
+    let Some(owner_type) = crate::symbol_extract::go_receiver_type_name(method, source) else {
         return;
     };
-    let owner_type = owner.split('[').next().unwrap_or(&owner).to_string();
     let Some(method_name) = method
         .child_by_field_name("name")
         .map(|n| node_text(n, source.as_bytes()))
@@ -305,18 +304,20 @@ mod tests {
     use crate::arch_model::{PackageNode, PruningSummary, TypeRelationKind};
     use std::path::PathBuf;
 
-    fn write_files(label: &str, files: &[(&str, &str)]) -> Vec<PathBuf> {
-        let dir = std::env::temp_dir().join(format!("kibitzer-tsc-{}-{label}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        files
+    fn write_files(
+        label: &str,
+        files: &[(&str, &str)],
+    ) -> (crate::test_dir::TestDir, Vec<PathBuf>) {
+        let dir = crate::test_dir::TestDir::new(&format!("kibitzer-tsc-{label}-"));
+        let paths = files
             .iter()
             .map(|(name, body)| {
                 let p = dir.join(name);
                 std::fs::write(&p, body).unwrap();
                 p
             })
-            .collect()
+            .collect();
+        (dir, paths)
     }
 
     fn model(files: Vec<PathBuf>, type_edges: Vec<TypeRelationEdge>) -> ArchModel {
@@ -333,12 +334,15 @@ mod tests {
             field_accesses: vec![],
             type_edges,
             file_import_aliases: BTreeMap::new(),
+            struct_field_names: Default::default(),
+            struct_field_types: Default::default(),
+            promoted_field_accesses: Default::default(),
             pruning: PruningSummary::default(),
         }
     }
 
     fn run(label: &str, files: &[(&str, &str)], edges: Vec<TypeRelationEdge>) -> Vec<ArchFinding> {
-        let paths = write_files(label, files);
+        let (_dir, paths) = write_files(label, files);
         TypeSwitchClusteringChecker.check(&model(paths, edges), &ArchitectureConfig::default())
     }
 

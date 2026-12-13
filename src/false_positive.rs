@@ -186,13 +186,8 @@ fn civil_from_days(z: i64) -> (i64, u32, u32) {
 mod tests {
     use super::*;
 
-    fn tmp_path(name: &str) -> PathBuf {
-        static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        std::env::temp_dir().join(format!(
-            "kibitzer-false-positive-test-{}-{name}-{}",
-            std::process::id(),
-            COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
-        ))
+    fn tmp_path(name: &str) -> crate::test_dir::TestDir {
+        crate::test_dir::TestDir::new("kibitzer-false-positive-test-").child(name)
     }
 
     fn sample() -> FalsePositiveReport {
@@ -224,7 +219,7 @@ mod tests {
         );
         std::fs::remove_file(&path).ok();
         assert_eq!(file_content_hash(&path), None);
-        assert_eq!(file_content_hash(&std::env::temp_dir()), None);
+        assert_eq!(file_content_hash(path.parent().unwrap()), None);
     }
 
     #[test]
@@ -249,7 +244,9 @@ mod tests {
         assert!(!is_reported(&legacy, "c", &path, Some("h")));
         let dotted = [report(
             "c",
-            &std::env::temp_dir()
+            &path
+                .parent()
+                .unwrap()
                 .join(".")
                 .join(path.file_name().unwrap()),
             Some("h"),
