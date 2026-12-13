@@ -232,6 +232,15 @@ These are covered by tests, not by a corpus comparison.
 | `architecture hotspots` ignores an `--exclude-glob` longer than 512 bytes | `glob_length_limit_is_inclusive` |
 | The MCP `split_sim` tool caps `max_ref_sites` at 1000 | `effective_max_ref_sites_defaults_and_caps` |
 
+### Backtest of oversized generated files in the size hook (2026-12-10)
+
+A generated file too large to read whole no longer counts toward the file total. Release builds of
+`master` (af3b579) and this change gave identical `go-package-size-hook` output, one file per
+package directory, on `kubernetes` (0ba07e08: 246 reports before and after) and `stapler-squad`
+(d320c038c: 16 before and after). The only Go file
+over 2 MiB in `kubernetes` is in a directory that does not fire. The change is covered by
+`oversized_generated_file_does_not_count`.
+
 ### Backtest of the generic receiver fix (2026-12-10)
 
 Methods on `Stack[T]` were owned by `Stack[T]`, never matching type `Stack`. Compared with 33c9604:
