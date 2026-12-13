@@ -236,7 +236,8 @@ These are covered by tests, not by a corpus comparison.
 
 A generated file too large to read whole no longer counts toward the file total. Release builds of
 `master` (af3b579) and this change gave identical `go-package-size-hook` output, one file per
-package directory, on `kubernetes` (0ba07e08) and `stapler-squad` (d320c038c). The only Go file
+package directory, on `kubernetes` (0ba07e08: 246 reports before and after) and `stapler-squad`
+(d320c038c: 16 before and after). The only Go file
 over 2 MiB in `kubernetes` is in a directory that does not fire. The change is covered by
 `oversized_generated_file_does_not_count`.
 
