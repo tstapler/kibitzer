@@ -1369,8 +1369,9 @@ impl KibitzerServer {
     )]
     async fn apply_refactor(&self, req: Parameters<ApplyRefactorRequest>) -> String {
         let req = req.0;
-        let repo_root = find_repo_root(Path::new(&req.path));
-        if let Some(refusal) = Self::refuse_if_write_tools_disabled(Path::new(&req.path)).await {
+        let path = absolute_existing_prefix(Path::new(&req.path));
+        let repo_root = find_repo_root(&path);
+        if let Some(refusal) = Self::refuse_if_write_tools_disabled(&path).await {
             return refusal;
         }
         let applied = tokio::task::spawn_blocking(move || {
@@ -1739,6 +1740,34 @@ impl KibitzerServer {
     }
 }
 
+/// `path` made absolute with symlinks resolved, so the opt-out walk and the `.git` root search
+/// start from the same real location: the longest existing prefix is canonicalized and any
+/// not-yet-existing tail is re-appended. Falls back to the input if nothing resolves.
+fn absolute_existing_prefix(path: &Path) -> PathBuf {
+    let mut tail = Vec::new();
+    let mut head = if path.as_os_str().is_empty() {
+        PathBuf::from(".")
+    } else {
+        path.to_path_buf()
+    };
+    loop {
+        if let Ok(real) = std::fs::canonicalize(&head) {
+            return tail.iter().rev().fold(real, |acc, c| acc.join(c));
+        }
+        match (head.file_name().map(|n| n.to_owned()), head.parent()) {
+            (Some(name), Some(parent)) => {
+                tail.push(name);
+                head = if parent.as_os_str().is_empty() {
+                    PathBuf::from(".")
+                } else {
+                    parent.to_path_buf()
+                };
+            }
+            _ => return path.to_path_buf(),
+        }
+    }
+}
+
 fn refactor_error_json(code: &str, message: String) -> String {
     serde_json::json!({"error": message, "code": code}).to_string()
 }
@@ -1813,8 +1842,9 @@ impl KibitzerServer {
             + Send
             + 'static,
     {
-        let repo_root = find_repo_root(Path::new(&req.path));
-        if let Some(refusal) = Self::refuse_if_write_tools_disabled(Path::new(&req.path)).await {
+        let path = absolute_existing_prefix(Path::new(&req.path));
+        let repo_root = find_repo_root(&path);
+        if let Some(refusal) = Self::refuse_if_write_tools_disabled(&path).await {
             return refusal;
         }
         let id = req.plan_id;
@@ -4874,5 +4904,41 @@ mod tests {
         for out in [applied, reverted] {
             assert!(out.contains("write_tools_disabled"), "{out}");
         }
+    }
+
+    #[tokio::test]
+    #[allow(non_snake_case)]
+    async fn write_tools_should_Refuse_When_PathIsSymlinkIntoOptedOutRepo() {
+        let base = tmp_dir("optout-symlink");
+        let repo = base.join("repoA");
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        std::fs::create_dir_all(repo.join("sub")).unwrap();
+        std::fs::create_dir_all(repo.join(".kibitzer")).unwrap();
+        std::fs::write(
+            repo.join(".kibitzer/inspect.json"),
+            r#"{"allow_write_tools": false}"#,
+        )
+        .unwrap();
+        let link = base.join("linkA");
+        std::os::unix::fs::symlink(repo.join("sub"), &link).unwrap();
+        let out = KibitzerServer::new()
+            .revert_refactor(Parameters(PlanIdRequest {
+                path: link.display().to_string(),
+                plan_id: "abc123".into(),
+            }))
+            .await;
+        assert!(out.contains("write_tools_disabled"), "{out}");
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn absolute_existing_prefix_should_ResolveRelativeAndMissingTail() {
+        let cwd = std::env::current_dir().unwrap().canonicalize().unwrap();
+        assert_eq!(absolute_existing_prefix(Path::new(".")), cwd);
+        assert_eq!(absolute_existing_prefix(Path::new("")), cwd);
+        assert_eq!(
+            absolute_existing_prefix(Path::new("no/such/x.go")),
+            cwd.join("no/such/x.go")
+        );
     }
 }
