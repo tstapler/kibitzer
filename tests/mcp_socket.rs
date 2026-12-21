@@ -3,9 +3,13 @@
 #![allow(non_snake_case)]
 #![cfg(unix)]
 
+#[path = "../src/test_dir.rs"]
+mod test_dir;
+
 use std::io::{BufRead, BufReader, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Child, Command, Stdio};
+use test_dir::TestDir;
 
 use serde_json::{Value, json};
 
@@ -20,11 +24,9 @@ impl Drop for Proc {
 }
 
 /// A private scratch dir, also usable as `XDG_RUNTIME_DIR`.
-fn scratch(label: &str) -> PathBuf {
+fn scratch(label: &str) -> TestDir {
     use std::os::unix::fs::PermissionsExt;
-    let dir = std::env::temp_dir().join(format!("kbz-{label}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = TestDir::new(&format!("kbz-{label}-"));
     std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
     dir
 }

@@ -25,6 +25,14 @@ pub(super) static RUST_FIXTURES: &[(&str, Fixture)] = &[
     ("coupling", coupling),
     ("component-deps", component_deps),
     ("dip-concrete-coupling", dip_concrete_coupling),
+    ("primitive-obsession-rust", primitive_obsession_rust),
+    ("file-complexity-rust", file_complexity_rust),
+    ("sentinel-return-rust", sentinel_return_rust),
+    ("rust-ignored-error", rust_ignored_error),
+    ("rust-error-context", rust_error_context),
+    ("split-loop-rust", split_loop_rust),
+    ("test-no-assertion-rust", test_no_assertion_rust),
+    ("api-compat-rust", api_compat_rust),
 ];
 
 const SUM_BODY: &str = "    let mut total = 0u64;\n    for item in items.iter() {\n        if item.enabled {\n            total += item.weight as u64;\n        }\n    }\n    total\n";
@@ -262,6 +270,69 @@ fn dip_concrete_coupling() -> usize {
         &repo,
         "dip-concrete-coupling",
         &ArchitectureConfig::default(),
+    )
+    .len()
+}
+
+fn primitive_obsession_rust() -> usize {
+    per_file(
+        "primitive-obsession-rust",
+        "struct User { name: String, email: String, age: u32 }",
+    )
+}
+
+fn file_complexity_rust() -> usize {
+    let complex_fn =
+        |name: &str| format!("fn {name}(a: bool) {{\n{}}}\n", "    if a { }\n".repeat(11));
+    let src = format!("{}{}{}", complex_fn("a"), complex_fn("b"), complex_fn("c"));
+    per_file("file-complexity-rust", &src)
+}
+
+fn sentinel_return_rust() -> usize {
+    per_file(
+        "sentinel-return-rust",
+        "fn f(x: &str) -> Result<i32, E> {\n    let a = g(x)?;\n    let b = match h(a) {\n        Ok(b) => b,\n        Err(e) => return Err(E::from(e)),\n    };\n    Ok(b)\n}\n",
+    )
+}
+
+fn rust_ignored_error() -> usize {
+    per_file(
+        "rust-ignored-error",
+        "fn f() { let _ = std::fs::remove_file(\"x\"); }\n",
+    )
+}
+
+fn rust_error_context() -> usize {
+    per_file(
+        "rust-error-context",
+        "fn f() -> anyhow::Result<()> { std::fs::read(\"x\")?; Ok(()) }\n",
+    )
+}
+
+fn split_loop_rust() -> usize {
+    per_file(
+        "split-loop-rust",
+        "fn f(items: &[i32]) {\n    let mut a = 0; let mut b = 0;\n    for v in items { a += v; b += items.len() as i32; }\n}\n",
+    )
+}
+
+fn test_no_assertion_rust() -> usize {
+    per_file(
+        "test-no-assertion-rust",
+        "#[test]\nfn parses() {\n    let _x = parse(\"1\");\n}\n",
+    )
+}
+
+fn api_compat_rust() -> usize {
+    use crate::api_compat::{diff_symbols, extract_public_symbols};
+    use crate::checker::{GrammarCache, Language};
+    let symbols = |src: &str| {
+        let tree = GrammarCache::new().parse(Language::Rust, src).unwrap();
+        extract_public_symbols(Language::Rust, tree.root_node(), src)
+    };
+    diff_symbols(
+        &symbols("pub fn f() {}\n"),
+        &symbols("pub(crate) fn f() {}\n"),
     )
     .len()
 }

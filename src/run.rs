@@ -109,22 +109,32 @@ fn finding_lines(file_display: &str, result: &CheckResult) -> Vec<String> {
 ///
 /// `deny_blocking_suppression` also fails the run (exit 1) when any finding of a blocking
 /// check was suppressed inline, so CI can refuse a `kibitzer:ignore` on a blocking check.
+///
+/// With `json`, prints one JSON object (`{"blocking": bool, "lines": [..]}`) instead of text and
+/// leaves out the Rust coverage note, which is prose for a terminal reader.
 pub fn run_batch(
     dir: PathBuf,
     trigger: &str,
     mode: InlineIgnoreMode,
     deny_blocking_suppression: bool,
     config_override: Option<&Path>,
+    json: bool,
 ) -> Result<ExitCode> {
-    let (any_blocking_failure, lines) = run_batch_collect(
+    let (any_blocking_failure, lines) = run_batch_inner(
         &dir,
         trigger,
         mode,
         deny_blocking_suppression,
         config_override,
+        !json,
     )?;
-    for line in &lines {
-        println!("{line}");
+    if json {
+        let out = serde_json::json!({ "blocking": any_blocking_failure, "lines": lines });
+        println!("{out}");
+    } else {
+        for line in &lines {
+            println!("{line}");
+        }
     }
     if any_blocking_failure {
         Ok(ExitCode::from(1))
@@ -133,16 +143,57 @@ pub fn run_batch(
     }
 }
 
+fn is_rust_file(path: &Path) -> bool {
+    path.extension().is_some_and(|e| e == "rs")
+}
+
+/// Printed when Rust files were checked and none produced a finding, so silence on a Rust repo
+/// reads as "these checks ran and found nothing" rather than "Rust is not covered"
+/// (docs/rust-parity.md). Left out of `--json` output.
+fn rust_coverage_note(rust_files: usize, file_checks: &[Check]) -> String {
+    let mut active: Vec<&str> = file_checks
+        .iter()
+        .filter(|c| c.scope.iter().any(|g| g.ends_with("*.rs")))
+        .map(|c| c.name.as_str())
+        .collect();
+    active.sort_unstable();
+    format!(
+        "[kibitzer] checked {rust_files} .rs file{} — 0 Rust findings ({} Rust checks active: {})",
+        if rust_files == 1 { "" } else { "s" },
+        active.len(),
+        active.join(", ")
+    )
+}
+
 /// The actual batch/run logic behind `run_batch`, with printing deferred to the caller so
 /// it can be exercised end to end in tests without capturing the process's real stdout:
 /// returns whether any check hit a genuine blocking failure, plus every rendered report
 /// line in print order (see `report_lines`).
+#[cfg(test)]
 fn run_batch_collect(
     dir: &Path,
     trigger: &str,
     mode: InlineIgnoreMode,
     deny_blocking_suppression: bool,
     config_override: Option<&Path>,
+) -> Result<(bool, Vec<String>)> {
+    run_batch_inner(
+        dir,
+        trigger,
+        mode,
+        deny_blocking_suppression,
+        config_override,
+        true,
+    )
+}
+
+fn run_batch_inner(
+    dir: &Path,
+    trigger: &str,
+    mode: InlineIgnoreMode,
+    deny_blocking_suppression: bool,
+    config_override: Option<&Path>,
+    include_coverage_note: bool,
 ) -> Result<(bool, Vec<String>)> {
     let (config, repo_root, _source) = find_effective_config_with(config_override, dir)?;
 
@@ -203,6 +254,7 @@ fn run_batch_collect(
         .map(|f| (f, &file_checks[..]))
         .chain(dangling.iter().map(|f| (f, &inspecting[..])));
 
+    let mut rust_findings = 0usize;
     for (file, checks_for_file) in targets {
         let results = run_checks_for_trigger(
             checks_for_file,
@@ -226,6 +278,9 @@ fn run_batch_collect(
             )
         };
         for result in results.iter().chain(&audit) {
+            if !result.passed && is_rust_file(file) {
+                rust_findings += 1;
+            }
             if !result.passed && has_blocking_finding(result) {
                 any_blocking_failure = true;
             }
@@ -234,6 +289,10 @@ fn run_batch_collect(
         }
     }
 
+    let rust_files = files.iter().filter(|f| is_rust_file(f)).count();
+    if include_coverage_note && rust_files > 0 && rust_findings == 0 {
+        lines.push(rust_coverage_note(rust_files, &file_checks));
+    }
     if any_dismissible {
         // Teaches the syntax where developers see findings; otherwise it is only in the docs.
         lines.push(batch_syntax_hint());
@@ -252,24 +311,35 @@ fn run_batch_collect(
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
-    use std::sync::atomic::{AtomicU64, Ordering};
 
     use crate::config::{Check, Severity};
 
-    use super::run_batch_collect;
+    use super::run_batch_collect as run_batch_collect_unlocked;
     use crate::inline_ignores::InlineIgnoreMode;
 
-    static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+    /// Plugin checks come from the `XDG_DATA_HOME` registry; hold the shared lock so a
+    /// plugin test that repoints it cannot inject a stub-plugin finding into any run here.
+    fn run_batch_collect(
+        dir: &std::path::Path,
+        trigger: &str,
+        mode: InlineIgnoreMode,
+        deny_blocking_suppression: bool,
+        config_override: Option<&std::path::Path>,
+    ) -> anyhow::Result<(bool, Vec<String>)> {
+        let _guard = crate::plugin::XDG_DATA_HOME_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        run_batch_collect_unlocked(
+            dir,
+            trigger,
+            mode,
+            deny_blocking_suppression,
+            config_override,
+        )
+    }
 
-    fn tmp_dir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "kibitzer-run-test-{}-{name}-{}",
-            std::process::id(),
-            TMP_COUNTER.fetch_add(1, Ordering::Relaxed)
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
+    fn tmp_dir(name: &str) -> crate::test_dir::TestDir {
+        crate::test_dir::TestDir::new(&format!("kibitzer-run-test-{name}-"))
     }
 
     /// Same fixture as `mcp.rs`'s `write_zero_match_only_component_deps_fixture` (the
@@ -337,7 +407,7 @@ mod tests {
     fn run_batch_config_override_applies_a_config_kept_outside_the_repo() {
         let dir = tmp_dir("config-override-repo");
         write_zero_match_only_component_deps_fixture(&dir);
-        let external = tmp_dir("config-override-external").join("inspect.json");
+        let external = tmp_dir("config-override-external").child("inspect.json");
         std::fs::rename(dir.join(".kibitzer/inspect.json"), &external).unwrap();
 
         let (_, without) =
@@ -456,5 +526,73 @@ mod tests {
             checks.into_iter().partition(Check::is_per_file);
         assert_eq!(file_checks.len(), 1);
         assert!(repo_checks.is_empty());
+    }
+
+    /// Batch runs load the plugin registry from `$XDG_DATA_HOME`. Pin it to an empty private
+    /// directory under the shared lock, or a concurrent plugin test's registry (whose binary it
+    /// is about to delete) leaks in as a "plugin not found" finding.
+    fn run_lines(dir: &std::path::Path) -> Vec<String> {
+        crate::plugin::test_support::with_xdg_data_home("run-batch", |_| {
+            // The unlocked form: `with_xdg_data_home` already holds the non-reentrant lock.
+            run_batch_collect_unlocked(dir, "batch", InlineIgnoreMode::Apply, false, None)
+                .unwrap()
+                .1
+        })
+    }
+
+    #[test]
+    fn clean_rust_repo_prints_a_coverage_note_with_the_file_count() {
+        let dir = tmp_dir("rust-coverage-clean");
+        std::fs::write(
+            dir.join("lib.rs"),
+            "pub fn add(a: i32, b: i32) -> i32 {\n    a + b\n}\n",
+        )
+        .unwrap();
+        std::fs::write(dir.join("util.rs"), "pub fn one() -> i32 {\n    1\n}\n").unwrap();
+        let lines = run_lines(&dir);
+        std::fs::remove_dir_all(&dir).ok();
+        let note = lines
+            .iter()
+            .find(|l| l.contains(".rs file"))
+            .unwrap_or_else(|| panic!("no coverage note in {lines:#?}"));
+        assert!(note.contains("checked 2 .rs files"), "{note}");
+        assert!(note.contains("test-no-assertion-rust"), "{note}");
+    }
+
+    #[test]
+    fn rust_repo_with_a_finding_has_no_coverage_note() {
+        let dir = tmp_dir("rust-coverage-finding");
+        std::fs::write(
+            dir.join("lib.rs"),
+            "fn f() {\n    let _ = std::fs::remove_file(\"x\");\n}\n",
+        )
+        .unwrap();
+        let lines = run_lines(&dir);
+        std::fs::remove_dir_all(&dir).ok();
+        assert!(
+            lines.iter().any(|l| l.contains("rust-ignored-error")),
+            "{lines:#?}"
+        );
+        assert!(!lines.iter().any(|l| l.contains(".rs file")), "{lines:#?}");
+    }
+
+    #[test]
+    fn json_mode_omits_the_coverage_note() {
+        let dir = tmp_dir("rust-coverage-json");
+        std::fs::write(dir.join("lib.rs"), "pub fn one() -> i32 {\n    1\n}\n").unwrap();
+        let (_, lines) =
+            super::run_batch_inner(&dir, "batch", InlineIgnoreMode::Apply, false, None, false)
+                .unwrap();
+        std::fs::remove_dir_all(&dir).ok();
+        assert!(!lines.iter().any(|l| l.contains(".rs file")), "{lines:#?}");
+    }
+
+    #[test]
+    fn repo_without_rust_files_has_no_coverage_note() {
+        let dir = tmp_dir("rust-coverage-none");
+        std::fs::write(dir.join("notes.txt"), "hello\n").unwrap();
+        let lines = run_lines(&dir);
+        std::fs::remove_dir_all(&dir).ok();
+        assert!(!lines.iter().any(|l| l.contains(".rs file")), "{lines:#?}");
     }
 }

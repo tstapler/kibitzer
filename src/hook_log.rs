@@ -20,7 +20,7 @@ pub(crate) fn log_path() -> PathBuf {
     crate::cache::default_cache_path()
         .parent()
         .map(|p| p.join("hook-log.jsonl"))
-        .unwrap_or_else(|| std::env::temp_dir().join("kibitzer-hook-log.jsonl"))
+        .unwrap_or_else(|| crate::scratch::system_temp_dir().join("kibitzer-hook-log.jsonl"))
 }
 
 fn git_output(cwd: &Path, args: &[&str]) -> Option<String> {
@@ -348,11 +348,8 @@ pub fn current_notes() -> Vec<(u64, NoteKind, String)> {
 mod note_tests {
     use super::*;
 
-    fn scratch(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("kz-notes-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
+    fn scratch(name: &str) -> crate::test_dir::TestDir {
+        crate::test_dir::TestDir::new(&format!("kz-notes-{name}-"))
     }
 
     #[test]

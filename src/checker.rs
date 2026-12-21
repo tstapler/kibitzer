@@ -223,10 +223,24 @@ pub trait Checker {
         false
     }
 
+    /// Whether the findings depend on git state (merge base, refs) rather than only the file
+    /// and edit: such findings are not confined to an edit's changed lines (a removal has no
+    /// line in the edited file) and a cached result goes stale when HEAD or the base moves.
+    fn depends_on_git_state(&self) -> bool {
+        false
+    }
+
     /// Whether the runner should call [`check`](Checker::check) with an empty source for a
     /// path it cannot read (a dangling symlink, say), instead of treating the read error
     /// as a pass or a failure. True only for a checker whose subject is the path itself.
     fn inspects_unreadable_paths(&self) -> bool {
+        false
+    }
+
+    /// Whether findings describe the whole file or package rather than particular lines, so
+    /// hook-mode diff scoping must not drop them for sitting outside the edited range. Also
+    /// disables the git-HEAD baseline, so a finding is never downgraded as pre-existing.
+    fn reports_whole_file_findings(&self) -> bool {
         false
     }
 
@@ -273,6 +287,21 @@ pub fn registry() -> Vec<Box<dyn Checker>> {
         .collect()
 }
 
+/// Whether `name` is a registered checker whose findings are exempt from diff scoping (built once).
+pub fn reports_whole_file_findings(name: &str) -> bool {
+    static EXEMPT: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    EXEMPT
+        .get_or_init(|| {
+            registry()
+                .iter()
+                .filter(|c| c.reports_whole_file_findings())
+                .map(|c| c.name().to_string())
+                .collect()
+        })
+        .iter()
+        .any(|n| n == name)
+}
+
 pub fn lookup(name: &str) -> Option<Box<dyn Checker>> {
     registry().into_iter().find(|c| c.name() == name)
 }
@@ -286,6 +315,22 @@ pub fn reads_cross_run_state(name: &str) -> bool {
             registry()
                 .iter()
                 .filter(|c| c.reads_cross_run_state())
+                .map(|c| c.name().to_string())
+                .collect()
+        })
+        .iter()
+        .any(|n| n == name)
+}
+
+/// Whether `name` is a registered checker whose findings depend on git state; see
+/// [`Checker::depends_on_git_state`].
+pub fn depends_on_git_state(name: &str) -> bool {
+    static GIT_DEPENDENT: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    GIT_DEPENDENT
+        .get_or_init(|| {
+            registry()
+                .iter()
+                .filter(|c| c.depends_on_git_state())
                 .map(|c| c.name().to_string())
                 .collect()
         })
@@ -486,6 +531,13 @@ mod tests {
     use super::*;
     use std::cell::Cell;
     use std::path::PathBuf;
+
+    #[test]
+    fn reports_whole_file_findings_is_true_only_for_opted_in_checkers() {
+        assert!(reports_whole_file_findings("go-package-size-hook"));
+        assert!(!reports_whole_file_findings("primitive-obsession"));
+        assert!(!reports_whole_file_findings("no-such"));
+    }
 
     /// Regression guard for the class of bug this file's `Language::ALL`/`extensions`/
     /// `from_extension` consolidation was written to close: a real backtest found

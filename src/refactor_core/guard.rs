@@ -162,7 +162,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn symlink_crossing_is_rejected_but_a_missing_tail_is_fine() {
-        let root = std::env::temp_dir().join(format!("kibitzer-guard-{}", std::process::id()));
+        let root = crate::test_dir::TestDir::new("kibitzer-guard-");
         let outside = root.join("outside");
         let repo = root.join("repo");
         std::fs::create_dir_all(&outside).unwrap();
