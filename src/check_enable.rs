@@ -522,16 +522,16 @@ mod tests {
 
     #[test]
     fn enable_should_ResolveAliasBeforeUnknownAndNoOp_When_GoNameGiven() {
-        // No Go-named row is an alias yet; the resolver returns the name unchanged and the
-        // Planned refusal applies, never "unknown" or "already enabled by default".
-        let o = plan(Action::Enable, "go-error-context", false, None);
+        // `go-bulk-fetch-linear-scan` is Planned with no Rust sibling: the resolver returns the
+        // name unchanged and the Planned refusal applies, never "unknown" or "already enabled".
+        let o = plan(Action::Enable, "go-bulk-fetch-linear-scan", false, None);
         assert_eq!(o.code, EXIT_REFUSED);
         assert!(!o.lines[0].contains("already enabled"), "{:?}", o.lines);
     }
 
     #[test]
     fn dry_run_and_write_should_LeaveOriginal_When_AtomicWriteFails() {
-        let dir = std::env::temp_dir().join(format!("kibitzer-enable-{}", std::process::id()));
+        let dir = crate::test_support::unique_temp_dir("kibitzer-enable");
         std::fs::create_dir_all(dir.join(".kibitzer")).unwrap();
         let path = dir.join(".kibitzer/inspect.json");
         std::fs::write(&path, "{}\n").unwrap();

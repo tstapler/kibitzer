@@ -118,6 +118,9 @@ fn display_rel(root: &Path, file: &Path) -> String {
 ///
 /// `deny_blocking_suppression` also fails the run (exit 1) when any finding of a blocking
 /// check was suppressed inline, so CI can refuse a `kibitzer:ignore` on a blocking check.
+///
+/// With `json`, prints one JSON object (`{"blocking": bool, "lines": [..]}`) instead of text and
+/// leaves out the Rust coverage note, which is prose for a terminal reader.
 pub fn run_batch(
     dir: PathBuf,
     trigger: &str,
@@ -125,6 +128,7 @@ pub fn run_batch(
     deny_blocking_suppression: bool,
     config_override: Option<&Path>,
     notes: Option<NotesMode>,
+    json: bool,
 ) -> Result<ExitCode> {
     let (any_blocking_failure, lines) = run_batch_collect_noted(
         &dir,
@@ -133,9 +137,15 @@ pub fn run_batch(
         deny_blocking_suppression,
         config_override,
         notes,
+        !json,
     )?;
-    for line in &lines {
-        println!("{line}");
+    if json {
+        let out = serde_json::json!({ "blocking": any_blocking_failure, "lines": lines });
+        println!("{out}");
+    } else {
+        for line in &lines {
+            println!("{line}");
+        }
     }
     if any_blocking_failure {
         Ok(ExitCode::from(1))
@@ -163,10 +173,12 @@ pub(crate) fn run_batch_collect(
         deny_blocking_suppression,
         config_override,
         None,
+        true,
     )
 }
 
-/// [`run_batch_collect`] plus the Rust coverage notes (`notes` is the `--notes` flag).
+/// [`run_batch_collect`] plus the Rust coverage notes (`notes` is the `--notes` flag; they are
+/// left out when `include_coverage_note` is false, as for `--json`).
 fn run_batch_collect_noted(
     dir: &Path,
     trigger: &str,
@@ -174,6 +186,7 @@ fn run_batch_collect_noted(
     deny_blocking_suppression: bool,
     config_override: Option<&Path>,
     notes_flag: Option<NotesMode>,
+    include_coverage_note: bool,
 ) -> Result<(bool, Vec<String>)> {
     let (config, repo_root, _source) = find_effective_config_with(config_override, dir)?;
     let notes = resolve_notes(notes_flag, &config);
@@ -277,7 +290,11 @@ fn run_batch_collect_noted(
     }
 
     dup_index_session.finish()?;
-    let notes_at_end = note_lines(&record, &notes_config, notes);
+    let notes_at_end = if include_coverage_note {
+        note_lines(&record, &notes_config, notes)
+    } else {
+        Vec::new()
+    };
     if any_dismissible {
         // Teaches the syntax where developers see findings; otherwise it is only in the docs.
         lines.push(batch_syntax_hint());
@@ -297,24 +314,36 @@ fn run_batch_collect_noted(
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
-    use std::sync::atomic::{AtomicU64, Ordering};
 
     use crate::config::{Check, Severity};
 
-    use super::{run_batch_collect, run_batch_collect_noted};
+    use super::run_batch_collect as run_batch_collect_unlocked;
+    use super::run_batch_collect_noted;
     use crate::inline_ignores::InlineIgnoreMode;
 
-    static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+    /// Plugin checks come from the `XDG_DATA_HOME` registry; hold the shared lock so a
+    /// plugin test that repoints it cannot inject a stub-plugin finding into any run here.
+    fn run_batch_collect(
+        dir: &std::path::Path,
+        trigger: &str,
+        mode: InlineIgnoreMode,
+        deny_blocking_suppression: bool,
+        config_override: Option<&std::path::Path>,
+    ) -> anyhow::Result<(bool, Vec<String>)> {
+        let _guard = crate::plugin::XDG_DATA_HOME_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        run_batch_collect_unlocked(
+            dir,
+            trigger,
+            mode,
+            deny_blocking_suppression,
+            config_override,
+        )
+    }
 
-    fn tmp_dir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "kibitzer-run-test-{}-{name}-{}",
-            std::process::id(),
-            TMP_COUNTER.fetch_add(1, Ordering::Relaxed)
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
+    fn tmp_dir(name: &str) -> crate::test_dir::TestDir {
+        crate::test_dir::TestDir::new(&format!("kibitzer-run-test-{name}-"))
     }
 
     /// Same fixture as `mcp.rs`'s `write_zero_match_only_component_deps_fixture` (the
@@ -382,7 +411,7 @@ mod tests {
     fn run_batch_config_override_applies_a_config_kept_outside_the_repo() {
         let dir = tmp_dir("config-override-repo");
         write_zero_match_only_component_deps_fixture(&dir);
-        let external = tmp_dir("config-override-external").join("inspect.json");
+        let external = tmp_dir("config-override-external").child("inspect.json");
         std::fs::rename(dir.join(".kibitzer/inspect.json"), &external).unwrap();
 
         let (_, without) =
@@ -510,9 +539,17 @@ mod tests {
         std::fs::create_dir_all(dir.join("src")).unwrap();
         std::fs::write(dir.join("src/lib.rs"), "pub fn ok() {}\n").unwrap();
         let run = |notes| {
-            run_batch_collect_noted(&dir, "batch", InlineIgnoreMode::Apply, false, None, notes)
-                .unwrap()
-                .1
+            run_batch_collect_noted(
+                &dir,
+                "batch",
+                InlineIgnoreMode::Apply,
+                false,
+                None,
+                notes,
+                true,
+            )
+            .unwrap()
+            .1
         };
         let lines = run(None);
         let notes: Vec<_> = lines
@@ -592,6 +629,29 @@ mod tests {
             "{lines:?}"
         );
         assert!(lines[0].contains("did you mean \"import-cycles\"?"));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn run_batch_should_OmitRustNote_When_CoverageNoteExcludedForJson() {
+        let dir = tmp_dir("rust-note-json");
+        std::fs::write(dir.join("lib.rs"), "pub fn one() -> i32 {\n    1\n}\n").unwrap();
+        let run = |include| {
+            run_batch_collect_noted(
+                &dir,
+                "batch",
+                InlineIgnoreMode::Apply,
+                false,
+                None,
+                None,
+                include,
+            )
+            .unwrap()
+            .1
+        };
+        assert!(run(true).iter().any(|l| l.starts_with("note: Rust: ")));
+        assert!(run(false).iter().all(|l| !l.starts_with("note: Rust: ")));
         std::fs::remove_dir_all(&dir).ok();
     }
 }

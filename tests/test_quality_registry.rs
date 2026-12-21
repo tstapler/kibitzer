@@ -2,17 +2,19 @@
 //! off by default, opt-in through `.kibitzer/inspect.json`, typos fail at config load.
 #![allow(non_snake_case)]
 
-use std::path::{Path, PathBuf};
+#[path = "../src/test_dir.rs"]
+mod test_dir;
+
+use std::path::Path;
 use std::process::{Command, Output};
+use test_dir::TestDir;
 
 const VACUOUS_GO: &str =
     "package p\n\nimport \"testing\"\n\nfunc TestA(t *testing.T) {\n\tParse(\"\")\n}\n";
 const CLEAN_GO: &str = "package p\n\nimport \"testing\"\n\nfunc TestA(t *testing.T) {\n\tif Parse(\"\") == nil {\n\t\tt.Fatal(\"nil\")\n\t}\n}\n";
 
-fn temp_dir(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("kibitzer-tqreg-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+fn temp_dir(name: &str) -> TestDir {
+    let dir = TestDir::new(&format!("kibitzer-tqreg-{name}-"));
     let status = Command::new("git")
         .args(["init", "-q"])
         .current_dir(&dir)
@@ -87,13 +89,22 @@ fn s6_check_list_should_ShowDefaultOff_When_BeforeG1() {
         py.contains("language: Python") && py.ends_with("state: off)"),
         "{py}"
     );
+    // Rust is the one instance in `default_checks()` (docs/rust-parity.md); the rest await G1.
+    let rust = stdout
+        .lines()
+        .find(|l| l.starts_with("test-no-assertion-rust:"))
+        .unwrap_or_else(|| panic!("{stdout}"));
+    assert!(
+        rust.contains("language: Rust") && rust.ends_with("state: on)"),
+        "{rust}"
+    );
     let summary = stdout
         .lines()
         .find(|l| l.starts_with("test-no-assertion (rule):"))
         .unwrap_or_else(|| panic!("{stdout}"));
     assert_eq!(
         summary,
-        "test-no-assertion (rule): languages: Go, Python, Kotlin (state: off)"
+        "test-no-assertion (rule): languages: Go, Python, Kotlin, Rust (state: on)"
     );
 }
 

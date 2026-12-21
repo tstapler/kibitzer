@@ -238,7 +238,7 @@ mod tests {
         std::fs::write(&file_path, file_content).unwrap();
     }
 
-    fn temp_dir(name: &str) -> std::path::PathBuf {
+    fn temp_dir(name: &str) -> crate::test_dir::TestDir {
         crate::test_support::unique_temp_dir(&format!("accepted-findings-test-{name}"))
     }
 

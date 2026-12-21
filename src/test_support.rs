@@ -100,10 +100,6 @@ pub(crate) fn check_javascript_source(checker: &dyn Checker, src: &str) -> Resul
     check_source_as(crate::checker::Language::JavaScript, checker, src)
 }
 
-pub(crate) fn check_rust_source(checker: &dyn Checker, src: &str) -> Result<Vec<Finding>> {
-    check_source_as(crate::checker::Language::Rust, checker, src)
-}
-
 /// Fails listing the node kinds in `kinds` that `src` (parsed as Rust) does not contain.
 /// Only for kinds `RustKind` lacks; a `RustKind` variant already proves the kind exists.
 pub(crate) fn assert_kinds_present(src: &str, kinds: &[&str]) {
@@ -260,29 +256,28 @@ pub(crate) fn run_kibitzer(args: &[&str]) -> std::process::Output {
         .expect("kibitzer binary runs (run `cargo build` first if this fails)")
 }
 
-/// A fresh, uniquely-named directory under the OS temp dir for a test that needs real
-/// filesystem fixtures (a `go.mod`, a repo root, etc.) — `label` should identify the
-/// calling test/module so a failed run's leftovers are easy to trace. Not
-/// auto-cleaned-up (callers `std::fs::remove_dir_all` when done, ignoring the result,
-/// matching every existing caller of this pattern) since a test that panics before
-/// cleanup should leave evidence behind rather than hide it.
-pub(crate) fn unique_temp_dir(label: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "kibitzer-{label}-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
+/// A fresh directory under the OS temp dir for a test that needs real filesystem fixtures
+/// (a `go.mod`, a repo root, etc.), removed when the returned guard drops. `label` should
+/// identify the calling test/module.
+pub(crate) fn unique_temp_dir(label: &str) -> crate::test_dir::TestDir {
+    crate::test_dir::TestDir::new(&format!("kibitzer-{label}-"))
+}
+
+/// Fails if `src` does not parse cleanly, so a negative (`is_empty()`) test cannot pass
+/// vacuously on a fixture tree-sitter could not read.
+pub(crate) fn check_rust_source(checker: &dyn Checker, src: &str) -> Result<Vec<Finding>> {
+    let tree = crate::checker::GrammarCache::new().parse(crate::checker::Language::Rust, src)?;
+    assert!(
+        !tree.root_node().has_error(),
+        "fixture is not valid Rust: {src}"
+    );
+    check_source_as(crate::checker::Language::Rust, checker, src)
 }
 
 /// A temp git-shaped repo built from `(relative path, contents)` pairs, for model and
 /// whole-repo checks that need real files on disk (ADR-002's day-one fixtures). Removed on drop.
 pub(crate) struct TempRepo {
-    root: PathBuf,
+    root: crate::test_dir::TestDir,
     files: Vec<PathBuf>,
 }
 
@@ -356,12 +351,6 @@ impl TempRepo {
             tree: tree.as_ref(),
         };
         checker.check(&path, &ctx)
-    }
-}
-
-impl Drop for TempRepo {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.root);
     }
 }
 

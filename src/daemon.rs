@@ -224,7 +224,7 @@ fn handle_conn(stream: UnixStream, cache: &Arc<Mutex<Cache>>, cache_path: &Path)
                 };
                 writeln!(writer, "{}", serde_json::to_string(&ack)?)?;
                 writer.flush()?;
-                std::process::exit(0);
+                crate::scratch::exit(0);
             }
             Ok(Request::RunChecks {
                 cwd,
@@ -286,6 +286,17 @@ fn handle_run_checks(
     );
     let (config, repo_root) = find_effective_config(cwd)?;
 
+    // api-compat results depend on the git baseline too, so it is part of the cache key.
+    let cache_trigger = if crate::checker::Language::for_path(file_path)
+        .is_some_and(|l| crate::api_compat::supports(l).is_ok())
+    {
+        format!(
+            "{trigger}#{:x}",
+            crate::api_compat::baseline_fingerprint(file_path)
+        )
+    } else {
+        trigger.to_string()
+    };
     // Cached entries aren't keyed by changed_lines — only bypass the cache lookup when a
     // diff-aware caller actually passed ranges, so the common no-diff path keeps caching.
     if changed_lines.is_none()
@@ -293,7 +304,7 @@ fn handle_run_checks(
             file_path,
             &config_path,
             &crate::plugin::default_registry_path(),
-            trigger,
+            &cache_trigger,
         )
     {
         return Ok(cached);
@@ -323,7 +334,7 @@ fn handle_run_checks(
         // concern (it's not part of `entries`, the file-results cache `put` populates), so
         // `save` still needs to run unconditionally below to persist it.
         if changed_lines.is_none() {
-            guard.put(before, trigger, results.clone());
+            guard.put(before, &cache_trigger, results.clone());
         }
         // Persist regardless of `changed_lines`: without this, a diff-scoped (Edit-tool)
         // call under this daemon would still work correctly in-memory for as long as the
@@ -853,9 +864,7 @@ mod inline_cache_tests {
         let _guard = crate::plugin::XDG_DATA_HOME_LOCK
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        let dir =
-            std::env::temp_dir().join(format!("kibitzer-daemon-inline-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::test_dir::TestDir::new("kibitzer-daemon-inline-");
         std::fs::create_dir_all(dir.join(".kibitzer")).unwrap();
         std::fs::write(dir.join(".kibitzer/inspect.json"), r#"{"checks": []}"#).unwrap();
         let file = dir.join("main.go");
@@ -889,7 +898,7 @@ mod inline_cache_tests {
                     &file,
                     &crate::config::resolve_config_path(&dir),
                     &crate::plugin::default_registry_path(),
-                    "batch"
+                    &format!("batch#{:x}", crate::api_compat::baseline_fingerprint(&file))
                 )
                 .is_some(),
             "second request would not be a cache hit"
@@ -950,12 +959,8 @@ mod stale_daemon_tests {
         assert!(!may_spawn_daemon_from(Path::new("/usr/bin/python3")));
     }
 
-    fn temp_dir(name: &str) -> PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("kibitzer-daemon-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
+    fn temp_dir(name: &str) -> crate::test_dir::TestDir {
+        crate::test_dir::TestDir::new(&format!("kibitzer-daemon-{name}-"))
     }
 
     /// A fake daemon that answers up to two connections with `reply_for(line)`, and gives up
@@ -1108,9 +1113,7 @@ mod stale_result_tests {
         let _guard = crate::plugin::XDG_DATA_HOME_LOCK
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        let dir =
-            std::env::temp_dir().join(format!("kibitzer-daemon-stale-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::test_dir::TestDir::new("kibitzer-daemon-stale-");
         std::fs::create_dir_all(dir.join(".kibitzer")).unwrap();
         write_slow_on_bad_config(&dir);
         let file = dir.join("notes.txt");
@@ -1120,7 +1123,7 @@ mod stale_result_tests {
 
         let slow = {
             let (dir, file, cache, cache_path) = (
-                dir.clone(),
+                dir.to_path_buf(),
                 file.clone(),
                 Arc::clone(&cache),
                 cache_path.clone(),
@@ -1155,9 +1158,7 @@ mod stale_result_tests {
         let _guard = crate::plugin::XDG_DATA_HOME_LOCK
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        let dir =
-            std::env::temp_dir().join(format!("kibitzer-uncached-stale-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::test_dir::TestDir::new("kibitzer-uncached-stale-");
         std::fs::create_dir_all(dir.join(".kibitzer")).unwrap();
         write_slow_on_bad_config(&dir);
         let file = dir.join("notes.txt");
@@ -1165,7 +1166,7 @@ mod stale_result_tests {
         let cache_path = dir.join("cache").join("cache.json");
 
         let slow = {
-            let (dir, file, cache_path) = (dir.clone(), file.clone(), cache_path.clone());
+            let (dir, file, cache_path) = (dir.to_path_buf(), file.clone(), cache_path.clone());
             std::thread::spawn(move || {
                 run_uncached_with_cache(&dir, &file, "batch", None, false, &cache_path).unwrap()
             })
@@ -1197,9 +1198,7 @@ mod stale_result_tests {
         let _guard = crate::plugin::XDG_DATA_HOME_LOCK
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        let dir =
-            std::env::temp_dir().join(format!("kibitzer-daemon-poison-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::test_dir::TestDir::new("kibitzer-daemon-poison-");
         std::fs::create_dir_all(dir.join(".kibitzer")).unwrap();
         std::fs::write(dir.join(".kibitzer/inspect.json"), r#"{"checks": []}"#).unwrap();
         let file = dir.join("main.go");
@@ -1245,9 +1244,7 @@ mod stale_result_tests {
 
     #[test]
     fn exchange_should_ReportWedged_When_StoppedDaemonBacklogIsSaturatedAndLockHeld() {
-        let dir = std::env::temp_dir().join(format!("kibitzer-backlog-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::test_dir::TestDir::new("kibitzer-backlog-");
         let socket = dir.join("k.sock");
         // Bound and listening but never accepting, like a SIGSTOPped daemon.
         let _listener = UnixListener::bind(&socket).unwrap();
@@ -1340,11 +1337,8 @@ mod displacement_wiring_tests {
         }
     }
 
-    fn scratch(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("kz-dw-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
+    fn scratch(name: &str) -> crate::test_dir::TestDir {
+        crate::test_dir::TestDir::new(&format!("kz-dw-{name}-"))
     }
 
     /// What `still_wedged` reports before and after a healthy daemon takes over the socket.

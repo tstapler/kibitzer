@@ -21,6 +21,7 @@ const FALSE_POSITIVE_DOCS: &[&str] = &[
     "duplicate-code",
     "extract-variable",
     "file-complexity",
+    "file-complexity-rust",
     "go-blank-imports",
     "go-encapsulate-collection",
     "go-encapsulate-variable",
@@ -31,14 +32,20 @@ const FALSE_POSITIVE_DOCS: &[&str] = &[
     "introduce-special-case",
     "markdown-link-integrity",
     "parameter-object",
+    "primitive-obsession-rust",
     "pull-up-constructor-body",
     "pull-up-field",
     "pull-up-method",
     "push-down-field",
     "push-down-method",
+    "rust-error-context",
+    "rust-ignored-error",
     "sentinel-return",
+    "sentinel-return-rust",
     "single-call-site-delegation",
     "split-loop",
+    "split-loop-rust",
+    "test-no-assertion-rust",
 ];
 
 /// Last line of every `explain <check>` output: when to report and when to ignore.

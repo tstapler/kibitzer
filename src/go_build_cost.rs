@@ -5,6 +5,7 @@
 //! Both builds use a private `GOCACHE`, so the user's shared cache is neither cleared nor
 //! written. The action graph goes to a real temp file (not `/dev/null`) for Windows.
 
+use crate::scratch::ScratchDir;
 use std::fmt;
 use std::path::Path;
 use std::process::Command;
@@ -133,39 +134,16 @@ pub fn run_build_cost(dir: &Path) -> Result<BuildCostOutcome> {
     if let VersionGate::Skip(msg) = gate(version) {
         return Ok(BuildCostOutcome::Skipped(msg));
     }
-    let scratch = create_scratch_dir()?;
-    let result = (|| {
-        let cold = build_pass(dir, &scratch, "cold")?;
-        let warm = build_pass(dir, &scratch, "warm")?;
-        Ok(BuildCostReport {
-            go_version: version,
-            cold,
-            warm,
-        })
-    })();
-    let _ = std::fs::remove_dir_all(&scratch);
-    result.map(BuildCostOutcome::Report)
-}
-
-/// Creates a private (0700 on Unix) scratch dir that did not exist before: the name is
-/// unpredictable and creation fails rather than reusing a path, so a planted symlink or
-/// stale dir can neither redirect `GOCACHE` nor be deleted by the cleanup.
-fn create_scratch_dir() -> Result<std::path::PathBuf> {
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or_default();
-    let scratch = std::env::temp_dir().join(format!(
-        "kibitzer-build-cost-{}-{nanos:x}",
-        std::process::id()
-    ));
-    let mut builder = std::fs::DirBuilder::new();
-    #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-    builder
-        .create(&scratch)
-        .with_context(|| format!("creating {}", scratch.display()))?;
-    Ok(scratch)
+    // Private and freshly created, so a planted symlink can't redirect `GOCACHE`.
+    let scratch =
+        ScratchDir::new("kibitzer-build-cost-").context("creating a scratch GOCACHE dir")?;
+    let cold = build_pass(dir, scratch.path(), "cold")?;
+    let warm = build_pass(dir, scratch.path(), "warm")?;
+    Ok(BuildCostOutcome::Report(BuildCostReport {
+        go_version: version,
+        cold,
+        warm,
+    }))
 }
 
 fn build_pass(dir: &Path, scratch: &Path, label: &str) -> Result<PassStats> {

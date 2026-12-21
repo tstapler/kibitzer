@@ -378,8 +378,8 @@ that still needs the owner's approval.
 |---|---|---|---|
 | `inline-ignore` | Supported |  | n/a |
 | `markdown-link-integrity` | Not applicable for Rust | (reason: Checks Markdown documentation rather than source code, so there is no Rust-specific version.) | n/a |
-| `primitive-obsession` | Planned | (see #184) | n/a |
-| `file-complexity` | Planned | (see #184) | n/a |
+| `primitive-obsession` | Supported |  | n/a |
+| `file-complexity` | Supported |  | n/a |
 | `duplicate-code` | Supported |  | n/a |
 | `duplicate-code-cross-file` | Supported |  | n/a |
 | `remove-subclass` | Not applicable for Rust | (reason: Rust has no class inheritance; traits cannot carry fields or constructors, so there is no hierarchy to refactor.) | n/a |
@@ -391,8 +391,8 @@ that still needs the owner's approval.
 | `pull-up-constructor-body` | Not applicable for Rust | (reason: Rust has no class inheritance; traits cannot carry fields or constructors, so there is no hierarchy to refactor.) | n/a |
 | `pull-up-field` | Not applicable for Rust | (reason: Rust has no class inheritance; traits cannot carry fields or constructors, so there is no hierarchy to refactor.) | n/a |
 | `go-blank-imports` | Not applicable for Rust | (reason: Rust has no blank-import pitfall; `use x as _` is the required form for trait-only imports.) | n/a |
-| `go-ignored-error` | Planned | (see #184) | n/a |
-| `go-error-context` | Planned | (see #184) | n/a |
+| `go-ignored-error` | Supported |  | n/a |
+| `go-error-context` | Supported |  | n/a |
 | `go-type-switch-density` | Not applicable for Rust | (reason: Rust `match` is exhaustive, so the compiler already reports a missing variant instead of a density check.) | n/a |
 | `introduce-special-case` | Not applicable for Rust | (reason: Rust `Option` and `Result` combinators already are the special-case object this check suggests.) | n/a |
 | `go-encapsulate-collection` | Not applicable for Rust | (reason: The borrow checker already stops callers mutating a collection field they only hold by shared reference.) | n/a |
@@ -400,13 +400,13 @@ that still needs the owner's approval.
 | `go-type-switch-clustering` | Not applicable for Rust | (reason: Rust `match` is exhaustive, so the compiler already reports a missing variant instead of a clustering check.) | n/a |
 | `go-bulk-fetch-linear-scan` | Planned | (see #184) | n/a |
 | `go-table-driven-test-candidate` | Planned | (see #184) | n/a |
-| `java-ignored-error` | Planned | (see #184) | n/a |
-| `java-error-context` | Planned | (see #184) | n/a |
+| `java-ignored-error` | Supported |  | n/a |
+| `java-error-context` | Supported |  | n/a |
 | `java-swallowed-interrupt` | Not applicable for Rust | (reason: Rust has no checked thread interruption, so there is no swallowed interrupt to flag.) | n/a |
 | `java-lost-exception-cause` | Planned | (see #184) | n/a |
-| `sentinel-return-java` | Planned | (see #184) | n/a |
-| `sentinel-return-kotlin` | Planned | (see #184) | n/a |
-| `sentinel-return-javascript` | Planned | (see #184) | n/a |
+| `sentinel-return-java` | Supported |  | n/a |
+| `sentinel-return-kotlin` | Supported |  | n/a |
+| `sentinel-return-javascript` | Supported |  | n/a |
 | `go-file-size` | Not applicable for Rust | (reason: Applies to Go files only; Rust files use `rust-file-size`.) | n/a |
 | `go-package-size` | Planned | (see #184) | n/a |
 | `parameter-object` | Planned | (see #184) | n/a |
@@ -466,12 +466,12 @@ Registered checks that no default entry runs.
 | `feature-envy` | Planned-unapproved | (see #184) | no |
 | `unreferenced-private-symbol` | Not applicable for Rust | (reason: The `dead_code` rustc lint already reports unused private items.) | n/a |
 | `go-package-focus` | Not applicable for Rust | (reason: Measures Go package build cost, which has no equivalent in Cargo crates and modules.) | n/a |
-| `split-loop-go` | Planned | (see #184) | n/a |
-| `test-no-assertion-go` | Planned | (see #184) | n/a |
-| `test-no-assertion-python` | Planned | (see #184) | n/a |
-| `test-no-assertion-kotlin` | Planned | (see #184) | n/a |
-| `sentinel-return-typescript` | Planned | (see #184) | n/a |
-| `sentinel-return-python` | Planned | (see #184) | n/a |
+| `split-loop-go` | Supported |  | n/a |
+| `test-no-assertion-go` | Supported |  | n/a |
+| `test-no-assertion-python` | Supported |  | n/a |
+| `test-no-assertion-kotlin` | Supported |  | n/a |
+| `sentinel-return-typescript` | Supported |  | n/a |
+| `sentinel-return-python` | Supported |  | n/a |
 | `sentence-length-uniformity` | Not applicable for Rust | (reason: Checks Markdown documentation rather than source code, so there is no Rust-specific version.) | n/a |
 | `hollow-qualifier-phrasing` | Not applicable for Rust | (reason: Checks Markdown documentation rather than source code, so there is no Rust-specific version.) | n/a |
 | `filler-phrase-density` | Not applicable for Rust | (reason: Checks Markdown documentation rather than source code, so there is no Rust-specific version.) | n/a |
@@ -495,6 +495,20 @@ count and date here).
 | `affected` | Planned-unapproved | (see #184) | no |
 | `split-refactor-ops` | Planned-unapproved | (see #184) | no |
 | `unwrap-expect-context` | Not applicable for Rust | (reason: Unwrap and expect misuse is already covered by the clippy `unwrap_used` and `expect_used` lints.) | n/a |
+| `primitive-obsession-rust` | Supported |  | n/a |
+| `file-complexity-rust` | Supported |  | n/a |
+| `sentinel-return-rust` | Supported |  | n/a |
+| `rust-ignored-error` | Supported |  | n/a |
+| `rust-error-context` | Supported |  | n/a |
+| `split-loop-rust` | Supported |  | n/a |
+| `test-no-assertion-rust` | Supported |  | n/a |
+| `api-compat-rust` | Supported |  | n/a |
+| `api-compat-go` | Not applicable for Rust | (reason: Checks that language's public API; Rust is covered by `api-compat-rust`.) | n/a |
+| `api-compat-python` | Not applicable for Rust | (reason: Checks that language's public API; Rust is covered by `api-compat-rust`.) | n/a |
+| `api-compat-javascript` | Not applicable for Rust | (reason: Checks that language's public API; Rust is covered by `api-compat-rust`.) | n/a |
+| `api-compat-typescript` | Not applicable for Rust | (reason: Checks that language's public API; Rust is covered by `api-compat-rust`.) | n/a |
+| `api-compat-tsx` | Not applicable for Rust | (reason: Checks that language's public API; Rust is covered by `api-compat-rust`.) | n/a |
+| `go-package-size-hook` | Not applicable for Rust | (reason: Applies to Go packages only; it has no Rust counterpart.) | n/a |
 
 ## Mapping table
 
@@ -504,8 +518,8 @@ check serves every language.
 | Check you know | Rust name | Availability |
 |---|---|---|
 | `inline-ignore` | same name | default |
-| `primitive-obsession` | `primitive-obsession-rust` | not yet available |
-| `file-complexity` | `file-complexity-rust` | not yet available |
+| `primitive-obsession` | `primitive-obsession-rust` | default |
+| `file-complexity` | `file-complexity-rust` | default |
 | `duplicate-code` | same name | default |
 | `duplicate-code-cross-file` | same name | default |
 | `remove-subclass` | (no Rust equivalent) | not yet available |
@@ -517,8 +531,8 @@ check serves every language.
 | `pull-up-constructor-body` | (no Rust equivalent) | not yet available |
 | `pull-up-field` | (no Rust equivalent) | not yet available |
 | `go-blank-imports` | (no Rust equivalent) | not yet available |
-| `go-ignored-error` | `ignored-error-rust` | not yet available |
-| `go-error-context` | `error-context-rust` | not yet available |
+| `go-ignored-error` | `rust-ignored-error` | default |
+| `go-error-context` | `rust-error-context` | default |
 | `go-type-switch-density` | (no Rust equivalent) | not yet available |
 | `introduce-special-case` | (no Rust equivalent) | not yet available |
 | `go-encapsulate-collection` | (no Rust equivalent) | not yet available |
@@ -526,13 +540,13 @@ check serves every language.
 | `go-type-switch-clustering` | (no Rust equivalent) | not yet available |
 | `go-bulk-fetch-linear-scan` | `bulk-fetch-linear-scan-rust` | not yet available |
 | `go-table-driven-test-candidate` | same name | not yet available |
-| `java-ignored-error` | `ignored-error-rust` | not yet available |
-| `java-error-context` | `error-context-rust` | not yet available |
+| `java-ignored-error` | `rust-ignored-error` | default |
+| `java-error-context` | `rust-error-context` | default |
 | `java-swallowed-interrupt` | (no Rust equivalent) | not yet available |
 | `java-lost-exception-cause` | `lost-error-cause-rust` | not yet available |
-| `sentinel-return-java` | `sentinel-return-rust` | not yet available |
-| `sentinel-return-kotlin` | `sentinel-return-rust` | not yet available |
-| `sentinel-return-javascript` | `sentinel-return-rust` | not yet available |
+| `sentinel-return-java` | `sentinel-return-rust` | default |
+| `sentinel-return-kotlin` | `sentinel-return-rust` | default |
+| `sentinel-return-javascript` | `sentinel-return-rust` | default |
 | `go-package-size` | `package-size-rust` | not yet available |
 | `parameter-object` | same name | not yet available |
 | `rust-file-size` | same name | default |
@@ -556,12 +570,20 @@ check serves every language.
 | `feature-envy` | same name | not yet available |
 | `unreferenced-private-symbol` | (no Rust equivalent) | not yet available |
 | `go-package-focus` | (no Rust equivalent) | not yet available |
-| `split-loop-go` | `split-loop-rust` | not yet available |
-| `test-no-assertion-go` | `test-no-assertion-rust` | not yet available |
-| `test-no-assertion-python` | `test-no-assertion-rust` | not yet available |
-| `test-no-assertion-kotlin` | `test-no-assertion-rust` | not yet available |
-| `sentinel-return-typescript` | `sentinel-return-rust` | not yet available |
-| `sentinel-return-python` | `sentinel-return-rust` | not yet available |
+| `split-loop-go` | `split-loop-rust` | default |
+| `test-no-assertion-go` | `test-no-assertion-rust` | default |
+| `test-no-assertion-python` | `test-no-assertion-rust` | default |
+| `test-no-assertion-kotlin` | `test-no-assertion-rust` | default |
+| `sentinel-return-typescript` | `sentinel-return-rust` | default |
+| `sentinel-return-python` | `sentinel-return-rust` | default |
+| `primitive-obsession-rust` | same name | default |
+| `file-complexity-rust` | same name | default |
+| `sentinel-return-rust` | same name | default |
+| `rust-ignored-error` | same name | default |
+| `rust-error-context` | same name | default |
+| `split-loop-rust` | same name | default |
+| `test-no-assertion-rust` | same name | default |
+| `api-compat-rust` | same name | default |
 
 ## type_edges consumer audit
 

@@ -9,9 +9,12 @@
 //! see is listed in [`CoverageDiagnostics`] instead of being guessed.
 
 mod cycles;
+mod receivers;
 mod refs;
 mod scan;
 mod sections;
+mod skipped;
+pub mod suggest;
 
 #[cfg(test)]
 mod tests;
@@ -29,6 +32,9 @@ pub struct PartitionSpec {
     pub files: Vec<String>,
 }
 
+/// Default cap on `file:line` sites listed per symbol or edge.
+pub const DEFAULT_MAX_REF_SITES: usize = 20;
+
 #[derive(Debug, Clone)]
 pub struct SplitSimOpts {
     /// Cap on `file:line` sites listed per symbol or edge (counts are never capped).
@@ -37,7 +43,9 @@ pub struct SplitSimOpts {
 
 impl Default for SplitSimOpts {
     fn default() -> Self {
-        Self { max_ref_sites: 20 }
+        Self {
+            max_ref_sites: DEFAULT_MAX_REF_SITES,
+        }
     }
 }
 
@@ -54,8 +62,15 @@ pub struct CycleEdge {
     pub from: String,
     pub to: String,
     pub symbols: Vec<String>,
+    /// Symbols dropped by the `max_ref_sites` cap (0 when nothing was truncated).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub symbols_omitted: usize,
     pub sites: Vec<String>,
     pub test_only: bool,
+}
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -211,12 +226,61 @@ const MAX_SOURCE_BYTES: u64 = 4 << 20;
 struct Assignment {
     file_part: BTreeMap<String, String>,
     warnings: Vec<Blocker>,
+    /// Explanations for auto-assigned `_test.go` files, surfaced in `coverage.notes`.
+    notes: Vec<String>,
+}
+
+fn external_test_note(file: &str, part: &str) -> String {
+    format!(
+        "external test file {file} imports the full package; after the split it will only import part {part} — verify its imports compile before executing this split"
+    )
+}
+
+/// True when `src`'s package clause names an external test package (`package foo_test`).
+fn is_external_test_package(src: &str) -> bool {
+    crate::go_syntax::package_name(src).is_some_and(|name| name.ends_with("_test"))
+}
+
+/// Places `_test.go` files the caller left unlisted: with the part owning `foo.go` when
+/// that is assigned, else (no `foo.go` in the package) in the lexically first part. An
+/// explicit assignment is never touched since only still-unassigned files are visited.
+fn auto_assign_tests(
+    pkg_files: &BTreeSet<String>,
+    file_part: &mut BTreeMap<String, String>,
+    first_part: &str,
+    read: &dyn Fn(&str) -> Option<String>,
+) -> Vec<String> {
+    let mut notes = Vec::new();
+    let tests: Vec<String> = pkg_files
+        .iter()
+        .filter(|f| f.ends_with("_test.go") && !file_part.contains_key(*f))
+        .cloned()
+        .collect();
+    for test in tests {
+        let source = format!("{}.go", test.trim_end_matches("_test.go"));
+        let part = if let Some(part) = file_part.get(&source) {
+            part.clone()
+        } else if !pkg_files.contains(&source) {
+            notes.push(format!(
+                "{test}: no matching source file in the package; auto-assigned to part {first_part}"
+            ));
+            first_part.to_string()
+        } else {
+            continue; // source exists but is unassigned: reported by the caller
+        };
+        if read(&test).is_some_and(|src| is_external_test_package(&src)) {
+            notes.push(external_test_note(&test, &part));
+        }
+        file_part.insert(test, part);
+    }
+    notes
 }
 
 fn assign(
     model: &ArchModel,
     package: &str,
     specs: &[PartitionSpec],
+    skipped: &[Blocker],
     read: &dyn Fn(&str) -> Option<String>,
 ) -> Result<Assignment, String> {
     let pkg = model
@@ -258,12 +322,18 @@ fn assign(
         .next()
         .and_then(|f| f.rsplit_once('/'))
         .map_or(String::new(), |(d, _)| d.to_string());
+    let skipped_files: BTreeSet<String> = skipped.iter().filter_map(|b| b.file.clone()).collect();
     let mut file_part = BTreeMap::new();
     let mut warnings = Vec::new();
     for spec in specs {
         for raw in &spec.files {
             let Some(file) = resolve_file(&pkg_files, raw, &pkg_dir) else {
-                warnings.push(generated_or_unknown(raw, &spec.name, &pkg_dir, read)?);
+                match generated_or_unknown(raw, &spec.name, &pkg_dir, read) {
+                    Ok(warning) => warnings.push(warning),
+                    // Listing a skipped file is fine: it already has its own finding.
+                    Err(_) if resolve_file(&skipped_files, raw, &pkg_dir).is_some() => {}
+                    Err(reason) => return Err(reason),
+                }
                 continue;
             };
             if let Some(prev) = file_part.insert(file.clone(), spec.name.clone()) {
@@ -274,6 +344,19 @@ fn assign(
             }
         }
     }
+    // A part listing only skipped or generated files would be empty in the result.
+    if let Some(empty) = specs
+        .iter()
+        .find(|s| !file_part.values().any(|part| *part == s.name))
+    {
+        return Err(format!("part {} has no analysed files", empty.name));
+    }
+    let first_part = specs
+        .iter()
+        .map(|s| s.name.as_str())
+        .min()
+        .unwrap_or_default();
+    let notes = auto_assign_tests(&pkg_files, &mut file_part, first_part, read);
     let unassigned: Vec<&String> = pkg_files
         .iter()
         .filter(|f| !file_part.contains_key(*f))
@@ -291,6 +374,7 @@ fn assign(
     Ok(Assignment {
         file_part,
         warnings,
+        notes,
     })
 }
 
@@ -383,28 +467,16 @@ pub fn run_with_sources(
     opts: &SplitSimOpts,
     read: &dyn Fn(&str) -> Option<String>,
 ) -> SplitSimResult {
-    let assignment = match assign(model, package, specs, read) {
+    // First, so that a file that failed to parse is reported as such rather than as unknown.
+    let skipped = match skipped::inspect(model, package) {
+        Ok(findings) => findings,
+        Err(reason) => return SplitSimResult::abstain(package, reason, model),
+    };
+    let assignment = match assign(model, package, specs, &skipped, read) {
         Ok(a) => a,
         Err(reason) => return SplitSimResult::abstain(package, reason, model),
     };
     let pkg = &model.packages[package];
-    let parse_errors: Vec<String> = model
-        .pruning
-        .files_with_parse_errors
-        .iter()
-        .map(|p| norm(&model.repo_root, p))
-        .filter(|f| assignment.file_part.contains_key(f))
-        .collect();
-    if !parse_errors.is_empty() {
-        return SplitSimResult::abstain(
-            package,
-            format!(
-                "files failed to parse, so the model is incomplete: {}",
-                parse_errors.join(", ")
-            ),
-            model,
-        );
-    }
     let mut scans = BTreeMap::new();
     let mut unreadable = Vec::new();
     for f in assignment.file_part.keys() {
@@ -439,6 +511,7 @@ pub fn run_with_sources(
         .collect();
     let mut blockers = sections::blockers(&ctx, &collected.refs);
     blockers.extend(assignment.warnings);
+    blockers.extend(skipped);
     let cycles = sections::cycles(&ctx, &collected.refs, opts.max_ref_sites);
     let feasible = !blockers.iter().any(|b| b.severity == BlockerSeverity::Hard)
         && !cycles
@@ -446,6 +519,7 @@ pub fn run_with_sources(
             .any(|c| c.severity == CycleSeverity::Production);
     let mut coverage = base_coverage(model);
     coverage.unresolved_call_sites_in_package = collected.unresolved_call_sites;
+    coverage.notes.extend(assignment.notes);
     SplitSimResult {
         package: package.to_string(),
         abstained: None,
@@ -477,6 +551,25 @@ pub fn run_with_sources(
     }
 }
 
+fn blocker_line(b: &Blocker) -> String {
+    let label = if b.severity == BlockerSeverity::Hard {
+        "BLOCKER"
+    } else {
+        "WARNING"
+    };
+    let at = b
+        .file
+        .as_deref()
+        .map(|f| {
+            format!(
+                " {f}{}",
+                b.line.map(|l| format!(":{l}")).unwrap_or_default()
+            )
+        })
+        .unwrap_or_default();
+    format!("{label} {}{at}: {}", b.kind, b.detail)
+}
+
 /// Human-readable summary of `result`; the JSON form is the machine contract.
 pub fn render_text(r: &SplitSimResult) -> String {
     use std::fmt::Write as _;
@@ -503,26 +596,23 @@ pub fn render_text(r: &SplitSimResult) -> String {
         };
         let _ = writeln!(s, "{label} among {}", c.nodes.join(", "));
         for e in &c.edges {
-            let _ = writeln!(s, "  {} -> {} via {}", e.from, e.to, e.symbols.join(", "));
+            let more = if e.symbols_omitted > 0 {
+                format!(" (+{} more)", e.symbols_omitted)
+            } else {
+                String::new()
+            };
+            let _ = writeln!(
+                s,
+                "  {} -> {} via {}{}",
+                e.from,
+                e.to,
+                e.symbols.join(", "),
+                more
+            );
         }
     }
     for b in &r.blockers {
-        let label = if b.severity == BlockerSeverity::Hard {
-            "BLOCKER"
-        } else {
-            "WARNING"
-        };
-        let at = b
-            .file
-            .as_deref()
-            .map(|f| {
-                format!(
-                    " {f}{}",
-                    b.line.map(|l| format!(":{l}")).unwrap_or_default()
-                )
-            })
-            .unwrap_or_default();
-        let _ = writeln!(s, "{label} {}{at}: {}", b.kind, b.detail);
+        let _ = writeln!(s, "{}", blocker_line(b));
     }
     let _ = writeln!(
         s,

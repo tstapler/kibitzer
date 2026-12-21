@@ -1,8 +1,12 @@
 //! CLI-contract tests for `kibitzer go package-focus` and `kibitzer go build-cost`,
 //! spawning the real built binary against the dogfood Go fixtures.
 
+#[path = "../src/test_dir.rs"]
+mod test_dir;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+use test_dir::TestDir;
 
 const MIXED: &str = "mixed_concerns";
 const PACKAGE: &str = "package";
@@ -118,4 +122,35 @@ fn build_cost_exits_zero_with_a_summary_or_a_diagnostic() {
         text.contains("go build-cost") || text.contains("cold"),
         "unexpected output: {text}"
     );
+}
+
+#[test]
+fn package_focus_honors_the_configured_type_node_cap() {
+    let dir = TestDir::new("kibitzer-go-cli-cap-");
+    std::fs::create_dir_all(dir.join(MIXED)).unwrap();
+    std::fs::create_dir_all(dir.join(".kibitzer")).unwrap();
+    std::fs::copy(fixtures().join("go.mod"), dir.join("go.mod")).unwrap();
+    for file in ["decode.go", "store.go"] {
+        let file = Path::new(MIXED).join(file);
+        std::fs::copy(fixtures().join(&file), dir.join(&file)).unwrap();
+    }
+    let level = || {
+        let out = kibitzer(&["package-focus", dir.to_str().unwrap()]);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let reports: Vec<serde_json::Value> = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(reports.len(), 1, "{reports:?}");
+        reports[0][LEVEL].as_str().unwrap().to_string()
+    };
+    assert_eq!(level(), "advisory", "under the default cap");
+    std::fs::write(
+        dir.join(".kibitzer/inspect.json"),
+        r#"{"architecture":{"go_package_focus_max_type_nodes":1}}"#,
+    )
+    .unwrap();
+    assert_eq!(level(), "informational", "over the configured cap");
+    let _ = std::fs::remove_dir_all(dir);
 }

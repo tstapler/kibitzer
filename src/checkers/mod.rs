@@ -1,4 +1,5 @@
 pub mod ai_vocabulary_density;
+pub mod api_compat;
 pub mod claude_skill_common;
 pub mod claude_skill_dangling_symlink;
 pub mod claude_skill_frontmatter;
@@ -17,6 +18,7 @@ pub mod go_bulk_fetch_linear_scan;
 pub mod go_encapsulate_collection;
 pub mod go_error_context;
 pub mod go_ignored_error;
+pub mod go_package_size_hook;
 pub mod go_table_driven_test;
 pub mod go_type_switch_clustering;
 pub mod go_type_switch_density;
@@ -32,17 +34,23 @@ mod magic_literal_context;
 pub mod markdown_link_integrity;
 pub mod paragraph_breaks;
 pub mod primitive_obsession;
+pub mod primitive_obsession_rust;
 pub mod repetitive_sentences;
 pub mod rules;
+pub(crate) mod rust_common;
+pub mod rust_error_context;
 pub mod rust_errors;
+pub mod rust_ignored_error;
 pub mod sentence_length_uniformity;
 mod sentinel_return;
 pub mod sentinel_return_java;
 pub mod sentinel_return_javascript;
 pub mod sentinel_return_kotlin;
 pub mod sentinel_return_python;
+pub mod sentinel_return_rust;
 pub mod sentinel_return_typescript;
 pub mod split_loop;
+pub mod split_loop_rust;
 pub mod test_no_assertion;
 
 /// True for common test-file naming conventions across supported languages. Expects a

@@ -343,8 +343,7 @@ mod tests {
 
     #[test]
     fn only_real_native_extensions_mark_a_dir_native() {
-        let root = std::env::temp_dir().join(format!("kibitzer-ws-native-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
+        let root = crate::test_dir::TestDir::new("kibitzer-ws-native-");
         for (dir, file) in [
             ("dotless", "c"),
             ("dotless_h", "h"),

@@ -22,6 +22,9 @@ pub fn valid_session_id(id: &str) -> bool {
 }
 
 /// The single per-user kibitzer cache dir (global, not per repository).
+// The once-per-session marker must outlive this process, so a delete-on-drop `ScratchDir`
+// would defeat it; the fallback only applies when no cache dir resolves.
+#[allow(clippy::disallowed_methods)]
 pub fn marker_dir() -> PathBuf {
     crate::cache::default_cache_path()
         .parent()
@@ -123,11 +126,8 @@ mod tests {
     use crate::config::Severity;
     use crate::test_support::TempRepo;
 
-    fn marker_tmp(label: &str) -> PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("kibitzer-hook-note-{}-{label}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        dir
+    fn marker_tmp(label: &str) -> crate::test_dir::TestDir {
+        crate::test_support::unique_temp_dir(&format!("hook-note-{label}"))
     }
 
     fn passing(name: &str) -> CheckResult {

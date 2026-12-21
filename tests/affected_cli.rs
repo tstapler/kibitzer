@@ -4,30 +4,26 @@
 //! contract a caller (here, a CI wrapper) relies on, not just the underlying library
 //! function.
 
-use std::path::PathBuf;
+#[path = "../src/test_dir.rs"]
+mod test_dir;
+
 use std::process::Command;
+use test_dir::TestDir;
 
 struct TempRepo {
-    dir: PathBuf,
+    dir: TestDir,
 }
 
 impl TempRepo {
     fn new(name: &str) -> Self {
-        static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let unique = format!(
-            "{}-{name}-{}",
-            std::process::id(),
-            COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-        );
-        let dir = std::env::temp_dir().join(format!("kibitzer-affected-cli-{unique}"));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = TestDir::new(&format!("kibitzer-affected-cli-{name}-"));
         Self::run(&dir, &["init", "-q", "-b", "main"]);
         Self::run(&dir, &["config", "user.email", "test@example.com"]);
         Self::run(&dir, &["config", "user.name", "test"]);
         Self { dir }
     }
 
-    fn run(dir: &PathBuf, args: &[&str]) {
+    fn run(dir: &std::path::Path, args: &[&str]) {
         let status = Command::new("git")
             .args(args)
             .current_dir(dir)
@@ -75,12 +71,6 @@ impl TempRepo {
             String::from_utf8_lossy(&output.stdout).to_string(),
             String::from_utf8_lossy(&output.stderr).to_string(),
         )
-    }
-}
-
-impl Drop for TempRepo {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 
@@ -219,11 +209,7 @@ fn affected_cli_exits_zero_for_bail_out_and_nonzero_for_an_unresolvable_base_ref
 
 #[test]
 fn affected_cli_exits_nonzero_with_empty_stdout_when_path_is_not_a_git_repository() {
-    let dir = std::env::temp_dir().join(format!(
-        "kibitzer-affected-cli-not-a-repo-{}",
-        std::process::id()
-    ));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = TestDir::new("kibitzer-affected-cli-not-a-repo-");
 
     let output = Command::new(env!("CARGO_BIN_EXE_kibitzer"))
         .args([
