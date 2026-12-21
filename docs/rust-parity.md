@@ -217,6 +217,25 @@ its status. A check configured under its registry name (for example `package-siz
 checker behind the default `go-package-size`) is classified as that default check rather than
 counted as unclassified.
 
+### Measured cost of the notes
+
+Measured 2026-12-20 with `hyperfine -N --warmup 5 --runs 60` on a release build of `238b217`
+(a 2-file Rust repo copied from ripgrep `crates/core`, default config; wall time of the whole
+process, so process start is included):
+
+| Command | Mean wall time |
+|---|---|
+| `kibitzer check list --language rust` | 2.3 ms (1.9 to 3.0) |
+| `kibitzer check list` (all checks) | 20.0 ms (18.3 to 61.8) |
+| `kibitzer explain rust` | 1.7 ms (100-run loop, not hyperfine) |
+| `kibitzer run --notes off .` | 123.2 ms (+/- 8.1) |
+| `kibitzer run --notes summary .` (default) | 124.2 ms (+/- 8.4) |
+| `kibitzer run --notes full .` | 126.6 ms (+/- 10.4) |
+
+The summary note costs about 1 ms and the full note about 3 ms on a 123 ms run, both inside the run-to-run
+spread, so the note formatting is not measurable against the checks themselves at this size. The cost
+was not measured on a large repo.
+
 <a id="suppress"></a>
 
 ## Notes wording

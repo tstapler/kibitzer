@@ -56,3 +56,14 @@
 #      syntax-rules-typescript [microsoft/vscode] # -74 +74 (31140 -> 31140): excerpts, mostly tmLanguage.ts regex literals
 #    Note: the assessment's syntax-rules-<lang> totals exceed the per-run .out totals for every language
 #    (e.g. java 6858 vs 6654 at both builds); that gap predates this slice and is unchanged by it.
+#    Cause (checked 2026-12-20 on apache/cassandra, release build of 238b217): `kibitzer run` renders each
+#    (file, check) result through CheckResult::describe (src/check_result.rs:149), which keeps 20 lines and
+#    replaces the rest with "... N more line(s) truncated"; architecture_assessment (src/mcp.rs, the
+#    SYNTAX_RULES_CHECKERS loop) counts every line of result.output. Per-file `kibitzer check native
+#    syntax-rules-java` over the 6424 tracked .java files totals 6858 lines (= the assessment); a `run` with
+#    that checker shows 22 truncation lines hiding 224 findings, so 6858 - 224 + 22 = 6656 vs the recorded
+#    6654 (2 lines unexplained, likely the different corpus config). Not a counting bug in either path.
+#    Unresolved: deno rust. Per-file `check native syntax-rules-rust` over the 1052 tracked .rs files gives
+#    5156 lines now, against 4580 in the assessment and 3701 in the run recorded above; 53 truncation lines hide
+#    1159 findings, which explains only part of the gap. The remaining difference (assessment vs check native)
+#    has no established cause, possibly the deno clone state or the Rust size/depth caps; not investigated.
