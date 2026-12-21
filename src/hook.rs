@@ -282,9 +282,8 @@ pub fn run_hook() -> Result<ExitCode> {
 mod compute_changed_lines_tests {
     use super::*;
 
-    fn write_temp(name: &str, content: &str) -> PathBuf {
-        let path =
-            std::env::temp_dir().join(format!("kibitzer-hook-test-{}-{name}", std::process::id()));
+    fn write_temp(name: &str, content: &str) -> crate::test_dir::TestDir {
+        let path = crate::test_dir::TestDir::new("kibitzer-hook-test-").child(name);
         std::fs::write(&path, content).unwrap();
         path
     }

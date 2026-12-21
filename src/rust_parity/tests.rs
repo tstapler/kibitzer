@@ -596,11 +596,7 @@ fn sibling_reach_should_Pass_When_SiblingRegisteredSupportedAndRustScoped() {
         )
         .is_ok()
     );
-    for bad in [
-        "primitive-obsession-rust",
-        "go-file-size",
-        "duplicate-code-fuzzy",
-    ] {
+    for bad in ["no-such-rust-check", "go-file-size", "duplicate-code-fuzzy"] {
         assert!(
             check_reach("x", Table::Default, Reach::Sibling(bad), &repo).is_err(),
             "{bad}"

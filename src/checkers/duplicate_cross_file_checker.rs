@@ -90,7 +90,7 @@ fn duplicate_index_dir() -> PathBuf {
     crate::cache::default_cache_path()
         .parent()
         .map(|dir| dir.join("duplicate-index"))
-        .unwrap_or_else(|| std::env::temp_dir().join("kibitzer-duplicate-index"))
+        .unwrap_or_else(|| crate::scratch::system_temp_dir().join("kibitzer-duplicate-index"))
 }
 
 /// One index file per repo. Named from a hash of the *canonicalized* repo root, not the
@@ -459,10 +459,7 @@ mod tests {
 
     #[test]
     fn discover_repo_root_finds_the_nearest_ancestor_git_dir() {
-        let base = std::env::temp_dir().join(format!(
-            "kibitzer-cross-file-dup-repo-root-{}",
-            std::process::id()
-        ));
+        let base = crate::test_dir::TestDir::new("kibitzer-cross-file-dup-repo-root-");
         let nested = base.join("src").join("pkg");
         std::fs::create_dir_all(&nested).unwrap();
         std::fs::create_dir_all(base.join(".git")).unwrap();
@@ -470,7 +467,7 @@ mod tests {
         let found = discover_repo_root(&nested.join("file.go"));
 
         std::fs::remove_dir_all(&base).ok();
-        assert_eq!(found, base);
+        assert_eq!(found, *base);
     }
 
     #[test]
@@ -503,12 +500,8 @@ mod tests {
 
     /// Sets up a temp `.git` repo with `pkg1/a.go`/`pkg2/b.go`/`pkg3/c.go`, each
     /// containing `BLOCK` under a different package name, for the end-to-end test below.
-    fn e2e_fixture_repo() -> PathBuf {
-        let base = std::env::temp_dir().join(format!(
-            "kibitzer-cross-file-checker-e2e-{}",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&base);
+    fn e2e_fixture_repo() -> crate::test_dir::TestDir {
+        let base = crate::test_dir::TestDir::new("kibitzer-cross-file-checker-e2e-");
         std::fs::create_dir_all(base.join(".git")).unwrap();
         for pkg in ["pkg1", "pkg2", "pkg3"] {
             std::fs::create_dir_all(base.join(pkg)).unwrap();
@@ -535,7 +528,7 @@ mod tests {
         // `DuplicateIndex`'s internal methods directly — the gap the review flagged:
         // without this, `index_path_for_repo`/`duplicate_index_dir()`'s non-override
         // branch had zero direct coverage.
-        let _isolation = crate::backtest::IndexIsolation::new();
+        let _isolation = crate::backtest::IndexIsolation::new().unwrap();
         let base = e2e_fixture_repo();
 
         assert!(run_checker(&base.join("pkg1/a.go")).is_empty());

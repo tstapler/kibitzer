@@ -6,6 +6,8 @@
 
 use std::collections::HashMap;
 
+use super::receivers::{FileDecls, file_decls};
+
 #[derive(Debug, Default)]
 pub(super) struct ValueDecl {
     pub name: String,
@@ -20,6 +22,7 @@ pub(super) struct FileScan {
     /// `package foo_test` — an external test package, which imports the package under test
     /// rather than being part of it.
     pub external_test: bool,
+    pub decls: FileDecls,
     pub values: Vec<ValueDecl>,
     /// Every identifier-shaped token outside `//` comments, with the first line it occurs on.
     pub idents: HashMap<String, usize>,
@@ -118,7 +121,12 @@ struct ScanState {
 }
 
 pub(super) fn scan(source: &str) -> FileScan {
-    let mut out = FileScan::default();
+    let decls = file_decls(source);
+    let mut out = FileScan {
+        external_test: decls.package.ends_with("_test"),
+        decls,
+        ..FileScan::default()
+    };
     let mut st = ScanState::default();
     for (idx, raw) in source.lines().enumerate() {
         let line_no = idx + 1;
@@ -137,9 +145,8 @@ fn scan_header_line(trimmed: &str, line_no: usize, st: &mut ScanState, out: &mut
     if trimmed.starts_with("//go:build") || trimmed.starts_with("// +build") {
         out.build_tag_line.get_or_insert(line_no);
     }
-    if let Some(rest) = trimmed.strip_prefix("package ") {
+    if trimmed.starts_with("package ") {
         st.seen_package = true;
-        out.external_test = first_ident(rest).is_some_and(|n| n.ends_with("_test"));
     }
 }
 

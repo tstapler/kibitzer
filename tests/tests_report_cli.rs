@@ -3,16 +3,17 @@
 //! The binary is spawned per case; each case builds its own project directory and runs from it, because test
 //! ids are resolved against the working directory.
 
+#[path = "../src/test_dir.rs"]
+mod test_dir;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 #[cfg(target_os = "linux")]
 use std::process::Stdio;
 use std::process::{Command, Output};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use test_dir::TestDir;
 
 use serde_json::Value;
-
-static COUNTER: AtomicUsize = AtomicUsize::new(0);
 
 fn manifest(rel: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join(rel)
@@ -23,16 +24,12 @@ fn fixture(rel: &str) -> PathBuf {
 }
 
 struct Proj {
-    dir: PathBuf,
+    dir: TestDir,
 }
 
 impl Proj {
     fn new() -> Self {
-        let n = COUNTER.fetch_add(1, Ordering::SeqCst);
-        let dir =
-            std::env::temp_dir().join(format!("kibitzer-tests-report-{}-{n}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
+        let dir = TestDir::new("kibitzer-tests-report-");
         Self { dir }
     }
 

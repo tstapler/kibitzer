@@ -42,18 +42,9 @@ mod tests {
     use super::*;
     use crate::test_support::run_kibitzer;
     use std::path::Path;
-    use std::sync::atomic::{AtomicU64, Ordering};
 
-    static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
-
-    fn tmp_dir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "kibitzer-schema-test-{}-{name}-{}",
-            std::process::id(),
-            TMP_COUNTER.fetch_add(1, Ordering::Relaxed)
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
+    fn tmp_dir(name: &str) -> crate::test_dir::TestDir {
+        crate::test_dir::TestDir::new(&format!("kibitzer-schema-test-{name}-"))
     }
 
     /// Catches a checked-in `schema/inspect.schema.json` that's gone stale after a

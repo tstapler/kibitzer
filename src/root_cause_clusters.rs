@@ -448,14 +448,7 @@ mod tests {
     /// touching the cycle's file must corroborate.
     #[test]
     fn analyze_corroborates_a_real_import_cycle_against_a_real_git_repo() {
-        let dir = std::env::temp_dir().join(format!(
-            "kibitzer-root-cause-clusters-test-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
+        let dir = crate::test_dir::TestDir::new("kibitzer-root-cause-clusters-test-");
         std::fs::create_dir_all(dir.join("domain")).unwrap();
         std::fs::create_dir_all(dir.join("handlers")).unwrap();
         std::fs::write(dir.join("go.mod"), "module fixture\ngo 1.21\n").unwrap();
@@ -506,15 +499,7 @@ mod tests {
 
     #[test]
     fn analyze_truncates_to_top_n() {
-        let dir = std::env::temp_dir().join(format!(
-            "kibitzer-root-cause-clusters-topn-test-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::test_dir::TestDir::new("kibitzer-root-cause-clusters-topn-test-");
         std::fs::write(dir.join("go.mod"), "module fixture\ngo 1.21\n").unwrap();
 
         let git = |args: &[&str]| {
@@ -557,15 +542,7 @@ mod tests {
 
     #[test]
     fn analyze_returns_empty_ok_when_there_are_zero_bug_fix_commits() {
-        let dir = std::env::temp_dir().join(format!(
-            "kibitzer-root-cause-clusters-no-bug-fixes-test-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::test_dir::TestDir::new("kibitzer-root-cause-clusters-no-bug-fixes-test-");
         std::fs::write(dir.join("go.mod"), "module fixture\ngo 1.21\n").unwrap();
 
         let git = |args: &[&str]| {
@@ -591,15 +568,7 @@ mod tests {
 
     #[test]
     fn tied_clusters_sort_deterministically_by_first_commit_sha() {
-        let dir = std::env::temp_dir().join(format!(
-            "kibitzer-root-cause-clusters-tie-break-test-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::test_dir::TestDir::new("kibitzer-root-cause-clusters-tie-break-test-");
         std::fs::write(dir.join("go.mod"), "module fixture\ngo 1.21\n").unwrap();
 
         let git = |args: &[&str]| {

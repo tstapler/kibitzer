@@ -1,0 +1,3 @@
+{"file": "config/config.go", "line": 53, "note": "declaration only extended; arguably additive (commit 28b8bf30ead7, replay vs parent)", "rule": "api-compat-go", "verdict": "needs_discussion"}
+{"file": "options.go", "line": 1, "note": "removed with no definition left in its directory (commit 3ee5bc9dd308, replay vs parent)", "rule": "api-compat-go", "verdict": "true_positive"}
+{"file": "plumbing/transport/ssh/auth_method.go", "line": 1, "note": "removed with no definition left in its directory (commit ba9d6937b68a, replay vs parent)", "rule": "api-compat-go", "verdict": "true_positive"}

@@ -1,0 +1,410 @@
+//! Public-API compatibility diff: extracts the externally visible symbols of a source file in
+//! each supported language, compares the working-tree version to its merge-base version, and
+//! classifies each difference as breaking or additive-but-review-needed. Tree-sitter plus
+//! `git show` only; no compiler or build. Scope and limits: docs/api-compat-check.md.
+
+mod base;
+mod ecmascript;
+mod go;
+mod python;
+mod rust;
+
+use std::collections::HashMap;
+
+use tree_sitter::Node;
+
+use crate::checker::Language;
+
+pub(crate) use base::{base_source, baseline_fingerprint};
+
+/// How risky a change to a public symbol is for its callers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ChangeKind {
+    /// Existing callers or implementers can stop compiling or change behavior.
+    Breaking,
+    /// Existing callers still work, but the contract grew and needs explicit intent.
+    Additive,
+}
+
+impl ChangeKind {
+    fn label(self) -> &'static str {
+        match self {
+            ChangeKind::Breaking => "breaking",
+            ChangeKind::Additive => "additive (review needed)",
+        }
+    }
+}
+
+/// One parameter of a public callable; `optional` covers defaults, variadics and `?`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Param {
+    pub text: String,
+    pub optional: bool,
+}
+
+/// An externally visible declaration, reduced to what a compatibility diff needs.
+#[derive(Debug, Clone)]
+pub(crate) struct PublicSymbol {
+    /// Identity across versions, e.g. `Server.Start` or `default`.
+    pub key: String,
+    /// Human noun for messages: `function`, `method`, `type`, `field`, ...
+    pub kind: &'static str,
+    /// Whitespace-normalized declaration header shown as before/after.
+    pub signature: String,
+    pub params: Option<Vec<Param>>,
+    pub ret: Option<String>,
+    pub line: usize,
+    /// Key of the owning type for members; a member of a brand-new type is never reported.
+    pub parent: Option<String>,
+    /// Dynamically typed languages: an annotation added to an unannotated return is no break.
+    pub lenient_ret: bool,
+    /// Classification when this member appears where the base had none (`None` = ignore).
+    pub on_add: Option<ChangeKind>,
+}
+
+impl PublicSymbol {
+    pub(crate) fn new(key: String, kind: &'static str, signature: String, line: usize) -> Self {
+        Self {
+            key,
+            kind,
+            signature,
+            params: None,
+            ret: None,
+            line,
+            parent: None,
+            lenient_ret: false,
+            on_add: None,
+        }
+    }
+
+    pub(crate) fn callable(mut self, params: Vec<Param>, ret: Option<String>) -> Self {
+        self.params = Some(params);
+        self.ret = ret;
+        self
+    }
+
+    pub(crate) fn lenient_ret(mut self) -> Self {
+        self.lenient_ret = true;
+        self
+    }
+
+    pub(crate) fn member_of(mut self, parent: &str, on_add: Option<ChangeKind>) -> Self {
+        self.parent = Some(parent.to_string());
+        self.on_add = on_add;
+        self
+    }
+}
+
+/// A reportable difference between two versions of a file's public API.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ApiChange {
+    /// Key of the changed symbol; `removed` marks a disappearance (Go sibling-file move check).
+    pub key: String,
+    pub removed: bool,
+    pub kind: ChangeKind,
+    pub line: usize,
+    pub summary: String,
+    pub before: Option<String>,
+    pub after: Option<String>,
+}
+
+/// Whether the API-compat check covers a language. Exhaustive on purpose: adding a `Language`
+/// variant fails to compile here until its compatibility-check decision is made explicit.
+pub(crate) fn supports(lang: Language) -> Result<(), &'static str> {
+    match lang {
+        Language::Go
+        | Language::Rust
+        | Language::Python
+        | Language::JavaScript
+        | Language::TypeScript
+        | Language::Tsx => Ok(()),
+        Language::Java => Err("Java is not covered yet: needs access-modifier extraction"),
+        Language::Kotlin => Err("Kotlin is not covered yet: needs visibility extraction"),
+        Language::Bash => Err("shell scripts have no declared public API"),
+    }
+}
+
+/// Public symbols of `source` parsed as `lang`; empty for an unsupported language.
+pub(crate) fn extract_public_symbols(
+    lang: Language,
+    root: Node,
+    source: &str,
+) -> Vec<PublicSymbol> {
+    match lang {
+        Language::Go => go::extract(root, source),
+        Language::Rust => rust::extract(root, source),
+        Language::Python => python::extract(root, source),
+        Language::JavaScript => ecmascript::extract(root, source, false),
+        Language::TypeScript | Language::Tsx => ecmascript::extract(root, source, true),
+        Language::Java | Language::Kotlin | Language::Bash => Vec::new(),
+    }
+}
+
+pub(crate) const REMEDIATION_BREAKING: &str = "preserve the public contract, keep a deprecated alias or compatible shim, or document and version the intentional break";
+pub(crate) const REMEDIATION_ADDITIVE: &str = "keep the original signature and move specialized behavior behind a private helper, or document the intentional API change";
+
+/// Differences between `base` and `head` public symbols. New top-level symbols are not reported.
+pub(crate) fn diff_symbols(base: &[PublicSymbol], head: &[PublicSymbol]) -> Vec<ApiChange> {
+    let group = |syms: &[PublicSymbol]| -> HashMap<String, Vec<usize>> {
+        let mut map: HashMap<String, Vec<usize>> = HashMap::new();
+        for (i, s) in syms.iter().enumerate() {
+            map.entry(s.key.clone()).or_default().push(i);
+        }
+        map
+    };
+    let (base_g, head_g) = (group(base), group(head));
+    let added: Vec<&PublicSymbol> = head
+        .iter()
+        .filter(|s| !base_g.contains_key(&s.key))
+        .collect();
+    let shapes = shape_index(&added);
+    let mut changes = Vec::new();
+    for old in base {
+        let heads = head_g.get(&old.key);
+        let Some(heads) = heads else {
+            // A removed type already reports; do not repeat it per member.
+            let owner_gone = old
+                .parent
+                .as_deref()
+                .is_some_and(|p| !head_g.contains_key(p));
+            if !owner_gone {
+                changes.push(removed_change(old, &shapes));
+            }
+            continue;
+        };
+        if base_g[&old.key].len() == 1 && heads.len() == 1 {
+            changes.extend(changed_signature(old, &head[heads[0]]));
+        } else if !heads.iter().any(|&i| head[i].signature == old.signature) {
+            // Overloads, `cfg` variants or per-type impls share a key: pairing them is
+            // meaningless, so only a declaration that vanished is a change.
+            changes.push(ApiChange {
+                key: old.key.clone(),
+                removed: false,
+                kind: ChangeKind::Breaking,
+                line: head[heads[0]].line,
+                summary: format!(
+                    "{} `{}` has several declarations and one was changed or removed",
+                    old.kind, old.key
+                ),
+                before: Some(old.signature.clone()),
+                after: None,
+            });
+        }
+    }
+    for new in added {
+        let Some(kind) = new.on_add else { continue };
+        let parent_is_old = new
+            .parent
+            .as_deref()
+            .is_some_and(|p| base_g.contains_key(p));
+        if parent_is_old {
+            changes.push(ApiChange {
+                key: new.key.clone(),
+                removed: false,
+                kind,
+                line: new.line,
+                summary: format!(
+                    "{} `{}` added to an existing public type",
+                    new.kind, new.key
+                ),
+                before: None,
+                after: Some(new.signature.clone()),
+            });
+        }
+    }
+    changes
+}
+
+/// Newly added callables by (kind, owner, parameters, return), for the rename hint in O(1).
+fn shape_index<'a>(added: &[&'a PublicSymbol]) -> HashMap<String, &'a PublicSymbol> {
+    let mut map = HashMap::new();
+    for n in added {
+        if let Some(k) = shape_key(n) {
+            map.entry(k).or_insert(*n);
+        }
+    }
+    map
+}
+
+fn shape_key(s: &PublicSymbol) -> Option<String> {
+    let params = s.params.as_ref().filter(|p| !p.is_empty())?;
+    Some(format!("{}|{:?}|{params:?}|{:?}", s.kind, s.parent, s.ret))
+}
+
+fn removed_change(old: &PublicSymbol, shapes: &HashMap<String, &PublicSymbol>) -> ApiChange {
+    let rename = shape_key(old).and_then(|k| shapes.get(&k));
+    let summary = match rename {
+        Some(n) => format!(
+            "{} `{}` is gone, likely renamed to `{}` (or no longer public)",
+            old.kind, old.key, n.key
+        ),
+        None => format!(
+            "{} `{}` was removed or is no longer public",
+            old.kind, old.key
+        ),
+    };
+    ApiChange {
+        key: old.key.clone(),
+        removed: true,
+        kind: ChangeKind::Breaking,
+        line: 1,
+        summary,
+        before: Some(old.signature.clone()),
+        after: None,
+    }
+}
+
+fn changed_signature(old: &PublicSymbol, new: &PublicSymbol) -> Option<ApiChange> {
+    if old.signature == new.signature {
+        return None;
+    }
+    // A const turned into a re-export (or back) keeps the name importable.
+    let value_like = |k: &str| matches!(k, "constant" | "re-export");
+    if old.kind != new.kind && value_like(old.kind) && value_like(new.kind) {
+        return None;
+    }
+    let (kind, summary) = match (&old.params, &new.params) {
+        (Some(op), Some(np)) => classify_callable(old, new, op, np)?,
+        _ => (
+            ChangeKind::Breaking,
+            format!("{} `{}` declaration changed", old.kind, old.key),
+        ),
+    };
+    Some(ApiChange {
+        key: new.key.clone(),
+        removed: false,
+        kind,
+        line: new.line,
+        summary,
+        before: Some(old.signature.clone()),
+        after: Some(new.signature.clone()),
+    })
+}
+
+/// `new` is `old` made optional: same text once `?` and a default value are dropped.
+fn loosened(old: &Param, new: &Param) -> bool {
+    let bare = |p: &Param| {
+        let t = p.text.replace('?', "");
+        t.split('=').next().unwrap_or(&t).trim().to_string()
+    };
+    new.optional && !old.optional && bare(old) == bare(new)
+}
+
+fn classify_callable(
+    old: &PublicSymbol,
+    new: &PublicSymbol,
+    op: &[Param],
+    np: &[Param],
+) -> Option<(ChangeKind, String)> {
+    let name = &old.key;
+    let ret_same = old.ret == new.ret || (old.lenient_ret && old.ret.is_none());
+    if op == np && ret_same {
+        return None; // cosmetic: binding modes, whitespace, destructured names
+    }
+    let prefix_kept = np.len() > op.len() && np[..op.len()] == *op;
+    if prefix_kept && ret_same && np[op.len()..].iter().all(|p| p.optional) {
+        return Some((
+            ChangeKind::Additive,
+            format!("{} `{name}` gained an optional parameter", old.kind),
+        ));
+    }
+    if op.len() == np.len() && ret_same && op.iter().zip(np).all(|(o, n)| o == n || loosened(o, n))
+    {
+        return Some((
+            ChangeKind::Additive,
+            format!("{} `{name}` made a parameter optional", old.kind),
+        ));
+    }
+    let what = if op == np {
+        "return type changed"
+    } else if prefix_kept && ret_same {
+        "gained a required parameter"
+    } else if np.len() < op.len() && op[..np.len()] == *np {
+        "lost a parameter"
+    } else {
+        "parameters changed"
+    };
+    Some((
+        ChangeKind::Breaking,
+        format!("{} `{name}` {what}", old.kind),
+    ))
+}
+
+/// One-line report for a change; single-line because findings render as `file:line: message`.
+pub(crate) fn format_finding(check: &str, change: &ApiChange) -> String {
+    let mut msg = format!("[{check}] {}: {}", change.kind.label(), change.summary);
+    if let Some(before) = &change.before {
+        msg.push_str(&format!(" | before: `{}`", normalize(before)));
+    }
+    if let Some(after) = &change.after {
+        msg.push_str(&format!(" | after: `{}`", normalize(after)));
+    }
+    let remedy = match change.kind {
+        ChangeKind::Breaking => REMEDIATION_BREAKING,
+        ChangeKind::Additive => REMEDIATION_ADDITIVE,
+    };
+    msg.push_str(&format!(
+        " | A public API change needs explicit compatibility intent: {remedy}."
+    ));
+    msg
+}
+
+// ---- shared tree-sitter helpers -------------------------------------------------------
+
+pub(crate) fn text<'a>(node: Node, source: &'a str) -> &'a str {
+    node.utf8_text(source.as_bytes()).unwrap_or("")
+}
+
+/// `node`'s text with every comment inside it removed and whitespace collapsed, so a comment
+/// edit inside a multi-line declaration is not a signature change.
+pub(crate) fn clean(node: Node, source: &str) -> String {
+    clean_range(node, node.end_byte(), source)
+}
+
+fn clean_range(node: Node, end: usize, source: &str) -> String {
+    let mut spans = Vec::new();
+    crate::tree_walk::walk_preorder(node, &mut |n| {
+        let is_comment = n.kind().contains("comment");
+        if is_comment {
+            spans.push((n.start_byte(), n.end_byte()));
+        }
+        !is_comment
+    });
+    let mut out = String::new();
+    let mut at = node.start_byte();
+    for (start, stop) in spans.into_iter().filter(|(s, _)| *s < end) {
+        out.push_str(source.get(at..start).unwrap_or(""));
+        at = stop.min(end);
+    }
+    out.push_str(source.get(at..end).unwrap_or(""));
+    normalize(&out)
+}
+
+pub(crate) fn normalize(s: &str) -> String {
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Normalized source text from the start of `node` up to the start of its `stop` field
+/// (the whole node when it has none), without a trailing `;` or `:`.
+pub(crate) fn header(node: Node, source: &str, stop: &str) -> String {
+    let end = node
+        .child_by_field_name(stop)
+        .map_or(node.end_byte(), |n| n.start_byte());
+    clean_range(node, end, source)
+        .trim_end_matches([';', ':', '{', '=', ' '])
+        .to_string()
+}
+
+pub(crate) fn line_of(node: Node) -> usize {
+    node.start_position().row + 1
+}
+
+pub(crate) fn named_children(node: Node) -> Vec<Node> {
+    let mut cursor = node.walk();
+    node.named_children(&mut cursor)
+        .filter(|c| !c.kind().contains("comment"))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests;

@@ -333,18 +333,35 @@ fn build_id(package_path: &str, parent: Option<&str>, name: &str) -> String {
     }
 }
 
+/// The type inside any pointers and parentheses: `T` for `*(T)`.
+pub(crate) fn go_unwrap_type(mut ty: Node<'_>) -> Option<Node<'_>> {
+    while matches!(
+        GoKind::of(ty),
+        GoKind::PointerType | GoKind::ParenthesizedType
+    ) {
+        let mut cursor = ty.walk();
+        // A comment is a named child too: `* /* c */ T`.
+        let inner = ty
+            .named_children(&mut cursor)
+            .find(|c| GoKind::of(*c) != GoKind::Comment);
+        ty = inner?;
+    }
+    Some(ty)
+}
+
 /// Go method/parent detection: the `receiver` field is a `parameter_list` wrapping one
 /// `parameter_declaration`, whose `type` field is either the receiver type's identifier
-/// directly (value receiver) or a `pointer_type` wrapping it (pointer receiver).
+/// directly (value receiver) or a `pointer_type` wrapping it, either possibly parenthesized. Type
+/// arguments are dropped (`*Stack[T]` -> `Stack`) so the name matches the type's declaration.
 pub(crate) fn go_receiver_type_name(method: Node, source: &str) -> Option<String> {
     let receiver = method.child_by_field_name("receiver")?;
     let mut cursor = receiver.walk();
     let decl = receiver
         .children(&mut cursor)
         .find(|c| GoKind::of(*c) == GoKind::ParameterDeclaration)?;
-    let ty = decl.child_by_field_name("type")?;
-    let ident = if GoKind::of(ty) == GoKind::PointerType {
-        ty.named_child(0)?
+    let ty = go_unwrap_type(decl.child_by_field_name("type")?)?;
+    let ident = if GoKind::of(ty) == GoKind::GenericType {
+        ty.child_by_field_name("type")?
     } else {
         ty
     };
@@ -2003,7 +2020,7 @@ fn kotlin_delegation_specifier_target(specifier: Node) -> Option<(Node, Option<T
 }
 
 /// Resolves a Go embedded field's `type`-field node to its raw supertype name text,
-/// unwrapping `pointer_type` (one level, same pattern as `go_receiver_type_name`) and
+/// unwrapping `pointer_type` (one level only, unlike `go_unwrap_type`) and
 /// `generic_type` (drops the `type_arguments` child entirely, equivalent to
 /// `strip_generic_params`) before matching the base shape: a bare `type_identifier`
 /// name, or a `qualified_type`'s `package.Name` join. Any other shape (e.g. an

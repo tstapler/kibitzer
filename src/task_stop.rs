@@ -332,7 +332,6 @@ fn predates_git_head(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicUsize, Ordering};
 
     fn tool_use_line(name: &str, file_path: &str) -> String {
         serde_json::json!({
@@ -342,13 +341,8 @@ mod tests {
         .to_string()
     }
 
-    fn tmp_path(name: &str) -> PathBuf {
-        static COUNTER: AtomicUsize = AtomicUsize::new(0);
-        let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-        std::env::temp_dir().join(format!(
-            "kibitzer-task-stop-test-{}-{name}-{n}",
-            std::process::id()
-        ))
+    fn tmp_path(name: &str) -> crate::test_dir::TestDir {
+        crate::test_dir::TestDir::new("kibitzer-task-stop-test-").child(name)
     }
 
     #[test]
@@ -472,14 +466,14 @@ mod tests {
         .unwrap();
         let offsets = tmp_path("advances-offsets");
 
-        run_stop_hook_with_offsets_dir(&dir, Some(&transcript), &offsets).unwrap();
+        let _ = run_stop_hook_with_offsets_dir(&dir, Some(&transcript), &offsets).unwrap();
         let offset_file = session_offset_path(&offsets, &transcript);
         let after_first = SessionOffset::load(&offset_file).offset;
         assert_eq!(after_first, std::fs::metadata(&transcript).unwrap().len());
 
         // Nothing new appended — a second call must not re-derive the same touched
         // files (which would defeat the whole point of tracking an offset).
-        run_stop_hook_with_offsets_dir(&dir, Some(&transcript), &offsets).unwrap();
+        let _ = run_stop_hook_with_offsets_dir(&dir, Some(&transcript), &offsets).unwrap();
         assert_eq!(SessionOffset::load(&offset_file).offset, after_first);
 
         std::fs::remove_dir_all(&dir).ok();
@@ -508,14 +502,18 @@ mod tests {
         let handles: Vec<_> = transcripts
             .iter()
             .map(|transcript| {
-                let (dir, offsets, transcript) = (dir.clone(), offsets.clone(), transcript.clone());
+                let (dir, offsets, transcript) = (
+                    dir.to_path_buf(),
+                    offsets.to_path_buf(),
+                    transcript.to_path_buf(),
+                );
                 std::thread::spawn(move || {
                     run_stop_hook_with_offsets_dir(&dir, Some(&transcript), &offsets).unwrap()
                 })
             })
             .collect();
         for handle in handles {
-            handle.join().unwrap();
+            let _ = handle.join().unwrap();
         }
 
         for transcript in &transcripts {
