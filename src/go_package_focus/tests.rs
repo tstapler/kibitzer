@@ -1,11 +1,12 @@
 use super::*;
 use crate::arch_model::{PruneConfig, build_model_from_files};
+use crate::hierarchy_checks::fixtures::OnDisk;
 use std::path::PathBuf;
 
 const MIXED_DECODE: &str = "package pkg\n\ntype Decoder struct{ pos int }\ntype Token struct{ kind string }\nfunc (d *Decoder) Next() int { d.pos++; return d.pos }\nfunc (t *Token) Kind() string { return t.kind }\nfunc ReadToken(d *Decoder, t *Token) string { d.Next(); return t.Kind() }\n";
 const MIXED_STORE: &str = "package pkg\n\ntype Store struct{ rows []string }\ntype Record struct{ id string }\nfunc (s *Store) Put(r *Record) { s.rows = append(s.rows, r.ID()) }\nfunc (r *Record) ID() string { return r.id }\nfunc Save(s *Store, r *Record) { s.Put(r) }\n";
 
-fn model_of(label: &str, files: &[(&str, &str)]) -> ArchModel {
+fn model_of(label: &str, files: &[(&str, &str)]) -> OnDisk {
     let dir = crate::test_support::unique_temp_dir(label);
     std::fs::write(dir.join("go.mod"), "module example.test/app\n\ngo 1.21\n").unwrap();
     let paths: Vec<PathBuf> = files
@@ -17,14 +18,15 @@ fn model_of(label: &str, files: &[(&str, &str)]) -> ArchModel {
             path
         })
         .collect();
-    build_model_from_files(
+    let model = build_model_from_files(
         &dir,
         &paths,
         &PruneConfig {
             include_private: true,
         },
     )
-    .unwrap()
+    .unwrap();
+    OnDisk { model, _dir: dir }
 }
 
 fn fixture_model(package: &str) -> ArchModel {
@@ -263,7 +265,7 @@ fn label_for_handles_non_ascii_type_names() {
 
 #[test]
 fn package_above_type_node_cap_is_reported_informational_not_clustered() {
-    let types: String = (0..=MAX_TYPE_NODES)
+    let types: String = (0..=DEFAULT_MAX_TYPE_NODES)
         .map(|i| format!("type T{i} struct{{}}\n"))
         .collect();
     let model = model_of(
@@ -349,4 +351,195 @@ fn single_file_package_omits_available_operations_from_json() {
                 .is_none()
         );
     }
+}
+
+fn many_types(prefix: &str, n: usize) -> String {
+    (0..n)
+        .map(|i| format!("type {prefix}{i} struct{{}}\nfunc (t *{prefix}{i}) M() {{}}\n"))
+        .collect()
+}
+
+#[test]
+fn large_package_with_disjoint_files_gets_file_level_components() {
+    let model = model_of(
+        "gpf-large-files",
+        &[
+            (
+                "big/a.go",
+                &format!("package big\n\n{}", many_types("A", 35)),
+            ),
+            (
+                "big/b.go",
+                &format!("package big\n\n{}", many_types("B", 35)),
+            ),
+        ],
+    );
+    let reports = analyze(&model, EvidenceMode::Combined);
+    assert_eq!(reports.len(), 1);
+    assert_eq!(reports[0].level, Level::Informational);
+    assert_eq!(
+        reports[0].components.len(),
+        2,
+        "{:?}",
+        reports[0].components
+    );
+    let labels: Vec<&str> = reports[0]
+        .components
+        .iter()
+        .map(|c| c.label.as_str())
+        .collect();
+    assert!(
+        labels.contains(&"a.go") && labels.contains(&"b.go"),
+        "{labels:?}"
+    );
+}
+
+#[test]
+fn large_package_typeless_file_lands_in_a_helpers_group_not_counted_as_type_group() {
+    let model = model_of(
+        "gpf-large-typeless",
+        &[
+            (
+                "big/a.go",
+                &format!("package big\n\n{}", many_types("A", 35)),
+            ),
+            (
+                "big/b.go",
+                &format!("package big\n\n{}", many_types("B", 35)),
+            ),
+            (
+                "big/util.go",
+                "package big\n\nfunc Util() int { return 1 }\n",
+            ),
+        ],
+    );
+    let reports = analyze(&model, EvidenceMode::Combined);
+    let labels: Vec<&str> = reports[0]
+        .components
+        .iter()
+        .map(|c| c.label.as_str())
+        .collect();
+    assert!(
+        labels.contains(&"(files declaring no types) util.go"),
+        "{labels:?}"
+    );
+    assert!(reports[0].hypothesis.contains("found 2 type groups"));
+}
+
+#[test]
+fn large_package_with_one_type_group_plus_helpers_has_no_split_hypothesis() {
+    let model = model_of(
+        "gpf-large-one-typed",
+        &[
+            (
+                "big/a.go",
+                &format!("package big\n\n{}", many_types("A", 61)),
+            ),
+            (
+                "big/util.go",
+                "package big\n\nfunc Util() int { return 1 }\n",
+            ),
+        ],
+    );
+    let reports = analyze(&model, EvidenceMode::Combined);
+    assert!(reports[0].components.is_empty());
+}
+
+#[test]
+fn large_package_sharing_a_receiver_type_across_files_is_one_group() {
+    let model = model_of(
+        "gpf-large-shared",
+        &[
+            (
+                "big/a.go",
+                &format!("package big\n\n{}", many_types("A", 61)),
+            ),
+            ("big/b.go", "package big\n\nfunc (t *A0) Extra() {}\n"),
+        ],
+    );
+    let reports = analyze(&model, EvidenceMode::Combined);
+    assert_eq!(reports.len(), 1);
+    assert!(reports[0].components.is_empty());
+    assert!(reports[0].hypothesis.contains("too large to cluster"));
+}
+
+#[test]
+fn informational_reports_are_still_capped_at_advisory_never_blocking() {
+    let model = model_of(
+        "gpf-large-severity",
+        &[
+            (
+                "big/a.go",
+                &format!("package big\n\n{}", many_types("A", 35)),
+            ),
+            (
+                "big/b.go",
+                &format!("package big\n\n{}", many_types("B", 35)),
+            ),
+        ],
+    );
+    let findings = run(&model, EvidenceMode::Combined);
+    assert_eq!(findings.len(), 1);
+    assert_eq!(findings[0].severity_override, Some(Severity::Advisory));
+}
+
+#[test]
+fn configured_type_node_cap_is_honored() {
+    let model = model_of(
+        "gpf-cap-config",
+        &[(
+            "big/a.go",
+            &format!("package big\n\n{}", many_types("A", 10)),
+        )],
+    );
+    let low = ArchitectureConfig {
+        go_package_focus_max_type_nodes: Some(5),
+        ..ArchitectureConfig::default()
+    };
+    let findings = GoPackageFocusChecker::default().check(&model, &low);
+    assert!(
+        findings
+            .iter()
+            .any(|f| f.message.contains("too large to cluster"))
+    );
+    let default_findings = run(&model, EvidenceMode::Combined);
+    assert!(
+        default_findings
+            .iter()
+            .all(|f| !f.message.contains("too large to cluster"))
+    );
+}
+
+#[test]
+fn large_package_fallback_groups_a_generic_type_with_its_methods() {
+    let model = model_of(
+        "gpf-large-generic",
+        &[
+            (
+                "big/stack.go",
+                "package big\n\ntype Stack[T any] struct{}\n",
+            ),
+            (
+                "big/push.go",
+                "package big\n\nfunc (s *Stack[T]) Push(v T) {}\n",
+            ),
+            (
+                "big/other.go",
+                &format!("package big\n\n{}", many_types("A", 61)),
+            ),
+        ],
+    );
+    let reports = analyze(&model, EvidenceMode::Combined);
+    let labels: Vec<&str> = reports[0]
+        .components
+        .iter()
+        .map(|c| c.label.as_str())
+        .collect();
+    assert_eq!(labels.len(), 2, "{labels:?}");
+    assert!(
+        labels
+            .iter()
+            .any(|l| l.contains("stack.go") && l.contains("push.go")),
+        "{labels:?}"
+    );
 }

@@ -1520,18 +1520,9 @@ fn build_rust(repo_root: &Path, files: &[&PathBuf], graph: &mut ImportGraph) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicU64, Ordering};
 
-    static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
-
-    fn tmp_dir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "kibitzer-import-graph-test-{}-{name}-{}",
-            std::process::id(),
-            TMP_COUNTER.fetch_add(1, Ordering::Relaxed)
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
+    fn tmp_dir(name: &str) -> crate::test_dir::TestDir {
+        crate::test_dir::TestDir::new(&format!("kibitzer-import-graph-test-{name}-"))
     }
 
     fn write(dir: &Path, rel: &str, contents: &str) -> PathBuf {
@@ -1606,7 +1597,7 @@ mod tests {
     #[test]
     fn go_external_test_package_does_not_create_false_cycle() {
         let dir = tmp_dir("go-external-test-pkg");
-        let _guard = DirGuard(dir.clone());
+        let _guard = DirGuard(dir.to_path_buf());
         write(&dir, "go.mod", "module example.com/m\n\ngo 1.21\n");
         let widget = write(
             &dir,
@@ -1640,7 +1631,7 @@ mod tests {
     #[test]
     fn go_real_mutual_import_still_reports_cycle() {
         let dir = tmp_dir("go-real-cycle");
-        let _guard = DirGuard(dir.clone());
+        let _guard = DirGuard(dir.to_path_buf());
         write(&dir, "go.mod", "module example.com/m\n\ngo 1.21\n");
         let a = write(
             &dir,
@@ -1665,7 +1656,7 @@ mod tests {
     fn go_cross_package_internal_test_edges_do_not_report_cycle() {
         // go-git shape: http's own test imports http/internal/test, whose test imports http.
         let dir = tmp_dir("go-cross-pkg-test-cycle");
-        let _guard = DirGuard(dir.clone());
+        let _guard = DirGuard(dir.to_path_buf());
         write(&dir, "go.mod", "module example.com/m\n\ngo 1.21\n");
         let files = vec![
             write(&dir, "http/http.go", "package http\n\nfunc H() {}\n"),
@@ -1695,7 +1686,7 @@ mod tests {
     fn go_cycle_made_of_one_packages_own_test_imports_is_still_reported() {
         // a's internal test imports b and b imports a: "import cycle not allowed in test".
         let dir = tmp_dir("go-own-test-cycle");
-        let _guard = DirGuard(dir.clone());
+        let _guard = DirGuard(dir.to_path_buf());
         write(&dir, "go.mod", "module example.com/m\n\ngo 1.21\n");
         let files = vec![
             write(&dir, "a/a.go", "package a\n\nfunc A() {}\n"),
@@ -1725,7 +1716,7 @@ mod tests {
         // Each direction exists in both a production file and a _test.go file (test file
         // listed first); the finding must cite a production one whichever node leads.
         let dir = tmp_dir("go-finding-location");
-        let _guard = DirGuard(dir.clone());
+        let _guard = DirGuard(dir.to_path_buf());
         write(&dir, "go.mod", "module example.com/m\n\ngo 1.21\n");
         let files = vec![
             write(
@@ -1765,7 +1756,7 @@ mod tests {
     fn go_three_package_cycle_through_one_packages_own_test_imports_is_reported() {
         // a's test imports b; b imports c; c imports a.
         let dir = tmp_dir("go-three-pkg-test-cycle");
-        let _guard = DirGuard(dir.clone());
+        let _guard = DirGuard(dir.to_path_buf());
         write(&dir, "go.mod", "module example.com/m\n\ngo 1.21\n");
         let files = vec![
             write(&dir, "a/a.go", "package a\n\nfunc A() {}\n"),
@@ -1796,7 +1787,7 @@ mod tests {
     #[test]
     fn go_external_test_file_is_outside_graph_but_groups_with_its_package() {
         let dir = tmp_dir("go-xtest-excluded");
-        let _guard = DirGuard(dir.clone());
+        let _guard = DirGuard(dir.to_path_buf());
         write(&dir, "go.mod", "module example.com/m\n\ngo 1.21\n");
         let widget = write(
             &dir,
@@ -1850,7 +1841,7 @@ mod tests {
     #[test]
     fn go_package_with_internal_and_external_test_files_uses_only_internal_edges() {
         let dir = tmp_dir("go-mixed-test-files");
-        let _guard = DirGuard(dir.clone());
+        let _guard = DirGuard(dir.to_path_buf());
         write(&dir, "go.mod", "module example.com/m\n\ngo 1.21\n");
         let files = vec![
             write(&dir, "a/a.go", "package a\n\nfunc A() {}\n"),

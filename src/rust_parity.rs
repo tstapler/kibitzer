@@ -126,14 +126,38 @@ const MARKDOWN_ONLY: &str =
     "Checks Markdown documentation rather than source code, so there is no Rust-specific version.";
 const SKILL_FILES_ONLY: &str =
     "Checks Claude Code skill files rather than source code, so there is no Rust-specific version.";
+const API_COMPAT_OTHER: &str =
+    "Checks that language's public API; Rust is covered by `api-compat-rust`.";
 const NO_INHERITANCE: &str = "Rust has no class inheritance; traits cannot carry fields or constructors, so there is no hierarchy to refactor.";
 
 /// One row per `config::default_checks()` name.
 pub static DEFAULT_PARITY: &[ParityRow] = &[
+    supported("primitive-obsession-rust", Reach::ScopeGlob),
+    supported("file-complexity-rust", Reach::ScopeGlob),
+    supported("sentinel-return-rust", Reach::ScopeGlob),
+    supported("rust-ignored-error", Reach::ScopeGlob),
+    supported("rust-error-context", Reach::ScopeGlob),
+    supported("split-loop-rust", Reach::ScopeGlob),
+    supported("test-no-assertion-rust", Reach::ScopeGlob),
+    supported("api-compat-rust", Reach::ScopeGlob),
+    other_language("api-compat-go", API_COMPAT_OTHER),
+    other_language("api-compat-python", API_COMPAT_OTHER),
+    other_language("api-compat-javascript", API_COMPAT_OTHER),
+    other_language("api-compat-typescript", API_COMPAT_OTHER),
+    other_language("api-compat-tsx", API_COMPAT_OTHER),
+    other_language(
+        "go-package-size-hook",
+        "Applies to Go packages only; it has no Rust counterpart.",
+    ),
     supported("inline-ignore", Reach::ScopeGlob),
     non_code("markdown-link-integrity", MARKDOWN_ONLY),
-    planned("primitive-obsession").rust("primitive-obsession-rust"),
-    planned("file-complexity").rust("file-complexity-rust"),
+    supported(
+        "primitive-obsession",
+        Reach::Sibling("primitive-obsession-rust"),
+    )
+    .rust("primitive-obsession-rust"),
+    supported("file-complexity", Reach::Sibling("file-complexity-rust"))
+        .rust("file-complexity-rust"),
     supported("duplicate-code", Reach::ScopeGlob),
     supported("duplicate-code-cross-file", Reach::ScopeGlob),
     not_applicable("remove-subclass", NO_INHERITANCE),
@@ -151,8 +175,8 @@ pub static DEFAULT_PARITY: &[ParityRow] = &[
         "go-blank-imports",
         "Rust has no blank-import pitfall; `use x as _` is the required form for trait-only imports.",
     ),
-    planned("go-ignored-error").rust("ignored-error-rust"),
-    planned("go-error-context").rust("error-context-rust"),
+    supported("go-ignored-error", Reach::Sibling("rust-ignored-error")).rust("rust-ignored-error"),
+    supported("go-error-context", Reach::Sibling("rust-error-context")).rust("rust-error-context"),
     not_applicable(
         "go-type-switch-density",
         "Rust `match` is exhaustive, so the compiler already reports a missing variant instead of a density check.",
@@ -172,16 +196,30 @@ pub static DEFAULT_PARITY: &[ParityRow] = &[
     ),
     planned("go-bulk-fetch-linear-scan").rust("bulk-fetch-linear-scan-rust"),
     planned("go-table-driven-test-candidate"),
-    planned("java-ignored-error").rust("ignored-error-rust"),
-    planned("java-error-context").rust("error-context-rust"),
+    supported("java-ignored-error", Reach::Sibling("rust-ignored-error"))
+        .rust("rust-ignored-error"),
+    supported("java-error-context", Reach::Sibling("rust-error-context"))
+        .rust("rust-error-context"),
     not_applicable(
         "java-swallowed-interrupt",
         "Rust has no checked thread interruption, so there is no swallowed interrupt to flag.",
     ),
     planned("java-lost-exception-cause").rust("lost-error-cause-rust"),
-    planned("sentinel-return-java").rust("sentinel-return-rust"),
-    planned("sentinel-return-kotlin").rust("sentinel-return-rust"),
-    planned("sentinel-return-javascript").rust("sentinel-return-rust"),
+    supported(
+        "sentinel-return-java",
+        Reach::Sibling("sentinel-return-rust"),
+    )
+    .rust("sentinel-return-rust"),
+    supported(
+        "sentinel-return-kotlin",
+        Reach::Sibling("sentinel-return-rust"),
+    )
+    .rust("sentinel-return-rust"),
+    supported(
+        "sentinel-return-javascript",
+        Reach::Sibling("sentinel-return-rust"),
+    )
+    .rust("sentinel-return-rust"),
     other_language(
         "go-file-size",
         "Applies to Go files only; Rust files use `rust-file-size`.",
@@ -320,12 +358,32 @@ pub static NON_DEFAULT_PARITY: &[ParityRow] = &[
         "go-package-focus",
         "Measures Go package build cost, which has no equivalent in Cargo crates and modules.",
     ),
-    planned("split-loop-go").rust("split-loop-rust"),
-    planned("test-no-assertion-go").rust("test-no-assertion-rust"),
-    planned("test-no-assertion-python").rust("test-no-assertion-rust"),
-    planned("test-no-assertion-kotlin").rust("test-no-assertion-rust"),
-    planned("sentinel-return-typescript").rust("sentinel-return-rust"),
-    planned("sentinel-return-python").rust("sentinel-return-rust"),
+    supported("split-loop-go", Reach::Sibling("split-loop-rust")).rust("split-loop-rust"),
+    supported(
+        "test-no-assertion-go",
+        Reach::Sibling("test-no-assertion-rust"),
+    )
+    .rust("test-no-assertion-rust"),
+    supported(
+        "test-no-assertion-python",
+        Reach::Sibling("test-no-assertion-rust"),
+    )
+    .rust("test-no-assertion-rust"),
+    supported(
+        "test-no-assertion-kotlin",
+        Reach::Sibling("test-no-assertion-rust"),
+    )
+    .rust("test-no-assertion-rust"),
+    supported(
+        "sentinel-return-typescript",
+        Reach::Sibling("sentinel-return-rust"),
+    )
+    .rust("sentinel-return-rust"),
+    supported(
+        "sentinel-return-python",
+        Reach::Sibling("sentinel-return-rust"),
+    )
+    .rust("sentinel-return-rust"),
     non_code("sentence-length-uniformity", MARKDOWN_ONLY),
     non_code("hollow-qualifier-phrasing", MARKDOWN_ONLY),
     non_code("filler-phrase-density", MARKDOWN_ONLY),

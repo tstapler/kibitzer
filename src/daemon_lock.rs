@@ -123,7 +123,7 @@ pub(crate) fn trusted_runtime_dir() -> Result<RuntimeDir, DirRejected> {
         std::env::var_os("XDG_RUNTIME_DIR")
             .filter(|v| !v.is_empty())
             .map(PathBuf::from),
-        &std::env::temp_dir(),
+        &crate::scratch::system_temp_dir(),
     )
 }
 
@@ -440,11 +440,8 @@ fn displace_with(
 mod tests {
     use super::*;
 
-    fn scratch(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("kibitzer-dl-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
+    fn scratch(name: &str) -> crate::test_dir::TestDir {
+        crate::test_dir::TestDir::new(&format!("kibitzer-dl-{name}-"))
     }
 
     #[test]

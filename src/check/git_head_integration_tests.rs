@@ -2,17 +2,12 @@ use super::*;
 use crate::config::Severity;
 
 struct TempRepo {
-    dir: PathBuf,
+    dir: crate::test_dir::TestDir,
 }
 
 impl TempRepo {
     fn new(name: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!(
-            "kibitzer-check-test-{}-{name}-{}",
-            std::process::id(),
-            TMP_FILE_COUNTER.fetch_add(1, Ordering::Relaxed)
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::test_dir::TestDir::new(&format!("kibitzer-check-test-{name}-"));
         run(&dir, &["init", "-q"]);
         run(&dir, &["config", "user.email", "test@example.com"]);
         run(&dir, &["config", "user.name", "test"]);
@@ -35,12 +30,6 @@ impl TempRepo {
 
     fn path(&self, rel_path: &str) -> PathBuf {
         self.dir.join(rel_path)
-    }
-}
-
-impl Drop for TempRepo {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 
@@ -227,7 +216,7 @@ fn repo_wide_baseline_concurrent_calls_do_not_interfere() {
 
     let handles: Vec<_> = (0..8)
         .map(|_| {
-            let dir = repo.dir.clone();
+            let dir = repo.dir.to_path_buf();
             std::thread::spawn(move || {
                 check_against_git_head_repo(&repo_wide_bad_marker_check(), &dir)
             })
@@ -241,35 +230,26 @@ fn repo_wide_baseline_concurrent_calls_do_not_interfere() {
 
 #[test]
 fn repo_wide_baseline_cleans_up_snapshot_dir_when_archive_fails_to_spawn() {
-    let pid = std::process::id();
-    let prefix = format!("kibitzer-head-snapshot-{pid}-");
-    let list_matching = || -> std::collections::HashSet<PathBuf> {
-        std::fs::read_dir(std::env::temp_dir())
-            .unwrap()
-            .filter_map(|e| e.ok())
-            .map(|e| e.path())
-            .filter(|p| {
-                p.file_name()
-                    .and_then(|n| n.to_str())
-                    .map(|n| n.starts_with(&prefix))
-                    .unwrap_or(false)
-            })
-            .collect()
-    };
-
-    let before = list_matching();
+    // A private base dir: the shared temp dir also holds snapshots other tests are mid-way
+    // through creating, which a before/after listing would misreport as leaks.
+    let base = crate::test_dir::TestDir::new("kibitzer-snapshot-leak-test-");
     // A nonexistent repo_root makes `Command::current_dir` fail at the OS level before
     // `git` even execs, exercising the same "archive command fails to spawn" path a
     // missing `git` binary would hit.
-    let missing_repo_root = std::env::temp_dir().join(format!("kibitzer-does-not-exist-{pid}"));
-    let result = check_against_git_head_repo(&repo_wide_bad_marker_check(), &missing_repo_root);
+    let missing_repo_root =
+        crate::test_dir::TestDir::new("kibitzer-does-not-exist-").child("missing");
+    let result =
+        check_against_git_head_repo_in(&repo_wide_bad_marker_check(), &missing_repo_root, &base);
     assert_eq!(result, None);
 
-    let after = list_matching();
+    let leaked: Vec<PathBuf> = std::fs::read_dir(&base)
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .collect();
     assert!(
-        after.is_subset(&before),
-        "check_against_git_head_repo leaked a snapshot dir on spawn failure: {:?}",
-        after.difference(&before).collect::<Vec<_>>()
+        leaked.is_empty(),
+        "check_against_git_head_repo leaked a snapshot dir on spawn failure: {leaked:?}"
     );
 }
 
@@ -604,4 +584,58 @@ fn architecture_check_should_NotApplyInlineIgnores_When_WholeRepoCheck() {
 
     assert!(!result.passed, "{result:?}");
     assert!(result.inline.dropped.is_empty(), "{result:?}");
+}
+
+#[test]
+fn run_check_keeps_blocking_severity_when_the_edit_grows_a_package_past_the_limit() {
+    let repo = TempRepo::new("package-size-not-predating");
+    repo.write_and_commit("a.go", &"package p\n".repeat(40), "init");
+    repo.write_uncommitted("a.go", &"package p\n".repeat(160));
+    let check = Check {
+        checker: Some("go-package-size-hook".to_string()),
+        command: None,
+        options: Some(serde_json::json!({"lines": 100})),
+        ..repo_wide_bad_marker_check()
+    };
+
+    let result = run_check(
+        &check,
+        &repo.dir,
+        &repo.path("a.go"),
+        None,
+        &Registry::default(),
+        &RunContext::default(),
+    )
+    .unwrap();
+    assert!(!result.passed, "{result:?}");
+    assert_eq!(result.severity, Severity::Blocking, "{result:?}");
+}
+
+#[test]
+fn run_check_keeps_blocking_for_a_new_api_break_beside_an_already_committed_one() {
+    let source = |a: &str, b: &str| {
+        format!("package p\n\nfunc A({a}) {{}}\n\n\n\n\n\n\n\nfunc B({b}) {{}}\n")
+    };
+    let repo = TempRepo::new("api-compat-new-break");
+    repo.write_and_commit("a.go", &source("x int", "x int"), "base");
+    run(&repo.dir, &["checkout", "-q", "-b", "feature"]);
+    repo.write_and_commit("a.go", &source("x, y int", "x int"), "break A");
+    repo.write_uncommitted("a.go", &source("x int, y int", "x, y int"));
+    let check = Check {
+        checker: Some("api-compat-go".to_string()),
+        command: None,
+        ..repo_wide_bad_marker_check()
+    };
+
+    let result = run_check(
+        &check,
+        &repo.dir,
+        &repo.path("a.go"),
+        Some(&[(11, 11)]),
+        &Registry::default(),
+        &RunContext::default(),
+    )
+    .unwrap();
+    assert!(!result.passed, "{result:?}");
+    assert_eq!(result.severity, Severity::Blocking, "{result:?}");
 }

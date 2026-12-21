@@ -374,8 +374,11 @@ fn hook_should_FallBackWithinBound_And_ReplaceDaemon_When_HolderIsStopped() {
         child.try_wait().unwrap().is_some() && s.daemon_pids().iter().any(|p| *p != pid)
     });
     assert!(slowest < BOUND, "a hook blocked {slowest:?}");
-    let status = s.command().args(["daemon", "status"]).output().unwrap();
-    assert!(String::from_utf8_lossy(&status.stdout).contains("is running"));
+    // The successor shows in `ps` before it binds its socket.
+    wait_for("the replacement to answer", READY_LIMIT, || {
+        let status = s.command().args(["daemon", "status"]).output().unwrap();
+        String::from_utf8_lossy(&status.stdout).contains("is running")
+    });
     assert!(
         s.daemon_pids().len() <= 1,
         "unbounded spawns: {:?}",

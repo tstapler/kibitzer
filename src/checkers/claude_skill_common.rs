@@ -248,15 +248,8 @@ fn add_dir_ids(dir: &Path, name: &str, ids: &mut HashSet<String>) {
 
 /// A fresh empty directory under the system temp dir, for tests that need a real tree.
 #[cfg(test)]
-pub fn scratch_dir(tag: &str) -> PathBuf {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    static N: AtomicUsize = AtomicUsize::new(0);
-    let dir = std::env::temp_dir().join(format!(
-        "kibitzer-claude-{tag}-{}-{}",
-        std::process::id(),
-        N.fetch_add(1, Ordering::Relaxed)
-    ));
-    let _ = std::fs::remove_dir_all(&dir);
+pub fn scratch_dir(tag: &str) -> crate::test_dir::TestDir {
+    let dir = crate::test_dir::TestDir::new(&format!("kibitzer-claude-{tag}-"));
     std::fs::create_dir_all(&dir).expect("create scratch dir");
     dir
 }
