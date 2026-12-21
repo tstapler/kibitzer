@@ -921,8 +921,28 @@ fn resolve_type_edges(
     let (type_index, package_index) = build_type_relation_indexes(packages);
     raw_sites
         .into_iter()
+        .filter_map(|site| anchor_rust_type_site(&type_index, site))
         .map(|site| resolve_one_type_edge(&type_index, &package_index, file_import_aliases, site))
         .collect()
+}
+
+/// Rust `impl`s may sit in a different module than their type and may implement an external
+/// type (`impl Repo for Vec<u8>`), so a `.rs` site's `from` is re-anchored by name (same
+/// package, else globally unique) and the site is dropped when no local type matches.
+fn anchor_rust_type_site(
+    type_index: &TypeRelationIndex,
+    mut site: RawTypeRelationSite,
+) -> Option<RawTypeRelationSite> {
+    if site.file.extension().is_none_or(|e| e != "rs") {
+        return Some(site);
+    }
+    let name = site
+        .type_id
+        .rsplit_once("::")
+        .map_or(site.type_id.as_str(), |(_, n)| n);
+    let (id, _) = resolve_in_typed(type_index, caller_package(&site.type_id), name)?;
+    site.type_id = id.to_string();
+    Some(site)
 }
 
 /// Resolves every `RawFieldAccessSite` against `struct_fields` (the whole-repo

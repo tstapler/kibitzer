@@ -341,8 +341,8 @@ pub static NON_DEFAULT_PARITY: &[ParityRow] = &[
         "dip-concrete-coupling",
         Reach::ExtractorEmits("import_graph"),
     ),
-    planned("content-rules"),
-    planned("naming-rules"),
+    supported("content-rules", Reach::ExtractorEmits("declarations")),
+    supported("naming-rules", Reach::ExtractorEmits("declarations")),
     planned("lcom"),
     planned("god-class"),
     unapproved("isp-fat-interface"),
@@ -394,8 +394,8 @@ pub static NON_DEFAULT_PARITY: &[ParityRow] = &[
 
 /// MCP tools and commands that are not checkers (exempt from the stale-row test).
 pub static FEATURE_PARITY: &[ParityRow] = &[
-    planned("list_supertypes").group(Group::Feature),
-    planned("list_subtypes").group(Group::Feature),
+    supported("list_supertypes", Reach::ExtractorEmits("type_edges")).group(Group::Feature),
+    supported("list_subtypes", Reach::ExtractorEmits("type_edges")).group(Group::Feature),
     planned("hotspots").group(Group::Feature),
     planned("list_callers").group(Group::Feature),
     planned("list_callees").group(Group::Feature),

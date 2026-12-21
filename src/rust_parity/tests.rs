@@ -177,7 +177,7 @@ fn extractor_repo() -> TempRepo {
             ("src/lib.rs", "mod a;\nmod b;\n"),
             (
                 "src/a.rs",
-                "use crate::b;\n\npub struct A;\n\npub fn f(x: i32, y: String) { b::g(); }\n",
+                "use crate::b;\n\npub trait T {}\n\npub struct A;\n\nimpl T for A {}\n\npub fn f(x: i32, y: String) { b::g(); }\n",
             ),
             ("src/b.rs", "pub fn g() {}\n"),
         ],
@@ -204,6 +204,9 @@ fn extractor_output_len(extractor: &str, repo: &TempRepo) -> Result<usize, Strin
             .flat_map(|p| &p.symbols)
             .map(|s| s.params.len())
             .sum()),
+        "declarations" => crate::declarations::build(repo.root(), repo.files(), &[])
+            .map(|g| g.declarations.len())
+            .map_err(|e| format!("{e:#}")),
         "type_edges" => Ok(model()?.type_edges.len()),
         "field_accesses" => Ok(model()?.field_accesses.len()),
         other => Err(format!("no extractor named `{other}` exists yet")),
@@ -541,17 +544,52 @@ fn deferred_rows_should_BeFlaggedUnapproved_When_OwnerHasNotApprovedThem() {
 
 #[test]
 fn rust_parity_rows_should_BePlanned_When_BehaviorLandsInLaterStories() {
-    for name in ["list_supertypes", "list_subtypes", "hotspots"] {
+    let name = "hotspots";
+    let r = FEATURE_PARITY.iter().find(|r| r.name == name).expect(name);
+    assert!(matches!(r.parity, RustParity::Planned { .. }), "{name}");
+    assert!(DEFAULT_PARITY.iter().all(|d| d.name != name));
+}
+
+#[test]
+fn type_edge_feature_rows_should_BeSupported_When_TraitEdgesLand() {
+    for name in ["list_supertypes", "list_subtypes"] {
         let r = FEATURE_PARITY.iter().find(|r| r.name == name).expect(name);
-        assert!(matches!(r.parity, RustParity::Planned { .. }), "{name}");
+        assert!(
+            matches!(
+                r.parity,
+                RustParity::Supported {
+                    via: Reach::ExtractorEmits("type_edges")
+                }
+            ),
+            "{name}"
+        );
         assert!(DEFAULT_PARITY.iter().all(|d| d.name != name));
+        assert!(RUST_FIXTURES.iter().any(|(n, _)| *n == name), "{name}");
     }
+}
+
+#[test]
+fn e1a_rows_should_FlipToSupported_When_BehaviorLands() {
     for name in ["content-rules", "naming-rules"] {
         let r = NON_DEFAULT_PARITY
             .iter()
             .find(|r| r.name == name)
             .expect(name);
-        assert!(matches!(r.parity, RustParity::Planned { .. }), "{name}");
+        assert!(
+            matches!(
+                r.parity,
+                RustParity::Supported {
+                    via: Reach::ExtractorEmits("declarations")
+                }
+            ),
+            "{name}"
+        );
+        let (_, count) = RUST_FIXTURES
+            .iter()
+            .map(|(n, f)| (*n, f()))
+            .find(|(n, _)| *n == name)
+            .unwrap_or_else(|| panic!("no fixture for {name}"));
+        assert!(count > 0, "{name} fixture did not fire");
     }
 }
 
@@ -874,4 +912,109 @@ fn new_checker_registration_should_RunRobustnessFixtures_When_RustSiblingAdded()
         ran += 1;
     }
     assert!(ran > 0);
+}
+
+const TYPE_EDGE_FIXTURE: &str = "pub trait Repo { fn get(&self) -> u32; }\npub trait A {}\npub trait B {}\npub trait C: A + B {}\n\
+pub struct Db { inner: Inner }\npub struct Inner;\n\
+impl Inner { pub fn get(&self) -> u32 { 1 } }\n\
+impl Repo for Db { fn get(&self) -> u32 { self.inner.get() } }\n\
+pub struct Cache { inner: Inner }\n\
+impl Repo for Cache { fn get(&self) -> u32 { self.inner.get() } }\n\
+impl Db { fn helper(&self) -> u32 { self.inner.get() } pub fn run(&self) -> u32 { self.helper() } }\n";
+
+fn type_edge_audit_model(with_edges: bool) -> crate::arch_model::ArchModel {
+    let repo = TempRepo::new(
+        "rust-type-edge-audit",
+        &[
+            ("Cargo.toml", "[package]\nname = \"app\"\n"),
+            ("src/lib.rs", TYPE_EDGE_FIXTURE),
+        ],
+    );
+    let mut model = crate::arch_model::build_model_from_files(
+        repo.root(),
+        repo.files(),
+        &crate::arch_model::PruneConfig {
+            include_private: true,
+        },
+    )
+    .unwrap();
+    if !with_edges {
+        model.type_edges.clear();
+    }
+    model
+}
+
+#[test]
+fn type_edge_consumers_should_BeUnchanged_When_RustEdgesPresent() {
+    let with = type_edge_audit_model(true);
+    let without = type_edge_audit_model(false);
+    assert!(
+        with.type_edges.iter().any(|e| e.resolved),
+        "fixture must produce resolved Rust type edges"
+    );
+    let cfg = crate::config::ArchitectureConfig::default();
+    let messages = |c: &dyn crate::architecture_checks::ArchModelChecker, m| -> Vec<String> {
+        c.check(m, &cfg).into_iter().map(|f| f.message).collect()
+    };
+    let mut changed = Vec::new();
+    for c in crate::architecture_checks::model_registry() {
+        if messages(c.as_ref(), &with) != messages(c.as_ref(), &without) {
+            changed.push(c.name().to_string());
+        }
+    }
+    assert!(
+        changed.is_empty(),
+        "checks whose Rust output depends on type_edges need an audit row and allow-list: {changed:?}"
+    );
+}
+
+const AUDITED_CONSUMERS: &[&str] = &[
+    "middle_man.rs",
+    "isp_fat_interface.rs",
+    "feature_envy.rs",
+    "god_class.rs",
+    "extract_class.rs",
+    "extract_superclass.rs",
+    "lsp.rs",
+    "arch_export.rs",
+    "arch_diagram.rs",
+    "mcp.rs",
+    "go_package_focus.rs",
+    "split_sim/refs.rs",
+    "single_call_site_delegation.rs",
+];
+
+#[test]
+fn type_edge_audit_table_should_ClassifyEveryConsumer_When_DocRendered() {
+    let section = DOC
+        .split("## type_edges consumer audit")
+        .nth(1)
+        .and_then(|s| s.split("\n## ").next())
+        .expect("audit section present");
+    let rows: Vec<Vec<&str>> = section
+        .lines()
+        .filter(|l| l.starts_with("| `"))
+        .map(|l| l.split('|').map(str::trim).collect())
+        .collect();
+    for consumer in AUDITED_CONSUMERS {
+        let row = rows
+            .iter()
+            .find(|r| r[1] == format!("`{consumer}`"))
+            .unwrap_or_else(|| panic!("no audit row for {consumer}"));
+        assert!(
+            ["fires", "inert", "needs allow-list"].contains(&row[2]),
+            "{consumer}: status `{}` is outside the closed set",
+            row[2]
+        );
+        assert!(!row[3].is_empty(), "{consumer}: empty note");
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("src")
+            .join(consumer);
+        assert!(src.exists(), "{consumer} does not exist");
+    }
+    assert_eq!(rows.len(), AUDITED_CONSUMERS.len(), "unlisted audit rows");
+    assert!(
+        !section.contains("needs allow-list |"),
+        "a flagged consumer needs an allow-list entry and a test (Task 1.4e)"
+    );
 }

@@ -25,6 +25,10 @@ pub(super) static RUST_FIXTURES: &[(&str, Fixture)] = &[
     ("coupling", coupling),
     ("component-deps", component_deps),
     ("dip-concrete-coupling", dip_concrete_coupling),
+    ("content-rules", content_rules),
+    ("naming-rules", naming_rules),
+    ("list_supertypes", type_edges),
+    ("list_subtypes", type_edges),
     ("primitive-obsession-rust", primitive_obsession_rust),
     ("file-complexity-rust", file_complexity_rust),
     ("sentinel-return-rust", sentinel_return_rust),
@@ -272,6 +276,64 @@ fn dip_concrete_coupling() -> usize {
         &ArchitectureConfig::default(),
     )
     .len()
+}
+
+fn declaration_config() -> ArchitectureConfig {
+    ArchitectureConfig {
+        components: vec![Component {
+            name: "core".to_string(),
+            paths: vec!["src/**".to_string()],
+        }],
+        content_rules: vec![crate::config::ContentRule {
+            component: "core".to_string(),
+            allowed_kinds: vec!["interface".to_string()],
+        }],
+        naming_rules: vec![crate::config::NamingRule {
+            component: "core".to_string(),
+            kind: "struct".to_string(),
+            pattern: ".*(Repository|Client)$".to_string(),
+        }],
+        ..Default::default()
+    }
+}
+
+fn declaration_rule(name: &str) -> usize {
+    let repo = TempRepo::new(
+        "rust-parity-decl",
+        &[CARGO, ("src/lib.rs", "pub struct CacheManager;\n")],
+    );
+    run(&repo, name, &declaration_config())
+        .iter()
+        .filter(|f| f.file.is_some())
+        .count()
+}
+
+fn content_rules() -> usize {
+    declaration_rule("content-rules")
+}
+
+fn naming_rules() -> usize {
+    declaration_rule("naming-rules")
+}
+
+fn type_edges() -> usize {
+    let repo = TempRepo::new(
+        "rust-parity-type-edges",
+        &[
+            CARGO,
+            (
+                "src/lib.rs",
+                "pub trait Repo {}\npub struct Db;\nimpl Repo for Db {}\npub trait A {}\npub trait C: A {}\n",
+            ),
+        ],
+    );
+    crate::arch_model::build_model_from_files(
+        repo.root(),
+        repo.files(),
+        &crate::arch_model::PruneConfig::default(),
+    )
+    .map(|m| m.type_edges.iter().filter(|e| e.resolved).count())
+    .unwrap_or(0)
 }
 
 fn primitive_obsession_rust() -> usize {

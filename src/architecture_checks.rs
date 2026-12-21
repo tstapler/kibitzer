@@ -2611,6 +2611,58 @@ mod tests {
             findings[0].message
         );
     }
+
+    fn rust_decl_findings(
+        src: &str,
+        config: &crate::config::ArchitectureConfig,
+        name: &str,
+    ) -> Vec<ArchFinding> {
+        let repo = crate::test_support::TempRepo::new("rust-decl-rules", &[("src/lib.rs", src)]);
+        repo.run_registry_entry(name, config).unwrap()
+    }
+
+    fn src_component_config() -> crate::config::ArchitectureConfig {
+        crate::config::ArchitectureConfig {
+            components: vec![Component {
+                name: "core".to_string(),
+                paths: vec!["src/**".to_string()],
+            }],
+            naming_rules: vec![crate::config::NamingRule {
+                component: "core".to_string(),
+                kind: "struct".to_string(),
+                pattern: ".*(Repository|Client)$".to_string(),
+            }],
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn naming_rules_should_FlagCacheManager_When_SuffixManagerForbiddenInRust() {
+        let config = src_component_config();
+        let found = rust_decl_findings("pub struct CacheManager;\n", &config, "naming-rules");
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(found[0].message.contains("CacheManager"));
+
+        let skipped = "macro_rules! m { ($n:ident) => { pub struct $n; } }\nm!(FooManager);\n\
+                       #[cfg(test)]\nstruct BarManager;\n";
+        let found = rust_decl_findings(skipped, &config, "naming-rules");
+        assert!(found.iter().all(|f| f.file.is_none()), "{found:?}");
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn content_rules_should_FlagStruct_When_OnlyInterfacesAllowedInRust() {
+        let mut config = src_component_config();
+        config.naming_rules.clear();
+        config.content_rules = vec![crate::config::ContentRule {
+            component: "core".to_string(),
+            allowed_kinds: vec!["interface".to_string()],
+        }];
+        let found = rust_decl_findings("trait Ok {}\nstruct Bad;\n", &config, "content-rules");
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(found[0].message.contains("Bad"));
+    }
 }
 
 #[cfg(test)]

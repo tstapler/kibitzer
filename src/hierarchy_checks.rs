@@ -351,4 +351,47 @@ mod tests {
             .collect();
         assert_eq!(names, vec!["Prod"]);
     }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn type_to_type_hierarchy_checks_should_ReportNothing_When_RustTraitEdgesPresent() {
+        use crate::architecture_checks::ArchModelChecker;
+        let repo = crate::test_support::TempRepo::new(
+            "rust-hierarchy-inert",
+            &[
+                ("Cargo.toml", "[package]\nname = \"app\"\n"),
+                (
+                    "src/lib.rs",
+                    "pub trait Repo {}\npub trait A {}\npub trait B {}\npub trait C: A + B {}\npub struct Db { pub n: u32 }\nimpl Repo for Db {}\nimpl Db { pub fn f(&self) -> u32 { self.n } }\n",
+                ),
+            ],
+        );
+        let model = crate::arch_model::build_model_from_files(
+            repo.root(),
+            repo.files(),
+            &crate::arch_model::PruneConfig {
+                include_private: true,
+            },
+        )
+        .unwrap();
+        assert!(
+            model.type_edges.iter().any(|e| e.resolved),
+            "precondition: Rust trait edges exist"
+        );
+        let cfg = crate::config::ArchitectureConfig::default();
+        let checks: Vec<Box<dyn ArchModelChecker>> = vec![
+            Box::new(crate::remove_subclass::RemoveSubclassChecker),
+            Box::new(crate::collapse_hierarchy::CollapseHierarchyChecker),
+            Box::new(crate::push_down_field::PushDownFieldChecker),
+            Box::new(crate::pull_up_field::PullUpFieldChecker),
+            Box::new(crate::pull_up_constructor_body::PullUpConstructorBodyChecker),
+        ];
+        for c in checks {
+            assert!(
+                c.check(&model, &cfg).is_empty(),
+                "{} fired on Rust",
+                c.name()
+            );
+        }
+    }
 }
