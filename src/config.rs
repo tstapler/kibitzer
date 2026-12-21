@@ -334,7 +334,7 @@ pub fn component_of<'a>(node: &str, components: &'a [Component]) -> Option<&'a s
 
 /// Classic Levenshtein edit-distance DP, hand-rolled to avoid a new dependency for a
 /// small, self-contained algorithm.
-fn levenshtein(a: &str, b: &str) -> usize {
+pub(crate) fn levenshtein(a: &str, b: &str) -> usize {
     let a: Vec<char> = a.chars().collect();
     let b: Vec<char> = b.chars().collect();
     let (a_len, b_len) = (a.len(), b.len());
@@ -354,6 +354,84 @@ fn levenshtein(a: &str, b: &str) -> usize {
         }
     }
     dp[a_len][b_len]
+}
+
+/// Every check name a config may legitimately mention: defaults, plugins, registered engines
+/// and parity rows.
+pub fn known_check_names() -> Vec<String> {
+    let mut names: Vec<String> = default_checks().into_iter().map(|c| c.name).collect();
+    names.extend(
+        crate::plugin::registered_plugin_checks()
+            .into_iter()
+            .map(|c| c.name),
+    );
+    names.extend(crate::rust_parity::checker_rows().map(|(_, r)| r.name.to_string()));
+    names.extend(
+        crate::checker::registry()
+            .iter()
+            .map(|c| c.name().to_string()),
+    );
+    names.extend(
+        crate::architecture_checks::registry()
+            .iter()
+            .map(|c| c.name().to_string()),
+    );
+    names.extend(
+        crate::architecture_checks::model_registry()
+            .iter()
+            .map(|c| c.name().to_string()),
+    );
+    names.extend(
+        crate::declaration_checks::registry()
+            .iter()
+            .map(|c| c.name().to_string()),
+    );
+    names.sort();
+    names.dedup();
+    names
+}
+
+/// The closest of `candidates` to `name` within edit distance 2.
+pub(crate) fn nearest_name<'a>(name: &str, candidates: &'a [String]) -> Option<&'a str> {
+    candidates
+        .iter()
+        .map(|k| (k.as_str(), levenshtein(name, k)))
+        .filter(|(_, d)| *d <= 2)
+        .min_by_key(|(_, d)| *d)
+        .map(|(k, _)| k)
+}
+
+/// `warning:` lines for check names in `config` that match nothing (policy item 8): a typo'd
+/// `disabled` entry or `checker`/`architecture_checker` would otherwise be a silent no-op.
+/// A `Planned` Rust sibling name is known-but-unbuilt and gets its own wording.
+pub fn unknown_name_warnings(config: &Config) -> Vec<String> {
+    let known = known_check_names();
+    let planned = crate::rust_parity::planned_sibling_names();
+    let mut named: Vec<&str> = config.disabled.iter().map(String::as_str).collect();
+    for c in &config.checks {
+        named.extend(c.checker.as_deref());
+        named.extend(c.architecture_checker.as_deref());
+    }
+    let mut out: Vec<String> = Vec::new();
+    for name in named {
+        let line = if known.iter().any(|k| k == name) {
+            continue;
+        } else if planned.contains(&name) {
+            format!(
+                "warning: .kibitzer/inspect.json names \"{name}\", which is planned for Rust (see {}) and not built yet; it has no effect",
+                crate::rust_parity::UMBRELLA_REF
+            )
+        } else {
+            let hint = nearest_name(name, &known)
+                .map(|n| format!("; did you mean \"{n}\"?"))
+                .unwrap_or_default();
+            format!("warning: .kibitzer/inspect.json names unknown check \"{name}\"{hint}")
+        };
+        if !out.contains(&line) {
+            out.push(line);
+        }
+    }
+    out
 }
 
 /// Collects every component name referenced across `dependency_rules` (`component`,
@@ -431,7 +509,7 @@ fn validate_naming_rule_patterns(config: &Config, config_path: &Path) -> Result<
     Ok(())
 }
 
-#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
 pub struct Config {
     #[serde(default)]
     pub checks: Vec<Check>,
@@ -450,6 +528,36 @@ pub struct Config {
     /// `revert_refactor`). Off unless the repo's own `.kibitzer/inspect.json` sets it.
     #[serde(default)]
     pub allow_write_tools: bool,
+    /// How much Rust coverage commentary a run prints: `off`, `summary` (default: one
+    /// `note:` line) or `full` (one line per check that is not Supported for Rust). The
+    /// `--notes` flag and the MCP `notes` parameter override it.
+    #[serde(default)]
+    pub notes: Option<NotesMode>,
+}
+
+/// Verbosity of the Rust coverage notes (Story 1.8, policy item 3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum NotesMode {
+    Off,
+    #[default]
+    Summary,
+    Full,
+}
+
+impl std::str::FromStr for NotesMode {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, String> {
+        match s {
+            "off" => Ok(NotesMode::Off),
+            "summary" => Ok(NotesMode::Summary),
+            "full" => Ok(NotesMode::Full),
+            other => Err(format!(
+                "unknown notes mode \"{other}\"; expected off, summary or full"
+            )),
+        }
+    }
 }
 
 fn validate(config: &Config, config_path: &Path) -> Result<()> {
@@ -1196,8 +1304,9 @@ fn overlay_local(defaults: Vec<Check>, local: Config) -> Config {
         checks: merge_checks(defaults, &local),
         architecture: local.architecture,
         affected: local.affected,
-        disabled: Vec::new(),
+        disabled: local.disabled,
         allow_write_tools: local.allow_write_tools,
+        notes: local.notes,
     }
 }
 
@@ -1254,6 +1363,7 @@ pub fn find_effective_config_with(
                 affected: AffectedConfig::default(),
                 disabled: Vec::new(),
                 allow_write_tools: false,
+                notes: None,
             },
             start_dir(start),
             ConfigSource::Defaults,
@@ -1264,6 +1374,31 @@ pub fn find_effective_config_with(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn config_should_WarnWithSuggestion_When_InspectJsonNamesUnknownCheck() {
+        let cfg = |json: &str| -> Config { serde_json::from_str(json).unwrap() };
+        let typo = unknown_name_warnings(&cfg(r#"{"disabled": ["import-cycels"]}"#));
+        assert_eq!(typo.len(), 1);
+        assert!(typo[0].starts_with("warning: ") && typo[0].is_ascii());
+        assert!(
+            typo[0].contains("unknown check \"import-cycels\"")
+                && typo[0].contains("did you mean \"import-cycles\"?")
+        );
+        let far = unknown_name_warnings(&cfg(r#"{"disabled": ["zzzzzzzz"]}"#));
+        assert!(!far[0].contains("did you mean"));
+        let planned =
+            unknown_name_warnings(&cfg(r#"{"disabled": ["bulk-fetch-linear-scan-rust"]}"#));
+        assert!(planned[0].contains("planned for Rust") && !planned[0].contains("unknown"));
+        assert!(
+            unknown_name_warnings(&cfg(r#"{"disabled": ["rust-file-size", "lcom"]}"#)).is_empty()
+        );
+        assert_eq!(
+            unknown_name_warnings(&cfg(r#"{"disabled": ["x1x1x1","x1x1x1"]}"#)).len(),
+            1
+        );
+    }
 
     fn parse(json: &str) -> Result<Config> {
         let config: Config = serde_json::from_str(json)?;

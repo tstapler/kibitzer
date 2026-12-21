@@ -12,6 +12,7 @@
 //! test's own `XDG_RUNTIME_DIR`) that could then race to life and answer a later call in
 //! the same test, the same problem as the stray-daemon case above.
 
+#![allow(non_snake_case)]
 #[path = "../src/test_dir.rs"]
 mod test_dir;
 
@@ -1019,4 +1020,87 @@ fn hook_should_NotHang_When_GitArchiveHangsForWholeRepoCheck() {
         "hook hung on git archive: {:?} (code {code}, stderr {stderr})",
         started.elapsed()
     );
+}
+
+fn bad_marker_check(severity: &str) -> serde_json::Value {
+    json!({
+        "name": "no-bad-marker",
+        "command": "! grep -q BAD {file}",
+        "severity": severity,
+        "message": "found a BAD marker",
+    })
+}
+
+fn session_payload(repo: &TempRepo, rel: &str, content: &str, session: &str) -> serde_json::Value {
+    std::fs::write(repo.path(rel), content).unwrap();
+    json!({
+        "cwd": &*repo.dir,
+        "hook_event_name": "PostToolUse",
+        "session_id": session,
+        "tool_input": { "file_path": repo.path(rel), "content": content }
+    })
+}
+
+fn context_of(stdout: &str) -> String {
+    let v: serde_json::Value =
+        serde_json::from_str(stdout.trim()).expect("stdout is one JSON payload");
+    v["hookSpecificOutput"]["additionalContext"]
+        .as_str()
+        .expect("additionalContext")
+        .to_string()
+}
+
+#[test]
+fn hook_should_PutNoteInAdditionalContext_When_AdvisoryFindingOnFirstRsEdit() {
+    let repo = TempRepo::new("note-advisory", bad_marker_check("advisory"));
+    let payload = session_payload(&repo, "lib.rs", "// BAD\npub fn f() {}\n", "sess-adv");
+    let (code, stdout, stderr) = repo.spawn_hook(&payload);
+    assert_eq!(code, 0, "{stderr}");
+    assert!(stderr.is_empty(), "{stderr}");
+    let ctx = context_of(&stdout);
+    assert!(
+        ctx.contains("no-bad-marker") && ctx.contains("note: Rust: "),
+        "{ctx}"
+    );
+}
+
+#[test]
+fn hook_should_EmitNoteOnlyPayloadOnce_When_CleanFirstRsEdit() {
+    let repo = TempRepo::new("note-clean", bad_marker_check("advisory"));
+    let payload = session_payload(&repo, "lib.rs", "pub fn f() {}\n", "sess-clean");
+    let (code, stdout, _) = repo.spawn_hook(&payload);
+    assert_eq!(code, 0);
+    let ctx = context_of(&stdout);
+    assert!(
+        ctx.starts_with("note: Rust: ") && !ctx.contains("0 Rust findings"),
+        "{ctx}"
+    );
+    let (code, stdout, stderr) = repo.spawn_hook(&payload);
+    assert_eq!((code, stdout.as_str(), stderr.as_str()), (0, "", ""));
+    let other = session_payload(&repo, "lib.rs", "pub fn f() {}\n", "sess-other");
+    assert!(repo.spawn_hook(&other).1.contains("note: Rust: "));
+}
+
+#[test]
+fn hook_should_PutNoteOnStderrBeforeExit2_When_BlockingFindingOnFirstRsEdit() {
+    let repo = TempRepo::new("note-blocking", bad_marker_check("blocking"));
+    let first = session_payload(&repo, "lib.rs", "// BAD\n", "sess-grace");
+    assert_eq!(repo.spawn_hook(&first).0, 0, "grace edit");
+    let second = session_payload(&repo, "lib.rs", "// BAD\n", "sess-block");
+    let (code, stdout, stderr) = repo.spawn_hook(&second);
+    assert_eq!(code, 2, "{stderr}");
+    assert!(stdout.is_empty(), "{stdout}");
+    assert!(
+        stderr.contains("no-bad-marker") && stderr.contains("note: Rust: "),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn hook_should_StayQuiet_When_NoSessionIdOrGoOnlyEdit() {
+    let repo = TempRepo::new("note-quiet", bad_marker_check("advisory"));
+    let (code, stdout, stderr) = repo.run_hook("lib.rs", "pub fn f() {}\n");
+    assert_eq!((code, stdout.as_str(), stderr.as_str()), (0, "", ""));
+    let go = session_payload(&repo, "main.go", "package main\n", "sess-go");
+    assert_eq!(repo.spawn_hook(&go).1, "");
 }

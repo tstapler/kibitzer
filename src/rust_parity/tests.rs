@@ -492,8 +492,7 @@ fn umbrella_ref_should_MatchUmbrellaIssue_When_RowsRendered() {
 }
 
 #[test]
-#[ignore = "owner decision D1 pending: set UMBRELLA_ISSUE to a real issue number"]
-#[allow(clippy::assertions_on_constants, clippy::absurd_extreme_comparisons)]
+#[allow(clippy::assertions_on_constants)]
 fn umbrella_issue_should_BeSetToRealIssue_When_OwnerApprovesD1() {
     assert!(UMBRELLA_ISSUE > 0);
 }
@@ -742,7 +741,6 @@ fn supported_row_should_Fail_When_FixtureMissingOrZeroFindings() {
 
 #[test]
 fn day_one_rows_should_Fire_When_RustFixturesRun() {
-    // `layering` is reclassified Planned: Rust node keys use `::` and `layer_of` splits on `/`.
     let day_one = [
         "duplicate-code",
         "duplicate-code-cross-file",
@@ -753,6 +751,7 @@ fn day_one_rows_should_Fire_When_RustFixturesRun() {
         "inline-ignore",
         "import-cycles",
         "instability",
+        "layering",
         "coupling",
         "component-deps",
         "dip-concrete-coupling",
@@ -767,8 +766,6 @@ fn day_one_rows_should_Fire_When_RustFixturesRun() {
         let (_, r) = find_checker_row(name).unwrap();
         assert!(matches!(r.parity, RustParity::Supported { .. }), "{name}");
     }
-    let (_, layering) = find_checker_row("layering").unwrap();
-    assert!(matches!(layering.parity, RustParity::Planned { .. }));
 }
 
 #[test]
@@ -1017,4 +1014,227 @@ fn type_edge_audit_table_should_ClassifyEveryConsumer_When_DocRendered() {
         !section.contains("needs allow-list |"),
         "a flagged consumer needs an allow-list entry and a test (Task 1.4e)"
     );
+}
+
+// ---- coverage API (Task 1.8a) ---------------------------------------------------------
+
+fn state_of_none(_: &str) -> CheckState {
+    CheckState::default()
+}
+
+#[test]
+fn coverage_for_should_MapEveryRow_When_TablesIterated() {
+    let mut seen = 0;
+    for (_, r) in checker_rows() {
+        seen += 1;
+        let label = status_for(r.name, &|_| CheckState {
+            in_config: true,
+            ..CheckState::default()
+        })
+        .label;
+        assert_eq!(
+            Label::ALL.iter().filter(|l| **l == label).count(),
+            1,
+            "`{}`",
+            r.name
+        );
+        match (coverage_for(r.name), &r.parity) {
+            (Coverage::NotApplicable(a), RustParity::NotApplicable(b)) => assert_eq!(a, *b),
+            (
+                Coverage::Planned { issue, approved },
+                RustParity::Planned {
+                    issue: i,
+                    needs_approval,
+                },
+            ) => {
+                assert_eq!((issue, approved), (*i, !*needs_approval));
+            }
+            (Coverage::Supported | Coverage::OptIn, RustParity::Supported { .. }) => {}
+            (c, p) => panic!("`{}`: {c:?} does not match {p:?}", r.name),
+        }
+    }
+    assert_eq!(seen, DEFAULT_PARITY.len() + NON_DEFAULT_PARITY.len());
+}
+
+#[test]
+fn coverage_for_should_BeUnmapped_When_NameHasNoRow() {
+    for name in [
+        "my-plugin-check",
+        "user-command-check",
+        "list_supertypes",
+        "",
+    ] {
+        assert_eq!(coverage_for(name), Coverage::Unmapped, "{name:?}");
+        assert_eq!(label_for(name, &CheckState::default()), Label::Unmapped);
+    }
+}
+
+#[test]
+fn label_constants_should_MatchStatusLabels_When_EnumRendered() {
+    for (i, l) in Label::ALL.iter().enumerate() {
+        assert_eq!(l.as_str(), STATUS_LABELS[i]);
+    }
+    let slugs: BTreeSet<_> = Label::ALL.iter().map(|l| l.slug()).collect();
+    assert_eq!(slugs.len(), 8);
+    assert!(Label::ALL.iter().all(|l| l.slug() != l.as_str()));
+}
+
+#[test]
+fn label_for_should_FollowPrecedence_When_StatesCombine() {
+    let off = CheckState::default();
+    let disabled = CheckState {
+        disabled: true,
+        ..off
+    };
+    let enabled = CheckState {
+        in_config: true,
+        ..off
+    };
+    // N/A and Planned keep their label even when the user also disabled them.
+    assert_eq!(
+        label_for("go-blank-imports", &disabled),
+        Label::NotApplicable
+    );
+    assert_eq!(label_for("lcom", &disabled), Label::Planned);
+    assert_eq!(
+        label_for("feature-envy", &disabled),
+        Label::PlannedUnapproved
+    );
+    // A Supported check disabled by config is Disabled; opt-in too.
+    assert_eq!(label_for("rust-file-size", &disabled), Label::Disabled);
+    assert_eq!(label_for("import-cycles", &disabled), Label::Disabled);
+    // Opt-in: off unless in config.
+    assert_eq!(label_for("import-cycles", &off), Label::OptInOff);
+    assert_eq!(
+        label_for("import-cycles", &enabled),
+        Label::SupportedOptInEnabled
+    );
+    assert_eq!(label_for("rust-file-size", &off), Label::Supported);
+}
+
+#[test]
+fn status_for_should_AddSuffixesInFixedOrder_When_AllApply() {
+    let state = |_: &str| CheckState {
+        in_config: true,
+        disabled: false,
+        not_run: Some(NotRunReason::SingleFileMode),
+        promoted_in: Some("v0.2.0"),
+    };
+    let s = status_for("rust-file-size", &state);
+    assert_eq!(
+        s.render(),
+        "Supported (new default in v0.2.0) (not run: single-file mode)"
+    );
+    let off = status_for("import-cycles", &state_of_none);
+    assert_eq!(
+        off.render(),
+        "Opt-in (off by default) (enable: kibitzer check enable import-cycles)"
+    );
+    // not-run applies only to a Supported label.
+    let na = status_for("go-blank-imports", &state);
+    assert!(!na.render().contains("not run"));
+}
+
+#[test]
+fn status_for_should_RenderDetailForms_When_RowIsNaOrPlanned() {
+    let na = status_for("go-blank-imports", &state_of_none).render();
+    assert!(na.starts_with("Not applicable for Rust (reason: "), "{na}");
+    let planned = status_for("lcom", &state_of_none).render();
+    assert_eq!(planned, format!("Planned (see {UMBRELLA_REF})"));
+    let un = status_for("feature-envy", &state_of_none).render();
+    assert_eq!(un, format!("Planned-unapproved (see {UMBRELLA_REF})"));
+}
+
+#[test]
+fn line_should_CutToLimit_When_ReasonIsLong() {
+    let long = CheckStatus {
+        label: Label::NotApplicable,
+        detail: Detail::Reason("x".repeat(400).leak()),
+        suffixes: Vec::new(),
+        alias_of: None,
+    };
+    let line = long.line("some-check");
+    assert_eq!(line.chars().count(), MAX_LINE_CHARS);
+    assert!(line.ends_with(LINE_TRUNCATION_MARK));
+    for (_, r) in checker_rows() {
+        let l = status_for(r.name, &state_of_none).line(r.name);
+        assert!(l.chars().count() <= MAX_LINE_CHARS && l.is_ascii(), "{l}");
+    }
+}
+
+#[test]
+fn alias_rows_should_ShowSiblingLabel_When_SiblingServesGoNamedCheck() {
+    // No row is an alias until a Sibling/OptIn row for a Go-named check lands, so the
+    // alias path is exercised through the pure helpers on a synthetic sibling state.
+    let sibling_off = CheckState::default();
+    let st = coverage::alias_status("import-cycles", &sibling_off, &|_| sibling_off);
+    assert_eq!(st.label, Label::OptInOff);
+    assert_eq!(
+        st.render(),
+        "Opt-in (off by default) (alias of import-cycles)"
+    );
+    let disabled = CheckState {
+        disabled: true,
+        ..sibling_off
+    };
+    let st = coverage::alias_status("import-cycles", &disabled, &|_| sibling_off);
+    assert_eq!(
+        st.render(),
+        "Disabled (by config) (alias of import-cycles, sibling unaffected)"
+    );
+}
+
+#[test]
+fn status_filter_should_MapSlugsToLabels_When_Parsed() {
+    assert_eq!(labels_for_status("opt-in-off"), Some(vec![Label::OptInOff]));
+    assert_eq!(
+        labels_for_status("opt-in"),
+        Some(vec![Label::SupportedOptInEnabled, Label::OptInOff])
+    );
+    assert_eq!(labels_for_status("nope"), None);
+    assert_eq!(status_slugs().len(), 9);
+}
+
+#[test]
+fn optin_snippet_should_EnableCheck_When_AppliedToTempRepo() {
+    let rows = optin_rows();
+    let expected: Vec<&str> = all_rows()
+        .filter(|(t, r)| {
+            *t == Table::NonDefault
+                && matches!(r.parity, RustParity::Supported { .. })
+                && status_label(*t, &r.parity) == STATUS_LABELS[2]
+        })
+        .map(|(_, r)| r.name)
+        .collect();
+    assert_eq!(rows, expected, "every opt-in row has a snippet");
+    for name in rows {
+        let snippet = optin_snippet(name).unwrap();
+        assert!(DOC.contains(&snippet), "doc lacks the snippet for `{name}`");
+        let config: crate::config::Config = serde_json::from_str(&snippet).expect(name);
+        assert_eq!(config.checks.len(), 1, "{name}");
+        let check = &config.checks[0];
+        assert_eq!(check.name, name);
+        assert!(
+            check.is_per_file() == check.checker.is_some(),
+            "{name}: kind matches field"
+        );
+        let resolves = match (&check.checker, &check.architecture_checker) {
+            (Some(c), None) => crate::checker::lookup(c).is_some(),
+            (None, Some(a)) => crate::check::lookup_any_architecture_checker(a).is_some(),
+            _ => false,
+        };
+        assert!(resolves, "{name}: snippet names a registered engine");
+        let (_, fixture) = RUST_FIXTURES
+            .iter()
+            .find(|(n, _)| *n == name)
+            .unwrap_or_else(|| panic!("`{name}` has no RUST_FIXTURES entry"));
+        assert!(fixture() > 0, "`{name}` does not fire on its fixture");
+    }
+}
+
+#[test]
+fn optin_snippet_should_BeAbsent_When_CheckIsNotOptIn() {
+    assert_eq!(optin_snippet("rust-file-size"), None);
+    assert_eq!(optin_snippet("lcom"), None);
+    assert_eq!(optin_snippet("nope"), None);
 }

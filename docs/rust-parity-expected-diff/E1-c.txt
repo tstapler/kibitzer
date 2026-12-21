@@ -1,0 +1,16 @@
+# Expected whole-registry diff for PR slice E1-c (rust-check-parity Stories 1.3 and 1.4, Tasks 1.3a-1.4d).
+# Baseline 3b672d2 (E1-b head) vs head b2aea01 (E1-c head). Format: `<check> [owner/repo]  # why`;
+# no entries means no diff is allowed.
+#
+# Both builds carry only the replace-magic-literal determinism fix of 5e809a8 (src/checkers/rules.rs
+# sort tie-break) so run-to-run noise is not mistaken for a diff; built in throwaway worktrees.
+# Observed on 2026-11-19 (95 registered names, registry delta empty, isolated caches, committed
+# corpus config, scripts/registry-diff-gate.sh --extra-disable duplicate-code-cross-file
+# --extra-timeout 3600 for the two extra repos), every repo finished, no timeout:
+#   BurntSushi/ripgrep: 593 findings / 14 checks at both builds, no difference (28s / 31s).
+#   servo/servo:        6123 findings / 22 checks at both builds, no difference (1146s / 1167s).
+#   denoland/deno:      12572 findings / 25 checks at both builds, no difference (1922s / 1919s).
+#   apache/cassandra:   19085 findings / 30 checks, no difference (duplicate-code-cross-file off).
+#   microsoft/vscode:   92612 findings / 39 checks, no difference (duplicate-code-cross-file off).
+# Why empty: Story 1.3 adds Rust declarations arms and Story 1.4 adds trait type edges that only
+# the hierarchy checks consume, and those stay gated off on .rs, so no finding output changes.

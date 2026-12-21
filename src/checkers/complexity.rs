@@ -322,6 +322,15 @@ fn count_decision_points(node: Node, source: &[u8], subtests: SubtestHandling) -
     count
 }
 
+/// Rust counterpart of [`cyclomatic_complexity`]: 1 plus [`rust_decision_points`]. The `?`
+/// operator (`try_expression`) is deliberately NOT a decision point: it is the idiomatic
+/// error-propagation shorthand, and counting it would make every error-handling function look
+/// branchy. Owner decision D4; see `docs/rust-parity.md`.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn rust_cyclomatic_complexity(decl: Node) -> usize {
+    1 + rust_decision_points(decl)
+}
+
 fn is_short_circuit(binary_expression: Node) -> bool {
     binary_expression
         .child_by_field_name("operator")

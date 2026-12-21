@@ -218,29 +218,27 @@ import collections, os, re, sys
 label, base_p, head_p, snap = sys.argv[1:5]
 expected = sys.argv[5] if len(sys.argv) > 5 else None
 pat = re.compile(r"^\[[^\]]+\] .*? — ([A-Za-z0-9_.\-]+): ")
-# replace-magic-literal is nondeterministic in the baseline build itself (which literal wins a
-# tie, and so the line, count and "also lines" list, varies run to run; reproduced on one
-# binary). Collapse it to one entry per (check, file) so only real appearance/disappearance
-# of the rule in a file counts as a diff.
-magic = re.compile(r"^(?:\[[^\]]+\] \S+ — [A-Za-z0-9_.\-]+: )?(\S+?):\d+: \[replace-magic-literal\] .*$")
 trunc = re.compile(r"… \d+ more line\(s\) truncated — see everything, run:")
+# kibitzer's own `note:` lines (Rust coverage summary) are not findings: keep them out of the
+# per-check sets and totals and list them separately.
 def load(path):
     by = collections.defaultdict(set)
+    notes = []
     current = "<unparsed>"
     for line in open(path, encoding="utf-8", errors="replace"):
         line = line.rstrip("\n").replace(snap + "/", "").replace(snap, "<root>")
+        if line.startswith("note: "):
+            notes.append(line)
+            continue
         m = pat.match(line)
         if m:
             current = m.group(1)
         elif line.startswith("[kibitzer]"):
             current = "<unparsed>"
         line = trunc.sub("… N more line(s) truncated — see everything, run:", line)
-        m2 = magic.match(line)
-        if m2:
-            line = f"{m2.group(1)} [replace-magic-literal] (value, line and count vary run to run)"
         by[current].add(line)
-    return by
-base, head = load(base_p), load(head_p)
+    return by, notes
+(base, base_notes), (head, head_notes) = load(base_p), load(head_p)
 allowed = []
 if expected is not None:
     for raw in open(expected):
@@ -267,6 +265,9 @@ for check in sorted(set(base) | set(head)):
             print(f"      {tag} {line[:200]}")
 if not diffs:
     print("  no difference")
+for tag, notes in (("baseline", base_notes), ("head", head_notes)):
+    for line in notes:
+        print(f"  note ({tag}, not a finding): {line[:200]}")
 sys.exit(1 if bad else 0)
 PY
 }

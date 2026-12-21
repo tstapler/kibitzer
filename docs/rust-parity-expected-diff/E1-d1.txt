@@ -1,0 +1,58 @@
+# Expected whole-registry diff for PR slice E1-d1 (rust-check-parity layering parity, syntax-rules-rust
+# in architecture_assessment, assessment per-check cap, literal excerpts).
+# Baseline B = b2aea01 + the 5e809a8 determinism fix (src/checkers/rules.rs sort tie-break) vs head
+# e255f63; built in throwaway worktrees. 9e62175 landed after the run and only changes the note's
+# details text; the harness excludes the Rust coverage note line from diffs (e255f63), it is printed
+# as "note (head, not a finding)" and is not a finding.
+# Format: `<check> [owner/repo]  # why`; every diff below was opened and traced to a commit.
+#
+# Observed on 2026-11-19 (95 registered names, registry delta empty, isolated caches, committed
+# corpus config, scripts/registry-diff-gate.sh --extra-disable duplicate-code-cross-file
+# --extra-timeout 3600 for the two extra repos), every repo finished, no timeout, wall 2479s.
+# Whole-gate finding totals are baseline -> head; the shrinkage is architecture_assessment only.
+#   BurntSushi/ripgrep: 593 -> 613 findings, 14 checks (27.6s / 27.4s).
+#   servo/servo:        6123 -> 5638 findings, 22 checks (1131.9s / 1139.5s).
+#   denoland/deno:      12572 -> 9516 findings, 25 checks (1892.0s / 1904.5s).
+#   apache/cassandra:   19085 -> 11315 findings, 30 checks (593.7s / 608.7s; cross-file dup off).
+#   microsoft/vscode:   92612 -> 49517 findings, 39 checks (2476.1s / 2478.2s; cross-file dup off).
+#
+# A. architecture_assessment (commits 931ed68 + 509c50d). Every line is capped at 20 findings per
+#    check plus one "+N more" line, so head output is bounded; the header total keeps the full count.
+#    Header deltas (head minus baseline) equal 20 shown + the "+N more" of syntax-rules-rust:
+#      BurntSushi/ripgrep: header 18 -> 193 (+175); head shows 20 syntax-rules-rust + "+155 more".
+#          Diff -1 +22 = 1 changed header + 20 shown + 1 "+155 more" line.
+#      servo/servo:        header 564 -> 3908 (+3344 = 20 + 3324 more). Diff -505 +23: 20 Rust
+#          lines + "+3324 more" + header + "+504 more" for the python check now capped.
+#      denoland/deno:      header 3200 -> 7780 (+4580 = 20 + 4560 more). Diff -3083 +27: the
+#          capped checks (parameter-object, single-call-site-delegation, unreferenced-private-symbol,
+#          syntax-rules-typescript/javascript/rust) each emit <=20 lines plus "+N more".
+#      apache/cassandra:   header 7906 -> 7906 (unchanged; no .rs files). Diff -7775 +5: baseline
+#          printed every finding, head prints <=20 per check plus five "+N more" lines (coupling +261,
+#          dip-concrete-coupling +497, instability +21, syntax-rules-python +160, syntax-rules-java
+#          +6838), the cap only.
+#      microsoft/vscode:   header 43481 -> 43643 (+162 = 20 + 142 more syntax-rules-rust; 88 .rs
+#          files). Diff -43127 +32: cap on eleven checks plus the baseline's multi-line
+#          parameter-object messages that printed continuation lines as separate lines.
+#    No layering finding appears in any diff: the corpus config does not enable layering, so the
+#    738edd2 layering change has no corpus-visible effect (covered by its unit tests instead).
+# B. syntax-rules-<lang> (commit 509c50d, replace-magic-literal one-line excerpt cut at 60 chars
+#    with a trailing ellipsis; commit 5e809a8 determinism). Only replace-magic-literal lines change
+#    (the finding is identical, the quoted literal is shortened or a multi-line literal is rendered
+#    on one line). A multi-line literal previously printed its continuation line as an extra output
+#    line, so the line count drops without a finding disappearing. Verified by diffing the .out
+#    files (no non-literal line differs apart from the note) and by running both binaries on one file:
+#    `kibitzer check native syntax-rules-rust crates/core/flags/lowargs.rs` in ripgrep prints the
+#    literal over two lines at baseline and one line ending "…" at head, same 498 anchor, same count.
+#      syntax-rules-rust [BurntSushi/ripgrep]  # -2 +1 (176 -> 175 lines): lowargs.rs:498 continuation
+#      syntax-rules-rust [servo/servo]         # -11 +8 (3043 -> 3040): three multi-line literals
+#          (aes_common.rs:624, ml_dsa_operation.rs:714, ml_kem_operation.rs:787) lose continuation lines
+#      syntax-rules-rust [denoland/deno]       # -7 +7 (3701 -> 3701): defs.rs and sql_tag_store.rs excerpts
+#      syntax-rules-python [servo/servo]       # -4 +4 (315 -> 315): excerpts in python/tidy and python/wpt
+#      syntax-rules-javascript [denoland/deno] # -1 +1 (986 -> 986): ext/process/40_process.js:835 excerpt
+#      syntax-rules-typescript [denoland/deno] # -3 +3 (976 -> 976): .github/workflows/npm_publish.ts excerpts
+#      syntax-rules-java [apache/cassandra]    # -14 +14 (6654 -> 6654): excerpts, 11 files plus 3 advisory lines
+#      syntax-rules-javascript [microsoft/vscode] # -1 +1 (241 -> 241): eslint.config.js:726 excerpt
+#      syntax-rules-tsx [microsoft/vscode]     # -1 +1 (656 -> 656): newWorkspaceTool.tsx:93 excerpt
+#      syntax-rules-typescript [microsoft/vscode] # -74 +74 (31140 -> 31140): excerpts, mostly tmLanguage.ts regex literals
+#    Note: the assessment's syntax-rules-<lang> totals exceed the per-run .out totals for every language
+#    (e.g. java 6858 vs 6654 at both builds); that gap predates this slice and is unchanged by it.

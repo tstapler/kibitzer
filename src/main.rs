@@ -9,6 +9,7 @@ mod backtest;
 mod cache;
 mod change_coupling;
 mod check;
+mod check_enable;
 mod check_result;
 mod checker;
 mod checkers;
@@ -36,6 +37,7 @@ mod hierarchy_checks;
 mod hook;
 mod hook_footer;
 mod hook_log;
+mod hook_note;
 mod hotspots;
 mod import_graph;
 mod inline_ignores;
@@ -67,6 +69,7 @@ mod remove_subclass;
 mod root_cause_clusters;
 mod run;
 mod run_context;
+mod rust_coverage;
 #[allow(dead_code)] // consumed at runtime from Story 1.8
 mod rust_parity;
 mod rust_syntax;
@@ -123,6 +126,10 @@ enum Command {
         /// Load config from this file instead of walking upward for `.kibitzer/inspect.json`.
         #[arg(long, value_name = "PATH")]
         config: Option<PathBuf>,
+        /// Rust coverage commentary: off, summary (default) or full. Overrides the `notes`
+        /// key of `.kibitzer/inspect.json`.
+        #[arg(long, value_name = "off|summary|full")]
+        notes: Option<config::NotesMode>,
         /// Print one JSON object `{"blocking": bool, "lines": [..]}` instead of text output.
         #[arg(long)]
         json: bool,
@@ -415,6 +422,26 @@ enum ArchitectureAction {
 
 #[derive(Subcommand)]
 enum CheckCommand {
+    /// Turn an opt-in Rust check on in `.kibitzer/inspect.json` (or re-enable a default you
+    /// disabled). Exit codes: 0 done or no-op, 1 unknown name, 2 refused, 3 config not plain
+    /// JSON, 4 write failed.
+    Enable {
+        name: String,
+        /// Print the change and write nothing.
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Turn a check off in `.kibitzer/inspect.json`. A Go/Java name disables only that entry;
+    /// pass `--rust` to disable its Rust sibling instead.
+    Disable {
+        name: String,
+        /// Resolve a Go/Java name to its Rust sibling first.
+        #[arg(long)]
+        rust: bool,
+        /// Print the change and write nothing.
+        #[arg(long)]
+        dry_run: bool,
+    },
     /// Run a natively implemented checker (see `checker::registry()`) against a file.
     Native { name: String, file: PathBuf },
     /// Run a whole-repo architecture/declaration checker (see
@@ -423,8 +450,19 @@ enum CheckCommand {
     /// needing a `.kibitzer/inspect.json` check entry for it.
     Architecture { name: String, dir: PathBuf },
     /// List natively implemented checkers available to reference from
-    /// `.kibitzer/inspect.json`'s `checker` field.
-    List,
+    /// `.kibitzer/inspect.json`'s `checker` field. In a Rust repo (or with `--language rust`
+    /// or `--status`) a per-check Rust coverage section follows.
+    List {
+        /// `rust` adds the Rust coverage section even when the repo has no `.rs` file.
+        #[arg(long)]
+        language: Option<String>,
+        /// Only list coverage lines with this status slug (for example `opt-in-off`).
+        #[arg(long)]
+        status: Option<String>,
+        /// Print the Rust coverage as one JSON array (needs `--language rust`) instead of text.
+        #[arg(long)]
+        json: bool,
+    },
     /// Print `<field>\t<name>` for every checker in all four registries, where `<field>` is
     /// the `.kibitzer/inspect.json` key that resolves it, plus `default\t<name>` for each
     /// `default_checks()` entry. Internal: feeds `scripts/registry-diff-gate.sh` and
@@ -500,6 +538,27 @@ fn enabled_checker_names() -> Vec<String> {
     checks.into_iter().filter_map(|c| c.checker).collect()
 }
 
+/// The Rust coverage section for `check list` over the effective config of the working
+/// directory (built-in defaults when the config fails to load, as `enabled_checker_names`).
+fn rust_coverage_section(language: Option<&str>, status: Option<&str>) -> Option<String> {
+    rust_coverage_section_in(&rust_coverage::cwd_root(), language, status)
+}
+
+fn rust_coverage_section_in(
+    cwd: &Path,
+    language: Option<&str>,
+    status: Option<&str>,
+) -> Option<String> {
+    let (config, root) = config::find_effective_config(cwd).unwrap_or_else(|_| {
+        let config = config::Config {
+            checks: config::default_checks(),
+            ..Default::default()
+        };
+        (config, cwd.to_path_buf())
+    });
+    rust_coverage::list_section(&config, &root, language, status)
+}
+
 /// One summary line per test-quality rule: the languages its instances support and whether any is on.
 fn print_test_quality_rule_summary(enabled: &[String]) {
     const RULES: &[&str] = &["test-no-assertion", "test-tautology", "test-mock-only"];
@@ -537,6 +596,7 @@ fn main() -> Result<ExitCode> {
             no_inline_ignores,
             deny_blocking_suppression,
             config,
+            notes,
             json,
         } => run::run_batch(
             dir,
@@ -548,6 +608,7 @@ fn main() -> Result<ExitCode> {
             },
             deny_blocking_suppression,
             config.as_deref(),
+            notes,
             json,
         ),
         Command::Version => {
@@ -639,7 +700,40 @@ fn main() -> Result<ExitCode> {
             }
         },
         Command::Check { check } => match check {
-            CheckCommand::List => {
+            CheckCommand::List {
+                language,
+                status,
+                json: true,
+            } => {
+                let cwd = rust_coverage::cwd_root();
+                let (config, _) = config::find_effective_config(&cwd).unwrap_or_else(|_| {
+                    let c = config::Config {
+                        checks: config::default_checks(),
+                        ..Default::default()
+                    };
+                    (c, cwd.clone())
+                });
+                if !language
+                    .as_deref()
+                    .is_some_and(|l| l.eq_ignore_ascii_case(rust_coverage::LANGUAGE_RUST))
+                {
+                    eprintln!("kibitzer: --json needs --language rust");
+                    return Ok(ExitCode::from(2));
+                }
+                match rust_coverage::coverage_json(&config, status.as_deref()) {
+                    Ok(v) => {
+                        println!("{}", serde_json::to_string_pretty(&v)?);
+                        Ok(ExitCode::SUCCESS)
+                    }
+                    Err(e) => {
+                        eprintln!("kibitzer: {e}");
+                        Ok(ExitCode::from(2))
+                    }
+                }
+            }
+            CheckCommand::List {
+                language, status, ..
+            } => {
                 let enabled = enabled_checker_names();
                 for checker in checker::registry() {
                     let language = checker
@@ -659,7 +753,27 @@ fn main() -> Result<ExitCode> {
                     );
                 }
                 print_test_quality_rule_summary(&enabled);
+                if let Some(section) = rust_coverage_section(language.as_deref(), status.as_deref())
+                {
+                    println!("{section}");
+                }
                 Ok(ExitCode::SUCCESS)
+            }
+            CheckCommand::Enable { name, dry_run } => {
+                let cwd = std::env::current_dir().unwrap_or_default();
+                let code =
+                    check_enable::run(check_enable::Action::Enable, &name, false, dry_run, &cwd);
+                Ok(ExitCode::from(code))
+            }
+            CheckCommand::Disable {
+                name,
+                rust,
+                dry_run,
+            } => {
+                let cwd = std::env::current_dir().unwrap_or_default();
+                let code =
+                    check_enable::run(check_enable::Action::Disable, &name, rust, dry_run, &cwd);
+                Ok(ExitCode::from(code))
             }
             CheckCommand::Names => {
                 for name in registry_names() {
@@ -1308,6 +1422,27 @@ fn print_cross_file_duplicates(duplicates: &[checkers::duplicate_code::CrossFile
             dup.occurrences.len(),
             locations.join(", ")
         );
+    }
+}
+
+#[cfg(test)]
+mod rust_coverage_cli_tests {
+    #![allow(non_snake_case)]
+
+    use super::*;
+    use crate::test_support::TempRepo;
+
+    #[test]
+    fn check_list_cli_should_ShowRustCoverage_When_Run() {
+        let repo = TempRepo::new("cli-list", &[("src/lib.rs", "pub fn f() {}\n")]);
+        let cli = rust_coverage_section_in(repo.root(), None, None).expect("rust repo");
+        let (config, root) = config::find_effective_config(repo.root()).unwrap();
+        let mcp = rust_coverage::list_section(&config, &root, None, None).unwrap();
+        assert_eq!(cli, mcp, "CLI and MCP share one formatter");
+        assert!(cli.starts_with(rust_parity::SECTION_HEADER));
+        let go_only = TempRepo::new("cli-list-go", &[("main.go", "package main\n")]);
+        assert_eq!(rust_coverage_section_in(go_only.root(), None, None), None);
+        assert!(rust_coverage_section_in(go_only.root(), Some("rust"), None).is_some());
     }
 }
 

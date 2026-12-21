@@ -32,6 +32,10 @@ struct HookInput {
     /// payload doesn't carry at all).
     #[serde(default)]
     transcript_path: Option<PathBuf>,
+    /// Identifies the Claude Code session; keys the once-per-session Rust coverage note.
+    /// Accepted only if it matches `[A-Za-z0-9_-]{1,64}` (see `hook_note::valid_session_id`).
+    #[serde(default)]
+    session_id: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -216,10 +220,23 @@ pub fn run_hook() -> Result<ExitCode> {
         !blocking.is_empty(),
     );
 
-    if results.is_empty() {
-        return Ok(ExitCode::SUCCESS);
-    }
+    // The note rides the same channel as the findings: stdout `additionalContext` when advisory
+    // or clean, stderr before exit 2 when blocking.
+    let note = crate::hook_note::hook_note(
+        &crate::hook_note::HookEdit {
+            cwd: &input.cwd,
+            file_path: &file_path,
+            session_id: input.session_id.as_deref(),
+            results: &results,
+        },
+        &crate::hook_note::marker_dir(),
+    )
+    .map(|n| strip_unsafe_with_paths(&n, &echoed_paths));
+
     if failures.is_empty() {
+        if let Some(note) = note {
+            print_context(&note);
+        }
         return Ok(ExitCode::SUCCESS);
     }
 
@@ -252,6 +269,9 @@ pub fn run_hook() -> Result<ExitCode> {
             "[kibitzer] {dismiss}to disable a check or exclude a file, see \
              https://github.com/tstapler/kibitzer/blob/master/docs/suppressing-checks.md"
         );
+        if let Some(note) = &note {
+            eprintln!("{note}");
+        }
         return Ok(ExitCode::from(2));
     }
 
@@ -268,14 +288,24 @@ pub fn run_hook() -> Result<ExitCode> {
         &InlineOutcome::union_rule_ids(failures.iter().map(|r| &r.inline)),
     ));
 
+    let mut context = strip_unsafe_with_paths(&context, &echoed_paths);
+    if let Some(note) = note {
+        context.push('\n');
+        context.push_str(&note);
+    }
+    print_context(&context);
+    Ok(ExitCode::SUCCESS)
+}
+
+/// Emits `context` as the `additionalContext` of the `PostToolUse` payload on stdout.
+fn print_context(context: &str) {
     let payload = json!({
         "hookSpecificOutput": {
             "hookEventName": "PostToolUse",
-            "additionalContext": strip_unsafe_with_paths(&context, &echoed_paths),
+            "additionalContext": context,
         }
     });
     println!("{payload}");
-    Ok(ExitCode::SUCCESS)
 }
 
 #[cfg(test)]

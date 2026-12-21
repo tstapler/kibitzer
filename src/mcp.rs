@@ -14,9 +14,7 @@ use crate::arch_model::{
     ArchModel, CallEdge, ModelCache, ModelLevel, SymbolKind, SymbolNode, TypeRelationEdge,
     load_cached_model,
 };
-use crate::check::{
-    CheckResult, run_architecture_check, run_check, run_checks_for_trigger, walk_and_collect_files,
-};
+use crate::check::{CheckResult, run_architecture_check, run_check, walk_and_collect_files};
 use crate::config::{
     Check, ConfigSource, DEFAULTS_NOTE, Severity, find_config, find_effective_config_with,
     find_repo_root,
@@ -46,6 +44,11 @@ struct RunChecksRequest {
     /// its `command` checks run. Does not affect the write-tool gate.
     #[serde(default)]
     config: Option<String>,
+    /// Rust coverage commentary: `off`, `summary` (default, one `note:` line when the file is
+    /// Rust) or `full` (one line per check that is not Supported for Rust). Overrides the
+    /// `notes` key of `.kibitzer/inspect.json`.
+    #[serde(default)]
+    notes: Option<crate::config::NotesMode>,
 }
 
 fn default_trigger() -> String {
@@ -61,6 +64,15 @@ struct ListChecksRequest {
     /// its `command` checks run. Does not affect the write-tool gate.
     #[serde(default)]
     config: Option<String>,
+    /// `rust` adds the per-check Rust coverage section even in a repo with no `.rs` file
+    /// (it is added automatically when the repo has one).
+    #[serde(default)]
+    language: Option<String>,
+    /// Only list Rust coverage lines with this status slug (`supported`, `opt-in-enabled`,
+    /// `opt-in-off`, `opt-in`, `disabled`, `not-applicable`, `planned`, `planned-unapproved`,
+    /// `unmapped`). Implies the coverage section.
+    #[serde(default)]
+    status: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -681,6 +693,7 @@ const SYNTAX_RULES_CHECKERS: &[&str] = &[
     "syntax-rules-python",
     "syntax-rules-java",
     "syntax-rules-kotlin",
+    "syntax-rules-rust",
 ];
 
 /// The 7 finding categories every `ArchFinding` message now self-tags with a mandatory
@@ -704,6 +717,28 @@ const FINDING_CATEGORIES: [&str; 7] = [
 /// complexity finding from `SYNTAX_RULES_CHECKERS`, or an `error running ...` line — is
 /// not counted. A line is credited to at most one category (the first match in
 /// `FINDING_CATEGORIES` order), since every finding carries exactly one category tag.
+/// Findings shown per check in `architecture_assessment`; the rest collapse to a `+M more`
+/// line. Same bound as `check_result::MAX_SUMMARY_LINES`, the existing per-check cap.
+const MAX_FINDINGS_PER_CHECK: usize = 20;
+
+/// Appends at most [`MAX_FINDINGS_PER_CHECK`] of `check_lines` to `lines` (plus a `+M more`
+/// line for the remainder) and all of them to `all`.
+fn push_capped(
+    lines: &mut Vec<String>,
+    all: &mut Vec<String>,
+    check_lines: Vec<String>,
+    check_name: &str,
+) {
+    let hidden = check_lines.len().saturating_sub(MAX_FINDINGS_PER_CHECK);
+    lines.extend(check_lines.iter().take(MAX_FINDINGS_PER_CHECK).cloned());
+    if hidden > 0 {
+        lines.push(format!(
+            "[advisory] {check_name}: +{hidden} more finding(s) not shown (top {MAX_FINDINGS_PER_CHECK} per check)"
+        ));
+    }
+    all.extend(check_lines);
+}
+
 fn category_breakdown(lines: &[String]) -> BTreeMap<String, usize> {
     let mut counts: BTreeMap<String, usize> = BTreeMap::new();
     for line in lines {
@@ -785,7 +820,11 @@ impl KibitzerServer {
 
     #[tool(
         description = "List the checks that actually run above the given path: the built-in default \
-                        catalog, overlaid with the nearest .kibitzer/inspect.json if one exists."
+                        catalog, overlaid with the nearest .kibitzer/inspect.json if one exists. \
+                        In a repo with Rust files (or with language=rust or a status filter) it adds a \
+                        per-check Rust coverage section, one `<name>: <label>` line per check. There is \
+                        no enable action over MCP: for an opt-in check, run the printed \
+                        `kibitzer check enable` command or edit .kibitzer/inspect.json yourself."
     )]
     async fn list_checks(&self, req: Parameters<ListChecksRequest>) -> String {
         let path = PathBuf::from(&req.0.path);
@@ -813,8 +852,20 @@ impl KibitzerServer {
                         )
                     })
                     .collect();
+                let rust_section = crate::rust_coverage::list_section(
+                    &config,
+                    &root,
+                    req.0.language.as_deref(),
+                    req.0.status.as_deref(),
+                )
+                .map(|s| format!("\n{s}"))
+                .unwrap_or_default();
+                let warnings: String = crate::config::unknown_name_warnings(&config)
+                    .into_iter()
+                    .map(|w| format!("{w}\n"))
+                    .collect();
                 format!(
-                    "{}config root: {}\nchecks:\n{}",
+                    "{}{warnings}config root: {}\nchecks:\n{}{rust_section}",
                     defaults_note_prefix(&source),
                     root.display(),
                     names.join("\n")
@@ -902,6 +953,9 @@ impl KibitzerServer {
         }
 
         let mut lines: Vec<String> = Vec::new();
+        // Uncapped copy of every finding line: the category breakdown counts what was found,
+        // not just what is shown.
+        let mut all_finding_lines: Vec<String> = Vec::new();
         let mut recommendations: Vec<&'static str> = Vec::new();
         let mut finding_count = 0usize;
 
@@ -920,6 +974,7 @@ impl KibitzerServer {
             if result.passed {
                 continue;
             }
+            let mut check_lines: Vec<String> = Vec::new();
             // Render each finding's EFFECTIVE severity — `severity_override.unwrap_or(check.severity)`
             // — rather than `result.severity` once for the whole `Check`. Without this, a
             // zero-match-component advisory (`severity_override: Some(Advisory)`, set
@@ -938,8 +993,7 @@ impl KibitzerServer {
                     Severity::Advisory => "advisory",
                 };
                 for finding_line in result.output.lines().filter(|l| !l.is_empty()) {
-                    lines.push(format!("[{level}] {finding_line}"));
-                    finding_count += 1;
+                    check_lines.push(format!("[{level}] {finding_line}"));
                 }
             } else {
                 for finding in &result.findings {
@@ -954,10 +1008,11 @@ impl KibitzerServer {
                         (Some(file), None) => format!("{}: ", display_path(file)),
                         (None, _) => String::new(),
                     };
-                    lines.push(format!("[{level}] {location}{}", finding.message));
-                    finding_count += 1;
+                    check_lines.push(format!("[{level}] {location}{}", finding.message));
                 }
             }
+            finding_count += check_lines.len();
+            push_capped(&mut lines, &mut all_finding_lines, check_lines, &check.name);
             if let Some(rec) = recommendation_for(&check.name) {
                 recommendations.push(rec);
             }
@@ -988,6 +1043,7 @@ impl KibitzerServer {
             // checker path and never consults the registry — an empty one avoids an
             // unused `registry.json` load on every (file, checker) pair in this loop.
             let no_plugins = crate::plugin::Registry::default();
+            let mut check_lines: Vec<String> = Vec::new();
             for file in &files {
                 let result =
                     match run_check(&synthetic, &repo_root, file, None, &no_plugins, &run_ctx) {
@@ -1008,10 +1064,16 @@ impl KibitzerServer {
                     Severity::Advisory => "advisory",
                 };
                 for finding_line in result.output.lines().filter(|l| !l.is_empty()) {
-                    lines.push(format!("[{level}] {finding_line}"));
-                    finding_count += 1;
+                    check_lines.push(format!("[{level}] {finding_line}"));
                 }
             }
+            finding_count += check_lines.len();
+            push_capped(
+                &mut lines,
+                &mut all_finding_lines,
+                check_lines,
+                checker_name,
+            );
         }
 
         let mut output = format!(
@@ -1020,7 +1082,8 @@ impl KibitzerServer {
             finding_count,
             files.len()
         );
-        if let Some(breakdown) = format_category_breakdown(&category_breakdown(&lines)) {
+        if let Some(breakdown) = format_category_breakdown(&category_breakdown(&all_finding_lines))
+        {
             output.push_str(&breakdown);
             output.push('\n');
         }
@@ -1075,30 +1138,41 @@ impl KibitzerServer {
         // `load_model_off_stack` uses for the whole-repo model build below) instead of
         // inline on this `async fn`'s stack, where it would tie up a tokio worker thread
         // with no `.await` point for the entire duration.
+        let notes_flag = req.0.notes;
         let outcome = tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
             let (config, repo_root, source) =
                 find_effective_config_with(config_override.as_deref(), &file_path)?;
             let registry = crate::plugin::Registry::load(&crate::plugin::default_registry_path());
             let run_ctx = crate::run_context::RunContext::load(&repo_root)?;
-            let results = run_checks_for_trigger(
+            let mut record =
+                crate::rust_coverage::DispatchRecord::new(crate::rust_coverage::Entry::SingleFile);
+            let results = crate::check::run_checks_for_trigger_recorded(
                 &config.checks,
                 &trigger,
-                &repo_root,
-                &file_path,
-                None,
+                crate::check::DispatchTarget {
+                    repo_root: &repo_root,
+                    file_path: &file_path,
+                    changed_lines: None,
+                },
                 &registry,
                 &run_ctx,
+                &mut record,
             )?;
-            Ok((results, source))
+            let notes = crate::rust_coverage::resolve_notes(notes_flag, &config);
+            let note_lines = crate::rust_coverage::note_lines(&record, &config, notes);
+            Ok((results, source, note_lines))
         })
         .await;
 
         match outcome {
-            Ok(Ok((results, source))) => format!(
-                "{}{}",
-                defaults_note_prefix(&source),
-                render_run_checks_report(&results, &req_path)
-            ),
+            Ok(Ok((results, source, note_lines))) => {
+                let mut report = render_run_checks_report(&results, &req_path);
+                for line in note_lines {
+                    report.push('\n');
+                    report.push_str(&line);
+                }
+                format!("{}{report}", defaults_note_prefix(&source))
+            }
             Ok(Err(e)) => format!("error running checks: {e}"),
             Err(e) => format!("run_checks task failed: {e}"),
         }
@@ -2446,6 +2520,88 @@ mod tests {
         assert!(
             output.contains("[content]"),
             "expected a content-rules finding, got:\n{output}"
+        );
+    }
+
+    #[tokio::test]
+    async fn architecture_assessment_should_IncludeSyntaxRulesRust_When_RepoHasRustFile() {
+        let dir = tmp_dir("syntax-rules-rust");
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(
+            dir.join("Cargo.toml"),
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("src/lib.rs"),
+            "fn f() {\n    g(86400);\n    g(86400);\n    g(86400);\n}\n",
+        )
+        .unwrap();
+
+        let server = KibitzerServer::new();
+        let output = server
+            .architecture_assessment(Parameters(ArchitectureAssessmentRequest {
+                config: None,
+                path: dir.display().to_string(),
+                scope: None,
+                include_diagram: false,
+            }))
+            .await;
+
+        std::fs::remove_dir_all(&dir).ok();
+
+        assert!(
+            output.contains("replace-magic-literal"),
+            "expected a syntax-rules-rust finding, got:\n{output}"
+        );
+    }
+
+    #[tokio::test]
+    async fn architecture_assessment_should_CapFindingsPerCheck_When_CheckExceedsLimit() {
+        let dir = tmp_dir("cap-per-check");
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(
+            dir.join("Cargo.toml"),
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+        )
+        .unwrap();
+        let distinct = MAX_FINDINGS_PER_CHECK + 7;
+        let mut src = String::from("fn f() {\n");
+        for i in 0..distinct {
+            for _ in 0..3 {
+                src.push_str(&format!("    g({});\n", 7000 + i));
+            }
+        }
+        src.push_str("}\n");
+        std::fs::write(dir.join("src/lib.rs"), src).unwrap();
+
+        let server = KibitzerServer::new();
+        let output = server
+            .architecture_assessment(Parameters(ArchitectureAssessmentRequest {
+                config: None,
+                path: dir.display().to_string(),
+                scope: None,
+                include_diagram: false,
+            }))
+            .await;
+        std::fs::remove_dir_all(&dir).ok();
+
+        let shown = output.lines().filter(|l| l.contains("lib.rs:")).count();
+        assert_eq!(shown, MAX_FINDINGS_PER_CHECK, "{output}");
+        let more_line = output
+            .lines()
+            .find(|l| l.contains("more finding(s) not shown"))
+            .unwrap_or_else(|| panic!("no '+M more' line:\n{output}"));
+        let hidden: usize = more_line
+            .split('+')
+            .nth(1)
+            .and_then(|r| r.split_whitespace().next())
+            .and_then(|n| n.parse().ok())
+            .expect("hidden count");
+        assert!(hidden >= distinct - MAX_FINDINGS_PER_CHECK, "{more_line}");
+        assert!(
+            output.contains(&format!("{} finding(s)", shown + hidden)),
+            "header must keep the full count:\n{output}"
         );
     }
 
@@ -3936,6 +4092,7 @@ mod tests {
             std::fs::write(&path, source).unwrap();
             let server = KibitzerServer::new();
             let req = RunChecksRequest {
+                notes: None,
                 config: None,
                 file_path: path.display().to_string(),
                 trigger: "batch".to_string(),
@@ -3955,6 +4112,202 @@ mod tests {
         assert!(!covered.contains("[flag-argument]"), "got: {covered}");
     }
 
+    mod rust_coverage_list_tests {
+        #![allow(non_snake_case)]
+
+        use super::*;
+        use crate::rust_parity::{Label, SECTION_HEADER};
+        use crate::test_support::TempRepo;
+
+        async fn list(repo: &TempRepo, language: Option<&str>, status: Option<&str>) -> String {
+            KibitzerServer::new()
+                .list_checks(Parameters(ListChecksRequest {
+                    path: repo.root().display().to_string(),
+                    config: None,
+                    language: language.map(String::from),
+                    status: status.map(String::from),
+                }))
+                .await
+        }
+
+        fn section_lines(out: &str) -> Vec<&str> {
+            out.lines()
+                .skip_while(|l| *l != SECTION_HEADER)
+                .skip(1)
+                .collect()
+        }
+
+        fn line_for<'a>(lines: &[&'a str], name: &str) -> &'a str {
+            lines
+                .iter()
+                .copied()
+                .find(|l| l.starts_with(&format!("{name}: ")))
+                .unwrap_or_else(|| panic!("no line for {name}"))
+        }
+
+        #[tokio::test]
+        async fn list_checks_should_ShowRustCoverage_When_RepoHasRsFile() {
+            let repo = TempRepo::new("list-rs", &[("src/lib.rs", "pub fn f() {}\n")]);
+            let out = list(&repo, None, None).await;
+            let lines = section_lines(&out);
+            assert!(line_for(&lines, "rust-file-size").starts_with("rust-file-size: Supported"));
+            assert!(
+                line_for(&lines, "go-blank-imports")
+                    .starts_with("go-blank-imports: Not applicable for Rust (reason: ")
+            );
+            let planned = line_for(&lines, "lcom");
+            assert!(planned.starts_with("lcom: Planned (see #"), "{planned}");
+            assert!(line_for(&lines, "feature-envy").contains("Planned-unapproved (see #"));
+            assert!(
+                lines
+                    .iter()
+                    .all(|l| l.chars().count() <= 160 && l.is_ascii())
+            );
+        }
+
+        #[tokio::test]
+        async fn list_checks_should_MarkOptInOffByDefault_When_RustSiblingNotInDefaults() {
+            // `ignored-error-rust` is not registered until Epic 4; `import-cycles` is the
+            // registered opt-in row today.
+            let repo = TempRepo::new("list-optin", &[("src/lib.rs", "pub fn f() {}\n")]);
+            let out = list(&repo, None, None).await;
+            let lines = section_lines(&out);
+            let line = line_for(&lines, "import-cycles");
+            assert!(
+                line.starts_with("import-cycles: Opt-in (off by default)"),
+                "{line}"
+            );
+            assert!(lines.last().unwrap().contains("docs/rust-parity.md#opt-in"));
+        }
+
+        #[tokio::test]
+        async fn list_checks_should_PrintEnableSnippetInline_When_CheckIsOffByDefault() {
+            let repo = TempRepo::new("list-enable", &[("src/lib.rs", "pub fn f() {}\n")]);
+            let out = list(&repo, None, None).await;
+            let lines = section_lines(&out);
+            assert!(
+                line_for(&lines, "import-cycles")
+                    .ends_with("(enable: kibitzer check enable import-cycles)")
+            );
+        }
+
+        #[tokio::test]
+        async fn list_checks_should_BeByteIdentical_When_NoRustOrOnlyVendoredRs() {
+            let go = TempRepo::new("list-go", &[("main.go", "package main\n")]);
+            let vendored = TempRepo::new(
+                "list-vendored",
+                &[
+                    ("main.go", "package main\n"),
+                    ("vendor/x/y.rs", "fn f() {}\n"),
+                ],
+            );
+            for repo in [&go, &vendored] {
+                let out = list(repo, None, None).await;
+                assert!(!out.contains(SECTION_HEADER), "{out}");
+                assert!(!out.contains("Not applicable for Rust"));
+            }
+            let forced = list(&go, Some("rust"), None).await;
+            assert!(forced.contains(SECTION_HEADER));
+        }
+
+        #[tokio::test]
+        async fn list_checks_should_FilterByStatus_When_StatusSlugGiven() {
+            let repo = TempRepo::new("list-status", &[("src/lib.rs", "pub fn f() {}\n")]);
+            for label in Label::ALL {
+                let out = list(&repo, None, Some(label.slug())).await;
+                for line in section_lines(&out) {
+                    if line.starts_with("see ") {
+                        continue;
+                    }
+                    assert!(line.contains(&format!(": {}", label.as_str())), "{line}");
+                }
+            }
+            let group = list(&repo, None, Some("opt-in")).await;
+            assert!(group.contains("import-cycles: Opt-in (off by default)"));
+            let bad = list(&repo, None, Some("nope")).await;
+            assert!(bad.contains("error: unknown status \"nope\""), "{bad}");
+        }
+    }
+
+    mod rust_run_note_tests {
+        #![allow(non_snake_case)]
+        use super::*;
+        use crate::config::NotesMode;
+        use crate::rust_parity::{NOTE_PREFIX, NOTE_ZERO_FINDINGS};
+        use crate::test_support::TempRepo;
+
+        const MAGIC: &str = "fn f() {\n    g(86400);\n    g(86400);\n    g(86400);\n}\n";
+
+        async fn run(repo: &TempRepo, rel: &str, notes: Option<NotesMode>) -> String {
+            KibitzerServer::new()
+                .run_checks(Parameters(RunChecksRequest {
+                    file_path: repo.root().join(rel).display().to_string(),
+                    trigger: "batch".into(),
+                    config: None,
+                    notes,
+                }))
+                .await
+        }
+
+        fn repo(rel: &str, src: &str) -> TempRepo {
+            TempRepo::new("run-note", &[(rel, src), (".kibitzer/inspect.json", "{}")])
+        }
+
+        fn rust_notes(out: &str) -> Vec<&str> {
+            out.lines().filter(|l| l.starts_with("note: ")).collect()
+        }
+
+        #[tokio::test]
+        async fn run_checks_should_EmitOneSummaryLine_When_DefaultConfigHasPlannedAndNaChecks() {
+            let r = repo("src/lib.rs", MAGIC);
+            let out = run(&r, "src/lib.rs", None).await;
+            let notes = rust_notes(&out);
+            assert_eq!(notes.len(), 1, "{out}");
+            assert!(notes[0].starts_with(NOTE_PREFIX) && notes[0].is_ascii());
+            assert!(notes[0].contains("kibitzer check list --language rust"));
+            assert!(out.contains("replace-magic-literal"), "{out}");
+        }
+
+        #[tokio::test]
+        async fn run_checks_should_ListEveryNonSupportedCheck_When_NotesFull() {
+            let r = repo("src/lib.rs", MAGIC);
+            let out = run(&r, "src/lib.rs", Some(NotesMode::Full)).await;
+            let notes = rust_notes(&out);
+            assert!(notes.len() > 10, "{out}");
+            assert_eq!(
+                notes.iter().filter(|l| l.starts_with(NOTE_PREFIX)).count(),
+                1
+            );
+            for name in ["go-blank-imports", "lcom", "import-cycles"] {
+                assert!(
+                    notes
+                        .iter()
+                        .any(|l| l.starts_with(&format!("note: {name}: "))),
+                    "{name}"
+                );
+            }
+        }
+
+        #[tokio::test]
+        async fn run_checks_should_EmitAffirmativeLine_When_ExplicitRunIsCleanOnRsFile() {
+            let r = repo("src/lib.rs", "pub fn ok() {}\n");
+            let out = run(&r, "src/lib.rs", None).await;
+            assert!(out.starts_with("all checks passed"), "{out}");
+            let notes = rust_notes(&out);
+            assert_eq!(notes.len(), 1, "{out}");
+            assert!(notes[0].contains(NOTE_ZERO_FINDINGS), "{out}");
+        }
+
+        #[tokio::test]
+        async fn run_checks_should_StayByteIdentical_When_FileIsNotRustOrNotesOff() {
+            let go = repo("main.go", "package main\n");
+            assert_eq!(run(&go, "main.go", None).await, "all checks passed");
+            let r = repo("src/lib.rs", MAGIC);
+            let out = run(&r, "src/lib.rs", Some(NotesMode::Off)).await;
+            assert!(rust_notes(&out).is_empty(), "{out}");
+        }
+    }
+
     mod defaults_note_tests {
         use super::*;
 
@@ -3969,6 +4322,8 @@ mod tests {
 
             let listed = server
                 .list_checks(Parameters(ListChecksRequest {
+                    language: None,
+                    status: None,
                     config: None,
                     path: dir.display().to_string(),
                 }))
@@ -3983,6 +4338,7 @@ mod tests {
                 .await;
             let ran = server
                 .run_checks(Parameters(RunChecksRequest {
+                    notes: None,
                     config: None,
                     file_path: file.display().to_string(),
                     trigger: "batch".into(),
@@ -4015,6 +4371,8 @@ mod tests {
 
             let listed = KibitzerServer::new()
                 .list_checks(Parameters(ListChecksRequest {
+                    language: None,
+                    status: None,
                     config: Some(cfg.display().to_string()),
                     path: dir.display().to_string(),
                 }))
@@ -4036,6 +4394,8 @@ mod tests {
 
             let listed = server
                 .list_checks(Parameters(ListChecksRequest {
+                    language: None,
+                    status: None,
                     config: Some(bad.clone()),
                     path: dir.display().to_string(),
                 }))
@@ -4050,6 +4410,7 @@ mod tests {
                 .await;
             let ran = server
                 .run_checks(Parameters(RunChecksRequest {
+                    notes: None,
                     config: Some(bad.clone()),
                     file_path: file.display().to_string(),
                     trigger: "batch".into(),
@@ -4078,6 +4439,8 @@ mod tests {
 
             let listed = KibitzerServer::new()
                 .list_checks(Parameters(ListChecksRequest {
+                    language: None,
+                    status: None,
                     config: None,
                     path: dir.display().to_string(),
                 }))
@@ -4168,6 +4531,8 @@ mod tests {
 
             let output = KibitzerServer::new()
                 .list_checks(Parameters(ListChecksRequest {
+                    language: None,
+                    status: None,
                     config: None,
                     path: dir.display().to_string(),
                 }))
@@ -4194,6 +4559,7 @@ mod tests {
 
             let output = KibitzerServer::new()
                 .run_checks(Parameters(RunChecksRequest {
+                    notes: None,
                     config: None,
                     file_path: file_path.display().to_string(),
                     trigger: "batch".to_string(),

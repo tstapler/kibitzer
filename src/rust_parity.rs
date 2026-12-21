@@ -2,10 +2,10 @@
 //! as `Supported`, `NotApplicable` or `Planned` for Rust, and tests prove the claims
 //! (reachability by `Reach`, a firing fixture, a registered name, a documented row).
 
-// PROVISIONAL: owner decision D1 pending; 0 renders as `#0` until a real issue exists.
-pub const UMBRELLA_ISSUE: u32 = 0;
+// Umbrella tracking issue approved under owner decision D1.
+pub const UMBRELLA_ISSUE: u32 = 184;
 /// The `Planned` issue reference every not-yet-ported row carries (checked against `UMBRELLA_ISSUE`).
-pub const UMBRELLA_REF: &str = "#0";
+pub const UMBRELLA_REF: &str = "#184";
 
 /// Bumped on every change to the tables below; `docs/rust-parity.md` must carry the same date.
 pub const TABLE_LAST_VERIFIED: &str = "2026-11-14";
@@ -21,6 +21,9 @@ pub const STATUS_LABELS: [&str; 8] = [
     "Planned-unapproved",
     "Unmapped (no Rust parity record)",
 ];
+
+mod coverage;
+pub use coverage::*;
 
 /// How a `Supported` row proves a Rust user is served.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -333,8 +336,7 @@ pub static NON_DEFAULT_PARITY: &[ParityRow] = &[
     supported("duplicate-code-fuzzy", Reach::ScopeGlob),
     supported("import-cycles", Reach::ExtractorEmits("import_graph")),
     supported("instability", Reach::ExtractorEmits("import_graph")),
-    // Rust node keys use `::`, but `layer_of` splits on `/`, so layer names never match; the fixture found 0 findings.
-    planned("layering"),
+    supported("layering", Reach::ExtractorEmits("import_graph")),
     supported("coupling", Reach::ExtractorEmits("import_graph")),
     supported("component-deps", Reach::ExtractorEmits("import_graph")),
     supported(
@@ -440,6 +442,13 @@ pub fn find_checker_row(name: &str) -> Option<(Table, &'static ParityRow)> {
 /// The label a row prints under in the doc matrix.
 pub fn status_label(table: Table, parity: &RustParity) -> &'static str {
     match parity {
+        // A non-default Go-named check whose Rust sibling is on by default is Supported for
+        // Rust: the sibling, not the named check, is what a Rust user runs.
+        RustParity::Supported {
+            via: Reach::Sibling(target),
+        } if table == Table::NonDefault => {
+            find_checker_row(target).map_or(STATUS_LABELS[2], |(t, r)| status_label(t, &r.parity))
+        }
         RustParity::Supported { .. } if table == Table::NonDefault => STATUS_LABELS[2],
         RustParity::Supported {
             via: Reach::OptIn(_),

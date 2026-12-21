@@ -35,8 +35,8 @@ fn text_mode_notes_rust_coverage_and_json_mode_does_not() {
     let json = run(&dir, &["--json"]);
     std::fs::remove_dir_all(&dir).ok();
 
-    assert!(text.contains("checked 1 .rs file"), "{text}");
+    assert!(text.contains("note: Rust: "), "{text}");
     let parsed: serde_json::Value = serde_json::from_str(json.trim()).expect("--json is JSON");
     assert_eq!(parsed["blocking"], false);
-    assert!(!json.contains(".rs file"), "{json}");
+    assert!(!json.contains("note: Rust: "), "{json}");
 }

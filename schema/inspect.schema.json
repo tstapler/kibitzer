@@ -32,6 +32,18 @@
       "items": {
         "type": "string"
       }
+    },
+    "notes": {
+      "description": "How much Rust coverage commentary a run prints: `off`, `summary` (default: one `note:` line) or `full` (one line per check that is not Supported for Rust). The `--notes` flag and the MCP `notes` parameter override it.",
+      "default": null,
+      "anyOf": [
+        {
+          "$ref": "#/definitions/NotesMode"
+        },
+        {
+          "type": "null"
+        }
+      ]
     }
   },
   "definitions": {
@@ -287,6 +299,15 @@
           "type": "string"
         }
       }
+    },
+    "NotesMode": {
+      "description": "Verbosity of the Rust coverage notes (Story 1.8, policy item 3).",
+      "type": "string",
+      "enum": [
+        "off",
+        "summary",
+        "full"
+      ]
     },
     "OutputFormat": {
       "description": "A structured output shape kibitzer knows how to parse from a `command` check's stdout, instead of only reading the process exit code. See `docs/output-formats.md`.",

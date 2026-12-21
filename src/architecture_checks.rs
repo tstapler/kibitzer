@@ -145,12 +145,13 @@ fn cycle_operation(
 }
 
 /// Returns the index into `config.layers` of the layer `node`'s path belongs to, by
-/// matching a layer name against any `/`-separated segment of `node` exactly. `None`
+/// matching a layer name against any `/`- or `::`-separated segment of `node` exactly
+/// (`::` is the Rust import-graph separator; Go/Java keys contain none). `None`
 /// means `node` isn't part of the declared layering and is ignored by the checker —
 /// e.g. third-party/vendored packages, or a project that hasn't finished migrating
 /// every package into a named layer yet.
 fn layer_of(node: &str, layers: &[String]) -> Option<usize> {
-    let segments: Vec<&str> = node.split('/').collect();
+    let segments: Vec<&str> = node.split('/').flat_map(|s| s.split("::")).collect();
     layers
         .iter()
         .position(|layer| segments.contains(&layer.as_str()))
@@ -1345,6 +1346,32 @@ mod tests {
             "[layering] layering violation: app/infra (layer 'infra') imports app/domain \
              (layer 'domain') — 'infra' is declared as a lower layer than 'domain'"
         );
+    }
+
+    #[test]
+    fn layering_flags_a_reverse_dependency_when_rust_node_keys_use_double_colon() {
+        let mut graph = ImportGraph::default();
+        graph.nodes.insert("app::db".to_string());
+        graph.nodes.insert("app::ui".to_string());
+        graph.edges.push(edge("app::db", "app::ui"));
+        let config = ArchitectureConfig {
+            layers: vec!["ui".to_string(), "db".to_string()],
+            ..Default::default()
+        };
+
+        let findings = LayeringChecker.check(&graph, &config, None);
+
+        assert_eq!(findings.len(), 1);
+        assert!(findings[0].message.contains("app::db (layer 'db')"));
+    }
+
+    #[test]
+    fn layer_of_is_unchanged_for_node_keys_without_double_colon() {
+        let layers = vec!["domain".to_string(), "infra".to_string()];
+        assert_eq!(layer_of("app/infra", &layers), Some(1));
+        assert_eq!(layer_of("app/domain/x", &layers), Some(0));
+        assert_eq!(layer_of("com.acme.infra", &layers), None);
+        assert_eq!(layer_of("app/domain2", &layers), None);
     }
 
     #[test]

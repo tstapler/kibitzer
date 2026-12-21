@@ -1847,17 +1847,33 @@ fn emit_literal_findings(
     filter: &LiteralFilter,
     findings: &mut Vec<Finding>,
 ) {
-    // `collector.occurrences` is a `HashMap`, whose iteration order is randomized per
-    // process — collected into a local `Vec` and sorted by line so this rule's findings
-    // are deterministic across runs, matching `go_table_driven_test.rs`/
-    // `markdown_link_integrity.rs`'s existing `sort_by_key(|f| f.line)` convention.
+    // `collector.occurrences` is a `HashMap` (randomized iteration order). Sorting by line
+    // alone is not enough: distinct literals first seen on one line tie, so the message
+    // breaks the tie.
     let mut new_findings: Vec<Finding> = collector
         .occurrences
         .iter()
         .filter_map(|(text, occurrences)| build_literal_finding(text, occurrences, cfg, filter))
         .collect();
-    new_findings.sort_by_key(|f| f.line);
+    new_findings.sort_by(|a, b| (a.line, &a.message).cmp(&(b.line, &b.message)));
     findings.extend(new_findings);
+}
+
+/// Longest literal text shown in a finding message before it is cut with `…`.
+const MAX_LITERAL_EXCERPT_CHARS: usize = 60;
+
+/// Single-line, bounded rendering of a literal for a finding message. A multi-line string
+/// literal would otherwise leak raw newlines, and line-oriented consumers (the assessment
+/// report) would render its continuation lines as separate findings.
+fn literal_excerpt(text: &str) -> String {
+    let mut lines = text.lines();
+    let first = lines.next().unwrap_or("").trim_end();
+    let multiline = lines.next().is_some();
+    let mut excerpt: String = first.chars().take(MAX_LITERAL_EXCERPT_CHARS).collect();
+    if multiline || first.chars().count() > MAX_LITERAL_EXCERPT_CHARS {
+        excerpt.push('…');
+    }
+    excerpt
 }
 
 /// Applies the allow-list and the excluded-node-id set to one literal value's
@@ -1930,7 +1946,8 @@ fn build_literal_finding(
     Some(Finding {
         line,
         message: format!(
-            "[replace-magic-literal] {label} literal {text} appears {} times{where_} (also {line_word} {}) — consider extracting a named constant",
+            "[replace-magic-literal] {label} literal {} appears {} times{where_} (also {line_word} {}) — consider extracting a named constant",
+            literal_excerpt(text),
             remaining.len(),
             other_lines.join(", ")
         ),
@@ -2830,6 +2847,46 @@ mod tests {
         assert!(description.contains("replace-magic-literal"));
         assert!(description.contains("extract-variable"));
         assert!(!description.contains("hide-delegate"));
+    }
+
+    #[test]
+    fn replace_magic_literal_message_is_single_line_for_multiline_string() {
+        let lit = "\"first line of text\nto provide a separator that is not valid UTF-8)\"";
+        let src = format!("fn f() {{\n    a({lit});\n    b({lit});\n    c({lit});\n}}\n");
+        let findings =
+            magic_literal_findings(Language::Rust, tree_sitter_rust::LANGUAGE.into(), &src);
+        assert_eq!(findings.len(), 1);
+        let msg = &findings[0].message;
+        assert!(!msg.contains('\n'), "message must be one line: {msg:?}");
+        assert!(msg.contains("first line of text…"), "{msg}");
+        assert!(!msg.contains("not valid UTF-8"), "{msg}");
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn replace_magic_literal_should_BeDeterministic_When_LiteralsShareFirstLine() {
+        let line = "    g(7001, 7002, 7003, 7004);\n";
+        let src = format!("fn f() {{\n{line}{line}{line}}}\n");
+        let render = || -> Vec<String> {
+            magic_literal_findings(Language::Rust, tree_sitter_rust::LANGUAGE.into(), &src)
+                .into_iter()
+                .map(|f| format!("{}:{}", f.line, f.message))
+                .collect()
+        };
+        let first = render();
+        assert_eq!(first.len(), 4, "{first:?}");
+        for run in 0..100 {
+            assert_eq!(render(), first, "run {run} differed");
+        }
+    }
+
+    #[test]
+    fn literal_excerpt_bounds_long_single_line_literals() {
+        let long = format!("\"{}\"", "x".repeat(200));
+        let out = literal_excerpt(&long);
+        assert_eq!(out.chars().count(), MAX_LITERAL_EXCERPT_CHARS + 1);
+        assert!(out.ends_with('…'));
+        assert_eq!(literal_excerpt("86400"), "86400");
     }
 
     #[test]
