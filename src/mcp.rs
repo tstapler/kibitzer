@@ -1370,7 +1370,7 @@ impl KibitzerServer {
     async fn apply_refactor(&self, req: Parameters<ApplyRefactorRequest>) -> String {
         let req = req.0;
         let repo_root = find_repo_root(Path::new(&req.path));
-        if let Some(refusal) = Self::refuse_if_write_tools_disabled(&repo_root).await {
+        if let Some(refusal) = Self::refuse_if_write_tools_disabled(Path::new(&req.path)).await {
             return refusal;
         }
         let applied = tokio::task::spawn_blocking(move || {
@@ -1785,12 +1785,12 @@ struct PlanIdRequest {
 }
 
 impl KibitzerServer {
-    /// `Some(error json)` only when a found `.kibitzer/inspect.json` (the repo's or an
-    /// ancestor's) sets `allow_write_tools: false`, or the config can't be parsed. No config
+    /// `Some(error json)` only when the nearest `.kibitzer/inspect.json` found walking up from
+    /// the requested path (a sub-directory's, the repo's or an ancestor's) sets `allow_write_tools: false`, or the config can't be parsed. No config
     /// at all means writes are allowed.
-    async fn refuse_if_write_tools_disabled(repo_root: &Path) -> Option<String> {
-        let root = repo_root.to_path_buf();
-        let enabled = tokio::task::spawn_blocking(move || match find_config(&root) {
+    async fn refuse_if_write_tools_disabled(requested_path: &Path) -> Option<String> {
+        let start = requested_path.to_path_buf();
+        let enabled = tokio::task::spawn_blocking(move || match find_config(&start) {
             Ok(Some((c, _))) => c.allow_write_tools != Some(false),
             Ok(None) => true,
             Err(_) => false,
@@ -1814,7 +1814,7 @@ impl KibitzerServer {
             + 'static,
     {
         let repo_root = find_repo_root(Path::new(&req.path));
-        if let Some(refusal) = Self::refuse_if_write_tools_disabled(&repo_root).await {
+        if let Some(refusal) = Self::refuse_if_write_tools_disabled(Path::new(&req.path)).await {
             return refusal;
         }
         let id = req.plan_id;
@@ -4247,25 +4247,29 @@ mod tests {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
             let xdg = tmp_dir("run-note-xdg");
-            let previous = std::env::var("XDG_DATA_HOME").ok();
+            struct Restore(Option<String>);
+            impl Drop for Restore {
+                fn drop(&mut self) {
+                    // SAFETY: runs while `_lock` (declared first, dropped last) is still held.
+                    unsafe {
+                        match &self.0 {
+                            Some(v) => std::env::set_var("XDG_DATA_HOME", v),
+                            None => std::env::remove_var("XDG_DATA_HOME"),
+                        }
+                    }
+                }
+            }
+            let _restore = Restore(std::env::var("XDG_DATA_HOME").ok());
             // SAFETY: `_lock` serializes every test that touches this env var.
             unsafe { std::env::set_var("XDG_DATA_HOME", &xdg) };
-            let out = KibitzerServer::new()
+            KibitzerServer::new()
                 .run_checks(Parameters(RunChecksRequest {
                     file_path: repo.root().join(rel).display().to_string(),
                     trigger: "batch".into(),
                     config: None,
                     notes,
                 }))
-                .await;
-            // SAFETY: as above.
-            unsafe {
-                match previous {
-                    Some(v) => std::env::set_var("XDG_DATA_HOME", v),
-                    None => std::env::remove_var("XDG_DATA_HOME"),
-                }
-            }
-            out
+                .await
         }
 
         fn repo(rel: &str, src: &str) -> TempRepo {
@@ -4811,6 +4815,13 @@ mod tests {
         }
     }
 
+    fn signed(mut plan: crate::refactor::RefactorPlan) -> crate::refactor::RefactorPlan {
+        plan.id = String::new();
+        plan.id =
+            crate::refactor_core::sha256_hex(serde_json::to_string(&plan).unwrap().as_bytes());
+        plan
+    }
+
     #[tokio::test]
     #[allow(non_snake_case)]
     async fn write_root_should_StayAtGitRoot_When_AncestorHoldsTheConfig() {
@@ -4819,8 +4830,6 @@ mod tests {
         std::fs::write(parent.join(".kibitzer/inspect.json"), "{}").unwrap();
         let repo = parent.join("child");
         std::fs::create_dir_all(repo.join(".git")).unwrap();
-        // A plan touching a sibling of the repo must be refused as outside the repo root,
-        // which only holds if the root is the child's `.git` dir, not the config's dir.
         let mut plan = empty_plan();
         plan.touched = vec![crate::refactor::TouchedFile {
             path: parent.join("other/x.go"),
@@ -4829,10 +4838,41 @@ mod tests {
         let out = KibitzerServer::new()
             .apply_refactor(Parameters(ApplyRefactorRequest {
                 path: repo.display().to_string(),
-                plan,
+                plan: signed(plan),
             }))
             .await;
-        assert!(!out.contains("\"applied\":true"), "{out}");
-        assert!(!parent.join("other").exists(), "{out}");
+        // Passed the integrity check and the opt-out gate; refused only because the root is
+        // the child repo, not the ancestor that holds the config.
+        assert!(out.contains("is outside the repository"), "{out}");
+    }
+
+    #[tokio::test]
+    #[allow(non_snake_case)]
+    async fn write_tools_should_Refuse_When_SubdirectoryConfigOptsOut() {
+        let repo = tmp_dir("optout-subdir");
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        std::fs::create_dir_all(repo.join("sub/.kibitzer")).unwrap();
+        std::fs::write(
+            repo.join("sub/.kibitzer/inspect.json"),
+            r#"{"allow_write_tools": false}"#,
+        )
+        .unwrap();
+        let sub = repo.join("sub").display().to_string();
+        let server = KibitzerServer::new();
+        let applied = server
+            .apply_refactor(Parameters(ApplyRefactorRequest {
+                path: sub.clone(),
+                plan: signed(empty_plan()),
+            }))
+            .await;
+        let reverted = server
+            .revert_refactor(Parameters(PlanIdRequest {
+                path: sub,
+                plan_id: "abc123".into(),
+            }))
+            .await;
+        for out in [applied, reverted] {
+            assert!(out.contains("write_tools_disabled"), "{out}");
+        }
     }
 }
