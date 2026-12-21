@@ -124,3 +124,91 @@ changed").
 4. Iterate until the noise level is acceptable, then ship.
 5. For an existing checker, re-run the backtest periodically or after any change to
    confirm it's still catching real issues without regressing on false-positive rate.
+
+## Rust corpus before/after harness
+
+Transcript backtests only see edits kibitzer has been shown. For a Rust-enabled checker also
+run `scripts/rust-backtest.sh <check>` (baseline-worktree build vs head over ripgrep, servo and
+deno; see `docs/backtest-repos.md`) and, for any story touching a shared engine or registering
+a sibling, `scripts/registry-diff-gate.sh docs/rust-parity-expected-diff/<pr>.txt`. Both give
+each build its own cache directory: the model cache is keyed on crate version only, so a
+shared `cache.json` would make a changed extractor look unchanged. Record the cache mode,
+per-repo counts and timings in the checker's `docs/<name>-false-positives.md` (template in
+`docs/backtest-triage/README.md`).
+
+### Timing budget
+
+`scripts/rust-backtest.sh --time` (Story 1.7) times `kibitzer run` with the whole registry on
+the baseline and head builds (default 3 runs each, interleaved, sequential, isolated
+HOME/XDG per run) on ripgrep, servo and deno, and prints the per-build medians, the total
+delta, and a pass/fail line per threshold. `--checks a,b` adds a single-check run per build
+for those checks (default: checks the head registers and the baseline does not) and reports
+the seconds each adds as a percentage of the baseline total. `--noise` runs one build N times
+and prints the spread. Exit status 1 on any breach.
+
+Thresholds are `max(fixed budget, 2 x measured noise)`:
+
+| Threshold | Fixed budget | Noise floor | In force |
+|---|---|---|---|
+| Total `kibitzer run` delta, head vs baseline (median of 3) | +10% | 15.8% | 31.6% |
+| One new check's added time, as % of baseline total | +5% | 15.8% | 31.6% |
+
+The fixed budgets are the plan's proposal; owner decision D2 (confirm or change) is
+unanswered, so the proposal is in force and `BT_BUDGET_TOTAL_PCT` / `BT_BUDGET_CHECK_PCT` /
+`BT_NOISE_PCT` override it per run.
+
+**Noise floor, measured 2026-11-14**: 3 runs of one build (baseline `54dc1c3`, release, the
+whole default registry, `scripts/corpus-config.json`, the harness snapshot: tracked files minus
+`target/ third_party/ vendor/ node_modules/ tests/`, files over 1 MB skipped, whole tree
+otherwise). Spread is (max - min) / median.
+
+| Repo | Runs (s) | Median | Spread |
+|---|---|---|---|
+| BurntSushi/ripgrep | 7.1, 6.9, 7.2 | 7.1 | 4.23% |
+| servo/servo | 659.6, 741.1, 760.4 | 741.1 | 13.60% |
+| denoland/deno | 1456.5, 1405.6, 1234.9 | 1405.6 | 15.77% |
+
+The three repos ran as three concurrent chains on a 24-core shared machine (ripgrep finished in
+under a minute, servo and deno overlapped), so the figures include inter-process contention
+and are an upper bound on the noise of a quiet sequential `--time` run. The in-force noise
+floor is the worst of servo and deno, 15.8%. That makes the thresholds loose (31.6%); a
+recalibration on a quiet machine (`--time --noise`, then set `BT_NOISE_PCT`) tightens them
+toward the fixed budget. Each story records its timing line (per-build medians, total delta,
+per-check additions, pass/fail) in its PR and `docs/<name>-false-positives.md`.
+
+**Unit benchmark, `RustProdContext` on a servo-sized file** (`rust_syntax::tests::
+rust_prod_context_should_Finish_When_ServoSizedFile`, Task 1.2c's precondition): a generated
+300,000-byte file (servo's largest `.rs` is 294,558 bytes) with 90,769 nodes, `is_production`
+asked of every node: 380 ms in a release build. `accesses_self` does not exist yet; Task 1.2c
+adds its own row to the same benchmark.
+
+### Untrusted-input caps
+
+A `.rs` file is third-party input. `GrammarCache::parse` (`src/checker.rs`) enforces these for
+Rust before any checker or the model builder sees a tree, and `rust_syntax::record_skip` prints
+`note: <file> skipped for Rust checks: <size|depth|time> cap exceeded` once per file and cap:
+
+| Cap | Value | Enforced | Calibration |
+|---|---|---|---|
+| Size | 2 MiB (`MAX_FILE_BYTES`, equal to the live hook's `MAX_NATIVE_CHECK_BYTES`) | before parse, and for raw-text checkers on `.rs` paths | largest `.rs` in the corpus: ripgrep 246,353 B, servo 294,558 B, deno 628,215 B; 0 of 2,812 files over (survey walks the whole checkouts, not just the harness snapshot) |
+| Depth | 512 nodes (`MAX_TREE_DEPTH`), iterative check | after parse | deepest real file: ripgrep 45, servo 131, deno 58; 0 files over; recursive extraction passes at depth 480 on a default 2 MiB test-thread stack |
+| Time | 10 s per file (`FILE_TIME_CAP`) | parse aborts via tree-sitter's progress callback; a checker run that exceeds it afterwards has its findings dropped (checkers cannot be preempted) | slowest corpus parse 87 ms (deno) |
+
+Reproduce the survey: `KIBITZER_CAP_SURVEY=<repo dir> cargo test --release --bin kibitzer
+rust_caps_survey -- --ignored --nocapture`. Adversarial fixtures live in
+`test_support::adversarial` (3 MiB file, 10,000-deep nesting, 100,000 repeated `self.`
+tokens on one line, `self.a.a...` chain); `assert_robust_on_adversarial_rust` runs them through
+a checker and every Rust-capable registered checker is run in
+`checkers_should_SkipWithNote_When_FileExceedsSizeOrDepthCap`; later sibling checkers are
+covered by the same registry walk
+(`new_checker_registration_should_RunRobustnessFixtures_When_RustSiblingAdded`).
+Whole adversarial run, release build: all 3 fixtures through every Rust-capable checker in
+under 2 s total (unit tests plus model build, 1.56 s).
+
+**Whole-registry gate with the caps** (`scripts/registry-diff-gate.sh
+docs/rust-parity-expected-diff/E1-a.txt --base 54dc1c3`, 2026-11-14, head = commit with Task
+1.7b): GATE PASS. The only diffs are the two already-listed `syntax-rules-rust` ones (servo
+-2, deno -5; ripgrep none), identical to the pre-caps run, so no entry was added to
+`E1-a.txt`. No `skipped for Rust checks` note appeared in any run. Wall time, baseline vs
+head (base and head ran concurrently, so this is not a `--time` budget measurement): ripgrep
+18.6 vs 19.1 s, servo 1118.3 vs 1118.8 s, deno 1966.8 vs 1967.5 s.

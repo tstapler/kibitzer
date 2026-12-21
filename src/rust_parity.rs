@@ -1,347 +1,506 @@
-//! Rust check-parity table: which default checks cover Rust, which do not and why.
-//!
-//! Source of truth for `docs/rust-parity.md`. Shipped rows are derived from
-//! `config::default_checks()` (every check whose scope has a `*.rs` glob), so a new Rust check
-//! cannot be missing from the doc. Gaps are listed by hand in [`GAPS`]; a test fails when a
-//! default check for another programming language is neither Rust-scoped nor listed there.
-//! Regenerate the doc with `KIBITZER_UPDATE_DOCS=1 cargo test rust_parity`.
+//! Rust parity guard (ADR-002): every registered check and non-checker feature is classified
+//! as `Supported`, `NotApplicable` or `Planned` for Rust, and tests prove the claims
+//! (reachability by `Reach`, a firing fixture, a registered name, a documented row).
 
-use std::fmt::Write as _;
+// PROVISIONAL: owner decision D1 pending; 0 renders as `#0` until a real issue exists.
+pub const UMBRELLA_ISSUE: u32 = 0;
+/// The `Planned` issue reference every not-yet-ported row carries (checked against `UMBRELLA_ISSUE`).
+pub const UMBRELLA_REF: &str = "#0";
 
-use crate::config::{Check, default_checks};
+/// Bumped on every change to the tables below; `docs/rust-parity.md` must carry the same date.
+pub const TABLE_LAST_VERIFIED: &str = "2026-11-14";
+
+/// The closed label set shared by the doc and (from Story 1.8) the tool output.
+pub const STATUS_LABELS: [&str; 8] = [
+    "Supported",
+    "Supported (opt-in, enabled)",
+    "Opt-in (off by default)",
+    "Disabled (by config)",
+    "Not applicable for Rust",
+    "Planned",
+    "Planned-unapproved",
+    "Unmapped (no Rust parity record)",
+];
+
+/// How a `Supported` row proves a Rust user is served.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reach {
+    /// The check's own scope/file globs match `.rs` files.
+    ScopeGlob,
+    /// A differently named default check serves Rust.
+    Sibling(&'static str),
+    /// A differently named (or own-name) check is registered but not in `default_checks()`.
+    OptIn(&'static str),
+    /// The named extractor produces non-empty data on a Rust fixture repo.
+    ExtractorEmits(&'static str),
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Status {
-    /// A default check with a `*.rs` glob covers it.
-    Shipped,
-    /// Intentional gap: no sound Rust analogue; the rationale says why.
-    NotApplicable,
-    /// A sound analogue exists but is not built; tracked on the umbrella issue.
-    Planned,
+pub enum RustParity {
+    Supported {
+        via: Reach,
+    },
+    NotApplicable(&'static str),
+    Planned {
+        issue: &'static str,
+        needs_approval: bool,
+    },
 }
 
-impl Status {
-    fn label(self) -> &'static str {
-        match self {
-            Status::Shipped => "Shipped",
-            Status::NotApplicable => "N/A",
-            Status::Planned => "Planned",
-        }
+/// Doc-only grouping: other-language siblings and non-code checks stay out of the mapping table.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Group {
+    Checker,
+    OtherLanguage,
+    NonCode,
+    Feature,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct ParityRow {
+    pub name: &'static str,
+    pub parity: RustParity,
+    /// The Rust-specific name when it differs from `name` (existing or planned sibling).
+    pub rust_name: Option<&'static str>,
+    pub group: Group,
+}
+
+const fn row(name: &'static str, parity: RustParity) -> ParityRow {
+    ParityRow {
+        name,
+        parity,
+        rust_name: None,
+        group: Group::Checker,
     }
 }
 
-pub struct Gap {
-    pub check: &'static str,
-    pub status: Status,
-    pub rationale: &'static str,
+const fn supported(name: &'static str, via: Reach) -> ParityRow {
+    row(name, RustParity::Supported { via })
 }
 
-const TRACKER: &str = "https://github.com/tstapler/kibitzer/issues/184";
-const NO_INHERITANCE: &str = "Rust has no implementation inheritance, so the subclass/superclass hierarchies this check rewrites do not exist; trait supertraits compose behaviour and are not a class hierarchy (docs/hierarchy-cleanup-checks.md).";
-
-pub const GAPS: &[Gap] = &[
-    Gap {
-        check: "remove-subclass",
-        status: Status::NotApplicable,
-        rationale: NO_INHERITANCE,
-    },
-    Gap {
-        check: "extract-superclass",
-        status: Status::NotApplicable,
-        rationale: NO_INHERITANCE,
-    },
-    Gap {
-        check: "collapse-hierarchy",
-        status: Status::NotApplicable,
-        rationale: NO_INHERITANCE,
-    },
-    Gap {
-        check: "push-down-method",
-        status: Status::NotApplicable,
-        rationale: NO_INHERITANCE,
-    },
-    Gap {
-        check: "push-down-field",
-        status: Status::NotApplicable,
-        rationale: NO_INHERITANCE,
-    },
-    Gap {
-        check: "pull-up-method",
-        status: Status::NotApplicable,
-        rationale: NO_INHERITANCE,
-    },
-    Gap {
-        check: "pull-up-constructor-body",
-        status: Status::NotApplicable,
-        rationale: NO_INHERITANCE,
-    },
-    Gap {
-        check: "pull-up-field",
-        status: Status::NotApplicable,
-        rationale: NO_INHERITANCE,
-    },
-    Gap {
-        check: "go-blank-imports",
-        status: Status::NotApplicable,
-        rationale: "Go `_` imports run package `init` side effects; Rust has no import-time side effects (`use .. as _` only brings a trait into scope).",
-    },
-    Gap {
-        check: "go-type-switch-density",
-        status: Status::NotApplicable,
-        rationale: "Go `switch x.(type)` on an open interface; a Rust `match` over an enum is compiler-checked for exhaustiveness, which is the fix this check suggests.",
-    },
-    Gap {
-        check: "go-type-switch-clustering",
-        status: Status::NotApplicable,
-        rationale: "Same as `go-type-switch-density`: enum `match` is the idiomatic, exhaustive form.",
-    },
-    Gap {
-        check: "introduce-special-case",
-        status: Status::NotApplicable,
-        rationale: "Targets repeated Go `nil` checks; Rust encodes absence in `Option`, which is already the special-case type.",
-    },
-    Gap {
-        check: "go-encapsulate-collection",
-        status: Status::NotApplicable,
-        rationale: "Targets Go getters that hand out an internal slice or map; a Rust `&[T]`/`&Vec<T>` return is read-only and the borrow checker prevents the aliasing the check guards against.",
-    },
-    Gap {
-        check: "go-encapsulate-variable",
-        status: Status::NotApplicable,
-        rationale: "Targets exported mutable Go package variables; Rust global mutable state needs `static mut` (unsafe) or interior mutability, both visible at the declaration.",
-    },
-    Gap {
-        check: "java-swallowed-interrupt",
-        status: Status::NotApplicable,
-        rationale: "Targets swallowed `InterruptedException`; Rust threads have no interruption exception.",
-    },
-    Gap {
-        check: "go-bulk-fetch-linear-scan",
-        status: Status::Planned,
-        rationale: "The pattern (fetch everything, then scan for one item) is language-independent; no Rust port yet.",
-    },
-    Gap {
-        check: "go-table-driven-test-candidate",
-        status: Status::Planned,
-        rationale: "Near-identical `#[test]` functions are a `rstest`/loop candidate; no Rust port yet.",
-    },
-    Gap {
-        check: "java-lost-exception-cause",
-        status: Status::Planned,
-        rationale: "Analogue is `map_err(|_| NewError)` dropping the source error; no Rust port yet.",
-    },
-    Gap {
-        check: "parameter-object",
-        status: Status::Planned,
-        rationale: "Parameter data exists for Go and TypeScript only (docs/parameter-object-false-positives.md); Rust function parameters are not extracted into the architecture model yet.",
-    },
-    Gap {
-        check: "go-package-size",
-        status: Status::Planned,
-        rationale: "Go package aggregate size; Rust has `rust-file-size` per file but no crate/module aggregate yet.",
-    },
-    Gap {
-        check: "go-package-size-hook",
-        status: Status::Planned,
-        rationale: "Hook-mode twin of `go-package-size`; no Rust crate/module aggregate yet.",
-    },
-];
-
-/// Per-language variants of one concept are not gaps: they map to the Rust-scoped check named
-/// here (or, for the general `-file-size`/`syntax-rules`/`comment-quality` families, to the
-/// `-rust` member of the same family).
-const COUNTERPARTS: &[(&str, &str)] = &[
-    ("go-ignored-error", "rust-ignored-error"),
-    ("java-ignored-error", "rust-ignored-error"),
-    ("go-error-context", "rust-error-context"),
-    ("java-error-context", "rust-error-context"),
-    ("sentinel-return-java", "sentinel-return-rust"),
-    ("sentinel-return-kotlin", "sentinel-return-rust"),
-    ("sentinel-return-javascript", "sentinel-return-rust"),
-    ("primitive-obsession", "primitive-obsession-rust"),
-    ("file-complexity", "file-complexity-rust"),
-];
-
-/// Where the Rust-scoped check came from, shown in the Shipped table.
-const ORIGIN: &[(&str, &str)] = &[
-    (
-        "test-no-assertion-rust",
-        "test-no-assertion (Go/Python/Kotlin)",
-    ),
-    ("primitive-obsession-rust", "primitive-obsession (Go)"),
-    ("file-complexity-rust", "file-complexity (Go)"),
-    (
-        "sentinel-return-rust",
-        "sentinel-return-* (Java/Kotlin/JS), reshaped for `?`",
-    ),
-    (
-        "rust-ignored-error",
-        "go-ignored-error / java-ignored-error",
-    ),
-    (
-        "rust-error-context",
-        "go-error-context / java-error-context",
-    ),
-    ("split-loop-rust", "split-loop-go"),
-    ("rust-file-size", "`<lang>-file-size` family"),
-    ("syntax-rules-rust", "`syntax-rules-<lang>` family"),
-    ("comment-quality-rust", "`comment-quality-<lang>` family"),
-];
-
-fn has_rust_glob(check: &Check) -> bool {
-    check.scope.iter().any(|g| g.ends_with("*.rs"))
+const fn not_applicable(name: &'static str, reason: &'static str) -> ParityRow {
+    row(name, RustParity::NotApplicable(reason))
 }
 
-/// Globs of a non-Rust programming-language check; markdown/Claude-KB checks are not code.
-fn is_other_language_code(check: &Check) -> bool {
-    const CODE: &[&str] = &[
-        ".go", ".ts", ".tsx", ".js", ".java", ".kt", ".py", ".sh", "_test.go",
-    ];
-    check
-        .scope
+const fn planned(name: &'static str) -> ParityRow {
+    row(
+        name,
+        RustParity::Planned {
+            issue: UMBRELLA_REF,
+            needs_approval: false,
+        },
+    )
+}
+
+const fn unapproved(name: &'static str) -> ParityRow {
+    row(
+        name,
+        RustParity::Planned {
+            issue: UMBRELLA_REF,
+            needs_approval: true,
+        },
+    )
+}
+
+impl ParityRow {
+    const fn rust(mut self, rust_name: &'static str) -> Self {
+        self.rust_name = Some(rust_name);
+        self
+    }
+
+    const fn group(mut self, group: Group) -> Self {
+        self.group = group;
+        self
+    }
+}
+
+const fn other_language(name: &'static str, reason: &'static str) -> ParityRow {
+    not_applicable(name, reason).group(Group::OtherLanguage)
+}
+
+const fn non_code(name: &'static str, reason: &'static str) -> ParityRow {
+    not_applicable(name, reason).group(Group::NonCode)
+}
+
+const MARKDOWN_ONLY: &str =
+    "Checks Markdown documentation rather than source code, so there is no Rust-specific version.";
+const SKILL_FILES_ONLY: &str =
+    "Checks Claude Code skill files rather than source code, so there is no Rust-specific version.";
+const API_COMPAT_OTHER: &str =
+    "Checks that language's public API; Rust is covered by `api-compat-rust`.";
+const NO_INHERITANCE: &str = "Rust has no class inheritance; traits cannot carry fields or constructors, so there is no hierarchy to refactor.";
+
+/// One row per `config::default_checks()` name.
+pub static DEFAULT_PARITY: &[ParityRow] = &[
+    supported("primitive-obsession-rust", Reach::ScopeGlob),
+    supported("file-complexity-rust", Reach::ScopeGlob),
+    supported("sentinel-return-rust", Reach::ScopeGlob),
+    supported("rust-ignored-error", Reach::ScopeGlob),
+    supported("rust-error-context", Reach::ScopeGlob),
+    supported("split-loop-rust", Reach::ScopeGlob),
+    supported("test-no-assertion-rust", Reach::ScopeGlob),
+    supported("api-compat-rust", Reach::ScopeGlob),
+    other_language("api-compat-go", API_COMPAT_OTHER),
+    other_language("api-compat-python", API_COMPAT_OTHER),
+    other_language("api-compat-javascript", API_COMPAT_OTHER),
+    other_language("api-compat-typescript", API_COMPAT_OTHER),
+    other_language("api-compat-tsx", API_COMPAT_OTHER),
+    other_language(
+        "go-package-size-hook",
+        "Applies to Go packages only; it has no Rust counterpart.",
+    ),
+    supported("inline-ignore", Reach::ScopeGlob),
+    non_code("markdown-link-integrity", MARKDOWN_ONLY),
+    supported(
+        "primitive-obsession",
+        Reach::Sibling("primitive-obsession-rust"),
+    )
+    .rust("primitive-obsession-rust"),
+    supported("file-complexity", Reach::Sibling("file-complexity-rust"))
+        .rust("file-complexity-rust"),
+    supported("duplicate-code", Reach::ScopeGlob),
+    supported("duplicate-code-cross-file", Reach::ScopeGlob),
+    not_applicable("remove-subclass", NO_INHERITANCE),
+    planned("extract-superclass"),
+    not_applicable("collapse-hierarchy", NO_INHERITANCE),
+    not_applicable(
+        "push-down-method",
+        "Trait methods cannot be pushed down into implementors the way class methods move to subclasses.",
+    ),
+    not_applicable("push-down-field", NO_INHERITANCE),
+    planned("pull-up-method"),
+    not_applicable("pull-up-constructor-body", NO_INHERITANCE),
+    not_applicable("pull-up-field", NO_INHERITANCE),
+    not_applicable(
+        "go-blank-imports",
+        "Rust has no blank-import pitfall; `use x as _` is the required form for trait-only imports.",
+    ),
+    supported("go-ignored-error", Reach::Sibling("rust-ignored-error")).rust("rust-ignored-error"),
+    supported("go-error-context", Reach::Sibling("rust-error-context")).rust("rust-error-context"),
+    not_applicable(
+        "go-type-switch-density",
+        "Rust `match` is exhaustive, so the compiler already reports a missing variant instead of a density check.",
+    ),
+    not_applicable(
+        "introduce-special-case",
+        "Rust `Option` and `Result` combinators already are the special-case object this check suggests.",
+    ),
+    not_applicable(
+        "go-encapsulate-collection",
+        "The borrow checker already stops callers mutating a collection field they only hold by shared reference.",
+    ),
+    unapproved("go-encapsulate-variable"),
+    not_applicable(
+        "go-type-switch-clustering",
+        "Rust `match` is exhaustive, so the compiler already reports a missing variant instead of a clustering check.",
+    ),
+    planned("go-bulk-fetch-linear-scan").rust("bulk-fetch-linear-scan-rust"),
+    planned("go-table-driven-test-candidate"),
+    supported("java-ignored-error", Reach::Sibling("rust-ignored-error"))
+        .rust("rust-ignored-error"),
+    supported("java-error-context", Reach::Sibling("rust-error-context"))
+        .rust("rust-error-context"),
+    not_applicable(
+        "java-swallowed-interrupt",
+        "Rust has no checked thread interruption, so there is no swallowed interrupt to flag.",
+    ),
+    planned("java-lost-exception-cause").rust("lost-error-cause-rust"),
+    supported(
+        "sentinel-return-java",
+        Reach::Sibling("sentinel-return-rust"),
+    )
+    .rust("sentinel-return-rust"),
+    supported(
+        "sentinel-return-kotlin",
+        Reach::Sibling("sentinel-return-rust"),
+    )
+    .rust("sentinel-return-rust"),
+    supported(
+        "sentinel-return-javascript",
+        Reach::Sibling("sentinel-return-rust"),
+    )
+    .rust("sentinel-return-rust"),
+    other_language(
+        "go-file-size",
+        "Applies to Go files only; Rust files use `rust-file-size`.",
+    ),
+    planned("go-package-size").rust("package-size-rust"),
+    planned("parameter-object"),
+    other_language(
+        "typescript-file-size",
+        "Applies to TypeScript files only; Rust files use `rust-file-size`.",
+    ),
+    other_language(
+        "tsx-file-size",
+        "Applies to TSX files only; Rust files use `rust-file-size`.",
+    ),
+    other_language(
+        "javascript-file-size",
+        "Applies to JavaScript files only; Rust files use `rust-file-size`.",
+    ),
+    other_language(
+        "python-file-size",
+        "Applies to Python files only; Rust files use `rust-file-size`.",
+    ),
+    other_language(
+        "java-file-size",
+        "Applies to Java files only; Rust files use `rust-file-size`.",
+    ),
+    other_language(
+        "kotlin-file-size",
+        "Applies to Kotlin files only; Rust files use `rust-file-size`.",
+    ),
+    supported("rust-file-size", Reach::ScopeGlob),
+    other_language(
+        "bash-file-size",
+        "Applies to shell scripts only; Rust files use `rust-file-size`.",
+    ),
+    other_language(
+        "syntax-rules-go",
+        "Applies to Go files only; Rust files use `syntax-rules-rust`.",
+    ),
+    other_language(
+        "syntax-rules-typescript",
+        "Applies to TypeScript files only; Rust files use `syntax-rules-rust`.",
+    ),
+    other_language(
+        "syntax-rules-tsx",
+        "Applies to TSX files only; Rust files use `syntax-rules-rust`.",
+    ),
+    other_language(
+        "syntax-rules-javascript",
+        "Applies to JavaScript files only; Rust files use `syntax-rules-rust`.",
+    ),
+    other_language(
+        "syntax-rules-python",
+        "Applies to Python files only; Rust files use `syntax-rules-rust`.",
+    ),
+    other_language(
+        "syntax-rules-java",
+        "Applies to Java files only; Rust files use `syntax-rules-rust`.",
+    ),
+    other_language(
+        "syntax-rules-kotlin",
+        "Applies to Kotlin files only; Rust files use `syntax-rules-rust`.",
+    ),
+    supported("syntax-rules-rust", Reach::ScopeGlob),
+    other_language(
+        "syntax-rules-bash",
+        "Applies to shell scripts only; Rust files use `syntax-rules-rust`.",
+    ),
+    other_language(
+        "comment-quality-go",
+        "Applies to Go files only; Rust files use `comment-quality-rust`.",
+    ),
+    other_language(
+        "comment-quality-typescript",
+        "Applies to TypeScript files only; Rust files use `comment-quality-rust`.",
+    ),
+    other_language(
+        "comment-quality-tsx",
+        "Applies to TSX files only; Rust files use `comment-quality-rust`.",
+    ),
+    other_language(
+        "comment-quality-javascript",
+        "Applies to JavaScript files only; Rust files use `comment-quality-rust`.",
+    ),
+    other_language(
+        "comment-quality-python",
+        "Applies to Python files only; Rust files use `comment-quality-rust`.",
+    ),
+    other_language(
+        "comment-quality-java",
+        "Applies to Java files only; Rust files use `comment-quality-rust`.",
+    ),
+    other_language(
+        "comment-quality-kotlin",
+        "Applies to Kotlin files only; Rust files use `comment-quality-rust`.",
+    ),
+    supported("comment-quality-rust", Reach::ScopeGlob),
+    other_language(
+        "comment-quality-bash",
+        "Applies to shell scripts only; Rust files use `comment-quality-rust`.",
+    ),
+    non_code("repetitive-sentence-structure", MARKDOWN_ONLY),
+    non_code("missing-paragraph-break", MARKDOWN_ONLY),
+    non_code("claude-skill-frontmatter", SKILL_FILES_ONLY),
+    non_code("claude-skill-xref", SKILL_FILES_ONLY),
+    non_code("claude-skill-dangling-symlink", SKILL_FILES_ONLY),
+];
+
+/// One row per registered checker name that no default check runs (and is not a default's engine).
+pub static NON_DEFAULT_PARITY: &[ParityRow] = &[
+    supported("duplicate-code-fuzzy", Reach::ScopeGlob),
+    supported("import-cycles", Reach::ExtractorEmits("import_graph")),
+    supported("instability", Reach::ExtractorEmits("import_graph")),
+    // Rust node keys use `::`, but `layer_of` splits on `/`, so layer names never match; the fixture found 0 findings.
+    planned("layering"),
+    supported("coupling", Reach::ExtractorEmits("import_graph")),
+    supported("component-deps", Reach::ExtractorEmits("import_graph")),
+    supported(
+        "dip-concrete-coupling",
+        Reach::ExtractorEmits("import_graph"),
+    ),
+    planned("content-rules"),
+    planned("naming-rules"),
+    planned("lcom"),
+    planned("god-class"),
+    unapproved("isp-fat-interface"),
+    unapproved("single-call-site-delegation"),
+    unapproved("remove-middle-man"),
+    unapproved("remove-setting-method"),
+    unapproved("feature-envy"),
+    not_applicable(
+        "unreferenced-private-symbol",
+        "The `dead_code` rustc lint already reports unused private items.",
+    ),
+    not_applicable(
+        "go-package-focus",
+        "Measures Go package build cost, which has no equivalent in Cargo crates and modules.",
+    ),
+    supported("split-loop-go", Reach::Sibling("split-loop-rust")).rust("split-loop-rust"),
+    supported(
+        "test-no-assertion-go",
+        Reach::Sibling("test-no-assertion-rust"),
+    )
+    .rust("test-no-assertion-rust"),
+    supported(
+        "test-no-assertion-python",
+        Reach::Sibling("test-no-assertion-rust"),
+    )
+    .rust("test-no-assertion-rust"),
+    supported(
+        "test-no-assertion-kotlin",
+        Reach::Sibling("test-no-assertion-rust"),
+    )
+    .rust("test-no-assertion-rust"),
+    supported(
+        "sentinel-return-typescript",
+        Reach::Sibling("sentinel-return-rust"),
+    )
+    .rust("sentinel-return-rust"),
+    supported(
+        "sentinel-return-python",
+        Reach::Sibling("sentinel-return-rust"),
+    )
+    .rust("sentinel-return-rust"),
+    non_code("sentence-length-uniformity", MARKDOWN_ONLY),
+    non_code("hollow-qualifier-phrasing", MARKDOWN_ONLY),
+    non_code("filler-phrase-density", MARKDOWN_ONLY),
+    non_code("formulaic-ai-openers", MARKDOWN_ONLY),
+    non_code("em-dash-overuse", MARKDOWN_ONLY),
+    non_code("ai-vocabulary-density", MARKDOWN_ONLY),
+];
+
+/// MCP tools and commands that are not checkers (exempt from the stale-row test).
+pub static FEATURE_PARITY: &[ParityRow] = &[
+    planned("list_supertypes").group(Group::Feature),
+    planned("list_subtypes").group(Group::Feature),
+    planned("hotspots").group(Group::Feature),
+    planned("list_callers").group(Group::Feature),
+    planned("list_callees").group(Group::Feature),
+    unapproved("affected").group(Group::Feature),
+    unapproved("split-refactor-ops").group(Group::Feature),
+    not_applicable(
+        "unwrap-expect-context",
+        "Unwrap and expect misuse is already covered by the clippy `unwrap_used` and `expect_used` lints.",
+    )
+    .group(Group::Feature),
+];
+
+/// `Planned` Rust sibling names are legal doc tokens before the sibling is registered.
+pub fn planned_sibling_names() -> Vec<&'static str> {
+    let mut names: Vec<&'static str> = all_rows().filter_map(|(_, r)| r.rust_name).collect();
+    names.sort_unstable();
+    names.dedup();
+    names
+}
+
+/// Which table a row lives in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Table {
+    Default,
+    NonDefault,
+    Feature,
+}
+
+pub fn all_rows() -> impl Iterator<Item = (Table, &'static ParityRow)> {
+    DEFAULT_PARITY
         .iter()
-        .any(|g| CODE.iter().any(|ext| g.ends_with(&format!("*{ext}"))))
+        .map(|r| (Table::Default, r))
+        .chain(NON_DEFAULT_PARITY.iter().map(|r| (Table::NonDefault, r)))
+        .chain(FEATURE_PARITY.iter().map(|r| (Table::Feature, r)))
 }
 
-pub fn shipped_checks(checks: &[Check]) -> Vec<&Check> {
-    let mut v: Vec<&Check> = checks.iter().filter(|c| has_rust_glob(c)).collect();
-    v.sort_by(|a, b| a.name.cmp(&b.name));
-    v
+/// Finds `name` in the default or non-default table (the `Sibling` lookup searches both).
+pub fn find_checker_row(name: &str) -> Option<(Table, &'static ParityRow)> {
+    all_rows().find(|(table, r)| *table != Table::Feature && r.name == name)
 }
 
-pub fn render_parity_table() -> String {
-    let checks = default_checks();
-    let mut out = String::new();
-    out.push_str("# Rust check parity\n\n");
-    out.push_str("<!-- Generated from src/rust_parity.rs. Do not edit by hand: run `KIBITZER_UPDATE_DOCS=1 cargo test rust_parity`. -->\n\n");
-    let _ = writeln!(
-        out,
-        "Which of kibitzer's default checks cover Rust. Tracking issue: {TRACKER}.\n"
-    );
-    out.push_str("## Shipped\n\nDefault checks whose scope includes `**/*.rs`.\n\n");
-    out.push_str("| Check | Status | Ported from |\n|---|---|---|\n");
-    for c in shipped_checks(&checks) {
-        let origin = ORIGIN
-            .iter()
-            .find(|(n, _)| *n == c.name)
-            .map_or("language-agnostic", |(_, o)| *o);
-        let _ = writeln!(
-            out,
-            "| `{}` | {} | {} |",
-            c.name,
-            Status::Shipped.label(),
-            origin
-        );
+/// The label a row prints under in the doc matrix.
+pub fn status_label(table: Table, parity: &RustParity) -> &'static str {
+    match parity {
+        RustParity::Supported { .. } if table == Table::NonDefault => STATUS_LABELS[2],
+        RustParity::Supported {
+            via: Reach::OptIn(_),
+        } => STATUS_LABELS[2],
+        RustParity::Supported { .. } => STATUS_LABELS[0],
+        RustParity::NotApplicable(_) => STATUS_LABELS[4],
+        RustParity::Planned {
+            needs_approval: true,
+            ..
+        } => STATUS_LABELS[6],
+        RustParity::Planned { .. } => STATUS_LABELS[5],
     }
-    out.push_str("\n## Gaps\n\nChecks for other languages with no Rust counterpart. N/A is intentional; Planned has a sound analogue that is not built yet and is tracked on the issue above.\n\n");
-    out.push_str("| Check | Status | Rationale |\n|---|---|---|\n");
-    for g in GAPS {
-        let _ = writeln!(
-            out,
-            "| `{}` | {} | {} |",
-            g.check,
-            g.status.label(),
-            g.rationale
-        );
+}
+
+/// The parenthesised detail field of a matrix line.
+pub fn status_detail(table: Table, parity: &RustParity) -> String {
+    match parity {
+        RustParity::NotApplicable(reason) => format!("(reason: {reason})"),
+        RustParity::Planned { issue, .. } => format!("(see {issue})"),
+        RustParity::Supported { .. } if status_label(table, parity) == STATUS_LABELS[2] => {
+            "(enable: see [opt-in](#opt-in))".to_string()
+        }
+        RustParity::Supported { .. } => String::new(),
     }
-    out
+}
+
+/// One line of a doc matrix table; the doc must contain it verbatim.
+pub fn matrix_line(table: Table, r: &ParityRow) -> String {
+    let approval = match r.parity {
+        RustParity::Planned {
+            needs_approval: true,
+            ..
+        } => "no",
+        RustParity::Planned { .. } => "n/a",
+        _ => "n/a",
+    };
+    format!(
+        "| `{}` | {} | {} | {} |",
+        r.name,
+        status_label(table, &r.parity),
+        status_detail(table, &r.parity),
+        approval
+    )
+}
+
+/// One line of the mapping table ("the check you know" to its Rust name).
+pub fn mapping_line(table: Table, r: &ParityRow) -> String {
+    let rust = match (&r.parity, r.rust_name) {
+        (RustParity::NotApplicable(_), _) => "(no Rust equivalent)".to_string(),
+        (_, Some(n)) => format!("`{n}`"),
+        (_, None) => "same name".to_string(),
+    };
+    let on = match status_label(table, &r.parity) {
+        l if l == STATUS_LABELS[0] => "default",
+        l if l == STATUS_LABELS[2] => "opt-in",
+        _ => "not yet available",
+    };
+    format!("| `{}` | {} | {} |", r.name, rust, on)
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    const DOC: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/docs/rust-parity.md");
-
-    #[test]
-    fn parity_table_matches_committed_doc() {
-        let rendered = render_parity_table();
-        if std::env::var_os("KIBITZER_UPDATE_DOCS").is_some() {
-            std::fs::write(DOC, &rendered).unwrap();
-        }
-        let committed = std::fs::read_to_string(DOC).expect("docs/rust-parity.md is missing");
-        assert_eq!(
-            rendered.trim(),
-            committed.trim(),
-            "docs/rust-parity.md is stale: run `KIBITZER_UPDATE_DOCS=1 cargo test rust_parity`"
-        );
-    }
-
-    #[test]
-    fn every_rust_scoped_default_check_is_listed_as_shipped() {
-        let checks = default_checks();
-        let table = render_parity_table();
-        let shipped = shipped_checks(&checks);
-        assert!(!shipped.is_empty());
-        for c in shipped {
-            assert!(
-                table.contains(&format!("| `{}` | Shipped |", c.name)),
-                "{} has a *.rs glob but no Shipped row",
-                c.name
-            );
-        }
-    }
-
-    #[test]
-    fn no_gap_row_names_a_check_that_has_a_rust_glob() {
-        let checks = default_checks();
-        for g in GAPS {
-            assert!(
-                !checks.iter().any(|c| c.name == g.check && has_rust_glob(c)),
-                "{} is a gap row but is Rust-scoped",
-                g.check
-            );
-        }
-    }
-
-    #[test]
-    fn every_non_rust_code_check_is_covered_or_explained() {
-        let checks = default_checks();
-        for c in &checks {
-            let other_language = is_other_language_code(c) || c.scope.is_empty();
-            if has_rust_glob(c) || !other_language {
-                continue;
-            }
-            let family = COUNTERPARTS.iter().any(|(n, _)| *n == c.name)
-                || c.name.ends_with("-file-size")
-                || c.name.starts_with("syntax-rules-")
-                || c.name.starts_with("comment-quality-")
-                || c.name.starts_with("test-no-assertion-")
-                || c.name.starts_with("api-compat-");
-            let has_gap = GAPS.iter().any(|g| g.check == c.name);
-            assert!(
-                family || has_gap,
-                "`{}` covers another language but is neither Rust-scoped, mapped in COUNTERPARTS, nor in GAPS",
-                c.name
-            );
-        }
-    }
-
-    #[test]
-    fn counterparts_exist_and_are_rust_scoped() {
-        let checks = default_checks();
-        for (from, to) in COUNTERPARTS {
-            assert!(
-                checks.iter().any(|c| c.name == *from),
-                "unknown check {from}"
-            );
-            assert!(
-                checks.iter().any(|c| c.name == *to && has_rust_glob(c)),
-                "{to} must be a Rust-scoped default check"
-            );
-        }
-    }
-
-    #[test]
-    fn gap_rows_have_rationales_and_planned_rows_cite_a_reason() {
-        for g in GAPS {
-            assert!(g.rationale.len() > 20, "{} needs a real rationale", g.check);
-            assert_ne!(
-                g.status,
-                Status::Shipped,
-                "{} cannot be Shipped here",
-                g.check
-            );
-        }
-    }
-}
+mod fixtures;
+#[cfg(test)]
+mod tests;

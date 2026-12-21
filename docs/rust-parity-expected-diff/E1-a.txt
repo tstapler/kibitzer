@@ -1,0 +1,26 @@
+# Expected whole-registry diff for PR slice E1-a (rust-check-parity Story 1.6).
+# Baseline 54dc1c3 (pre-Epic-1) vs head: Stories 1.1 and 1.5 plus this harness.
+# Format: `<check> [owner/repo]  # why`; no repo means any repo. Only checks listed here
+# may differ; scripts/registry-diff-gate.sh fails on any other diff.
+#
+# Observed on 2026-11-14 (95 registered names, 22-25 checks producing findings per big repo):
+# one cause only. Commit 30d0809 (rust_syntax.rs, magic_literal_context.rs, file_size.rs) makes
+# `replace-magic-literal` ignore Rust test code (`#[test]` bodies, `#[cfg(test)]` and
+# `#[cfg(all(test, ..))]` modules, test.rs/tests.rs files), so literal occurrences there no
+# longer count toward the "appears N times" threshold. The diff is whole-file disappearance of
+# the rule:
+#   servo/servo:     -2 files  components/shared/base/rope.rs (#[test] bodies),
+#                              ports/servoshell/test.rs (test file)
+#   denoland/deno:   -3 files  cli/tools/jupyter/install.rs (cfg(all(test, unix)) mod; its
+#                              "deno" literal drops under the threshold),
+#                              ext/cache/lib.rs (#[test] bodies),
+#                              libs/core/convert.rs (cfg(all(test, not(miri))) mod),
+#                              plus the "N more lines truncated" notice of
+#                              libs/cli_parser/src/tests.rs and libs/core/runtime/ops.rs
+#                              disappearing because those files now have fewer findings.
+#   BurntSushi/ripgrep: no diff.
+# replace-magic-literal is nondeterministic in the BASELINE build itself (same binary, same
+# file, different literal/line/count per run, reproduced on lib.es2020.bigint.d.ts), so
+# scripts/rust-backtest.sh compares it per (check, file), not per finding.
+syntax-rules-rust servo/servo     # Story 1.1: Rust test code no longer counts toward magic literals
+syntax-rules-rust denoland/deno   # Story 1.1: same cause, plus the truncation notice of two test files

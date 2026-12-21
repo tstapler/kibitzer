@@ -294,6 +294,13 @@ mod tests {
             "{ ".repeat(depth),
             " }".repeat(depth)
         );
-        assert!(run(&src).is_empty());
+        match crate::test_support::check_rust_source(&SentinelReturnRustChecker, &src) {
+            Ok(findings) => assert!(findings.is_empty()),
+            Err(e) => assert_eq!(
+                crate::checker::rust_cap_of(&e),
+                Some(crate::rust_syntax::RustCap::Depth),
+                "{e}"
+            ),
+        }
     }
 }

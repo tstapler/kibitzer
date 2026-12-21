@@ -67,8 +67,9 @@ mod remove_subclass;
 mod root_cause_clusters;
 mod run;
 mod run_context;
-#[cfg(test)]
+#[allow(dead_code)] // consumed at runtime from Story 1.8
 mod rust_parity;
+mod rust_syntax;
 mod schema;
 mod scope;
 mod scratch;
@@ -424,6 +425,12 @@ enum CheckCommand {
     /// List natively implemented checkers available to reference from
     /// `.kibitzer/inspect.json`'s `checker` field.
     List,
+    /// Print `<field>\t<name>` for every checker in all four registries, where `<field>` is
+    /// the `.kibitzer/inspect.json` key that resolves it, plus `default\t<name>` for each
+    /// `default_checks()` entry. Internal: feeds `scripts/registry-diff-gate.sh` and
+    /// `scripts/rust-backtest.sh`.
+    #[command(hide = true)]
+    Names,
     /// Cross-file (repo-wide) duplicate-code detection — see #28. `duplicate-code`
     /// (the `Checker` registered under that name) only compares a file against
     /// itself; this pools the same line-window hashing across every file under `dir`
@@ -654,6 +661,12 @@ fn main() -> Result<ExitCode> {
                 print_test_quality_rule_summary(&enabled);
                 Ok(ExitCode::SUCCESS)
             }
+            CheckCommand::Names => {
+                for name in registry_names() {
+                    println!("{}\t{}", name.0, name.1);
+                }
+                Ok(ExitCode::SUCCESS)
+            }
             CheckCommand::Native { name, file } => {
                 let checker = checker::lookup(&name)
                     .with_context(|| format!("no checker named '{name}' registered"))?;
@@ -668,7 +681,16 @@ fn main() -> Result<ExitCode> {
                 };
                 let cache = checker::GrammarCache::new();
                 let tree = match checker.language() {
-                    Some(language) => Some(cache.parse(language, &source)?),
+                    Some(language) => match cache.parse(language, &source) {
+                        Ok(tree) => Some(tree),
+                        Err(err) => match checker::rust_cap_of(&err) {
+                            Some(cap) => {
+                                rust_syntax::record_skip(&file, cap);
+                                return Ok(ExitCode::SUCCESS);
+                            }
+                            None => return Err(err),
+                        },
+                    },
                     None => None,
                 };
                 let ctx = checker::CheckContext {
@@ -953,6 +975,31 @@ fn run_go_package_focus(dir: &Path, mode: go_package_focus::EvidenceMode) -> Res
         ))?
     );
     Ok(ExitCode::SUCCESS)
+}
+
+/// `(config field, name)` for every checker in the four registries, sorted and deduplicated.
+fn registry_names() -> std::collections::BTreeSet<(&'static str, String)> {
+    let mut names = std::collections::BTreeSet::new();
+    let mut add = |field: &'static str, name: &str| {
+        names.insert((field, name.to_string()));
+    };
+    checker::registry()
+        .iter()
+        .for_each(|c| add("checker", c.name()));
+    let arch = "architecture_checker";
+    architecture_checks::registry()
+        .iter()
+        .for_each(|c| add(arch, c.name()));
+    architecture_checks::model_registry()
+        .iter()
+        .for_each(|c| add(arch, c.name()));
+    declaration_checks::registry()
+        .iter()
+        .for_each(|c| add(arch, c.name()));
+    config::default_checks()
+        .iter()
+        .for_each(|c| add("default", &c.name));
+    names
 }
 
 /// `kibitzer check architecture <name> <dir>` (Story 1.2.2): runs one whole-repo
@@ -1326,6 +1373,30 @@ mod version_flag_tests {
 #[cfg(test)]
 mod architecture_cli_tests {
     use super::*;
+
+    #[test]
+    fn registry_names_should_cover_all_four_registries_when_listed() {
+        let names = registry_names();
+        let has =
+            |field: &str, name: &str| names.contains(&(field_static(field), name.to_string()));
+        assert!(has("checker", "syntax-rules-rust"));
+        assert!(has("architecture_checker", "component-deps"));
+        assert!(names.contains(&("default", "syntax-rules-rust".to_string())));
+        for name in architecture_checks::model_registry()
+            .iter()
+            .map(|c| c.name().to_string())
+        {
+            assert!(names.contains(&("architecture_checker", name)));
+        }
+    }
+
+    fn field_static(field: &str) -> &'static str {
+        if field == "checker" {
+            "checker"
+        } else {
+            "architecture_checker"
+        }
+    }
 
     struct TempRepo {
         dir: crate::test_dir::TestDir,

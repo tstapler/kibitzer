@@ -79,6 +79,7 @@ FILES=(
   src/symbol_extract.rs
   src/import_graph.rs
   src/declarations.rs
+  src/rust_syntax.rs
 )
 
 PATTERN='\.kind\(\)\s*(==|!=)|\.kind\(\)\.contains\(|match\s+\S+\.kind\(\)'
