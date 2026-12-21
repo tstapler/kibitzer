@@ -54,4 +54,7 @@ commands (run with `GOTOOLCHAIN=local`, a 5-minute timeout and 64 KiB output cap
 checks on package names and import aliases. The plan `id` is an integrity hash, not authentication. A WAL
 found at startup is rolled back only if every path it names is inside the repo. Not covered: the stale
 check and the write read each file separately (no re-check before each rename), and `apply_refactor`
-accepts any repo path from a local MCP client.
+accepts any repo path from a local MCP client. Like the split write tools, it refuses with
+`opt_in_required` unless the repo's own `.kibitzer/inspect.json` sets `allow_write_tools: true`;
+a parent directory's or a global config does not enable it. Before this gate (found by the API audit
+in `docs/api-ux-steering.md`), a client could write without that opt-in.

@@ -1352,7 +1352,8 @@ impl KibitzerServer {
         description = "Apply a RefactorPlan from plan_refactor atomically: a stale plan (any \
                         touched file changed since planning) is rejected before any write; after \
                         the writes `go build ./...` and `go vet ./...` run and a failure rolls \
-                        everything back, returning the command output as the error."
+                        everything back, returning the command output as the error. Requires \
+                        allow_write_tools: true in the repo's .kibitzer/inspect.json."
     )]
     async fn apply_refactor(&self, req: Parameters<ApplyRefactorRequest>) -> String {
         let req = req.0;
@@ -1360,6 +1361,9 @@ impl KibitzerServer {
             Ok(r) => r,
             Err(e) => return json_error(e),
         };
+        if let Some(refusal) = Self::require_write_opt_in(&repo_root, &req.path).await {
+            return refusal;
+        }
         let applied = tokio::task::spawn_blocking(move || {
             crate::refactor::apply::apply_plan(
                 &repo_root,
@@ -1765,6 +1769,30 @@ struct PlanIdRequest {
 }
 
 impl KibitzerServer {
+    /// `Some(error json)` unless the repo's own `.kibitzer/inspect.json` sets
+    /// `allow_write_tools`; a parent directory's or a global config must not enable writes.
+    async fn require_write_opt_in(repo_root: &Path, requested_path: &str) -> Option<String> {
+        let root = repo_root.to_path_buf();
+        let start = PathBuf::from(requested_path);
+        let enabled = tokio::task::spawn_blocking(move || match find_config(&root) {
+            // The config must sit at the requested path's own repo root, not an ancestor's.
+            Ok(Some((c, dir))) => {
+                c.allow_write_tools
+                    && std::fs::canonicalize(&dir).ok()
+                        == std::fs::canonicalize(find_repo_root(&start)).ok()
+            }
+            _ => false,
+        })
+        .await
+        .unwrap_or(false);
+        (!enabled).then(|| {
+            refactor_error_json(
+                "opt_in_required",
+                "write tools are disabled; set \"allow_write_tools\": true in this repo's .kibitzer/inspect.json".into(),
+            )
+        })
+    }
+
     /// Shared gate for the write tools: only the repo's own `.kibitzer/inspect.json`
     /// (not a global config) can enable them.
     async fn write_tool<F>(&self, req: PlanIdRequest, f: F) -> String
@@ -1777,27 +1805,8 @@ impl KibitzerServer {
             Ok(r) => r,
             Err(e) => return json_error(e),
         };
-        // Only the repo's own config may enable writes; a parent directory's must not.
-        let enabled = {
-            let root = repo_root.clone();
-            let start = PathBuf::from(&req.path);
-            tokio::task::spawn_blocking(move || match find_config(&root) {
-                // The config must sit at the requested path's own repo root, not an ancestor's.
-                Ok(Some((c, dir))) => {
-                    c.allow_write_tools
-                        && std::fs::canonicalize(&dir).ok()
-                            == std::fs::canonicalize(find_repo_root(&start)).ok()
-                }
-                _ => false,
-            })
-            .await
-            .unwrap_or(false)
-        };
-        if !enabled {
-            return refactor_error_json(
-                "opt_in_required",
-                "write tools are disabled; set \"allow_write_tools\": true in this repo's .kibitzer/inspect.json".into(),
-            );
+        if let Some(refusal) = Self::require_write_opt_in(&repo_root, &req.path).await {
+            return refusal;
         }
         let id = req.plan_id;
         match tokio::task::spawn_blocking(move || f(&repo_root, &id)).await {
@@ -4716,5 +4725,60 @@ mod tests {
             2,
             "no files created"
         );
+    }
+
+    fn empty_plan() -> crate::refactor::RefactorPlan {
+        crate::refactor::RefactorPlan {
+            id: "empty".into(),
+            operation: crate::refactor::RefactorOperation {
+                kind: crate::refactor::OperationKind::MoveFiles,
+                source_package: "example.com/a".into(),
+                target_package: "example.com/b".into(),
+                files: vec![],
+            },
+            edits: vec![],
+            verification_cmds: vec![],
+            touched: vec![],
+            warnings: vec![],
+        }
+    }
+
+    #[tokio::test]
+    #[allow(non_snake_case)]
+    async fn apply_refactor_should_RefuseWithOptInRequired_When_AllowWriteToolsUnset() {
+        let dir = tmp_dir("apply-refactor-optin");
+        std::fs::create_dir_all(dir.join(".kibitzer")).unwrap();
+        std::fs::write(dir.join(".kibitzer/inspect.json"), "{}").unwrap();
+        let out = KibitzerServer::new()
+            .apply_refactor(Parameters(ApplyRefactorRequest {
+                path: dir.display().to_string(),
+                plan: empty_plan(),
+            }))
+            .await;
+        let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(v["code"], "opt_in_required", "{out}");
+        assert!(v["error"].as_str().unwrap().contains("allow_write_tools"));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[tokio::test]
+    #[allow(non_snake_case)]
+    async fn apply_refactor_should_NotRefuse_When_AllowWriteToolsSet() {
+        let dir = tmp_dir("apply-refactor-optin-on");
+        std::fs::create_dir_all(dir.join(".kibitzer")).unwrap();
+        std::fs::write(
+            dir.join(".kibitzer/inspect.json"),
+            r#"{"allow_write_tools": true}"#,
+        )
+        .unwrap();
+        let out = KibitzerServer::new()
+            .apply_refactor(Parameters(ApplyRefactorRequest {
+                path: dir.display().to_string(),
+                plan: empty_plan(),
+            }))
+            .await;
+        let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert_ne!(v["code"], "opt_in_required", "{out}");
+        std::fs::remove_dir_all(&dir).ok();
     }
 }
