@@ -21,8 +21,9 @@ pub const EXIT_REFUSED: u8 = 2;
 pub const EXIT_UNREADABLE: u8 = 3;
 pub const EXIT_WRITE_FAILED: u8 = 4;
 
-const ALL_LANGUAGES_NOTE: &str = "applies to every language, not only Rust";
-const MODEL_DISABLE_ROUTE: &str = "one name serves every language; to silence it for Rust only, add \"!**/*.rs\" to its scope or use a kibitzer:ignore comment (see docs/suppressing-checks.md)";
+const ALL_LANGUAGES_NOTE: &str =
+    "this check is not Rust-specific: it also applies to other languages in this repo";
+const MODEL_DISABLE_ROUTE: &str = "one name serves every language, so `check disable --rust` cannot do it; to turn it off for Rust alone add a scope entry such as \"!**/*.rs\" to the check in .kibitzer/inspect.json (a kibitzer:ignore comment does not apply to whole-repo checks), or run `kibitzer check disable <name>` (without --rust) to turn it off for every language (see docs/suppressing-checks.md)";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
@@ -66,7 +67,7 @@ fn rust_sibling(name: &str) -> Option<&'static str> {
         .filter(|rn| find_checker_row(rn).is_some() && *rn != name)
 }
 
-fn is_model_level(name: &str) -> bool {
+pub(crate) fn is_model_level(name: &str) -> bool {
     crate::config::default_checks()
         .iter()
         .find(|c| c.name == name)
@@ -450,6 +451,11 @@ mod tests {
             "{:?}",
             o.lines
         );
+        assert!(
+            ALL_LANGUAGES_NOTE.contains("not Rust-specific")
+                && !ALL_LANGUAGES_NOTE.contains("every language"),
+            "{ALL_LANGUAGES_NOTE}"
+        );
     }
 
     #[test]
@@ -511,7 +517,7 @@ mod tests {
     fn disable_rust_should_Refuse_When_CheckIsModelLevel() {
         let o = plan(Action::Disable, "import-cycles", true, None);
         assert_eq!(o.code, EXIT_REFUSED);
-        assert!(o.lines[0].contains("!**/*.rs") && o.lines[0].contains("kibitzer:ignore"));
+        assert!(o.lines[0].contains("scope entry") && o.lines[0].contains("check disable"));
     }
 
     #[test]

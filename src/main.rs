@@ -21,6 +21,7 @@ mod declaration_checks;
 mod declarations;
 mod dedup;
 mod encapsulate_variable;
+mod explain;
 mod extract_class;
 mod extract_superclass;
 mod false_positive;
@@ -164,6 +165,12 @@ enum Command {
     Check {
         #[command(subcommand)]
         check: CheckCommand,
+    },
+    /// Explain one check (its Rust status, how to enable, suppress or report it), or `rust`
+    /// for the overview the Rust summary note points at. Works offline.
+    Explain {
+        /// A check name, or `rust`.
+        topic: String,
     },
     /// Summarize the PostToolUse hook log: firing counts, per-check pass/fail/blocked
     /// stats, and per-repo activity.
@@ -919,6 +926,24 @@ fn main() -> Result<ExitCode> {
                 }
             },
         },
+        Command::Explain { topic } => {
+            let cwd = rust_coverage::cwd_root();
+            let config = config::find_effective_config(&cwd)
+                .map(|(c, _)| c)
+                .unwrap_or_else(|_| config::Config {
+                    checks: config::default_checks(),
+                    ..Default::default()
+                });
+            let (code, lines) = explain::explain(&topic, &config);
+            for line in &lines {
+                if code == explain::EXIT_OK {
+                    println!("{line}");
+                } else {
+                    eprintln!("kibitzer: {line}");
+                }
+            }
+            Ok(ExitCode::from(code))
+        }
         Command::Status => status::run_status(),
         Command::Install { global, dry_run } => install::run_install(global, dry_run),
         Command::Architecture { config, action } => {

@@ -513,3 +513,11 @@ pub fn mapping_line(table: Table, r: &ParityRow) -> String {
 mod fixtures;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod wording_pins;
+
+/// The day-one checks' fixture messages, for the exemption test in `checkers::rust_errors`.
+#[cfg(test)]
+pub(crate) fn day_one_messages() -> String {
+    fixtures::day_one_messages()
+}

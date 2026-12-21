@@ -32,6 +32,13 @@ same way — see `docs/plugins.md`.
 comment corpus for training/testing/tuning a future comment-quality
 classifier — see its README for provenance and known limitations.
 
+## Work without a config file
+
+Almost every tool and check must work with no `.kibitzer/inspect.json`. A config
+is for tuning or opting out (for example `"allow_write_tools": false`, `disabled`,
+`scope`), never a prerequisite for a feature to function. A new capability ships on
+by default and gets an opt-out key; it does not get an opt-in key.
+
 ## Backtest every functional change
 
 Any change to what kibitzer does — a new or modified checker, a metric or counting

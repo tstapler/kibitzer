@@ -40,6 +40,11 @@ impl Checker for CrossFileDuplicateChecker {
 
     fn check(&self, file: &Path, ctx: &CheckContext) -> Result<Vec<Finding>> {
         let index_path = index_path_for_repo(&discover_repo_root(file));
+        if let Some(findings) = BatchSession::with_active(&index_path, |index| {
+            index.reindex_file_and_find_duplicates(file, ctx.source)
+        }) {
+            return Ok(findings);
+        }
         let mut index = DuplicateIndex::load(&index_path);
         let findings = index.reindex_file_and_find_duplicates(file, ctx.source);
         index.save(&index_path)?;
@@ -47,9 +52,62 @@ impl Checker for CrossFileDuplicateChecker {
     }
 }
 
+thread_local! {
+    static BATCH_INDEXES: std::cell::RefCell<Option<HashMap<PathBuf, DuplicateIndex>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Keeps each repo's index in memory for the duration of one serial batch run on this
+/// thread: loaded on first use, saved once by [`BatchSession::finish`]. Per-file `check`
+/// otherwise loads, mutates and saves the whole JSON index for every file, which is
+/// quadratic in repo size. Findings are identical to the per-file path because files are
+/// still indexed one at a time, in the same order, from the same starting index.
+pub(crate) struct BatchSession;
+
+impl BatchSession {
+    pub(crate) fn begin() -> Self {
+        BATCH_INDEXES.with(|b| *b.borrow_mut() = Some(HashMap::new()));
+        BatchSession
+    }
+
+    fn with_active<T>(index_path: &Path, f: impl FnOnce(&mut DuplicateIndex) -> T) -> Option<T> {
+        BATCH_INDEXES.with(|b| {
+            let mut guard = b.borrow_mut();
+            let indexes = guard.as_mut()?;
+            let index = indexes
+                .entry(index_path.to_path_buf())
+                .or_insert_with(|| DuplicateIndex::load(index_path));
+            Some(f(index))
+        })
+    }
+
+    /// Writes every index touched during the session, once each.
+    pub(crate) fn finish(self) -> Result<()> {
+        let indexes = BATCH_INDEXES.with(|b| b.borrow_mut().take());
+        for (path, index) in indexes.into_iter().flatten() {
+            index.save(&path)?;
+        }
+        Ok(())
+    }
+}
+
+impl Drop for BatchSession {
+    /// Early exit (an error mid-batch): still persist what was indexed, as the per-file path would have.
+    fn drop(&mut self) {
+        let indexes = BATCH_INDEXES.with(|b| b.borrow_mut().take());
+        for (path, index) in indexes.into_iter().flatten() {
+            let _ = index.save(&path);
+        }
+    }
+}
+
 inventory::submit! {
     crate::checker::CheckerFactory(|| vec![Box::new(CrossFileDuplicateChecker)])
 }
+
+/// Locations named in one finding; the rest collapse to "+N more". A block repeated across
+/// hundreds of files otherwise produced multi-kilobyte lines (servo: 90 KB, 102 MB total).
+const MAX_LISTED_LOCATIONS: usize = 3;
 
 /// Shared scope for any file with no discoverable `.git` ancestor — grouping these
 /// together (rather than, say, each file's own directory) matters because the whole
@@ -158,7 +216,8 @@ pub(crate) fn save_json_atomic<T: Serialize>(value: &T, path: &Path) -> Result<(
 /// once, see `src/daemon.rs`'s per-connection `Arc<Mutex<Cache>>` for the pattern this
 /// index does *not* yet share) is a clean lost update, not corruption: whichever `save`
 /// runs last wins outright, and the dropped update's duplicate is simply caught the next
-/// time either file is re-indexed. Folding this into daemon-shared, lock-protected state
+/// time either file is re-indexed. A `BatchSession` widens that window from one file to the
+/// whole batch (a hook run that saves mid-batch is overwritten at `finish`). Folding this into daemon-shared, lock-protected state
 /// the way `Cache` already is would close that gap; tracked as a follow-up rather than
 /// done here.
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -277,12 +336,17 @@ impl DuplicateIndex {
         other_locations.sort();
         other_locations.dedup();
 
+        let total = other_locations.len();
+        other_locations.truncate(MAX_LISTED_LOCATIONS);
+        if total > MAX_LISTED_LOCATIONS {
+            other_locations.push(format!("+{} more", total - MAX_LISTED_LOCATIONS));
+        }
+
         Some(Finding {
             line: start + 1,
             message: format!(
-                "{MIN_BLOCK_LINES}-line block also duplicated in {} other file(s) ({}) — \
+                "{MIN_BLOCK_LINES}-line block also duplicated in {total} other file(s) ({}) — \
                  consider extracting a shared function",
-                other_locations.len(),
                 other_locations.join(", ")
             ),
         })
@@ -539,5 +603,68 @@ mod tests {
 
         assert_eq!(findings.len(), 1, "got: {findings:?}");
         assert!(findings[0].message.contains("2 other file(s)"));
+    }
+
+    fn summarize(runs: &[Vec<Finding>]) -> Vec<Vec<(usize, String)>> {
+        runs.iter()
+            .map(|r| r.iter().map(|f| (f.line, f.message.clone())).collect())
+            .collect()
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn batch_session_should_MatchPerFilePath_When_FilesIndexedInOrder() {
+        let src = other_file_src();
+        let files = ["/r/a.go", "/r/b.go", "/r/c.go"];
+
+        let mut per_file = DuplicateIndex::default();
+        let expected: Vec<_> = files
+            .iter()
+            .map(|f| per_file.reindex_file_and_find_duplicates(Path::new(f), &src))
+            .collect();
+
+        let dir = crate::test_support::unique_temp_dir("batch-session");
+        let path = dir.join("idx.json");
+        let session = BatchSession::begin();
+        let actual: Vec<_> = files
+            .iter()
+            .map(|f| {
+                BatchSession::with_active(&path, |i| {
+                    i.reindex_file_and_find_duplicates(Path::new(f), &src)
+                })
+                .unwrap()
+            })
+            .collect();
+        assert!(!path.exists(), "nothing is written until finish");
+        session.finish().unwrap();
+
+        assert_eq!(summarize(&actual), summarize(&expected));
+        let saved = DuplicateIndex::load(&path);
+        assert_eq!(saved.files.len(), 3);
+        assert!(
+            BatchSession::with_active(&path, |_| ()).is_none(),
+            "session ended"
+        );
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn finding_should_CollapseExtraLocations_When_MoreThanThreeOtherFiles() {
+        let src = other_file_src();
+        let others: Vec<(String, String)> = (1..=5)
+            .map(|i| (format!("/r/f{i}.go"), src.clone()))
+            .collect();
+        let refs: Vec<(&str, &str)> = others
+            .iter()
+            .map(|(p, s)| (p.as_str(), s.as_str()))
+            .collect();
+        let findings = findings_with_siblings(&refs, "/r/a.go", &src);
+        let message = &findings[0].message;
+        assert!(message.contains("5 other file(s)"), "{message}");
+        assert!(
+            message.contains("/r/f1.go:3, /r/f2.go:3, /r/f3.go:3, +2 more"),
+            "{message}"
+        );
+        assert!(!message.contains("f4.go"), "{message}");
     }
 }

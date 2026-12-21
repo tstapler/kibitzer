@@ -71,6 +71,20 @@ checked after the positive patterns — gitignore-style:
 A `checks` entry with only negative patterns (no positive ones) matches
 everything except what it excludes — equivalent to starting from `**/*`.
 
+### Whole-repo model checks and `scope`
+
+Whole-repo model checks (`parameter-object`, `pull-up-method`, `lcom`, `god-class`,
+`extract-superclass`, and the other `architecture_checker` entries) still see every file, but
+`run_architecture_check` (`src/check.rs`) drops findings whose file the check's `scope`
+excludes. So `"scope": ["!**/*.rs"]` on `parameter-object` silences Rust findings and keeps Go
+and TypeScript ones. A finding with no file is repo-level and is always kept.
+
+A `kibitzer:ignore parameter-object` comment above the flagged function is still reported as an
+unknown rule (`[unused-ignore]`), and `.kibitzer/accepted/` does not cover whole-repo checks
+(`docs/accepting-findings.md`). The behavior is pinned by
+`model_check_scope_exclusion_should_FilterFindings_When_ScopeExcludesTheFile` in
+`src/rust_parity/tests.rs`.
+
 ## Dismiss one finding inline
 
 The levers above are whole-checker or whole-file/directory. For a genuine hit at

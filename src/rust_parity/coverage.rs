@@ -20,6 +20,10 @@ pub const SECTION_HEADER: &str = "rust coverage:";
 pub const OPT_IN_POINTER: &str =
     "see docs/rust-parity.md#opt-in for the opt-in checks (off by default)";
 
+/// Closing line of the listing when it shows a planned row; definitions follow the status
+/// legend in `docs/rust-parity.md`.
+pub const PLANNED_LEGEND: &str = "Planned: work is tracked in the linked issue; Planned-unapproved: planned, but the owner has not approved the work yet";
+
 /// The enable command for an opt-in check; the argument is the Rust-served check name.
 pub const ENABLE_COMMAND_PREFIX: &str = "kibitzer check enable ";
 
@@ -328,14 +332,21 @@ pub fn checker_rows() -> impl Iterator<Item = (Table, &'static super::ParityRow)
 }
 
 // ---- run summary wording (Story 1.8, policy items 1-2) --------------------------------
-// PROVISIONAL until Task 1.9f passes: tests assert structure against these constants, not
-// their literal text.
+// PROVISIONAL until Task 1.9f passes (owner read pending). Pin tests in `wording_pins.rs` fix
+// the literal text, so a wording change edits the constant and its pin together.
 
 pub const NOTE_LINE_PREFIX: &str = "note: ";
 pub const NOTE_PREFIX: &str = "note: Rust: ";
 pub const NOTE_GROUP_SEP: &str = "; ";
 pub const NOTE_CHECKS_RAN: &str = "checks ran on";
+pub const NOTE_FILE: &str = "file";
 pub const NOTE_FILES: &str = "files";
+/// Names listed after the check count; the rest collapse to `+N more`.
+pub const NOTE_NAMES_CAP: usize = 2;
+pub const NOTE_NAMES_MORE: &str = "more";
+/// Checks named first are those that produced findings; the rest are counted, not named.
+pub const NOTE_MORE_WITH_FINDINGS: &str = "with findings";
+pub const NOTE_MORE_QUIET: &str = "ran with no findings";
 pub const NOTE_THIS_EDIT: &str = "this edit";
 pub const NOTE_FINDINGS: &str = "findings";
 pub const NOTE_ZERO_FINDINGS: &str = "0 Rust findings";
@@ -344,14 +355,43 @@ pub const NOTE_NO_PARITY_RECORD: &str = "none of the checks that ran have a Rust
 pub const NOTE_NO_REASON: &str = "no check applied to these files";
 pub const NOTE_MODEL_BUILD_FAILED_OPEN: &str = "note: Rust model build failed (";
 pub const NOTE_MODEL_BUILD_FAILED_TAIL: &str = "); model-level checks not run";
-pub const NOTE_DETAILS: &str = "details: kibitzer check list --language rust";
-pub const NOTE_DETAILS_URL_JOIN: &str = " or ";
-/// Longest summary line, in characters.
-pub const MAX_NOTE_CHARS: usize = 240;
+pub const NOTE_DETAILS: &str = "all Rust checks: kibitzer check list --language rust";
+/// Absolute URLs (repo-relative paths are unusable for Homebrew installs); the path after
+/// [`DOCS_URL_BASE`] must exist in the repo.
+pub const DOCS_URL_BASE: &str = "https://github.com/tstapler/kibitzer/blob/master/";
+pub const NOTE_WRONG_FINDING_URL: &str =
+    "https://github.com/tstapler/kibitzer/blob/master/docs/reporting-false-positives.md";
+/// Second-line guidance, printed only when relevant. It carries the `kibitzer:ignore` route
+/// itself because the `[kibitzer] to dismiss...` footer is not printed on every path that
+/// prints the note (it needs an ignorable finding, and MCP/hook notes can arrive without it).
+pub const HINT_PREFIX: &str = "hint: ";
+pub const HINT_FALSE_POSITIVE: &str = "finding wrong? one-off or accepted: add kibitzer:ignore <rule> -- <why> above the line; a check that is wrong in general: report it (";
+pub const HINT_FALSE_POSITIVE_CLOSE: &str = ")";
+pub const HINT_NEEDS: &str = " needs ";
+pub const HINT_IN: &str = " in ";
+/// Where an idle opt-in check's reason points for how to enable it properly.
+pub const OPT_IN_DOC_URL: &str =
+    "https://github.com/tstapler/kibitzer/blob/master/docs/rust-parity.md#opt-in";
+/// File that holds the `architecture` keys an idle opt-in check reads.
+pub const OPT_IN_CONFIG_FILE: &str = ".kibitzer/inspect.json";
+/// Longest summary line, in characters; keeps producer names, `+N more ran with no findings`
+/// and one idle enabled opt-in check (measured 295; a default run is 246).
+pub const MAX_NOTE_CHARS: usize = 320;
 
 pub const GROUP_PLANNED: &str = "not built yet";
 pub const GROUP_NOT_APPLICABLE: &str = "not applicable";
-pub const GROUP_OPT_IN_OFF: &str = "opt-in off";
+/// `<K> opt-in check(s) available but off (enable: ...)`: "off" is spelled out so the count
+/// cannot be misread as a finding count. No class list: readers took it as a partial list of
+/// check names and read `duplicate-code` (on by default) as off.
+pub const GROUP_OPT_IN_OFF_NOUN: &str = "opt-in check";
+pub const GROUP_OPT_IN_OFF_TAIL: &str = "available but off";
+pub const NOTE_ENABLE_HINT: &str = "(enable: kibitzer check enable <name>)";
+/// Per-check outcomes inside the enabled opt-in group.
+pub const OUTCOME_RAN: &str = "ran";
+pub const OUTCOME_DID_NOT_RUN_OPEN: &str = "did not run: ";
+/// Enabled opt-in checks that ran with nothing to check (config empty); the hint line names
+/// the config key.
+pub const GROUP_ENABLED_IDLE: &str = "enabled but idle";
 pub const GROUP_DISABLED: &str = "disabled";
 pub const GROUP_NOT_RUN: &str = "not run here";
 pub const GROUP_UNMAPPED: &str = "unclassified";
@@ -359,22 +399,32 @@ pub const GROUP_SKIPPED: &str = "skipped files";
 pub const GROUP_ENABLED_OPT_IN: &str = "enabled opt-in";
 pub const GROUP_NEW_DEFAULT_OPEN: &str = "new default in ";
 
-/// The place a user reads what the note's labels mean, pinned to the running release.
-pub fn details_url() -> String {
-    format!(
-        "https://github.com/tstapler/kibitzer/blob/v{}/docs/rust-parity.md",
-        env!("CARGO_PKG_VERSION")
-    )
-}
-
 /// Checks promoted to a Rust default, as `(check, release tag)`; Task 1.9d fills it.
 pub const PROMOTED_IN: &[(&str, &str)] = &[];
 
+/// The release tag of `name`'s promotion while the running crate is on that tag's minor line.
 pub fn promoted_in(name: &str) -> Option<&'static str> {
-    PROMOTED_IN
+    promoted_tag(PROMOTED_IN, env!("CARGO_PKG_VERSION"), name)
+}
+
+/// Stateless: no per-user storage, so the marker shows for the whole `major.minor` line.
+pub(super) fn promoted_tag(
+    table: &[(&'static str, &'static str)],
+    running: &str,
+    name: &str,
+) -> Option<&'static str> {
+    table
         .iter()
-        .find(|(n, _)| *n == name)
+        .find(|(n, tag)| *n == name && same_minor_line(tag, running))
         .map(|(_, tag)| *tag)
+}
+
+fn same_minor_line(tag: &str, running: &str) -> bool {
+    let minor = |v: &str| {
+        let mut parts = v.trim_start_matches('v').split('.');
+        Some((parts.next()?.to_string(), parts.next()?.to_string()))
+    };
+    matches!((minor(tag), minor(running)), (Some(a), Some(b)) if a == b)
 }
 
 /// Whole-repo-style checks that cannot run from a single-file entry point even though they

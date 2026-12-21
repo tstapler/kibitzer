@@ -1,0 +1,367 @@
+//! `kibitzer explain <check>` and `kibitzer explain rust` (Task 1.9e): the offline docs
+//! pointer for users without a checkout. Everything printed derives from the parity tables
+//! and the closed label set, so it always matches the installed binary.
+
+use crate::config::{Config, known_check_names, nearest_name};
+use crate::rust_parity::{
+    Coverage, Detail, Label, STATUS_LABELS, alias_of, coverage_for, find_checker_row,
+    optin_snippet, status_for,
+};
+
+pub const EXIT_OK: u8 = 0;
+pub const EXIT_UNKNOWN: u8 = 1;
+
+/// The topic that prints the overview the Rust summary line points at.
+pub const TOPIC_RUST: &str = "rust";
+
+/// Checks that have a `docs/<name>-false-positives.md`; a test keeps it equal to the files.
+const FALSE_POSITIVE_DOCS: &[&str] = &[
+    "comment-quality",
+    "duplicate-code-cross-file",
+    "duplicate-code",
+    "extract-variable",
+    "file-complexity",
+    "file-complexity-rust",
+    "go-blank-imports",
+    "go-encapsulate-collection",
+    "go-encapsulate-variable",
+    "go-error-context",
+    "go-ignored-error",
+    "go-primitive-obsession",
+    "go-type-switch-clustering",
+    "introduce-special-case",
+    "markdown-link-integrity",
+    "parameter-object",
+    "primitive-obsession-rust",
+    "pull-up-constructor-body",
+    "pull-up-field",
+    "pull-up-method",
+    "push-down-field",
+    "push-down-method",
+    "rust-error-context",
+    "rust-ignored-error",
+    "sentinel-return",
+    "sentinel-return-rust",
+    "single-call-site-delegation",
+    "split-loop",
+    "split-loop-rust",
+    "test-no-assertion-rust",
+];
+
+/// Last line of every `explain <check>` output: when to report and when to ignore.
+pub const REPORT_VS_IGNORE: &str = "Finding wrong? If the check is wrong in general, use report_false_positive (MCP, or see docs/reporting-false-positives.md); if this one site is acceptable, add a `kibitzer:ignore <check> -- <why>` comment above it.";
+
+/// The tag-pinned doc URL for a check that has a false-positive doc.
+#[allow(dead_code)] // first caller is `checkers::rust_errors`, which no sibling uses yet
+pub(crate) fn false_positive_doc_url(name: &str) -> Option<String> {
+    FALSE_POSITIVE_DOCS.contains(&name).then(|| docs_url(name))
+}
+
+fn docs_url(name: &str) -> String {
+    format!(
+        "https://github.com/tstapler/kibitzer/blob/v{}/docs/{name}-false-positives.md",
+        env!("CARGO_PKG_VERSION")
+    )
+}
+
+fn label_meaning(label: Label) -> &'static str {
+    match label {
+        Label::Supported => "on by default and fires on Rust",
+        Label::SupportedOptInEnabled => "opt-in and enabled in this repo's config",
+        Label::OptInOff => "works on Rust; add it to your config to turn it on",
+        Label::Disabled => "turned off by `disabled` in this repo's config",
+        Label::NotApplicable => "no Rust equivalent; the reason is given",
+        Label::Planned => "work is tracked in the linked issue",
+        Label::PlannedUnapproved => "planned, but the owner has not approved the work yet",
+        Label::Unmapped => "a plugin or `command` check with no Rust parity record",
+    }
+}
+
+/// Every name `explain` resolves: the registry plus checks named in the effective config.
+fn resolvable(config: &Config) -> Vec<String> {
+    let mut names = known_check_names();
+    names.extend(config.checks.iter().map(|c| c.name.clone()));
+    names.sort();
+    names.dedup();
+    names
+}
+
+/// Output lines and exit code for `kibitzer explain <topic>`.
+pub fn explain(topic: &str, config: &Config) -> (u8, Vec<String>) {
+    if topic == TOPIC_RUST {
+        return (EXIT_OK, rust_overview());
+    }
+    let names = resolvable(config);
+    if !names.iter().any(|n| n == topic) {
+        let hint = nearest_name(topic, &names)
+            .map(|n| format!("; did you mean \"{n}\"?"))
+            .unwrap_or_default();
+        return (
+            EXIT_UNKNOWN,
+            vec![format!(
+                "unknown check \"{topic}\"{hint}. Run `kibitzer check list` to see check names, or `kibitzer explain rust` for the overview."
+            )],
+        );
+    }
+    (EXIT_OK, check_page(topic, config))
+}
+
+fn check_page(name: &str, config: &Config) -> Vec<String> {
+    let state_of = |n: &str| crate::rust_coverage::state_in(config, n);
+    let status = status_for(name, &state_of);
+    let mut out = vec![
+        name.to_string(),
+        format!("Rust status: {}", status.render()),
+    ];
+    out.extend(rust_name_line(name));
+    if let Detail::Reason(reason) = &status.detail {
+        out.push(format!("Why: {reason}"));
+    }
+    out.extend(default_lines(name));
+    out.extend(suppress_lines(name));
+    let doc_owner = FALSE_POSITIVE_DOCS.iter().find(|d| **d == name);
+    out.push(match doc_owner {
+        Some(_) => format!("false-positive doc: {}", docs_url(name)),
+        None => "false-positive doc: none yet".to_string(),
+    });
+    out.push(REPORT_VS_IGNORE.replace("<check>", name));
+    out
+}
+
+fn rust_name_line(name: &str) -> Option<String> {
+    let row_name = find_checker_row(name).and_then(|(_, r)| r.rust_name);
+    match (alias_of(name), row_name) {
+        (Some(sibling), _) => Some(format!("Rust name: {sibling}")),
+        (None, Some(rn)) if rn != name => Some(format!("Rust name: {rn}")),
+        (None, Some(_)) => Some("Rust name: same name (this check covers Rust itself)".into()),
+        (None, None) if matches!(coverage_for(name), Coverage::NotApplicable(_)) => {
+            Some("Rust name: (no Rust equivalent)".into())
+        }
+        (None, None) => None,
+    }
+}
+
+fn default_lines(name: &str) -> Vec<String> {
+    match coverage_for(name) {
+        Coverage::OptIn => {
+            let mut out = vec![
+                "Default: off (opt-in)".to_string(),
+                format!("Enable: kibitzer check enable {name}"),
+            ];
+            if let Some(snippet) = optin_snippet(name) {
+                out.push("Or add this to .kibitzer/inspect.json:".into());
+                out.extend(snippet.lines().map(|l| format!("  {l}")));
+            }
+            out
+        }
+        Coverage::Supported => vec!["Default: on".into()],
+        Coverage::Unmapped => {
+            vec!["Default: not classified for Rust (plugin or `command` check)".into()]
+        }
+        Coverage::Planned { .. } | Coverage::NotApplicable(_) => {
+            vec!["Default: nothing to enable for Rust".into()]
+        }
+    }
+}
+
+fn suppress_lines(name: &str) -> Vec<String> {
+    let mut out = vec!["Suppress:".to_string()];
+    if crate::check_enable::is_model_level(name) {
+        out.push("  one site: not available for whole-repo checks yet".into());
+        out.push(format!(
+            "  whole check: kibitzer check disable {name} (turns it off for every language)"
+        ));
+    } else {
+        out.push(format!(
+            "  one site: add `kibitzer:ignore {name} -- <why>` above the flagged line"
+        ));
+        out.push(format!(
+            "  whole check: kibitzer check disable {name}, or list it under \"disabled\" in .kibitzer/inspect.json"
+        ));
+    }
+    out
+}
+
+fn rust_overview() -> Vec<String> {
+    let mut out = vec![
+        "kibitzer and Rust".to_string(),
+        "Every Rust run prints one `note: Rust:` line saying how much was checked. It counts checks that ran, so `0 Rust findings` means those checks found nothing, not that every possible smell was ruled out.".into(),
+        String::new(),
+        "Status labels (one per check):".into(),
+    ];
+    out.extend(
+        Label::ALL
+            .iter()
+            .map(|l| format!("  {}: {}", STATUS_LABELS[*l as usize], label_meaning(*l))),
+    );
+    out.extend([
+        String::new(),
+        "What the counts mean:".into(),
+        "  checks ran / findings: Rust checks that ran on these files, and how many findings they reported".into(),
+        "  not built yet: Planned checks with no Rust version yet".into(),
+        "  not applicable: checks with no Rust equivalent (the reason is shown by `kibitzer explain <check>`)".into(),
+        "  opt-in checks available but off: built for Rust but not enabled in this repo".into(),
+        "  not run here: a Rust check that could not run in this invocation (the reason is shown)".into(),
+        String::new(),
+        "See every check and its status: kibitzer check list --language rust".into(),
+        "Enable an opt-in check: kibitzer check enable <name> (add --dry-run to preview)".into(),
+        "Explain one check: kibitzer explain <check>".into(),
+        "Suppress: `kibitzer:ignore <check> -- <why>` for one site, `kibitzer check disable <name>` for a whole check. Whole-repo model checks (parameter-object, pull-up-method, lcom, god-class, extract-superclass) take a `scope` entry such as \"!**/*.rs\" to skip Rust, but not a kibitzer:ignore comment; see docs/suppressing-checks.md.".into(),
+        "Wrong finding? A check that is wrong in general: report_false_positive (docs/reporting-false-positives.md). One site that is fine: kibitzer:ignore.".into(),
+    ]);
+    out
+}
+
+#[cfg(test)]
+#[allow(non_snake_case)]
+mod tests {
+    use super::*;
+
+    fn defaults() -> Config {
+        Config {
+            checks: crate::config::default_checks(),
+            ..Default::default()
+        }
+    }
+
+    fn text(lines: &[String]) -> String {
+        lines.join("\n")
+    }
+
+    #[test]
+    fn explain_should_Resolve_When_NameIsAnyRegisteredCheck() {
+        let config = defaults();
+        let names = known_check_names();
+        assert!(!names.is_empty());
+        for name in &names {
+            let (code, lines) = explain(name, &config);
+            assert_eq!(code, EXIT_OK, "{name}: {lines:?}");
+            let body = text(&lines);
+            assert!(
+                Label::ALL.iter().any(|l| body.contains(l.as_str())),
+                "{name}: no closed label in {body}"
+            );
+            assert!(lines.last().unwrap().contains("report_false_positive"));
+            assert!(lines.last().unwrap().contains("kibitzer:ignore"));
+        }
+    }
+
+    #[test]
+    fn explain_should_BeAscii_When_AnyTopic() {
+        let config = defaults();
+        let mut topics = known_check_names();
+        topics.push(TOPIC_RUST.to_string());
+        for topic in topics {
+            let (_, lines) = explain(&topic, &config);
+            let body = text(&lines);
+            assert!(body.is_ascii(), "{topic}: non-ASCII output");
+            assert!(!body.contains('\u{1b}'), "{topic}: ANSI escape");
+        }
+    }
+
+    #[test]
+    fn explain_should_LabelUnmapped_When_CheckIsPluginOrCommand() {
+        let mut config = defaults();
+        let mut extra = config.checks[0].clone();
+        extra.name = "my-company-lint".to_string();
+        config.checks.push(extra);
+        let (code, lines) = explain("my-company-lint", &config);
+        assert_eq!(code, EXIT_OK);
+        assert!(text(&lines).contains(Label::Unmapped.as_str()), "{lines:?}");
+        assert!(text(&lines).contains("false-positive doc: none yet"));
+    }
+
+    #[test]
+    fn explain_should_SuggestNearest_When_NameIsUnknown() {
+        let (code, lines) = explain("duplicate-code-fuzy", &defaults());
+        assert_eq!(code, EXIT_UNKNOWN);
+        assert!(
+            text(&lines).contains("did you mean \"duplicate-code-fuzzy\""),
+            "{lines:?}"
+        );
+        let (code, lines) = explain("zzzzzzzz", &defaults());
+        assert_eq!(code, EXIT_UNKNOWN);
+        assert!(!text(&lines).contains("did you mean"));
+    }
+
+    #[test]
+    fn explain_should_PrintEnableCommandAndSnippet_When_CheckIsOptIn() {
+        let (_, lines) = explain("duplicate-code-fuzzy", &defaults());
+        let body = text(&lines);
+        assert!(
+            body.contains("kibitzer check enable duplicate-code-fuzzy"),
+            "{body}"
+        );
+        assert!(body.contains("\"checks\""), "{body}");
+        assert!(body.contains(Label::OptInOff.as_str()), "{body}");
+    }
+
+    #[test]
+    fn explain_should_GiveReasonAndNoRustName_When_CheckIsNotApplicable() {
+        let (_, lines) = explain("remove-subclass", &defaults());
+        let body = text(&lines);
+        assert!(body.contains(Label::NotApplicable.as_str()), "{body}");
+        assert!(body.contains("(no Rust equivalent)"), "{body}");
+        assert!(body.contains("Why: "), "{body}");
+    }
+
+    #[test]
+    fn explain_should_NotPromiseRustScopeRoute_When_CheckIsModelLevel() {
+        let (_, lines) = explain("parameter-object", &defaults());
+        let body = text(&lines);
+        assert!(
+            body.contains("not available for whole-repo checks yet"),
+            "{body}"
+        );
+        assert!(!body.contains("!**/*.rs"), "{body}");
+    }
+
+    #[test]
+    fn explain_should_PinDocsUrlToVersionTag_When_FalsePositiveDocExists() {
+        let (_, lines) = explain("parameter-object", &defaults());
+        let want = format!(
+            "https://github.com/tstapler/kibitzer/blob/v{}/docs/parameter-object-false-positives.md",
+            env!("CARGO_PKG_VERSION")
+        );
+        assert!(text(&lines).contains(&want), "{lines:?}");
+        assert!(!text(&lines).contains("blob/master"));
+    }
+
+    #[test]
+    fn explain_rust_should_ListEveryLabelAndTheCommands_When_TopicIsRust() {
+        let (code, lines) = explain(TOPIC_RUST, &defaults());
+        assert_eq!(code, EXIT_OK);
+        let body = text(&lines);
+        for label in Label::ALL {
+            assert!(body.contains(label.as_str()), "missing {}", label.as_str());
+        }
+        for cmd in [
+            "kibitzer check list --language rust",
+            "kibitzer check enable <name>",
+            "kibitzer:ignore",
+            "report_false_positive",
+        ] {
+            assert!(body.contains(cmd), "missing {cmd}");
+        }
+    }
+
+    #[test]
+    fn false_positive_docs_should_EqualFilesOnDisk_When_ListIsCompared() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("docs");
+        let mut on_disk: Vec<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter_map(|e| {
+                e.file_name()
+                    .to_str()?
+                    .strip_suffix("-false-positives.md")
+                    .map(String::from)
+            })
+            .filter(|n| n != "reporting")
+            .collect();
+        on_disk.sort();
+        let mut listed: Vec<String> = FALSE_POSITIVE_DOCS.iter().map(|s| s.to_string()).collect();
+        listed.sort();
+        assert_eq!(listed, on_disk);
+    }
+}

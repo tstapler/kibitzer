@@ -689,6 +689,7 @@ mod tests {
             repo: None,
             session: None,
             file_hash: crate::false_positive::file_content_hash(&target),
+            language: None,
         };
         let reports = [report];
         let suppressed = stop_hook_findings_for_files(&dir, &files, &reports).unwrap();

@@ -524,10 +524,10 @@ pub struct Config {
     /// `checks` in the first place. See docs/suppressing-checks.md.
     #[serde(default)]
     pub disabled: Vec<String>,
-    /// Per-repo opt-in for the refactor write tools (`apply_split_refactor`, `verify_refactor`,
-    /// `revert_refactor`). Off unless the repo's own `.kibitzer/inspect.json` sets it.
+    /// Opt-out for the refactor write tools (`apply_refactor`, `apply_split_refactor`,
+    /// `verify_refactor`, `revert_refactor`). On unless a found config sets this to `false`.
     #[serde(default)]
-    pub allow_write_tools: bool,
+    pub allow_write_tools: Option<bool>,
     /// How much Rust coverage commentary a run prints: `off`, `summary` (default: one
     /// `note:` line) or `full` (one line per check that is not Supported for Rust). The
     /// `--notes` flag and the MCP `notes` parameter override it.
@@ -1021,6 +1021,8 @@ fn core_checks() -> Vec<Check> {
                 "**/*.rs",
                 "**/*.sh",
                 "**/*.bash",
+                // Vendored web-platform-tests: 94% of servo's findings, none actionable.
+                "!**/tests/wpt/**",
             ],
         ),
     ]
@@ -1319,7 +1321,7 @@ fn overlay_local(defaults: Vec<Check>, local: Config) -> Config {
 /// components/dependency rules are inherently repo-specific and have no sensible default.
 ///
 /// Callers that specifically need to know whether a real config file exists (e.g. to
-/// report "no architecture model configured", or the `allow_write_tools` gate) should use
+/// report "no architecture model configured") should use
 /// `find_config` directly instead; callers that need the source use
 /// [`find_effective_config_with`].
 pub fn find_effective_config(start: &Path) -> Result<(Config, PathBuf)> {
@@ -1362,7 +1364,7 @@ pub fn find_effective_config_with(
                 architecture: ArchitectureConfig::default(),
                 affected: AffectedConfig::default(),
                 disabled: Vec::new(),
-                allow_write_tools: false,
+                allow_write_tools: None,
                 notes: None,
             },
             start_dir(start),
@@ -1800,6 +1802,23 @@ mod tests {
         let merged = merge_checks(defaults, &local);
         assert!(!merged.iter().any(|c| c.name == "file-complexity"));
         assert!(merged.iter().any(|c| c.name == "file-complexity-rust"));
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn default_checks_should_ExcludeVendoredWpt_When_CrossFileDuplicateScoped() {
+        let check = default_checks()
+            .into_iter()
+            .find(|c| c.name == "duplicate-code-cross-file")
+            .unwrap();
+        assert!(crate::glob::matches_scope(
+            "components/script/dom/a.rs",
+            &check.scope
+        ));
+        assert!(!crate::glob::matches_scope(
+            "tests/wpt/tests/FileAPI/a.js",
+            &check.scope
+        ));
     }
 
     #[test]

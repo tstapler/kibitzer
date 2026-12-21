@@ -1238,3 +1238,100 @@ fn optin_snippet_should_BeAbsent_When_CheckIsNotOptIn() {
     assert_eq!(optin_snippet("lcom"), None);
     assert_eq!(optin_snippet("nope"), None);
 }
+
+// ---- Task 1.9g: Rust-scoped escape for whole-repo model checks ------------------------
+
+const PARAMETER_OBJECT_GO: &str = "package po\n\nfunc A(host string, port int, tls bool) {}\nfunc B(host string, port int, tls bool) {}\nfunc C(host string, port int, tls bool) {}\n";
+const PARAMETER_OBJECT_RUST: &str = "pub fn a(host: String, port: u16, tls: bool) {}\npub fn b(host: String, port: u16, tls: bool) {}\npub fn c(host: String, port: u16, tls: bool) {}\n";
+
+/// `[parameter-object]` lines a batch run prints for a repo with a Go and a Rust cluster and
+/// `scope` as the check's scope override.
+fn parameter_object_lines(scope: &str) -> Vec<String> {
+    let config = format!(
+        r#"{{"checks":[{{"name":"parameter-object","architecture_checker":"parameter-object","severity":"advisory","scope":[{scope}],"triggers":["batch"]}}]}}"#
+    );
+    let repo = TempRepo::new(
+        "rust-parity-scope-recipe",
+        &[
+            ("po.go", PARAMETER_OBJECT_GO),
+            ("src/lib.rs", PARAMETER_OBJECT_RUST),
+            (".kibitzer/inspect.json", &config),
+        ],
+    );
+    let (_, lines) = crate::run::run_batch_collect(
+        repo.root(),
+        "batch",
+        crate::inline_ignores::InlineIgnoreMode::Apply,
+        false,
+        None,
+    )
+    .unwrap();
+    lines
+        .into_iter()
+        .filter(|l| l.contains("[parameter-object]"))
+        .collect()
+}
+
+#[test]
+fn model_check_rust_scope_recipe_should_LeaveGoActive_When_RsExcluded() {
+    let lines = parameter_object_lines(r#""!**/*.rs""#);
+    assert!(lines.iter().any(|l| l.contains("po.go")), "{lines:?}");
+    assert!(lines.iter().all(|l| !l.contains(".rs")), "{lines:?}");
+}
+
+/// A whole-repo model check honors `scope`: excluding Go drops the Go finding and keeps Rust.
+#[test]
+fn model_check_scope_exclusion_should_FilterFindings_When_ScopeExcludesTheFile() {
+    let lines = parameter_object_lines(r#""!**/*.go""#);
+    assert!(lines.iter().all(|l| !l.contains("po.go")), "{lines:?}");
+    let unscoped = parameter_object_lines(r#""**/*""#);
+    assert!(unscoped.iter().any(|l| l.contains("po.go")), "{unscoped:?}");
+}
+
+#[test]
+fn promoted_tag_should_ShowMarker_When_RunningCrateIsOnPromotionMinorLine() {
+    use super::coverage::promoted_tag;
+    let table = [("import-cycles", "v0.2.0")];
+    assert_eq!(
+        promoted_tag(&table, "0.2.0", "import-cycles"),
+        Some("v0.2.0")
+    );
+    assert_eq!(
+        promoted_tag(&table, "0.2.7", "import-cycles"),
+        Some("v0.2.0")
+    );
+}
+
+#[test]
+fn promoted_tag_should_HideMarker_When_RunningCrateIsOnAnotherMinorOrMajorLine() {
+    use super::coverage::promoted_tag;
+    let table = [("import-cycles", "v0.2.0")];
+    assert_eq!(promoted_tag(&table, "0.1.30", "import-cycles"), None);
+    assert_eq!(promoted_tag(&table, "0.3.0", "import-cycles"), None);
+    assert_eq!(promoted_tag(&table, "1.2.0", "import-cycles"), None);
+}
+
+#[test]
+fn promoted_tag_should_ReturnNone_When_CheckNotPromotedOrVersionMalformed() {
+    use super::coverage::promoted_tag;
+    let table = [("import-cycles", "v0.2.0")];
+    assert_eq!(promoted_tag(&table, "0.2.0", "layering"), None);
+    assert_eq!(promoted_tag(&table, "garbage", "import-cycles"), None);
+}
+
+#[test]
+fn promoted_in_should_BeEmpty_When_NoCheckHasBeenPromoted() {
+    assert!(PROMOTED_IN.is_empty());
+    assert_eq!(promoted_in("rust-file-size"), None);
+}
+
+#[test]
+fn promoted_in_should_ListOnlyKnownChecks_When_TableHasEntries() {
+    for (name, tag) in PROMOTED_IN {
+        assert!(
+            find_checker_row(name).is_some(),
+            "{name} is not a known check"
+        );
+        assert!(tag.starts_with('v'), "{tag}");
+    }
+}

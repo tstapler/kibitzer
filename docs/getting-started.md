@@ -65,8 +65,9 @@ Which config kibitzer uses, in priority order:
    defaults` so the result isn't mistaken for a repo-tuned run.
 
 A found or explicit config *overlays* the defaults (see
-`docs/suppressing-checks.md`). `--config` never unlocks the MCP write tools:
-they stay gated on a walk-found config with `allow_write_tools` set.
+`docs/suppressing-checks.md`). The MCP write tools work with no config; a
+walk-found config turns them off with `"allow_write_tools": false` (`--config`
+is not consulted for this).
 
 ## 3. Register the `PostToolUse` hook
 

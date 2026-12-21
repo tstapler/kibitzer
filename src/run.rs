@@ -159,7 +159,7 @@ pub fn run_batch(
 /// returns whether any check hit a genuine blocking failure, plus every rendered report
 /// line in print order (see `report_lines`).
 #[cfg(test)]
-fn run_batch_collect(
+pub(crate) fn run_batch_collect(
     dir: &Path,
     trigger: &str,
     mode: InlineIgnoreMode,
@@ -202,6 +202,7 @@ fn run_batch_collect_noted(
     let mut any_dismissible = false;
 
     let files = walk_and_collect_files(dir)?;
+    let dup_index_session = crate::checkers::duplicate_cross_file_checker::BatchSession::begin();
     let mut record = DispatchRecord::new(Entry::Batch);
     for file in &files {
         record.add_rust_file(&display_rel(&repo_root, file));
@@ -288,6 +289,7 @@ fn run_batch_collect_noted(
         }
     }
 
+    dup_index_session.finish()?;
     let notes_at_end = if include_coverage_note {
         note_lines(&record, &notes_config, notes)
     } else {

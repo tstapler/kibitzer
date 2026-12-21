@@ -879,7 +879,9 @@ impl KibitzerServer {
         description = "File a suspected false-positive report for a kibitzer check: a check that \
                         fired on an edit which, on inspection, didn't actually introduce (or \
                         doesn't actually contain) the problem the check claims. Do not use this \
-                        for a check you simply disagree with on a genuine hit. Queues the report \
+                        for a check you simply disagree with on a genuine hit, and not for one \
+                        site you decided is acceptable: use a `kibitzer:ignore <check> -- <why>` \
+                        comment for that. Queues the report \
                         locally (~/.local/share/kibitzer/false-positive-reports.jsonl by default) \
                         for later triage into docs/<check_name>-false-positives.md — see \
                         docs/reporting-false-positives.md. Use `kibitzer check false-positives \
@@ -899,17 +901,11 @@ impl KibitzerServer {
             repo: req.0.repo,
             session: req.0.session,
             file_hash: crate::false_positive::file_content_hash(std::path::Path::new(&file)),
+            language: crate::false_positive::language_for_file(std::path::Path::new(&file)),
         };
         let path = crate::false_positive::default_queue_path();
         match crate::false_positive::append_report(&path, &report) {
-            Ok(()) => format!(
-                "queued false-positive report for `{}` at {}. Run `kibitzer check \
-                 false-positives list` to review queued reports before triaging them into \
-                 docs/{}-false-positives.md.",
-                report.check_name,
-                path.display(),
-                report.check_name,
-            ),
+            Ok(()) => crate::false_positive::confirmation(&report, &path),
             Err(e) => format!("error queuing false-positive report: {e}"),
         }
     }
@@ -1368,14 +1364,16 @@ impl KibitzerServer {
         description = "Apply a RefactorPlan from plan_refactor atomically: a stale plan (any \
                         touched file changed since planning) is rejected before any write; after \
                         the writes `go build ./...` and `go vet ./...` run and a failure rolls \
-                        everything back, returning the command output as the error."
+                        everything back, returning the command output as the error. Disabled only by \
+                        \"allow_write_tools\": false in .kibitzer/inspect.json."
     )]
     async fn apply_refactor(&self, req: Parameters<ApplyRefactorRequest>) -> String {
         let req = req.0;
-        let repo_root = match Self::resolve_repo_root(&PathBuf::from(&req.path)) {
-            Ok(r) => r,
-            Err(e) => return json_error(e),
-        };
+        let path = absolute_existing_prefix(Path::new(&req.path));
+        let repo_root = find_repo_root(&path);
+        if let Some(refusal) = Self::refuse_if_write_tools_disabled(&path).await {
+            return refusal;
+        }
         let applied = tokio::task::spawn_blocking(move || {
             crate::refactor::apply::apply_plan(
                 &repo_root,
@@ -1699,8 +1697,8 @@ impl KibitzerServer {
     #[tool(
         description = "Apply a plan from plan_split_refactor atomically and run its verification \
                         (auto-rolls back if verification fails); changes are staged, not \
-                        committed. Requires allow_write_tools: true in the repo's \
-                        .kibitzer/inspect.json. Refuses unknown/stale plans, dirty trees and \
+                        committed. Disabled only by \"allow_write_tools\": false in the \
+                        repo's .kibitzer/inspect.json. Refuses unknown/stale plans, dirty trees and \
                         paths locked by another session's plan."
     )]
     async fn apply_split_refactor(&self, req: Parameters<PlanIdRequest>) -> String {
@@ -1713,7 +1711,7 @@ impl KibitzerServer {
 
     #[tool(
         description = "Re-run the verification steps of an applied plan without re-applying it. \
-                        Requires allow_write_tools: true in .kibitzer/inspect.json."
+                        Disabled only by \"allow_write_tools\": false in .kibitzer/inspect.json."
     )]
     async fn verify_refactor(&self, req: Parameters<PlanIdRequest>) -> String {
         self.write_tool(req.0, |repo, id| {
@@ -1725,8 +1723,8 @@ impl KibitzerServer {
 
     #[tool(
         description = "Restore the pre-apply state of an applied plan's files while they are \
-                        uncommitted and unmodified since apply. Requires allow_write_tools: true \
-                        in .kibitzer/inspect.json."
+                        uncommitted and unmodified since apply. Disabled only by \
+                        \"allow_write_tools\": false in .kibitzer/inspect.json."
     )]
     async fn revert_refactor(&self, req: Parameters<PlanIdRequest>) -> String {
         self.write_tool(req.0, |repo, id| {
@@ -1739,6 +1737,34 @@ impl KibitzerServer {
             })
         })
         .await
+    }
+}
+
+/// `path` made absolute with symlinks resolved, so the opt-out walk and the `.git` root search
+/// start from the same real location: the longest existing prefix is canonicalized and any
+/// not-yet-existing tail is re-appended. Falls back to the input if nothing resolves.
+fn absolute_existing_prefix(path: &Path) -> PathBuf {
+    let mut tail = Vec::new();
+    let mut head = if path.as_os_str().is_empty() {
+        PathBuf::from(".")
+    } else {
+        path.to_path_buf()
+    };
+    loop {
+        if let Ok(real) = std::fs::canonicalize(&head) {
+            return tail.iter().rev().fold(real, |acc, c| acc.join(c));
+        }
+        match (head.file_name().map(|n| n.to_owned()), head.parent()) {
+            (Some(name), Some(parent)) => {
+                tail.push(name);
+                head = if parent.as_os_str().is_empty() {
+                    PathBuf::from(".")
+                } else {
+                    parent.to_path_buf()
+                };
+            }
+            _ => return path.to_path_buf(),
+        }
     }
 }
 
@@ -1788,39 +1814,38 @@ struct PlanIdRequest {
 }
 
 impl KibitzerServer {
-    /// Shared gate for the write tools: only the repo's own `.kibitzer/inspect.json`
-    /// (not a global config) can enable them.
+    /// `Some(error json)` only when the nearest `.kibitzer/inspect.json` found walking up from
+    /// the requested path (a sub-directory's, the repo's or an ancestor's) sets `allow_write_tools: false`, or the config can't be parsed. No config
+    /// at all means writes are allowed.
+    async fn refuse_if_write_tools_disabled(requested_path: &Path) -> Option<String> {
+        let start = requested_path.to_path_buf();
+        let enabled = tokio::task::spawn_blocking(move || match find_config(&start) {
+            Ok(Some((c, _))) => c.allow_write_tools != Some(false),
+            Ok(None) => true,
+            Err(_) => false,
+        })
+        .await
+        .unwrap_or(false);
+        (!enabled).then(|| {
+            refactor_error_json(
+                "write_tools_disabled",
+                "write tools are disabled by \"allow_write_tools\": false in .kibitzer/inspect.json (or that file failed to parse)".into(),
+            )
+        })
+    }
+
+    /// Shared gate for the write tools. The write root is the `.git` root of the requested
+    /// path, never the directory a config was found in, so an ancestor's config cannot widen it.
     async fn write_tool<F>(&self, req: PlanIdRequest, f: F) -> String
     where
         F: FnOnce(&Path, &str) -> Result<serde_json::Value, crate::refactor_split::RefactorError>
             + Send
             + 'static,
     {
-        let repo_root = match Self::resolve_repo_root(Path::new(&req.path)) {
-            Ok(r) => r,
-            Err(e) => return json_error(e),
-        };
-        // Only the repo's own config may enable writes; a parent directory's must not.
-        let enabled = {
-            let root = repo_root.clone();
-            let start = PathBuf::from(&req.path);
-            tokio::task::spawn_blocking(move || match find_config(&root) {
-                // The config must sit at the requested path's own repo root, not an ancestor's.
-                Ok(Some((c, dir))) => {
-                    c.allow_write_tools
-                        && std::fs::canonicalize(&dir).ok()
-                            == std::fs::canonicalize(find_repo_root(&start)).ok()
-                }
-                _ => false,
-            })
-            .await
-            .unwrap_or(false)
-        };
-        if !enabled {
-            return refactor_error_json(
-                "opt_in_required",
-                "write tools are disabled; set \"allow_write_tools\": true in this repo's .kibitzer/inspect.json".into(),
-            );
+        let path = absolute_existing_prefix(Path::new(&req.path));
+        let repo_root = find_repo_root(&path);
+        if let Some(refusal) = Self::refuse_if_write_tools_disabled(&path).await {
+            return refusal;
         }
         let id = req.plan_id;
         match tokio::task::spawn_blocking(move || f(&repo_root, &id)).await {
@@ -4177,7 +4202,12 @@ mod tests {
                 line.starts_with("import-cycles: Opt-in (off by default)"),
                 "{line}"
             );
-            assert!(lines.last().unwrap().contains("docs/rust-parity.md#opt-in"));
+            assert!(
+                lines
+                    .iter()
+                    .any(|l| l.contains("docs/rust-parity.md#opt-in")),
+                "{lines:?}"
+            );
         }
 
         #[tokio::test]
@@ -4216,7 +4246,7 @@ mod tests {
             for label in Label::ALL {
                 let out = list(&repo, None, Some(label.slug())).await;
                 for line in section_lines(&out) {
-                    if line.starts_with("see ") {
+                    if line.starts_with("see ") || line == crate::rust_parity::PLANNED_LEGEND {
                         continue;
                     }
                     assert!(line.contains(&format!(": {}", label.as_str())), "{line}");
@@ -4238,7 +4268,30 @@ mod tests {
 
         const MAGIC: &str = "fn f() {\n    g(86400);\n    g(86400);\n    g(86400);\n}\n";
 
+        /// `run_checks` loads the plugin registry from `$XDG_DATA_HOME`; pin it to an empty
+        /// directory under the shared lock so a concurrent plugin test's registry (or the
+        /// developer's real one) cannot add a `[skipped]` plugin line.
+        #[allow(clippy::await_holding_lock)] // single-threaded test runtime; lock spans the run
         async fn run(repo: &TempRepo, rel: &str, notes: Option<NotesMode>) -> String {
+            let _lock = crate::plugin::XDG_DATA_HOME_LOCK
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            let xdg = tmp_dir("run-note-xdg");
+            struct Restore(Option<String>);
+            impl Drop for Restore {
+                fn drop(&mut self) {
+                    // SAFETY: runs while `_lock` (declared first, dropped last) is still held.
+                    unsafe {
+                        match &self.0 {
+                            Some(v) => std::env::set_var("XDG_DATA_HOME", v),
+                            None => std::env::remove_var("XDG_DATA_HOME"),
+                        }
+                    }
+                }
+            }
+            let _restore = Restore(std::env::var("XDG_DATA_HOME").ok());
+            // SAFETY: `_lock` serializes every test that touches this env var.
+            unsafe { std::env::set_var("XDG_DATA_HOME", &xdg) };
             KibitzerServer::new()
                 .run_checks(Parameters(RunChecksRequest {
                     file_path: repo.root().join(rel).display().to_string(),
@@ -4578,12 +4631,12 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn parent_directory_opt_in_does_not_enable_write_tools() {
-        let parent = tmp_dir("refactor-optin-parent");
+    async fn parent_directory_opt_out_disables_write_tools() {
+        let parent = tmp_dir("refactor-optout-parent");
         std::fs::create_dir_all(parent.join(".kibitzer")).unwrap();
         std::fs::write(
             parent.join(".kibitzer/inspect.json"),
-            r#"{"allow_write_tools": true}"#,
+            r#"{"allow_write_tools": false}"#,
         )
         .unwrap();
         let repo = parent.join("child");
@@ -4595,7 +4648,7 @@ mod tests {
             }))
             .await;
         let v: serde_json::Value = serde_json::from_str(&out).unwrap();
-        assert_eq!(v["code"], "opt_in_required", "{out}");
+        assert_eq!(v["code"], "write_tools_disabled", "{out}");
     }
 
     #[tokio::test]
@@ -4716,10 +4769,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn write_tools_are_inert_without_opt_in() {
-        let dir = tmp_dir("refactor-optin");
+    async fn write_tools_are_inert_when_opted_out() {
+        let dir = tmp_dir("refactor-optout");
         std::fs::create_dir_all(dir.join(".kibitzer")).unwrap();
-        std::fs::write(dir.join(".kibitzer/inspect.json"), "{}").unwrap();
+        std::fs::write(
+            dir.join(".kibitzer/inspect.json"),
+            r#"{"allow_write_tools": false}"#,
+        )
+        .unwrap();
         std::fs::write(dir.join("keep.txt"), "x").unwrap();
         let server = KibitzerServer::new();
         let out = server
@@ -4729,13 +4786,159 @@ mod tests {
             }))
             .await;
         let v: serde_json::Value = serde_json::from_str(&out).unwrap();
-        assert_eq!(v["code"], "opt_in_required", "{out}");
+        assert_eq!(v["code"], "write_tools_disabled", "{out}");
         assert!(v["error"].as_str().unwrap().contains("allow_write_tools"));
         assert_eq!(std::fs::read_to_string(dir.join("keep.txt")).unwrap(), "x");
         assert_eq!(
             std::fs::read_dir(&dir).unwrap().count(),
             2,
             "no files created"
+        );
+    }
+
+    fn empty_plan() -> crate::refactor::RefactorPlan {
+        crate::refactor::RefactorPlan {
+            id: "empty".into(),
+            operation: crate::refactor::RefactorOperation {
+                kind: crate::refactor::OperationKind::MoveFiles,
+                source_package: "example.com/a".into(),
+                target_package: "example.com/b".into(),
+                files: vec![],
+            },
+            edits: vec![],
+            verification_cmds: vec![],
+            touched: vec![],
+            warnings: vec![],
+        }
+    }
+
+    async fn apply_refactor_code(config: Option<&str>) -> Option<String> {
+        let dir = tmp_dir("apply-refactor-gate");
+        if let Some(c) = config {
+            std::fs::create_dir_all(dir.join(".kibitzer")).unwrap();
+            std::fs::write(dir.join(".kibitzer/inspect.json"), c).unwrap();
+        }
+        let out = KibitzerServer::new()
+            .apply_refactor(Parameters(ApplyRefactorRequest {
+                path: dir.display().to_string(),
+                plan: empty_plan(),
+            }))
+            .await;
+        std::fs::remove_dir_all(&dir).ok();
+        let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+        v["code"].as_str().map(String::from)
+    }
+
+    #[tokio::test]
+    #[allow(non_snake_case)]
+    async fn apply_refactor_should_Refuse_When_ConfigSetsAllowWriteToolsFalse() {
+        let code = apply_refactor_code(Some(r#"{"allow_write_tools": false}"#)).await;
+        assert_eq!(code.as_deref(), Some("write_tools_disabled"));
+    }
+
+    #[tokio::test]
+    #[allow(non_snake_case)]
+    async fn apply_refactor_should_NotRefuse_When_NoConfigOrKeyUnset() {
+        for config in [None, Some("{}"), Some(r#"{"allow_write_tools": true}"#)] {
+            let code = apply_refactor_code(config).await;
+            assert_ne!(code.as_deref(), Some("write_tools_disabled"), "{config:?}");
+        }
+    }
+
+    fn signed(mut plan: crate::refactor::RefactorPlan) -> crate::refactor::RefactorPlan {
+        plan.id = String::new();
+        plan.id =
+            crate::refactor_core::sha256_hex(serde_json::to_string(&plan).unwrap().as_bytes());
+        plan
+    }
+
+    #[tokio::test]
+    #[allow(non_snake_case)]
+    async fn write_root_should_StayAtGitRoot_When_AncestorHoldsTheConfig() {
+        let parent = tmp_dir("write-root-ancestor");
+        std::fs::create_dir_all(parent.join(".kibitzer")).unwrap();
+        std::fs::write(parent.join(".kibitzer/inspect.json"), "{}").unwrap();
+        let repo = parent.join("child");
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        let mut plan = empty_plan();
+        plan.touched = vec![crate::refactor::TouchedFile {
+            path: parent.join("other/x.go"),
+            sha256: "0".into(),
+        }];
+        let out = KibitzerServer::new()
+            .apply_refactor(Parameters(ApplyRefactorRequest {
+                path: repo.display().to_string(),
+                plan: signed(plan),
+            }))
+            .await;
+        // Passed the integrity check and the opt-out gate; refused only because the root is
+        // the child repo, not the ancestor that holds the config.
+        assert!(out.contains("is outside the repository"), "{out}");
+    }
+
+    #[tokio::test]
+    #[allow(non_snake_case)]
+    async fn write_tools_should_Refuse_When_SubdirectoryConfigOptsOut() {
+        let repo = tmp_dir("optout-subdir");
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        std::fs::create_dir_all(repo.join("sub/.kibitzer")).unwrap();
+        std::fs::write(
+            repo.join("sub/.kibitzer/inspect.json"),
+            r#"{"allow_write_tools": false}"#,
+        )
+        .unwrap();
+        let sub = repo.join("sub").display().to_string();
+        let server = KibitzerServer::new();
+        let applied = server
+            .apply_refactor(Parameters(ApplyRefactorRequest {
+                path: sub.clone(),
+                plan: signed(empty_plan()),
+            }))
+            .await;
+        let reverted = server
+            .revert_refactor(Parameters(PlanIdRequest {
+                path: sub,
+                plan_id: "abc123".into(),
+            }))
+            .await;
+        for out in [applied, reverted] {
+            assert!(out.contains("write_tools_disabled"), "{out}");
+        }
+    }
+
+    #[tokio::test]
+    #[allow(non_snake_case)]
+    async fn write_tools_should_Refuse_When_PathIsSymlinkIntoOptedOutRepo() {
+        let base = tmp_dir("optout-symlink");
+        let repo = base.join("repoA");
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        std::fs::create_dir_all(repo.join("sub")).unwrap();
+        std::fs::create_dir_all(repo.join(".kibitzer")).unwrap();
+        std::fs::write(
+            repo.join(".kibitzer/inspect.json"),
+            r#"{"allow_write_tools": false}"#,
+        )
+        .unwrap();
+        let link = base.join("linkA");
+        std::os::unix::fs::symlink(repo.join("sub"), &link).unwrap();
+        let out = KibitzerServer::new()
+            .revert_refactor(Parameters(PlanIdRequest {
+                path: link.display().to_string(),
+                plan_id: "abc123".into(),
+            }))
+            .await;
+        assert!(out.contains("write_tools_disabled"), "{out}");
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn absolute_existing_prefix_should_ResolveRelativeAndMissingTail() {
+        let cwd = std::env::current_dir().unwrap().canonicalize().unwrap();
+        assert_eq!(absolute_existing_prefix(Path::new(".")), cwd);
+        assert_eq!(absolute_existing_prefix(Path::new("")), cwd);
+        assert_eq!(
+            absolute_existing_prefix(Path::new("no/such/x.go")),
+            cwd.join("no/such/x.go")
         );
     }
 }

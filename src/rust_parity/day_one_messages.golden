@@ -1,0 +1,14 @@
+== duplicate-code
+24: 6-line block repeated 3 times (lines 4, 14, 24) — consider extracting a shared function
+== duplicate-code-fuzzy
+20: 6-line block repeated 3 times, differing only by "active" vs "closed" vs "pending", "active" vs "closed" vs "pending" (lines 2, 11, 20) — consider extracting a shared function parameterized on the differing value
+== rust-file-size
+600: [file-size] file spans 600 lines (over 500) — consider splitting it into smaller files
+== syntax-rules-rust
+2: [replace-magic-literal] numeric literal 86400 appears 3 times (also lines 3, 4) — consider extracting a named constant
+== comment-quality-rust
+1: [verbose-comment] contains "seamlessly" — state the fact instead of reaching for marketing language
+1: [verbose-comment] contains "robust" — state the fact instead of reaching for marketing language
+1: [verbose-comment] contains "leverages" — say what actually happens instead of a vaguer synonym
+== inline-ignore
+1: [ignore-syntax] kibitzer:ignore needs a rule id. Write: kibitzer:ignore <rule> -- <why>

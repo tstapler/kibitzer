@@ -18,6 +18,8 @@ A Rust project gets these checks with no configuration, because their scope incl
 - `comment-quality-rust`: comments that restate code, marketing language, commented-out code.
 - `duplicate-code` and `duplicate-code-cross-file`: repeated function bodies, in one file or across files.
 - `inline-ignore`: malformed or unknown `kibitzer:ignore` directives.
+- `primitive-obsession-rust`, `file-complexity-rust`, `sentinel-return-rust`, `rust-ignored-error`, `rust-error-context`, `split-loop-rust` and `test-no-assertion-rust`: the Rust ports of the Go checks of the same family.
+- `api-compat-rust`: breaking changes to public Rust API between a file's base and edited version.
 
 <a id="opt-in"></a>
 
@@ -191,15 +193,118 @@ bare `note:` line; `kibitzer check list --language rust --json` prints one objec
 with a `status` keyword (never the label text). Set `notes` to `off`, `summary` or `full` in
 `.kibitzer/inspect.json`, or pass `--notes`.
 
-The one-line `note:` summary reports only what a Rust author can act on: the checks that ran,
-their findings, opt-in checks available to enable, checks disabled or not run, and the
-`kibitzer check list --language rust` pointer. The "not built yet" and "not applicable" counts
+The one-line `note:` summary reports only what a Rust author can act on: the checks that ran
+(named, the first six then `+N more`) with their findings, opt-in checks available to enable,
+checks disabled or not run, and two pointers: `kibitzer check list --language rust` for the full
+status list and a false-positive pointer (ignore one site with `kibitzer:ignore`, or report a
+general error at an absolute URL, since a repo-relative path does not resolve for a Homebrew
+install). For example (one line):
+
+```text
+note: Rust: 6 checks ran on 1 file (inline-ignore, duplicate-code, ...), 9 findings; 9 opt-in checks (architecture, duplicate-code) available but off (enable: kibitzer check enable <name>); all Rust checks: kibitzer check list --language rust; false positive? ignore one site: kibitzer:ignore <rule> -- <why>; report a general error: https://github.com/tstapler/kibitzer/blob/master/docs/reporting-false-positives.md
+```
+
+"N opt-in checks (architecture, duplicate-code) available but off" is a count of checks you
+could turn on, not findings; every opt-in row is an architecture check or `duplicate-code-fuzzy`.
+Once you enable an opt-in check, it is listed as `enabled opt-in: <name> (<outcome>)`, where the
+outcome is `ran, N findings` (it ran and found N), or `did not run: <reason>` (for example
+`no layers declared; declare architecture.layers in .kibitzer/inspect.json, see <url>` for
+`layering`, which has nothing to check until `architecture.layers` is set, or `single-file mode`
+when run on one file). The same next step applies to `component-deps`
+(`architecture.components`), `content-rules` (`architecture.content_rules`) and `naming-rules`
+(`architecture.naming_rules`). A check that ran with
+`0 findings` looked at your code and found nothing; it is not silently off. The "not built yet" and "not applicable" counts
 are left out of that line; `kibitzer check list --language rust` still lists every check with
 its status. A check configured under its registry name (for example `package-size`, the
 checker behind the default `go-package-size`) is classified as that default check rather than
 counted as unclassified.
 
+### Measured cost of the notes
+
+Measured 2026-12-20 with `hyperfine -N --warmup 5 --runs 60` on a release build of `238b217`
+(a 2-file Rust repo copied from ripgrep `crates/core`, default config; wall time of the whole
+process, so process start is included):
+
+| Command | Mean wall time |
+|---|---|
+| `kibitzer check list --language rust` | 2.3 ms (1.9 to 3.0) |
+| `kibitzer check list` (all checks) | 20.0 ms (18.3 to 61.8) |
+| `kibitzer explain rust` | 1.7 ms (100-run loop, not hyperfine) |
+| `kibitzer run --notes off .` | 123.2 ms (+/- 8.1) |
+| `kibitzer run --notes summary .` (default) | 124.2 ms (+/- 8.4) |
+| `kibitzer run --notes full .` | 126.6 ms (+/- 10.4) |
+
+The summary note costs about 1 ms and the full note about 3 ms on a 123 ms run, both inside the run-to-run
+spread, so the note formatting is not measurable against the checks themselves at this size. The cost
+was not measured on a large repo.
+
 <a id="suppress"></a>
+
+## Notes wording
+
+The `note:` line is checked with fresh readers, each shown one real line and asked what it
+means and what to do next. The wording constants in `src/rust_parity/coverage.rs` are
+PROVISIONAL until the formal gate (Task 1.9f) passes.
+
+- Round 1 (3 readers): P1 and P2 passed, P3 0 of 3, P4 half. Caused: naming the checks that
+  ran, spelling out "available but off" so the opt-in count is not read as findings, a
+  per-check outcome for enabled opt-in checks, a false-positive pointer, and singular "file".
+- Round 2 (3 readers): all three passed the pass rule, P3 3 of 3, P4 half. Caused: a next step
+  on an idle opt-in check (config key plus doc URL), a `kibitzer:ignore` hint plus an absolute
+  URL instead of a repo-relative path, `all Rust checks:` in place of `details:`, and the
+  opt-in count naming its classes. The line limit rose from 400 to 700 characters because the
+  next-step and URL text push a line with one idle opt-in check to about 690.
+- Round 2 passed, but the line was too long: 495 characters by default and 691 with one idle
+  opt-in check, printed on every explicit run. That defeats the one low-noise line the policy
+  asks for, so the wording was restructured rather than the limit raised again.
+- Restructure: the `note:` line keeps the counts, at most two check names then `+N more`, the
+  opt-in-off count with its enable command, and `all Rust checks:`; an enabled opt-in check
+  shows only `layering (did not run: no layers declared)`. The next step and the false-positive
+  route moved to separate `hint:` lines that print only when they apply: one per run naming the
+  `architecture.*` key for each idle enabled check, and one when the run has Rust findings
+  (report a general error; per-site `kibitzer:ignore` is already taught by the `[kibitzer]`
+  footer). The limit is back to 310 characters (measured 246 by default, 306 with one idle
+  check). The JSON form carries the same hints under `hints`.
+- A reader's "9 findings vs 10 printed lines" was checked: the 10 lines are 9 findings plus the
+  one-line `kibitzer:ignore` hint, so the count matches the finding entries.
+
+- Round 3 (3 readers, restructured layout): all three passed the pass rule, P3 3 of 3, P4 2 of
+  3 clean. Shared confusions: the `(architecture, duplicate-code)` list read as a partial list
+  of check names (so `duplicate-code`, which is on, looked off); `+4 more` hid which checks
+  ran; `enabled opt-in: layering (did not run: ...)` read as contradictory; "report a general
+  error" did not say when to use it versus `kibitzer:ignore`.
+- Round 3 changes: the opt-in count is back to `9 opt-in checks available but off (enable:
+  ...)`; the note names the checks that produced findings first, then `+N more ran with no
+  findings` (counts only if the line cannot fit); an idle enabled check reads `enabled but
+  idle: layering (no layers declared)` with the hint line carrying the config key (the JSON
+  outcome status for it is unchanged); the false-positive hint says `one-off or accepted:
+  add kibitzer:ignore <rule> -- <why> above the line; a check that is wrong in general: report
+  it (<url>)`, printed only when the run has Rust findings; `kibitzer check list --language
+  rust` ends with a one-line `Planned` / `Planned-unapproved` legend when it shows such rows.
+  The limit is 320 characters (measured 246 by default, 295 with an idle check).
+- The hint carries `kibitzer:ignore` itself because the `[kibitzer] to dismiss...` footer needs
+  an ignorable finding: `kibitzer run`, the hook and MCP `run_checks` each print it only when
+  a failure has an inline anchor, so a Rust run with findings from a non-ignorable check would
+  otherwise carry no `kibitzer:ignore` pointer.
+
+- Round 4 (3 fresh readers, wording after the round 3 changes): all three passed P1-P4. This
+  is the last round run.
+
+What has been run, and what has not (recorded without declaring the gate passed):
+
+- Run: rounds 1 to 4, each with fresh agents shown the real formatter output; round 4 passed
+  P1-P4 for all three readers. The gate needs four reviewers, three fresh agents and the owner.
+- Not run: the OWNER READ of the current wording. Until the owner has read and answered
+  P1-P4, the formal gate (Task 1.9f) has NOT passed, and the wording constants stay
+  provisional. The literal-string pin tests (`summary_wording_should_MatchPinnedText_When_ConstantsRead`,
+  `doc_legend_should_EqualLabelConstants_When_Rendered`, both in `src/rust_parity/wording_pins.rs`) exist so a wording change edits the
+  constant and its pin together; they do not mean the wording is approved.
+- Dependencies of the gate script: built are Tasks 1.8b, 1.8c, 1.8e, 1.8f, 1.8g, 1.9c, 1.9e
+  and 1.9g. Unbuilt: the "Walkthrough" section of this page, which the gate's end-to-end
+  script follows, is still a placeholder.
+- Reader material is rebuilt from the current binary on demand (ripgrep `crates/core/main.rs`,
+  default and layering-enabled config, `kibitzer check list --language rust`, `kibitzer explain rust`);
+  keep it complete, since an earlier truncated copy misled readers.
 
 ## How to suppress
 
@@ -211,10 +316,19 @@ All three are described in `docs/suppressing-checks.md`. If a check is wrong in 
 just at one site, report it with `report_false_positive` (`docs/reporting-false-positives.md`)
 instead of suppressing it.
 
+`kibitzer explain <check>` prints a check's Rust status, enable snippet, suppress routes and
+false-positive doc offline; `kibitzer explain rust` prints the overview of labels and counts.
+
+Which to use: `kibitzer:ignore` when this one site is acceptable; `report_false_positive` when
+the check is wrong in general (the report feeds the false-positive docs and does not silence
+anything); `disabled` only when you never want the check.
+
 Model-level checks (`parameter-object`, `pull-up-method`, and the Epic 7 checks `lcom`,
 `god-class`, `extract-superclass`) keep one name for every language, so Rust cannot be
-disabled independently of Go for them. Use `kibitzer:ignore` per site.
-
+disabled independently of Go for them by `check disable --rust`. A `scope` entry such as
+`"!**/*.rs"` on the check does skip Rust (findings in excluded files are dropped); a
+`kibitzer:ignore` comment is still reported as an unknown rule for them. Details in
+`docs/suppressing-checks.md`, "Whole-repo model checks and `scope`".
 ## Walkthrough
 
 Placeholder: the end-to-end developer flow (see a finding, read `kibitzer check list --language rust`, suppress or
@@ -227,13 +341,26 @@ The closed label set used by this page and, from Story 1.8, by `list_checks`, `k
 | Label | Meaning |
 |---|---|
 | `Supported` | On by default and fires on Rust. |
-| `Supported (opt-in, enabled)` | Opt-in and enabled in this repo's config. |
+| `Supported (opt-in, enabled)` | Opt-in and enabled in this repo's config. In the `note:` line it reads `enabled opt-in: <name> (ran, N findings)` or `(did not run: <reason>)`, or `enabled but idle: <name> (<why>)` when its config is empty. |
 | `Opt-in (off by default)` | Works on Rust; add it to your config to turn it on. |
 | `Disabled (by config)` | Turned off by `disabled` in this repo's config. |
 | `Not applicable for Rust` | No Rust equivalent; the reason is given. |
 | `Planned` | Work is tracked in the linked issue. |
 | `Planned-unapproved` | Planned, but the owner has not approved the work yet. |
 | `Unmapped (no Rust parity record)` | A plugin or `command` check with no parity row. |
+
+After the label, one detail form may follow and then the suffixes, always in this order. A test
+compares this table with the constants in `src/rust_parity/coverage.rs`.
+
+| Kind | Form |
+|---|---|
+| Detail | `(reason: <why>)` |
+| Detail | `(see #184)` |
+| Detail | `(alias of <name>)` |
+| Detail | `(alias of <name>, sibling unaffected)` |
+| Suffix | `(new default in vX.Y.Z)` |
+| Suffix | `(not run: <reason>)` |
+| Suffix | `(enable: <command>)` |
 
 ## Contents
 
@@ -500,8 +627,30 @@ pruned from the default model. The resolved fraction on real code is measured in
 
 ## What changed
 
-Placeholder: dated entries for checks promoted from opt-in to default land with Task 1.9d.
-No promotions have happened yet.
+One dated entry per check promoted from opt-in to default, newest first. No promotions have
+happened yet.
+
+Template for an entry:
+
+```markdown
+### YYYY-MM-DD: `<check>` is now on by default for Rust (vX.Y.Z)
+
+- **What changed**: `<check>` ran only after `kibitzer check enable <check>`; it now runs on every Rust run.
+- **Why**: the backtest result and the false-positive rate that justified it (link the doc).
+- **Turn it off**: `kibitzer check disable <check>`, or a `!glob` in its `scope`.
+- **Promotion commit**: `<subject of the commit that made the change>`.
+```
+
+Conventions:
+
+- The promotion commit subject names the check, for example
+  `feat(rust): promote import-cycles to a Rust default`. Release notes are generated from
+  commit subjects (`CLAUDE.md`, "Cutting a release"), so that subject is the release notice.
+- The promotion also adds `("<check>", "vX.Y.Z")` to `PROMOTED_IN` in
+  `src/rust_parity/coverage.rs`. For the whole `X.Y` minor release line, `kibitzer check list`,
+  `list_checks` and the run summary tag the check `(new default in vX.Y.Z)`; in the summary it
+  is the `new default in vX.Y.Z: <names>` group. The marker is stateless (no per-user record),
+  so it shows on every line for that minor line, not once, and it disappears from the next minor.
 
 ## Decisions recorded
 

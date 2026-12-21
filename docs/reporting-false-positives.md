@@ -33,6 +33,13 @@ report is queued locally
 `$XDG_DATA_HOME/kibitzer/false-positive-reports.jsonl`) rather than written
 straight into the doc.
 
+Each queued report records the file's language (`rust`, `go`, ...), taken from
+its extension, so a report on a `.rs` file is grouped under its `*-rust` check
+name and tagged `Language: rust.` when listed. The tool answers with a
+confirmation naming the language, check, file and queue path; if you see no
+confirmation, the report did not land. Reports queued before this field existed
+still parse (the language is simply absent).
+
 A maintainer periodically drains the queue with
 `kibitzer check false-positives list` (optionally `--check <name>` to scope
 it), which prints each entry pre-formatted for its
@@ -88,6 +95,22 @@ Do not remove an entry just because:
 - the entry itself flags open questions or unverified corroboration (missing
   source access, "not fully explained," etc.) — resolve the open question
   first, don't drop the entry because it's inconvenient to chase down
+
+## Report or ignore?
+
+| Situation | Use |
+|---|---|
+| The check is wrong in general: the same misfire would hit other code | `report_false_positive` (feeds `docs/<check>-false-positives.md`; silences nothing) |
+| The finding is correct or harmless at this one site and you are keeping it | `kibitzer:ignore <check> -- <why>` above the line |
+| You never want the check in this repo | `disabled` in `.kibitzer/inspect.json` |
+
+Both can apply: ignore the site to unblock yourself, and report the check if it
+misfired. `kibitzer explain <check>` ends with this same guidance.
+
+Whole-repo model checks (`parameter-object`, `pull-up-method`, `lcom`, `god-class`,
+`extract-superclass`) cannot be ignored per site, but a `scope` entry such as `"!**/*.rs"` skips
+Rust; see "Whole-repo model checks and `scope`" in `docs/suppressing-checks.md`. Besides that,
+`report_false_positive` and `disabled` are the available levers.
 
 ## What this is not
 

@@ -32,6 +32,47 @@ pub struct FalsePositiveReport {
     /// re-reporting that file until its content changes. Absent on older reports.
     #[serde(default)]
     pub file_hash: Option<String>,
+    /// Language of `file` (`rust`, `go`, ...), derived from its extension when the report is
+    /// filed. Absent on older reports and on files with no recognized extension.
+    #[serde(default)]
+    pub language: Option<String>,
+}
+
+/// Lowercase language name for `file`'s extension, or `None` when it is not a language
+/// kibitzer parses.
+pub fn language_for_file(file: &Path) -> Option<String> {
+    use crate::checker::Language;
+    let name = match Language::for_path(file)? {
+        Language::Go => "go",
+        Language::TypeScript => "typescript",
+        Language::Tsx => "tsx",
+        Language::JavaScript => "javascript",
+        Language::Python => "python",
+        Language::Java => "java",
+        Language::Kotlin => "kotlin",
+        Language::Rust => crate::rust_coverage::LANGUAGE_RUST,
+        Language::Bash => "bash",
+    };
+    Some(name.to_string())
+}
+
+/// The text `report_false_positive` returns after queuing: names the language, the check,
+/// the file and where the report is tracked, so the reporter knows it landed.
+pub fn confirmation(report: &FalsePositiveReport, queue: &Path) -> String {
+    let language = report
+        .language
+        .as_deref()
+        .map(|l| format!("{l} "))
+        .unwrap_or_default();
+    format!(
+        "queued {language}false-positive report for check `{check}` on {file}. Tracked in {queue}; \
+         run `kibitzer check false-positives list` to review queued reports before triaging them \
+         into docs/{check}-false-positives.md. This report does not silence the check: for a \
+         site that is acceptable, add a `kibitzer:ignore {check} -- <why>` comment instead.",
+        check = report.check_name,
+        file = report.file,
+        queue = queue.display(),
+    )
 }
 
 /// Hex SHA-256 of `path`'s current contents, or `None` if unreadable.
@@ -135,9 +176,14 @@ pub fn format_markdown_entry(report: &FalsePositiveReport) -> String {
         .mechanism
         .clone()
         .unwrap_or_else(|| "not yet traced".to_string());
+    let language = report
+        .language
+        .as_deref()
+        .map(|l| format!(" Language: {l}."))
+        .unwrap_or_default();
     format!(
         "### {date} — {origin} — {check_name}\n\n\
-         - **Repo**: {origin}, file `{file}`.\n\
+         - **Repo**: {origin}, file `{file}`.{language}\n\
          - **What changed**: {what_changed}\n\
          - **Why it's a false positive**: {why_false_positive}\n\
          - **Mechanism**: {mechanism}\n",
@@ -145,6 +191,7 @@ pub fn format_markdown_entry(report: &FalsePositiveReport) -> String {
         origin = origin,
         check_name = report.check_name,
         file = report.file,
+        language = language,
         what_changed = report.what_changed,
         why_false_positive = report.why_false_positive,
         mechanism = mechanism,
@@ -184,6 +231,7 @@ fn civil_from_days(z: i64) -> (i64, u32, u32) {
 
 #[cfg(test)]
 mod tests {
+    #![allow(non_snake_case)]
     use super::*;
 
     fn tmp_path(name: &str) -> crate::test_dir::TestDir {
@@ -201,6 +249,7 @@ mod tests {
             repo: Some("tstapler/kibitzer".to_string()),
             session: Some("triage-1".to_string()),
             file_hash: None,
+            language: None,
         }
     }
 
@@ -309,6 +358,91 @@ mod tests {
         assert!(entry.contains("renamed a variable"));
         assert!(entry.contains("already handled two lines up"));
         assert!(entry.contains("src/go_ignored_error.rs::scan_block"));
+    }
+
+    #[test]
+    fn language_for_file_maps_rs_to_rust_and_unknown_to_none() {
+        assert_eq!(
+            language_for_file(Path::new("src/lib.rs")).as_deref(),
+            Some("rust")
+        );
+        assert_eq!(
+            language_for_file(Path::new("a/b.go")).as_deref(),
+            Some("go")
+        );
+        assert_eq!(language_for_file(Path::new("README.txt")), None);
+    }
+
+    #[test]
+    fn report_should_BeAccepted_And_RecordRust_When_FiledForEveryRustSibling() {
+        let siblings: Vec<String> = crate::config::known_check_names()
+            .into_iter()
+            .filter(|n| n.ends_with("-rust"))
+            .collect();
+        assert!(!siblings.is_empty(), "registry has no *-rust siblings");
+        let path = tmp_path("rust-siblings");
+        for name in &siblings {
+            let file = "src/lib.rs";
+            let report = FalsePositiveReport {
+                check_name: name.clone(),
+                file: file.to_string(),
+                language: language_for_file(Path::new(file)),
+                ..sample()
+            };
+            append_report(&path, &report).expect("append succeeds");
+        }
+        let reports = read_reports(&path).expect("read succeeds");
+        assert_eq!(reports.len(), siblings.len());
+        for (report, name) in reports.iter().zip(&siblings) {
+            assert_eq!(&report.check_name, name);
+            assert_eq!(report.language.as_deref(), Some("rust"));
+        }
+        std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn report_should_StillParse_When_QueueEntryPredatesLanguageField() {
+        let path = tmp_path("legacy");
+        std::fs::write(
+            &path,
+            "{\"date\":\"2026-01-01\",\"check_name\":\"go-ignored-error\",\"file\":\"a.go\",\
+             \"what_changed\":\"x\",\"why_false_positive\":\"y\"}\n",
+        )
+        .unwrap();
+        let reports = read_reports(&path).expect("read succeeds");
+        assert_eq!(reports.len(), 1);
+        assert_eq!(reports[0].language, None);
+        std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn confirmation_should_NameLanguageCheckFileAndQueue_And_PointAtIgnore() {
+        let report = FalsePositiveReport {
+            language: Some("rust".to_string()),
+            check_name: "ignored-error-rust".to_string(),
+            file: "src/lib.rs".to_string(),
+            ..sample()
+        };
+        let text = confirmation(&report, Path::new("/q/reports.jsonl"));
+        for needle in [
+            "rust",
+            "ignored-error-rust",
+            "src/lib.rs",
+            "/q/reports.jsonl",
+            "kibitzer:ignore ignored-error-rust -- <why>",
+        ] {
+            assert!(text.contains(needle), "missing {needle:?} in {text}");
+        }
+    }
+
+    #[test]
+    fn format_markdown_entry_should_NameLanguage_When_Recorded() {
+        let report = FalsePositiveReport {
+            language: Some("rust".to_string()),
+            ..sample()
+        };
+        assert!(format_markdown_entry(&report).contains("Language: rust."));
+        assert!(!format_markdown_entry(&sample()).contains("Language:"));
     }
 
     #[test]
