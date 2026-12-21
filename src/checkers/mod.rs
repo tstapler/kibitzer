@@ -34,6 +34,7 @@ pub mod paragraph_breaks;
 pub mod primitive_obsession;
 pub mod repetitive_sentences;
 pub mod rules;
+pub mod rust_errors;
 pub mod sentence_length_uniformity;
 mod sentinel_return;
 pub mod sentinel_return_java;

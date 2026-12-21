@@ -44,6 +44,12 @@ const FALSE_POSITIVE_DOCS: &[&str] = &[
 /// Last line of every `explain <check>` output: when to report and when to ignore.
 pub const REPORT_VS_IGNORE: &str = "Finding wrong? If the check is wrong in general, use report_false_positive (MCP, or see docs/reporting-false-positives.md); if this one site is acceptable, add a `kibitzer:ignore <check> -- <why>` comment above it.";
 
+/// The tag-pinned doc URL for a check that has a false-positive doc.
+#[allow(dead_code)] // first caller is `checkers::rust_errors`, which no sibling uses yet
+pub(crate) fn false_positive_doc_url(name: &str) -> Option<String> {
+    FALSE_POSITIVE_DOCS.contains(&name).then(|| docs_url(name))
+}
+
 fn docs_url(name: &str) -> String {
     format!(
         "https://github.com/tstapler/kibitzer/blob/v{}/docs/{name}-false-positives.md",

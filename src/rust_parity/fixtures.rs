@@ -47,11 +47,13 @@ fn three_sums_one_file() -> String {
     )
 }
 
-fn per_file(name: &str, src: &str) -> usize {
+fn per_file_findings(name: &str, src: &str) -> Vec<Finding> {
     let checker = crate::checker::lookup(name).expect("checker registered");
-    check_rust_source(checker.as_ref(), src)
-        .expect("checker runs")
-        .len()
+    check_rust_source(checker.as_ref(), src).expect("checker runs")
+}
+
+fn per_file(name: &str, src: &str) -> usize {
+    per_file_findings(name, src).len()
 }
 
 fn on_disk(name: &str, files: &[(&str, &str)], rel: &str) -> Vec<Finding> {
@@ -60,12 +62,16 @@ fn on_disk(name: &str, files: &[(&str, &str)], rel: &str) -> Vec<Finding> {
         .expect("checker runs")
 }
 
-fn duplicate_code() -> usize {
+fn duplicate_code_findings() -> Vec<Finding> {
     let src = three_sums_one_file();
-    on_disk("duplicate-code", &[("src/lib.rs", &src)], "src/lib.rs").len()
+    on_disk("duplicate-code", &[("src/lib.rs", &src)], "src/lib.rs")
 }
 
-fn duplicate_code_fuzzy() -> usize {
+fn duplicate_code() -> usize {
+    duplicate_code_findings().len()
+}
+
+fn duplicate_code_fuzzy_findings() -> Vec<Finding> {
     let a = |n: &str, lit: &str| {
         format!(
             "pub fn {n}(conn: &Conn) -> Vec<Row> {{\n    let mut rows = Vec::new();\n    for id in conn.ids(\"{lit}\") {{\n        let row = conn.fetch(id, \"{lit}\");\n        rows.push(row);\n    }}\n    rows\n}}\n\n"
@@ -82,7 +88,10 @@ fn duplicate_code_fuzzy() -> usize {
         &[("src/lib.rs", &src)],
         "src/lib.rs",
     )
-    .len()
+}
+
+fn duplicate_code_fuzzy() -> usize {
+    duplicate_code_fuzzy_findings().len()
 }
 
 /// Cross-file needs the persistent index isolated from the user's real cache.
@@ -117,20 +126,53 @@ fn syntax_rules_rust() -> usize {
     per_file("syntax-rules-rust", MAGIC_LITERAL_SRC)
 }
 
+const COMMENT_QUALITY_SRC: &str = "/// This seamlessly leverages a robust approach.\nfn f() {}\n";
+
 fn comment_quality_rust() -> usize {
-    per_file(
-        "comment-quality-rust",
-        "/// This seamlessly leverages a robust approach.\nfn f() {}\n",
-    )
+    per_file("comment-quality-rust", COMMENT_QUALITY_SRC)
 }
 
-fn inline_ignore() -> usize {
+fn inline_ignore_findings() -> Vec<Finding> {
     on_disk(
         "inline-ignore",
         &[("src/lib.rs", "// kibitzer:ignore\nfn f() {}\n")],
         "src/lib.rs",
     )
-    .len()
+}
+
+fn inline_ignore() -> usize {
+    inline_ignore_findings().len()
+}
+
+/// Message text of the per-file day-one checks on their fixtures, one block per check. The
+/// day-one checks are exempt from the Rust vocabulary contract (Story 1.9), so a test pins
+/// this text byte for byte against `day_one_messages.golden`.
+pub(super) fn day_one_messages() -> String {
+    let blocks: [(&str, Vec<Finding>); 6] = [
+        ("duplicate-code", duplicate_code_findings()),
+        ("duplicate-code-fuzzy", duplicate_code_fuzzy_findings()),
+        (
+            "rust-file-size",
+            per_file_findings("rust-file-size", &"fn f() {}\n".repeat(600)),
+        ),
+        (
+            "syntax-rules-rust",
+            per_file_findings("syntax-rules-rust", MAGIC_LITERAL_SRC),
+        ),
+        (
+            "comment-quality-rust",
+            per_file_findings("comment-quality-rust", COMMENT_QUALITY_SRC),
+        ),
+        ("inline-ignore", inline_ignore_findings()),
+    ];
+    let mut out = String::new();
+    for (name, findings) in blocks {
+        out.push_str(&format!("== {name}\n"));
+        for f in findings {
+            out.push_str(&format!("{}: {}\n", f.line, f.message));
+        }
+    }
+    out
 }
 
 const CARGO: (&str, &str) = ("Cargo.toml", "[package]\nname = \"app\"\n");
