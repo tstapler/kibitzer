@@ -104,7 +104,7 @@ fn duplicate_code_fuzzy() -> usize {
 
 /// Cross-file needs the persistent index isolated from the user's real cache.
 fn duplicate_code_cross_file() -> usize {
-    let _isolation = crate::backtest::IndexIsolation::new();
+    let _isolation = crate::backtest::IndexIsolation::new().expect("index isolation");
     let src = format!(
         "{}{}",
         "pub struct Item { pub enabled: bool, pub weight: u32 }\n\n",

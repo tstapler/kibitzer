@@ -18,6 +18,8 @@ A Rust project gets these checks with no configuration, because their scope incl
 - `comment-quality-rust`: comments that restate code, marketing language, commented-out code.
 - `duplicate-code` and `duplicate-code-cross-file`: repeated function bodies, in one file or across files.
 - `inline-ignore`: malformed or unknown `kibitzer:ignore` directives.
+- `primitive-obsession-rust`, `file-complexity-rust`, `sentinel-return-rust`, `rust-ignored-error`, `rust-error-context`, `split-loop-rust` and `test-no-assertion-rust`: the Rust ports of the Go checks of the same family.
+- `api-compat-rust`: breaking changes to public Rust API between a file's base and edited version.
 
 <a id="opt-in"></a>
 

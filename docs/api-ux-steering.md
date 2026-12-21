@@ -27,9 +27,9 @@ Recommended order, cheapest and most reversible first (all additive; nothing rem
 |---|---|---|---|
 | F1 | The hook footer outweighs the finding and points at a URL, not a tool | Footer is up to 638 chars every failing firing (`src/hook_footer.rs:17`). Median finding text is 364 chars (p90 1,483, p99 5,174, n=6,995 failing hook-log records, `~/.cache/kibitzer/hook-log.jsonl`). `report_false_positive` is not named in any hook output (grep of `src/hook.rs`, `hook_footer.rs`, `hook_note.rs`; its only mention in the hook path is a doc comment, `src/task_stop.rs:265`). The footer says "see https://.../reporting-false-positives.md" (`hook_footer.rs:6-10`) | Agent must fetch a page to learn the exit; the cheap path (the MCP tool) is not offered at the point of need. Replay: 1 report call in 2,584 matched findings (Section 3.5) |
 | F2 | Negative results are ambiguous | `list_callers` with a wrong node id, a TS id missing the absolute-path prefix, a bare name, and a Rust function all return `{"edges":[],"truncated":false}` (identical shape to "no callers"; run in fixture `fx2`). `list_architecture_symbols` with `kind:"class"` or `package:"nope"` returns `total_matched:0` with no hint. `run_checks` on a Rust file returns `all checks passed` plus a separate `note:` line saying 5 checks ran and 1 did not | An agent reads "zero callers" as "safe to change". This is the failure the roadmap's "say what you did not check" principle (Section 3) exists for, but only `run_checks` implements it |
-| F3 | Errors have four shapes and `isError` is never set | `isError:false` on a refusal (`revert_refactor`: `{"error":"write tools are disabled...","code":"opt_in_required"}`); `{"error": msg}` (`json_error`, `src/mcp.rs:383`); prose (`"error queuing false-positive report: ..."`, `mcp.rs:896`; `"error reading config: ..."`, `mcp.rs:914`); and JSON-RPC `-32602` with serde text for bad params (`apply_refactor` with `plan:{}` -> ``missing field `id` ``). `run_checks` on a missing file returns 7 per-check advisory lines `reading ...: No such file` (1,946 chars) rather than one error | Harness cannot treat failures as failures; agent must parse four formats; only `opt_in_required` tells it what to do next |
+| F3 | Errors have four shapes and `isError` is never set | `isError:false` on a refusal (`revert_refactor` before 2026-12-20: `{"error":"write tools are disabled...","code":"write_tools_disabled"}`); `{"error": msg}` (`json_error`, `src/mcp.rs:383`); prose (`"error queuing false-positive report: ..."`, `mcp.rs:896`; `"error reading config: ..."`, `mcp.rs:914`); and JSON-RPC `-32602` with serde text for bad params (`apply_refactor` with `plan:{}` -> ``missing field `id` ``). `run_checks` on a missing file returns 7 per-check advisory lines `reading ...: No such file` (1,946 chars) rather than one error | Harness cannot treat failures as failures; agent must parse four formats; only `write_tools_disabled` tells it what to do next |
 | F4 | Payload and response sizes are not budgeted | `tools/list` is 30,482 chars (about 7,620 tokens) plus 936 chars of instructions: **about 7,850 tokens** per session where tools load eagerly. The 12 refactor tools are 13,706 chars (45%) and most are Go-only. On this repo: `list_architecture_symbols` default page is 79,349 chars (about 19,800 tokens, 200 of 1,330 symbols; 15 fields per symbol, absolute paths repeated); `architecture_assessment` is 19,773 chars and ends `+504 more finding(s) not shown (top 20 per check)` with no way to see them, and 34 of 85 listed lines are under `examples/` or `testdata/`; `list_checks` is 13,401 chars for 65 checks | Context spent before any work; truncation without a next step |
-| F5 | Parameter and safety inconsistencies | `run_checks` takes `file_path`, all 21 others take `path`; `path` is required on each of those 21, so every call spells a path (`run_checks({path})` fails with `-32602`). `apply_refactor` writes files with no `allow_write_tools` gate and no mention of one in its description (`mcp.rs:1357-1377`; the gate exists only at `mcp.rs:1787`, used by the split tools). 0 of 22 tools carry MCP annotations (`readOnlyHint`, `destructiveHint`). Tool order is not semantic: `apply_split_refactor` first, `report_false_positive` last | Wrong-first-call retries; a write tool is indistinguishable from a read tool to the harness |
+| F5 | Parameter and safety inconsistencies | `run_checks` takes `file_path`, all 21 others take `path`; `path` is required on each of those 21, so every call spells a path (`run_checks({path})` fails with `-32602`). At audit time `apply_refactor` wrote files with no `allow_write_tools` check while the split tools had one; since 2026-12-20 all four share `refuse_if_write_tools_disabled` in `src/mcp.rs`. 0 of 22 tools carry MCP annotations (`readOnlyHint`, `destructiveHint`). Tool order is not semantic: `apply_split_refactor` first, `report_false_positive` last | Wrong-first-call retries; a write tool is indistinguishable from a read tool to the harness |
 
 ### 2.1 Tool inventory (VERIFIED from `tools/list`)
 
@@ -46,8 +46,8 @@ Group, size, response shape. "Gate" is `allow_write_tools`. Counts: checks 3, ar
 | `list_supertypes` / `list_subtypes` | 1,182 / 1,167 | path, node | depth, limit, cursor, include_private | JSON | `next_cursor`, `possibly_pruned`, `hint` | `hint` for non-type nodes |
 | `suggest_refactors` | 343 | path | scope | JSON `{suggestions, abstained, truncated}` | `truncated` | yes: each suggestion carries the plan call |
 | `list_refactor_operations`, `list_refactor_candidates`, `simulate_refactor`, `simulate_split`, `split_sim`, `plan_refactor`, `plan_split_refactor` | 157-545 | path + op args | varies | JSON | varies | `split_sim` abstains with a reason; others no |
-| `apply_refactor` | 273 | path, plan | none | JSON | n/a | no; **no gate** |
-| `apply_split_refactor`, `revert_refactor`, `verify_refactor` | 305 / 169 / 132 | path, plan_id | none | JSON; refusal `{error, code:"opt_in_required"}` | n/a | refusal names the config key |
+| `apply_refactor` | 273 | path, plan | none | JSON | n/a | no; gated since 2026-12-20 (`allow_write_tools: false` opts out) |
+| `apply_split_refactor`, `revert_refactor`, `verify_refactor` | 305 / 169 / 132 | path, plan_id | none | JSON; refusal `{error, code:"write_tools_disabled"}` | n/a | refusal names the opt-out key |
 | `report_false_positive` | 631 | check_name, file, what_changed, why_false_positive | mechanism, repo, session | prose confirmation naming the queue and the `kibitzer:ignore` alternative | n/a | yes (best in the set) |
 
 Other measured facts: median description 314 chars, longest 1,182; 75 parameter descriptions, only 48 unique, so 2,407 of 8,052 parameter-description chars (30%) are repeated text; several leak implementation names (`MAX_CALL_DEPTH`, `ArchModel::field_accesses`, `SymbolNode::id`); `plan_id`, `partition` and the `plan` body have empty or one-line descriptions; `apply_refactor`'s inline plan schema is 3,320 chars. `split_sim` (514-char description, `{name, files}`) and `simulate_split` (270, `{name, symbols}`) are near-synonyms with different partition shapes. The instructions name 9 of 22 tools; the 13 unnamed are 11 refactor tools (all but `split_sim`) and the two hierarchy tools.
@@ -65,7 +65,7 @@ Other measured facts: median description 314 chars, longest 1,182; 75 parameter 
 | `list_callers` Rust `fxrs::read` | `edges:[]` | Rust has no call edges (`docs/rust-parity.md`); the response does not say so |
 | `get_architecture_node` unknown id | `{"kind":"not_found",...,"exists_but_pruned":false}` | Good: explicit. The other node-taking tools lack this |
 | `split_sim` with an empty part | 947-char JSON of empty fields and `abstained:"part b has no files"` | Correct but verbose; the reason is the only useful field |
-| `revert_refactor` without opt-in | `{"error":"write tools are disabled; set \"allow_write_tools\": true ...","code":"opt_in_required"}` | Best error in the set: names the fix |
+| `revert_refactor` when opted out | `{"error":"write tools are disabled by \"allow_write_tools\": false ...","code":"write_tools_disabled"}` | Best error in the set: names the fix |
 | `report_false_positive` | **not called**: it appends to the shared queue (`mcp.rs:894-896`, `default_queue_path()`), and the tool has no queue-dir parameter | Read the code only; the confirmation text is `false_positive.rs:61-76` |
 
 ### 2.3 Other steering channels
@@ -87,10 +87,10 @@ Other measured facts: median description 314 chars, longest 1,182; 75 parameter 
 | Name and description clarity | Mixed | Good: `report_false_positive`, `get_architecture_node`. Overlap: `split_sim`/`simulate_split`, `simulate_refactor`/`plan_refactor`, `list_checks`/`run_checks`/`architecture_assessment` (three "run checks" tools of different scope) |
 | Parameter ergonomics | Weak | `file_path` vs `path`; required absolute `path`; internal identifiers in descriptions |
 | Partial-result signaling | Weak outside `run_checks` | F2 |
-| Error recoverability | Weak | F3; one good example (`opt_in_required`) |
+| Error recoverability | Weak | F3; one good example (`write_tools_disabled`) |
 | Size and truncation | Mixed | Caps exist (20 per check, pagination) but 3 of 5 caps give no way to see the rest; no cap on `list_checks` |
 | JSON vs prose consistency | Weak | 3 prose tools, 19 JSON tools, `run_checks` mixes finding lines with `note:` lines in one string |
-| Write-tool safety | Mixed | Gate exists and has a good refusal; `apply_refactor` bypasses it (VERIFIED by reading `mcp.rs:1357-1377`; not executed, I did not run a write) |
+| Write-tool safety | Mixed | All four write tools share one opt-out gate with a good refusal (audit found `apply_refactor` bypassing it; fixed 2026-12-20) |
 
 ### 2.5 Replay study (what agents did after a finding)
 
@@ -113,9 +113,9 @@ Limits, stated plainly: (1) 2,584 of 6,962 failing records (37%) had a transcrip
 | Envelope | Add `status`, `not_checked`, `next_steps`, `truncation` to every JSON tool response (Section 4) | Additive keys; existing keys keep their meaning | F2, F3 |
 | Prose tools | Add `format: "text" \| "json"` to `list_checks`, `run_checks`, `architecture_assessment`; default stays `text` and gains a trailing `next:` line | Additive param | F2; prose cannot carry `not_checked` structurally |
 | `path` | `run_checks` accepts `path` as an alias of `file_path` (both documented, `file_path` kept); `path` becomes optional on all tools, defaulting to the server's working directory | Additive; absence used to be an error | F5 |
-| Errors | Set MCP `isError: true` on `status:"error"` and `"opt_in_required"`; unify to `{status, error:{code, message}, next_steps}` while keeping the top-level `error` string key for one release | `error` key retained; `isError` is a harness-visible change, ship in its own release | F3 |
+| Errors | Set MCP `isError: true` on `status:"error"` and `"write_tools_disabled"`; unify to `{status, error:{code, message}, next_steps}` while keeping the top-level `error` string key for one release | `error` key retained; `isError` is a harness-visible change, ship in its own release | F3 |
 | Annotations | `readOnlyHint:true` on 16 tools (all but `apply_refactor`, `apply_split_refactor`, `revert_refactor`, `verify_refactor`, `plan_split_refactor`, `report_false_positive`); `destructiveHint:true` on the first three of those | Metadata only | F5 |
-| `apply_refactor` gate | Require `allow_write_tools` like the split tools, or state in its description that it is ungated | Behavior change if gated: owner decision D4 | F5 |
+| `apply_refactor` gate | Done: all four write tools are on by default; `allow_write_tools: false` opts out (D4) | Behavior change recorded in D4 | F5 |
 | Toolsets | `toolset: core \| full` in `.kibitzer/inspect.json` and `kibitzer mcp --toolset`; `core` = `run_checks`, `list_checks`, `report_false_positive`, `architecture_assessment`, `list_architecture_symbols`, `get_architecture_node`, `list_callers`, `list_callees` (11,581 chars, about 2,900 tokens, 62% less than today); default `full` | Opt-in; nothing removed | F4; O3 |
 | Synonyms | Mark `simulate_split` "Deprecated: use `split_sim`" in its description; mark `simulate_refactor` as the dry-run of `plan_refactor`; no removal | Description only | F1, scorecard |
 | Large responses | `list_architecture_symbols`: add `fields` (projection, default `id,name,kind,file,line`) and relative paths; `architecture_assessment`: add `exclude` and `limit`, default exclude `examples/**`, `testdata/**`? (owner decision D5), append `how_to_see_more` | New params default to today's behavior except `fields`/relative paths, which are a default change: ship `fields` opt-in first | F4 |
@@ -130,7 +130,7 @@ Nothing is removed. Any later removal needs: 2 releases of the deprecation text,
 
 ```json
 {
-  "status": "ok | partial | not_found | unsupported | opt_in_required | error",
+  "status": "ok | partial | not_found | unsupported | write_tools_disabled | error",
   "results": { },
   "truncation": { "returned": 20, "total": 524, "next": {"tool": "run_checks", "args": {"path": "..."}} },
   "not_checked": [ { "what": "call edges for Rust", "why": "no call-site extractor", "how": "see list_checks language=rust" } ],
@@ -161,7 +161,7 @@ Per-tool application:
 | `list_architecture_symbols`, `get_architecture_node` | ok, not_found | pruned private symbols (`possibly_pruned`) | `include_private`, correct `package` spelling nearest match |
 | `list_callers`, `list_callees` | ok, partial, not_found, unsupported | `unresolved` count and source per edge (`scip` or `heuristic`, per SCIP design 4.5) | `get_architecture_node`, `list_architecture_symbols` to find the id |
 | `list_supertypes`, `list_subtypes` | ok, partial | the Go structural-interface caveat as a machine-readable entry | `get_architecture_node` |
-| refactor family | ok, not_found, opt_in_required, error | verification not run | next stage in plan -> simulate -> apply -> verify -> revert |
+| refactor family | ok, not_found, write_tools_disabled, error | verification not run | next stage in plan -> simulate -> apply -> verify -> revert |
 | `report_false_positive` | ok, error | n/a | `kibitzer:ignore` alternative for acceptable sites; queue location |
 
 ## 5. Steering copy (each line tied to a finding)
@@ -218,7 +218,7 @@ The `Stop` hook's `additionalContext` behavior needs one check against Claude Co
 | Language without call edges | `edges: []` | `status:"unsupported"`, `reason`, pointer to parity doc or SCIP overlay |
 | Missing file in `run_checks` | 7 advisory lines `reading ...: No such file` | one `status:"not_found"` entry |
 | Bad parameters | JSON-RPC `-32602` with serde text | keep the protocol error; wrap the serde message with the parameter name and a corrected example call |
-| Write tool without opt-in | good (`opt_in_required`) | add `isError:true`; keep text |
+| Write tool when opted out | good (`write_tools_disabled`) | add `isError:true`; keep text |
 | Cap reached | `+504 more ... not shown` | `truncation` with a call that lists them |
 | Empty filter result | `total_matched:0` | add `status:"ok"` plus `next_steps` listing valid `kind` values and package names when a filter was supplied and nothing matched |
 | Unresolved calls | not counted | `not_checked` entry with count; per-edge `source` |

@@ -216,7 +216,8 @@ pub(crate) fn save_json_atomic<T: Serialize>(value: &T, path: &Path) -> Result<(
 /// once, see `src/daemon.rs`'s per-connection `Arc<Mutex<Cache>>` for the pattern this
 /// index does *not* yet share) is a clean lost update, not corruption: whichever `save`
 /// runs last wins outright, and the dropped update's duplicate is simply caught the next
-/// time either file is re-indexed. Folding this into daemon-shared, lock-protected state
+/// time either file is re-indexed. A `BatchSession` widens that window from one file to the
+/// whole batch (a hook run that saves mid-batch is overwritten at `finish`). Folding this into daemon-shared, lock-protected state
 /// the way `Cache` already is would close that gap; tracked as a follow-up rather than
 /// done here.
 #[derive(Debug, Default, Serialize, Deserialize)]

@@ -1369,10 +1369,7 @@ impl KibitzerServer {
     )]
     async fn apply_refactor(&self, req: Parameters<ApplyRefactorRequest>) -> String {
         let req = req.0;
-        let repo_root = match Self::resolve_repo_root(&PathBuf::from(&req.path)) {
-            Ok(r) => r,
-            Err(e) => return json_error(e),
-        };
+        let repo_root = find_repo_root(Path::new(&req.path));
         if let Some(refusal) = Self::refuse_if_write_tools_disabled(&repo_root).await {
             return refusal;
         }
@@ -1808,18 +1805,15 @@ impl KibitzerServer {
         })
     }
 
-    /// Shared gate for the write tools: only the repo's own `.kibitzer/inspect.json`
-    /// (not a global config) can enable them.
+    /// Shared gate for the write tools. The write root is the `.git` root of the requested
+    /// path, never the directory a config was found in, so an ancestor's config cannot widen it.
     async fn write_tool<F>(&self, req: PlanIdRequest, f: F) -> String
     where
         F: FnOnce(&Path, &str) -> Result<serde_json::Value, crate::refactor_split::RefactorError>
             + Send
             + 'static,
     {
-        let repo_root = match Self::resolve_repo_root(Path::new(&req.path)) {
-            Ok(r) => r,
-            Err(e) => return json_error(e),
-        };
+        let repo_root = find_repo_root(Path::new(&req.path));
         if let Some(refusal) = Self::refuse_if_write_tools_disabled(&repo_root).await {
             return refusal;
         }
@@ -4244,15 +4238,34 @@ mod tests {
 
         const MAGIC: &str = "fn f() {\n    g(86400);\n    g(86400);\n    g(86400);\n}\n";
 
+        /// `run_checks` loads the plugin registry from `$XDG_DATA_HOME`; pin it to an empty
+        /// directory under the shared lock so a concurrent plugin test's registry (or the
+        /// developer's real one) cannot add a `[skipped]` plugin line.
+        #[allow(clippy::await_holding_lock)] // single-threaded test runtime; lock spans the run
         async fn run(repo: &TempRepo, rel: &str, notes: Option<NotesMode>) -> String {
-            KibitzerServer::new()
+            let _lock = crate::plugin::XDG_DATA_HOME_LOCK
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            let xdg = tmp_dir("run-note-xdg");
+            let previous = std::env::var("XDG_DATA_HOME").ok();
+            // SAFETY: `_lock` serializes every test that touches this env var.
+            unsafe { std::env::set_var("XDG_DATA_HOME", &xdg) };
+            let out = KibitzerServer::new()
                 .run_checks(Parameters(RunChecksRequest {
                     file_path: repo.root().join(rel).display().to_string(),
                     trigger: "batch".into(),
                     config: None,
                     notes,
                 }))
-                .await
+                .await;
+            // SAFETY: as above.
+            unsafe {
+                match previous {
+                    Some(v) => std::env::set_var("XDG_DATA_HOME", v),
+                    None => std::env::remove_var("XDG_DATA_HOME"),
+                }
+            }
+            out
         }
 
         fn repo(rel: &str, src: &str) -> TempRepo {
@@ -4796,5 +4809,30 @@ mod tests {
             let code = apply_refactor_code(config).await;
             assert_ne!(code.as_deref(), Some("write_tools_disabled"), "{config:?}");
         }
+    }
+
+    #[tokio::test]
+    #[allow(non_snake_case)]
+    async fn write_root_should_StayAtGitRoot_When_AncestorHoldsTheConfig() {
+        let parent = tmp_dir("write-root-ancestor");
+        std::fs::create_dir_all(parent.join(".kibitzer")).unwrap();
+        std::fs::write(parent.join(".kibitzer/inspect.json"), "{}").unwrap();
+        let repo = parent.join("child");
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        // A plan touching a sibling of the repo must be refused as outside the repo root,
+        // which only holds if the root is the child's `.git` dir, not the config's dir.
+        let mut plan = empty_plan();
+        plan.touched = vec![crate::refactor::TouchedFile {
+            path: parent.join("other/x.go"),
+            sha256: "0".into(),
+        }];
+        let out = KibitzerServer::new()
+            .apply_refactor(Parameters(ApplyRefactorRequest {
+                path: repo.display().to_string(),
+                plan,
+            }))
+            .await;
+        assert!(!out.contains("\"applied\":true"), "{out}");
+        assert!(!parent.join("other").exists(), "{out}");
     }
 }
