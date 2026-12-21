@@ -555,8 +555,30 @@ pruned from the default model. The resolved fraction on real code is measured in
 
 ## What changed
 
-Placeholder: dated entries for checks promoted from opt-in to default land with Task 1.9d.
-No promotions have happened yet.
+One dated entry per check promoted from opt-in to default, newest first. No promotions have
+happened yet.
+
+Template for an entry:
+
+```markdown
+### YYYY-MM-DD: `<check>` is now on by default for Rust (vX.Y.Z)
+
+- **What changed**: `<check>` ran only after `kibitzer check enable <check>`; it now runs on every Rust run.
+- **Why**: the backtest result and the false-positive rate that justified it (link the doc).
+- **Turn it off**: `kibitzer check disable <check>`, or a `!glob` in its `scope`.
+- **Promotion commit**: `<subject of the commit that made the change>`.
+```
+
+Conventions:
+
+- The promotion commit subject names the check, for example
+  `feat(rust): promote import-cycles to a Rust default`. Release notes are generated from
+  commit subjects (`CLAUDE.md`, "Cutting a release"), so that subject is the release notice.
+- The promotion also adds `("<check>", "vX.Y.Z")` to `PROMOTED_IN` in
+  `src/rust_parity/coverage.rs`. For the whole `X.Y` minor release line, `kibitzer check list`,
+  `list_checks` and the run summary tag the check `(new default in vX.Y.Z)`; in the summary it
+  is the `new default in vX.Y.Z: <names>` group. The marker is stateless (no per-user record),
+  so it shows on every line for that minor line, not once, and it disappears from the next minor.
 
 ## Decisions recorded
 

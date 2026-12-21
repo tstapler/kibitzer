@@ -1289,3 +1289,51 @@ fn model_check_scope_exclusion_should_FilterFindings_When_ScopeExcludesTheFile()
     let unscoped = parameter_object_lines(r#""**/*""#);
     assert!(unscoped.iter().any(|l| l.contains("po.go")), "{unscoped:?}");
 }
+
+#[test]
+fn promoted_tag_should_ShowMarker_When_RunningCrateIsOnPromotionMinorLine() {
+    use super::coverage::promoted_tag;
+    let table = [("import-cycles", "v0.2.0")];
+    assert_eq!(
+        promoted_tag(&table, "0.2.0", "import-cycles"),
+        Some("v0.2.0")
+    );
+    assert_eq!(
+        promoted_tag(&table, "0.2.7", "import-cycles"),
+        Some("v0.2.0")
+    );
+}
+
+#[test]
+fn promoted_tag_should_HideMarker_When_RunningCrateIsOnAnotherMinorOrMajorLine() {
+    use super::coverage::promoted_tag;
+    let table = [("import-cycles", "v0.2.0")];
+    assert_eq!(promoted_tag(&table, "0.1.30", "import-cycles"), None);
+    assert_eq!(promoted_tag(&table, "0.3.0", "import-cycles"), None);
+    assert_eq!(promoted_tag(&table, "1.2.0", "import-cycles"), None);
+}
+
+#[test]
+fn promoted_tag_should_ReturnNone_When_CheckNotPromotedOrVersionMalformed() {
+    use super::coverage::promoted_tag;
+    let table = [("import-cycles", "v0.2.0")];
+    assert_eq!(promoted_tag(&table, "0.2.0", "layering"), None);
+    assert_eq!(promoted_tag(&table, "garbage", "import-cycles"), None);
+}
+
+#[test]
+fn promoted_in_should_BeEmpty_When_NoCheckHasBeenPromoted() {
+    assert!(PROMOTED_IN.is_empty());
+    assert_eq!(promoted_in("rust-file-size"), None);
+}
+
+#[test]
+fn promoted_in_should_ListOnlyKnownChecks_When_TableHasEntries() {
+    for (name, tag) in PROMOTED_IN {
+        assert!(
+            find_checker_row(name).is_some(),
+            "{name} is not a known check"
+        );
+        assert!(tag.starts_with('v'), "{tag}");
+    }
+}

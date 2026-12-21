@@ -402,11 +402,29 @@ pub const GROUP_NEW_DEFAULT_OPEN: &str = "new default in ";
 /// Checks promoted to a Rust default, as `(check, release tag)`; Task 1.9d fills it.
 pub const PROMOTED_IN: &[(&str, &str)] = &[];
 
+/// The release tag of `name`'s promotion while the running crate is on that tag's minor line.
 pub fn promoted_in(name: &str) -> Option<&'static str> {
-    PROMOTED_IN
+    promoted_tag(PROMOTED_IN, env!("CARGO_PKG_VERSION"), name)
+}
+
+/// Stateless: no per-user storage, so the marker shows for the whole `major.minor` line.
+pub(super) fn promoted_tag(
+    table: &[(&'static str, &'static str)],
+    running: &str,
+    name: &str,
+) -> Option<&'static str> {
+    table
         .iter()
-        .find(|(n, _)| *n == name)
+        .find(|(n, tag)| *n == name && same_minor_line(tag, running))
         .map(|(_, tag)| *tag)
+}
+
+fn same_minor_line(tag: &str, running: &str) -> bool {
+    let minor = |v: &str| {
+        let mut parts = v.trim_start_matches('v').split('.');
+        Some((parts.next()?.to_string(), parts.next()?.to_string()))
+    };
+    matches!((minor(tag), minor(running)), (Some(a), Some(b)) if a == b)
 }
 
 /// Whole-repo-style checks that cannot run from a single-file entry point even though they
