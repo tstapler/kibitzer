@@ -18,8 +18,8 @@ use crate::arch_model::ArchModel;
 use crate::architecture_checks::{ArchFinding, ArchModelChecker};
 use crate::config::ArchitectureConfig;
 use crate::hierarchy_checks::{
-    go_subtype_is_foreign, is_ignorable_file, owner_type_id, resolved_extends, subtree,
-    subtypes_by_super, type_index,
+    go_subtype_is_foreign, is_ignorable_file, is_ignorable_symbol, owner_type_id, resolved_extends,
+    subtree, subtypes_by_super, type_index,
 };
 
 pub struct PushDownFieldChecker;
@@ -66,7 +66,7 @@ impl ArchModelChecker for PushDownFieldChecker {
             let Some(fields) = model.struct_field_names.get(sup_id) else {
                 continue;
             };
-            if subs.len() < 2 || is_ignorable_file(model, &sup.file) {
+            if subs.len() < 2 || is_ignorable_symbol(model, sup) {
                 continue;
             }
             let subtrees: Vec<HashSet<&str>> = subs.iter().map(|s| subtree(s, &children)).collect();

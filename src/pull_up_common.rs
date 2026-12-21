@@ -10,7 +10,7 @@ use crate::arch_model::{ArchModel, SymbolNode};
 use crate::architecture_checks::ArchFinding;
 use crate::hierarchy_checks::{
     SourceCache, go_receiver_ident_from_line, go_subtype_is_foreign, is_constructor,
-    is_ignorable_file, methods_of, resolved_extends, subtypes_by_super, type_index,
+    is_ignorable_symbol, methods_of, resolved_extends, subtypes_by_super, type_index,
 };
 
 /// Bodies shorter than this many non-blank lines are too generic to flag.
@@ -74,7 +74,7 @@ pub(crate) fn find_pull_up_candidates(model: &ArchModel, kind: MemberKind) -> Ve
             .filter(|s| {
                 let (spkg, st) = types[s];
                 st.name != sup.name
-                    && !is_ignorable_file(model, &st.file)
+                    && !is_ignorable_symbol(model, st)
                     && !go_subtype_is_foreign(spkg, st, sup_pkg)
             })
             .collect();

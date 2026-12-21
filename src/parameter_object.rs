@@ -1,8 +1,8 @@
 //! `parameter-object`: Fowler's *Introduce Parameter Object*. Flags a `(name, type)`
 //! parameter group of 2+ that recurs, exactly, across 3+ functions/methods.
 //!
-//! Needs `SymbolNode::params`, which only Go and TypeScript/TSX populate — every other
-//! language is silently skipped. Functions with more than `MAX_ENUMERATED_PARAMS` usable
+//! Needs `SymbolNode::params`, which Go, TypeScript/TSX and (extraction only) Rust populate
+//! — every other language is silently skipped. Rust stays gated out until Story 3.1. Functions with more than `MAX_ENUMERATED_PARAMS` usable
 //! params are skipped (`long-parameter-list` already covers them). Exact-subset matching only (no fuzzy/Jaccard similarity).
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -11,6 +11,7 @@ use crate::arch_model::{ArchModel, SymbolKind, SymbolNode};
 use crate::architecture_checks::{ArchFinding, ArchitectureChecker};
 use crate::config::{ArchitectureConfig, Severity};
 use crate::import_graph::ImportGraph;
+use crate::symbol_extract::RUST_PATTERN_PREFIX;
 
 /// Go's ubiquitous first parameter; pairing it with any business parameter would flag
 /// nearly every service method.
@@ -67,7 +68,8 @@ fn findings_for(model: &ArchModel, config: &ArchitectureConfig) -> Vec<ArchFindi
         .values()
         .flat_map(|pkg| pkg.symbols.iter())
         .filter(|s| matches!(s.kind, SymbolKind::Function | SymbolKind::Method))
-        .filter(|s| !is_test_file(&s.file) && !in_fixture_dir(&s.file))
+        .filter(|s| !is_test_file(&s.file) && !in_fixture_dir(&s.file) && !s.is_test_code)
+        .filter(|s| !is_gated_rust(s))
         .collect();
     functions.sort_by(|a, b| (&a.file, a.line).cmp(&(&b.file, b.line)));
 
@@ -131,6 +133,12 @@ fn is_interface_implementation(
         && distinct_parents.len() >= MIN_CLUSTER_FUNCTIONS
 }
 
+/// Rust params are extracted (Story 1.2) but the checker is `Planned` for Rust until Story 3.1
+/// adds trait-impl and lifetime handling; its removal there flips this check on for `.rs`.
+fn is_gated_rust(s: &SymbolNode) -> bool {
+    s.file.extension().is_some_and(|e| e == "rs")
+}
+
 fn in_fixture_dir(file: &std::path::Path) -> bool {
     file.components()
         .any(|c| matches!(c.as_os_str().to_str(), Some("fixtures" | "testdata")))
@@ -161,7 +169,9 @@ fn is_test_file(file: &std::path::Path) -> bool {
 fn usable_params(f: &SymbolNode, suppressed: &BTreeSet<Param>) -> Vec<Param> {
     f.params
         .iter()
-        .filter(|(name, _)| !name.is_empty() && name != "_")
+        .filter(|(name, _)| {
+            !name.is_empty() && name != "_" && !name.starts_with(RUST_PATTERN_PREFIX)
+        })
         .filter(|p| !suppressed.contains(*p) && !is_injected_service_type(&p.1))
         .cloned()
         .collect::<BTreeSet<_>>()
@@ -220,6 +230,11 @@ mod tests {
             is_constant_return: false,
             delegation_field: None,
             used_as_value: false,
+            in_trait_impl: false,
+            is_test_code: false,
+            via_trait: None,
+            in_trait_default: false,
+            accesses_self: false,
             end_line: None,
             params: params
                 .iter()
@@ -454,5 +469,44 @@ mod tests {
             "exported":true,"parent":null}"#;
         let node: SymbolNode = serde_json::from_str(json).unwrap();
         assert!(node.params.is_empty());
+    }
+
+    fn three_with(file: &str, tweak: impl Fn(&mut SymbolNode)) -> Vec<SymbolNode> {
+        let group = [("a", "u8"), ("b", "u8")];
+        ["f1", "f2", "f3"]
+            .iter()
+            .enumerate()
+            .map(|(i, n)| {
+                let mut f = func(n, i + 1, &group);
+                f.file = PathBuf::from(file);
+                tweak(&mut f);
+                f
+            })
+            .collect()
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn parameter_object_should_StaySilentOnRust_When_Story31NotYetLanded() {
+        assert!(run(three_with("src/a.go", |_| {})).len() == 1, "control");
+        assert!(run(three_with("src/a.rs", |_| {})).is_empty());
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn parameter_object_should_SkipSymbol_When_IsTestCode() {
+        assert!(run(three_with("src/a.go", |f| f.is_test_code = true)).is_empty());
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn parameter_object_should_NotGroup_When_RustPatternPlaceholders() {
+        let found = run(three_with("src/a.go", |f| {
+            f.params = vec![
+                ("<pattern#0>".to_string(), "(u8, u8)".to_string()),
+                ("<pattern#1>".to_string(), "(u8, u8)".to_string()),
+            ];
+        }));
+        assert!(found.is_empty());
     }
 }

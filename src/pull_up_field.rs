@@ -10,7 +10,7 @@ use crate::arch_model::ArchModel;
 use crate::architecture_checks::{ArchFinding, ArchModelChecker};
 use crate::config::ArchitectureConfig;
 use crate::hierarchy_checks::{
-    go_subtype_is_foreign, is_ignorable_file, methods_of, resolved_extends, subtypes_by_super,
+    go_subtype_is_foreign, is_ignorable_symbol, methods_of, resolved_extends, subtypes_by_super,
     type_index,
 };
 
@@ -45,7 +45,7 @@ impl ArchModelChecker for PullUpFieldChecker {
             for &sub_id in subs {
                 let (spkg, st) = types[sub_id];
                 if st.name == sup.name
-                    || is_ignorable_file(model, &st.file)
+                    || is_ignorable_symbol(model, st)
                     || go_subtype_is_foreign(spkg, st, sup_pkg)
                 {
                     continue;

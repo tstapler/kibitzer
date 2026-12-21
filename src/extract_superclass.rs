@@ -13,7 +13,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use crate::arch_model::{ArchModel, PackageNode, SymbolKind};
 use crate::architecture_checks::{ArchFinding, ArchModelChecker};
 use crate::config::ArchitectureConfig;
-use crate::hierarchy_checks::{is_ignorable_file, methods_of};
+use crate::hierarchy_checks::{is_ignorable_symbol, methods_of};
 use crate::jaccard::jaccard;
 
 const EXTRACT_SUPERCLASS_THRESHOLD: f64 = 0.5;
@@ -76,7 +76,7 @@ fn type_fields<'a>(
     let mut out: Vec<TypeFields> = pkg
         .symbols
         .iter()
-        .filter(|s| s.kind == SymbolKind::Type && !is_ignorable_file(model, &s.file))
+        .filter(|s| s.kind == SymbolKind::Type && !is_ignorable_symbol(model, s))
         .filter_map(|ty| {
             let per_method: Vec<&Vec<&str>> = methods_of(model, pkg, &ty.name)
                 .into_iter()

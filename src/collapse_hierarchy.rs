@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 use crate::arch_model::{ArchModel, PackageNode, SymbolNode};
 use crate::architecture_checks::{ArchFinding, ArchModelChecker};
 use crate::config::ArchitectureConfig;
-use crate::hierarchy_checks::{is_ignorable_file, methods_of, resolved_extends, type_index};
+use crate::hierarchy_checks::{is_ignorable_symbol, methods_of, resolved_extends, type_index};
 
 const COLLAPSE_HIERARCHY_UNIQUE_THRESHOLD: f64 = 0.20;
 /// A subtype with 1-2 methods that all override its parent is the template-method pattern
@@ -54,7 +54,7 @@ fn finding_for_edge(
     if sub.name == sup.name
         || sub_methods.len() < MIN_SUBTYPE_METHODS
         || is_jvm
-        || is_ignorable_file(model, &sub.file)
+        || is_ignorable_symbol(model, sub)
     {
         return None;
     }

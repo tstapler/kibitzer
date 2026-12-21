@@ -103,7 +103,15 @@ pub struct Cache {
     /// cache and a daemon (no build id is embedded); `daemon stop` after rebuilding.
     #[serde(default)]
     kibitzer_version: String,
+    /// Bumped when extraction output changes without a crate version bump (dev builds share
+    /// a version), so a cache written before the change is discarded, not served stale.
+    /// Absent in older files, which read as 0 and never match.
+    #[serde(default)]
+    schema: u32,
 }
+
+/// 1: Rust `SymbolNode` params and provenance fields (Story 1.2).
+const CACHE_SCHEMA: u32 = 1;
 
 /// Hand-written so a fresh cache is stamped with the running version, while a deserialized
 /// one without the key (an older binary's file) reads as stamped with nothing.
@@ -113,6 +121,7 @@ impl Default for Cache {
             entries: HashMap::new(),
             grace_pending: HashMap::new(),
             kibitzer_version: env!("CARGO_PKG_VERSION").to_string(),
+            schema: CACHE_SCHEMA,
         }
     }
 }
@@ -124,7 +133,9 @@ impl Cache {
         fs::read_to_string(path)
             .ok()
             .and_then(|raw| serde_json::from_str::<Cache>(&raw).ok())
-            .filter(|cache| cache.kibitzer_version == env!("CARGO_PKG_VERSION"))
+            .filter(|cache| {
+                cache.kibitzer_version == env!("CARGO_PKG_VERSION") && cache.schema == CACHE_SCHEMA
+            })
             .unwrap_or_default()
     }
 
@@ -522,6 +533,44 @@ mod registry_invalidation_tests {
             Cache::load(&cache_path).entries.is_empty(),
             "no version key"
         );
+
+        let _ = fs::remove_file(&file_path);
+        let _ = fs::remove_file(&config_path);
+        let _ = fs::remove_file(&cache_path);
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn cache_load_should_DiscardEntries_When_SchemaStampMissingOrDiffers() {
+        let file_path = tmp_path("schema-file.rs");
+        fs::write(&file_path, "fn main() {}").unwrap();
+        let config_path = tmp_path("schema-inspect.json");
+        fs::write(&config_path, "{}").unwrap();
+        let registry_path = tmp_path("schema-registry.json");
+        let cache_path = tmp_path("schema-cache.json");
+
+        let mut cache = Cache::default();
+        cache.put(
+            Stamps::capture(&file_path, &config_path, &registry_path),
+            "batch",
+            vec![sample_result()],
+        );
+        cache.save(&cache_path).unwrap();
+        let current = fs::read_to_string(&cache_path).unwrap();
+        let stamp = format!(r#","schema":{CACHE_SCHEMA}"#);
+        assert!(current.contains(&stamp), "save must stamp the schema");
+        assert_eq!(Cache::load(&cache_path).entries.len(), 1, "current loads");
+
+        // A file written by a binary that predates the stamp: same version, no key.
+        fs::write(&cache_path, current.replace(&stamp, "")).unwrap();
+        assert!(Cache::load(&cache_path).entries.is_empty(), "no schema key");
+
+        fs::write(
+            &cache_path,
+            current.replace(&stamp, &format!(r#","schema":{}"#, CACHE_SCHEMA + 1)),
+        )
+        .unwrap();
+        assert!(Cache::load(&cache_path).entries.is_empty(), "other schema");
 
         let _ = fs::remove_file(&file_path);
         let _ = fs::remove_file(&config_path);
