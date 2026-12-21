@@ -9,13 +9,14 @@ Every tool takes `path` (any path inside the repo). Every response is JSON. Erro
 the shape `{"error": "<message>", "code": "<code>"}`. Listed collections are capped at
 50 items, with a `*_truncated` flag and a count alongside.
 
-## Opt-in for write tools
+## Opting out of write tools
 
-`apply_split_refactor`, `verify_refactor` and `revert_refactor` return `opt_in_required` and
-change nothing unless `.kibitzer/inspect.json` contains:
+`apply_refactor`, `apply_split_refactor`, `verify_refactor` and `revert_refactor` work with no
+config. A `.kibitzer/inspect.json` that contains the following makes them return
+`write_tools_disabled` and change nothing (an unparseable config also refuses):
 
 ```json
-{ "allow_write_tools": true }
+{ "allow_write_tools": false }
 ```
 
 Read-only tools never check this flag.
@@ -113,7 +114,7 @@ Refusals (no file is changed):
 
 | `code` | Cause |
 |---|---|
-| `opt_in_required` | `allow_write_tools` is not `true` |
+| `write_tools_disabled` | a found config sets `allow_write_tools` to `false`, or does not parse |
 | `unknown_plan` | no such plan id |
 | `stale_plan` | HEAD moved since `plan_split_refactor` (`staleness_token` mismatch) |
 | `dirty_tree` | uncommitted changes in the working tree |

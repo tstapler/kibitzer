@@ -12,9 +12,12 @@
       ]
     },
     "allow_write_tools": {
-      "description": "Per-repo opt-in for the refactor write tools (`apply_split_refactor`, `verify_refactor`, `revert_refactor`). Off unless the repo's own `.kibitzer/inspect.json` sets it.",
-      "default": false,
-      "type": "boolean"
+      "description": "Opt-out for the refactor write tools (`apply_refactor`, `apply_split_refactor`, `verify_refactor`, `revert_refactor`). On unless a found config sets this to `false`.",
+      "default": null,
+      "type": [
+        "boolean",
+        "null"
+      ]
     },
     "architecture": {
       "$ref": "#/definitions/ArchitectureConfig"

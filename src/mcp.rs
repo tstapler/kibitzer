@@ -1352,8 +1352,8 @@ impl KibitzerServer {
         description = "Apply a RefactorPlan from plan_refactor atomically: a stale plan (any \
                         touched file changed since planning) is rejected before any write; after \
                         the writes `go build ./...` and `go vet ./...` run and a failure rolls \
-                        everything back, returning the command output as the error. Requires \
-                        allow_write_tools: true in the repo's .kibitzer/inspect.json."
+                        everything back, returning the command output as the error. Disabled only by \
+                        \"allow_write_tools\": false in .kibitzer/inspect.json."
     )]
     async fn apply_refactor(&self, req: Parameters<ApplyRefactorRequest>) -> String {
         let req = req.0;
@@ -1361,7 +1361,7 @@ impl KibitzerServer {
             Ok(r) => r,
             Err(e) => return json_error(e),
         };
-        if let Some(refusal) = Self::require_write_opt_in(&repo_root, &req.path).await {
+        if let Some(refusal) = Self::refuse_if_write_tools_disabled(&repo_root).await {
             return refusal;
         }
         let applied = tokio::task::spawn_blocking(move || {
@@ -1685,8 +1685,8 @@ impl KibitzerServer {
     #[tool(
         description = "Apply a plan from plan_split_refactor atomically and run its verification \
                         (auto-rolls back if verification fails); changes are staged, not \
-                        committed. Requires allow_write_tools: true in the repo's \
-                        .kibitzer/inspect.json. Refuses unknown/stale plans, dirty trees and \
+                        committed. Disabled only by \"allow_write_tools\": false in the \
+                        repo's .kibitzer/inspect.json. Refuses unknown/stale plans, dirty trees and \
                         paths locked by another session's plan."
     )]
     async fn apply_split_refactor(&self, req: Parameters<PlanIdRequest>) -> String {
@@ -1699,7 +1699,7 @@ impl KibitzerServer {
 
     #[tool(
         description = "Re-run the verification steps of an applied plan without re-applying it. \
-                        Requires allow_write_tools: true in .kibitzer/inspect.json."
+                        Disabled only by \"allow_write_tools\": false in .kibitzer/inspect.json."
     )]
     async fn verify_refactor(&self, req: Parameters<PlanIdRequest>) -> String {
         self.write_tool(req.0, |repo, id| {
@@ -1711,8 +1711,8 @@ impl KibitzerServer {
 
     #[tool(
         description = "Restore the pre-apply state of an applied plan's files while they are \
-                        uncommitted and unmodified since apply. Requires allow_write_tools: true \
-                        in .kibitzer/inspect.json."
+                        uncommitted and unmodified since apply. Disabled only by \
+                        \"allow_write_tools\": false in .kibitzer/inspect.json."
     )]
     async fn revert_refactor(&self, req: Parameters<PlanIdRequest>) -> String {
         self.write_tool(req.0, |repo, id| {
@@ -1769,26 +1769,22 @@ struct PlanIdRequest {
 }
 
 impl KibitzerServer {
-    /// `Some(error json)` unless the repo's own `.kibitzer/inspect.json` sets
-    /// `allow_write_tools`; a parent directory's or a global config must not enable writes.
-    async fn require_write_opt_in(repo_root: &Path, requested_path: &str) -> Option<String> {
+    /// `Some(error json)` only when a found `.kibitzer/inspect.json` (the repo's or an
+    /// ancestor's) sets `allow_write_tools: false`, or the config can't be parsed. No config
+    /// at all means writes are allowed.
+    async fn refuse_if_write_tools_disabled(repo_root: &Path) -> Option<String> {
         let root = repo_root.to_path_buf();
-        let start = PathBuf::from(requested_path);
         let enabled = tokio::task::spawn_blocking(move || match find_config(&root) {
-            // The config must sit at the requested path's own repo root, not an ancestor's.
-            Ok(Some((c, dir))) => {
-                c.allow_write_tools
-                    && std::fs::canonicalize(&dir).ok()
-                        == std::fs::canonicalize(find_repo_root(&start)).ok()
-            }
-            _ => false,
+            Ok(Some((c, _))) => c.allow_write_tools != Some(false),
+            Ok(None) => true,
+            Err(_) => false,
         })
         .await
         .unwrap_or(false);
         (!enabled).then(|| {
             refactor_error_json(
-                "opt_in_required",
-                "write tools are disabled; set \"allow_write_tools\": true in this repo's .kibitzer/inspect.json".into(),
+                "write_tools_disabled",
+                "write tools are disabled by \"allow_write_tools\": false in .kibitzer/inspect.json (or that file failed to parse)".into(),
             )
         })
     }
@@ -1805,7 +1801,7 @@ impl KibitzerServer {
             Ok(r) => r,
             Err(e) => return json_error(e),
         };
-        if let Some(refusal) = Self::require_write_opt_in(&repo_root, &req.path).await {
+        if let Some(refusal) = Self::refuse_if_write_tools_disabled(&repo_root).await {
             return refusal;
         }
         let id = req.plan_id;
@@ -4566,12 +4562,12 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn parent_directory_opt_in_does_not_enable_write_tools() {
-        let parent = tmp_dir("refactor-optin-parent");
+    async fn parent_directory_opt_out_disables_write_tools() {
+        let parent = tmp_dir("refactor-optout-parent");
         std::fs::create_dir_all(parent.join(".kibitzer")).unwrap();
         std::fs::write(
             parent.join(".kibitzer/inspect.json"),
-            r#"{"allow_write_tools": true}"#,
+            r#"{"allow_write_tools": false}"#,
         )
         .unwrap();
         let repo = parent.join("child");
@@ -4583,7 +4579,7 @@ mod tests {
             }))
             .await;
         let v: serde_json::Value = serde_json::from_str(&out).unwrap();
-        assert_eq!(v["code"], "opt_in_required", "{out}");
+        assert_eq!(v["code"], "write_tools_disabled", "{out}");
     }
 
     #[tokio::test]
@@ -4704,10 +4700,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn write_tools_are_inert_without_opt_in() {
-        let dir = tmp_dir("refactor-optin");
+    async fn write_tools_are_inert_when_opted_out() {
+        let dir = tmp_dir("refactor-optout");
         std::fs::create_dir_all(dir.join(".kibitzer")).unwrap();
-        std::fs::write(dir.join(".kibitzer/inspect.json"), "{}").unwrap();
+        std::fs::write(
+            dir.join(".kibitzer/inspect.json"),
+            r#"{"allow_write_tools": false}"#,
+        )
+        .unwrap();
         std::fs::write(dir.join("keep.txt"), "x").unwrap();
         let server = KibitzerServer::new();
         let out = server
@@ -4717,7 +4717,7 @@ mod tests {
             }))
             .await;
         let v: serde_json::Value = serde_json::from_str(&out).unwrap();
-        assert_eq!(v["code"], "opt_in_required", "{out}");
+        assert_eq!(v["code"], "write_tools_disabled", "{out}");
         assert!(v["error"].as_str().unwrap().contains("allow_write_tools"));
         assert_eq!(std::fs::read_to_string(dir.join("keep.txt")).unwrap(), "x");
         assert_eq!(
@@ -4743,42 +4743,36 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    #[allow(non_snake_case)]
-    async fn apply_refactor_should_RefuseWithOptInRequired_When_AllowWriteToolsUnset() {
-        let dir = tmp_dir("apply-refactor-optin");
-        std::fs::create_dir_all(dir.join(".kibitzer")).unwrap();
-        std::fs::write(dir.join(".kibitzer/inspect.json"), "{}").unwrap();
+    async fn apply_refactor_code(config: Option<&str>) -> Option<String> {
+        let dir = tmp_dir("apply-refactor-gate");
+        if let Some(c) = config {
+            std::fs::create_dir_all(dir.join(".kibitzer")).unwrap();
+            std::fs::write(dir.join(".kibitzer/inspect.json"), c).unwrap();
+        }
         let out = KibitzerServer::new()
             .apply_refactor(Parameters(ApplyRefactorRequest {
                 path: dir.display().to_string(),
                 plan: empty_plan(),
             }))
             .await;
-        let v: serde_json::Value = serde_json::from_str(&out).unwrap();
-        assert_eq!(v["code"], "opt_in_required", "{out}");
-        assert!(v["error"].as_str().unwrap().contains("allow_write_tools"));
         std::fs::remove_dir_all(&dir).ok();
+        let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+        v["code"].as_str().map(String::from)
     }
 
     #[tokio::test]
     #[allow(non_snake_case)]
-    async fn apply_refactor_should_NotRefuse_When_AllowWriteToolsSet() {
-        let dir = tmp_dir("apply-refactor-optin-on");
-        std::fs::create_dir_all(dir.join(".kibitzer")).unwrap();
-        std::fs::write(
-            dir.join(".kibitzer/inspect.json"),
-            r#"{"allow_write_tools": true}"#,
-        )
-        .unwrap();
-        let out = KibitzerServer::new()
-            .apply_refactor(Parameters(ApplyRefactorRequest {
-                path: dir.display().to_string(),
-                plan: empty_plan(),
-            }))
-            .await;
-        let v: serde_json::Value = serde_json::from_str(&out).unwrap();
-        assert_ne!(v["code"], "opt_in_required", "{out}");
-        std::fs::remove_dir_all(&dir).ok();
+    async fn apply_refactor_should_Refuse_When_ConfigSetsAllowWriteToolsFalse() {
+        let code = apply_refactor_code(Some(r#"{"allow_write_tools": false}"#)).await;
+        assert_eq!(code.as_deref(), Some("write_tools_disabled"));
+    }
+
+    #[tokio::test]
+    #[allow(non_snake_case)]
+    async fn apply_refactor_should_NotRefuse_When_NoConfigOrKeyUnset() {
+        for config in [None, Some("{}"), Some(r#"{"allow_write_tools": true}"#)] {
+            let code = apply_refactor_code(config).await;
+            assert_ne!(code.as_deref(), Some("write_tools_disabled"), "{config:?}");
+        }
     }
 }
