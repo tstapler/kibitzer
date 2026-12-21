@@ -197,6 +197,15 @@ struct GetArchitectureNodeRequest {
     node: String,
 }
 
+/// Upper bound on `split_sim`'s `max_ref_sites`, so one call cannot request an unbounded response.
+const MAX_REF_SITES_CAP: usize = 1000;
+
+fn effective_max_ref_sites(requested: Option<usize>) -> usize {
+    requested
+        .unwrap_or(crate::split_sim::DEFAULT_MAX_REF_SITES)
+        .min(MAX_REF_SITES_CAP)
+}
+
 #[derive(Serialize, Deserialize, JsonSchema)]
 struct SplitSimRequest {
     /// Directory to model (the Go module root); partition files are relative to it.
@@ -206,6 +215,9 @@ struct SplitSimRequest {
     /// The proposed parts: at least two `{name, files}` objects covering every file of the
     /// package exactly once. File names are relative to `path` or to the package directory.
     partitions: Vec<crate::split_sim::PartitionSpec>,
+    /// Max symbols/sites listed per cycle edge or surface entry (default 20, capped at 1000).
+    #[serde(default)]
+    max_ref_sites: Option<usize>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -1594,7 +1606,9 @@ impl KibitzerServer {
             &model,
             &req.package,
             &req.partitions,
-            &crate::split_sim::SplitSimOpts::default(),
+            &crate::split_sim::SplitSimOpts {
+                max_ref_sites: effective_max_ref_sites(req.max_ref_sites),
+            },
         );
         serde_json::to_string(&result)
             .unwrap_or_else(|e| json_error(format!("error serializing response: {e}")))
@@ -1716,8 +1730,13 @@ impl KibitzerServer {
     )]
     async fn revert_refactor(&self, req: Parameters<PlanIdRequest>) -> String {
         self.write_tool(req.0, |repo, id| {
-            crate::refactor_split::revert(repo, id)
-                .map(|files| serde_json::json!({"reverted": true, "files": files}))
+            crate::refactor_split::revert(repo, id).map(|o| {
+                serde_json::json!({
+                    "reverted": true,
+                    "files": o.files,
+                    "cleanup_warning": o.cleanup_warning,
+                })
+            })
         })
         .await
     }
@@ -1983,10 +2002,21 @@ pub async fn run_mcp_server() -> Result<()> {
 #[allow(non_snake_case)]
 mod tests {
     use std::process::Command;
-    use std::sync::atomic::{AtomicU64, Ordering};
 
     use super::*;
     use crate::arch_model::TypeRelationKind;
+
+    #[test]
+    fn effective_max_ref_sites_defaults_and_caps() {
+        assert_eq!(
+            effective_max_ref_sites(None),
+            crate::split_sim::DEFAULT_MAX_REF_SITES
+        );
+        assert_eq!(effective_max_ref_sites(Some(10)), 10);
+        assert_eq!(effective_max_ref_sites(Some(1000)), 1000);
+        assert_eq!(effective_max_ref_sites(Some(1001)), 1000);
+        assert_eq!(effective_max_ref_sites(Some(usize::MAX)), 1000);
+    }
 
     #[test]
     fn recommendation_for_covers_all_five_native_architecture_checkers() {
@@ -2110,16 +2140,8 @@ mod tests {
         );
     }
 
-    static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
-
-    fn tmp_dir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "kibitzer-mcp-test-{}-{name}-{}",
-            std::process::id(),
-            TMP_COUNTER.fetch_add(1, Ordering::Relaxed)
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
+    fn tmp_dir(name: &str) -> crate::test_dir::TestDir {
+        crate::test_dir::TestDir::new(&format!("kibitzer-mcp-test-{name}-"))
     }
 
     /// Builds a two-package Go fixture with a real import cycle and a declared-layers
@@ -3688,6 +3710,7 @@ mod tests {
                     r#"[{"name":"P1","files":["a.go"]},{"name":"P2","files":["b.go"]}]"#,
                 )
                 .unwrap(),
+                max_ref_sites: None,
             }))
             .await;
         let json: serde_json::Value = serde_json::from_str(&output).expect("valid JSON");
@@ -4442,7 +4465,7 @@ mod tests {
         /// on drop even if the test panics.
         struct RegisteredMissingPlugin {
             _lock: std::sync::MutexGuard<'static, ()>,
-            xdg_dir: PathBuf,
+            _xdg_dir: crate::test_dir::TestDir,
             previous_xdg_data_home: Option<String>,
         }
 
@@ -4483,7 +4506,7 @@ mod tests {
 
                 Self {
                     _lock: lock,
-                    xdg_dir,
+                    _xdg_dir: xdg_dir,
                     previous_xdg_data_home,
                 }
             }
@@ -4498,7 +4521,6 @@ mod tests {
                         None => std::env::remove_var("XDG_DATA_HOME"),
                     }
                 }
-                let _ = std::fs::remove_dir_all(&self.xdg_dir);
             }
         }
 

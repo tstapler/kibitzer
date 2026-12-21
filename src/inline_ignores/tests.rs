@@ -1674,3 +1674,17 @@ fn comment_leader_should_BeHash_When_ShellScript() {
         );
     }
 }
+
+#[test]
+fn owner_matches_should_SeparateHookFromBatch_When_PackageSizeRules() {
+    use super::rules::owner_matches;
+    assert!(known_rule("go-package-size-hook"));
+    assert_eq!(
+        owner_matches("go-package-size-hook", "go-package-size-hook"),
+        Some(true)
+    );
+    assert_eq!(
+        owner_matches("go-package-size", "go-package-size-hook"),
+        None
+    );
+}

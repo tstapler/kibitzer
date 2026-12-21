@@ -105,7 +105,7 @@ ordered by package path:
 
 ## Known coverage gaps
 
-- `kibitzer go package-focus` runs the checker directly and does not read `.kibitzer/inspect.json`, so a repo's `disabled` list does not apply to it.
+- `kibitzer go package-focus` runs the checker directly: it reads only `go_package_focus_max_type_nodes` from `.kibitzer/inspect.json`, so a repo's `disabled` list does not apply to it.
 - **Return types, struct field types and interface satisfaction** are not edges. Two components can look disconnected while one returns the other's type.
 - **Parameter-type matching** is a plain identifier scan; a local type name that coincides with a parameter or generic type-parameter name creates a false edge (this errs toward silence).
 - **Generics**: type-parameterized code may inflate or hide edges (noted in `coverage.notes`).
@@ -124,8 +124,141 @@ Provisional, not calibrated. Constants live in `src/go_package_focus.rs`.
 | --- | --- | --- |
 | types per component | 2 | graph-only mode uses 1, and requires at least 2 type nodes in total |
 | minimum type nodes | 4 | the plan proposed 6, but 2 components x 2 types already implies 4, and 6 would reject the decoder/storage case |
-| maximum type nodes | 60 | above it clustering is skipped and an `[informational]` note is emitted |
+| maximum type nodes | 60 | above it type clustering is skipped; an `[informational]` file-level fallback is emitted instead (see "Large packages"). Configurable, see below |
 | size-only | 15 files or 120 symbols | informational only |
+
+### Large packages
+
+Above the type-node cap the report stays informational (never `advisory`) and, instead of
+an empty note, groups the package's files by shared types: two files land in one group when
+they declare, or define methods on, the same type. Each group is a `components` entry labelled
+with its file names; files declaring no types form their own group, labelled with the
+prefix `(files declaring no types) `. When every file is linked through shared types there are fewer than two
+groups, so no split is suggested and only the "too large to cluster" lead remains. The grouping
+ignores calls between groups, so treat it as a starting point for `split-sim`.
+
+Raise or lower the cap in `.kibitzer/inspect.json`:
+
+```json
+{ "architecture": { "go_package_focus_max_type_nodes": 120 } }
+```
+
+### Package size in hook mode
+
+`go-package-size-hook` is a default check that fires on `PostToolUse` when a saved `.go` file's
+package directory passes 2000 non-test, non-generated lines or 20 files. It reports once per saved
+file at line 1, even when the edit does not touch line 1, so every edit to a non-test file in an
+oversized package reports it (see the
+[diff-scoping backtest](#backtest-of-the-size-hooks-diff-scoping-exemption-2026-12-10)). Saves of
+`_test.go` files never trigger it. The batch `go-package-size`
+check is separate. Override the thresholds in `.kibitzer/inspect.json`; the entry replaces the
+default, so it must repeat `checker`, `severity` and `triggers` (omitting `triggers` runs it on
+every trigger). Unknown option keys are ignored, and a non-integer value is a config error:
+
+```json
+{
+  "checks": [{
+    "name": "go-package-size-hook",
+    "checker": "go-package-size-hook",
+    "severity": "advisory",
+    "triggers": ["PostToolUse"],
+    "options": { "lines": 3000, "files": 30 }
+  }]
+}
+```
+
+With `"severity": "blocking"`, edits to an already oversized package are blocked too, including
+edits that shrink it: this check has no git-HEAD baseline.
+
+`architecture hotspots --exclude-tests` and `--exclude-glob <glob>` drop test and generated files
+from the churn report. Globs match the repo-root-relative path and are anchored there (`*` does
+not cross `/`), so write `**/*_gen.go`, not `*_gen.go`. `[` is a literal, not a character class;
+a pattern that matches nothing excludes nothing.
+
+### Backtest of the large-package fallback and hook check (2026-12-08)
+
+Against `stapler-squad` (debug build, `--mode combined`): 8 reports, 3 of them above the 60-type
+cap (`server/mcp`, `server/services`, `session`). Before this change all 3 were an empty
+"too large to cluster" note; now they carry 14, 93 and 103 file groups. Most groups are
+single-type files, so the grouping is a starting point rather than a recommendation.
+`split-sim --suggest` on `server/mcp`, `session/mux` and `executor` produced 1-3 candidates
+each with no `method_separated_from_receiver_type` blocker; every candidate was still
+infeasible, for real reasons (build-tagged/platform files, production import cycles).
+`kibitzer check backtest go-package-size-hook`: 15 snapshots, 2 findings, both packages genuinely
+over the limit (9637 lines/48 files, 5548 lines). `architecture hotspots --exclude-tests` removed
+the two `_test.go` entries from a top-8 list.
+
+### Backtest of the follow-up fixes (2026-12-10)
+
+Release builds of `master` (3254a59) and this change. `check native go-package-size-hook`, one
+file per package directory: identical output on 127 `stapler-squad` directories (16 fire) and the
+first 600 of `kubernetes` (27 fire). `split-sim --suggest` is identical on the 9 `stapler-squad`
+packages with external test files. Intended differences, covered by tests rather than this
+comparison: hook mode reports the size finding even when the edit misses line 1, and a `blocking`
+size finding is no longer downgraded as predating the edit.
+
+### Backtest of the size hook's diff-scoping exemption (2026-12-10)
+
+Release builds of `master` (3254a59) and this change. Each non-test `.go` file was sent to
+`kibitzer hook` as two `PostToolUse` payloads: an `Edit` of one unique line other than line 1, and a
+`Write` of the whole file. "Reports" counts payloads whose output names `go-package-size-hook`.
+
+| Corpus | Files (package dirs) | `Edit` reports, before | `Edit` reports, after | `Write` reports, before and after |
+| --- | --- | --- | --- | --- |
+| `stapler-squad` (d320c038c), all files | 746 (106) | 0 | 485 (65%), in 16 dirs | 485 |
+| `kubernetes` (0ba07e08), first 600 files | 600 (238) | 0 | 78 (13%), in 6 dirs | 78 |
+
+Before, diff scoping dropped the line-1 finding from every such edit. After, an edit reports exactly
+when a rewrite of the same file would. The cost is repetition: in a repo with large packages most
+edits carry the advisory. Raise the thresholds or disable the check if that is too noisy.
+
+`kibitzer check backtest go-package-size-hook` does not exercise this: transcript replay never
+applies diff scoping. It gave the same result for both builds (8 snapshots, 2 findings).
+
+The later review fixes to `split-sim` (shell-quoted `--partition` lines, bounded alias chains) left
+`--suggest --format text` byte-identical to 3aa1e91 on 33 of 106 `stapler-squad` package
+directories, 15 of them with suggested partitions; the run stopped at its time limit.
+
+### Smaller behavior changes (2026-12-10)
+
+These are covered by tests, not by a corpus comparison.
+
+| Change | Test |
+| --- | --- |
+| `go-package-focus` findings are always advisory, including informational reports | `informational_reports_are_still_capped_at_advisory_never_blocking` |
+| In the large-package fallback, a group of files without types is labelled `(files declaring no types)` | `large_package_typeless_file_lands_in_a_helpers_group_not_counted_as_type_group` |
+| `kibitzer go package-focus` honors `go_package_focus_max_type_nodes` | `package_focus_honors_the_configured_type_node_cap` (`tests/go_cli.rs`) |
+| `go-package-size-hook` rejects a non-integer `lines` or `files` option | `non_integer_option_is_a_config_error` |
+| `architecture hotspots` ignores an `--exclude-glob` longer than 512 bytes | `glob_length_limit_is_inclusive` |
+| The MCP `split_sim` tool caps `max_ref_sites` at 1000 | `effective_max_ref_sites_defaults_and_caps` |
+
+### Backtest of oversized generated files in the size hook (2026-12-10)
+
+A generated file too large to read whole no longer counts toward the file total. Release builds of
+`master` (af3b579) and this change gave identical `go-package-size-hook` output, one file per
+package directory, on `kubernetes` (0ba07e08: 246 reports before and after) and `stapler-squad`
+(d320c038c: 16 before and after). The only Go file
+over 2 MiB in `kubernetes` is in a directory that does not fire. The change is covered by
+`oversized_generated_file_does_not_count`.
+
+### Backtest of the generic receiver fix (2026-12-10)
+
+Methods on `Stack[T]` were owned by `Stack[T]`, never matching type `Stack`. Compared with 33c9604:
+
+- `go package-focus` on `stapler-squad`, `client-go`, `apiserver`, `apimachinery`: owners lose
+  their type parameters and methods and fields join their type; `apimachinery` is unchanged.
+- The six architecture checkers on the same four trees, and `split-sim --suggest` on their 12
+  packages with generic receivers: identical.
+- `kibitzer run` on 11 of the 12 directories with generic receivers: one new finding,
+  `extract-superclass` on `synctrack`'s `AsyncTracker[T]` and `SingleFileTracker`, which do share
+  three fields. `stapler-squad/session` exceeded the 90s limit and was not compared this way.
+
+### Backtest of test-file methods in `--suggest` (2026-12-10)
+
+Compared with 0a7a827 on 58 packages (Go standard library, `stapler-squad`, `apimachinery`,
+`client-go`): candidates with a `method_separated_from_receiver_type` blocker fell from 14 of 101 to
+1. The remaining one (`net/http`) is a false blocker: `package http` and `package http_test` test
+files each declare `dumpConn` and `roundTripFunc`, and the blocker check matches types by name.
 
 ### Mode comparison
 

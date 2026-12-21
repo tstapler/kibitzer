@@ -633,11 +633,7 @@ fn sibling_reach_should_Pass_When_SiblingRegisteredSupportedAndRustScoped() {
         )
         .is_ok()
     );
-    for bad in [
-        "primitive-obsession-rust",
-        "go-file-size",
-        "duplicate-code-fuzzy",
-    ] {
+    for bad in ["no-such-rust-check", "go-file-size", "duplicate-code-fuzzy"] {
         assert!(
             check_reach("x", Table::Default, Reach::Sibling(bad), &repo).is_err(),
             "{bad}"
@@ -1204,7 +1200,9 @@ fn optin_snippet_should_EnableCheck_When_AppliedToTempRepo() {
     let rows = optin_rows();
     let expected: Vec<&str> = all_rows()
         .filter(|(t, r)| {
-            *t == Table::NonDefault && matches!(r.parity, RustParity::Supported { .. })
+            *t == Table::NonDefault
+                && matches!(r.parity, RustParity::Supported { .. })
+                && status_label(*t, &r.parity) == STATUS_LABELS[2]
         })
         .map(|(_, r)| r.name)
         .collect();
