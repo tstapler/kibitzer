@@ -332,8 +332,8 @@ pub fn checker_rows() -> impl Iterator<Item = (Table, &'static super::ParityRow)
 }
 
 // ---- run summary wording (Story 1.8, policy items 1-2) --------------------------------
-// PROVISIONAL until Task 1.9f passes: tests assert structure against these constants, not
-// their literal text.
+// PROVISIONAL until Task 1.9f passes (owner read pending). Pin tests in `wording_pins.rs` fix
+// the literal text, so a wording change edits the constant and its pin together.
 
 pub const NOTE_LINE_PREFIX: &str = "note: ";
 pub const NOTE_PREFIX: &str = "note: Rust: ";

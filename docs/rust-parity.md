@@ -266,8 +266,24 @@ PROVISIONAL until the formal gate (Task 1.9f) passes.
   a failure has an inline anchor, so a Rust run with findings from a non-ignorable check would
   otherwise carry no `kibitzer:ignore` pointer.
 
-Not passed yet: the OWNER READ of the round 3 wording is pending, and `explain` (Task 1.9e) and
-Task 1.9g are unbuilt, so the formal gate (Task 1.9f) has not passed.
+- Round 4 (3 fresh readers, wording after the round 3 changes): all three passed P1-P4. This
+  is the last round run.
+
+What has been run, and what has not (recorded without declaring the gate passed):
+
+- Run: rounds 1 to 4, each with fresh agents shown the real formatter output; round 4 passed
+  P1-P4 for all three readers. The gate needs four reviewers, three fresh agents and the owner.
+- Not run: the OWNER READ of the current wording. Until the owner has read and answered
+  P1-P4, the formal gate (Task 1.9f) has NOT passed, and the wording constants stay
+  provisional. The literal-string pin tests (`summary_wording_should_MatchPinnedText_When_ConstantsRead`,
+  `doc_legend_should_EqualLabelConstants_When_Rendered`, both in `src/rust_parity/wording_pins.rs`) exist so a wording change edits the
+  constant and its pin together; they do not mean the wording is approved.
+- Dependencies of the gate script: built are Tasks 1.8b, 1.8c, 1.8e, 1.8f, 1.8g, 1.9c, 1.9e
+  and 1.9g. Unbuilt: the "Walkthrough" section of this page, which the gate's end-to-end
+  script follows, is still a placeholder.
+- Reader material is rebuilt from the current binary on demand (ripgrep `crates/core/main.rs`,
+  default and layering-enabled config, `kibitzer check list --language rust`, `kibitzer explain rust`);
+  keep it complete, since an earlier truncated copy misled readers.
 
 ## How to suppress
 
@@ -311,6 +327,19 @@ The closed label set used by this page and, from Story 1.8, by `list_checks`, `k
 | `Planned` | Work is tracked in the linked issue. |
 | `Planned-unapproved` | Planned, but the owner has not approved the work yet. |
 | `Unmapped (no Rust parity record)` | A plugin or `command` check with no parity row. |
+
+After the label, one detail form may follow and then the suffixes, always in this order. A test
+compares this table with the constants in `src/rust_parity/coverage.rs`.
+
+| Kind | Form |
+|---|---|
+| Detail | `(reason: <why>)` |
+| Detail | `(see #184)` |
+| Detail | `(alias of <name>)` |
+| Detail | `(alias of <name>, sibling unaffected)` |
+| Suffix | `(new default in vX.Y.Z)` |
+| Suffix | `(not run: <reason>)` |
+| Suffix | `(enable: <command>)` |
 
 ## Contents
 
