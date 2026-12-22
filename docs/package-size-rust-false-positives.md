@@ -50,3 +50,7 @@ independent judge and an owner spot-check, so the check stays opt-in.
 - One-type-per-file directories (common in servo's DOM) can exceed the threshold without any
   tangle.
 - A test-only file without a `#[cfg(test)]` on its `mod` line and not named `tests.rs` counts.
+
+## Transcript replay
+
+Not applicable: `check backtest` replays per-file checkers, and this is a whole-repo check.

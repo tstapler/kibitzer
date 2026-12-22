@@ -51,3 +51,7 @@ error" as intentional should treat those as false too: 16 of 30.
 - Opaque error types outside the list above are still flagged (the main false-positive class).
 - A closure that uses the error only inside a `tracing` call counts as keeping it.
 - ripgrep produced no findings, so the pooled sample covers two repos.
+
+## Transcript replay (2026-12-22)
+
+`kibitzer check backtest lost-error-cause-rust --only-new`: 169 reconstructed snapshots, no findings.

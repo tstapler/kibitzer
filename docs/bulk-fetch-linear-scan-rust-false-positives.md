@@ -34,3 +34,7 @@ the check stays opt-in and its precision is unmeasured.
 
 - A fetch under another name (`all()`, `users()`) is not seen.
 - A scan in a different function from the fetch is not seen.
+
+## Transcript replay (2026-12-22)
+
+`kibitzer check backtest bulk-fetch-linear-scan-rust --only-new`: 169 reconstructed snapshots, no findings.
