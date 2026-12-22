@@ -273,9 +273,12 @@ mod tests {
         assert!(o.output.contains("failed to run"), "{}", o.output);
     }
 
+    /// A zombie counts as dead: it was killed, and its adopter (a subreaper) may reap late.
     fn process_exists(pid: i32) -> bool {
+        let zombie = std::fs::read_to_string(format!("/proc/{pid}/stat"))
+            .is_ok_and(|s| s.rsplit_once(") ").is_some_and(|(_, r)| r.starts_with('Z')));
         // SAFETY: signal 0 only probes for existence.
-        unsafe { libc::kill(pid, 0) != -1 }
+        !zombie && unsafe { libc::kill(pid, 0) != -1 }
     }
 
     fn wait_until(limit: Duration, mut cond: impl FnMut() -> bool) -> bool {

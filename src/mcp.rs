@@ -11,8 +11,8 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::arch_model::{
-    ArchModel, CallEdge, ModelCache, ModelLevel, SymbolKind, SymbolNode, TypeRelationEdge,
-    load_cached_model,
+    ArchModel, CallEdge, EdgeSource, ModelCache, ModelLevel, SymbolKind, SymbolNode,
+    TypeRelationEdge, load_cached_model,
 };
 use crate::check::{CheckResult, run_architecture_check, run_check, walk_and_collect_files};
 use crate::config::{
@@ -315,7 +315,61 @@ struct CallTraversalResponse {
     /// increasing `depth` may surface more edges. `false` means every reachable edge
     /// within the graph was already collected.
     truncated: bool,
-    edges: Vec<CallEdge>,
+    /// Unresolved calls that limit this answer: for callees, unresolved edges listed in
+    /// `edges`; for callers, unresolved call sites anywhere naming a queried or listed
+    /// function, any of which may be a further caller (targets SCIP marks external excluded).
+    unresolved_count: usize,
+    edges: Vec<CallEdgeEntry>,
+}
+
+/// [`CallEdge`] as the call-graph tools return it: `source` is always present.
+#[derive(Serialize)]
+struct CallEdgeEntry {
+    from: String,
+    to: String,
+    resolved: bool,
+    file: PathBuf,
+    line: usize,
+    source: EdgeSource,
+}
+
+impl From<CallEdge> for CallEdgeEntry {
+    fn from(e: CallEdge) -> Self {
+        Self {
+            from: e.from,
+            to: e.to,
+            resolved: e.resolved,
+            file: e.file,
+            line: e.line,
+            source: e.source,
+        }
+    }
+}
+
+/// The trailing name in a `SymbolNode::id` or raw callee text (`pkg::T.Method` -> `Method`).
+fn last_name(text: &str) -> &str {
+    text.rsplit(['.', ':']).next().unwrap_or(text).trim()
+}
+
+fn count_unresolved(
+    all: &[CallEdge],
+    listed: &[CallEdge],
+    node: &str,
+    direction: CallDirection,
+) -> usize {
+    match direction {
+        CallDirection::Callees => listed.iter().filter(|e| !e.resolved).count(),
+        CallDirection::Callers => {
+            let names: std::collections::HashSet<&str> = listed
+                .iter()
+                .map(|e| last_name(&e.from))
+                .chain([last_name(node)])
+                .collect();
+            all.iter()
+                .filter(|e| !e.resolved && !e.external && names.contains(last_name(&e.to)))
+                .count()
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -1447,10 +1501,12 @@ impl KibitzerServer {
 
     #[tool(
         description = "Backward call-graph traversal: who calls `node` (a SymbolNode id), up to \
-                        `depth` hops — returns JSON ({node, depth, truncated, edges}), not prose. \
+                        `depth` hops — returns JSON ({node, depth, truncated, unresolved_count, edges}), not prose. \
                         An edge with resolved: false carries the call site's raw, unresolved \
                         callee text instead of a symbol id (best-effort static resolution — dynamic \
-                        dispatch/DI/reflection can leave gaps). Use for impact analysis ('what \
+                        dispatch/DI/reflection can leave gaps). Each edge's `source` is `scip` (compiler-resolved, \
+                        from a configured index) or `heuristic`; a nonzero unresolved_count means \
+                        the answer may be incomplete. Use for impact analysis ('what \
                         breaks if I change this function') or dead-code checks (an exported symbol \
                         with zero callers)."
     )]
@@ -1460,10 +1516,12 @@ impl KibitzerServer {
 
     #[tool(
         description = "Forward call-graph traversal: what `node` (a SymbolNode id) calls, up to \
-                        `depth` hops — returns JSON ({node, depth, truncated, edges}), not prose. \
+                        `depth` hops — returns JSON ({node, depth, truncated, unresolved_count, edges}), not prose. \
                         An edge with resolved: false carries the call site's raw, unresolved \
                         callee text instead of a symbol id (best-effort static resolution — dynamic \
-                        dispatch/DI/reflection can leave gaps). Use for impact analysis ('what does \
+                        dispatch/DI/reflection can leave gaps). Each edge's `source` is `scip` (compiler-resolved, \
+                        from a configured index) or `heuristic`; a nonzero unresolved_count means \
+                        the answer may be incomplete. Use for impact analysis ('what does \
                         this function actually reach') or security path verification."
     )]
     async fn list_callees(&self, req: Parameters<CallTraversalRequest>) -> String {
@@ -1877,11 +1935,13 @@ impl KibitzerServer {
         let (edges, truncated) =
             traverse_call_edges(&model.call_edges, &req.node, depth, direction);
 
+        let unresolved_count = count_unresolved(&model.call_edges, &edges, &req.node, direction);
         let response = CallTraversalResponse {
             node: req.node,
             depth,
             truncated,
-            edges,
+            unresolved_count,
+            edges: edges.into_iter().map(CallEdgeEntry::from).collect(),
         };
         serde_json::to_string(&response)
             .unwrap_or_else(|e| json_error(format!("error serializing response: {e}")))
@@ -1973,7 +2033,7 @@ impl ServerHandler for KibitzerServer {
                  model instead of a whole-repo report, use list_architecture_symbols (a \
                  paginated, filtered symbol slice), get_architecture_node (one package or \
                  symbol by exact reference), or list_callers/list_callees (function-level \
-                 call-graph traversal, Go/TS/JS only) — all four return JSON, not prose. To check \
+                 call-graph traversal, Go/TS/JS; Rust only with an `architecture.scip` index) — all four return JSON, not prose. To check \
                  whether a proposed Go package split is feasible before editing anything, call \
                  split_sim. If a \
                  check fires on an edit that didn't actually introduce the problem it claims, \
@@ -2067,6 +2127,8 @@ mod tests {
             resolved,
             file: PathBuf::new(),
             line: 1,
+            source: EdgeSource::Heuristic,
+            external: false,
         }
     }
 
@@ -2875,6 +2937,8 @@ mod tests {
         assert_eq!(edges[0]["from"], "fixture/chain::Entry", "got: {json}");
         assert_eq!(edges[0]["to"], "fixture/chain::Middle", "got: {json}");
         assert_eq!(edges[0]["resolved"], true, "got: {json}");
+        assert_eq!(edges[0]["source"], "heuristic", "got: {json}");
+        assert_eq!(json["unresolved_count"], 0, "got: {json}");
         assert_eq!(
             json["truncated"], true,
             "Middle still calls Leaf beyond depth 1: {json}"
@@ -3002,6 +3066,30 @@ mod tests {
         assert_eq!(edges.len(), 1, "got: {json}");
         assert_eq!(edges[0]["resolved"], false, "got: {json}");
         assert_eq!(edges[0]["to"], "Ambiguous", "got: {json}");
+    }
+
+    #[test]
+    fn count_unresolved_counts_listed_callees_and_possible_hidden_callers() {
+        let edge = |from: &str, to: &str, resolved, source| CallEdge {
+            from: from.into(),
+            to: to.into(),
+            resolved,
+            file: PathBuf::from("a.go"),
+            line: 1,
+            source,
+            external: false,
+        };
+        let all = vec![
+            edge("p::A", "p::Leaf", true, EdgeSource::Scip),
+            edge("p::B", "x.Leaf", false, EdgeSource::Heuristic),
+            edge("p::C", "x.Other", false, EdgeSource::Heuristic),
+        ];
+        let callers = count_unresolved(&all, &all[..1], "p::Leaf", CallDirection::Callers);
+        assert_eq!(callers, 1);
+        let callees = count_unresolved(&all, &all[1..], "p::B", CallDirection::Callees);
+        assert_eq!(callees, 2);
+        let entry = serde_json::to_value(CallEdgeEntry::from(all[0].clone())).unwrap();
+        assert_eq!(entry["source"], "scip");
     }
 
     #[tokio::test]

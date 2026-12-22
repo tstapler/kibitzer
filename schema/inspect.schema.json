@@ -134,6 +134,14 @@
             "maxItems": 2,
             "minItems": 2
           }
+        },
+        "scip": {
+          "description": "Precomputed SCIP indexes (e.g. from `rust-analyzer scip`) that resolve call edges in the files they cover; relative to the repo root. See `docs/scip-overlay.md`.",
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       }
     },

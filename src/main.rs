@@ -75,6 +75,8 @@ mod rust_coverage;
 mod rust_parity;
 mod rust_syntax;
 mod schema;
+mod scip;
+mod scip_overlay;
 mod scope;
 mod scratch;
 mod single_call_site_delegation;

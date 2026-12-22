@@ -36,6 +36,8 @@ pub enum Reach {
     OptIn(&'static str),
     /// The named extractor produces non-empty data on a Rust fixture repo.
     ExtractorEmits(&'static str),
+    /// Works on Rust only with an `architecture.scip` artifact (`docs/scip-overlay.md`).
+    ScipArtifact,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -399,8 +401,8 @@ pub static FEATURE_PARITY: &[ParityRow] = &[
     supported("list_supertypes", Reach::ExtractorEmits("type_edges")).group(Group::Feature),
     supported("list_subtypes", Reach::ExtractorEmits("type_edges")).group(Group::Feature),
     planned("hotspots").group(Group::Feature),
-    planned("list_callers").group(Group::Feature),
-    planned("list_callees").group(Group::Feature),
+    supported("list_callers", Reach::ScipArtifact).group(Group::Feature),
+    supported("list_callees", Reach::ScipArtifact).group(Group::Feature),
     unapproved("affected").group(Group::Feature),
     unapproved("split-refactor-ops").group(Group::Feature),
     not_applicable(
@@ -451,7 +453,7 @@ pub fn status_label(table: Table, parity: &RustParity) -> &'static str {
         }
         RustParity::Supported { .. } if table == Table::NonDefault => STATUS_LABELS[2],
         RustParity::Supported {
-            via: Reach::OptIn(_),
+            via: Reach::OptIn(_) | Reach::ScipArtifact,
         } => STATUS_LABELS[2],
         RustParity::Supported { .. } => STATUS_LABELS[0],
         RustParity::NotApplicable(_) => STATUS_LABELS[4],
