@@ -111,7 +111,7 @@ pub struct Cache {
 }
 
 /// 1: Rust `SymbolNode` params and provenance fields (Story 1.2).
-const CACHE_SCHEMA: u32 = 1;
+const CACHE_SCHEMA: u32 = 2;
 
 /// Hand-written so a fresh cache is stamped with the running version, while a deserialized
 /// one without the key (an older binary's file) reads as stamped with nothing.

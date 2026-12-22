@@ -20,17 +20,20 @@ const FALSE_POSITIVE_DOCS: &[&str] = &[
     "comment-quality",
     "duplicate-code-cross-file",
     "duplicate-code",
+    "extract-superclass",
     "extract-variable",
     "file-complexity",
     "file-complexity-rust",
     "go-blank-imports",
     "go-encapsulate-collection",
     "go-encapsulate-variable",
+    "god-class",
     "go-error-context",
     "go-ignored-error",
     "go-primitive-obsession",
     "go-type-switch-clustering",
     "introduce-special-case",
+    "lcom",
     "lost-error-cause-rust",
     "package-size-rust",
     "markdown-link-integrity",
@@ -58,6 +61,13 @@ pub const REPORT_VS_IGNORE: &str = "Finding wrong? If the check is wrong in gene
 /// The tag-pinned doc URL for a check that has a false-positive doc.
 #[allow(dead_code)] // first caller is `checkers::rust_errors`, which no sibling uses yet
 pub(crate) fn false_positive_doc_url(name: &str) -> Option<String> {
+    // These Rust opt-ins are documented on the base check's page.
+    let name = match name {
+        "extract-superclass-rust" => "extract-superclass",
+        "parameter-object-rust" => "parameter-object",
+        "pull-up-method-rust" => "pull-up-method",
+        other => other,
+    };
     FALSE_POSITIVE_DOCS.contains(&name).then(|| docs_url(name))
 }
 
@@ -210,7 +220,7 @@ fn rust_overview() -> Vec<String> {
         "See every check and its status: kibitzer check list --language rust".into(),
         "Enable an opt-in check: kibitzer check enable <name> (add --dry-run to preview)".into(),
         "Explain one check: kibitzer explain <check>".into(),
-        "Suppress: `kibitzer:ignore <check> -- <why>` for one site, `kibitzer check disable <name>` for a whole check. Whole-repo model checks (parameter-object, pull-up-method, lcom, god-class, extract-superclass) take a `scope` entry such as \"!**/*.rs\" to skip Rust, but not a kibitzer:ignore comment; see docs/suppressing-checks.md.".into(),
+        "Suppress: `kibitzer:ignore <check> -- <why>` for one site, `kibitzer check disable <name>` for a whole check. Whole-repo model checks (god-class and the Go checks) take a `scope` entry such as \"!**/*.rs\" to skip Rust, but not a kibitzer:ignore comment; see docs/suppressing-checks.md.".into(),
         "Wrong finding? A check that is wrong in general: report_false_positive (docs/reporting-false-positives.md). One site that is fine: kibitzer:ignore.".into(),
     ]);
     out

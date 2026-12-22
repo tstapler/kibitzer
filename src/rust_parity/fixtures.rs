@@ -43,6 +43,10 @@ pub(super) static RUST_FIXTURES: &[(&str, Fixture)] = &[
     ("package-size-rust", package_size_rust),
     ("bulk-fetch-linear-scan-rust", bulk_fetch_rust),
     ("table-driven-test-candidate-rust", table_driven_rust),
+    ("parameter-object-rust", parameter_object_rust),
+    ("pull-up-method-rust", pull_up_method_rust),
+    ("extract-superclass-rust", extract_superclass_rust),
+    ("god-class", god_class),
 ];
 
 const SUM_BODY: &str = "    let mut total = 0u64;\n    for item in items.iter() {\n        if item.enabled {\n            total += item.weight as u64;\n        }\n    }\n    total\n";
@@ -510,4 +514,58 @@ fn hotspots() -> usize {
         Some(top) if top.file == "src/a.rs" => ranked.len(),
         _ => 0,
     }
+}
+
+fn model_check(name: &str, src: &str) -> usize {
+    let repo = TempRepo::new("rust-parity-model", &[CARGO, ("src/lib.rs", src)]);
+    run(&repo, name, &ArchitectureConfig::default()).len()
+}
+
+fn parameter_object_rust() -> usize {
+    model_check(
+        "parameter-object-rust",
+        "fn a(x: u32, y: u32) {}\nfn b(x: u32, y: u32) {}\nfn c(x: u32, y: u32) {}\n",
+    )
+}
+
+fn pull_up_method_rust() -> usize {
+    let imp = |ty: &str| {
+        format!(
+            "pub struct {ty};\nimpl Shape for {ty} {{\n    fn name(&self) -> String {{\n        let base = \"x\";\n        base.to_string()\n    }}\n}}\n"
+        )
+    };
+    let src = format!(
+        "pub trait Shape {{ fn name(&self) -> String; }}\n{}{}",
+        imp("A"),
+        imp("B")
+    );
+    model_check("pull-up-method-rust", &src)
+}
+
+fn extract_superclass_rust() -> usize {
+    let ty = |ty: &str| {
+        let methods: String = [("a", "x"), ("b", "y"), ("c", "x"), ("d", "y")]
+            .iter()
+            .map(|(m, f)| format!("    pub fn {m}(&self) -> u8 {{ self.{f} }}\n"))
+            .collect();
+        format!("pub struct {ty} {{ x: u8, y: u8 }}\nimpl {ty} {{\n{methods}}}\n")
+    };
+    model_check(
+        "extract-superclass-rust",
+        &format!("{}{}", ty("A"), ty("B")),
+    )
+}
+
+fn god_class() -> usize {
+    let branches = "if o.a > 0 {} ".repeat(12);
+    let methods: String = ["a", "b", "c", "d"]
+        .iter()
+        .map(|n| {
+            format!("    pub fn m{n}(&self, o: &Other) -> u8 {{ {branches}self.{n} + o.a + o.b + o.c + o.d + o.e + o.f }}\n")
+        })
+        .collect();
+    let src = format!(
+        "pub struct Other {{ pub a: u8, pub b: u8, pub c: u8, pub d: u8, pub e: u8, pub f: u8 }}\npub struct G {{ a: u8, b: u8, c: u8, d: u8 }}\nimpl G {{\n{methods}}}\n"
+    );
+    model_check("god-class", &src)
 }

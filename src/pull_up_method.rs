@@ -2,11 +2,14 @@
 //! same-signature method with an identical (whitespace/comment/Go-receiver-normalised)
 //! body, and the supertype doesn't declare it. Body text is sliced from source via
 //! `SymbolNode::line..=end_line`; see `pull_up_common` for the shared engine and skips.
+//!
+//! Rust is the opt-in `pull-up-method-rust`: siblings are the `impl Trait for X` blocks of one
+//! trait, and the pull-up target is a default method on the trait.
 
 use crate::arch_model::ArchModel;
 use crate::architecture_checks::{ArchFinding, ArchModelChecker};
 use crate::config::ArchitectureConfig;
-use crate::pull_up_common::{MemberKind, find_pull_up_candidates};
+use crate::pull_up_common::{MemberKind, find_pull_up_candidates, find_rust_trait_candidates};
 
 pub struct PullUpMethodChecker;
 
@@ -21,6 +24,135 @@ impl ArchModelChecker for PullUpMethodChecker {
 
     fn check(&self, model: &ArchModel, _config: &ArchitectureConfig) -> Vec<ArchFinding> {
         find_pull_up_candidates(model, MemberKind::Method)
+    }
+}
+
+pub struct PullUpMethodRustChecker;
+
+impl ArchModelChecker for PullUpMethodRustChecker {
+    fn name(&self) -> &str {
+        "pull-up-method-rust"
+    }
+
+    fn needs_private_symbols(&self) -> bool {
+        true
+    }
+
+    fn check(&self, model: &ArchModel, _config: &ArchitectureConfig) -> Vec<ArchFinding> {
+        find_rust_trait_candidates(model)
+    }
+}
+
+#[cfg(test)]
+mod rust_tests {
+    use super::*;
+    use crate::test_support::TempRepo;
+
+    fn run(src: &str) -> Vec<ArchFinding> {
+        let repo = TempRepo::new(
+            "pull-up-method-rust",
+            &[
+                ("Cargo.toml", "[package]\nname = \"app\"\n"),
+                ("src/lib.rs", src),
+            ],
+        );
+        repo.run_registry_entry("pull-up-method-rust", &ArchitectureConfig::default())
+            .expect("check runs")
+    }
+
+    fn imp(trait_name: &str, ty: &str, body: &str) -> String {
+        format!(
+            "pub struct {ty} {{ pub n: u32 }}\nimpl {trait_name} for {ty} {{\n    fn name(&self) -> String {{\n{body}    }}\n}}\n"
+        )
+    }
+
+    const BODY: &str = "        let base = \"x\";\n        format!(\"{}-shape\", base)\n";
+
+    fn two_impls(decl: &str, body: &str) -> String {
+        format!(
+            "{decl}{}{}",
+            imp("Shape", "A", body),
+            imp("Shape", "B", body)
+        )
+    }
+
+    const SHAPE: &str = "pub trait Shape { fn name(&self) -> String; }\n";
+
+    #[test]
+    fn pull_up_method_rust_fires_on_identical_non_self_bodies() {
+        let found = run(&two_impls(SHAPE, BODY));
+        assert_eq!(found.len(), 1, "{found:?}");
+        let msg = &found[0].message;
+        assert!(
+            msg.starts_with("pull-up-method-rust: name (line 4)"),
+            "{msg}"
+        );
+        assert!(msg.contains("default method on trait `Shape`"), "{msg}");
+    }
+
+    #[test]
+    fn pull_up_method_rust_is_silent_when_the_trait_has_a_default() {
+        let decl = "pub trait Shape { fn name(&self) -> String { String::new() } }\n";
+        assert!(run(&two_impls(decl, BODY)).is_empty());
+    }
+
+    #[test]
+    fn pull_up_method_rust_is_silent_for_different_traits() {
+        let src = format!(
+            "pub trait Shape {{ fn name(&self) -> String; }}\npub trait Label {{ fn name(&self) -> String; }}\n{}{}",
+            imp("Shape", "A", BODY),
+            imp("Label", "B", BODY)
+        );
+        assert!(run(&src).is_empty());
+    }
+
+    #[test]
+    fn pull_up_method_rust_is_silent_for_self_accessing_bodies() {
+        for body in [
+            "        let n = self.n;\n        n.to_string()\n",
+            "        let n = Self::ID;\n        n.to_string()\n",
+            "        let n = describe(self);\n        n.to_string()\n",
+        ] {
+            assert!(run(&two_impls(SHAPE, body)).is_empty(), "{body}");
+        }
+    }
+
+    #[test]
+    fn pull_up_method_rust_is_silent_for_bodies_naming_a_constant() {
+        let body = "        let h = HEIGHT;\n        h.to_string()\n";
+        assert!(run(&two_impls(SHAPE, body)).is_empty());
+    }
+
+    #[test]
+    fn pull_up_method_rust_is_silent_for_cfg_test_impls_and_differing_bodies() {
+        let tests = format!(
+            "{SHAPE}#[cfg(test)]\nmod t {{\n{}{}}}\n",
+            imp("Shape", "A", BODY),
+            imp("Shape", "B", BODY)
+        );
+        assert!(run(&tests).is_empty());
+        let other = "        let base = \"y\";\n        format!(\"{}-shape\", base)\n";
+        let src = format!(
+            "{SHAPE}{}{}",
+            imp("Shape", "A", BODY),
+            imp("Shape", "B", other)
+        );
+        assert!(run(&src).is_empty());
+    }
+
+    #[test]
+    fn pull_up_method_rust_is_silent_when_return_types_differ() {
+        let ty = |ty: &str, ret: &str| {
+            format!(
+                "pub struct {ty};\nimpl Make for {ty} {{\n    fn make() -> {ret} {{\n        let v = 1;\n        v.into()\n    }}\n}}\n"
+            )
+        };
+        let src = format!(
+            "pub trait Make {{ type Out; fn make() -> Self::Out; }}\n{}{}",
+            ty("A", "u32"),
+            ty("B", "u64")
+        );
+        assert!(run(&src).is_empty());
     }
 }
 

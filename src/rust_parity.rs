@@ -135,6 +135,8 @@ const API_COMPAT_OTHER: &str =
     "Checks that language's public API; Rust is covered by `api-compat-rust`.";
 const NO_INHERITANCE: &str = "Rust has no class inheritance; traits cannot carry fields or constructors, so there is no hierarchy to refactor.";
 
+const LCOM_NOISE: &str = "Shared-field cohesion does not separate responsibilities in Rust data types, newtypes, handles and facade structs: 2 of 26 prototype findings on ripgrep, deno and servo were worth acting on.";
+
 /// One row per `config::default_checks()` name.
 pub static DEFAULT_PARITY: &[ParityRow] = &[
     supported("primitive-obsession-rust", Reach::ScopeGlob),
@@ -166,14 +168,18 @@ pub static DEFAULT_PARITY: &[ParityRow] = &[
     supported("duplicate-code", Reach::ScopeGlob),
     supported("duplicate-code-cross-file", Reach::ScopeGlob),
     not_applicable("remove-subclass", NO_INHERITANCE),
-    planned("extract-superclass"),
+    supported(
+        "extract-superclass",
+        Reach::OptIn("extract-superclass-rust"),
+    )
+    .rust("extract-superclass-rust"),
     not_applicable("collapse-hierarchy", NO_INHERITANCE),
     not_applicable(
         "push-down-method",
         "Trait methods cannot be pushed down into implementors the way class methods move to subclasses.",
     ),
     not_applicable("push-down-field", NO_INHERITANCE),
-    planned("pull-up-method"),
+    supported("pull-up-method", Reach::OptIn("pull-up-method-rust")).rust("pull-up-method-rust"),
     not_applicable("pull-up-constructor-body", NO_INHERITANCE),
     not_applicable("pull-up-field", NO_INHERITANCE),
     not_applicable(
@@ -242,7 +248,8 @@ pub static DEFAULT_PARITY: &[ParityRow] = &[
         "Applies to Go files only; Rust files use `rust-file-size`.",
     ),
     supported("go-package-size", Reach::OptIn("package-size-rust")).rust("package-size-rust"),
-    planned("parameter-object"),
+    supported("parameter-object", Reach::OptIn("parameter-object-rust"))
+        .rust("parameter-object-rust"),
     other_language(
         "typescript-file-size",
         "Applies to TypeScript files only; Rust files use `rust-file-size`.",
@@ -363,8 +370,17 @@ pub static NON_DEFAULT_PARITY: &[ParityRow] = &[
     ),
     supported("content-rules", Reach::ExtractorEmits("declarations")),
     supported("naming-rules", Reach::ExtractorEmits("declarations")),
-    planned("lcom"),
-    planned("god-class"),
+    not_applicable("lcom", LCOM_NOISE),
+    supported("god-class", Reach::OptIn("god-class")),
+    supported(
+        "extract-superclass-rust",
+        Reach::OptIn("extract-superclass-rust"),
+    ),
+    supported(
+        "parameter-object-rust",
+        Reach::OptIn("parameter-object-rust"),
+    ),
+    supported("pull-up-method-rust", Reach::OptIn("pull-up-method-rust")),
     unapproved("isp-fat-interface"),
     unapproved("single-call-site-delegation"),
     unapproved("remove-middle-man"),

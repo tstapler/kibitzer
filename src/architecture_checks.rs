@@ -80,6 +80,7 @@ pub fn registry() -> Vec<Box<dyn ArchitectureChecker>> {
         Box::new(PackageSizeChecker),
         Box::new(PackageSizeRustChecker),
         Box::new(crate::parameter_object::ParameterObjectChecker),
+        Box::new(crate::parameter_object::ParameterObjectRustChecker),
     ]
 }
 
@@ -911,10 +912,12 @@ pub fn model_registry() -> Vec<Box<dyn ArchModelChecker>> {
         Box::new(crate::feature_envy::FeatureEnvyChecker),
         Box::new(crate::remove_subclass::RemoveSubclassChecker),
         Box::new(crate::extract_superclass::ExtractSuperclassChecker),
+        Box::new(crate::extract_superclass::ExtractSuperclassRustChecker),
         Box::new(crate::collapse_hierarchy::CollapseHierarchyChecker),
         Box::new(crate::push_down_method::PushDownMethodChecker),
         Box::new(crate::push_down_field::PushDownFieldChecker),
         Box::new(crate::pull_up_method::PullUpMethodChecker),
+        Box::new(crate::pull_up_method::PullUpMethodRustChecker),
         Box::new(crate::pull_up_constructor_body::PullUpConstructorBodyChecker),
         Box::new(crate::pull_up_field::PullUpFieldChecker),
         Box::new(crate::checkers::go_type_switch_clustering::TypeSwitchClusteringChecker),
@@ -1089,8 +1092,8 @@ const LCOM_MIN_METHODS: usize = 4;
 /// into that many mutually-disconnected groups — a deterministic proxy for "this type
 /// bundles more than one responsibility" (the literature's God Class/Blob smell; this
 /// checker is intentionally the single-metric slice of that, not the WMC/ATFD-combined
-/// version PMD/iPlasma use) and a candidate input for Extract Class. Go-only, same scope
-/// as `ArchModel::field_accesses`. See [`lcom4_components`]'s doc for a known
+/// version PMD/iPlasma use) and a candidate input for Extract Class. Go-only: Rust is
+/// not applicable (`docs/lcom-false-positives.md`). See [`lcom4_components`]'s doc for a known
 /// false-positive ceiling on plain data holders.
 pub struct LcomChecker;
 

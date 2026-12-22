@@ -80,6 +80,7 @@ FILES=(
   src/import_graph.rs
   src/declarations.rs
   src/rust_syntax.rs
+  src/rust_fields.rs src/rust_cohesion.rs
 )
 
 PATTERN='\.kind\(\)\s*(==|!=)|\.kind\(\)\.contains\(|match\s+\S+\.kind\(\)'
