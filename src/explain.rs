@@ -16,6 +16,7 @@ pub const TOPIC_RUST: &str = "rust";
 
 /// Checks that have a `docs/<name>-false-positives.md`; a test keeps it equal to the files.
 const FALSE_POSITIVE_DOCS: &[&str] = &[
+    "bulk-fetch-linear-scan-rust",
     "comment-quality",
     "duplicate-code-cross-file",
     "duplicate-code",
@@ -30,6 +31,8 @@ const FALSE_POSITIVE_DOCS: &[&str] = &[
     "go-primitive-obsession",
     "go-type-switch-clustering",
     "introduce-special-case",
+    "lost-error-cause-rust",
+    "package-size-rust",
     "markdown-link-integrity",
     "parameter-object",
     "primitive-obsession-rust",
@@ -45,6 +48,7 @@ const FALSE_POSITIVE_DOCS: &[&str] = &[
     "single-call-site-delegation",
     "split-loop",
     "split-loop-rust",
+    "table-driven-test-candidate-rust",
     "test-no-assertion-rust",
 ];
 

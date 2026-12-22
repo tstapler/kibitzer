@@ -522,9 +522,9 @@ mod tests {
 
     #[test]
     fn enable_should_ResolveAliasBeforeUnknownAndNoOp_When_GoNameGiven() {
-        // `go-bulk-fetch-linear-scan` is Planned with no Rust sibling: the resolver returns the
+        // `go-encapsulate-variable` is Planned with no Rust sibling: the resolver returns the
         // name unchanged and the Planned refusal applies, never "unknown" or "already enabled".
-        let o = plan(Action::Enable, "go-bulk-fetch-linear-scan", false, None);
+        let o = plan(Action::Enable, "go-encapsulate-variable", false, None);
         assert_eq!(o.code, EXIT_REFUSED);
         assert!(!o.lines[0].contains("already enabled"), "{:?}", o.lines);
     }

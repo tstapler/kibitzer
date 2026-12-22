@@ -8,7 +8,7 @@ pub const UMBRELLA_ISSUE: u32 = 184;
 pub const UMBRELLA_REF: &str = "#184";
 
 /// Bumped on every change to the tables below; `docs/rust-parity.md` must carry the same date.
-pub const TABLE_LAST_VERIFIED: &str = "2026-11-14";
+pub const TABLE_LAST_VERIFIED: &str = "2026-12-22";
 
 /// The closed label set shared by the doc and (from Story 1.8) the tool output.
 pub const STATUS_LABELS: [&str; 8] = [
@@ -199,8 +199,16 @@ pub static DEFAULT_PARITY: &[ParityRow] = &[
         "go-type-switch-clustering",
         "Rust `match` is exhaustive, so the compiler already reports a missing variant instead of a clustering check.",
     ),
-    planned("go-bulk-fetch-linear-scan").rust("bulk-fetch-linear-scan-rust"),
-    planned("go-table-driven-test-candidate"),
+    supported(
+        "go-bulk-fetch-linear-scan",
+        Reach::OptIn("bulk-fetch-linear-scan-rust"),
+    )
+    .rust("bulk-fetch-linear-scan-rust"),
+    supported(
+        "go-table-driven-test-candidate",
+        Reach::OptIn("table-driven-test-candidate-rust"),
+    )
+    .rust("table-driven-test-candidate-rust"),
     supported("java-ignored-error", Reach::Sibling("rust-ignored-error"))
         .rust("rust-ignored-error"),
     supported("java-error-context", Reach::Sibling("rust-error-context"))
@@ -209,7 +217,11 @@ pub static DEFAULT_PARITY: &[ParityRow] = &[
         "java-swallowed-interrupt",
         "Rust has no checked thread interruption, so there is no swallowed interrupt to flag.",
     ),
-    planned("java-lost-exception-cause").rust("lost-error-cause-rust"),
+    supported(
+        "java-lost-exception-cause",
+        Reach::OptIn("lost-error-cause-rust"),
+    )
+    .rust("lost-error-cause-rust"),
     supported(
         "sentinel-return-java",
         Reach::Sibling("sentinel-return-rust"),
@@ -229,7 +241,7 @@ pub static DEFAULT_PARITY: &[ParityRow] = &[
         "go-file-size",
         "Applies to Go files only; Rust files use `rust-file-size`.",
     ),
-    planned("go-package-size").rust("package-size-rust"),
+    supported("go-package-size", Reach::OptIn("package-size-rust")).rust("package-size-rust"),
     planned("parameter-object"),
     other_language(
         "typescript-file-size",
@@ -336,7 +348,11 @@ pub static DEFAULT_PARITY: &[ParityRow] = &[
 /// One row per registered checker name that no default check runs (and is not a default's engine).
 pub static NON_DEFAULT_PARITY: &[ParityRow] = &[
     supported("duplicate-code-fuzzy", Reach::ScopeGlob),
+    supported("lost-error-cause-rust", Reach::ScopeGlob),
+    supported("bulk-fetch-linear-scan-rust", Reach::ScopeGlob),
+    supported("table-driven-test-candidate-rust", Reach::ScopeGlob),
     supported("import-cycles", Reach::ExtractorEmits("import_graph")),
+    supported("package-size-rust", Reach::ExtractorEmits("import_graph")),
     supported("instability", Reach::ExtractorEmits("import_graph")),
     supported("layering", Reach::ExtractorEmits("import_graph")),
     supported("coupling", Reach::ExtractorEmits("import_graph")),
@@ -400,7 +416,7 @@ pub static NON_DEFAULT_PARITY: &[ParityRow] = &[
 pub static FEATURE_PARITY: &[ParityRow] = &[
     supported("list_supertypes", Reach::ExtractorEmits("type_edges")).group(Group::Feature),
     supported("list_subtypes", Reach::ExtractorEmits("type_edges")).group(Group::Feature),
-    planned("hotspots").group(Group::Feature),
+    supported("hotspots", Reach::ExtractorEmits("complexity")).group(Group::Feature),
     supported("list_callers", Reach::ScipArtifact).group(Group::Feature),
     supported("list_callees", Reach::ScipArtifact).group(Group::Feature),
     unapproved("affected").group(Group::Feature),

@@ -1,6 +1,6 @@
 # Rust check parity
 
-Last verified: 2026-11-14
+Last verified: 2026-12-22
 
 Which kibitzer checks serve a Rust project, which do not apply to Rust and why, and which are
 planned. The tables are generated from `src/rust_parity.rs`, and `cargo test rust_parity` fails
@@ -62,6 +62,71 @@ registry and compared with this page by a test, so it cannot drift:
     {
       "name": "duplicate-code-fuzzy",
       "checker": "duplicate-code-fuzzy",
+      "severity": "advisory",
+      "scope": [
+        "**/*.rs"
+      ]
+    }
+  ]
+}
+```
+
+#### `lost-error-cause-rust`
+
+```json
+{
+  "checks": [
+    {
+      "name": "lost-error-cause-rust",
+      "checker": "lost-error-cause-rust",
+      "severity": "advisory",
+      "scope": [
+        "**/*.rs"
+      ]
+    }
+  ]
+}
+```
+
+#### `package-size-rust`
+
+```json
+{
+  "checks": [
+    {
+      "name": "package-size-rust",
+      "architecture_checker": "package-size-rust",
+      "severity": "advisory"
+    }
+  ]
+}
+```
+
+#### `table-driven-test-candidate-rust`
+
+```json
+{
+  "checks": [
+    {
+      "name": "table-driven-test-candidate-rust",
+      "checker": "table-driven-test-candidate-rust",
+      "severity": "advisory",
+      "scope": [
+        "**/*.rs"
+      ]
+    }
+  ]
+}
+```
+
+#### `bulk-fetch-linear-scan-rust`
+
+```json
+{
+  "checks": [
+    {
+      "name": "bulk-fetch-linear-scan-rust",
+      "checker": "bulk-fetch-linear-scan-rust",
       "severity": "advisory",
       "scope": [
         "**/*.rs"
@@ -204,11 +269,12 @@ general error at an absolute URL, since a repo-relative path does not resolve fo
 install). For example (one line):
 
 ```text
-note: Rust: 6 checks ran on 1 file (inline-ignore, duplicate-code, ...), 9 findings; 9 opt-in checks (architecture, duplicate-code) available but off (enable: kibitzer check enable <name>); all Rust checks: kibitzer check list --language rust; false positive? ignore one site: kibitzer:ignore <rule> -- <why>; report a general error: https://github.com/tstapler/kibitzer/blob/master/docs/reporting-false-positives.md
+note: Rust: 6 checks ran on 1 file (inline-ignore, duplicate-code, ...), 9 findings; 9 opt-in checks available but off (enable: kibitzer check enable <name>); all Rust checks: kibitzer check list --language rust; false positive? ignore one site: kibitzer:ignore <rule> -- <why>; report a general error: https://github.com/tstapler/kibitzer/blob/master/docs/reporting-false-positives.md
 ```
 
-"N opt-in checks (architecture, duplicate-code) available but off" is a count of checks you
-could turn on, not findings; every opt-in row is an architecture check or `duplicate-code-fuzzy`.
+"N opt-in checks available but off" is a count of checks you
+could turn on, not findings; an opt-in row is an
+architecture check or a per-file check such as `duplicate-code-fuzzy`.
 Once you enable an opt-in check, it is listed as `enabled opt-in: <name> (<outcome>)`, where the
 outcome is `ran, N findings` (it ran and found N), or `did not run: <reason>` (for example
 `no layers declared; declare architecture.layers in .kibitzer/inspect.json, see <url>` for
@@ -422,17 +488,17 @@ that still needs the owner's approval.
 | `go-encapsulate-collection` | Not applicable for Rust | (reason: The borrow checker already stops callers mutating a collection field they only hold by shared reference.) | n/a |
 | `go-encapsulate-variable` | Planned-unapproved | (see #184) | no |
 | `go-type-switch-clustering` | Not applicable for Rust | (reason: Rust `match` is exhaustive, so the compiler already reports a missing variant instead of a clustering check.) | n/a |
-| `go-bulk-fetch-linear-scan` | Planned | (see #184) | n/a |
-| `go-table-driven-test-candidate` | Planned | (see #184) | n/a |
+| `go-bulk-fetch-linear-scan` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
+| `go-table-driven-test-candidate` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `java-ignored-error` | Supported |  | n/a |
 | `java-error-context` | Supported |  | n/a |
 | `java-swallowed-interrupt` | Not applicable for Rust | (reason: Rust has no checked thread interruption, so there is no swallowed interrupt to flag.) | n/a |
-| `java-lost-exception-cause` | Planned | (see #184) | n/a |
+| `java-lost-exception-cause` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `sentinel-return-java` | Supported |  | n/a |
 | `sentinel-return-kotlin` | Supported |  | n/a |
 | `sentinel-return-javascript` | Supported |  | n/a |
 | `go-file-size` | Not applicable for Rust | (reason: Applies to Go files only; Rust files use `rust-file-size`.) | n/a |
-| `go-package-size` | Planned | (see #184) | n/a |
+| `go-package-size` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `parameter-object` | Planned | (see #184) | n/a |
 | `typescript-file-size` | Not applicable for Rust | (reason: Applies to TypeScript files only; Rust files use `rust-file-size`.) | n/a |
 | `tsx-file-size` | Not applicable for Rust | (reason: Applies to TSX files only; Rust files use `rust-file-size`.) | n/a |
@@ -473,6 +539,10 @@ Registered checks that no default entry runs.
 | Check | Status | Detail | Owner approval |
 |---|---|---|---|
 | `duplicate-code-fuzzy` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
+| `bulk-fetch-linear-scan-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
+| `table-driven-test-candidate-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
+| `package-size-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
+| `lost-error-cause-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `import-cycles` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `instability` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `layering` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
@@ -513,12 +583,24 @@ count and date here).
 |---|---|---|---|
 | `list_supertypes` | Supported |  | n/a |
 | `list_subtypes` | Supported |  | n/a |
-| `hotspots` | Planned | (see #184) | n/a |
+| `hotspots` | Supported |  | n/a |
 | `list_callers` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `list_callees` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `affected` | Planned-unapproved | (see #184) | no |
 | `split-refactor-ops` | Planned-unapproved | (see #184) | no |
 | `unwrap-expect-context` | Not applicable for Rust | (reason: Unwrap and expect misuse is already covered by the clippy `unwrap_used` and `expect_used` lints.) | n/a |
+
+`kibitzer architecture hotspots` scores `.rs` files as revisions x summed cyclomatic complexity.
+On a full ripgrep clone (`3e85c6c`, last 1000 non-merge commits, `--top 3 --exclude-tests`):
+
+```text
+score 34080: crates/core/flags/defs.rs (40 revisions x complexity 852)
+score 9520: crates/ignore/src/walk.rs (35 revisions x complexity 272)
+score 5848: crates/globset/src/lib.rs (34 revisions x complexity 172)
+```
+
+`crates/ignore/src/default_types.rs` has the most commits (108) but no functions, so it scores
+nothing. A shallow clone has no churn to rank.
 | `primitive-obsession-rust` | Supported |  | n/a |
 | `file-complexity-rust` | Supported |  | n/a |
 | `sentinel-return-rust` | Supported |  | n/a |
@@ -562,21 +644,25 @@ check serves every language.
 | `go-encapsulate-collection` | (no Rust equivalent) | not yet available |
 | `go-encapsulate-variable` | same name | not yet available |
 | `go-type-switch-clustering` | (no Rust equivalent) | not yet available |
-| `go-bulk-fetch-linear-scan` | `bulk-fetch-linear-scan-rust` | not yet available |
-| `go-table-driven-test-candidate` | same name | not yet available |
+| `go-bulk-fetch-linear-scan` | `bulk-fetch-linear-scan-rust` | opt-in |
+| `go-table-driven-test-candidate` | `table-driven-test-candidate-rust` | opt-in |
 | `java-ignored-error` | `rust-ignored-error` | default |
 | `java-error-context` | `rust-error-context` | default |
 | `java-swallowed-interrupt` | (no Rust equivalent) | not yet available |
-| `java-lost-exception-cause` | `lost-error-cause-rust` | not yet available |
+| `java-lost-exception-cause` | `lost-error-cause-rust` | opt-in |
 | `sentinel-return-java` | `sentinel-return-rust` | default |
 | `sentinel-return-kotlin` | `sentinel-return-rust` | default |
 | `sentinel-return-javascript` | `sentinel-return-rust` | default |
-| `go-package-size` | `package-size-rust` | not yet available |
+| `go-package-size` | `package-size-rust` | opt-in |
 | `parameter-object` | same name | not yet available |
 | `rust-file-size` | same name | default |
 | `syntax-rules-rust` | same name | default |
 | `comment-quality-rust` | same name | default |
 | `duplicate-code-fuzzy` | same name | opt-in |
+| `bulk-fetch-linear-scan-rust` | same name | opt-in |
+| `table-driven-test-candidate-rust` | same name | opt-in |
+| `package-size-rust` | same name | opt-in |
+| `lost-error-cause-rust` | same name | opt-in |
 | `import-cycles` | same name | opt-in |
 | `instability` | same name | opt-in |
 | `layering` | same name | opt-in |
