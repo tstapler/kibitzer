@@ -409,8 +409,11 @@ pub(crate) fn nearest_name<'a>(name: &str, candidates: &'a [String]) -> Option<&
 /// `disabled` entry or `checker`/`architecture_checker` would otherwise be a silent no-op.
 /// A `Planned` Rust sibling name is known-but-unbuilt and gets its own wording.
 pub fn unknown_name_warnings(config: &Config) -> Vec<String> {
+    name_warnings(config, &crate::rust_parity::planned_sibling_names())
+}
+
+fn name_warnings(config: &Config, planned: &[&str]) -> Vec<String> {
     let known = known_check_names();
-    let planned = crate::rust_parity::planned_sibling_names();
     let mut named: Vec<&str> = config.disabled.iter().map(String::as_str).collect();
     for c in &config.checks {
         named.extend(c.checker.as_deref());
@@ -1394,8 +1397,10 @@ mod tests {
         );
         let far = unknown_name_warnings(&cfg(r#"{"disabled": ["zzzzzzzz"]}"#));
         assert!(!far[0].contains("did you mean"));
-        let planned =
-            unknown_name_warnings(&cfg(r#"{"disabled": ["bulk-fetch-linear-scan-rust"]}"#));
+        let planned = name_warnings(
+            &cfg(r#"{"disabled": ["not-yet-built-rust"]}"#),
+            &["not-yet-built-rust"],
+        );
         assert!(planned[0].contains("planned for Rust") && !planned[0].contains("unknown"));
         assert!(
             unknown_name_warnings(&cfg(r#"{"disabled": ["rust-file-size", "lcom"]}"#)).is_empty()

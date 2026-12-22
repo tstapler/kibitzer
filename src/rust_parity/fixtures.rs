@@ -40,6 +40,8 @@ pub(super) static RUST_FIXTURES: &[(&str, Fixture)] = &[
     ("api-compat-rust", api_compat_rust),
     ("lost-error-cause-rust", lost_error_cause_rust),
     ("package-size-rust", package_size_rust),
+    ("bulk-fetch-linear-scan-rust", bulk_fetch_rust),
+    ("table-driven-test-candidate-rust", table_driven_rust),
 ];
 
 const SUM_BODY: &str = "    let mut total = 0u64;\n    for item in items.iter() {\n        if item.enabled {\n            total += item.weight as u64;\n        }\n    }\n    total\n";
@@ -466,4 +468,19 @@ fn package_size_rust() -> usize {
         &[CARGO, ("src/big/a.rs", &half), ("src/big/b.rs", &half)],
     );
     run(&repo, "package-size-rust", &ArchitectureConfig::default()).len()
+}
+
+fn bulk_fetch_rust() -> usize {
+    per_file(
+        "bulk-fetch-linear-scan-rust",
+        "fn f(id: u64) { let xs = list_users(); xs.iter().find(|u| u.id == id); }\n",
+    )
+}
+
+fn table_driven_rust() -> usize {
+    let case = |n: &str| format!("#[test]\nfn {n}() {{\n    assert_eq!(parse(\"{n}\"), 1);\n}}\n");
+    per_file(
+        "table-driven-test-candidate-rust",
+        &[case("a"), case("b"), case("c")].concat(),
+    )
 }

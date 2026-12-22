@@ -1378,7 +1378,12 @@ mod tests {
         let rows = optin_rows();
         assert!(!rows.is_empty());
         // Per-file opt-ins are listed by hand so a new one is a deliberate choice.
-        const PER_FILE: &[&str] = &["duplicate-code-fuzzy", "lost-error-cause-rust"];
+        const PER_FILE: &[&str] = &[
+            "duplicate-code-fuzzy",
+            "lost-error-cause-rust",
+            "bulk-fetch-linear-scan-rust",
+            "table-driven-test-candidate-rust",
+        ];
         for name in rows {
             let snippet = optin_snippet(name).expect("opt-in row");
             assert!(

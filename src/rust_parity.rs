@@ -199,8 +199,16 @@ pub static DEFAULT_PARITY: &[ParityRow] = &[
         "go-type-switch-clustering",
         "Rust `match` is exhaustive, so the compiler already reports a missing variant instead of a clustering check.",
     ),
-    planned("go-bulk-fetch-linear-scan").rust("bulk-fetch-linear-scan-rust"),
-    planned("go-table-driven-test-candidate"),
+    supported(
+        "go-bulk-fetch-linear-scan",
+        Reach::OptIn("bulk-fetch-linear-scan-rust"),
+    )
+    .rust("bulk-fetch-linear-scan-rust"),
+    supported(
+        "go-table-driven-test-candidate",
+        Reach::OptIn("table-driven-test-candidate-rust"),
+    )
+    .rust("table-driven-test-candidate-rust"),
     supported("java-ignored-error", Reach::Sibling("rust-ignored-error"))
         .rust("rust-ignored-error"),
     supported("java-error-context", Reach::Sibling("rust-error-context"))
@@ -341,6 +349,8 @@ pub static DEFAULT_PARITY: &[ParityRow] = &[
 pub static NON_DEFAULT_PARITY: &[ParityRow] = &[
     supported("duplicate-code-fuzzy", Reach::ScopeGlob),
     supported("lost-error-cause-rust", Reach::ScopeGlob),
+    supported("bulk-fetch-linear-scan-rust", Reach::ScopeGlob),
+    supported("table-driven-test-candidate-rust", Reach::ScopeGlob),
     supported("import-cycles", Reach::ExtractorEmits("import_graph")),
     supported("package-size-rust", Reach::ExtractorEmits("import_graph")),
     supported("instability", Reach::ExtractorEmits("import_graph")),

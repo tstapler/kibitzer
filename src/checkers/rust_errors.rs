@@ -251,6 +251,14 @@ mod tests {
                 "lost-error-cause-rust",
                 "`.map_err` discards the source error",
             )),
+            b.build(&parts(
+                "bulk-fetch-linear-scan-rust",
+                "everything is fetched, then searched",
+            )),
+            b.build(&parts(
+                "table-driven-test-candidate-rust",
+                "3 tests differ only in literals",
+            )),
         ]
     }
 

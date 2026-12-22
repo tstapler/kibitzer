@@ -102,6 +102,40 @@ registry and compared with this page by a test, so it cannot drift:
 }
 ```
 
+#### `table-driven-test-candidate-rust`
+
+```json
+{
+  "checks": [
+    {
+      "name": "table-driven-test-candidate-rust",
+      "checker": "table-driven-test-candidate-rust",
+      "severity": "advisory",
+      "scope": [
+        "**/*.rs"
+      ]
+    }
+  ]
+}
+```
+
+#### `bulk-fetch-linear-scan-rust`
+
+```json
+{
+  "checks": [
+    {
+      "name": "bulk-fetch-linear-scan-rust",
+      "checker": "bulk-fetch-linear-scan-rust",
+      "severity": "advisory",
+      "scope": [
+        "**/*.rs"
+      ]
+    }
+  ]
+}
+```
+
 #### `import-cycles`
 
 ```json
@@ -454,8 +488,8 @@ that still needs the owner's approval.
 | `go-encapsulate-collection` | Not applicable for Rust | (reason: The borrow checker already stops callers mutating a collection field they only hold by shared reference.) | n/a |
 | `go-encapsulate-variable` | Planned-unapproved | (see #184) | no |
 | `go-type-switch-clustering` | Not applicable for Rust | (reason: Rust `match` is exhaustive, so the compiler already reports a missing variant instead of a clustering check.) | n/a |
-| `go-bulk-fetch-linear-scan` | Planned | (see #184) | n/a |
-| `go-table-driven-test-candidate` | Planned | (see #184) | n/a |
+| `go-bulk-fetch-linear-scan` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
+| `go-table-driven-test-candidate` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `java-ignored-error` | Supported |  | n/a |
 | `java-error-context` | Supported |  | n/a |
 | `java-swallowed-interrupt` | Not applicable for Rust | (reason: Rust has no checked thread interruption, so there is no swallowed interrupt to flag.) | n/a |
@@ -505,6 +539,8 @@ Registered checks that no default entry runs.
 | Check | Status | Detail | Owner approval |
 |---|---|---|---|
 | `duplicate-code-fuzzy` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
+| `bulk-fetch-linear-scan-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
+| `table-driven-test-candidate-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `package-size-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `lost-error-cause-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `import-cycles` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
@@ -596,8 +632,8 @@ check serves every language.
 | `go-encapsulate-collection` | (no Rust equivalent) | not yet available |
 | `go-encapsulate-variable` | same name | not yet available |
 | `go-type-switch-clustering` | (no Rust equivalent) | not yet available |
-| `go-bulk-fetch-linear-scan` | `bulk-fetch-linear-scan-rust` | not yet available |
-| `go-table-driven-test-candidate` | same name | not yet available |
+| `go-bulk-fetch-linear-scan` | `bulk-fetch-linear-scan-rust` | opt-in |
+| `go-table-driven-test-candidate` | `table-driven-test-candidate-rust` | opt-in |
 | `java-ignored-error` | `rust-ignored-error` | default |
 | `java-error-context` | `rust-error-context` | default |
 | `java-swallowed-interrupt` | (no Rust equivalent) | not yet available |
@@ -611,6 +647,8 @@ check serves every language.
 | `syntax-rules-rust` | same name | default |
 | `comment-quality-rust` | same name | default |
 | `duplicate-code-fuzzy` | same name | opt-in |
+| `bulk-fetch-linear-scan-rust` | same name | opt-in |
+| `table-driven-test-candidate-rust` | same name | opt-in |
 | `package-size-rust` | same name | opt-in |
 | `lost-error-cause-rust` | same name | opt-in |
 | `import-cycles` | same name | opt-in |
