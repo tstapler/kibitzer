@@ -317,7 +317,7 @@ struct CallTraversalResponse {
     truncated: bool,
     /// Unresolved calls that limit this answer: for callees, unresolved edges listed in
     /// `edges`; for callers, unresolved call sites anywhere naming a queried or listed
-    /// function, any of which may be a further caller.
+    /// function, any of which may be a further caller (targets SCIP marks external excluded).
     unresolved_count: usize,
     edges: Vec<CallEdgeEntry>,
 }
@@ -366,7 +366,7 @@ fn count_unresolved(
                 .chain([last_name(node)])
                 .collect();
             all.iter()
-                .filter(|e| !e.resolved && names.contains(last_name(&e.to)))
+                .filter(|e| !e.resolved && !e.external && names.contains(last_name(&e.to)))
                 .count()
         }
     }
@@ -2124,6 +2124,7 @@ mod tests {
             file: PathBuf::new(),
             line: 1,
             source: EdgeSource::Heuristic,
+            external: false,
         }
     }
 
@@ -3072,6 +3073,7 @@ mod tests {
             file: PathBuf::from("a.go"),
             line: 1,
             source,
+            external: false,
         };
         let all = vec![
             edge("p::A", "p::Leaf", true, EdgeSource::Scip),

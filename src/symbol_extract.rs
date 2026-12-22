@@ -1165,6 +1165,8 @@ pub struct RawCallSite {
     pub callee_text: String,
     pub file: PathBuf,
     pub line: usize,
+    /// (1-based line, byte column) of the callee's last name, where a SCIP index records it.
+    pub name_at: (usize, usize),
 }
 
 /// Call-graph extraction is scoped to Go and TS/JS for v1 (see the issue's "reuse
@@ -1193,6 +1195,20 @@ fn callee_text_for(call: Node, source: &str) -> Option<String> {
         }
         _ => None,
     }
+}
+
+/// Position of the last name in a call's `function` child (`b` in `a.b()`).
+fn callee_name_at(call: Node, source: &str) -> (usize, usize) {
+    let Some(function) = call.child_by_field_name("function") else {
+        return (0, 0);
+    };
+    let name = node_text(function, source)
+        .rsplit('.')
+        .next()
+        .unwrap_or_default()
+        .trim_start();
+    let end = function.end_position();
+    (end.row + 1, end.column.saturating_sub(name.len()))
 }
 
 /// Bundles `walk_calls`' per-file constants (language/config/source/package) so the
@@ -1272,6 +1288,7 @@ fn walk_calls(
             callee_text,
             file: PathBuf::new(),
             line: node.start_position().row + 1,
+            name_at: callee_name_at(node, ctx.source),
         });
     }
 

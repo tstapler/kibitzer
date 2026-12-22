@@ -210,6 +210,9 @@ pub struct CallEdge {
     /// Omitted from JSON when heuristic, so output without a SCIP artifact is unchanged.
     #[serde(default, skip_serializing_if = "EdgeSource::is_heuristic")]
     pub source: EdgeSource,
+    /// The SCIP index says the target is outside the indexed code.
+    #[serde(skip)]
+    pub external: bool,
 }
 
 /// Which resolver decided a [`CallEdge`]'s target.
@@ -502,6 +505,18 @@ pub fn build_model(
     let mut package_short_names: HashMap<String, String> = HashMap::new();
     let mut raw_file_imports: Vec<(PathBuf, Vec<crate::import_graph::GoImportSpec>)> = Vec::new();
 
+    let artifacts = crate::scip_overlay::configured_artifacts(repo_root);
+    let (overlay, warnings) = if artifacts.is_empty() {
+        (None, Vec::new())
+    } else {
+        crate::scip_overlay::Overlay::load(repo_root, &artifacts, files)
+    };
+    for warning in warnings {
+        eprintln!("[kibitzer] {warning}");
+    }
+    // Every symbol, pruned ones included; kept only for the overlay.
+    let mut all_symbols: Vec<SymbolNode> = Vec::new();
+
     for (path, source) in files {
         let Some(language) = language_for_path(path) else {
             unsupported_language_files += 1;
@@ -556,6 +571,12 @@ pub fn build_model(
         );
         let symbols = extract_symbols_for_file(language, source, &tree, &package_path);
         for symbol in symbols {
+            if overlay.is_some() {
+                all_symbols.push(SymbolNode {
+                    file: path.clone(),
+                    ..symbol.clone()
+                });
+            }
             if !prune.include_private && !symbol.exported {
                 private_symbols_skipped += 1;
                 pruned_symbol_ids.push(symbol.id);
@@ -614,7 +635,15 @@ pub fn build_model(
                     .is_some_and(|names| names.contains(&symbol.name));
         }
     }
-    let call_edges = resolve_call_edges(&packages, raw_call_sites);
+    let mut call_edges = resolve_call_edges(&packages, raw_call_sites.clone());
+    if let Some(overlay) = overlay {
+        let pruned = pruned_symbol_ids.iter().cloned().collect();
+        let summary = overlay.apply(&all_symbols, &pruned, &raw_call_sites, &mut call_edges);
+        eprintln!(
+            "[kibitzer] scip: {} file(s) covered, {} call edge(s) added, {} corrected, {} confirmed, {} unresolved",
+            summary.files, summary.added, summary.corrected, summary.confirmed, summary.unresolved
+        );
+    }
     let field_accesses = resolve_field_access_edges(&struct_fields, raw_field_access_sites.clone());
     let file_import_aliases =
         resolve_file_import_aliases(&packages, &package_short_names, raw_file_imports);
@@ -750,6 +779,7 @@ fn resolve_one_call_edge(
             file: site.file,
             line: site.line,
             source: EdgeSource::Heuristic,
+            external: false,
         },
         None => CallEdge {
             from: site.caller_id,
@@ -758,6 +788,7 @@ fn resolve_one_call_edge(
             file: site.file,
             line: site.line,
             source: EdgeSource::Heuristic,
+            external: false,
         },
     }
 }
@@ -1333,7 +1364,12 @@ pub(crate) fn load_cached_model(
         include_private,
     };
 
-    cache.get_or_build(key, &file_paths, || {
+    // The config and SCIP artifacts change call edges, so they invalidate the cache too.
+    let mut stamped = file_paths.clone();
+    stamped.push(crate::config::locate_config_path(repo_root));
+    stamped.extend(crate::scip_overlay::configured_artifacts(repo_root));
+
+    cache.get_or_build(key, &stamped, || {
         build_model_from_files(repo_root, &file_paths, &PruneConfig { include_private })
     })
 }

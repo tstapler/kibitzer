@@ -216,6 +216,10 @@ pub struct ArchitectureConfig {
     /// file-level fallback instead. Unset means `go_package_focus::DEFAULT_MAX_TYPE_NODES` (60).
     #[serde(default)]
     pub go_package_focus_max_type_nodes: Option<usize>,
+    /// Precomputed SCIP indexes (e.g. from `rust-analyzer scip`) that resolve call edges in
+    /// the files they cover; relative to the repo root. See `docs/scip-overlay.md`.
+    #[serde(default)]
+    pub scip: Vec<String>,
 }
 
 /// Hardcoded, portable Go-ecosystem bail-out globs `affected.rs` always checks, on top
