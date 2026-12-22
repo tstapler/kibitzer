@@ -132,3 +132,8 @@ the Rust arm is opt-in.
   functions (ripgrep `crates/ignore/src/walk.rs`).
 - **Idiomatic trait API shapes**: `haystack: &[u8], at: usize` across `Matcher` default methods.
 - **WebIDL constructor plumbing** in servo (`window`, `cx`, `options`, `context`).
+
+### Transcript backtest
+
+`kibitzer check backtest parameter-object-rust`, 2026-12-22 over 1843 session transcripts (1132 snapshots checked, 403 edits unreconstructable): 70 findings, 32 not marked
+pre-existing. They were not judged individually.

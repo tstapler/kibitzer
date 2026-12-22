@@ -216,7 +216,7 @@ fn rust_overview() -> Vec<String> {
         "See every check and its status: kibitzer check list --language rust".into(),
         "Enable an opt-in check: kibitzer check enable <name> (add --dry-run to preview)".into(),
         "Explain one check: kibitzer explain <check>".into(),
-        "Suppress: `kibitzer:ignore <check> -- <why>` for one site, `kibitzer check disable <name>` for a whole check. Whole-repo model checks (parameter-object, pull-up-method, lcom, god-class, extract-superclass) take a `scope` entry such as \"!**/*.rs\" to skip Rust, but not a kibitzer:ignore comment; see docs/suppressing-checks.md.".into(),
+        "Suppress: `kibitzer:ignore <check> -- <why>` for one site, `kibitzer check disable <name>` for a whole check. Whole-repo model checks (god-class and the Go checks) take a `scope` entry such as \"!**/*.rs\" to skip Rust, but not a kibitzer:ignore comment; see docs/suppressing-checks.md.".into(),
         "Wrong finding? A check that is wrong in general: report_false_positive (docs/reporting-false-positives.md). One site that is fine: kibitzer:ignore.".into(),
     ]);
     out

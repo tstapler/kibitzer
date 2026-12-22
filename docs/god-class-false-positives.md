@@ -24,6 +24,8 @@ is a request facade with one method per language-server request, so splitting it
 **1/4 false (25%), Wilson 95% interval 5%-70%.** Four findings from one repo are too few to judge,
 and the check stays opt-in.
 
+`kibitzer check backtest god-class`, 2026-12-22 over 1843 session transcripts (1132 snapshots checked, 403 edits unreconstructable): no findings.
+
 ## Known false positives
 
 - Request/response facades with one method per operation.

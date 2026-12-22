@@ -28,6 +28,8 @@ The sample is under 30 and the upper bound is above the 40% bar, so the check is
 - False: `BufView`/`BufMutView` (a deliberate immutable/mutable pair with different inner types),
   and the three Btleplug GATT wrappers (a two-field handle with accessors).
 
+`kibitzer check backtest extract-superclass-rust`, 2026-12-22 over 1843 session transcripts (1132 snapshots checked, 403 edits unreconstructable): no findings.
+
 ## Known false positives
 
 - Fields are compared by name only, so same-named fields of different types count as shared.

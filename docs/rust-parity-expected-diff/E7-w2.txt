@@ -1,0 +1,11 @@
+# Expected whole-registry diff for the W2 Rust rows: parameter-object-rust, pull-up-method-rust,
+# extract-superclass-rust, the god-class Rust arm and Rust field-access extraction.
+# Baseline 1e9ddfa. Format: `<check> [owner/repo]  # why`.
+parameter-object-rust                 # new opt-in check; the gate enables every registered name
+extract-superclass-rust denoland/deno # new opt-in check
+extract-superclass-rust servo/servo   # new opt-in check
+god-class denoland/deno               # new Rust arm
+architecture_assessment               # only the header total and the new checks' own lines differ
+#
+# Observed 2026-12-22 (ripgrep, servo, deno): parameter-object-rust +27/+1004/+869,
+# extract-superclass-rust +0/+7/+2, god-class +0/+0/+4, pull-up-method-rust none.

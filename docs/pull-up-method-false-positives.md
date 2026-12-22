@@ -80,3 +80,5 @@ through the real model pipeline.
 - Blanket and external-type impls have no local type, so they are not compared.
 - A non-constant item that resolves differently per module (a same-named free function or `use`)
   is not detected.
+
+`kibitzer check backtest pull-up-method-rust`, 2026-12-22 over 1843 session transcripts (1132 snapshots checked, 403 edits unreconstructable): no findings.

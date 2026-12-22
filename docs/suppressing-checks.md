@@ -76,8 +76,9 @@ everything except what it excludes — equivalent to starting from `**/*`.
 Whole-repo model checks (`parameter-object`, `pull-up-method`, `lcom`, `god-class`,
 `extract-superclass`, and the other `architecture_checker` entries) still see every file, but
 `run_architecture_check` (`src/check.rs`) drops findings whose file the check's `scope`
-excludes. So `"scope": ["!**/*.rs"]` on `parameter-object` silences Rust findings and keeps Go
-and TypeScript ones. A finding with no file is repo-level and is always kept.
+excludes. The Rust opt-ins `parameter-object-rust`, `pull-up-method-rust` and
+`extract-superclass-rust` are separate names, so disabling one leaves the Go check on. So `"scope": ["!**/*.rs"]` on `god-class` silences Rust findings and keeps Go
+ones. A finding with no file is repo-level and is always kept.
 
 A `kibitzer:ignore parameter-object` comment above the flagged function is still reported as an
 unknown rule (`[unused-ignore]`), and `.kibitzer/accepted/` does not cover whole-repo checks

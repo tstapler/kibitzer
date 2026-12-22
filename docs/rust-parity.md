@@ -727,8 +727,11 @@ its `impl` is matched when its name is unique.
 | `remove_subclass.rs`, `push_down_field.rs` | Inert: they need `Extends` edges between types. |
 | `arch_export.rs` | Fires: Rust exports now include `field_accesses`. |
 
-The hand-sampled recall and precision gate of Story 7.3 (30 methods, ripgrep and servo) was not
-run; only unit tests cover the extraction.
+Hand check of the Story 7.3 gate (2026-12-22, author-read, not independent): 29 `self` methods with
+bodies sampled from ripgrep and servo (30 drawn, one was a bodiless trait declaration). Of 45 fields
+read or written through `self`, 40 were recorded (recall 89%, bar 80%) and nothing extra was
+(precision 40/40, bar 90%). The 5 misses are tuple fields (`self.0`, 3) and fields of a foreign type
+(`impl .. for euclid::Point2D`, 2), neither of which has a named local struct in the model.
 
 <a id="what-changed"></a>
 
