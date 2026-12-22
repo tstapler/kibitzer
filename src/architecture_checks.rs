@@ -2229,6 +2229,7 @@ mod tests {
             resolved: true,
             file: PathBuf::from("f.go"),
             line: 1,
+            source: Default::default(),
         }
     }
 

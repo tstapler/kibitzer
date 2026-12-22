@@ -435,6 +435,7 @@ mod tests {
             resolved,
             file: PathBuf::new(),
             line: 0,
+            source: Default::default(),
         });
     }
 

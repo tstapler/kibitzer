@@ -207,6 +207,24 @@ pub struct CallEdge {
     pub resolved: bool,
     pub file: PathBuf,
     pub line: usize,
+    /// Omitted from JSON when heuristic, so output without a SCIP artifact is unchanged.
+    #[serde(default, skip_serializing_if = "EdgeSource::is_heuristic")]
+    pub source: EdgeSource,
+}
+
+/// Which resolver decided a [`CallEdge`]'s target.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum EdgeSource {
+    #[default]
+    Heuristic,
+    Scip,
+}
+
+impl EdgeSource {
+    pub fn is_heuristic(&self) -> bool {
+        *self == Self::Heuristic
+    }
 }
 
 /// Whether a [`FieldAccessEdge`] reads or writes the field. v1 write-detection is
@@ -731,6 +749,7 @@ fn resolve_one_call_edge(
             resolved: true,
             file: site.file,
             line: site.line,
+            source: EdgeSource::Heuristic,
         },
         None => CallEdge {
             from: site.caller_id,
@@ -738,6 +757,7 @@ fn resolve_one_call_edge(
             resolved: false,
             file: site.file,
             line: site.line,
+            source: EdgeSource::Heuristic,
         },
     }
 }

@@ -11,8 +11,8 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::arch_model::{
-    ArchModel, CallEdge, ModelCache, ModelLevel, SymbolKind, SymbolNode, TypeRelationEdge,
-    load_cached_model,
+    ArchModel, CallEdge, EdgeSource, ModelCache, ModelLevel, SymbolKind, SymbolNode,
+    TypeRelationEdge, load_cached_model,
 };
 use crate::check::{CheckResult, run_architecture_check, run_check, walk_and_collect_files};
 use crate::config::{
@@ -315,7 +315,61 @@ struct CallTraversalResponse {
     /// increasing `depth` may surface more edges. `false` means every reachable edge
     /// within the graph was already collected.
     truncated: bool,
-    edges: Vec<CallEdge>,
+    /// Unresolved calls that limit this answer: for callees, unresolved edges listed in
+    /// `edges`; for callers, unresolved call sites anywhere naming a queried or listed
+    /// function, any of which may be a further caller.
+    unresolved_count: usize,
+    edges: Vec<CallEdgeEntry>,
+}
+
+/// [`CallEdge`] as the call-graph tools return it: `source` is always present.
+#[derive(Serialize)]
+struct CallEdgeEntry {
+    from: String,
+    to: String,
+    resolved: bool,
+    file: PathBuf,
+    line: usize,
+    source: EdgeSource,
+}
+
+impl From<CallEdge> for CallEdgeEntry {
+    fn from(e: CallEdge) -> Self {
+        Self {
+            from: e.from,
+            to: e.to,
+            resolved: e.resolved,
+            file: e.file,
+            line: e.line,
+            source: e.source,
+        }
+    }
+}
+
+/// The trailing name in a `SymbolNode::id` or raw callee text (`pkg::T.Method` -> `Method`).
+fn last_name(text: &str) -> &str {
+    text.rsplit(['.', ':']).next().unwrap_or(text)
+}
+
+fn count_unresolved(
+    all: &[CallEdge],
+    listed: &[CallEdge],
+    node: &str,
+    direction: CallDirection,
+) -> usize {
+    match direction {
+        CallDirection::Callees => listed.iter().filter(|e| !e.resolved).count(),
+        CallDirection::Callers => {
+            let names: std::collections::HashSet<&str> = listed
+                .iter()
+                .map(|e| last_name(&e.from))
+                .chain([last_name(node)])
+                .collect();
+            all.iter()
+                .filter(|e| !e.resolved && names.contains(last_name(&e.to)))
+                .count()
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -1877,11 +1931,13 @@ impl KibitzerServer {
         let (edges, truncated) =
             traverse_call_edges(&model.call_edges, &req.node, depth, direction);
 
+        let unresolved_count = count_unresolved(&model.call_edges, &edges, &req.node, direction);
         let response = CallTraversalResponse {
             node: req.node,
             depth,
             truncated,
-            edges,
+            unresolved_count,
+            edges: edges.into_iter().map(CallEdgeEntry::from).collect(),
         };
         serde_json::to_string(&response)
             .unwrap_or_else(|e| json_error(format!("error serializing response: {e}")))
@@ -2067,6 +2123,7 @@ mod tests {
             resolved,
             file: PathBuf::new(),
             line: 1,
+            source: EdgeSource::Heuristic,
         }
     }
 
@@ -2875,6 +2932,8 @@ mod tests {
         assert_eq!(edges[0]["from"], "fixture/chain::Entry", "got: {json}");
         assert_eq!(edges[0]["to"], "fixture/chain::Middle", "got: {json}");
         assert_eq!(edges[0]["resolved"], true, "got: {json}");
+        assert_eq!(edges[0]["source"], "heuristic", "got: {json}");
+        assert_eq!(json["unresolved_count"], 0, "got: {json}");
         assert_eq!(
             json["truncated"], true,
             "Middle still calls Leaf beyond depth 1: {json}"
@@ -3002,6 +3061,29 @@ mod tests {
         assert_eq!(edges.len(), 1, "got: {json}");
         assert_eq!(edges[0]["resolved"], false, "got: {json}");
         assert_eq!(edges[0]["to"], "Ambiguous", "got: {json}");
+    }
+
+    #[test]
+    fn count_unresolved_counts_listed_callees_and_possible_hidden_callers() {
+        let edge = |from: &str, to: &str, resolved, source| CallEdge {
+            from: from.into(),
+            to: to.into(),
+            resolved,
+            file: PathBuf::from("a.go"),
+            line: 1,
+            source,
+        };
+        let all = vec![
+            edge("p::A", "p::Leaf", true, EdgeSource::Scip),
+            edge("p::B", "x.Leaf", false, EdgeSource::Heuristic),
+            edge("p::C", "x.Other", false, EdgeSource::Heuristic),
+        ];
+        let callers = count_unresolved(&all, &all[..1], "p::Leaf", CallDirection::Callers);
+        assert_eq!(callers, 1);
+        let callees = count_unresolved(&all, &all[1..], "p::B", CallDirection::Callees);
+        assert_eq!(callees, 2);
+        let entry = serde_json::to_value(CallEdgeEntry::from(all[0].clone())).unwrap();
+        assert_eq!(entry["source"], "scip");
     }
 
     #[tokio::test]

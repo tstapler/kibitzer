@@ -186,6 +186,7 @@ mod tests {
             resolved: true,
             file: PathBuf::from("/repo/pkg/a.go"),
             line: 9,
+            source: Default::default(),
         }
     }
 
