@@ -385,8 +385,8 @@ was not measured on a large repo.
 ## Notes wording
 
 The `note:` line is checked with fresh readers, each shown one real line and asked what it
-means and what to do next. The wording constants in `src/rust_parity/coverage.rs` are
-PROVISIONAL until the formal gate (Task 1.9f) passes.
+means and what to do next. The owner accepted the wording in `src/rust_parity/coverage.rs`
+as passing the formal gate (Task 1.9f) on 2026-12-22.
 
 - Round 1 (3 readers): P1 and P2 passed, P3 0 of 3, P4 half. Caused: naming the checks that
   ran, spelling out "available but off" so the opt-in count is not read as findings, a
@@ -432,15 +432,14 @@ PROVISIONAL until the formal gate (Task 1.9f) passes.
 - Round 4 (3 fresh readers, wording after the round 3 changes): all three passed P1-P4. This
   is the last round run.
 
-What has been run, and what has not (recorded without declaring the gate passed):
+What has been run:
 
 - Run: rounds 1 to 4, each with fresh agents shown the real formatter output; round 4 passed
   P1-P4 for all three readers. The gate needs four reviewers, three fresh agents and the owner.
-- Not run: the OWNER READ of the current wording. Until the owner has read and answered
-  P1-P4, the formal gate (Task 1.9f) has NOT passed, and the wording constants stay
-  provisional. The literal-string pin tests (`summary_wording_should_MatchPinnedText_When_ConstantsRead`,
-  `doc_legend_should_EqualLabelConstants_When_Rendered`, both in `src/rust_parity/wording_pins.rs`) exist so a wording change edits the
-  constant and its pin together; they do not mean the wording is approved.
+- Owner: accepted the current wording as passing on 2026-12-22. No separate P1-P4 answers were
+  recorded. The literal-string pin tests (`summary_wording_should_MatchPinnedText_When_ConstantsRead`,
+  `doc_legend_should_EqualLabelConstants_When_Rendered`, both in `src/rust_parity/wording_pins.rs`) make a
+  wording change edit the constant and its pin together.
 - Dependencies of the gate script: built are Tasks 1.8b, 1.8c, 1.8e, 1.8f, 1.8g, 1.9c, 1.9e
   and 1.9g, plus the [Walkthrough](#walkthrough) the gate's end-to-end script follows.
 - Reader material is rebuilt from the current binary on demand (ripgrep `crates/core/main.rs`,
