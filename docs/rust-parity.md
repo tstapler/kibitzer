@@ -1,6 +1,6 @@
 # Rust check parity
 
-Last verified: 2026-11-14
+Last verified: 2026-12-22
 
 Which kibitzer checks serve a Rust project, which do not apply to Rust and why, and which are
 planned. The tables are generated from `src/rust_parity.rs`, and `cargo test rust_parity` fails
@@ -186,6 +186,20 @@ a module may import only later layers. Rust modules match by `::` segment.
 }
 ```
 
+#### `parameter-object-rust`
+
+```json
+{
+  "checks": [
+    {
+      "name": "parameter-object-rust",
+      "architecture_checker": "parameter-object-rust",
+      "severity": "advisory"
+    }
+  ]
+}
+```
+
 ## Where the notes appear
 
 The `note:` and `warning:` lines travel on the same channel as the findings on every path:
@@ -325,7 +339,8 @@ Which to use: `kibitzer:ignore` when this one site is acceptable; `report_false_
 the check is wrong in general (the report feeds the false-positive docs and does not silence
 anything); `disabled` only when you never want the check.
 
-Model-level checks (`parameter-object`, `pull-up-method`, and the Epic 7 checks `lcom`,
+`parameter-object-rust` is its own name, so `kibitzer check disable` turns off the Rust side alone.
+Model-level checks (`pull-up-method`, and the Epic 7 checks `lcom`,
 `god-class`, `extract-superclass`) keep one name for every language, so Rust cannot be
 disabled independently of Go for them by `check disable --rust`. A `scope` entry such as
 `"!**/*.rs"` on the check does skip Rust (findings in excluded files are dropped); a
@@ -433,7 +448,7 @@ that still needs the owner's approval.
 | `sentinel-return-javascript` | Supported |  | n/a |
 | `go-file-size` | Not applicable for Rust | (reason: Applies to Go files only; Rust files use `rust-file-size`.) | n/a |
 | `go-package-size` | Planned | (see #184) | n/a |
-| `parameter-object` | Planned | (see #184) | n/a |
+| `parameter-object` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `typescript-file-size` | Not applicable for Rust | (reason: Applies to TypeScript files only; Rust files use `rust-file-size`.) | n/a |
 | `tsx-file-size` | Not applicable for Rust | (reason: Applies to TSX files only; Rust files use `rust-file-size`.) | n/a |
 | `javascript-file-size` | Not applicable for Rust | (reason: Applies to JavaScript files only; Rust files use `rust-file-size`.) | n/a |
@@ -483,6 +498,7 @@ Registered checks that no default entry runs.
 | `naming-rules` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `lcom` | Planned | (see #184) | n/a |
 | `god-class` | Planned | (see #184) | n/a |
+| `parameter-object-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `isp-fat-interface` | Planned-unapproved | (see #184) | no |
 | `single-call-site-delegation` | Planned-unapproved | (see #184) | no |
 | `remove-middle-man` | Planned-unapproved | (see #184) | no |
@@ -572,7 +588,7 @@ check serves every language.
 | `sentinel-return-kotlin` | `sentinel-return-rust` | default |
 | `sentinel-return-javascript` | `sentinel-return-rust` | default |
 | `go-package-size` | `package-size-rust` | not yet available |
-| `parameter-object` | same name | not yet available |
+| `parameter-object` | `parameter-object-rust` | opt-in |
 | `rust-file-size` | same name | default |
 | `syntax-rules-rust` | same name | default |
 | `comment-quality-rust` | same name | default |
@@ -587,6 +603,7 @@ check serves every language.
 | `naming-rules` | same name | opt-in |
 | `lcom` | same name | not yet available |
 | `god-class` | same name | not yet available |
+| `parameter-object-rust` | same name | opt-in |
 | `isp-fat-interface` | same name | not yet available |
 | `single-call-site-delegation` | same name | not yet available |
 | `remove-middle-man` | same name | not yet available |

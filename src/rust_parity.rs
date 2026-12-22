@@ -8,7 +8,7 @@ pub const UMBRELLA_ISSUE: u32 = 184;
 pub const UMBRELLA_REF: &str = "#184";
 
 /// Bumped on every change to the tables below; `docs/rust-parity.md` must carry the same date.
-pub const TABLE_LAST_VERIFIED: &str = "2026-11-14";
+pub const TABLE_LAST_VERIFIED: &str = "2026-12-22";
 
 /// The closed label set shared by the doc and (from Story 1.8) the tool output.
 pub const STATUS_LABELS: [&str; 8] = [
@@ -230,7 +230,8 @@ pub static DEFAULT_PARITY: &[ParityRow] = &[
         "Applies to Go files only; Rust files use `rust-file-size`.",
     ),
     planned("go-package-size").rust("package-size-rust"),
-    planned("parameter-object"),
+    supported("parameter-object", Reach::OptIn("parameter-object-rust"))
+        .rust("parameter-object-rust"),
     other_language(
         "typescript-file-size",
         "Applies to TypeScript files only; Rust files use `rust-file-size`.",
@@ -349,6 +350,10 @@ pub static NON_DEFAULT_PARITY: &[ParityRow] = &[
     supported("naming-rules", Reach::ExtractorEmits("declarations")),
     planned("lcom"),
     planned("god-class"),
+    supported(
+        "parameter-object-rust",
+        Reach::OptIn("parameter-object-rust"),
+    ),
     unapproved("isp-fat-interface"),
     unapproved("single-call-site-delegation"),
     unapproved("remove-middle-man"),

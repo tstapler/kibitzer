@@ -54,6 +54,11 @@ pub const REPORT_VS_IGNORE: &str = "Finding wrong? If the check is wrong in gene
 /// The tag-pinned doc URL for a check that has a false-positive doc.
 #[allow(dead_code)] // first caller is `checkers::rust_errors`, which no sibling uses yet
 pub(crate) fn false_positive_doc_url(name: &str) -> Option<String> {
+    // These Rust opt-ins are documented on the base check's page.
+    let name = match name {
+        "parameter-object-rust" => "parameter-object",
+        other => other,
+    };
     FALSE_POSITIVE_DOCS.contains(&name).then(|| docs_url(name))
 }
 

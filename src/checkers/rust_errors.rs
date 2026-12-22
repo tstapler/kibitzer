@@ -45,7 +45,11 @@ pub fn measured_vs_threshold(measured: impl Display, threshold: impl Display) ->
 /// Long suppress hint. Whole-repo model checks cannot take `kibitzer:ignore`, so they get the
 /// path-scope route instead (verified in Task 1.9g, `docs/suppressing-checks.md`).
 pub fn suppress_hint(check: &str) -> String {
-    if crate::check_enable::is_model_level(check) {
+    if crate::check_enable::is_model_level(check) && check.ends_with("-rust") {
+        format!(
+            "disable: `kibitzer check disable {check}`; wrong in general: report_false_positive"
+        )
+    } else if crate::check_enable::is_model_level(check) {
         format!(
             "suppress for Rust only: add \"!**/*.rs\" to this check's `scope`; wrong in general: report_false_positive ({check})"
         )

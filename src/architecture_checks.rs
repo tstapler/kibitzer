@@ -79,6 +79,7 @@ pub fn registry() -> Vec<Box<dyn ArchitectureChecker>> {
         Box::new(ComponentDependencyChecker),
         Box::new(PackageSizeChecker),
         Box::new(crate::parameter_object::ParameterObjectChecker),
+        Box::new(crate::parameter_object::ParameterObjectRustChecker),
     ]
 }
 

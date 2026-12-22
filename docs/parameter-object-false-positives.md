@@ -3,7 +3,8 @@
 `parameter-object` (`src/parameter_object.rs`) flags a `(name, type)` parameter group of
 2+ that recurs exactly across 3+ functions/methods (Fowler's *Introduce Parameter
 Object*). It runs by default at Advisory severity, batch trigger only. Parameter data
-exists for Go and TypeScript/TSX only (`SymbolNode::params`); other languages are skipped.
+exists for Go, TypeScript/TSX and Rust (`SymbolNode::params`); other languages are skipped.
+Rust is a separate, opt-in name, `parameter-object-rust` ([Rust](#rust)).
 
 Reproduce: `kibitzer check architecture parameter-object <repo-dir>` (clone the corpus
 with `scripts/clone-backtest-repos.sh`).
@@ -14,10 +15,10 @@ with `scripts/clone-backtest-repos.sh`).
 |---|---|---|
 | kubernetes/kubernetes | 2410 | Go; see triage below |
 | microsoft/vscode | 3231 | TypeScript; see triage below |
-| BurntSushi/ripgrep | 0 | Rust, no param extraction |
+| BurntSushi/ripgrep | 0 | Rust; see [Rust](#rust) |
 | apache/cassandra | 0 | Java, no param extraction |
 | denoland/deno | 155 | TypeScript; scannable since `import_graph` skips non-UTF-8 files instead of aborting |
-| servo/servo | 0 | Rust, no param extraction (also scannable after the same fix) |
+| servo/servo | 0 | Rust; see [Rust](#rust) (also scannable after the same fix) |
 
 `kibitzer check backtest parameter-object` (replayed through `backtest::ModelBacked`)
 scanned 3227 transcripts / 2400 snapshots and produced 5 findings, all the same group
@@ -84,3 +85,50 @@ build and classified each by eye. This is a judgement call, not a ground-truth l
   Go variadics.
 - **Overlapping clusters**: a function can belong to several reported clusters, since only
   strictly-contained subsets with the same member count are collapsed.
+
+## Rust
+
+`parameter-object-rust` is opt-in (`kibitzer check enable parameter-object-rust`). It skips
+`impl Trait for X` methods (the trait fixes the signature; this is the Rust analogue of the Go
+`ctx`/`*testing.T` suppression), `#[cfg(test)]`/`#[test]` code and `tests/`, `benches/`,
+`examples/` and `build.rs`. Lifetimes are erased, so `&'a Config` and `&'b Config` group.
+A single function with three same-typed parameters does not fire: the check needs the group to
+recur across 3 functions (`primitive-obsession-rust` covers the struct-field case).
+
+### Corpus run (2026-12-22, release build, `kibitzer check architecture parameter-object-rust`)
+
+Snapshots as `scripts/rust-backtest.sh` makes them (tracked files minus `tests/`, vendored dirs).
+
+| Repo | Findings |
+|---|---|
+| BurntSushi/ripgrep | 27 |
+| denoland/deno | 869 |
+| servo/servo | 1004 |
+
+Before this change all three were 0 (Rust was gated out of the checker).
+
+### Judged sample
+
+30 findings, 10 per repo (`random.Random(42)` over the sorted findings). **Judged by the author of
+the check, so this is not an independent labelling.** True positive: the parameters are data that
+belong together and a reviewer would plausibly accept a struct. False positive: a runtime handle or
+context is in the group, the pairing is incidental, or the group comes from `cfg` variants of one
+function.
+
+| Repo | True | False |
+|---|---|---|
+| ripgrep | 3 | 7 |
+| deno | 3 | 7 |
+| servo | 4 | 6 |
+
+**20/30 false (67%), Wilson 95% interval 49%-81%.** The upper bound is far above the 40% bar, so
+the Rust arm is opt-in.
+
+### Rust false-positive classes
+
+- **Runtime handles**: `scope: &mut v8::PinScope` (deno), `cx: &mut JSContext` and
+  `&LayoutContext` (servo) travel with everything.
+- **`cfg` variants**: three `#[cfg(..)]` definitions of one `from_entry_os` count as three
+  functions (ripgrep `crates/ignore/src/walk.rs`).
+- **Idiomatic trait API shapes**: `haystack: &[u8], at: usize` across `Matcher` default methods.
+- **WebIDL constructor plumbing** in servo (`window`, `cx`, `options`, `context`).

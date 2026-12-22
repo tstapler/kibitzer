@@ -38,6 +38,7 @@ pub(super) static RUST_FIXTURES: &[(&str, Fixture)] = &[
     ("split-loop-rust", split_loop_rust),
     ("test-no-assertion-rust", test_no_assertion_rust),
     ("api-compat-rust", api_compat_rust),
+    ("parameter-object-rust", parameter_object_rust),
 ];
 
 const SUM_BODY: &str = "    let mut total = 0u64;\n    for item in items.iter() {\n        if item.enabled {\n            total += item.weight as u64;\n        }\n    }\n    total\n";
@@ -448,4 +449,16 @@ fn api_compat_rust() -> usize {
         &symbols("pub(crate) fn f() {}\n"),
     )
     .len()
+}
+
+fn model_check(name: &str, src: &str) -> usize {
+    let repo = TempRepo::new("rust-parity-model", &[CARGO, ("src/lib.rs", src)]);
+    run(&repo, name, &ArchitectureConfig::default()).len()
+}
+
+fn parameter_object_rust() -> usize {
+    model_check(
+        "parameter-object-rust",
+        "fn a(x: u32, y: u32) {}\nfn b(x: u32, y: u32) {}\nfn c(x: u32, y: u32) {}\n",
+    )
 }
