@@ -303,8 +303,7 @@ What has been run, and what has not (recorded without declaring the gate passed)
   `doc_legend_should_EqualLabelConstants_When_Rendered`, both in `src/rust_parity/wording_pins.rs`) exist so a wording change edits the
   constant and its pin together; they do not mean the wording is approved.
 - Dependencies of the gate script: built are Tasks 1.8b, 1.8c, 1.8e, 1.8f, 1.8g, 1.9c, 1.9e
-  and 1.9g. Unbuilt: the "Walkthrough" section of this page, which the gate's end-to-end
-  script follows, is still a placeholder.
+  and 1.9g, plus the [Walkthrough](#walkthrough) the gate's end-to-end script follows.
 - Reader material is rebuilt from the current binary on demand (ripgrep `crates/core/main.rs`,
   default and layering-enabled config, `kibitzer check list --language rust`, `kibitzer explain rust`);
   keep it complete, since an earlier truncated copy misled readers.
@@ -334,8 +333,28 @@ disabled independently of Go for them by `check disable --rust`. A `scope` entry
 `docs/suppressing-checks.md`, "Whole-repo model checks and `scope`".
 ## Walkthrough
 
-Placeholder: the end-to-end developer flow (see a finding, read `kibitzer check list --language rust`, suppress or
-report it) is written with Story 1.9.
+One finding, from first sight to a decision. The commands were run on a one-file crate whose
+function nests six `if`s.
+
+1. **Run.** `kibitzer run .` prints the finding, the `note:` line and a `hint:` line:
+
+   ```text
+   [advisory] ./src/lib.rs — syntax-rules-rust: ./src/lib.rs:1: [deep-nesting] body nests 6 levels deep (over 4) — ...
+   note: Rust: 14 checks ran on 1 file (syntax-rules-rust, +13 more ran with no findings), 1 findings; 9 opt-in checks available but off (enable: kibitzer check enable <name>); all Rust checks: kibitzer check list --language rust
+   ```
+
+   Zero findings means the checks that ran found nothing, not that the code is free of design smells.
+
+2. **See what was and was not checked.** `kibitzer check list --language rust` prints a status per
+   check ([Status legend](#status-legend)). `kibitzer explain rust` explains the counts.
+3. **Read about the check.** `kibitzer explain syntax-rules-rust` shows its status and how to suppress it.
+4. **Fix it, or decide.**
+   - This site is acceptable: add `// kibitzer:ignore deep-nesting -- <why>` above the flagged
+     line. The next run reports `1 finding suppressed inline`.
+   - The check is wrong in general: report it (`docs/reporting-false-positives.md`).
+   - This repo never wants it: `kibitzer check disable syntax-rules-rust` (`--dry-run` previews the edit).
+5. **Get more coverage.** `kibitzer check enable <name>` turns on a check listed as
+   `Opt-in (off by default)`, for example `layering`.
 
 ## Status legend
 
