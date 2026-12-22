@@ -173,7 +173,7 @@ pub static DEFAULT_PARITY: &[ParityRow] = &[
         "Trait methods cannot be pushed down into implementors the way class methods move to subclasses.",
     ),
     not_applicable("push-down-field", NO_INHERITANCE),
-    planned("pull-up-method"),
+    supported("pull-up-method", Reach::OptIn("pull-up-method-rust")).rust("pull-up-method-rust"),
     not_applicable("pull-up-constructor-body", NO_INHERITANCE),
     not_applicable("pull-up-field", NO_INHERITANCE),
     not_applicable(
@@ -354,6 +354,7 @@ pub static NON_DEFAULT_PARITY: &[ParityRow] = &[
         "parameter-object-rust",
         Reach::OptIn("parameter-object-rust"),
     ),
+    supported("pull-up-method-rust", Reach::OptIn("pull-up-method-rust")),
     unapproved("isp-fat-interface"),
     unapproved("single-call-site-delegation"),
     unapproved("remove-middle-man"),

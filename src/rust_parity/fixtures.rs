@@ -39,6 +39,7 @@ pub(super) static RUST_FIXTURES: &[(&str, Fixture)] = &[
     ("test-no-assertion-rust", test_no_assertion_rust),
     ("api-compat-rust", api_compat_rust),
     ("parameter-object-rust", parameter_object_rust),
+    ("pull-up-method-rust", pull_up_method_rust),
 ];
 
 const SUM_BODY: &str = "    let mut total = 0u64;\n    for item in items.iter() {\n        if item.enabled {\n            total += item.weight as u64;\n        }\n    }\n    total\n";
@@ -461,4 +462,18 @@ fn parameter_object_rust() -> usize {
         "parameter-object-rust",
         "fn a(x: u32, y: u32) {}\nfn b(x: u32, y: u32) {}\nfn c(x: u32, y: u32) {}\n",
     )
+}
+
+fn pull_up_method_rust() -> usize {
+    let imp = |ty: &str| {
+        format!(
+            "pub struct {ty};\nimpl Shape for {ty} {{\n    fn name(&self) -> String {{\n        let base = \"x\";\n        base.to_string()\n    }}\n}}\n"
+        )
+    };
+    let src = format!(
+        "pub trait Shape {{ fn name(&self) -> String; }}\n{}{}",
+        imp("A"),
+        imp("B")
+    );
+    model_check("pull-up-method-rust", &src)
 }

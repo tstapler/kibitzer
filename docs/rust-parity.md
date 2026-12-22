@@ -200,6 +200,20 @@ a module may import only later layers. Rust modules match by `::` segment.
 }
 ```
 
+#### `pull-up-method-rust`
+
+```json
+{
+  "checks": [
+    {
+      "name": "pull-up-method-rust",
+      "architecture_checker": "pull-up-method-rust",
+      "severity": "advisory"
+    }
+  ]
+}
+```
+
 ## Where the notes appear
 
 The `note:` and `warning:` lines travel on the same channel as the findings on every path:
@@ -339,8 +353,8 @@ Which to use: `kibitzer:ignore` when this one site is acceptable; `report_false_
 the check is wrong in general (the report feeds the false-positive docs and does not silence
 anything); `disabled` only when you never want the check.
 
-`parameter-object-rust` is its own name, so `kibitzer check disable` turns off the Rust side alone.
-Model-level checks (`pull-up-method`, and the Epic 7 checks `lcom`,
+`parameter-object-rust` and `pull-up-method-rust` have their own names, so `kibitzer check disable` turns off the Rust side alone.
+Model-level checks (the Epic 7 checks `lcom`,
 `god-class`, `extract-superclass`) keep one name for every language, so Rust cannot be
 disabled independently of Go for them by `check disable --rust`. A `scope` entry such as
 `"!**/*.rs"` on the check does skip Rust (findings in excluded files are dropped); a
@@ -426,7 +440,7 @@ that still needs the owner's approval.
 | `collapse-hierarchy` | Not applicable for Rust | (reason: Rust has no class inheritance; traits cannot carry fields or constructors, so there is no hierarchy to refactor.) | n/a |
 | `push-down-method` | Not applicable for Rust | (reason: Trait methods cannot be pushed down into implementors the way class methods move to subclasses.) | n/a |
 | `push-down-field` | Not applicable for Rust | (reason: Rust has no class inheritance; traits cannot carry fields or constructors, so there is no hierarchy to refactor.) | n/a |
-| `pull-up-method` | Planned | (see #184) | n/a |
+| `pull-up-method` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `pull-up-constructor-body` | Not applicable for Rust | (reason: Rust has no class inheritance; traits cannot carry fields or constructors, so there is no hierarchy to refactor.) | n/a |
 | `pull-up-field` | Not applicable for Rust | (reason: Rust has no class inheritance; traits cannot carry fields or constructors, so there is no hierarchy to refactor.) | n/a |
 | `go-blank-imports` | Not applicable for Rust | (reason: Rust has no blank-import pitfall; `use x as _` is the required form for trait-only imports.) | n/a |
@@ -499,6 +513,7 @@ Registered checks that no default entry runs.
 | `lcom` | Planned | (see #184) | n/a |
 | `god-class` | Planned | (see #184) | n/a |
 | `parameter-object-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
+| `pull-up-method-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `isp-fat-interface` | Planned-unapproved | (see #184) | no |
 | `single-call-site-delegation` | Planned-unapproved | (see #184) | no |
 | `remove-middle-man` | Planned-unapproved | (see #184) | no |
@@ -567,7 +582,7 @@ check serves every language.
 | `collapse-hierarchy` | (no Rust equivalent) | not yet available |
 | `push-down-method` | (no Rust equivalent) | not yet available |
 | `push-down-field` | (no Rust equivalent) | not yet available |
-| `pull-up-method` | same name | not yet available |
+| `pull-up-method` | `pull-up-method-rust` | opt-in |
 | `pull-up-constructor-body` | (no Rust equivalent) | not yet available |
 | `pull-up-field` | (no Rust equivalent) | not yet available |
 | `go-blank-imports` | (no Rust equivalent) | not yet available |
@@ -604,6 +619,7 @@ check serves every language.
 | `lcom` | same name | not yet available |
 | `god-class` | same name | not yet available |
 | `parameter-object-rust` | same name | opt-in |
+| `pull-up-method-rust` | same name | opt-in |
 | `isp-fat-interface` | same name | not yet available |
 | `single-call-site-delegation` | same name | not yet available |
 | `remove-middle-man` | same name | not yet available |

@@ -48,3 +48,35 @@ guard, then the guards in the table above, got to the current figures. Transcrip
 
 Add `kibitzer:ignore pull-up-method -- <why>` above the flagged line, or disable the check per repo
 (`disabled: ["pull-up-method"]`); see `docs/suppressing-checks.md`.
+
+## Rust
+
+`pull-up-method-rust` is opt-in (`kibitzer check enable pull-up-method-rust`). Siblings are the
+`impl Trait for X` blocks of one local trait; the advice is a default method on that trait. A
+method is compared only with methods of the same trait (including type arguments, so `From<A>` and
+`From<B>` never merge) and the same whole signature. Skipped: traits that already have a default
+for the method, bodies that mention `self` or `Self` (a default method cannot see the implementor's
+fields), bodies naming any all-caps constant, `#[cfg(test)]` impls, bodies under 2 lines, and
+groups held by half of the implementors or fewer. Inherent `impl` blocks are not compared.
+
+### Corpus run (2026-12-22, release build, `kibitzer check architecture pull-up-method-rust`)
+
+| Repo | Findings |
+|---|---|
+| BurntSushi/ripgrep | 0 |
+| denoland/deno | 0 |
+| servo/servo | 0 |
+
+The first build reported one finding on servo, and it was false: `floor_transform` in
+`GlWindowDevice` and `OpenXrDevice` has identical text but each module defines its own `HEIGHT`
+(1.0 and 1.4). That is why any all-caps identifier now disqualifies a body. **Judged by the author,
+not independently: 1 of 1 false before the fix (Wilson 95% interval 21%-100%), no findings
+after it.** That is too few to measure a rate, so the check is opt-in; unit tests show it fires
+through the real model pipeline.
+
+### Rust false negatives and remaining risks
+
+- Methods that call `self.` helpers are skipped even where a default method could do the same.
+- Blanket and external-type impls have no local type, so they are not compared.
+- A non-constant item that resolves differently per module (a same-named free function or `use`)
+  is not detected.

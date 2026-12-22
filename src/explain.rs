@@ -57,6 +57,7 @@ pub(crate) fn false_positive_doc_url(name: &str) -> Option<String> {
     // These Rust opt-ins are documented on the base check's page.
     let name = match name {
         "parameter-object-rust" => "parameter-object",
+        "pull-up-method-rust" => "pull-up-method",
         other => other,
     };
     FALSE_POSITIVE_DOCS.contains(&name).then(|| docs_url(name))
