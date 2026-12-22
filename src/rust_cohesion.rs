@@ -1,0 +1,324 @@
+//! Rust arm of `god-class`, over the `self.<field>` accesses of `rust_fields`. Only
+//! inherent, production methods are judged: a trait impl's method set is fixed by the
+//! trait, so splitting it is not the author's call. `lcom` has no Rust arm
+//! (`docs/lcom-false-positives.md`).
+
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+
+use tree_sitter::{Node, Tree};
+
+use crate::arch_model::{ArchModel, PackageNode, SymbolKind, SymbolNode};
+use crate::architecture_checks::ArchFinding;
+use crate::checker::{GrammarCache, Language};
+use crate::checkers::complexity::rust_cyclomatic_complexity;
+use crate::checkers::rust_errors::{FindingParts, MessageBuilder, measured_vs_threshold};
+use crate::hierarchy_checks::is_ignorable_symbol;
+use crate::node_kind::RustKind;
+
+/// Inherent production methods of `pkg`, by owning type name.
+pub(crate) fn inherent_methods<'a>(
+    model: &ArchModel,
+    pkg: &'a PackageNode,
+) -> BTreeMap<&'a str, Vec<&'a SymbolNode>> {
+    let mut map: BTreeMap<&str, Vec<&SymbolNode>> = BTreeMap::new();
+    for s in &pkg.symbols {
+        let rel = s.file.strip_prefix(&model.repo_root).unwrap_or(&s.file);
+        if s.kind == SymbolKind::Method
+            && s.file.extension().is_some_and(|e| e == "rs")
+            && !s.in_trait_impl
+            && !is_ignorable_symbol(model, s)
+            && crate::rust_syntax::is_production_path(rel)
+            && let Some(parent) = &s.parent
+        {
+            map.entry(parent.as_str()).or_default().push(s);
+        }
+    }
+    map
+}
+
+/// Where to anchor a type-level finding: the type's declaration when it shares the module of
+/// its `impl`, else the first method.
+fn anchor<'a>(pkg: &'a PackageNode, type_name: &str, methods: &[&'a SymbolNode]) -> &'a SymbolNode {
+    pkg.symbols
+        .iter()
+        .find(|s| s.kind == SymbolKind::Type && s.name == type_name)
+        .unwrap_or(methods[0])
+}
+
+/// Method id -> the field ids it accesses.
+fn accesses_by_method(model: &ArchModel) -> HashMap<&str, HashSet<&str>> {
+    let mut map: HashMap<&str, HashSet<&str>> = HashMap::new();
+    for a in &model.field_accesses {
+        map.entry(a.from.as_str()).or_default().insert(&a.to);
+    }
+    map
+}
+
+/// Parsed Rust files, one parse each.
+#[derive(Default)]
+struct Files(HashMap<std::path::PathBuf, Option<(String, Tree)>>);
+
+impl Files {
+    fn get(&mut self, file: &std::path::Path) -> Option<&(String, Tree)> {
+        self.0
+            .entry(file.to_path_buf())
+            .or_insert_with(|| {
+                let source = std::fs::read_to_string(file).ok()?;
+                let tree = GrammarCache::new().parse(Language::Rust, &source).ok()?;
+                Some((source, tree))
+            })
+            .as_ref()
+    }
+}
+
+fn function_at(node: Node, line: usize) -> Option<Node> {
+    if RustKind::of(node) == RustKind::FunctionItem && node.start_position().row + 1 == line {
+        return Some(node);
+    }
+    let mut cursor = node.walk();
+    node.children(&mut cursor)
+        .filter(|c| c.start_position().row < line && c.end_position().row + 1 >= line)
+        .find_map(|c| function_at(c, line))
+}
+
+fn text<'a>(node: Node, source: &'a str) -> &'a str {
+    &source[node.start_byte()..node.end_byte()]
+}
+
+/// `T` for `T`, `&T`, `&'a mut T`, `a::T<U>`; `None` for tuples, slices, trait objects etc.
+fn named_type<'a>(ty: Node, source: &'a str) -> Option<&'a str> {
+    match RustKind::of(ty) {
+        RustKind::TypeIdentifier => Some(text(ty, source)),
+        RustKind::ReferenceType | RustKind::GenericType => {
+            named_type(ty.child_by_field_name("type")?, source)
+        }
+        RustKind::ScopedTypeIdentifier => ty.child_by_field_name("name").map(|n| text(n, source)),
+        _ => None,
+    }
+}
+
+/// Locals whose type is written out: typed parameters and `let`s, and `let x = T { .. }`.
+fn typed_locals<'a>(node: Node, source: &'a str, out: &mut HashMap<&'a str, &'a str>) {
+    if matches!(
+        RustKind::of(node),
+        RustKind::Parameter | RustKind::LetDeclaration
+    ) && let Some(pattern) = node.child_by_field_name("pattern")
+        && RustKind::of(pattern) == RustKind::Identifier
+    {
+        let ty = node
+            .child_by_field_name("type")
+            .and_then(|t| named_type(t, source))
+            .or_else(|| {
+                let value = node.child_by_field_name("value")?;
+                (RustKind::of(value) == RustKind::StructExpression)
+                    .then(|| named_type(value.child_by_field_name("name")?, source))?
+            });
+        if let Some(ty) = ty {
+            out.insert(text(pattern, source), ty);
+        }
+    }
+    let mut cursor = node.walk();
+    for child in node.children(&mut cursor) {
+        typed_locals(child, source, out);
+    }
+}
+
+/// `(type, field)` pairs read through typed locals of structs other than `own`.
+struct ForeignScan<'a, 'm> {
+    source: &'a str,
+    locals: HashMap<&'a str, &'a str>,
+    fields_by_type: &'m HashMap<&'m str, &'m BTreeSet<String>>,
+    own: &'m str,
+    found: BTreeSet<(&'a str, &'a str)>,
+}
+
+impl ForeignScan<'_, '_> {
+    fn visit(&mut self, node: Node) {
+        if RustKind::of(node) == RustKind::FieldExpression
+            && let Some(value) = node.child_by_field_name("value")
+            && let Some(field) = node.child_by_field_name("field")
+            && let Some(&ty) = self.locals.get(text(value, self.source))
+            && ty != self.own
+            && self
+                .fields_by_type
+                .get(ty)
+                .is_some_and(|f| f.contains(text(field, self.source)))
+        {
+            self.found.insert((ty, text(field, self.source)));
+        }
+        let mut cursor = node.walk();
+        for child in node.children(&mut cursor) {
+            self.visit(child);
+        }
+    }
+}
+
+fn tight_class_cohesion(methods: &[&SymbolNode], accesses: &HashMap<&str, HashSet<&str>>) -> f64 {
+    let sets: Vec<Option<&HashSet<&str>>> = methods
+        .iter()
+        .map(|m| accesses.get(m.id.as_str()))
+        .collect();
+    let n = sets.len();
+    if n < 2 {
+        return 1.0;
+    }
+    let mut connected = 0;
+    for (i, a) in sets.iter().enumerate() {
+        for b in &sets[i + 1..] {
+            if let (Some(a), Some(b)) = (a, b)
+                && !a.is_disjoint(b)
+            {
+                connected += 1;
+            }
+        }
+    }
+    connected as f64 / (n * (n - 1) / 2) as f64
+}
+
+/// The `god-class` thresholds, passed in so both arms share one definition.
+pub(crate) struct GodClassLimits {
+    pub wmc: usize,
+    pub atfd: usize,
+    pub tcc: f64,
+    pub min_methods: usize,
+}
+
+/// Struct name to its fields, for names declared once in the repo: an ambiguous name is
+/// never counted as foreign data.
+fn fields_by_type(model: &ArchModel) -> HashMap<&str, &BTreeSet<String>> {
+    let mut named: HashMap<&str, Option<&BTreeSet<String>>> = HashMap::new();
+    for (id, fields) in &model.struct_field_names {
+        let name = id.rsplit_once("::").map_or(id.as_str(), |(_, n)| n);
+        named
+            .entry(name)
+            .and_modify(|v| *v = None)
+            .or_insert(Some(fields));
+    }
+    named
+        .into_iter()
+        .filter_map(|(k, v)| Some((k, v?)))
+        .collect()
+}
+
+/// `(WMC, ATFD)` of one type's methods; a file that cannot be re-read contributes nothing.
+fn wmc_and_atfd(
+    methods: &[&SymbolNode],
+    own: &str,
+    fields_by_type: &HashMap<&str, &BTreeSet<String>>,
+    files: &mut Files,
+) -> (usize, usize) {
+    let mut wmc = 0;
+    let mut foreign: BTreeSet<(String, String)> = BTreeSet::new();
+    for m in methods {
+        let Some((source, tree)) = files.get(&m.file) else {
+            continue;
+        };
+        let Some(node) = function_at(tree.root_node(), m.line) else {
+            continue;
+        };
+        wmc += rust_cyclomatic_complexity(node);
+        let mut scan = ForeignScan {
+            source,
+            locals: HashMap::new(),
+            fields_by_type,
+            own,
+            found: BTreeSet::new(),
+        };
+        typed_locals(node, source, &mut scan.locals);
+        scan.visit(node);
+        foreign.extend(scan.found.into_iter().map(|(t, f)| (t.into(), f.into())));
+    }
+    (wmc, foreign.len())
+}
+
+pub(crate) fn god_class(model: &ArchModel, limits: &GodClassLimits) -> Vec<ArchFinding> {
+    let fields_by_type = fields_by_type(model);
+    let accesses = accesses_by_method(model);
+    let mut files = Files::default();
+    let mut messages = MessageBuilder::default();
+    let mut findings = Vec::new();
+    for pkg in model.packages.values() {
+        for (type_name, mut methods) in inherent_methods(model, pkg) {
+            methods.sort_by_key(|m| (&m.file, m.line));
+            methods.dedup_by(|a, b| a.id == b.id);
+            let tcc = tight_class_cohesion(&methods, &accesses);
+            if methods.len() < limits.min_methods || tcc >= limits.tcc {
+                continue;
+            }
+            let (wmc, atfd) = wmc_and_atfd(&methods, type_name, &fields_by_type, &mut files);
+            if wmc <= limits.wmc || atfd <= limits.atfd {
+                continue;
+            }
+            let at = anchor(pkg, type_name, &methods);
+            findings.push(ArchFinding {
+                file: Some(at.file.clone()),
+                line: Some(at.line),
+                message: messages.build(&FindingParts {
+                    check: "god-class",
+                    symbol: type_name,
+                    line: at.line,
+                    problem: &format!(
+                        "WMC {}, ATFD {}, TCC {tcc:.2} < {} across {} inherent methods",
+                        measured_vs_threshold(wmc, limits.wmc),
+                        measured_vs_threshold(atfd, limits.atfd),
+                        limits.tcc,
+                        methods.len()
+                    ),
+                    fix: "extract a type that owns part of this state and behaviour",
+                }),
+                severity_override: None,
+                operation: None,
+            });
+        }
+    }
+    findings
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::ArchitectureConfig;
+    use crate::test_support::TempRepo;
+
+    fn run(check: &str, src: &str) -> Vec<ArchFinding> {
+        TempRepo::new(
+            "rust-cohesion",
+            &[
+                ("Cargo.toml", "[package]\nname = \"app\"\n"),
+                ("src/lib.rs", src),
+            ],
+        )
+        .run_registry_entry(check, &ArchitectureConfig::default())
+        .expect("check runs")
+    }
+
+    fn god_source() -> String {
+        let other = "pub struct Other { pub a: u8, pub b: u8, pub c: u8, pub d: u8, pub e: u8, pub f: u8 }\n";
+        let branches = "if o.a > 0 {} ".repeat(12);
+        let methods: String = ["a", "b", "c", "d"]
+            .iter()
+            .map(|n| {
+                format!("    pub fn m{n}(&self, o: &Other) -> u8 {{ {branches}self.{n} + o.a + o.b + o.c + o.d + o.e + o.f }}\n")
+            })
+            .collect();
+        format!("{other}pub struct G {{ a: u8, b: u8, c: u8, d: u8 }}\nimpl G {{\n{methods}}}\n")
+    }
+
+    #[test]
+    fn god_class_rust_fires_when_all_three_metrics_cross() {
+        let found = run("god-class", &god_source());
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(
+            found[0].message.starts_with("god-class: G ("),
+            "{}",
+            found[0].message
+        );
+        assert!(found[0].message.contains("ATFD 6 > 5"));
+    }
+
+    #[test]
+    fn god_class_rust_is_silent_without_foreign_data() {
+        let local = god_source().replace(" + o.a + o.b + o.c + o.d + o.e + o.f", "");
+        assert!(run("god-class", &local.replace("o.a > 0", "self.a > 0")).is_empty());
+    }
+}

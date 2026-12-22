@@ -1005,8 +1005,26 @@ fn resolve_field_access_edges(
     struct_fields: &HashMap<(String, String), std::collections::HashSet<String>>,
     raw_sites: Vec<RawFieldAccessSite>,
 ) -> Vec<FieldAccessEdge> {
+    let mut packages_by_type: HashMap<&str, Vec<&str>> = HashMap::new();
+    for (package, ty) in struct_fields.keys() {
+        packages_by_type.entry(ty).or_default().push(package);
+    }
     raw_sites
         .into_iter()
+        // A Rust `impl` may sit in another module than its struct: fall back to the only
+        // struct of that name.
+        .map(|mut site| {
+            let own = (site.package_path.clone(), site.receiver_type.clone());
+            if site.file.extension().is_some_and(|e| e == "rs")
+                && !struct_fields.contains_key(&own)
+                && let Some([only]) = packages_by_type
+                    .get(site.receiver_type.as_str())
+                    .map(Vec::as_slice)
+            {
+                site.package_path = only.to_string();
+            }
+            site
+        })
         .filter(|site| {
             struct_fields
                 .get(&(site.package_path.clone(), site.receiver_type.clone()))

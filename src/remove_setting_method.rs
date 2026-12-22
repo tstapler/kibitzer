@@ -106,6 +106,8 @@ fn is_candidate(
     implementers: &HashSet<&str>,
 ) -> bool {
     sym.kind == SymbolKind::Method
+        // Rust field accesses exist in the model, but Rust has no call edges to vet callers.
+        && sym.file.extension().is_none_or(|e| e != "rs")
         && is_setter_name(&sym.name)
         && (!sym.exported || is_internal_package(pkg_path))
         && !is_test_file(sym.file.strip_prefix(repo_root).unwrap_or(&sym.file))

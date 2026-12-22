@@ -135,6 +135,8 @@ const API_COMPAT_OTHER: &str =
     "Checks that language's public API; Rust is covered by `api-compat-rust`.";
 const NO_INHERITANCE: &str = "Rust has no class inheritance; traits cannot carry fields or constructors, so there is no hierarchy to refactor.";
 
+const LCOM_NOISE: &str = "Shared-field cohesion does not separate responsibilities in Rust data types, newtypes, handles and facade structs: 2 of 26 prototype findings on ripgrep, deno and servo were worth acting on.";
+
 /// One row per `config::default_checks()` name.
 pub static DEFAULT_PARITY: &[ParityRow] = &[
     supported("primitive-obsession-rust", Reach::ScopeGlob),
@@ -166,7 +168,11 @@ pub static DEFAULT_PARITY: &[ParityRow] = &[
     supported("duplicate-code", Reach::ScopeGlob),
     supported("duplicate-code-cross-file", Reach::ScopeGlob),
     not_applicable("remove-subclass", NO_INHERITANCE),
-    planned("extract-superclass"),
+    supported(
+        "extract-superclass",
+        Reach::OptIn("extract-superclass-rust"),
+    )
+    .rust("extract-superclass-rust"),
     not_applicable("collapse-hierarchy", NO_INHERITANCE),
     not_applicable(
         "push-down-method",
@@ -348,8 +354,12 @@ pub static NON_DEFAULT_PARITY: &[ParityRow] = &[
     ),
     supported("content-rules", Reach::ExtractorEmits("declarations")),
     supported("naming-rules", Reach::ExtractorEmits("declarations")),
-    planned("lcom"),
-    planned("god-class"),
+    not_applicable("lcom", LCOM_NOISE),
+    supported("god-class", Reach::OptIn("god-class")),
+    supported(
+        "extract-superclass-rust",
+        Reach::OptIn("extract-superclass-rust"),
+    ),
     supported(
         "parameter-object-rust",
         Reach::OptIn("parameter-object-rust"),

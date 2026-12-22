@@ -19,17 +19,20 @@ const FALSE_POSITIVE_DOCS: &[&str] = &[
     "comment-quality",
     "duplicate-code-cross-file",
     "duplicate-code",
+    "extract-superclass",
     "extract-variable",
     "file-complexity",
     "file-complexity-rust",
     "go-blank-imports",
     "go-encapsulate-collection",
     "go-encapsulate-variable",
+    "god-class",
     "go-error-context",
     "go-ignored-error",
     "go-primitive-obsession",
     "go-type-switch-clustering",
     "introduce-special-case",
+    "lcom",
     "markdown-link-integrity",
     "parameter-object",
     "primitive-obsession-rust",
@@ -56,6 +59,7 @@ pub const REPORT_VS_IGNORE: &str = "Finding wrong? If the check is wrong in gene
 pub(crate) fn false_positive_doc_url(name: &str) -> Option<String> {
     // These Rust opt-ins are documented on the base check's page.
     let name = match name {
+        "extract-superclass-rust" => "extract-superclass",
         "parameter-object-rust" => "parameter-object",
         "pull-up-method-rust" => "pull-up-method",
         other => other,

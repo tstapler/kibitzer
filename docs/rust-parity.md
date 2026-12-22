@@ -186,6 +186,34 @@ a module may import only later layers. Rust modules match by `::` segment.
 }
 ```
 
+#### `god-class`
+
+```json
+{
+  "checks": [
+    {
+      "name": "god-class",
+      "architecture_checker": "god-class",
+      "severity": "advisory"
+    }
+  ]
+}
+```
+
+#### `extract-superclass-rust`
+
+```json
+{
+  "checks": [
+    {
+      "name": "extract-superclass-rust",
+      "architecture_checker": "extract-superclass-rust",
+      "severity": "advisory"
+    }
+  ]
+}
+```
+
 #### `parameter-object-rust`
 
 ```json
@@ -353,13 +381,14 @@ Which to use: `kibitzer:ignore` when this one site is acceptable; `report_false_
 the check is wrong in general (the report feeds the false-positive docs and does not silence
 anything); `disabled` only when you never want the check.
 
-`parameter-object-rust` and `pull-up-method-rust` have their own names, so `kibitzer check disable` turns off the Rust side alone.
-Model-level checks (the Epic 7 checks `lcom`,
-`god-class`, `extract-superclass`) keep one name for every language, so Rust cannot be
-disabled independently of Go for them by `check disable --rust`. A `scope` entry such as
-`"!**/*.rs"` on the check does skip Rust (findings in excluded files are dropped); a
-`kibitzer:ignore` comment is still reported as an unknown rule for them. Details in
-`docs/suppressing-checks.md`, "Whole-repo model checks and `scope`".
+Whole-repo model checks cannot take `kibitzer:ignore` (a comment is reported as an unknown
+rule). The Rust opt-ins `parameter-object-rust`, `pull-up-method-rust` and
+`extract-superclass-rust` have their own names, so `kibitzer check disable <name>` turns off the
+Rust side alone. `god-class` keeps one name for every language, so Rust cannot be disabled
+independently of Go with `check disable --rust`; a `scope` entry such as `"!**/*.rs"` skips Rust
+(findings in excluded files are dropped). Details in `docs/suppressing-checks.md`, "Whole-repo
+model checks and `scope`".
+
 ## Walkthrough
 
 One finding, from first sight to a decision. The commands were run on a one-file crate whose
@@ -420,6 +449,7 @@ compares this table with the constants in `src/rust_parity/coverage.rs`.
 - [Features](#features)
 - [Mapping table](#mapping-table)
 - [type_edges consumer audit](#type_edges-consumer-audit)
+- [field_accesses consumer audit](#field_accesses-consumer-audit)
 - [What changed](#what-changed)
 
 ## Default checks
@@ -436,7 +466,7 @@ that still needs the owner's approval.
 | `duplicate-code` | Supported |  | n/a |
 | `duplicate-code-cross-file` | Supported |  | n/a |
 | `remove-subclass` | Not applicable for Rust | (reason: Rust has no class inheritance; traits cannot carry fields or constructors, so there is no hierarchy to refactor.) | n/a |
-| `extract-superclass` | Planned | (see #184) | n/a |
+| `extract-superclass` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `collapse-hierarchy` | Not applicable for Rust | (reason: Rust has no class inheritance; traits cannot carry fields or constructors, so there is no hierarchy to refactor.) | n/a |
 | `push-down-method` | Not applicable for Rust | (reason: Trait methods cannot be pushed down into implementors the way class methods move to subclasses.) | n/a |
 | `push-down-field` | Not applicable for Rust | (reason: Rust has no class inheritance; traits cannot carry fields or constructors, so there is no hierarchy to refactor.) | n/a |
@@ -510,8 +540,9 @@ Registered checks that no default entry runs.
 | `dip-concrete-coupling` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `content-rules` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `naming-rules` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
-| `lcom` | Planned | (see #184) | n/a |
-| `god-class` | Planned | (see #184) | n/a |
+| `lcom` | Not applicable for Rust | (reason: Shared-field cohesion does not separate responsibilities in Rust data types, newtypes, handles and facade structs: 2 of 26 prototype findings on ripgrep, deno and servo were worth acting on.) | n/a |
+| `god-class` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
+| `extract-superclass-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `parameter-object-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `pull-up-method-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `isp-fat-interface` | Planned-unapproved | (see #184) | no |
@@ -578,7 +609,7 @@ check serves every language.
 | `duplicate-code` | same name | default |
 | `duplicate-code-cross-file` | same name | default |
 | `remove-subclass` | (no Rust equivalent) | not yet available |
-| `extract-superclass` | same name | not yet available |
+| `extract-superclass` | `extract-superclass-rust` | opt-in |
 | `collapse-hierarchy` | (no Rust equivalent) | not yet available |
 | `push-down-method` | (no Rust equivalent) | not yet available |
 | `push-down-field` | (no Rust equivalent) | not yet available |
@@ -616,8 +647,9 @@ check serves every language.
 | `dip-concrete-coupling` | same name | opt-in |
 | `content-rules` | same name | opt-in |
 | `naming-rules` | same name | opt-in |
-| `lcom` | same name | not yet available |
-| `god-class` | same name | not yet available |
+| `lcom` | (no Rust equivalent) | not yet available |
+| `god-class` | same name | opt-in |
+| `extract-superclass-rust` | same name | opt-in |
 | `parameter-object-rust` | same name | opt-in |
 | `pull-up-method-rust` | same name | opt-in |
 | `isp-fat-interface` | same name | not yet available |
@@ -659,7 +691,7 @@ model-based check with and without the edges and requires identical findings.
 | `feature_envy.rs` | inert | Reads no edges. |
 | `god_class.rs` | inert | Reads no edges. |
 | `extract_class.rs` | inert | Reads no edges. |
-| `extract_superclass.rs` | inert | Treats related types as non-candidates (suppress-only), and Rust types have no shared-field accesses yet. |
+| `extract_superclass.rs` | inert | Treats related types as non-candidates (suppress-only); the Rust name compares field accesses and reads no edges. |
 | `lsp.rs` | inert | Reads no edges. |
 | `arch_export.rs` | fires | Serializes the model, so Rust exports now include `type_edges`; Go output is unchanged. |
 | `arch_diagram.rs` | inert | Draws package edges, not type edges; Go output is unchanged. |
@@ -677,6 +709,26 @@ Recall caveat: a trait is resolved only in the same package or when its bare nam
 unique, so cross-module traits with colliding names stay unresolved. A scoped trait target such
 as `std::fmt::Debug` is kept as an unresolved edge, and an edge whose type is private may be
 pruned from the default model. The resolved fraction on real code is measured in Task 5.2a.
+
+## field_accesses consumer audit
+
+The model records Rust `self.<field>` reads and writes (`src/rust_fields.rs`), including those
+in macro arguments such as `write!(f, "{}", self.x)`; `#[cfg(test)]` methods and `macro_rules!`
+bodies are skipped, and method calls are not accesses. A struct declared in another module than
+its `impl` is matched when its name is unique.
+
+| Consumer | Rust effect |
+|---|---|
+| `god_class.rs` | Fires, through the Rust arm (opt-in). |
+| `extract_superclass.rs` | Fires only under `extract-superclass-rust`; `extract-superclass` filters to `.go`. |
+| `architecture_checks.rs` (`lcom`) | Inert: filters methods to `.go`. |
+| `feature_envy.rs`, `extract_class.rs`, `encapsulate_variable.rs`, `go_package_focus.rs`, `split_sim/sections.rs` | Inert: each selects Go files or packages first. |
+| `remove_setting_method.rs` | Skips `.rs` explicitly; Rust has no call edges to vet a setter's callers. |
+| `remove_subclass.rs`, `push_down_field.rs` | Inert: they need `Extends` edges between types. |
+| `arch_export.rs` | Fires: Rust exports now include `field_accesses`. |
+
+The hand-sampled recall and precision gate of Story 7.3 (30 methods, ripgrep and servo) was not
+run; only unit tests cover the extraction.
 
 <a id="what-changed"></a>
 

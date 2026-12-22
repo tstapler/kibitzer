@@ -1102,7 +1102,10 @@ fn label_for_should_FollowPrecedence_When_StatesCombine() {
         label_for("go-blank-imports", &disabled),
         Label::NotApplicable
     );
-    assert_eq!(label_for("lcom", &disabled), Label::Planned);
+    assert_eq!(
+        label_for("go-encapsulate-variable", &disabled),
+        Label::PlannedUnapproved
+    );
     assert_eq!(
         label_for("feature-envy", &disabled),
         Label::PlannedUnapproved
@@ -1146,8 +1149,8 @@ fn status_for_should_AddSuffixesInFixedOrder_When_AllApply() {
 fn status_for_should_RenderDetailForms_When_RowIsNaOrPlanned() {
     let na = status_for("go-blank-imports", &state_of_none).render();
     assert!(na.starts_with("Not applicable for Rust (reason: "), "{na}");
-    let planned = status_for("lcom", &state_of_none).render();
-    assert_eq!(planned, format!("Planned (see {UMBRELLA_REF})"));
+    let planned = status_for("go-encapsulate-variable", &state_of_none).render();
+    assert_eq!(planned, format!("Planned-unapproved (see {UMBRELLA_REF})"));
     let un = status_for("feature-envy", &state_of_none).render();
     assert_eq!(un, format!("Planned-unapproved (see {UMBRELLA_REF})"));
 }

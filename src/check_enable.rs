@@ -422,7 +422,7 @@ mod tests {
     #[test]
     fn enable_should_RefuseWithLabel_When_CheckIsPlannedOrNotApplicable() {
         for (name, label) in [
-            ("lcom", Label::Planned),
+            ("go-encapsulate-variable", Label::PlannedUnapproved),
             ("feature-envy", Label::PlannedUnapproved),
             ("go-blank-imports", Label::NotApplicable),
         ] {
