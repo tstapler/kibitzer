@@ -78,6 +78,7 @@ pub fn registry() -> Vec<Box<dyn ArchitectureChecker>> {
         Box::new(CouplingChecker),
         Box::new(ComponentDependencyChecker),
         Box::new(PackageSizeChecker),
+        Box::new(PackageSizeRustChecker),
         Box::new(crate::parameter_object::ParameterObjectChecker),
     ]
 }
@@ -369,6 +370,176 @@ impl ArchitectureChecker for PackageSizeChecker {
             })
             .collect()
     }
+}
+
+const RUST_PACKAGE_SIZE: &str = "package-size-rust";
+
+/// Rust sibling of [`PackageSizeChecker`]: the "package" is a module directory, the direct `.rs`
+/// files of one directory inside a Cargo crate, plus the `foo.rs` that roots `foo/`. Test and
+/// generated code is not counted (docs/package-size-rust-false-positives.md).
+pub struct PackageSizeRustChecker;
+
+impl ArchitectureChecker for PackageSizeRustChecker {
+    fn name(&self) -> &str {
+        RUST_PACKAGE_SIZE
+    }
+
+    fn check(
+        &self,
+        graph: &ImportGraph,
+        _config: &ArchitectureConfig,
+        _model: Option<&crate::arch_model::ArchModel>,
+    ) -> Vec<ArchFinding> {
+        rust_module_dirs(graph)
+            .into_values()
+            .filter(|d| d.lines > MAX_PACKAGE_LINES)
+            .map(|d| ArchFinding {
+                file: None,
+                line: None,
+                message: format!(
+                    "[{RUST_PACKAGE_SIZE}] module `{}` totals {} non-test lines across {} files \
+                     ({} > {MAX_PACKAGE_LINES}); split it into submodules in their own \
+                     directories (kibitzer explain {RUST_PACKAGE_SIZE})",
+                    d.module, d.lines, d.files, d.lines
+                ),
+                severity_override: None,
+                operation: None,
+            })
+            .collect()
+    }
+}
+
+#[derive(Default)]
+struct ModuleDir {
+    module: String,
+    lines: usize,
+    files: usize,
+}
+
+/// Built from `graph.files`, not `file_packages`: many crates keep `lib.rs` beside `Cargo.toml`
+/// with no `src/`, which the import graph leaves out.
+fn rust_module_dirs(graph: &ImportGraph) -> BTreeMap<std::path::PathBuf, ModuleDir> {
+    let mut test_modules = std::collections::BTreeSet::new();
+    let mut sources: Vec<(&std::path::PathBuf, std::path::PathBuf, usize)> = graph
+        .files
+        .iter()
+        .filter(|f| f.extension().is_some_and(|e| e == "rs"))
+        .filter_map(|file| {
+            let crate_dir =
+                crate::import_graph::find_cargo_toml_upward(file.parent()?, &graph.root)?;
+            // Repo-relative, so a support crate under `tests/` counts as test code too.
+            let relative = file.strip_prefix(&graph.root).ok()?;
+            let test_path = relative
+                .file_name()
+                .is_some_and(|n| n == "tests.rs" || n == "build.rs")
+                || relative.components().any(|c| {
+                    matches!(
+                        c.as_os_str().to_str(),
+                        Some("tests" | "benches" | "examples")
+                    )
+                });
+            if test_path {
+                return None;
+            }
+            let measured = production_lines(file)?;
+            test_modules.extend(measured.test_modules);
+            Some((file, crate_dir, measured.lines))
+        })
+        .collect();
+    // `#[cfg(test)] mod helpers;` marks the file from its parent, not from inside.
+    sources.retain(|(file, ..)| {
+        !test_modules
+            .iter()
+            .any(|m| file.starts_with(m) || **file == m.with_extension("rs"))
+    });
+    let dirs: std::collections::BTreeSet<&std::path::Path> =
+        sources.iter().filter_map(|(f, ..)| f.parent()).collect();
+
+    let mut totals: BTreeMap<std::path::PathBuf, ModuleDir> = BTreeMap::new();
+    for (file, crate_dir, lines) in &sources {
+        let is_dir_root = matches!(
+            file.file_stem().and_then(|s| s.to_str()),
+            Some("mod" | "lib" | "main")
+        );
+        let own_dir = file.with_extension("");
+        // `foo.rs` roots `foo/` when that directory holds modules, so both layouts measure alike.
+        let dir = if !is_dir_root && dirs.contains(own_dir.as_path()) {
+            own_dir
+        } else {
+            file.parent().map(Into::into).unwrap_or_default()
+        };
+        let entry = totals.entry(dir.clone()).or_insert_with(|| ModuleDir {
+            module: module_name(crate_dir, &dir),
+            ..ModuleDir::default()
+        });
+        entry.lines += lines;
+        entry.files += 1;
+    }
+    totals
+}
+
+/// `crate::a::b` for the directory `<crate>/src/a/b` (or `<crate>/a/b` without `src/`).
+fn module_name(crate_dir: &std::path::Path, dir: &std::path::Path) -> String {
+    let relative = dir.strip_prefix(crate_dir).unwrap_or(dir);
+    let relative = relative.strip_prefix("src").unwrap_or(relative);
+    std::iter::once(crate::import_graph::rust_crate_key(crate_dir))
+        .chain(
+            relative
+                .components()
+                .map(|c| c.as_os_str().to_string_lossy().into_owned()),
+        )
+        .collect::<Vec<_>>()
+        .join("::")
+}
+
+struct Measured {
+    lines: usize,
+    /// Paths (no extension) of the out-of-line modules this file declares as test-only.
+    test_modules: Vec<std::path::PathBuf>,
+}
+
+/// Lines of `file` outside `#[cfg(test)]`/`#[test]` items; `None` for unreadable, oversized or
+/// generated files.
+fn production_lines(file: &std::path::Path) -> Option<Measured> {
+    let source = std::fs::read_to_string(file).ok()?;
+    if crate::rust_syntax::is_generated_rust(&source)
+        || crate::rust_syntax::exceeds_size_cap(&source)
+    {
+        return None;
+    }
+    let mut measured = Measured {
+        lines: source.lines().count(),
+        test_modules: Vec::new(),
+    };
+    let grammar = crate::checker::GrammarCache::new();
+    let Ok(tree) = grammar.parse(crate::checker::Language::Rust, &source) else {
+        return Some(measured);
+    };
+    let root = tree.root_node();
+    let context = crate::rust_syntax::RustProdContext::new(root, source.as_bytes());
+    if !context.is_production(root) {
+        return None;
+    }
+    let children_dir = match file.file_stem().and_then(|s| s.to_str()) {
+        Some("mod" | "lib" | "main") => file.parent()?.to_path_buf(),
+        _ => file.with_extension(""),
+    };
+    crate::tree_walk::walk_preorder(root, &mut |node| {
+        let item = matches!(node.kind(), "mod_item" | "function_item" | "impl_item");
+        if !item || context.is_production(node) {
+            return true;
+        }
+        let rows = node.end_position().row - node.start_position().row + 1;
+        measured.lines = measured.lines.saturating_sub(rows);
+        if node.kind() == "mod_item" && node.child_by_field_name("body").is_none() {
+            let name = node.child_by_field_name("name");
+            if let Some(name) = name.and_then(|n| n.utf8_text(source.as_bytes()).ok()) {
+                measured.test_modules.push(children_dir.join(name));
+            }
+        }
+        false
+    });
+    Some(measured)
 }
 
 /// Builds the `[component-deps]` violation message for an edge crossing from `from_comp`
@@ -2723,5 +2894,91 @@ mod operation_field_tests {
         )
         .unwrap();
         assert_eq!(f.operation, None);
+    }
+}
+
+#[cfg(test)]
+mod package_size_rust_tests {
+    use super::*;
+    use crate::test_support::TempRepo;
+
+    const CARGO: (&str, &str) = ("Cargo.toml", "[package]\nname = \"app\"\n");
+
+    fn run(files: &[(&str, &str)]) -> Vec<String> {
+        let repo = TempRepo::new("package-size-rust", files);
+        repo.run_registry_entry(RUST_PACKAGE_SIZE, &ArchitectureConfig::default())
+            .unwrap()
+            .into_iter()
+            .map(|f| f.message)
+            .collect()
+    }
+
+    fn lines(n: usize) -> String {
+        "pub struct S;\n".repeat(n)
+    }
+
+    #[test]
+    fn package_size_rust_flags_a_module_directory_over_the_threshold() {
+        let half = lines(1001);
+        let found = run(&[
+            CARGO,
+            ("src/lib.rs", "mod big;\n"),
+            ("src/big/a.rs", &half),
+            ("src/big/b.rs", &half),
+        ]);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(found[0].contains("module `app::big`"), "{found:?}");
+        assert!(found[0].contains("2002 > 2000"), "{found:?}");
+        assert!(found[0].contains("across 2 files"), "{found:?}");
+    }
+
+    #[test]
+    fn package_size_rust_counts_the_sibling_root_file_with_its_directory() {
+        let root = lines(1500);
+        let child = lines(600);
+        let found = run(&[CARGO, ("src/big.rs", &root), ("src/big/a.rs", &child)]);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(
+            found[0].contains("module `app::big` totals 2100"),
+            "{found:?}"
+        );
+    }
+
+    #[test]
+    fn package_size_rust_skips_a_file_declared_as_a_test_module() {
+        let helpers = lines(3000);
+        let found = run(&[
+            CARGO,
+            ("src/lib.rs", "#[cfg(test)]\nmod testutil;\n"),
+            ("src/testutil.rs", &helpers),
+        ]);
+        assert!(found.is_empty(), "{found:?}");
+    }
+
+    #[test]
+    fn package_size_rust_measures_a_crate_without_a_src_directory() {
+        let half = lines(1001);
+        let found = run(&[CARGO, ("lib.rs", &half), ("ops.rs", &half)]);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(found[0].contains("module `app` totals 2002"), "{found:?}");
+    }
+
+    #[test]
+    fn package_size_rust_ignores_test_generated_and_child_directory_lines() {
+        let inline_tests = format!(
+            "{}#[cfg(test)]\nmod tests {{\n{}}}\n",
+            lines(900),
+            lines(2000)
+        );
+        let generated = format!("// @generated\n{}", lines(3000));
+        let big = lines(1500);
+        let found = run(&[
+            CARGO,
+            ("src/a.rs", &inline_tests),
+            ("src/gen.rs", &generated),
+            ("src/tests.rs", &big),
+            ("src/sub/b.rs", &big),
+        ]);
+        assert!(found.is_empty(), "{found:?}");
     }
 }

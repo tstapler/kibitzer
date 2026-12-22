@@ -233,7 +233,7 @@ pub static DEFAULT_PARITY: &[ParityRow] = &[
         "go-file-size",
         "Applies to Go files only; Rust files use `rust-file-size`.",
     ),
-    planned("go-package-size").rust("package-size-rust"),
+    supported("go-package-size", Reach::OptIn("package-size-rust")).rust("package-size-rust"),
     planned("parameter-object"),
     other_language(
         "typescript-file-size",
@@ -342,6 +342,7 @@ pub static NON_DEFAULT_PARITY: &[ParityRow] = &[
     supported("duplicate-code-fuzzy", Reach::ScopeGlob),
     supported("lost-error-cause-rust", Reach::ScopeGlob),
     supported("import-cycles", Reach::ExtractorEmits("import_graph")),
+    supported("package-size-rust", Reach::ExtractorEmits("import_graph")),
     supported("instability", Reach::ExtractorEmits("import_graph")),
     supported("layering", Reach::ExtractorEmits("import_graph")),
     supported("coupling", Reach::ExtractorEmits("import_graph")),

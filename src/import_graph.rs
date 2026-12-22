@@ -37,6 +37,10 @@ pub struct ImportGraph {
     /// group with a package for the architecture model and refactor planner — Go's
     /// `package X_test` files, mapped to `X`'s key.
     pub excluded_files: BTreeMap<PathBuf, String>,
+    /// The repo root and every file `build` was given, including those no language maps to a
+    /// node (e.g. a Rust crate without `src/`).
+    pub root: PathBuf,
+    pub files: Vec<PathBuf>,
 }
 
 impl ImportGraph {
@@ -63,7 +67,11 @@ fn read_source(file: &Path) -> Result<Option<String>> {
 /// Go/Java/Kotlin "qualified name" family (see that function's doc comment, and
 /// `build_python`'s own doc comment for why).
 pub fn build(repo_root: &Path, files: &[PathBuf]) -> Result<ImportGraph> {
-    let mut graph = ImportGraph::default();
+    let mut graph = ImportGraph {
+        root: repo_root.to_path_buf(),
+        files: files.to_vec(),
+        ..ImportGraph::default()
+    };
 
     let go_files: Vec<&PathBuf> = files_for(files, Language::Go);
     if !go_files.is_empty() {
@@ -1220,7 +1228,7 @@ fn build_python(repo_root: &Path, files: &[&PathBuf], graph: &mut ImportGraph) -
 /// root, since kibitzer has no business reading a `Cargo.toml` outside the repo it
 /// was invoked against. Returns the crate root directory (the `Cargo.toml`'s own
 /// directory), not the manifest path itself.
-fn find_cargo_toml_upward(start_dir: &Path, repo_root: &Path) -> Option<PathBuf> {
+pub(crate) fn find_cargo_toml_upward(start_dir: &Path, repo_root: &Path) -> Option<PathBuf> {
     let mut dir = start_dir;
     loop {
         if dir.join("Cargo.toml").is_file() {
@@ -1246,7 +1254,7 @@ fn find_cargo_toml_upward(start_dir: &Path, repo_root: &Path) -> Option<PathBuf>
 /// `[package]` of its own, which `find_cargo_toml_upward` only returns for a file
 /// that isn't under any workspace member's own directory (an unusual layout, but
 /// still needs *some* stable key rather than an empty one).
-fn rust_crate_key(crate_dir: &Path) -> String {
+pub(crate) fn rust_crate_key(crate_dir: &Path) -> String {
     let manifest = std::fs::read_to_string(crate_dir.join("Cargo.toml")).unwrap_or_default();
     let mut in_package_table = false;
     for line in manifest.lines() {

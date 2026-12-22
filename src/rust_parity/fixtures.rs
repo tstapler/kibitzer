@@ -39,6 +39,7 @@ pub(super) static RUST_FIXTURES: &[(&str, Fixture)] = &[
     ("test-no-assertion-rust", test_no_assertion_rust),
     ("api-compat-rust", api_compat_rust),
     ("lost-error-cause-rust", lost_error_cause_rust),
+    ("package-size-rust", package_size_rust),
 ];
 
 const SUM_BODY: &str = "    let mut total = 0u64;\n    for item in items.iter() {\n        if item.enabled {\n            total += item.weight as u64;\n        }\n    }\n    total\n";
@@ -456,4 +457,13 @@ fn lost_error_cause_rust() -> usize {
         "lost-error-cause-rust",
         "fn f() -> Result<(), E> { g().map_err(|_| E::Bad) }\n",
     )
+}
+
+fn package_size_rust() -> usize {
+    let half = "pub struct S;\n".repeat(1001);
+    let repo = TempRepo::new(
+        "rust-parity-module-size",
+        &[CARGO, ("src/big/a.rs", &half), ("src/big/b.rs", &half)],
+    );
+    run(&repo, "package-size-rust", &ArchitectureConfig::default()).len()
 }

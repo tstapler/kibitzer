@@ -31,6 +31,7 @@ const FALSE_POSITIVE_DOCS: &[&str] = &[
     "go-type-switch-clustering",
     "introduce-special-case",
     "lost-error-cause-rust",
+    "package-size-rust",
     "markdown-link-integrity",
     "parameter-object",
     "primitive-obsession-rust",

@@ -88,6 +88,20 @@ registry and compared with this page by a test, so it cannot drift:
 }
 ```
 
+#### `package-size-rust`
+
+```json
+{
+  "checks": [
+    {
+      "name": "package-size-rust",
+      "architecture_checker": "package-size-rust",
+      "severity": "advisory"
+    }
+  ]
+}
+```
+
 #### `import-cycles`
 
 ```json
@@ -450,7 +464,7 @@ that still needs the owner's approval.
 | `sentinel-return-kotlin` | Supported |  | n/a |
 | `sentinel-return-javascript` | Supported |  | n/a |
 | `go-file-size` | Not applicable for Rust | (reason: Applies to Go files only; Rust files use `rust-file-size`.) | n/a |
-| `go-package-size` | Planned | (see #184) | n/a |
+| `go-package-size` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `parameter-object` | Planned | (see #184) | n/a |
 | `typescript-file-size` | Not applicable for Rust | (reason: Applies to TypeScript files only; Rust files use `rust-file-size`.) | n/a |
 | `tsx-file-size` | Not applicable for Rust | (reason: Applies to TSX files only; Rust files use `rust-file-size`.) | n/a |
@@ -491,6 +505,7 @@ Registered checks that no default entry runs.
 | Check | Status | Detail | Owner approval |
 |---|---|---|---|
 | `duplicate-code-fuzzy` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
+| `package-size-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `lost-error-cause-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `import-cycles` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `instability` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
@@ -590,12 +605,13 @@ check serves every language.
 | `sentinel-return-java` | `sentinel-return-rust` | default |
 | `sentinel-return-kotlin` | `sentinel-return-rust` | default |
 | `sentinel-return-javascript` | `sentinel-return-rust` | default |
-| `go-package-size` | `package-size-rust` | not yet available |
+| `go-package-size` | `package-size-rust` | opt-in |
 | `parameter-object` | same name | not yet available |
 | `rust-file-size` | same name | default |
 | `syntax-rules-rust` | same name | default |
 | `comment-quality-rust` | same name | default |
 | `duplicate-code-fuzzy` | same name | opt-in |
+| `package-size-rust` | same name | opt-in |
 | `lost-error-cause-rust` | same name | opt-in |
 | `import-cycles` | same name | opt-in |
 | `instability` | same name | opt-in |
