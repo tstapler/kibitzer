@@ -30,6 +30,7 @@ pub(super) static RUST_FIXTURES: &[(&str, Fixture)] = &[
     ("naming-rules", naming_rules),
     ("list_supertypes", type_edges),
     ("list_subtypes", type_edges),
+    ("hotspots", hotspots),
     ("primitive-obsession-rust", primitive_obsession_rust),
     ("file-complexity-rust", file_complexity_rust),
     ("sentinel-return-rust", sentinel_return_rust),
@@ -483,4 +484,30 @@ fn table_driven_rust() -> usize {
         "table-driven-test-candidate-rust",
         &[case("a"), case("b"), case("c")].concat(),
     )
+}
+
+/// Ranked files when `a.rs` (complex) outranks `b.rs` on equal churn, else 0.
+fn hotspots() -> usize {
+    let complex = format!("fn a(x: bool) {{\n{}}}\n", "    if x {}\n".repeat(5));
+    let repo = TempRepo::new(
+        "rust-parity-hotspots",
+        &[("src/a.rs", &complex), ("src/b.rs", "fn b() {}\n")],
+    );
+    let git = |args: &[&str]| {
+        let mut command = crate::git_cmd::git_command(repo.root());
+        command
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+            .args(args);
+        let output = crate::git_cmd::bounded_output(command, std::time::Duration::from_secs(30))
+            .expect("git runs");
+        assert!(output.status.success(), "git {args:?}");
+    };
+    git(&["init", "-q"]);
+    git(&["add", "src"]);
+    git(&["commit", "-q", "-m", "init"]);
+    let ranked = crate::hotspots::analyze(repo.root(), 100, 10, false, &[]).expect("analyzes");
+    match ranked.first() {
+        Some(top) if top.file == "src/a.rs" => ranked.len(),
+        _ => 0,
+    }
 }

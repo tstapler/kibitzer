@@ -198,6 +198,21 @@ fn extractor_output_len(extractor: &str, repo: &TempRepo) -> Result<usize, Strin
         "import_graph" => crate::import_graph::build(repo.root(), repo.files())
             .map(|g| g.edges.len())
             .map_err(|e| format!("{e:#}")),
+        "complexity" => Ok(repo
+            .files()
+            .iter()
+            .filter_map(|f| std::fs::read_to_string(f).ok())
+            .filter_map(|source| {
+                let tree = crate::checker::GrammarCache::new()
+                    .parse(crate::checker::Language::Rust, &source)
+                    .ok()?;
+                Some(crate::checkers::complexity::total_rust_complexity(
+                    tree.root_node(),
+                    &source,
+                    false,
+                ))
+            })
+            .sum()),
         "params" => Ok(model()?
             .packages
             .values()
@@ -550,7 +565,7 @@ fn deferred_rows_should_BeFlaggedUnapproved_When_OwnerHasNotApprovedThem() {
 
 #[test]
 fn rust_parity_rows_should_BePlanned_When_BehaviorLandsInLaterStories() {
-    let name = "hotspots";
+    let name = "affected";
     let r = FEATURE_PARITY.iter().find(|r| r.name == name).expect(name);
     assert!(matches!(r.parity, RustParity::Planned { .. }), "{name}");
     assert!(DEFAULT_PARITY.iter().all(|d| d.name != name));

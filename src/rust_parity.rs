@@ -416,7 +416,7 @@ pub static NON_DEFAULT_PARITY: &[ParityRow] = &[
 pub static FEATURE_PARITY: &[ParityRow] = &[
     supported("list_supertypes", Reach::ExtractorEmits("type_edges")).group(Group::Feature),
     supported("list_subtypes", Reach::ExtractorEmits("type_edges")).group(Group::Feature),
-    planned("hotspots").group(Group::Feature),
+    supported("hotspots", Reach::ExtractorEmits("complexity")).group(Group::Feature),
     supported("list_callers", Reach::ScipArtifact).group(Group::Feature),
     supported("list_callees", Reach::ScipArtifact).group(Group::Feature),
     unapproved("affected").group(Group::Feature),

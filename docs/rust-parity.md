@@ -583,12 +583,24 @@ count and date here).
 |---|---|---|---|
 | `list_supertypes` | Supported |  | n/a |
 | `list_subtypes` | Supported |  | n/a |
-| `hotspots` | Planned | (see #184) | n/a |
+| `hotspots` | Supported |  | n/a |
 | `list_callers` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `list_callees` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `affected` | Planned-unapproved | (see #184) | no |
 | `split-refactor-ops` | Planned-unapproved | (see #184) | no |
 | `unwrap-expect-context` | Not applicable for Rust | (reason: Unwrap and expect misuse is already covered by the clippy `unwrap_used` and `expect_used` lints.) | n/a |
+
+`kibitzer architecture hotspots` scores `.rs` files as revisions x summed cyclomatic complexity.
+On a full ripgrep clone (`3e85c6c`, last 1000 non-merge commits, `--top 3 --exclude-tests`):
+
+```text
+score 34080: crates/core/flags/defs.rs (40 revisions x complexity 852)
+score 9520: crates/ignore/src/walk.rs (35 revisions x complexity 272)
+score 5848: crates/globset/src/lib.rs (34 revisions x complexity 172)
+```
+
+`crates/ignore/src/default_types.rs` has the most commits (108) but no functions, so it scores
+nothing. A shallow clone has no churn to rank.
 | `primitive-obsession-rust` | Supported |  | n/a |
 | `file-complexity-rust` | Supported |  | n/a |
 | `sentinel-return-rust` | Supported |  | n/a |

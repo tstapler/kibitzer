@@ -4,8 +4,7 @@
 //! simple but changes constantly is fine; a file that's both is where incidents
 //! concentrate. Batch-only — never wired into `default_checks()`/hook mode, same
 //! convention as `change_coupling.rs`/`root_cause_clusters.rs`: a "look here"
-//! prioritization report, not a pass/fail check. v1 scope is Go-only, matching
-//! `primitive_obsession.rs`'s rollout precedent (see #15).
+//! prioritization report, not a pass/fail check. Scores Go and Rust files (see #15, #184).
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -54,7 +53,7 @@ fn git_toplevel(path: &Path) -> Result<PathBuf> {
 }
 
 /// Runs the hotspot report over `path`'s last `limit` non-merge commits (clamped to
-/// [`MAX_LIMIT`]), scoring every currently-existing `.go` file touched in that window by
+/// [`MAX_LIMIT`]), scoring every currently-existing `.go` or `.rs` file touched in that window by
 /// `revisions × complexity` and returning the top `top_n`, highest score first. `path`
 /// may be the repo root or any subdirectory inside it — results are always scoped to
 /// files under `path`, since the real repo top-level (see [`git_toplevel`]) is resolved
@@ -86,7 +85,7 @@ pub fn analyze(
     let mut hotspots: Vec<Hotspot> = revisions
         .into_iter()
         .filter(|(file, _)| !is_excluded(file, exclude_tests, exclude_globs))
-        .filter_map(|(file, revs)| score_file(&toplevel, &scope, file, revs))
+        .filter_map(|(file, revs)| score_file(&toplevel, &scope, file, revs, exclude_tests))
         .collect();
 
     hotspots.sort_by(|a, b| b.score.cmp(&a.score).then_with(|| a.file.cmp(&b.file)));
@@ -98,12 +97,17 @@ pub fn analyze(
 /// regex passes the regex crate's size limit (reproduced at 30000 `?`).
 const MAX_GLOB_LEN: usize = 512;
 
-/// True when `file` (repo-root-relative) is a `_test.go` file under `exclude_tests`, or
-/// matches any of `exclude_globs`. A glob only ever excludes: a leading `!` is dropped
+/// True when `file` (repo-root-relative) is a test file under `exclude_tests` (`_test.go`, or
+/// Rust's `tests.rs` and `tests/`, `benches/`, `examples/` directories), or matches any of
+/// `exclude_globs`. A glob only ever excludes: a leading `!` is dropped
 /// rather than interpreted as a negation, and a pattern with no match excludes nothing. Globs
 /// are anchored at the repo root (`glob.rs`: `*` stops at `/`), so use `**/` for any depth.
 fn is_excluded(file: &str, exclude_tests: bool, exclude_globs: &[String]) -> bool {
-    if exclude_tests && file.ends_with("_test.go") {
+    if exclude_tests
+        && (file.ends_with("_test.go")
+            || (file.ends_with(".rs")
+                && crate::checkers::complexity::is_rust_test_path(Path::new(file))))
+    {
         return true;
     }
     exclude_globs
@@ -113,7 +117,7 @@ fn is_excluded(file: &str, exclude_tests: bool, exclude_globs: &[String]) -> boo
 }
 
 /// Scores one churned `file` (repo-root-relative, as `git log` emits it), or `None` if
-/// it's not a `.go` file, falls outside `scope`, no longer exists on disk, is generated,
+/// it's not a `.go` or `.rs` file, falls outside `scope`, no longer exists on disk, is generated,
 /// or fails to parse — see [`analyze`]'s doc comment for why each of those is skipped
 /// rather than erroring.
 ///
@@ -124,25 +128,24 @@ fn is_excluded(file: &str, exclude_tests: bool, exclude_globs: &[String]) -> boo
 /// actually a symlink pointing outside the repo (or, in principle, a maliciously crafted
 /// tree entry with `..` in its name) — `canonicalize` resolves both before the string
 /// comparison ever runs, so `read_to_string` below can never reach outside `scope`.
-fn score_file(toplevel: &Path, scope: &Path, file: String, revs: u32) -> Option<Hotspot> {
-    if !file.ends_with(".go") {
-        return None;
-    }
+fn score_file(
+    toplevel: &Path,
+    scope: &Path,
+    file: String,
+    revs: u32,
+    exclude_tests: bool,
+) -> Option<Hotspot> {
+    let language = match Path::new(&file).extension()?.to_str()? {
+        "go" => Language::Go,
+        "rs" => Language::Rust,
+        _ => return None,
+    };
     let full_path = toplevel.join(&file).canonicalize().ok()?;
     if !full_path.starts_with(scope) {
         return None;
     }
     let source = std::fs::read_to_string(&full_path).ok()?;
-    if crate::checkers::file_size::is_generated(&source) {
-        return None;
-    }
-    // A fresh `GrammarCache` per file: its cache key is `Language` alone, so reusing one
-    // instance across files of the same language would silently return the previous
-    // file's parse tree (see `GrammarCache::parse`'s doc comment).
-    let grammar = GrammarCache::new();
-    let tree = grammar.parse(Language::Go, &source).ok()?;
-    let complexity =
-        crate::checkers::complexity::total_complexity(tree.root_node(), source.as_bytes());
+    let complexity = file_complexity(language, &source, exclude_tests)?;
     if complexity == 0 {
         return None;
     }
@@ -153,6 +156,40 @@ fn score_file(toplevel: &Path, scope: &Path, file: String, revs: u32) -> Option<
         complexity,
         score,
     })
+}
+
+/// `None` for generated or unparseable files, and for Rust files over the size or depth caps.
+fn file_complexity(language: Language, source: &str, exclude_tests: bool) -> Option<usize> {
+    let rust = language == Language::Rust;
+    let skipped = if rust {
+        crate::rust_syntax::is_generated_rust(source)
+            || crate::rust_syntax::exceeds_size_cap(source)
+    } else {
+        crate::checkers::file_size::is_generated(source)
+    };
+    if skipped {
+        return None;
+    }
+    // A fresh `GrammarCache` per file: its cache key is `Language` alone, so reusing one
+    // instance across files of the same language would silently return the previous
+    // file's parse tree (see `GrammarCache::parse`'s doc comment).
+    let grammar = GrammarCache::new();
+    let tree = grammar.parse(language, source).ok()?;
+    let root = tree.root_node();
+    if !rust {
+        return Some(crate::checkers::complexity::total_complexity(
+            root,
+            source.as_bytes(),
+        ));
+    }
+    if crate::rust_syntax::exceeds_depth(root, crate::rust_syntax::MAX_TREE_DEPTH) {
+        return None;
+    }
+    Some(crate::checkers::complexity::total_rust_complexity(
+        root,
+        source,
+        exclude_tests,
+    ))
 }
 
 #[cfg(test)]
@@ -313,6 +350,58 @@ mod tests {
             names(false, &["gen_*.go".to_string()]),
             ["a.go", "a_test.go"]
         );
+    }
+
+    fn rust_fn(name: &str, branches: usize) -> String {
+        format!(
+            "fn {name}(a: bool) {{\n{}}}\n",
+            "    if a {}\n".repeat(branches)
+        )
+    }
+
+    #[test]
+    fn hotspots_rank_rust_files_by_churn_times_complexity() {
+        let repo = TempGitRepo::new("rust-ranking");
+        for i in 0..3 {
+            let a = format!("{}// {i}\n", rust_fn("a", 29));
+            let b = format!("{}// {i}\n", rust_fn("b", 2));
+            repo.write_and_commit("src/a.rs", &a, "a");
+            repo.write_and_commit("src/b.rs", &b, "b");
+        }
+        let found = analyze(&repo.dir, 1000, 20, false, &[]).unwrap();
+        let got: Vec<(&str, usize)> = found
+            .iter()
+            .map(|h| (h.file.as_str(), h.complexity))
+            .collect();
+        assert_eq!(got, [("src/a.rs", 30), ("src/b.rs", 3)]);
+    }
+
+    #[test]
+    fn hotspots_exclude_tests_drops_rust_test_code_and_generated_files() {
+        let repo = TempGitRepo::new("rust-exclude");
+        let inline = format!(
+            "{}#[cfg(test)]\nmod tests {{\n{}}}\n",
+            rust_fn("a", 1),
+            rust_fn("t", 5)
+        );
+        repo.write_and_commit("src/a.rs", &inline, "a");
+        repo.write_and_commit("tests/it.rs", &rust_fn("it", 1), "it");
+        let generated = format!("// @generated\n{}", rust_fn("g", 1));
+        repo.write_and_commit("src/gen.rs", &generated, "gen");
+        let scores = |exclude: bool| -> Vec<(String, usize)> {
+            let mut v: Vec<_> = analyze(&repo.dir, 1000, 20, exclude, &[])
+                .unwrap()
+                .into_iter()
+                .map(|h| (h.file, h.complexity))
+                .collect();
+            v.sort();
+            v
+        };
+        assert_eq!(
+            scores(false),
+            [("src/a.rs".to_string(), 8), ("tests/it.rs".to_string(), 2)]
+        );
+        assert_eq!(scores(true), [("src/a.rs".to_string(), 2)]);
     }
 
     /// `total_complexity` sums cyclomatic complexity across a file's functions — a file
