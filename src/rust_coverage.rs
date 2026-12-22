@@ -1380,6 +1380,7 @@ mod tests {
         // Per-file opt-ins are listed by hand so a new one is a deliberate choice.
         const PER_FILE: &[&str] = &[
             "duplicate-code-fuzzy",
+            "split-loop-rust",
             "lost-error-cause-rust",
             "bulk-fetch-linear-scan-rust",
             "table-driven-test-candidate-rust",

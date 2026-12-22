@@ -144,7 +144,6 @@ pub static DEFAULT_PARITY: &[ParityRow] = &[
     supported("sentinel-return-rust", Reach::ScopeGlob),
     supported("rust-ignored-error", Reach::ScopeGlob),
     supported("rust-error-context", Reach::ScopeGlob),
-    supported("split-loop-rust", Reach::ScopeGlob),
     supported("test-no-assertion-rust", Reach::ScopeGlob),
     supported("api-compat-rust", Reach::ScopeGlob),
     other_language("api-compat-go", API_COMPAT_OTHER),
@@ -355,6 +354,7 @@ pub static DEFAULT_PARITY: &[ParityRow] = &[
 /// One row per registered checker name that no default check runs (and is not a default's engine).
 pub static NON_DEFAULT_PARITY: &[ParityRow] = &[
     supported("duplicate-code-fuzzy", Reach::ScopeGlob),
+    supported("split-loop-rust", Reach::ScopeGlob),
     supported("lost-error-cause-rust", Reach::ScopeGlob),
     supported("bulk-fetch-linear-scan-rust", Reach::ScopeGlob),
     supported("table-driven-test-candidate-rust", Reach::ScopeGlob),
@@ -394,7 +394,10 @@ pub static NON_DEFAULT_PARITY: &[ParityRow] = &[
         "go-package-focus",
         "Measures Go package build cost, which has no equivalent in Cargo crates and modules.",
     ),
-    supported("split-loop-go", Reach::Sibling("split-loop-rust")).rust("split-loop-rust"),
+    other_language(
+        "split-loop-go",
+        "Applies to Go files only; Rust files use `split-loop-rust`.",
+    ),
     supported(
         "test-no-assertion-go",
         Reach::Sibling("test-no-assertion-rust"),

@@ -18,7 +18,7 @@ A Rust project gets these checks with no configuration, because their scope incl
 - `comment-quality-rust`: comments that restate code, marketing language, commented-out code.
 - `duplicate-code` and `duplicate-code-cross-file`: repeated function bodies, in one file or across files.
 - `inline-ignore`: malformed or unknown `kibitzer:ignore` directives.
-- `primitive-obsession-rust`, `file-complexity-rust`, `sentinel-return-rust`, `rust-ignored-error`, `rust-error-context`, `split-loop-rust` and `test-no-assertion-rust`: the Rust ports of the Go checks of the same family.
+- `primitive-obsession-rust`, `file-complexity-rust`, `sentinel-return-rust`, `rust-ignored-error`, `rust-error-context` and `test-no-assertion-rust`: the Rust ports of the Go checks of the same family.
 - `api-compat-rust`: breaking changes to public Rust API between a file's base and edited version.
 
 <a id="opt-in"></a>
@@ -62,6 +62,23 @@ registry and compared with this page by a test, so it cannot drift:
     {
       "name": "duplicate-code-fuzzy",
       "checker": "duplicate-code-fuzzy",
+      "severity": "advisory",
+      "scope": [
+        "**/*.rs"
+      ]
+    }
+  ]
+}
+```
+
+#### `split-loop-rust`
+
+```json
+{
+  "checks": [
+    {
+      "name": "split-loop-rust",
+      "checker": "split-loop-rust",
       "severity": "advisory",
       "scope": [
         "**/*.rs"
@@ -622,7 +639,7 @@ Registered checks that no default entry runs.
 | `feature-envy` | Planned-unapproved | (see #184) | no |
 | `unreferenced-private-symbol` | Not applicable for Rust | (reason: The `dead_code` rustc lint already reports unused private items.) | n/a |
 | `go-package-focus` | Not applicable for Rust | (reason: Measures Go package build cost, which has no equivalent in Cargo crates and modules.) | n/a |
-| `split-loop-go` | Supported |  | n/a |
+| `split-loop-go` | Not applicable for Rust | (reason: Applies to Go files only; Rust files use `split-loop-rust`.) | n/a |
 | `test-no-assertion-go` | Supported |  | n/a |
 | `test-no-assertion-python` | Supported |  | n/a |
 | `test-no-assertion-kotlin` | Supported |  | n/a |
@@ -668,7 +685,7 @@ nothing. A shallow clone has no churn to rank.
 | `sentinel-return-rust` | Supported |  | n/a |
 | `rust-ignored-error` | Supported |  | n/a |
 | `rust-error-context` | Supported |  | n/a |
-| `split-loop-rust` | Supported |  | n/a |
+| `split-loop-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `test-no-assertion-rust` | Supported |  | n/a |
 | `api-compat-rust` | Supported |  | n/a |
 | `api-compat-go` | Not applicable for Rust | (reason: Checks that language's public API; Rust is covered by `api-compat-rust`.) | n/a |
@@ -745,7 +762,6 @@ check serves every language.
 | `feature-envy` | same name | not yet available |
 | `unreferenced-private-symbol` | (no Rust equivalent) | not yet available |
 | `go-package-focus` | (no Rust equivalent) | not yet available |
-| `split-loop-go` | `split-loop-rust` | default |
 | `test-no-assertion-go` | `test-no-assertion-rust` | default |
 | `test-no-assertion-python` | `test-no-assertion-rust` | default |
 | `test-no-assertion-kotlin` | `test-no-assertion-rust` | default |
@@ -756,7 +772,7 @@ check serves every language.
 | `sentinel-return-rust` | same name | default |
 | `rust-ignored-error` | same name | default |
 | `rust-error-context` | same name | default |
-| `split-loop-rust` | same name | default |
+| `split-loop-rust` | same name | opt-in |
 | `test-no-assertion-rust` | same name | default |
 | `api-compat-rust` | same name | default |
 

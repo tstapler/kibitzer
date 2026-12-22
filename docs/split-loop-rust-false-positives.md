@@ -1,5 +1,10 @@
 # split-loop-rust: backtest and known false positives
 
+**Opt-in (off by default)**: enable with `kibitzer check enable split-loop-rust`. It shipped
+default-on in Epic 1 and was demoted on 2026-12-22 because it misses ADR-006's bar (Wilson 95%
+upper bound <= 40% with n >= 30 across >= 2 repos): 0 false of 2 findings is an upper bound of
+65.8%, and both findings are one distinct site.
+
 Advisory, `**/*.rs`. Rust port of Go `split-loop-go` (Fowler's Split Loop), precision first: a
 `for`/`while`/`loop` body that advances 2+ accumulators with no link between them. Accumulators:
 `x op= e` (also `x[k] op= e`) and `x = x <binary-op> e` on a plain local; `push`/`insert` calls and plain indexed stores (`x[k] = e`) are not accumulators. Two accumulators are one group when one reads the other (directly or through a
