@@ -298,11 +298,21 @@ impl<'s> Overlay<'s> {
         let Some(reference) = file.references.get(&site.name_at) else {
             return;
         };
-        let name = site.callee_text.rsplit('.').next().unwrap_or_default();
+        let name = site
+            .callee_text
+            .rsplit('.')
+            .next()
+            .unwrap_or_default()
+            .trim();
         if file.text(site.name_at, reference.end) != name {
             return;
         }
-        let new = nodes.target(&reference.symbol, &site.file).into_edge(
+        let target = nodes.target(&reference.symbol, &site.file);
+        // A variable, field or destructured import names no function, so it contradicts nothing.
+        if matches!(target, Target::Unmapped) && !reference.symbol.ends_with(").") {
+            return;
+        }
+        let new = target.into_edge(
             edge.from.clone(),
             &site.callee_text,
             site.file.clone(),
@@ -327,13 +337,17 @@ impl<'s> Overlay<'s> {
         let mut edges = Vec::new();
         for (path, file) in files {
             for (&at, reference) in &file.references {
-                if !reference.symbol.ends_with(").") || !file.is_call(at, reference.end) {
+                // Operator overloads are recorded as method references on punctuation.
+                let text = file.text(at, reference.end);
+                if !reference.symbol.ends_with(").")
+                    || !text.starts_with(|c: char| c.is_alphabetic() || c == '_')
+                    || !file.is_call(at, reference.end)
+                {
                     continue;
                 }
                 let Some(caller) = self.caller_at(nodes, path, file, at) else {
                     continue;
                 };
-                let text = file.text(at, reference.end);
                 edges.push(nodes.target(&reference.symbol, path).into_edge(
                     caller,
                     text,

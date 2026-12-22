@@ -348,7 +348,7 @@ impl From<CallEdge> for CallEdgeEntry {
 
 /// The trailing name in a `SymbolNode::id` or raw callee text (`pkg::T.Method` -> `Method`).
 fn last_name(text: &str) -> &str {
-    text.rsplit(['.', ':']).next().unwrap_or(text)
+    text.rsplit(['.', ':']).next().unwrap_or(text).trim()
 }
 
 fn count_unresolved(
@@ -1501,10 +1501,12 @@ impl KibitzerServer {
 
     #[tool(
         description = "Backward call-graph traversal: who calls `node` (a SymbolNode id), up to \
-                        `depth` hops — returns JSON ({node, depth, truncated, edges}), not prose. \
+                        `depth` hops — returns JSON ({node, depth, truncated, unresolved_count, edges}), not prose. \
                         An edge with resolved: false carries the call site's raw, unresolved \
                         callee text instead of a symbol id (best-effort static resolution — dynamic \
-                        dispatch/DI/reflection can leave gaps). Use for impact analysis ('what \
+                        dispatch/DI/reflection can leave gaps). Each edge's `source` is `scip` (compiler-resolved, \
+                        from a configured index) or `heuristic`; a nonzero unresolved_count means \
+                        the answer may be incomplete. Use for impact analysis ('what \
                         breaks if I change this function') or dead-code checks (an exported symbol \
                         with zero callers)."
     )]
@@ -1514,10 +1516,12 @@ impl KibitzerServer {
 
     #[tool(
         description = "Forward call-graph traversal: what `node` (a SymbolNode id) calls, up to \
-                        `depth` hops — returns JSON ({node, depth, truncated, edges}), not prose. \
+                        `depth` hops — returns JSON ({node, depth, truncated, unresolved_count, edges}), not prose. \
                         An edge with resolved: false carries the call site's raw, unresolved \
                         callee text instead of a symbol id (best-effort static resolution — dynamic \
-                        dispatch/DI/reflection can leave gaps). Use for impact analysis ('what does \
+                        dispatch/DI/reflection can leave gaps). Each edge's `source` is `scip` (compiler-resolved, \
+                        from a configured index) or `heuristic`; a nonzero unresolved_count means \
+                        the answer may be incomplete. Use for impact analysis ('what does \
                         this function actually reach') or security path verification."
     )]
     async fn list_callees(&self, req: Parameters<CallTraversalRequest>) -> String {
@@ -2029,7 +2033,7 @@ impl ServerHandler for KibitzerServer {
                  model instead of a whole-repo report, use list_architecture_symbols (a \
                  paginated, filtered symbol slice), get_architecture_node (one package or \
                  symbol by exact reference), or list_callers/list_callees (function-level \
-                 call-graph traversal, Go/TS/JS only) — all four return JSON, not prose. To check \
+                 call-graph traversal, Go/TS/JS; Rust only with an `architecture.scip` index) — all four return JSON, not prose. To check \
                  whether a proposed Go package split is feasible before editing anything, call \
                  split_sim. If a \
                  check fires on an edit that didn't actually introduce the problem it claims, \

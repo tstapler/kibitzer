@@ -42,6 +42,9 @@ An opt-in check is registered and works on Rust, but is off until you add it to
 }
 ```
 
+`list_callers` and `list_callees` are opt-in in a different way: they need a precomputed SCIP
+index, listed under `architecture.scip`. See [scip-overlay.md](scip-overlay.md).
+
 Why off by default: an opt-in check is either structural (it needs your architecture
 config to say anything) or still being measured for false positives on real Rust code
 (ADR-006); a check graduates to the defaults once its measured false-positive rate allows it.
@@ -492,8 +495,8 @@ count and date here).
 | `list_supertypes` | Supported |  | n/a |
 | `list_subtypes` | Supported |  | n/a |
 | `hotspots` | Planned | (see #184) | n/a |
-| `list_callers` | Planned | (see #184) | n/a |
-| `list_callees` | Planned | (see #184) | n/a |
+| `list_callers` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
+| `list_callees` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `affected` | Planned-unapproved | (see #184) | no |
 | `split-refactor-ops` | Planned-unapproved | (see #184) | no |
 | `unwrap-expect-context` | Not applicable for Rust | (reason: Unwrap and expect misuse is already covered by the clippy `unwrap_used` and `expect_used` lints.) | n/a |

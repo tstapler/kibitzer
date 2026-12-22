@@ -280,6 +280,9 @@ fn check_reach(name: &str, table: Table, via: Reach, repo: &TempRepo) -> Result<
             )),
             _ => Ok(()),
         },
+        // Proven by `scip_overlay::tests`; only a tool, never a checker, may claim it.
+        Reach::ScipArtifact if table == Table::Feature => Ok(()),
+        Reach::ScipArtifact => Err(format!("`{name}`: ScipArtifact is for features only")),
     }
 }
 
@@ -289,6 +292,10 @@ fn fixture_target(r: &ParityRow) -> Option<&'static str> {
         RustParity::Supported {
             via: Reach::Sibling(t) | Reach::OptIn(t),
         } => Some(t),
+        // Needs an artifact no single-file fixture has; see `scip_overlay::tests`.
+        RustParity::Supported {
+            via: Reach::ScipArtifact,
+        } => None,
         RustParity::Supported { .. } => Some(r.name),
         _ => None,
     }

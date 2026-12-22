@@ -212,3 +212,59 @@ fn should_place_a_subdirectory_project_root_under_the_repo() {
         None
     );
 }
+
+#[test]
+fn should_match_the_callee_when_a_chain_is_split_across_lines() {
+    let go = "package p\n\ntype T struct{}\n\nfunc (T) A() T { return T{} }\n\nfunc (T) B() {}\n\nfunc Run(t T) {\n\tt.A().\n\t\tB()\n}\n";
+    let repo = Repo::new(&[("p.go", go)]);
+    let document = encode::document(
+        "p.go",
+        0,
+        &[
+            definition(6, 9, 1, "p T#B()."),
+            reference(10, 2, 1, "p T#B()."),
+        ],
+    );
+    repo.index(&repo.own_root(), &[document]);
+    let model = repo.model();
+    let split = model
+        .call_edges
+        .iter()
+        .find(|e| e.to.ends_with('B'))
+        .unwrap();
+    assert_eq!(split.source, EdgeSource::Scip);
+}
+
+#[test]
+fn should_ignore_operator_references_that_precede_a_parenthesis() {
+    let source = "pub fn a(x: i32) -> i32 { x - (1) }\n";
+    let repo = Repo::new(&[("lib.rs", source)]);
+    let minus = source.find("- (").unwrap() as u32;
+    let document = encode::document(
+        "lib.rs",
+        scip::ENCODING_UTF8,
+        &[
+            definition(0, 7, 1, "p a()."),
+            reference(0, minus, 1, "core Sub#sub()."),
+        ],
+    );
+    repo.index(&repo.own_root(), &[document]);
+    assert!(repo.model().call_edges.is_empty());
+}
+
+#[test]
+fn should_keep_the_heuristic_edge_when_scip_points_at_a_value_binding() {
+    let go = "package p\n\nfunc Print() {}\n\nfunc Run() {\n\tPrint()\n}\n";
+    let repo = Repo::new(&[("p.go", go)]);
+    let document = encode::document(
+        "p.go",
+        0,
+        &[
+            definition(4, 0, 4, "p binding."),
+            reference(5, 1, 5, "p binding."),
+        ],
+    );
+    repo.index(&repo.own_root(), &[document]);
+    let edge = &repo.model().call_edges[0];
+    assert!(edge.resolved && edge.source == EdgeSource::Heuristic);
+}
