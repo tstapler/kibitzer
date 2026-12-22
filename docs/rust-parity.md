@@ -1,6 +1,6 @@
 # Rust check parity
 
-Last verified: 2026-11-14
+Last verified: 2026-12-22
 
 Which kibitzer checks serve a Rust project, which do not apply to Rust and why, and which are
 planned. The tables are generated from `src/rust_parity.rs`, and `cargo test rust_parity` fails
@@ -62,6 +62,23 @@ registry and compared with this page by a test, so it cannot drift:
     {
       "name": "duplicate-code-fuzzy",
       "checker": "duplicate-code-fuzzy",
+      "severity": "advisory",
+      "scope": [
+        "**/*.rs"
+      ]
+    }
+  ]
+}
+```
+
+#### `lost-error-cause-rust`
+
+```json
+{
+  "checks": [
+    {
+      "name": "lost-error-cause-rust",
+      "checker": "lost-error-cause-rust",
       "severity": "advisory",
       "scope": [
         "**/*.rs"
@@ -204,11 +221,12 @@ general error at an absolute URL, since a repo-relative path does not resolve fo
 install). For example (one line):
 
 ```text
-note: Rust: 6 checks ran on 1 file (inline-ignore, duplicate-code, ...), 9 findings; 9 opt-in checks (architecture, duplicate-code) available but off (enable: kibitzer check enable <name>); all Rust checks: kibitzer check list --language rust; false positive? ignore one site: kibitzer:ignore <rule> -- <why>; report a general error: https://github.com/tstapler/kibitzer/blob/master/docs/reporting-false-positives.md
+note: Rust: 6 checks ran on 1 file (inline-ignore, duplicate-code, ...), 9 findings; 9 opt-in checks available but off (enable: kibitzer check enable <name>); all Rust checks: kibitzer check list --language rust; false positive? ignore one site: kibitzer:ignore <rule> -- <why>; report a general error: https://github.com/tstapler/kibitzer/blob/master/docs/reporting-false-positives.md
 ```
 
-"N opt-in checks (architecture, duplicate-code) available but off" is a count of checks you
-could turn on, not findings; every opt-in row is an architecture check or `duplicate-code-fuzzy`.
+"N opt-in checks available but off" is a count of checks you
+could turn on, not findings; an opt-in row is an
+architecture check or a per-file check such as `duplicate-code-fuzzy`.
 Once you enable an opt-in check, it is listed as `enabled opt-in: <name> (<outcome>)`, where the
 outcome is `ran, N findings` (it ran and found N), or `did not run: <reason>` (for example
 `no layers declared; declare architecture.layers in .kibitzer/inspect.json, see <url>` for
@@ -427,7 +445,7 @@ that still needs the owner's approval.
 | `java-ignored-error` | Supported |  | n/a |
 | `java-error-context` | Supported |  | n/a |
 | `java-swallowed-interrupt` | Not applicable for Rust | (reason: Rust has no checked thread interruption, so there is no swallowed interrupt to flag.) | n/a |
-| `java-lost-exception-cause` | Planned | (see #184) | n/a |
+| `java-lost-exception-cause` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `sentinel-return-java` | Supported |  | n/a |
 | `sentinel-return-kotlin` | Supported |  | n/a |
 | `sentinel-return-javascript` | Supported |  | n/a |
@@ -473,6 +491,7 @@ Registered checks that no default entry runs.
 | Check | Status | Detail | Owner approval |
 |---|---|---|---|
 | `duplicate-code-fuzzy` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
+| `lost-error-cause-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `import-cycles` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `instability` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `layering` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
@@ -567,7 +586,7 @@ check serves every language.
 | `java-ignored-error` | `rust-ignored-error` | default |
 | `java-error-context` | `rust-error-context` | default |
 | `java-swallowed-interrupt` | (no Rust equivalent) | not yet available |
-| `java-lost-exception-cause` | `lost-error-cause-rust` | not yet available |
+| `java-lost-exception-cause` | `lost-error-cause-rust` | opt-in |
 | `sentinel-return-java` | `sentinel-return-rust` | default |
 | `sentinel-return-kotlin` | `sentinel-return-rust` | default |
 | `sentinel-return-javascript` | `sentinel-return-rust` | default |
@@ -577,6 +596,7 @@ check serves every language.
 | `syntax-rules-rust` | same name | default |
 | `comment-quality-rust` | same name | default |
 | `duplicate-code-fuzzy` | same name | opt-in |
+| `lost-error-cause-rust` | same name | opt-in |
 | `import-cycles` | same name | opt-in |
 | `instability` | same name | opt-in |
 | `layering` | same name | opt-in |

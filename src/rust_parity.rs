@@ -8,7 +8,7 @@ pub const UMBRELLA_ISSUE: u32 = 184;
 pub const UMBRELLA_REF: &str = "#184";
 
 /// Bumped on every change to the tables below; `docs/rust-parity.md` must carry the same date.
-pub const TABLE_LAST_VERIFIED: &str = "2026-11-14";
+pub const TABLE_LAST_VERIFIED: &str = "2026-12-22";
 
 /// The closed label set shared by the doc and (from Story 1.8) the tool output.
 pub const STATUS_LABELS: [&str; 8] = [
@@ -209,7 +209,11 @@ pub static DEFAULT_PARITY: &[ParityRow] = &[
         "java-swallowed-interrupt",
         "Rust has no checked thread interruption, so there is no swallowed interrupt to flag.",
     ),
-    planned("java-lost-exception-cause").rust("lost-error-cause-rust"),
+    supported(
+        "java-lost-exception-cause",
+        Reach::OptIn("lost-error-cause-rust"),
+    )
+    .rust("lost-error-cause-rust"),
     supported(
         "sentinel-return-java",
         Reach::Sibling("sentinel-return-rust"),
@@ -336,6 +340,7 @@ pub static DEFAULT_PARITY: &[ParityRow] = &[
 /// One row per registered checker name that no default check runs (and is not a default's engine).
 pub static NON_DEFAULT_PARITY: &[ParityRow] = &[
     supported("duplicate-code-fuzzy", Reach::ScopeGlob),
+    supported("lost-error-cause-rust", Reach::ScopeGlob),
     supported("import-cycles", Reach::ExtractorEmits("import_graph")),
     supported("instability", Reach::ExtractorEmits("import_graph")),
     supported("layering", Reach::ExtractorEmits("import_graph")),

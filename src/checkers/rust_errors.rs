@@ -5,7 +5,7 @@
 //! A finding reads `<check>: <symbol> (line N): <problem>; fix: <fix> (kibitzer explain <check>)`.
 //! The first finding of a check in a run also carries the long suppress and docs hint.
 
-// No `*-rust` sibling calls these yet; each ported story wires its messages through here.
+// Some helpers are only used by tests until more `*-rust` siblings use this contract.
 #![allow(dead_code)]
 
 use std::collections::HashSet;
@@ -247,6 +247,10 @@ mod tests {
         vec![
             b.build(&parts("file-complexity-rust", "complexity 34 > 25")),
             b.build(&parts("parameter-object", "5 parameters travel together")),
+            b.build(&parts(
+                "lost-error-cause-rust",
+                "`.map_err` discards the source error",
+            )),
         ]
     }
 
