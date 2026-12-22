@@ -1,0 +1,17 @@
+# Expected whole-registry diff for the whole Epic 2-7 branch (file-level ports plus the E7-w2
+# model checks). Baseline origin/master 72261af. Format: `<check> [owner/repo]  # why`.
+# Every name below is a new opt-in check or a new Rust arm; the gate enables every registered name.
+#
+# Observed 2026-12-22 (first run, head 16d69ff; ripgrep/servo/deno):
+# lost-error-cause-rust +0/+247/+337, package-size-rust +6/+77/+62,
+# table-driven-test-candidate-rust +13/+3/+62, bulk-fetch-linear-scan-rust +0/+1/+0,
+# parameter-object-rust +27/+1004/+869, extract-superclass-rust +0/+7/+2, god-class +0/+0/+4.
+# apache/cassandra: no difference.
+lost-error-cause-rust                 # new opt-in check
+package-size-rust                     # new opt-in check
+table-driven-test-candidate-rust      # new opt-in check
+bulk-fetch-linear-scan-rust           # new opt-in check
+parameter-object-rust                 # new opt-in check
+extract-superclass-rust               # new opt-in check
+god-class denoland/deno               # new Rust arm
+architecture_assessment               # only the header total and the new checks' own lines differ
