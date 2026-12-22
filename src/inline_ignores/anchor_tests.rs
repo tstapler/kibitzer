@@ -58,21 +58,9 @@ const ANCHOR_FIXTURES: &[(&str, &str, Source)] = &[
     ("java-file-size", "C.java", || long_file("//")),
     ("kotlin-file-size", "x.kt", || long_file("//")),
     ("rust-file-size", "x.rs", || long_file("//")),
-    ("primitive-obsession-rust", "x.rs", || {
-        "struct U {\n    a: String,\n    b: String,\n    c: bool,\n}\n".into()
-    }),
     ("file-complexity-rust", "x.rs", rust_three_complex_functions),
-    ("sentinel-return-rust", "x.rs", || {
-        "fn f(x: &str) -> Result<i32, E> {\n    let a = g(x)?;\n    match h(a) {\n        Ok(b) => Ok(b),\n        Err(e) => return Err(e),\n    }\n}\n".into()
-    }),
     ("rust-ignored-error", "x.rs", || {
         "fn f() {\n    let _ = std::fs::remove_file(\"x\");\n}\n".into()
-    }),
-    ("rust-error-context", "x.rs", || {
-        "fn f() -> anyhow::Result<()> {\n    std::fs::read(\"x\")?;\n    Ok(())\n}\n".into()
-    }),
-    ("test-no-assertion-rust", "x.rs", || {
-        "#[test]\nfn t() {\n    let _x = 1;\n}\n".into()
     }),
     ("bash-file-size", "x.sh", || long_file("#")),
     ("syntax-rules-go", "x.go", || {

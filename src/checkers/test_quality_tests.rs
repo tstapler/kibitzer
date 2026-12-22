@@ -819,9 +819,9 @@ fn test_no_assertion_rust_should_FlagOnlyAssertionFreeTest() {
 }
 
 #[test]
-fn test_no_assertion_rust_should_BeInDefaultChecks() {
+fn test_no_assertion_rust_should_BeOptIn_When_BelowAdr006Bar() {
     assert!(
-        crate::config::default_checks()
+        !crate::config::default_checks()
             .iter()
             .any(|c| c.name == "test-no-assertion-rust")
     );

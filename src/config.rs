@@ -1052,12 +1052,8 @@ fn hierarchy_checks() -> Vec<Check> {
 /// Rust-specific and Rust-ported checks (docs/rust-parity.md).
 fn rust_checks() -> Vec<Check> {
     vec![
-        native_check("test-no-assertion-rust", Severity::Advisory, &["**/*.rs"]),
-        native_check("primitive-obsession-rust", Severity::Advisory, &["**/*.rs"]),
         native_check("file-complexity-rust", Severity::Advisory, &["**/*.rs"]),
-        native_check("sentinel-return-rust", Severity::Advisory, &["**/*.rs"]),
         native_check("rust-ignored-error", Severity::Advisory, &["**/*.rs"]),
-        native_check("rust-error-context", Severity::Advisory, &["**/*.rs"]),
     ]
 }
 

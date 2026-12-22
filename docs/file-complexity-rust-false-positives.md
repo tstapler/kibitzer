@@ -1,5 +1,8 @@
 # file-complexity-rust: backtest and known false positives
 
+**On by default.** ADR-006 bar (n >= 30 across >= 2 repos, Wilson 95% upper bound <= 40%): 0 false of
+39 sampled findings, upper bound 9.0% (ripgrep and servo). Judged by the check's author, not independently.
+
 Advisory, `**/*.rs`. Same semantics as Go `file-complexity`: fires (one finding per function,
 sharing one aggregate message) once a file has at least 3 `function_item`s whose McCabe
 complexity exceeds 10. Counted: `if`/`if let`, `for`, `while`, `loop`, each `match` arm except

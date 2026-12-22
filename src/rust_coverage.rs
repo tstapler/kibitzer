@@ -1381,6 +1381,10 @@ mod tests {
         const PER_FILE: &[&str] = &[
             "duplicate-code-fuzzy",
             "split-loop-rust",
+            "primitive-obsession-rust",
+            "sentinel-return-rust",
+            "rust-error-context",
+            "test-no-assertion-rust",
             "lost-error-cause-rust",
             "bulk-fetch-linear-scan-rust",
             "table-driven-test-candidate-rust",
