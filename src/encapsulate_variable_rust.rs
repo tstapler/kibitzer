@@ -7,7 +7,8 @@
 //! parameter typed `T`/`&mut T` (a local the function built is initialisation), the struct must
 //! have a `&mut self` method somewhere (else it is plain data), its name must be unique in the
 //! repo, and writes inside its own `impl` blocks are skipped. Known ceilings: receivers that are
-//! not parameters (closure args, `for` bindings, call results) are not seen; `pub(crate)` fields
+//! not parameters (closure args, `for` bindings, call results) are not seen, and a parameter name
+//! rebound anywhere in the body (`let` without self-reference, `for`, closure, `match`) is dropped; `pub(crate)` fields
 //! are ignored.
 
 use std::collections::{HashMap, HashSet};
@@ -219,6 +220,7 @@ fn scan_function(
         return;
     };
     let own_type = crate::symbol_extract::rust_impl_type_name(func, &f.source);
+    let generics = generic_names(func, &f.source);
     let mut locals: HashMap<String, String> = HashMap::new();
     if let Some(params) = func.child_by_field_name("parameters") {
         let mut cursor = params.walk();
@@ -230,13 +232,16 @@ fn scan_function(
                 )
                 && pat.kind() == "identifier"
             {
-                locals.insert(
-                    text(pat, &f.source).to_string(),
-                    base_type_name(ty, &f.source),
-                );
+                let ty_name = base_type_name(ty, &f.source);
+                if !generics.contains(&ty_name) {
+                    locals.insert(text(pat, &f.source).to_string(), ty_name);
+                }
             }
         }
     }
+    let mut rebound = HashSet::new();
+    collect_rebindings(body, &f.source, &mut rebound);
+    locals.retain(|name, _| !rebound.contains(name));
     let caller = function_name(func, &f.source, own_type.as_deref());
     let scope = Scope {
         locals,
@@ -245,6 +250,73 @@ fn scan_function(
         caller: &caller,
     };
     find_writes(f, body, &scope, out);
+}
+
+/// Type-parameter names in scope for `func` (its own and its enclosing `impl`/`trait`'s).
+fn generic_names(func: Node, source: &str) -> HashSet<String> {
+    let mut names = HashSet::new();
+    let mut cur = Some(func);
+    while let Some(n) = cur {
+        if let Some(tp) = n.child_by_field_name("type_parameters") {
+            let mut c = tp.walk();
+            for p in tp.named_children(&mut c) {
+                let name = match p.kind() {
+                    "type_parameter" => p.child_by_field_name("name"),
+                    "constrained_type_parameter" => p.child_by_field_name("left"),
+                    _ => None,
+                };
+                if let Some(name) = name {
+                    names.insert(text(name, source).to_string());
+                }
+            }
+        }
+        cur = n.parent();
+    }
+    names
+}
+
+/// Names a `let`, `for`, `if let`/`while let`, `match` arm or closure parameter rebinds inside
+/// `node`. A parameter name rebound anywhere in the body is dropped (conservative: the later
+/// writes may target the new variable). Nested `fn` items have their own scope.
+fn collect_rebindings(node: Node, source: &str, out: &mut HashSet<String>) {
+    if RustKind::of(node) == RustKind::FunctionItem {
+        return;
+    }
+    if node.kind() == "let_declaration"
+        && let Some(pat) = node.child_by_field_name("pattern")
+    {
+        // `let env = check_env!(env)` re-derives the same variable; keep it. `let x = Local {..}`
+        // (no self-reference) is a different variable.
+        let mut bound = HashSet::new();
+        collect_identifiers(pat, source, &mut bound);
+        let mut used = HashSet::new();
+        if let Some(value) = node.child_by_field_name("value") {
+            collect_identifiers(value, source, &mut used);
+        }
+        out.extend(bound.difference(&used).cloned());
+    }
+    let pattern = match node.kind() {
+        "for_expression" | "let_condition" => node.child_by_field_name("pattern"),
+        "match_pattern" | "closure_parameters" => Some(node),
+        _ => None,
+    };
+    if let Some(pat) = pattern {
+        collect_identifiers(pat, source, out);
+    }
+    let mut cursor = node.walk();
+    for child in node.children(&mut cursor) {
+        collect_rebindings(child, source, out);
+    }
+}
+
+fn collect_identifiers(node: Node, source: &str, out: &mut HashSet<String>) {
+    if node.kind() == "identifier" {
+        out.insert(text(node, source).to_string());
+    }
+    let mut cursor = node.walk();
+    for child in node.children(&mut cursor) {
+        collect_identifiers(child, source, out);
+    }
 }
 
 fn function_name(func: Node, source: &str, owner: Option<&str>) -> String {
@@ -384,6 +456,45 @@ mod tests {
              #[cfg(test)]\nmod tests { use super::*; fn t(x: &mut Account) { x.balance = 1; } }\n",
         );
         assert!(writes(ACCOUNT, &src).is_empty());
+    }
+
+    #[test]
+    fn silent_when_a_parameter_name_is_rebound() {
+        let found = writes(
+            ACCOUNT,
+            &other(
+                "pub fn a(x: &mut Account) { let mut x = Account::new(); x.balance = 1; }\n\
+                 pub fn h(x: &mut Account) { let x = Local::from(1); x.balance = 1; }\n\
+                 pub fn b(x: &mut Account, y: i64) { let x = Local { balance: y }; x.balance = y; }\n\
+                 pub fn c(x: &mut Account) { for x in items() { x.balance = 1; } }\n\
+                 pub fn d(a: &mut Account) { let f = |a: &mut Local| { a.balance = 2; }; }\n\
+                 pub fn e(x: &mut Account) { if let Some(x) = find() { x.balance = 3; } }\n\
+                 pub fn g(x: &mut Account) { match find() { Some(x) => x.balance = 4, None => {} } }\n",
+            ),
+        );
+        assert!(found.is_empty(), "{found:?}");
+    }
+
+    #[test]
+    fn fires_when_a_parameter_is_rederived_from_itself() {
+        let found = writes(
+            ACCOUNT,
+            &other("pub fn a(x: &mut Account) { let x = check(x); x.balance = 1; }"),
+        );
+        assert_eq!(found, vec![("a".to_string(), "balance".to_string())]);
+    }
+
+    #[test]
+    fn silent_when_the_type_is_a_generic_parameter() {
+        let found = writes(
+            ACCOUNT,
+            &other(
+                "pub fn a<Account>(x: &mut Account) { x.balance = 1; }\n\
+                 pub struct W; impl W { pub fn m<Account: Copy>(&self, x: &mut Account) { x.balance = 1; } }\n\
+                 pub fn n<T>(x: &mut Account) { x.balance = 1; }\n",
+            ),
+        );
+        assert_eq!(found, vec![("n".to_string(), "balance".to_string())]);
     }
 
     #[test]

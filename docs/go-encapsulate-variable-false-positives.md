@@ -125,7 +125,7 @@ Unit tests in `src/encapsulate_variable_rust.rs` and `tests/encapsulate_variable
 | denoland/deno | 10 |
 | casbin/casbin (Go arm unchanged) | 0, matching run 3 above |
 
-The three Rust repos hold 2812 `.rs` files together.
+The three Rust repos hold 2812 `.rs` files together. Re-run after the shadowing/generics fix: identical counts (0 / 1 / 10).
 
 ripgrep, servo and deno have been through code review, so a low count is expected and is not
 evidence against the check. Author-triage of all 11 (read from the source, not independent):
@@ -146,9 +146,16 @@ the interval is wide). No ADR-006 30-finding sample was taken, per the owner's 2
 
 Default-on. (a) The hand-built table above shows it fires on the defect shapes and stays silent on the
 idiomatic ones. (b) The corpus findings, honestly triaged, are majority plausible-true, and the main
-false cluster (`Ctx`) is a known shape. (c) A 36% false rate on 11 findings is not demonstrated bad,
-and the Go arm of the same check has shipped default-on with a larger estimated rate. Revisit if
+false cluster (`Ctx`) is a known shape. (c) A 36% false rate on 11 findings is not demonstrated bad, though the sample is small, mostly
+from one repo (deno), and self-triaged after the rules were tuned on it. The Go arm's higher
+early rate (about 85% in run 2) was cut structurally, not accepted, so it is not a precedent for
+tolerating noise. Default-on is the owner's call (D6); revisit if
 `report_false_positive` reports show the napi-style "FFI handle bookkeeping" shape recurring.
+
+Shadowing: a parameter name rebound anywhere in the function body (`let` whose initialiser does
+not mention the name, `for`, closure parameter, `if let`/`match` arm) is dropped; `let env =
+check_env!(env)` re-derives the same variable and is kept, and a parameter whose type is a generic
+parameter in scope (`fn f<Account>(x: &mut Account)`) is ignored; both trade recall for silence.
 
 Known gaps: receivers that are not parameters (closure args, `for` bindings, call results) and
 `pub(crate)` fields are not seen; type names are matched by bare name, so a repeated name is skipped.
