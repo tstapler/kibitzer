@@ -1,9 +1,9 @@
 mod accepted_findings;
 mod affected;
 mod api_compat;
+mod arch_assemble;
 mod arch_diagram;
 mod arch_export;
-mod arch_assemble;
 mod arch_model;
 #[cfg(test)]
 mod arch_model_oracle;
