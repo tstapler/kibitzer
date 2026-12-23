@@ -16,7 +16,9 @@ neither help nor hurt the ratio: `impl Trait for X` methods (the trait forces th
 associated fns with no receiver (`new`), test code. Not a forward: a different callee name, extra,
 missing or reordered arguments (`self.root.join("x")`, `self.api.bind(self.id, name)`), a deeper chain
 (`self.a.b.foo()`), a call chained off a call, a closure, several statements. Skipped on purpose:
-tuple-field newtypes (`struct W(Inner)`, the idiomatic way to hide or re-trait a type) and type names
+tuple-field newtypes (`struct W(Inner)`, the idiomatic way to hide or re-trait a type), forwards to a
+field declared in the same file as a std container (`Vec`, `HashMap`, `String`, ...; a private-collection
+wrapper such as `struct Stack { items: Vec<u8> }`), and type names
 ending `Adapter`, `Wrapper`, `Proxy` or `Decorator`.
 
 ## Promotion evidence (owner rule 2026-12-23)
@@ -69,7 +71,8 @@ remove, and the 4 are all of the "type is a thin facade" shape the check is name
 snapshots checked, 409 edits unreconstructable, no findings.
 
 Re-run 2026-12-23 after the same-named-type fix: ripgrep 2, deno 0, servo 2, the same findings as
-the final build, so the fix removed none of them.
+the final build, so the fix removed none of them. Re-run after the std-container field exemption
+(review of PR #251): ripgrep 2, deno 0, servo 2, unchanged.
 
 **(c) False-positive rate not demonstrated bad.** The only measured rate is the first build's
 (8 of 11 false), which produced the three rules above; the final build's 1 of 4 is a sample too small to judge.

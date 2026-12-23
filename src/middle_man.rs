@@ -532,6 +532,14 @@ mod rust_tests {
     }
 
     #[test]
+    fn silent_for_a_wrapper_over_a_private_std_container() {
+        let vec = "pub struct Stack { items: Vec<u8> }\nimpl Stack {\n    pub fn len(&self) -> usize { self.items.len() }\n    pub fn is_empty(&self) -> bool { self.items.is_empty() }\n    pub fn clear(&mut self) { self.items.clear() }\n}\n";
+        assert!(run(vec).is_empty());
+        let map = "pub struct Reg { m: std::collections::HashMap<String, u8> }\nimpl Reg {\n    pub fn len(&self) -> usize { self.m.len() }\n    pub fn is_empty(&self) -> bool { self.m.is_empty() }\n    pub fn clear(&mut self) { self.m.clear() }\n}\n";
+        assert!(run(map).is_empty());
+    }
+
+    #[test]
     fn fires_through_return_try_and_await_forms() {
         let methods = "    pub fn a(&self) -> u8 { return self.inner.a(); }\n    pub fn b(&self) -> Result<u8, E> { self.inner.b()? }\n    pub async fn c(&self) -> u8 { self.inner.c().await }\n    pub fn d(&self, x: u8, y: u8) -> u8 { self.inner.d(x, y) }\n";
         assert_eq!(run(&facade("Facade", methods)).len(), 1);

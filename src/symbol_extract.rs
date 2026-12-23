@@ -1073,10 +1073,85 @@ fn rust_delegation_field(method: Node, source: &str) -> Option<String> {
     let field = node_text(owner.child_by_field_name("field")?, source);
     if field.starts_with(|c: char| c.is_ascii_digit())
         || !rust_args_forward_params(method, expr, source)
+        || rust_field_is_std_container(method, field, source)
     {
         return None;
     }
     Some(field.to_string())
+}
+
+/// Std containers a wrapper hides on purpose (`struct Stack { items: Vec<u8> }`): exposing the
+/// field to callers would break encapsulation, so forwarding to one is not a middle man.
+const STD_CONTAINER_TYPES: [&str; 10] = [
+    "Vec",
+    "VecDeque",
+    "HashMap",
+    "HashSet",
+    "BTreeMap",
+    "BTreeSet",
+    "BinaryHeap",
+    "String",
+    "PathBuf",
+    "OsString",
+];
+
+/// True when `field` of the struct that `method`'s impl block targets is declared (in the same
+/// file) with a std container type. An undeclared or cross-file struct is not exempted.
+fn rust_field_is_std_container(method: Node, field: &str, source: &str) -> bool {
+    let mut impl_node = method.parent();
+    while let Some(n) = impl_node {
+        if n.kind() == "impl_item" {
+            break;
+        }
+        impl_node = n.parent();
+    }
+    let Some(impl_node) = impl_node else {
+        return false;
+    };
+    let Some(target) = impl_node.child_by_field_name("type") else {
+        return false;
+    };
+    let target = rust_type_head(target, source);
+    let mut root = impl_node;
+    while let Some(p) = root.parent() {
+        root = p;
+    }
+    let mut stack = vec![root];
+    while let Some(n) = stack.pop() {
+        if n.kind() == "struct_item"
+            && n.child_by_field_name("name")
+                .is_some_and(|name| node_text(name, source) == target)
+            && let Some(body) = n.child_by_field_name("body")
+        {
+            let mut cursor = body.walk();
+            for decl in body.named_children(&mut cursor) {
+                if decl.kind() == "field_declaration"
+                    && decl
+                        .child_by_field_name("name")
+                        .is_some_and(|name| node_text(name, source) == field)
+                    && let Some(ty) = decl.child_by_field_name("type")
+                {
+                    return STD_CONTAINER_TYPES.contains(&rust_type_head(ty, source));
+                }
+            }
+        }
+        let mut cursor = n.walk();
+        stack.extend(n.named_children(&mut cursor));
+    }
+    false
+}
+
+/// Last path segment of a type, without generic arguments (`std::vec::Vec<u8>` gives `Vec`).
+fn rust_type_head<'a>(ty: Node, source: &'a str) -> &'a str {
+    match ty.kind() {
+        "generic_type" => ty
+            .child_by_field_name("type")
+            .map_or("", |t| rust_type_head(t, source)),
+        "scoped_type_identifier" => ty
+            .child_by_field_name("name")
+            .map_or("", |t| node_text(t, source)),
+        _ => node_text(ty, source),
+    }
 }
 
 /// True when `call`'s arguments are exactly `method`'s non-`self` parameters, in order.
