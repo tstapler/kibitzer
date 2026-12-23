@@ -6,6 +6,7 @@
 //! orchestrator/config receivers (`ORCHESTRATOR_SUFFIXES`) and method-less record targets.
 
 use std::collections::{HashMap, HashSet};
+use std::path::Path;
 
 use tree_sitter::Node;
 
@@ -71,6 +72,33 @@ fn is_orchestrator_receiver(type_name: &str) -> bool {
 fn is_record_target(dominant: &str, index: &EdgeIndex) -> bool {
     let (pkg_path, type_name) = dominant.rsplit_once("::").unwrap_or(("", dominant));
     !index.type_has_methods(pkg_path, type_name)
+}
+
+/// Directory names that hold test scaffolding rather than product code. `is_test_file` only
+/// knows `test|tests|testing|spec`, so `testutil/` helpers (kubernetes) and `testutils/testcat`
+/// (cockroach) reached triage as false positives.
+const TEST_SUPPORT_DIRS: [&str; 4] = ["testutil", "testutils", "testhelper", "testhelpers"];
+
+fn is_test_support_path(path: &Path) -> bool {
+    is_test_file(path)
+        || path.components().any(|c| {
+            c.as_os_str()
+                .to_str()
+                .is_some_and(|name| TEST_SUPPORT_DIRS.contains(&name))
+        })
+}
+
+/// A `pkg::Type` dominant target whose package path is test scaffolding: a method that mostly
+/// reads a test helper's type is test glue, not an envious member.
+fn is_test_support_target(dominant: &str) -> bool {
+    let pkg_path = dominant.rsplit_once("::").map_or("", |(pkg, _)| pkg);
+    // Narrower than the source side: `spec` and `testing` name product packages too
+    // (go-openapi/spec, client-go/testing), so only unambiguous test directories count here.
+    Path::new(pkg_path).components().any(|c| {
+        c.as_os_str()
+            .to_str()
+            .is_some_and(|n| TEST_SUPPORT_DIRS.contains(&n) || matches!(n, "test" | "tests"))
+    })
 }
 
 pub struct FeatureEnvyChecker;
@@ -195,7 +223,9 @@ fn feature_envy_findings_for_package(
                 continue;
             };
             if sym.is_pure_delegation
-                || is_test_file(sym.file.strip_prefix(&model.repo_root).unwrap_or(&sym.file))
+                || is_test_support_path(
+                    sym.file.strip_prefix(&model.repo_root).unwrap_or(&sym.file),
+                )
             {
                 continue;
             }
@@ -297,7 +327,7 @@ fn evaluate_method(
     } = pick_variant(c)?;
     let local = c.local;
     let (dominant, dominant_n) = dominant_type(&counts)?;
-    if is_record_target(dominant, index) {
+    if is_record_target(dominant, index) || is_test_support_target(dominant) {
         return None;
     }
     let ratio = foreign as f64 / (foreign + local) as f64;
@@ -428,6 +458,7 @@ mod tests {
     ) -> Vec<ArchFinding> {
         let dir = crate::test_support::unique_temp_dir(dir_tag);
         let file = dir.join(file_name);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         std::fs::write(&file, source).unwrap();
         // `Customer` gets a method so it counts as a behavior-bearing type, not a record.
         let mut model = model_of(vec![
@@ -436,6 +467,86 @@ mod tests {
         ]);
         setup(&mut model);
         FeatureEnvyChecker.check(&model, &ArchitectureConfig::default())
+    }
+
+    fn envious_setup(m: &mut ArchModel) {
+        own_access(m, "pkg::Order.Calc", 1);
+        call(m, "pkg::Order.Calc", "pkg::Customer.Rate");
+        call(m, "pkg::Order.Calc", "pkg::Customer.Base");
+    }
+
+    #[test]
+    fn skips_methods_in_test_support_directories() {
+        for dir in ["testutil", "testutils/testcat", "internal/testhelpers"] {
+            let findings = run(
+                &format!("fe-tsup-{}", dir.replace('/', "-")),
+                &format!("{dir}/order.go"),
+                &go_source(3),
+                envious_setup,
+            );
+            assert!(findings.is_empty(), "{dir} must be treated as test support");
+        }
+    }
+
+    #[test]
+    fn skips_a_method_whose_dominant_target_lives_in_a_test_support_package() {
+        let findings = run("fe-tgt", "order.go", &go_source(3), |m| {
+            envious_setup(m);
+            // Same relationships, but the whole package now lives at `x/testutil`.
+            let mut pkg = m.packages.remove("pkg").unwrap();
+            pkg.path = "x/testutil".to_string();
+            for sym in &mut pkg.symbols {
+                sym.id = sym.id.replace("pkg::", "x/testutil::");
+            }
+            m.packages.insert("x/testutil".to_string(), pkg);
+            for e in &mut m.call_edges {
+                e.from = e.from.replace("pkg::", "x/testutil::");
+                e.to = e.to.replace("pkg::", "x/testutil::");
+            }
+            for e in &mut m.field_accesses {
+                e.from = e.from.replace("pkg::", "x/testutil::");
+                e.to = e.to.replace("pkg::", "x/testutil::");
+            }
+        });
+        assert!(findings.is_empty(), "got: {findings:?}");
+    }
+
+    #[test]
+    fn still_flags_lookalike_directory_names() {
+        for dir in ["testutility", "contestutil", "latest"] {
+            let findings = run(
+                &format!("fe-look-{dir}"),
+                &format!("{dir}/order.go"),
+                &go_source(3),
+                envious_setup,
+            );
+            assert_eq!(
+                findings.len(),
+                1,
+                "{dir} is product code and must be flagged"
+            );
+        }
+    }
+
+    #[test]
+    fn test_support_target_is_judged_on_the_dominant_types_package_path() {
+        for pkg in [
+            "k8s.io/kubernetes/test/e2e",
+            "x/testutil",
+            "db/testutils/testcat",
+        ] {
+            assert!(is_test_support_target(&format!("{pkg}::Cluster")), "{pkg}");
+        }
+        for pkg in [
+            "pkg",
+            "k8s.io/api/core",
+            "x/testutility",
+            "github.com/go-openapi/spec",
+            "k8s.io/client-go/testing",
+        ] {
+            assert!(!is_test_support_target(&format!("{pkg}::Cluster")), "{pkg}");
+        }
+        assert!(!is_test_support_target("Cluster"));
     }
 
     #[test]
