@@ -53,6 +53,7 @@ impl ArchModelChecker for RemoveSubclassChecker {
                 continue;
             }
             findings.push(ArchFinding {
+                related_files: Vec::new(),
                 file: Some(sub.file.clone()),
                 line: Some(sub.line),
                 message: format!(

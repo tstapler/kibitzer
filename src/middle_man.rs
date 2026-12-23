@@ -131,6 +131,7 @@ fn finding_for_type(
         .min_by_key(|m| (&m.file, m.line))
         .expect("delegating is non-empty");
     Some(ArchFinding {
+        related_files: Vec::new(),
         file: Some(first.file.clone()),
         line: Some(first.line),
         message: format!(

@@ -87,6 +87,7 @@ impl ArchModelChecker for PullUpFieldChecker {
                     .collect();
                 let more = fields.len().saturating_sub(SHOWN);
                 findings.push(ArchFinding {
+                    related_files: Vec::new(),
                     file: Some(first.file.clone()),
                     line: Some(first.line),
                     message: format!(

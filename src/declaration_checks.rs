@@ -75,6 +75,7 @@ impl DeclarationChecker for ContentChecker {
                     return None;
                 }
                 Some(ArchFinding {
+                    related_files: Vec::new(),
                     file: Some(decl.file.clone()),
                     line: Some(decl.line),
                     message: format!(
@@ -143,6 +144,7 @@ impl DeclarationChecker for NamingChecker {
                     return None;
                 }
                 Some(ArchFinding {
+                    related_files: Vec::new(),
                     file: Some(decl.file.clone()),
                     line: Some(decl.line),
                     message: format!(
@@ -169,6 +171,7 @@ impl DeclarationChecker for NamingChecker {
                 return None;
             }
             Some(ArchFinding {
+                related_files: Vec::new(),
                 file: None,
                 line: None,
                 message: format!(

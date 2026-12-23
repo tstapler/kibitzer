@@ -136,6 +136,7 @@ pub(crate) fn find_pull_up_candidates(model: &ArchModel, kind: MemberKind) -> Ve
             }
             let (_, first) = members[0];
             findings.push(ArchFinding {
+                related_files: Vec::new(),
                 file: Some(first.file.clone()),
                 line: Some(first.line),
                 message: format!(

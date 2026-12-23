@@ -103,6 +103,7 @@ fn findings_for(model: &ArchModel, config: &ArchitectureConfig) -> Vec<ArchFindi
             .map(|(subset, fns)| {
                 let first = functions[fns[0]];
                 ArchFinding {
+                    related_files: Vec::new(),
                     file: Some(first.file.clone()),
                     line: Some(first.line),
                     message: format!(
