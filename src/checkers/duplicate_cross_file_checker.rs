@@ -45,6 +45,7 @@ impl Checker for CrossFileDuplicateChecker {
         }) {
             return Ok(findings);
         }
+        let _lock = IndexLock::acquire(&index_path);
         let mut index = DuplicateIndex::load(&index_path);
         let findings = index.reindex_file_and_find_duplicates(file, ctx.source);
         index.save(&index_path)?;
@@ -52,9 +53,15 @@ impl Checker for CrossFileDuplicateChecker {
     }
 }
 
+#[derive(Default)]
+struct BatchState {
+    depth: usize,
+    indexes: HashMap<PathBuf, DuplicateIndex>,
+}
+
 thread_local! {
-    static BATCH_INDEXES: std::cell::RefCell<Option<HashMap<PathBuf, DuplicateIndex>>> =
-        const { std::cell::RefCell::new(None) };
+    static BATCH_STATE: std::cell::RefCell<BatchState> =
+        std::cell::RefCell::new(BatchState::default());
 }
 
 /// Keeps each repo's index in memory for the duration of one serial batch run on this
@@ -62,41 +69,66 @@ thread_local! {
 /// otherwise loads, mutates and saves the whole JSON index for every file, which is
 /// quadratic in repo size. Findings are identical to the per-file path because files are
 /// still indexed one at a time, in the same order, from the same starting index.
-pub(crate) struct BatchSession;
+///
+/// Sessions nest: only the outermost one saves. The save re-reads the on-disk index under
+/// a lock and replays just the files this session touched, so a concurrent hook's writes
+/// made during the batch survive.
+pub(crate) struct BatchSession {
+    finished: bool,
+}
 
 impl BatchSession {
     pub(crate) fn begin() -> Self {
-        BATCH_INDEXES.with(|b| *b.borrow_mut() = Some(HashMap::new()));
-        BatchSession
+        BATCH_STATE.with(|b| b.borrow_mut().depth += 1);
+        BatchSession { finished: false }
     }
 
     fn with_active<T>(index_path: &Path, f: impl FnOnce(&mut DuplicateIndex) -> T) -> Option<T> {
-        BATCH_INDEXES.with(|b| {
-            let mut guard = b.borrow_mut();
-            let indexes = guard.as_mut()?;
-            let index = indexes
+        BATCH_STATE.with(|b| {
+            let mut state = b.borrow_mut();
+            if state.depth == 0 {
+                return None;
+            }
+            let index = state
+                .indexes
                 .entry(index_path.to_path_buf())
                 .or_insert_with(|| DuplicateIndex::load(index_path));
             Some(f(index))
         })
     }
 
-    /// Writes every index touched during the session, once each.
-    pub(crate) fn finish(self) -> Result<()> {
-        let indexes = BATCH_INDEXES.with(|b| b.borrow_mut().take());
-        for (path, index) in indexes.into_iter().flatten() {
-            index.save(&path)?;
+    /// Ends this session; the outermost one writes every index touched, once each. Every
+    /// index is attempted even if an earlier save fails; the first error is returned.
+    pub(crate) fn finish(mut self) -> Result<()> {
+        self.finished = true;
+        Self::end_one()
+    }
+
+    fn end_one() -> Result<()> {
+        let indexes = BATCH_STATE.with(|b| {
+            let mut state = b.borrow_mut();
+            state.depth = state.depth.saturating_sub(1);
+            if state.depth == 0 {
+                std::mem::take(&mut state.indexes)
+            } else {
+                HashMap::new()
+            }
+        });
+        let mut first_err = None;
+        for (path, index) in indexes {
+            if let Err(e) = index.merge_save(&path) {
+                first_err.get_or_insert(e);
+            }
         }
-        Ok(())
+        first_err.map_or(Ok(()), Err)
     }
 }
 
 impl Drop for BatchSession {
     /// Early exit (an error mid-batch): still persist what was indexed, as the per-file path would have.
     fn drop(&mut self) {
-        let indexes = BATCH_INDEXES.with(|b| b.borrow_mut().take());
-        for (path, index) in indexes.into_iter().flatten() {
-            let _ = index.save(&path);
+        if !self.finished {
+            let _ = Self::end_one();
         }
     }
 }
@@ -193,6 +225,56 @@ pub(crate) fn index_path_in(dir: &Path, repo_root: &Path) -> PathBuf {
     dir.join(name)
 }
 
+/// Exclusive advisory lock on `<index>.lock`, held for a load-modify-save (or a
+/// merge-save) so concurrent writers serialize instead of losing updates. Best effort:
+/// on a filesystem that cannot lock, the caller proceeds unlocked, as before.
+struct IndexLock(Option<std::fs::File>);
+
+impl IndexLock {
+    fn acquire(index_path: &Path) -> Self {
+        if let Some(parent) = index_path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(index_path.with_extension("json.lock"))
+            .ok()
+            .filter(|f| f.lock().is_ok());
+        IndexLock(file)
+    }
+}
+
+impl Drop for IndexLock {
+    fn drop(&mut self) {
+        if let Some(f) = &self.0 {
+            let _ = f.unlock();
+        }
+    }
+}
+
+/// Lexically absolute, `.`/`..`-free form of `file`, so `./x` and `/abs/x` share one key.
+fn normalize_file_key(file: &Path) -> String {
+    use std::path::Component;
+    let abs = if file.is_absolute() {
+        file.to_path_buf()
+    } else {
+        std::env::current_dir().unwrap_or_default().join(file)
+    };
+    let mut out = PathBuf::new();
+    for c in abs.components() {
+        match c {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out.to_string_lossy().into_owned()
+}
+
 /// Temp-file-then-rename JSON write, shared with `introduce_special_case`.
 pub(crate) fn save_json_atomic<T: Serialize>(value: &T, path: &Path) -> Result<()> {
     if let Some(parent) = path.parent() {
@@ -216,22 +298,59 @@ pub(crate) fn save_json_atomic<T: Serialize>(value: &T, path: &Path) -> Result<(
 /// once, see `src/daemon.rs`'s per-connection `Arc<Mutex<Cache>>` for the pattern this
 /// index does *not* yet share) is a clean lost update, not corruption: whichever `save`
 /// runs last wins outright, and the dropped update's duplicate is simply caught the next
-/// time either file is re-indexed. A `BatchSession` widens that window from one file to the
-/// whole batch (a hook run that saves mid-batch is overwritten at `finish`). Folding this into daemon-shared, lock-protected state
-/// the way `Cache` already is would close that gap; tracked as a follow-up rather than
-/// done here.
+/// time either file is re-indexed. Load-modify-save and `BatchSession`'s merge-save
+/// both run under an advisory file lock (`IndexLock`), and a batch replays only the files
+/// it touched onto the then-current on-disk index, so concurrent writers keep both updates.
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct DuplicateIndex {
     windows: HashMap<String, Vec<(String, usize)>>,
     files: HashMap<String, Vec<String>>,
+    /// Files re-indexed in this process, with their fresh windows; replayed onto the
+    /// on-disk index by `merge_save`. Never serialized.
+    #[serde(skip)]
+    touched: HashMap<String, Vec<(usize, String)>>,
 }
 
 impl DuplicateIndex {
     fn load(path: &Path) -> Self {
         std::fs::read_to_string(path)
             .ok()
-            .and_then(|raw| serde_json::from_str(&raw).ok())
+            .and_then(|raw| serde_json::from_str::<DuplicateIndex>(&raw).ok())
+            .map(DuplicateIndex::with_normalized_keys)
             .unwrap_or_default()
+    }
+
+    /// Rewrites keys an older build stored un-normalized (`./a.rs`) to the absolute form
+    /// `normalize_file_key` now produces, resolved against the current directory. Without
+    /// this, the old and new keys for one file coexist and it reports itself as a duplicate.
+    fn with_normalized_keys(mut self) -> Self {
+        if self
+            .files
+            .keys()
+            .all(|k| normalize_file_key(Path::new(k)) == *k)
+        {
+            return self;
+        }
+        let mut files: HashMap<String, Vec<String>> = HashMap::new();
+        for (key, windows) in std::mem::take(&mut self.files) {
+            files
+                .entry(normalize_file_key(Path::new(&key)))
+                .or_default()
+                .extend(windows);
+        }
+        for occurrences in self.windows.values_mut() {
+            for (f, _) in occurrences.iter_mut() {
+                *f = normalize_file_key(Path::new(f));
+            }
+            let mut seen = HashSet::new();
+            occurrences.retain(|o| seen.insert(o.clone()));
+        }
+        for windows in files.values_mut() {
+            let mut seen = HashSet::new();
+            windows.retain(|w| seen.insert(w.clone()));
+        }
+        self.files = files;
+        self
     }
 
     /// Writes via a uniquely-named temp file plus an atomic rename onto `path`, so a
@@ -241,16 +360,30 @@ impl DuplicateIndex {
         save_json_atomic(self, path)
     }
 
+    /// Re-reads the on-disk index under a lock and replays only the files this process
+    /// touched onto it, so updates written concurrently by another process survive.
+    fn merge_save(self, path: &Path) -> Result<()> {
+        let _lock = IndexLock::acquire(path);
+        let mut merged = DuplicateIndex::load(path);
+        for (key, windows) in &self.touched {
+            merged.remove_file(key);
+            merged.insert_file(key, windows);
+        }
+        merged.save(path)
+    }
+
     /// Replaces `file`'s entries in the index with the windows freshly computed from
     /// `source`, then reports every window that (after the update) still occurs at
     /// least `MIN_OCCURRENCES` times across at least two distinct files — the same bar
     /// `duplicate_code::find_cross_file_duplicates` applies, computed incrementally.
     fn reindex_file_and_find_duplicates(&mut self, file: &Path, source: &str) -> Vec<Finding> {
-        let file_key = file.to_string_lossy().into_owned();
+        let file_key = normalize_file_key(file);
         self.remove_file(&file_key);
         let windows = file_windows(file, source);
         self.insert_file(&file_key, &windows);
-        self.find_duplicates(&file_key, &windows)
+        let findings = self.find_duplicates(&file_key, &windows);
+        self.touched.insert(file_key, windows);
+        findings
     }
 
     fn remove_file(&mut self, file_key: &str) {
@@ -645,6 +778,111 @@ mod tests {
             BatchSession::with_active(&path, |_| ()).is_none(),
             "session ended"
         );
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn batch_session_should_KeepConcurrentWriterUpdate_When_HookSavesMidBatch() {
+        let src = other_file_src();
+        let dir = crate::test_support::unique_temp_dir("batch-concurrent");
+        let path = dir.join("idx.json");
+        let session = BatchSession::begin();
+        BatchSession::with_active(&path, |i| {
+            i.reindex_file_and_find_duplicates(Path::new("/r/a.go"), &src)
+        })
+        .unwrap();
+        let mut hook = DuplicateIndex::load(&path);
+        hook.reindex_file_and_find_duplicates(Path::new("/r/hook.go"), &src);
+        hook.save(&path).unwrap();
+        session.finish().unwrap();
+
+        let saved = DuplicateIndex::load(&path);
+        assert!(saved.files.contains_key("/r/a.go"));
+        assert!(saved.files.contains_key("/r/hook.go"));
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn batch_session_should_KeepIndexes_When_SessionsNest() {
+        let src = other_file_src();
+        let dir = crate::test_support::unique_temp_dir("batch-nested");
+        let path = dir.join("idx.json");
+        let outer = BatchSession::begin();
+        BatchSession::with_active(&path, |i| {
+            i.reindex_file_and_find_duplicates(Path::new("/r/a.go"), &src)
+        })
+        .unwrap();
+        let inner = BatchSession::begin();
+        inner.finish().unwrap();
+        assert!(
+            BatchSession::with_active(&path, |_| ()).is_some(),
+            "outer session still active"
+        );
+        assert!(!path.exists(), "inner finish must not save");
+        outer.finish().unwrap();
+        assert!(DuplicateIndex::load(&path).files.contains_key("/r/a.go"));
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn load_should_MigrateRelativeKeys_When_IndexWrittenByOldBuild() {
+        let src = other_file_src();
+        let cwd = std::env::current_dir().unwrap();
+        let abs_a = normalize_file_key(Path::new("./a.rs"));
+        let dir = crate::test_support::unique_temp_dir("migrate-keys");
+        let path = dir.join("idx.json");
+        let mut old = DuplicateIndex::default();
+        for rel in ["./a.rs", "./b.rs"] {
+            old.insert_file(rel, &file_windows(Path::new(rel), &src));
+        }
+        old.save(&path).unwrap();
+
+        let mut loaded = DuplicateIndex::load(&path);
+        assert!(!loaded.files.contains_key("./a.rs"));
+        assert!(loaded.files.contains_key(&abs_a));
+        assert!(abs_a.starts_with(&*cwd.to_string_lossy()));
+        let findings = loaded.reindex_file_and_find_duplicates(Path::new("./a.rs"), &src);
+        let _ = findings;
+        let windows = file_windows(Path::new("./a.rs"), &src);
+        let text = &windows[0].1;
+        let files: Vec<&str> = loaded.windows[text]
+            .iter()
+            .map(|(f, _)| f.as_str())
+            .collect();
+        assert_eq!(files.len(), 2, "no self-duplicate: {files:?}");
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn batch_session_finish_should_SaveRemainingIndexes_When_OneSaveFails() {
+        let src = other_file_src();
+        let dir = crate::test_support::unique_temp_dir("batch-failed");
+        let bad = dir.join("bad.json");
+        std::fs::create_dir_all(&bad).unwrap();
+        let good = dir.join("good.json");
+        let session = BatchSession::begin();
+        for p in [&bad, &good] {
+            BatchSession::with_active(p, |i| {
+                i.reindex_file_and_find_duplicates(Path::new("/r/a.go"), &src)
+            });
+        }
+        assert!(session.finish().is_err());
+        assert!(DuplicateIndex::load(&good).files.contains_key("/r/a.go"));
+        assert!(
+            BatchSession::with_active(&good, |_| ()).is_none(),
+            "state reset after failure"
+        );
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn reindex_should_UseOneKey_When_PathIsRelativeOrAbsolute() {
+        let src = other_file_src();
+        let abs = std::env::current_dir().unwrap().join("x.go");
+        let mut index = DuplicateIndex::default();
+        index.reindex_file_and_find_duplicates(Path::new("./x.go"), &src);
+        index.reindex_file_and_find_duplicates(&abs, &src);
+        assert_eq!(index.files.len(), 1, "{:?}", index.files.keys());
     }
 
     #[test]

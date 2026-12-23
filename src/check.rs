@@ -1244,18 +1244,17 @@ pub(crate) fn model_for_import_checker(
     build_arch_model_for_check(repo_root, files, checker.needs_private_symbols()).map(Some)
 }
 
-/// Whole-repo checks see every file; honor the check's `scope` by dropping findings in files
-/// it excludes. A finding with no file is repo-level and always kept.
+/// Whole-repo checks see every file; honor the check's `scope` by dropping findings that lie
+/// wholly in files it excludes. A finding survives when its anchor file or any related file
+/// is in scope; one with no file is repo-level and always kept.
 fn retain_in_scope(
     mut findings: Vec<crate::architecture_checks::ArchFinding>,
     check: &Check,
     repo_root: &Path,
 ) -> Vec<crate::architecture_checks::ArchFinding> {
-    findings.retain(|f| {
-        f.file
-            .as_ref()
-            .is_none_or(|file| matches_scope(&relativize(repo_root, file), &check.scope))
-    });
+    let in_scope = |file: &PathBuf| matches_scope(&relativize(repo_root, file), &check.scope);
+    findings
+        .retain(|f| f.file.as_ref().is_none_or(in_scope) || f.related_files.iter().any(in_scope));
     findings
 }
 
@@ -1931,3 +1930,6 @@ mod inline_seam_tests;
 
 #[cfg(test)]
 mod post_pass_pipeline_tests;
+
+#[cfg(test)]
+mod scope_retention_tests;

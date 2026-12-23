@@ -346,6 +346,7 @@ fn evaluate_method(
     let ratio = foreign as f64 / (foreign + local) as f64;
     let rel = sym.file.strip_prefix(&model.repo_root).unwrap_or(&sym.file);
     Some(ArchFinding {
+        related_files: Vec::new(),
         file: Some(sym.file.clone()),
         line: Some(sym.line),
         message: format!(

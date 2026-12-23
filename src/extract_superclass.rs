@@ -154,6 +154,7 @@ fn render_finding(
     shared: &BTreeSet<&str>,
 ) -> ArchFinding {
     ArchFinding {
+        related_files: Vec::new(),
         file: Some(a.file.to_path_buf()),
         line: Some(a.line),
         message: format!(

@@ -109,6 +109,7 @@ impl ArchModelChecker for PushDownMethodChecker {
                 }
                 let only = subs[*owning.iter().next().expect("len checked")];
                 findings.push(ArchFinding {
+                    related_files: Vec::new(),
                     file: Some(m.file.clone()),
                     line: Some(m.line),
                     message: format!(

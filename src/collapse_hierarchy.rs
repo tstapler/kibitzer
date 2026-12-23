@@ -75,6 +75,7 @@ fn finding_for_edge(
         .iter()
         .find(|e| e.from == sub_id && e.to == super_id);
     Some(ArchFinding {
+        related_files: Vec::new(),
         file: edge
             .map(|e| e.file.clone())
             .or_else(|| Some(sub.file.clone())),

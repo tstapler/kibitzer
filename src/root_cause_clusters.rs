@@ -343,6 +343,7 @@ mod tests {
         // The message is already bracket-tagged by this codebase's own convention —
         // corroborate must return it verbatim, not tag it a second time.
         let finding = ArchFinding {
+            related_files: Vec::new(),
             file: Some(PathBuf::from("a.rs")),
             line: Some(3),
             message: "[import-cycles] cycle involves a.rs".to_string(),
@@ -365,6 +366,7 @@ mod tests {
     #[test]
     fn corroborate_matches_a_file_level_finding_whose_path_needs_repo_root_stripped() {
         let finding = ArchFinding {
+            related_files: Vec::new(),
             file: Some(PathBuf::from("/repo/pkg/a.rs")),
             line: Some(3),
             message: "[import-cycles] cycle involves pkg/a.rs".to_string(),
@@ -384,6 +386,7 @@ mod tests {
     #[test]
     fn corroborate_matches_a_package_level_finding_via_message_substring() {
         let finding = ArchFinding {
+            related_files: Vec::new(),
             file: None,
             line: None,
             message: "[instability] pkg/domain is in the zone of pain".to_string(),
@@ -406,6 +409,7 @@ mod tests {
     #[test]
     fn corroborate_returns_none_when_nothing_matches() {
         let finding = ArchFinding {
+            related_files: Vec::new(),
             file: Some(PathBuf::from("unrelated.rs")),
             line: None,
             message: "cycle involves unrelated.rs".to_string(),
