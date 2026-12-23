@@ -72,6 +72,7 @@ mod push_down_method;
 mod refactor;
 mod refactor_core;
 mod refactor_split;
+mod refactor_split_rust;
 mod remove_setting_method;
 mod remove_subclass;
 mod root_cause_clusters;

@@ -1,0 +1,576 @@
+use super::*;
+use crate::arch_model::{ModelCache, load_cached_model};
+use crate::refactor_split::{apply, plan_split, revert, simulate_split, verify};
+use std::collections::BTreeMap;
+use std::process::Command;
+use std::sync::Arc;
+
+fn run_git(dir: &Path, args: &[&str]) -> String {
+    let out = Command::new("git")
+        .args([
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "-c",
+            "commit.gpgsign=false",
+        ])
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "git {args:?}");
+    String::from_utf8_lossy(&out.stdout).to_string()
+}
+
+const UTIL: &str = r#"use std::collections::HashMap;
+
+/// Counts words.
+#[derive(Debug, Default)]
+pub struct Counter {
+    counts: HashMap<String, usize>,
+    pub total: usize,
+}
+
+impl Counter {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn add(&mut self, w: &str) {
+        *self.counts.entry(w.to_string()).or_insert(0) += 1;
+        self.total += 1;
+    }
+
+    fn distinct(&self) -> usize {
+        self.counts.len()
+    }
+
+    pub fn report(&self) -> String {
+        format!("{} of {}", self.distinct(), self.total)
+    }
+}
+
+fn normalize(w: &str) -> String {
+    w.to_lowercase()
+}
+
+pub fn count_words(text: &str) -> Counter {
+    let mut c = Counter::new();
+    for w in text.split_whitespace() {
+        c.add(&normalize(w));
+    }
+    c
+}
+
+pub fn distinct_words(text: &str) -> usize {
+    count_words(text).distinct()
+}
+"#;
+
+/// Crate whose `util` module holds a `Counter` type plus free functions that use it.
+fn fixture() -> crate::test_dir::TestDir {
+    let dir = crate::test_dir::TestDir::new("kibitzer-split-rust-");
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    let w = |p: &str, c: &str| std::fs::write(dir.join(p), c).unwrap();
+    w(
+        "Cargo.toml",
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    );
+    w("src/util.rs", UTIL);
+    w(
+        "src/main.rs",
+        "mod util;\n\nfn main() {\n    let c = util::count_words(\"a b a\");\n    println!(\"{} {}\", c.report(), util::distinct_words(\"x y\"));\n}\n",
+    );
+    w(".gitignore", "target\nCargo.lock\n");
+    run_git(&dir, &["init", "-q"]);
+    run_git(&dir, &["add", "-A"]);
+    run_git(&dir, &["commit", "-q", "-m", "init"]);
+    dir
+}
+
+fn model(dir: &Path) -> ArchModel {
+    let cache = ModelCache::new();
+    Arc::try_unwrap(load_cached_model(&cache, dir, true).unwrap()).unwrap_or_else(|a| (*a).clone())
+}
+
+fn counter_group() -> Vec<PartitionGroup> {
+    vec![PartitionGroup {
+        name: "counter".into(),
+        symbols: vec!["Counter".into()],
+    }]
+}
+
+fn package_key(m: &ArchModel) -> String {
+    m.packages
+        .keys()
+        .find(|k| k.ends_with("::util"))
+        .expect("util module")
+        .clone()
+}
+
+#[test]
+fn simulate_accepts_a_one_way_split_and_rejects_bad_partitions() {
+    let dir = fixture();
+    let m = model(&dir);
+    let pkg = package_key(&m);
+    let ok = simulate_split(&m, &pkg, &counter_group());
+    assert!(ok.feasible, "{}", ok.blocker);
+
+    let unknown = simulate_split(
+        &m,
+        &pkg,
+        &[PartitionGroup {
+            name: "x".into(),
+            symbols: vec!["Nope".into()],
+        }],
+    );
+    assert!(!unknown.feasible && unknown.blocker.contains("Nope"));
+
+    let keyword = simulate_split(
+        &m,
+        &pkg,
+        &[PartitionGroup {
+            name: "match".into(),
+            symbols: vec!["Counter".into()],
+        }],
+    );
+    assert!(!keyword.feasible && keyword.blocker.contains("keyword"));
+
+    let collision = simulate_split(
+        &m,
+        &pkg,
+        &[PartitionGroup {
+            name: "normalize".into(),
+            symbols: vec!["Counter".into()],
+        }],
+    );
+    assert!(!collision.feasible && collision.blocker.contains("collides"));
+}
+
+#[test]
+fn simulate_blocks_mutual_dependency_between_parts() {
+    let dir = fixture();
+    // `normalize` stays behind but `Counter::add` is made to call it, and `count_words` uses Counter.
+    let util = UTIL.replace(
+        "*self.counts",
+        "let _ = normalize(w);\n        *self.counts",
+    );
+    std::fs::write(dir.join("src/util.rs"), util).unwrap();
+    let m = model(&dir);
+    let sim = simulate_split(&m, &package_key(&m), &counter_group());
+    assert!(!sim.feasible, "{sim:?}");
+    assert_eq!(sim.violations_introduced, 1);
+    assert!(sim.blocker.contains("normalize"), "{}", sim.blocker);
+}
+
+#[test]
+fn plan_moves_the_type_and_keeps_old_paths_working() {
+    let dir = fixture();
+    let m = model(&dir);
+    let plan = plan_split(&m, &dir, &package_key(&m), &counter_group()).unwrap();
+    let child = plan
+        .edits
+        .iter()
+        .find(|e| e.file == "src/util/counter.rs")
+        .expect("child module file");
+    let child_src = child.content.as_deref().unwrap();
+    assert!(
+        child_src.contains("use std::collections::HashMap;"),
+        "{child_src}"
+    );
+    assert!(child_src.contains("/// Counts words."), "{child_src}");
+    assert!(child_src.contains("pub(super) fn distinct"), "{child_src}");
+    assert!(
+        !child_src.contains("pub(super) counts"),
+        "a private field no other part touches stays private:\n{child_src}"
+    );
+    let rest = plan
+        .edits
+        .iter()
+        .find(|e| e.file == "src/util.rs")
+        .unwrap()
+        .content
+        .clone()
+        .unwrap();
+    assert!(
+        rest.contains("mod counter;") && rest.contains("pub use self::counter::Counter;"),
+        "{rest}"
+    );
+    assert!(!rest.contains("pub struct Counter"), "{rest}");
+    assert_eq!(plan.verification_steps.len(), 1);
+    assert!(plan.verification_steps[0].starts_with("cargo check"));
+    assert!(
+        plan.exported_surface_changes
+            .iter()
+            .any(|s| s.contains("distinct")),
+        "{:?}",
+        plan.exported_surface_changes
+    );
+}
+
+#[test]
+fn apply_verify_and_revert_round_trip_with_cargo_check() {
+    if Command::new("cargo").arg("--version").output().is_err() {
+        return;
+    }
+    let dir = fixture();
+    let m = model(&dir);
+    let p = plan_split(&m, &dir, &package_key(&m), &counter_group()).unwrap();
+
+    let out = apply(&dir, &p.plan_id).unwrap();
+    assert!(
+        out.applied && !out.rolled_back,
+        "{}",
+        out.verification.output
+    );
+    assert!(!out.verification.skipped, "cargo check must actually run");
+    assert!(dir.join("src/util/counter.rs").is_file());
+    assert!(
+        std::fs::read_to_string(dir.join("src/util.rs"))
+            .unwrap()
+            .contains("mod counter;")
+    );
+    let again = verify(&dir, &p.plan_id).unwrap();
+    assert!(again.passed && !again.skipped, "{}", again.output);
+
+    let reverted = revert(&dir, &p.plan_id).unwrap();
+    assert!(!reverted.files.is_empty());
+    assert_eq!(
+        std::fs::read_to_string(dir.join("src/util.rs")).unwrap(),
+        UTIL
+    );
+    assert!(!dir.join("src/util/counter.rs").exists());
+    assert!(run_git(&dir, &["status", "--porcelain"]).trim().is_empty());
+}
+
+#[test]
+fn a_split_that_does_not_compile_is_rolled_back() {
+    if Command::new("cargo").arg("--version").output().is_err() {
+        return;
+    }
+    let dir = fixture();
+    let m = model(&dir);
+    let p = plan_split(&m, &dir, &package_key(&m), &counter_group()).unwrap();
+    // Stands in for a reference the identifier scan cannot see: drop the re-export line.
+    let path = {
+        let mut p = p.clone();
+        let rest = p
+            .edits
+            .iter_mut()
+            .find(|e| e.file == "src/util.rs")
+            .unwrap();
+        rest.content = rest
+            .content
+            .as_ref()
+            .map(|c| c.replace("pub use self::counter::Counter;\n", ""));
+        p
+    };
+    let json = serde_json::to_string(&path).unwrap();
+    let state = run_git(&dir, &["rev-parse", "--git-dir"]);
+    let plan_file = dir
+        .join(state.trim())
+        .join("kibitzer-refactor/plans")
+        .join(format!("{}.json", p.plan_id));
+    std::fs::write(plan_file, json).unwrap();
+
+    let out = apply(&dir, &p.plan_id).unwrap();
+    assert!(
+        out.rolled_back && !out.applied,
+        "{}",
+        out.verification.output
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.join("src/util.rs")).unwrap(),
+        UTIL
+    );
+    assert!(!dir.join("src/util/counter.rs").exists());
+}
+
+#[test]
+fn apply_refuses_a_dirty_tree() {
+    let dir = fixture();
+    let m = model(&dir);
+    let p = plan_split(&m, &dir, &package_key(&m), &counter_group()).unwrap();
+    std::fs::write(dir.join("notes.txt"), "dirty").unwrap();
+    let e = apply(&dir, &p.plan_id).unwrap_err();
+    assert_eq!(e.code, "dirty_tree");
+    assert_eq!(
+        std::fs::read_to_string(dir.join("src/util.rs")).unwrap(),
+        UTIL
+    );
+}
+
+#[test]
+fn crate_root_and_mod_rs_children_live_beside_the_file() {
+    assert_eq!(
+        child_dir(Path::new("src/util.rs")),
+        PathBuf::from("src/util")
+    );
+    assert_eq!(
+        child_dir(Path::new("src/util/mod.rs")),
+        PathBuf::from("src/util")
+    );
+    assert_eq!(child_dir(Path::new("src/lib.rs")), PathBuf::from("src"));
+}
+
+#[test]
+fn items_with_cfg_or_scoped_visibility_are_refused() {
+    let dir = fixture();
+    let util =
+        format!("#[cfg(test)]\npub struct OnlyTest;\n\npub(super) fn scoped() {{}}\n\n{UTIL}");
+    std::fs::write(dir.join("src/util.rs"), util).unwrap();
+    let m = model(&dir);
+    let pkg = package_key(&m);
+    let group = |sym: &str| {
+        vec![PartitionGroup {
+            name: "g".into(),
+            symbols: vec![sym.into()],
+        }]
+    };
+    let cfg = plan_split(&m, &dir, &pkg, &group("OnlyTest")).unwrap_err();
+    assert_eq!(cfg.code, "infeasible");
+    assert!(cfg.message.contains("cfg attribute"), "{}", cfg.message);
+    let vis = plan_split(&m, &dir, &pkg, &group("scoped")).unwrap_err();
+    assert!(vis.message.contains("pub(super)"), "{}", vis.message);
+}
+
+#[test]
+fn trait_impls_and_attributes_travel_with_their_type() {
+    let dir = fixture();
+    let util = format!(
+        "{UTIL}\nimpl std::fmt::Display for Counter {{\n    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {{\n        write!(f, \"{{}}\", self.total)\n    }}\n}}\n"
+    );
+    std::fs::write(dir.join("src/util.rs"), util).unwrap();
+    let m = model(&dir);
+    let p = plan_split(&m, &dir, &package_key(&m), &counter_group()).unwrap();
+    let child = p
+        .edits
+        .iter()
+        .find(|e| e.file == "src/util/counter.rs")
+        .and_then(|e| e.content.clone())
+        .unwrap();
+    assert!(
+        child.contains("impl std::fmt::Display for Counter"),
+        "{child}"
+    );
+    assert!(child.contains("#[derive(Debug, Default)]"), "{child}");
+    let rest = &p
+        .edits
+        .iter()
+        .find(|e| e.file == "src/util.rs")
+        .unwrap()
+        .content;
+    assert!(!rest.as_ref().unwrap().contains("Display"));
+}
+
+/// Backtest on a real tree: `KIBITZER_RUST_SPLIT_REPO=/path/to/ripgrep cargo test -- --ignored
+/// --nocapture backtest_rust_split`. Tries moving each type out of each module on its own,
+/// then compiles a sample of the planned splits (`KIBITZER_RUST_SPLIT_SAMPLE`, default 12).
+#[test]
+#[ignore = "needs a local clone and cargo build time; see docs/refactor-tools.md"]
+fn backtest_rust_split_on_repo() {
+    let Ok(root) = std::env::var("KIBITZER_RUST_SPLIT_REPO") else {
+        return;
+    };
+    let sample: usize = std::env::var("KIBITZER_RUST_SPLIT_SAMPLE")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(12);
+    let repo = PathBuf::from(root).canonicalize().unwrap();
+    let m = model(&repo);
+    let mut stats = BTreeMap::<String, usize>::new();
+    let mut feasible: Vec<(String, String)> = vec![];
+    for package in m.packages.keys() {
+        let Some(file) = module_file(&m, package) else {
+            continue;
+        };
+        *stats.entry("modules".into()).or_default() += 1;
+        let Ok(parsed) = read_module(&repo, &file) else {
+            *stats.entry("unparseable".into()).or_default() += 1;
+            continue;
+        };
+        let types: Vec<String> = parsed
+            .items
+            .iter()
+            .filter(|i| i.name.is_some() && !i.cfg_gated)
+            .map(|i| i.owner.clone())
+            .filter(|n| n.chars().next().is_some_and(|c| c.is_uppercase()))
+            .collect();
+        for ty in types {
+            *stats.entry("candidates".into()).or_default() += 1;
+            let part = [PartitionGroup {
+                name: "moved_part".into(),
+                symbols: vec![ty.clone()],
+            }];
+            let sim = simulate_split(&m, package, &part);
+            if !sim.feasible {
+                let why = if sim.blocker.contains("cycle") {
+                    "blocked_cycle".to_string()
+                } else {
+                    format!(
+                        "blocked: {}",
+                        sim.blocker.chars().take(48).collect::<String>()
+                    )
+                };
+                *stats.entry(why).or_default() += 1;
+                continue;
+            }
+            match plan_edits(&m, &repo, package, &file, &part) {
+                Ok(_) => {
+                    *stats.entry("planned".into()).or_default() += 1;
+                    feasible.push((package.clone(), ty));
+                }
+                Err(e) => *stats.entry(format!("plan_err_{}", e.code)).or_default() += 1,
+            }
+        }
+    }
+    eprintln!("stats: {stats:?}");
+    let step = (feasible.len() / sample.max(1)).max(1);
+    let picks: Vec<_> = feasible.iter().step_by(step).take(sample).collect();
+    let (mut ok, mut baseline_broken, mut bad) = (0, 0, vec![]);
+    for (package, ty) in picks {
+        let file = module_file(&m, package).unwrap();
+        let part = [PartitionGroup {
+            name: "moved_part".into(),
+            symbols: vec![ty.clone()],
+        }];
+        let plan = plan_edits(&m, &repo, package, &file, &part).unwrap();
+        let mut restore = vec![];
+        for e in &plan.edits {
+            let path = repo.join(&e.file);
+            restore.push((path.clone(), std::fs::read_to_string(&path).ok()));
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, e.content.as_deref().unwrap()).unwrap();
+        }
+        let step = plan.verification_steps[0].replace("--quiet", "--quiet --offline");
+        let check = || {
+            Command::new("sh")
+                .arg("-c")
+                .arg(&step)
+                .current_dir(&repo)
+                .env("CARGO_TARGET_DIR", repo.join("target"))
+                .output()
+                .unwrap()
+        };
+        let out = check();
+        for (path, original) in restore {
+            match original {
+                Some(o) => std::fs::write(path, o).unwrap(),
+                None => std::fs::remove_file(path).unwrap(),
+            }
+        }
+        if out.status.success() {
+            ok += 1;
+        } else if !check().status.success() {
+            baseline_broken += 1;
+        } else {
+            let err = String::from_utf8_lossy(&out.stderr);
+            let first = err.lines().find(|l| l.starts_with("error")).unwrap_or("?");
+            bad.push(format!("{package}::{ty}: {first}"));
+        }
+    }
+    eprintln!(
+        "compiled ok: {ok}, failed: {}, unbuildable before the split: {baseline_broken}",
+        bad.len()
+    );
+    for b in bad {
+        eprintln!("  FAIL {b}");
+    }
+}
+
+#[test]
+fn modules_outside_src_or_under_src_bin_are_refused() {
+    assert!(layout_error(Path::new("src/util.rs")).is_none());
+    assert!(layout_error(Path::new("crates/x/src/bin/main.rs")).is_none());
+    assert!(layout_error(Path::new("benches/b.rs")).is_some());
+    assert!(layout_error(Path::new("examples/e.rs")).is_some());
+    assert!(layout_error(Path::new("src/bin/tool.rs")).is_some());
+}
+
+/// Splits `S` out of a one-module crate whose `util.rs` is `util`, then `cargo check`s it.
+fn split_s_compiles(util: &str) -> String {
+    split_compiles(util, "mod util;\n\nfn main() {}\n", "S")
+}
+
+/// Like `split_s_compiles` with a custom `main.rs` and the moved symbol named `symbol`.
+fn split_compiles(util: &str, main: &str, symbol: &str) -> String {
+    let dir = fixture();
+    std::fs::write(dir.join("src/util.rs"), util).unwrap();
+    std::fs::write(dir.join("src/main.rs"), main).unwrap();
+    run_git(&dir, &["commit", "-qam", "custom"]);
+    let m = model(&dir);
+    let group = vec![PartitionGroup {
+        name: "grp".into(),
+        symbols: vec![symbol.into()],
+    }];
+    let p = plan_split(&m, &dir, &package_key(&m), &group).unwrap();
+    let out = apply(&dir, &p.plan_id).unwrap();
+    assert!(
+        out.applied && !out.rolled_back,
+        "{}",
+        out.verification.output
+    );
+    std::fs::read_to_string(dir.join("src/util/grp.rs")).unwrap()
+}
+
+#[test]
+fn cfg_gated_use_keeps_its_attribute_in_the_child() {
+    if Command::new("cargo").arg("--version").output().is_err() {
+        return;
+    }
+    let child = split_s_compiles(
+        "#[cfg(windows)]\nuse std::os::windows::ffi::OsStrExt;\n\npub struct S;\n",
+    );
+    assert!(
+        child.contains("#[cfg(windows)]\nuse std::os::windows::ffi::OsStrExt;"),
+        "{child}"
+    );
+}
+
+#[test]
+fn names_from_inline_mods_and_macros_are_imported_by_moved_items() {
+    if Command::new("cargo").arg("--version").output().is_err() {
+        return;
+    }
+    let child = split_s_compiles(
+        "use std::cell::Cell;\n\nmod inner {\n    pub fn q() -> i32 {\n        1\n    }\n}\n\nthread_local! {\n    static T: Cell<i32> = Cell::new(0);\n}\n\npub struct S;\n\nimpl S {\n    pub fn f(&self) -> i32 {\n        T.with(|t| t.get()) + inner::q()\n    }\n}\n",
+    );
+    assert!(child.contains("inner") && child.contains("T"), "{child}");
+}
+
+#[test]
+fn self_and_super_paths_in_moved_bodies_are_rebased() {
+    if Command::new("cargo").arg("--version").output().is_err() {
+        return;
+    }
+    let child = split_compiles(
+        "pub fn a() -> u8 {\n    super::top() + self::b() + <u8 as super::Tr>::K\n}\n\npub fn b() -> u8 {\n    2\n}\n",
+        "mod util;\n\npub trait Tr {\n    const K: u8;\n}\n\nimpl Tr for u8 {\n    const K: u8 = 3;\n}\n\nfn top() -> u8 {\n    1\n}\n\nfn main() {\n    let _ = util::a();\n}\n",
+        "a",
+    );
+    assert!(child.contains("super::super::top()"), "{child}");
+    assert!(child.contains("super::b()"), "{child}");
+}
+
+#[test]
+fn format_string_captures_count_as_references() {
+    if Command::new("cargo").arg("--version").output().is_err() {
+        return;
+    }
+    let util = "const LIMIT: u8 = 3;\n\npub fn show() {\n    println!(\"{LIMIT} {{ESC}}\");\n}\n";
+    let child = split_compiles(
+        util,
+        "mod util;\n\nfn main() {\n    util::show();\n}\n",
+        "LIMIT",
+    );
+    assert!(child.contains("pub(super) const LIMIT"), "{child}");
+}
+
+#[test]
+fn format_captures_parse_names_and_width_args() {
+    let mut out = BTreeSet::new();
+    format_captures("\"{a} {b:?} {{c}} {:>w$} {0} {:.p$}\"", &mut out);
+    let got: Vec<&str> = out.iter().map(String::as_str).collect();
+    assert_eq!(got, ["a", "b", "p", "w"]);
+}

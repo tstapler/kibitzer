@@ -223,9 +223,35 @@ fn extractor_output_len(extractor: &str, repo: &TempRepo) -> Result<usize, Strin
             .map(|g| g.declarations.len())
             .map_err(|e| format!("{e:#}")),
         "type_edges" => Ok(model()?.type_edges.len()),
+        "rust_split_plan" => split_plan_edits(repo),
         "field_accesses" => Ok(model()?.field_accesses.len()),
         other => Err(format!("no extractor named `{other}` exists yet")),
     }
+}
+
+/// Edits the Rust `split_package` plan makes on the extractor repo (moves `A` out of `a.rs`).
+fn split_plan_edits(repo: &TempRepo) -> Result<usize, String> {
+    let model = crate::arch_model::build_model_from_files(
+        repo.root(),
+        repo.files(),
+        &crate::arch_model::PruneConfig::default(),
+    )
+    .map_err(|e| format!("model build failed: {e:#}"))?;
+    let package = model
+        .packages
+        .keys()
+        .find(|k| k.ends_with("::a"))
+        .ok_or("no module `a` in the Rust fixture model")?
+        .clone();
+    let file = crate::refactor_split_rust::module_file(&model, &package)
+        .ok_or("module `a` is not a single Rust file")?;
+    let partition = [crate::refactor_split::PartitionGroup {
+        name: "moved".into(),
+        symbols: vec!["A".into()],
+    }];
+    crate::refactor_split_rust::plan_edits(&model, repo.root(), &package, &file, &partition)
+        .map(|r| r.edits.len())
+        .map_err(|e| e.message)
 }
 
 fn check_reach(name: &str, table: Table, via: Reach, repo: &TempRepo) -> Result<(), String> {
@@ -548,7 +574,6 @@ fn deferred_rows_should_BeFlaggedUnapproved_When_OwnerHasNotApprovedThem() {
         "remove-middle-man",
         "remove-setting-method",
         "affected",
-        "split-refactor-ops",
     ] {
         let (_, r) = all_rows().find(|(_, r)| r.name == name).expect(name);
         assert!(
@@ -570,6 +595,29 @@ fn rust_parity_rows_should_BePlanned_When_BehaviorLandsInLaterStories() {
     let r = FEATURE_PARITY.iter().find(|r| r.name == name).expect(name);
     assert!(matches!(r.parity, RustParity::Planned { .. }), "{name}");
     assert!(DEFAULT_PARITY.iter().all(|d| d.name != name));
+}
+
+#[test]
+fn split_refactor_ops_should_BeSupportedByDefault_When_RustPlansLand() {
+    let r = FEATURE_PARITY
+        .iter()
+        .find(|r| r.name == "split-refactor-ops")
+        .expect("row");
+    assert!(
+        matches!(
+            r.parity,
+            RustParity::Supported {
+                via: Reach::ExtractorEmits("rust_split_plan")
+            }
+        ),
+        "{:?}",
+        r.parity
+    );
+    assert!(
+        RUST_FIXTURES
+            .iter()
+            .any(|(n, _)| *n == "split-refactor-ops")
+    );
 }
 
 #[test]

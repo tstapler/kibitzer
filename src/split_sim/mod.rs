@@ -292,7 +292,10 @@ fn assign(
         .iter()
         .any(|f| !f.to_string_lossy().ends_with(".go"))
     {
-        return Err("only Go packages are supported".into());
+        return Err(
+            "only Go packages are supported; for a Rust module use simulate_split and plan_split_refactor"
+                .into(),
+        );
     }
     if specs.len() < 2 {
         return Err("a split needs at least two parts".into());

@@ -31,6 +31,7 @@ pub(super) static RUST_FIXTURES: &[(&str, Fixture)] = &[
     ("list_supertypes", type_edges),
     ("list_subtypes", type_edges),
     ("hotspots", hotspots),
+    ("split-refactor-ops", split_refactor_ops),
     ("primitive-obsession-rust", primitive_obsession_rust),
     ("file-complexity-rust", file_complexity_rust),
     ("sentinel-return-rust", sentinel_return_rust),
@@ -514,6 +515,44 @@ fn hotspots() -> usize {
         Some(top) if top.file == "src/a.rs" => ranked.len(),
         _ => 0,
     }
+}
+
+/// Edits in a real Rust split plan: the child module file plus the rewritten original.
+fn split_refactor_ops() -> usize {
+    let repo = TempRepo::new(
+        "rust-parity-split-ops",
+        &[
+            CARGO,
+            ("src/lib.rs", "pub mod shapes;\n"),
+            (
+                "src/shapes.rs",
+                "pub struct Circle {\n    pub r: f64,\n}\n\nimpl Circle {\n    pub fn area(&self) -> f64 {\n        3.14 * self.r * self.r\n    }\n}\n\npub fn unit() -> f64 {\n    1.0\n}\n",
+            ),
+        ],
+    );
+    let model = crate::arch_model::build_model_from_files(
+        repo.root(),
+        repo.files(),
+        &crate::arch_model::PruneConfig::default(),
+    )
+    .expect("model builds");
+    let package = model
+        .packages
+        .keys()
+        .find(|k| k.ends_with("::shapes"))
+        .expect("shapes module")
+        .clone();
+    let partition = [crate::refactor_split::PartitionGroup {
+        name: "circle".into(),
+        symbols: vec!["Circle".into()],
+    }];
+    let sim = crate::refactor_split::simulate_split(&model, &package, &partition);
+    if !sim.feasible {
+        return 0;
+    }
+    let file = crate::refactor_split_rust::module_file(&model, &package).expect("one file");
+    crate::refactor_split_rust::plan_edits(&model, repo.root(), &package, &file, &partition)
+        .map_or(0, |r| r.edits.len())
 }
 
 fn model_check(name: &str, src: &str) -> usize {

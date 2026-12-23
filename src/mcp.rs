@@ -1799,7 +1799,7 @@ impl KibitzerServer {
 
     #[tool(
         description = "Plan a refactor without applying it. operation: \"split_package\" with \
-                        args {package, partition:[{name, symbols}]} (Go only; whole files move). \
+                        args {package, partition:[{name, symbols}]} (Go: whole files move to sub-packages; Rust: top-level items move to child modules and are re-exported). \
                         Persists the plan under the worktree's git dir and returns plan_id, \
                         staleness_token (HEAD), edits (capped), importers_touched, \
                         exported_surface_changes, verification_steps and touched_paths."
