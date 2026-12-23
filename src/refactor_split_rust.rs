@@ -111,9 +111,14 @@ struct Parsed {
     uses: Vec<UseDecl>,
     /// Identifiers of everything not an item (inline `mod`s, macros); belongs to the remainder.
     loose_idents: Idents,
+    /// Names the remainder defines outside item syntax: inline/`mod foo;` modules and
+    /// items declared inside top-level macro invocations (`thread_local!`, `lazy_static!`).
+    loose_defined: BTreeSet<String>,
 }
 
 struct UseDecl {
+    /// Leading attributes (`#[cfg(..)]`), one per line, so a gated import stays gated.
+    attrs: String,
     text: String,
 }
 
@@ -285,6 +290,7 @@ fn parse(source: String) -> Result<Parsed, RefactorError> {
     let mut uses = vec![];
     let mut taken_names = BTreeSet::new();
     let mut loose_idents = Idents::default();
+    let mut loose_defined = BTreeSet::new();
     let mut pending: Vec<Node> = vec![];
     let mut c = root.walk();
     for node in root.children(&mut c) {
@@ -329,7 +335,8 @@ fn parse(source: String) -> Result<Parsed, RefactorError> {
             }
             RustKind::ModItem => {
                 if let Some(n) = item_name(node, src) {
-                    taken_names.insert(n);
+                    taken_names.insert(n.clone());
+                    loose_defined.insert(n);
                 }
                 collect_idents(node, src, &mut loose_idents);
                 continue;
@@ -340,13 +347,22 @@ fn parse(source: String) -> Result<Parsed, RefactorError> {
                 if let Some(arg) = node.child_by_field_name("argument") {
                     use_leaves(arg, src, &mut leaves, &mut wildcard);
                     taken_names.extend(leaves.iter().cloned());
+                    let attrs = lead
+                        .iter()
+                        .filter(|n| RustKind::of(**n) == RustKind::AttributeItem)
+                        .map(|n| format!("{}\n", text(*n, src)))
+                        .collect();
                     uses.push(UseDecl {
+                        attrs,
                         text: rebase_use(arg, src),
                     });
                 }
                 continue;
             }
             _ => {
+                if kind == RustKind::MacroInvocation {
+                    macro_defined_names(node, src, &mut loose_defined);
+                }
                 collect_idents(node, src, &mut loose_idents);
                 continue;
             }
@@ -387,7 +403,43 @@ fn parse(source: String) -> Result<Parsed, RefactorError> {
         taken_names,
         uses,
         loose_idents,
+        loose_defined,
     })
+}
+
+/// Names declared inside a macro body: the identifier after `static`/`fn`/`struct`/... (skipping
+/// `ref`/`mut`), which covers `thread_local!` and `lazy_static!` without expanding the macro.
+fn macro_defined_names(node: Node, src: &str, out: &mut BTreeSet<String>) {
+    fn leaves<'t>(node: Node<'t>, out: &mut Vec<Node<'t>>) {
+        if node.child_count() == 0 {
+            out.push(node);
+        }
+        let mut c = node.walk();
+        for child in node.children(&mut c) {
+            leaves(child, out);
+        }
+    }
+    let mut toks = vec![];
+    leaves(node, &mut toks);
+    let mut armed = false;
+    for t in toks {
+        let w = text(t, src);
+        match w {
+            "static" | "const" | "fn" | "struct" | "enum" | "type" | "trait" | "union" | "mod" => {
+                armed = true
+            }
+            "ref" | "mut" => {}
+            _ if armed => {
+                if RustKind::of(t) == RustKind::Identifier
+                    || RustKind::of(t) == RustKind::TypeIdentifier
+                {
+                    out.insert(w.to_string());
+                }
+                armed = false;
+            }
+            _ => {}
+        }
+    }
 }
 
 /// The `use` argument as it must read inside a child module: `self::` becomes `super::`,
@@ -515,6 +567,7 @@ fn analyze(parsed: &Parsed, partition: &[PartitionGroup]) -> Result<Plan, Refact
             member_mentions[p].extend(it.idents.members.iter().cloned());
         }
     }
+    defined[partition.len()].extend(parsed.loose_defined.iter().cloned());
     mentions[partition.len()].extend(parsed.loose_idents.items.iter().cloned());
     member_mentions[partition.len()].extend(parsed.loose_idents.members.iter().cloned());
     let mut deps: BTreeMap<(usize, usize), BTreeSet<String>> = BTreeMap::new();
@@ -809,7 +862,7 @@ pub fn plan_edits(
         // Every parent `use` is copied: a trait imported only for its methods (`.context()`)
         // leaves no identifier to match, so unused ones are silenced instead of pruned.
         for u in &parsed.uses {
-            header.push_str(&format!("use {};\n", u.text));
+            header.push_str(&format!("{}use {};\n", u.attrs, u.text));
         }
         if !parsed.uses.is_empty() {
             header.insert_str(0, "#![allow(unused_imports)]\n");

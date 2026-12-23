@@ -149,6 +149,10 @@ compiled 10 and failed on benches/examples modules (now refused), and a second (
 compiled 20 and failed 10, from trait-only `use` imports the child did not copy, private items
 that sibling-file children reach through `crate::`/`super::`, and tuple-struct fields.
 
+Re-run after review fixes (cfg-gated `use` kept gated in the child; names from inline `mod`s and
+macro bodies such as `thread_local!` imported): identical counts, 27 compile, 0 fail. Both fixes are
+covered by end-to-end `cargo check` tests in `src/refactor_split_rust_tests.rs`.
+
 Low counts of "planned" are expected from a clean, reviewed corpus (ripgrep modules are small and
 tightly coupled, so most single-type moves are mutually dependent); they say little about
 the feature. The hand-built round trip is in the same test file: `simulate_split`, then

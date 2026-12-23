@@ -487,3 +487,49 @@ fn modules_outside_src_or_under_src_bin_are_refused() {
     assert!(layout_error(Path::new("examples/e.rs")).is_some());
     assert!(layout_error(Path::new("src/bin/tool.rs")).is_some());
 }
+
+/// Splits `S` out of a one-module crate whose `util.rs` is `util`, then `cargo check`s it.
+fn split_s_compiles(util: &str) -> String {
+    let dir = fixture();
+    std::fs::write(dir.join("src/util.rs"), util).unwrap();
+    std::fs::write(dir.join("src/main.rs"), "mod util;\n\nfn main() {}\n").unwrap();
+    run_git(&dir, &["commit", "-qam", "custom"]);
+    let m = model(&dir);
+    let group = vec![PartitionGroup {
+        name: "grp".into(),
+        symbols: vec!["S".into()],
+    }];
+    let p = plan_split(&m, &dir, &package_key(&m), &group).unwrap();
+    let out = apply(&dir, &p.plan_id).unwrap();
+    assert!(
+        out.applied && !out.rolled_back,
+        "{}",
+        out.verification.output
+    );
+    std::fs::read_to_string(dir.join("src/util/grp.rs")).unwrap()
+}
+
+#[test]
+fn cfg_gated_use_keeps_its_attribute_in_the_child() {
+    if Command::new("cargo").arg("--version").output().is_err() {
+        return;
+    }
+    let child = split_s_compiles(
+        "#[cfg(windows)]\nuse std::os::windows::ffi::OsStrExt;\n\npub struct S;\n",
+    );
+    assert!(
+        child.contains("#[cfg(windows)]\nuse std::os::windows::ffi::OsStrExt;"),
+        "{child}"
+    );
+}
+
+#[test]
+fn names_from_inline_mods_and_macros_are_imported_by_moved_items() {
+    if Command::new("cargo").arg("--version").output().is_err() {
+        return;
+    }
+    let child = split_s_compiles(
+        "use std::cell::Cell;\n\nmod inner {\n    pub fn q() -> i32 {\n        1\n    }\n}\n\nthread_local! {\n    static T: Cell<i32> = Cell::new(0);\n}\n\npub struct S;\n\nimpl S {\n    pub fn f(&self) -> i32 {\n        T.with(|t| t.get()) + inner::q()\n    }\n}\n",
+    );
+    assert!(child.contains("inner") && child.contains("T"), "{child}");
+}
