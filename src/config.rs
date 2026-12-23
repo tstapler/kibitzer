@@ -423,7 +423,7 @@ pub fn unknown_name_warnings(config: &Config) -> Vec<String> {
         } else if planned.contains(&name) {
             format!(
                 "warning: .kibitzer/inspect.json names \"{name}\", which is planned for Rust (see {}) and not built yet; it has no effect",
-                crate::rust_parity::UMBRELLA_REF
+                crate::rust_parity::planned_issue(name).unwrap_or("the Rust parity docs")
             )
         } else {
             let hint = nearest_name(name, &known)
