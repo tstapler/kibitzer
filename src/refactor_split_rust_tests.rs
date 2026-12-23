@@ -490,14 +490,19 @@ fn modules_outside_src_or_under_src_bin_are_refused() {
 
 /// Splits `S` out of a one-module crate whose `util.rs` is `util`, then `cargo check`s it.
 fn split_s_compiles(util: &str) -> String {
+    split_compiles(util, "mod util;\n\nfn main() {}\n", "S")
+}
+
+/// Like `split_s_compiles` with a custom `main.rs` and the moved symbol named `symbol`.
+fn split_compiles(util: &str, main: &str, symbol: &str) -> String {
     let dir = fixture();
     std::fs::write(dir.join("src/util.rs"), util).unwrap();
-    std::fs::write(dir.join("src/main.rs"), "mod util;\n\nfn main() {}\n").unwrap();
+    std::fs::write(dir.join("src/main.rs"), main).unwrap();
     run_git(&dir, &["commit", "-qam", "custom"]);
     let m = model(&dir);
     let group = vec![PartitionGroup {
         name: "grp".into(),
-        symbols: vec!["S".into()],
+        symbols: vec![symbol.into()],
     }];
     let p = plan_split(&m, &dir, &package_key(&m), &group).unwrap();
     let out = apply(&dir, &p.plan_id).unwrap();
@@ -532,4 +537,40 @@ fn names_from_inline_mods_and_macros_are_imported_by_moved_items() {
         "use std::cell::Cell;\n\nmod inner {\n    pub fn q() -> i32 {\n        1\n    }\n}\n\nthread_local! {\n    static T: Cell<i32> = Cell::new(0);\n}\n\npub struct S;\n\nimpl S {\n    pub fn f(&self) -> i32 {\n        T.with(|t| t.get()) + inner::q()\n    }\n}\n",
     );
     assert!(child.contains("inner") && child.contains("T"), "{child}");
+}
+
+#[test]
+fn self_and_super_paths_in_moved_bodies_are_rebased() {
+    if Command::new("cargo").arg("--version").output().is_err() {
+        return;
+    }
+    let child = split_compiles(
+        "pub fn a() -> u8 {\n    super::top() + self::b() + <u8 as super::Tr>::K\n}\n\npub fn b() -> u8 {\n    2\n}\n",
+        "mod util;\n\npub trait Tr {\n    const K: u8;\n}\n\nimpl Tr for u8 {\n    const K: u8 = 3;\n}\n\nfn top() -> u8 {\n    1\n}\n\nfn main() {\n    let _ = util::a();\n}\n",
+        "a",
+    );
+    assert!(child.contains("super::super::top()"), "{child}");
+    assert!(child.contains("super::b()"), "{child}");
+}
+
+#[test]
+fn format_string_captures_count_as_references() {
+    if Command::new("cargo").arg("--version").output().is_err() {
+        return;
+    }
+    let util = "const LIMIT: u8 = 3;\n\npub fn show() {\n    println!(\"{LIMIT} {{ESC}}\");\n}\n";
+    let child = split_compiles(
+        util,
+        "mod util;\n\nfn main() {\n    util::show();\n}\n",
+        "LIMIT",
+    );
+    assert!(child.contains("pub(super) const LIMIT"), "{child}");
+}
+
+#[test]
+fn format_captures_parse_names_and_width_args() {
+    let mut out = BTreeSet::new();
+    format_captures("\"{a} {b:?} {{c}} {:>w$} {0} {:.p$}\"", &mut out);
+    let got: Vec<&str> = out.iter().map(String::as_str).collect();
+    assert_eq!(got, ["a", "b", "p", "w"]);
 }

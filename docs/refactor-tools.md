@@ -163,6 +163,10 @@ What the plan does to visibility, and reports in `exported_surface_changes`:
   part of the module, or a module nested under it (which sees the parent's private items), names it.
 - Tuple-struct fields widen together with the struct's name.
 
+Inside a moved item, a leading `self::` is rewritten to `super::` and a leading `super::` to
+`super::super::` (paths inside nested inline `mod`s are left alone), and names read through
+inline format captures (`println!("{LIMIT}")`, `{:w$}`) count as references.
+
 `simulate_split` is feasible when the partition is valid and no two parts depend on each other.
 References are found by identifier name, not type resolution, so a local variable that shadows a
 moved name can add a spurious dependency; a mutual dependency is reported as

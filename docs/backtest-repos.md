@@ -153,6 +153,8 @@ Re-run after review fixes (cfg-gated `use` kept gated in the child; names from i
 macro bodies such as `thread_local!` imported): identical counts, 27 compile, 0 fail. Both fixes are
 covered by end-to-end `cargo check` tests in `src/refactor_split_rust_tests.rs`.
 
+Re-run after rebasing `self::`/`super::` paths in moved bodies and counting format-string captures as references: identical counts (228/90/126), 27 compile, 0 fail, so neither bug fired on ripgrep; both are covered by end-to-end tests.
+
 Low counts of "planned" are expected from a clean, reviewed corpus (ripgrep modules are small and
 tightly coupled, so most single-type moves are mutually dependent); they say little about
 the feature. The hand-built round trip is in the same test file: `simulate_split`, then

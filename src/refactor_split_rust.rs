@@ -96,6 +96,8 @@ struct Item {
     /// applied only if the member's name is referenced from another part.
     widen: Vec<(usize, String, String)>,
     idents: Idents,
+    /// `self::`/`super::` path rewrites needed once the item lives one module deeper.
+    rebase: Vec<(usize, usize, String)>,
     /// Offset of the item keyword itself (after attributes and doc comments).
     node_start: usize,
     /// Set when the item's visibility (`pub(super)`, `pub(in ..)`) cannot move to a child module.
@@ -147,11 +149,88 @@ fn collect_idents(node: Node, src: &str, out: &mut Idents) {
             out.members.insert(text(node, src).to_string());
         }
         _ => {
+            if node.kind() == "string_literal" && in_token_tree(node) {
+                format_captures(text(node, src), &mut out.items);
+            }
             let mut c = node.walk();
             for child in node.children(&mut c) {
                 collect_idents(child, src, out);
             }
         }
+    }
+}
+
+fn in_token_tree(node: Node) -> bool {
+    let mut cur = node.parent();
+    while let Some(p) = cur {
+        if p.kind() == "token_tree" {
+            return true;
+        }
+        cur = p.parent();
+    }
+    false
+}
+
+/// Names a format string reads implicitly: `{name}`, `{name:?}`, `{:w$}`, `{:.prec$}`.
+/// Over-approximates for non-format macros, which only adds a harmless dependency.
+fn format_captures(lit: &str, out: &mut BTreeSet<String>) {
+    let ident_at = |s: &str| -> String {
+        s.chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+            .collect()
+    };
+    let mut rest = lit;
+    while let Some(i) = rest.find('{') {
+        rest = &rest[i + 1..];
+        if let Some(r) = rest.strip_prefix('{') {
+            rest = r;
+            continue;
+        }
+        let end = rest.find('}').unwrap_or(rest.len());
+        let spec = &rest[..end];
+        let (arg, fmt) = spec.split_once(':').unwrap_or((spec, ""));
+        let name = ident_at(arg.trim());
+        if name.chars().next().is_some_and(|c| !c.is_ascii_digit()) {
+            out.insert(name);
+        }
+        for (j, _) in fmt.match_indices('$') {
+            let before = &fmt[..j];
+            let start = before
+                .rfind(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+                .map_or(0, |k| k + 1);
+            let name = &before[start..];
+            if name.chars().next().is_some_and(|c| !c.is_ascii_digit()) {
+                out.insert(name.to_string());
+            }
+        }
+        rest = &rest[end..];
+    }
+}
+
+/// Edits (offset, bytes deleted, replacement) that make `self::`/`super::` paths inside a moved
+/// item read correctly one module deeper. Nested inline `mod`s keep their own meaning.
+fn collect_rebases(node: Node, src: &str, out: &mut Vec<(usize, usize, String)>) {
+    if node.kind() == "mod_item" {
+        return;
+    }
+    if node.child_count() == 0 {
+        let word = text(node, src);
+        let leftmost = !src[..node.start_byte()].trim_end().ends_with("::");
+        if matches!(word, "self" | "super")
+            && leftmost
+            && src[node.end_byte()..].trim_start().starts_with("::")
+        {
+            if word == "self" {
+                out.push((node.start_byte(), 4, "super".to_string()));
+            } else {
+                out.push((node.start_byte(), 0, "super::".to_string()));
+            }
+        }
+        return;
+    }
+    let mut c = node.walk();
+    for child in node.children(&mut c) {
+        collect_rebases(child, src, out);
     }
 }
 
@@ -380,6 +459,8 @@ fn parse(source: String) -> Result<Parsed, RefactorError> {
         }
         let mut idents = Idents::default();
         collect_idents(node, src, &mut idents);
+        let mut rebase = vec![];
+        collect_rebases(node, src, &mut rebase);
         let start = lead.first().map_or(node.start_byte(), |n| n.start_byte());
         if let Some(n) = &name {
             taken_names.insert(n.clone());
@@ -393,6 +474,7 @@ fn parse(source: String) -> Result<Parsed, RefactorError> {
             cfg_gated,
             widen,
             idents,
+            rebase,
             node_start: node.start_byte(),
             bad_vis,
         });
@@ -742,15 +824,15 @@ fn child_dir(file: &Path) -> PathBuf {
     }
 }
 
-fn apply_insertions(src: &str, range: (usize, usize), ins: &[(usize, String)]) -> String {
+fn apply_insertions(src: &str, range: (usize, usize), ins: &[(usize, usize, String)]) -> String {
     let mut out = String::new();
     let mut at = range.0;
-    let mut sorted: Vec<&(usize, String)> = ins.iter().collect();
-    sorted.sort_by_key(|(pos, _)| *pos);
-    for (pos, text) in sorted {
+    let mut sorted: Vec<&(usize, usize, String)> = ins.iter().collect();
+    sorted.sort_by_key(|(pos, _, _)| *pos);
+    for (pos, del, text) in sorted {
         out.push_str(&src[at..*pos]);
         out.push_str(text);
-        at = *pos;
+        at = *pos + del;
     }
     out.push_str(&src[at..range.1]);
     out
@@ -834,11 +916,11 @@ pub fn plan_edits(
                         .filter(|p| *p != gi)
                         .any(|p| plan.member_mentions[p].contains(name))
             };
-            let mut ins: Vec<(usize, String)> = vec![];
+            let mut ins: Vec<(usize, usize, String)> = it.rebase.clone();
             if let Some(name) = &it.name {
                 let widen_top = it.vis == Vis::Private && others_mention(name);
                 if widen_top {
-                    ins.push((it.node_start, "pub(super) ".to_string()));
+                    ins.push((it.node_start, 0, "pub(super) ".to_string()));
                     surface.push(format!("`{name}` widened from private to pub(super)"));
                 }
             }
@@ -849,7 +931,7 @@ pub fn plan_edits(
                     others_mention_member(member)
                 };
                 if used {
-                    ins.push((*pos, text.clone()));
+                    ins.push((*pos, 0, text.clone()));
                     surface.push(format!(
                         "member `{}.{member}` widened from private to pub(super)",
                         it.owner
