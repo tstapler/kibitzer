@@ -156,6 +156,20 @@ impl Language {
             .find(|lang| lang.extensions().contains(&ext))
     }
 
+    /// Parses a user-supplied language name: the variant name or a file extension
+    /// (`ts`, `js`, `jsx`, `py`, `rs`, ...), case-insensitive, plus `golang`.
+    pub(crate) fn from_name(name: &str) -> Option<Language> {
+        let lower = name.to_ascii_lowercase();
+        if lower == "golang" {
+            return Some(Language::Go);
+        }
+        Self::ALL
+            .iter()
+            .copied()
+            .find(|l| format!("{l:?}").eq_ignore_ascii_case(&lower))
+            .or_else(|| Self::from_extension(&lower))
+    }
+
     /// False for languages the architecture model cannot extract symbols from (shell scripts
     /// would otherwise appear as empty packages and parse-error noise).
     pub(crate) fn has_symbol_extraction(self) -> bool {

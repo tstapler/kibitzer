@@ -51,3 +51,38 @@ fn language_rust_hides_other_language_checks_and_keeps_agnostic() {
     );
     assert!(rust_names.len() < all_names.len());
 }
+
+#[test]
+fn language_aliases_match_canonical_names() {
+    let dir = TestDir::new("kibitzer-list-lang-alias-");
+    for (alias, canonical) in [
+        ("ts", "TypeScript"),
+        ("js", "JavaScript"),
+        ("jsx", "JavaScript"),
+        ("py", "Python"),
+        ("golang", "Go"),
+        ("rs", "Rust"),
+    ] {
+        assert_eq!(
+            list(&dir, &["--language", alias]),
+            list(&dir, &["--language", canonical]),
+            "alias {alias:?} should behave like {canonical:?}"
+        );
+    }
+}
+
+#[test]
+fn unknown_language_is_an_error_listing_valid_names() {
+    let dir = TestDir::new("kibitzer-list-lang-unknown-");
+    let out = Command::new(env!("CARGO_BIN_EXE_kibitzer"))
+        .current_dir(&dir)
+        .args(["check", "list", "--language", "foo"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("unknown language \"foo\""), "{stderr}");
+    for name in ["Go", "TypeScript", "Python", "Rust"] {
+        assert!(stderr.contains(name), "{stderr}");
+    }
+}

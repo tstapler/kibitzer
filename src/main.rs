@@ -548,12 +548,10 @@ fn enabled_checker_names() -> Vec<String> {
     checks.into_iter().filter_map(|c| c.checker).collect()
 }
 
-/// The Rust coverage section for `check list` over the effective config of the working
-/// directory (built-in defaults when the config fails to load, as `enabled_checker_names`).
-/// True when `checker` applies to `wanted` (case-insensitive) or to no particular language.
+/// True when `checker` applies to `wanted` or to no particular language.
 /// A checker's parse `language()` is `None` for text-only checks like `go-file-size`, so its
 /// target language is also read from the file extensions its globs name.
-fn checker_targets_language(checker: &dyn checker::Checker, wanted: &str) -> bool {
+fn checker_targets_language(checker: &dyn checker::Checker, wanted: checker::Language) -> bool {
     let mut targeted = checker.language().into_iter().collect::<Vec<_>>();
     targeted.extend(
         checker
@@ -563,12 +561,11 @@ fn checker_targets_language(checker: &dyn checker::Checker, wanted: &str) -> boo
             .filter_map(|g| g.rsplit_once("*.").map(|(_, ext)| ext))
             .filter_map(checker::Language::from_extension),
     );
-    targeted.is_empty()
-        || targeted
-            .iter()
-            .any(|l| format!("{l:?}").eq_ignore_ascii_case(wanted))
+    targeted.is_empty() || targeted.contains(&wanted)
 }
 
+/// The Rust coverage section for `check list` over the effective config of the working
+/// directory (built-in defaults when the config fails to load, as `enabled_checker_names`).
 fn rust_coverage_section(language: Option<&str>, status: Option<&str>) -> Option<String> {
     rust_coverage_section_in(&rust_coverage::cwd_root(), language, status)
 }
@@ -742,9 +739,8 @@ fn main() -> Result<ExitCode> {
                     };
                     (c, cwd.clone())
                 });
-                if !language
-                    .as_deref()
-                    .is_some_and(|l| l.eq_ignore_ascii_case(rust_coverage::LANGUAGE_RUST))
+                if language.as_deref().and_then(checker::Language::from_name)
+                    != Some(checker::Language::Rust)
                 {
                     eprintln!("kibitzer: --json needs --language rust");
                     return Ok(ExitCode::from(2));
@@ -763,6 +759,25 @@ fn main() -> Result<ExitCode> {
             CheckCommand::List {
                 language, status, ..
             } => {
+                let wanted = match language
+                    .as_deref()
+                    .map(|l| (l, checker::Language::from_name(l)))
+                {
+                    Some((raw, None)) => {
+                        let valid: Vec<String> = checker::Language::ALL
+                            .iter()
+                            .map(|l| format!("{l:?}"))
+                            .collect();
+                        eprintln!(
+                            "kibitzer: unknown language \"{raw}\"; valid: {}",
+                            valid.join(", ")
+                        );
+                        return Ok(ExitCode::from(2));
+                    }
+                    other => other.and_then(|(_, l)| l),
+                };
+                // Canonical name so aliases like `rs` reach the Rust coverage section.
+                let language = wanted.map(|l| format!("{l:?}"));
                 let enabled = enabled_checker_names();
                 for checker in checker::registry() {
                     let language_name = checker
@@ -770,7 +785,7 @@ fn main() -> Result<ExitCode> {
                         .map(|l| format!("{l:?}"))
                         .unwrap_or_else(|| "any".to_string());
                     // `--language` narrows to that language plus language-agnostic checks.
-                    if let Some(wanted) = language.as_deref()
+                    if let Some(wanted) = wanted
                         && !checker_targets_language(checker.as_ref(), wanted)
                     {
                         continue;
