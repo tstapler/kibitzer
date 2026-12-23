@@ -283,11 +283,45 @@ impl Scan<'_> {
         while let Some(n) = cur {
             match RustKind::of(n) {
                 RustKind::ClosureExpression => return None,
-                RustKind::FunctionItem => return self.constructor_type(n),
+                RustKind::FunctionItem => {
+                    let ty = self.constructor_type(n)?;
+                    let receiver = field_expr.child_by_field_name("value")?;
+                    return self.is_local_of_type(n, receiver, &ty).then_some(ty);
+                }
                 _ => cur = n.parent(),
             }
         }
         None
+    }
+
+    /// True when `receiver` is a local bound only by `let x = Type { .. }` / `Type::..(..)` (or
+    /// `Self`) in `function`; parameters and unknown bindings could be another type.
+    fn is_local_of_type(&self, function: Node, receiver: Node, ty: &str) -> bool {
+        if RustKind::of(receiver) != RustKind::Identifier {
+            return false;
+        }
+        let name = self.text(receiver);
+        let mut bindings = Vec::new();
+        collect_lets(function, self.source, name, &mut bindings);
+        !bindings.is_empty()
+            && bindings.iter().all(|value| {
+                let head = match RustKind::of(*value) {
+                    RustKind::StructExpression => value
+                        .child_by_field_name("name")
+                        .map(|n| strip_generics(self.text(n))),
+                    RustKind::CallExpression => {
+                        value.child_by_field_name("function").and_then(|f| {
+                            let path = strip_generics(self.text(f));
+                            path.split("::")
+                                .next()
+                                .filter(|_| path.contains("::"))
+                                .map(str::to_string)
+                        })
+                    }
+                    _ => None,
+                };
+                head.is_some_and(|h| h == ty || h == "Self")
+            })
     }
 
     fn constructor_type(&self, function: Node) -> Option<String> {
@@ -301,6 +335,23 @@ impl Scan<'_> {
             return None;
         }
         self.inherent_impl_type(function)
+    }
+}
+
+/// Initializers of every `let name = ..` under `node`; a `let` with no initializer is
+/// recorded as the declaration itself so it never matches a constructor expression.
+fn collect_lets<'t>(node: Node<'t>, source: &str, name: &str, out: &mut Vec<Node<'t>>) {
+    if RustKind::of(node) == RustKind::LetDeclaration
+        && let Some(pattern) = node.child_by_field_name("pattern")
+        && pattern
+            .utf8_text(source.as_bytes())
+            .is_ok_and(|t| t == name)
+    {
+        out.push(node.child_by_field_name("value").unwrap_or(node));
+    }
+    let mut cursor = node.walk();
+    for child in node.children(&mut cursor) {
+        collect_lets(child, source, name, out);
     }
 }
 
@@ -446,6 +497,13 @@ mod tests {
     fn is_silent_when_a_constructor_of_another_type_calls_it() {
         let src = imp("")
             + "pub struct Other;\nimpl Other {\n    pub fn new(c: &mut Conn) -> Self { c.set_name(String::new()); Other }\n}\n";
+        assert!(run(&src).is_empty());
+    }
+
+    #[test]
+    fn is_silent_when_the_constructor_calls_the_setter_on_another_type() {
+        let src = imp("")
+            + "impl Conn {\n    pub fn new(mut o: Other) -> Conn { o.set_name(String::new()); Conn { name: String::new(), n: 0 } }\n}\npub struct Other { name: String }\nimpl Other {\n    pub fn set_name(&mut self, v: String) { self.name = v; }\n}\n";
         assert!(run(&src).is_empty());
     }
 

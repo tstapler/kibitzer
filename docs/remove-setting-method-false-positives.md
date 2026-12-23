@@ -51,6 +51,7 @@ their defects in review. The case rests on three things.
 | `new_name(&mut self)` calling it (has a `self`, so not a constructor) | Silent |
 | Constructor of a different type calls it | Silent |
 | Same-named setter on another type called elsewhere | Silent (suppressed by name) |
+| Constructor calls the setter on a parameter or any local not built as `Type { .. }` / `Type::..(..)` / `Self` (so it may be another type) | Silent (receiver must be a local of the impl type) |
 | Setter in `#[cfg(test)]`, a call from test code, names `reset_name`, `settle`, `set_` | Silent |
 
 **(b) Corpus** (release build, `kibitzer check architecture remove-setting-method-rust <repo>`,
