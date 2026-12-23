@@ -58,6 +58,7 @@ mod mcp_bridge;
 mod mcp_socket;
 mod mermaid;
 mod middle_man;
+mod misplaced_private_symbol;
 mod node_kind;
 mod parameter_object;
 mod plugin;

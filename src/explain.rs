@@ -37,6 +37,7 @@ const FALSE_POSITIVE_DOCS: &[&str] = &[
     "lost-error-cause-rust",
     "package-size-rust",
     "markdown-link-integrity",
+    "misplaced-private-symbol",
     "parameter-object",
     "primitive-obsession-rust",
     "pull-up-constructor-body",

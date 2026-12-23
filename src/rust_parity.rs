@@ -382,6 +382,10 @@ pub static NON_DEFAULT_PARITY: &[ParityRow] = &[
         "The `dead_code` rustc lint already reports unused private items.",
     ),
     not_applicable(
+        "misplaced-private-symbol",
+        "Go-only: it reads call-graph edges, which the model does not extract for Rust.",
+    ),
+    not_applicable(
         "go-package-focus",
         "Measures Go package build cost, which has no equivalent in Cargo crates and modules.",
     ),

@@ -705,6 +705,7 @@ Registered checks that no default entry runs.
 | `remove-setting-method` | Planned-unapproved | (see #229) | no |
 | `feature-envy` | Planned-unapproved | (see #230) | no |
 | `unreferenced-private-symbol` | Not applicable for Rust | (reason: The `dead_code` rustc lint already reports unused private items.) | n/a |
+| `misplaced-private-symbol` | Not applicable for Rust | (reason: Go-only: it reads call-graph edges, which the model does not extract for Rust.) | n/a |
 | `go-package-focus` | Not applicable for Rust | (reason: Measures Go package build cost, which has no equivalent in Cargo crates and modules.) | n/a |
 | `split-loop-go` | Not applicable for Rust | (reason: Applies to Go files only; Rust files use `split-loop-rust`.) | n/a |
 | `test-no-assertion-go` | Not applicable for Rust | (reason: Applies to Go files only; Rust files use `test-no-assertion-rust`.) | n/a |
@@ -829,6 +830,7 @@ check serves every language.
 | `remove-setting-method` | same name | not yet available |
 | `feature-envy` | same name | not yet available |
 | `unreferenced-private-symbol` | (no Rust equivalent) | not yet available |
+| `misplaced-private-symbol` | (no Rust equivalent) | not yet available |
 | `go-package-focus` | (no Rust equivalent) | not yet available |
 | `primitive-obsession-rust` | same name | opt-in |
 | `file-complexity-rust` | same name | default |
