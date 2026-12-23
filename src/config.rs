@@ -1115,6 +1115,7 @@ fn rust_checks() -> Vec<Check> {
         native_check("file-complexity-rust", Severity::Advisory, &["**/*.rs"]),
         native_check("rust-ignored-error", Severity::Advisory, &["**/*.rs"]),
         whole_repo_check("feature-envy-rust", "feature-envy-rust"),
+        whole_repo_check("remove-setting-method-rust", "remove-setting-method-rust"),
     ]
 }
 

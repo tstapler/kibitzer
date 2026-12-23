@@ -1,6 +1,6 @@
 # Rust check parity
 
-Last verified: 2026-12-22
+Last verified: 2026-12-23
 
 Which kibitzer checks serve a Rust project, which do not apply to Rust and why, and which are
 planned. The tables are generated from `src/rust_parity.rs`, and `cargo test rust_parity` fails
@@ -651,6 +651,7 @@ that still needs the owner's approval.
 | `java-file-size` | Not applicable for Rust | (reason: Applies to Java files only; Rust files use `rust-file-size`.) | n/a |
 | `kotlin-file-size` | Not applicable for Rust | (reason: Applies to Kotlin files only; Rust files use `rust-file-size`.) | n/a |
 | `rust-file-size` | Supported |  | n/a |
+| `remove-setting-method-rust` | Supported |  | n/a |
 | `bash-file-size` | Not applicable for Rust | (reason: Applies to shell scripts only; Rust files use `rust-file-size`.) | n/a |
 | `syntax-rules-go` | Not applicable for Rust | (reason: Applies to Go files only; Rust files use `syntax-rules-rust`.) | n/a |
 | `syntax-rules-typescript` | Not applicable for Rust | (reason: Applies to TypeScript files only; Rust files use `syntax-rules-rust`.) | n/a |
@@ -703,7 +704,7 @@ Registered checks that no default entry runs.
 | `isp-fat-interface` | Planned-unapproved | (see #226) | no |
 | `single-call-site-delegation` | Planned-unapproved | (see #227) | no |
 | `remove-middle-man` | Planned-unapproved | (see #228) | no |
-| `remove-setting-method` | Planned-unapproved | (see #229) | no |
+| `remove-setting-method` | Supported |  | n/a |
 | `feature-envy` | Supported |  | n/a |
 | `unreferenced-private-symbol` | Not applicable for Rust | (reason: The `dead_code` rustc lint already reports unused private items.) | n/a |
 | `go-package-focus` | Not applicable for Rust | (reason: Measures Go package build cost, which has no equivalent in Cargo crates and modules.) | n/a |
@@ -805,6 +806,7 @@ check serves every language.
 | `go-package-size` | `package-size-rust` | opt-in |
 | `parameter-object` | `parameter-object-rust` | opt-in |
 | `rust-file-size` | same name | default |
+| `remove-setting-method-rust` | same name | default |
 | `syntax-rules-rust` | same name | default |
 | `comment-quality-rust` | same name | default |
 | `duplicate-code-fuzzy` | same name | opt-in |
@@ -828,7 +830,7 @@ check serves every language.
 | `isp-fat-interface` | same name | not yet available |
 | `single-call-site-delegation` | same name | not yet available |
 | `remove-middle-man` | same name | not yet available |
-| `remove-setting-method` | same name | not yet available |
+| `remove-setting-method` | `remove-setting-method-rust` | default |
 | `feature-envy` | `feature-envy-rust` | default |
 | `unreferenced-private-symbol` | (no Rust equivalent) | not yet available |
 | `go-package-focus` | (no Rust equivalent) | not yet available |
@@ -891,7 +893,7 @@ its `impl` is matched when its name is unique.
 | `extract_superclass.rs` | Fires only under `extract-superclass-rust`; `extract-superclass` filters to `.go`. |
 | `architecture_checks.rs` (`lcom`) | Inert: filters methods to `.go`. |
 | `feature_envy.rs`, `extract_class.rs`, `encapsulate_variable.rs`, `go_package_focus.rs`, `split_sim/sections.rs` | Inert: each selects Go files or packages first. |
-| `remove_setting_method.rs` | Skips `.rs` explicitly; Rust has no call edges to vet a setter's callers. |
+| `remove_setting_method.rs` | The Go checker skips `.rs`: Rust has no call edges to vet a setter's callers. `remove-setting-method-rust` (`remove_setting_method/rust.rs`) reads the `.rs` sources itself, not `field_accesses`, and is on by default. |
 | `remove_subclass.rs`, `push_down_field.rs` | Inert: they need `Extends` edges between types. |
 | `arch_export.rs` | Fires: Rust exports now include `field_accesses`. |
 
@@ -905,7 +907,7 @@ read or written through `self`, 40 were recorded (recall 89%, bar 80%) and nothi
 
 ## What changed
 
-One dated entry per check promoted from opt-in to default, newest first.
+One dated entry per check turned on by default for Rust, newest first.
 
 ### 2026-12-23: `feature-envy-rust` is now on by default for Rust (v0.1.34)
 
@@ -917,6 +919,20 @@ One dated entry per check promoted from opt-in to default, newest first.
   false-positive problem (not a measured rate): [feature-envy-false-positives](feature-envy-false-positives.md).
 - **Turn it off**: `kibitzer check disable feature-envy-rust`, or a `!glob` in its `scope`.
 - **Promotion commit**: `feat(rust): promote feature-envy-rust to a Rust default`.
+
+### 2026-12-23: `remove-setting-method-rust` is now on by default for Rust (v0.1.34)
+
+- **What changed**: new check, on from its first release (it was never opt-in). It reports a
+  crate-private `set_<field>(&mut self, v)` whose whole body is `self.<field> = v` and whose only
+  callers are the type's constructors (`new`, `new_*`, `with_*`, `from_*`, `default`).
+- **Why**: owner decision 2026-12-23 that a public-corpus count is not the bar for a check whose
+  true positives are rare; the hand-built positive and negative examples, the corpus run
+  (0 findings on ripgrep, deno and servo, 7 candidate setters all correctly silent) and the
+  absence of any demonstrated false positive are recorded in
+  [remove-setting-method-false-positives.md](remove-setting-method-false-positives.md).
+  ADR-006's 30-finding sample was not applied.
+- **Turn it off**: `kibitzer check disable remove-setting-method-rust`, or a `!glob` in its `scope`.
+- **Promotion commit**: `feat(rust): add remove-setting-method-rust, on by default`.
 
 Demoted on 2026-12-22, from default to opt-in, for missing ADR-006's bar (at least 30 sampled
 findings across 2 repos, Wilson 95% upper bound of 40% or less): `split-loop-rust`,
@@ -962,6 +978,8 @@ Conventions:
   the ADR-006 30-finding sample is not required. Evidence is hand-built positives and negatives,
   honestly triaged corpus findings and a false-positive rate that is not shown to be bad
   ([feature-envy-false-positives](feature-envy-false-positives.md)).
+  Reversed for `remove-setting-method` (owner approval 2026-12-23, issue #229): it is built as
+  `remove-setting-method-rust` and on by default; the other 7 rows are unchanged.
 - D1 (umbrella issue `Rust check parity: tracking`): approved; the issue is
   [#184](https://github.com/tstapler/kibitzer/issues/184), now closed. The code constant
   `UMBRELLA_ISSUE` was removed; each `Planned` row carries its own issue.

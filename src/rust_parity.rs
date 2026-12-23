@@ -3,7 +3,7 @@
 //! (reachability by `Reach`, a firing fixture, a registered name, a documented row).
 
 /// Bumped on every change to the tables below; `docs/rust-parity.md` must carry the same date.
-pub const TABLE_LAST_VERIFIED: &str = "2026-12-22";
+pub const TABLE_LAST_VERIFIED: &str = "2026-12-23";
 
 /// The closed label set shared by the doc and (from Story 1.8) the tool output.
 pub const STATUS_LABELS: [&str; 8] = [
@@ -262,6 +262,7 @@ pub static DEFAULT_PARITY: &[ParityRow] = &[
         "Applies to Kotlin files only; Rust files use `rust-file-size`.",
     ),
     supported("rust-file-size", Reach::ScopeGlob),
+    supported("remove-setting-method-rust", Reach::ScopeGlob),
     other_language(
         "bash-file-size",
         "Applies to shell scripts only; Rust files use `rust-file-size`.",
@@ -376,7 +377,11 @@ pub static NON_DEFAULT_PARITY: &[ParityRow] = &[
     unapproved("isp-fat-interface", "#226"),
     unapproved("single-call-site-delegation", "#227"),
     unapproved("remove-middle-man", "#228"),
-    unapproved("remove-setting-method", "#229"),
+    supported(
+        "remove-setting-method",
+        Reach::Sibling("remove-setting-method-rust"),
+    )
+    .rust("remove-setting-method-rust"),
     supported("feature-envy", Reach::Sibling("feature-envy-rust")).rust("feature-envy-rust"),
     not_applicable(
         "unreferenced-private-symbol",
