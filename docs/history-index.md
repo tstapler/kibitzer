@@ -13,9 +13,10 @@ running `git log`. `architecture hotspots` is the first consumer.
   diverged branch) the index is rebuilt, so alternating between diverged branches costs a
   full rebuild each time. Deepening a shallow clone also rebuilds (the `.git/shallow` hash is
   in the header).
-- **Order:** "recent N" is the N newest by committer time; equal-second commits keep
-  insertion order, which for a cold build is `git log`'s. Under clock skew the window edge can
-  still differ from `git log -n N`.
+- **Order:** "recent N" is the N newest by committer time. Equal-second commits keep
+  insertion order, which for a cold build is `git log`'s. Two caveats at the window edge: under
+  clock skew, and for equal-second commits on merged branches, a warm (incrementally extended)
+  index can order the tie differently from a cold build or `git log -n N`, by about one commit.
 - **Cost model:** the first run reads the whole history even for a small `--limit` (the old
   path read only `-n limit`); later runs read only new commits. On a 150k-commit repo the
   correctness reviewer measured a 6.5 s cold build and 0.5 s warm.
@@ -26,8 +27,10 @@ running `git log`. `architecture hotspots` is the first consumer.
   CLI-only allowlist in `git_cmd.rs`, and a test fails if any module other than `hotspots.rs`
   calls `HistoryIndex::open`. A hook or daemon consumer must read the cache without refreshing
   it.
-- **Filenames:** `core.quotepath=off`; names that git still quotes (a quote, backslash or
-  newline in the path) are stored in git's quoted form.
+- **Filenames:** `core.quotepath=off`, so non-ASCII names are stored as written; the old
+  `git log` path (no such flag) emitted them git-quoted and `hotspots` dropped them, so output
+  differs from 0.1.33 for repos with such files (the backtest repos have none). Names git still
+  quotes (a quote, backslash or newline in the path) stay in git's quoted form.
 - **Not indexed yet:** per-symbol (hunk-level) history, which needs `git log -p -U0`.
 
 ## Backtest
@@ -35,7 +38,7 @@ running `git log`. `architecture hotspots` is the first consumer.
 `scripts/hotspots-index-backtest.sh BASELINE_BIN HEAD_BIN REPO [LIMIT]` runs
 `architecture hotspots --limit LIMIT --top 50` with the released binary (the `git log` path) and
 with this change, index cold then warm, and fails unless the output is byte-identical and
-non-empty. Result at this change: IDENTICAL for 16 of 16 combinations (kibitzer, stapler-squad,
+non-empty (expected for repos without non-ASCII file names, see above). Result at this change: IDENTICAL for 16 of 16 combinations (kibitzer, stapler-squad,
 ripgrep, and nomad as a 2024-and-later shallow clone, each at `--limit` 10, 100, 1000, 50000).
 Incremental extension (index at `HEAD~40`, then `HEAD`) on stapler-squad was identical to the
 baseline at `--limit` 100 and 50000 (manual: check out the older commit, run, check out the

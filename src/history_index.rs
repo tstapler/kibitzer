@@ -782,4 +782,22 @@ mod tests {
         let reloaded = HistoryIndex::open_at(&repo.dir, Some(&cache(&repo))).unwrap();
         assert_eq!(subjects(&reloaded), expected);
     }
+
+    #[test]
+    fn cache_dir_should_be_owner_only_and_non_ascii_paths_unquoted() {
+        use std::os::unix::fs::PermissionsExt;
+        let repo = Repo::new("dirmode");
+        repo.commit(&["caf\u{e9}.rs"], "one");
+        let file = repo.dir.join("cachedir").join("sub").join("idx.jsonl");
+        let idx = HistoryIndex::open_at(&repo.dir, Some(&file)).unwrap();
+        let dir_mode = fs::metadata(file.parent().unwrap())
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(dir_mode & 0o777, 0o700);
+        assert_eq!(
+            idx.file_revisions(10).keys().collect::<Vec<_>>(),
+            ["caf\u{e9}.rs"]
+        );
+    }
 }
