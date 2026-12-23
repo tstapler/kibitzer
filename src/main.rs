@@ -139,7 +139,8 @@ enum Command {
         /// key of `.kibitzer/inspect.json`.
         #[arg(long, value_name = "off|summary|full")]
         notes: Option<config::NotesMode>,
-        /// Print one JSON object `{"blocking": bool, "lines": [..]}` instead of text output.
+        /// Print one JSON object `{"blocking": bool, "warnings": [..], "lines": [..]}` instead of
+        /// text output; config warnings go in `warnings`, not `lines`.
         #[arg(long)]
         json: bool,
     },
