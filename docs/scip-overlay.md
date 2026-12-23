@@ -153,10 +153,10 @@ if rust-analyzer's time is acceptable, keep it.
    `~/.cache/ridx`: 56 MB after ripgrep, 1.1 GB after servo as well. An opt-in producer run in CI or by hand is fine; it
    must never be required, per the no-config rule.
 4. **Maturity.** Weak, and the main reason not to go further than "optional". The repo was created
-   2026-10-05; 51 stars; one contributor (all commits by one account); 37 releases, 0.5.1 on 2026-12-22.
+   2026-10-05; 51 stars (as of 2026-12-22); one contributor (all commits by one account); 37 releases, 0.5.1 on 2026-12-22.
    `ridx scip` itself first shipped in 0.5.0 (CHANGELOG 2026-12-21; GitHub release 2026-12-22, 12 hours before 0.5.1), and the implements/implemented-by
    relationships are labelled "next release". Dual-licensed Apache-2.0 or MIT. Treat output as
    unverified until the backtest is rerun on each upgrade.
 
-Revisit if: ridx tracks stable Rust (it pins 1.100.0 today), a second maintainer appears, or the
-a rerun on deno or another corpus repo shows a gap (only ripgrep matched closely; deno was not run here).
+Revisit if: ridx tracks stable Rust (it pins 1.100.0 today), a second maintainer appears, or a
+rerun on deno or another corpus repo shows a gap (only ripgrep matched closely; deno was not run here).
