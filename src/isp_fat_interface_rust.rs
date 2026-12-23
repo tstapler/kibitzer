@@ -9,7 +9,7 @@
 //! method, or hands the parameter to anything other than a method call, is counted as using
 //! the whole trait, because it may reach any method that way.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use tree_sitter::{Node, Tree};
@@ -41,34 +41,24 @@ impl ArchModelChecker for IspFatInterfaceRustChecker {
     }
 
     fn check(&self, model: &ArchModel, _config: &ArchitectureConfig) -> Vec<ArchFinding> {
-        let mut files = RustFiles::default();
-        let traits = collect_traits(model, &mut files);
+        let traits = collect_traits(model);
         if traits.is_empty() {
             return Vec::new();
         }
-        let usage = collect_usage(model, &mut files, &traits);
+        let usage = collect_usage(model, &traits);
         render(&traits, &usage)
     }
 }
 
-#[derive(Default)]
-struct RustFiles {
-    cache: HashMap<PathBuf, Option<(String, Tree)>>,
-}
-
-impl RustFiles {
-    fn get(&mut self, model: &ArchModel, file: &Path) -> Option<&(String, Tree)> {
-        self.cache
-            .entry(file.to_path_buf())
-            .or_insert_with(|| {
-                let source = std::fs::read_to_string(model.repo_root.join(file))
-                    .or_else(|_| std::fs::read_to_string(file))
-                    .ok()?;
-                let tree = GrammarCache::new().parse(Language::Rust, &source).ok()?;
-                Some((source, tree))
-            })
-            .as_ref()
-    }
+/// Reads and parses one Rust file. Not cached: each pass handles a file and drops it, so
+/// memory stays bounded by one tree rather than every file with a function symbol.
+fn parse_file(model: &ArchModel, file: &Path) -> Option<(String, Tree)> {
+    let source = std::fs::read_to_string(model.repo_root.join(file))
+        .or_else(|_| std::fs::read_to_string(file))
+        .ok()?;
+    // GrammarCache keys on language alone, so it must be fresh per file.
+    let tree = GrammarCache::new().parse(Language::Rust, &source).ok()?;
+    Some((source, tree))
 }
 
 struct TraitCandidate {
@@ -84,23 +74,41 @@ fn text<'a>(node: Node, source: &'a str) -> &'a str {
     &source[node.start_byte()..node.end_byte()]
 }
 
-fn collect_traits(model: &ArchModel, files: &mut RustFiles) -> Vec<TraitCandidate> {
-    let mut out = Vec::new();
+fn is_rust_file(file: &Path) -> bool {
+    file.extension().is_some_and(|e| e == "rs")
+}
+
+/// Symbols that satisfy `wanted`, grouped by file so each file is parsed once.
+fn group_by_file(
+    model: &ArchModel,
+    wanted: impl Fn(&SymbolNode) -> bool,
+) -> BTreeMap<&Path, Vec<(&SymbolNode, String)>> {
+    let mut out: BTreeMap<&Path, Vec<(&SymbolNode, String)>> = BTreeMap::new();
     for pkg in model.packages.values() {
+        let pkg_prefix = format!("{}::", pkg.path);
         for sym in &pkg.symbols {
-            if sym.kind != SymbolKind::Interface
-                || sym.is_test_code
-                || sym.file.extension().is_none_or(|e| e != "rs")
-            {
-                continue;
+            if !sym.is_test_code && is_rust_file(&sym.file) && wanted(sym) {
+                out.entry(sym.file.as_path())
+                    .or_default()
+                    .push((sym, pkg_prefix.clone()));
             }
-            let Some((source, tree)) = files.get(model, &sym.file) else {
+        }
+    }
+    out
+}
+
+fn collect_traits(model: &ArchModel) -> Vec<TraitCandidate> {
+    let mut out = Vec::new();
+    for (file, syms) in group_by_file(model, |s| s.kind == SymbolKind::Interface) {
+        let Some((source, tree)) = parse_file(model, file) else {
+            continue;
+        };
+        let index = index_items(tree.root_node(), &source);
+        for (sym, _) in syms {
+            let Some(node) = index.get(&(true, sym.line, sym.name.as_str())) else {
                 continue;
             };
-            let Some(node) = find_item(tree.root_node(), RustKind::TraitItem, sym, source) else {
-                continue;
-            };
-            let (required, provided) = declared_methods(node, source);
+            let (required, provided) = declared_methods(*node, &source);
             if required.len() >= ISP_MIN_INTERFACE_METHODS {
                 out.push(TraitCandidate {
                     id: sym.id.clone(),
@@ -136,29 +144,36 @@ fn declared_methods(trait_item: Node, source: &str) -> (HashSet<String>, HashSet
     (required, provided)
 }
 
-fn find_item<'a>(
-    node: Node<'a>,
-    kind: RustKind,
-    sym: &SymbolNode,
-    source: &str,
-) -> Option<Node<'a>> {
-    if RustKind::of(node) == kind
-        && node.start_position().row + 1 == sym.line
-        && node
-            .child_by_field_name("name")
-            .is_some_and(|n| text(n, source) == sym.name)
-    {
-        return Some(node);
+/// `(is_trait, line, name)` -> item node, for every `fn` and `trait` item, in one tree walk.
+fn index_items<'a, 's>(
+    root: Node<'a>,
+    source: &'s str,
+) -> HashMap<(bool, usize, &'s str), Node<'a>> {
+    let mut index = HashMap::new();
+    let mut stack = vec![root];
+    while let Some(node) = stack.pop() {
+        let kind = RustKind::of(node);
+        if matches!(kind, RustKind::FunctionItem | RustKind::TraitItem)
+            && let Some(name) = node.child_by_field_name("name")
+        {
+            index.insert(
+                (
+                    kind == RustKind::TraitItem,
+                    node.start_position().row + 1,
+                    text(name, source),
+                ),
+                node,
+            );
+        }
+        let mut cursor = node.walk();
+        stack.extend(node.children(&mut cursor));
     }
-    let mut cursor = node.walk();
-    node.children(&mut cursor)
-        .find_map(|child| find_item(child, kind, sym, source))
+    index
 }
 
 /// Trait id -> per-consumer count of distinct required methods called.
 fn collect_usage<'t>(
     model: &ArchModel,
-    files: &mut RustFiles,
     traits: &'t [TraitCandidate],
 ) -> HashMap<&'t str, Vec<usize>> {
     let mut by_name: HashMap<&str, Vec<&TraitCandidate>> = HashMap::new();
@@ -166,21 +181,23 @@ fn collect_usage<'t>(
         by_name.entry(t.name.as_str()).or_default().push(t);
     }
     let mut usage: HashMap<&str, Vec<usize>> = HashMap::new();
-    for pkg in model.packages.values() {
-        let pkg_prefix = format!("{}::", pkg.path);
-        for sym in &pkg.symbols {
-            let Some((source, tree)) = consumer_source(model, files, sym) else {
-                continue;
-            };
-            let Some(func) = find_item(tree.root_node(), RustKind::FunctionItem, sym, source)
-            else {
+    let fns = group_by_file(model, |s| {
+        matches!(s.kind, SymbolKind::Function | SymbolKind::Method)
+    });
+    for (file, syms) in fns {
+        let Some((source, tree)) = parse_file(model, file) else {
+            continue;
+        };
+        let index = index_items(tree.root_node(), &source);
+        for (sym, pkg_prefix) in syms {
+            let Some(func) = index.get(&(false, sym.line, sym.name.as_str())) else {
                 continue;
             };
             let Some(body) = func.child_by_field_name("body") else {
                 continue;
             };
-            for (param, trait_names) in trait_typed_params(func, source) {
-                let Some(calls) = calls_on_param(body, source, &param) else {
+            for (param, trait_names) in trait_typed_params(*func, &source) {
+                let Some(calls) = calls_on_param(body, &source, &param) else {
                     continue;
                 };
                 for tn in trait_names {
@@ -194,18 +211,6 @@ fn collect_usage<'t>(
         }
     }
     usage
-}
-
-fn consumer_source<'f>(
-    model: &ArchModel,
-    files: &'f mut RustFiles,
-    sym: &SymbolNode,
-) -> Option<&'f (String, Tree)> {
-    let is_fn = matches!(sym.kind, SymbolKind::Function | SymbolKind::Method);
-    if !is_fn || sym.is_test_code || sym.file.extension().is_none_or(|e| e != "rs") {
-        return None;
-    }
-    files.get(model, &sym.file)
 }
 
 /// How many of `t`'s required methods a consumer is taken to need; `None` when it neither
@@ -323,6 +328,25 @@ fn type_traits(
                 type_traits(t, source, generics, out);
             }
         }
+        // `dyn T + Send + 'a` is a bounded_type whose first operand is the dyn type; the
+        // trailing auto-trait/lifetime operands carry no trait of interest.
+        RustKind::BoundedType => {
+            let mut cursor = node.walk();
+            for c in node.named_children(&mut cursor) {
+                if matches!(
+                    RustKind::of(c),
+                    RustKind::DynamicType | RustKind::AbstractType | RustKind::BoundedType
+                ) {
+                    type_traits(c, source, generics, out);
+                }
+            }
+        }
+        // `&(dyn T + Send)`: a parenthesized type parses as a one-element tuple.
+        RustKind::TupleType if node.named_child_count() == 1 => {
+            if let Some(t) = node.named_child(0) {
+                type_traits(t, source, generics, out);
+            }
+        }
         RustKind::DynamicType | RustKind::AbstractType => {
             if let Some(t) = node.child_by_field_name("trait") {
                 out.extend(bound_names(t, source));
@@ -395,11 +419,22 @@ fn calls_on_param(body: Node, source: &str, param: &str) -> Option<ParamCalls> {
     (!shadowed).then_some(calls)
 }
 
+/// Whether a `let` pattern binds exactly `name` (not a longer identifier containing it).
+fn binds_name(pattern: Node, source: &str, name: &str) -> bool {
+    if RustKind::of(pattern) == RustKind::Identifier && text(pattern, source) == name {
+        return true;
+    }
+    let mut cursor = pattern.walk();
+    pattern
+        .children(&mut cursor)
+        .any(|c| binds_name(c, source, name))
+}
+
 fn scan_param(node: Node, source: &str, param: &str, calls: &mut ParamCalls, shadowed: &mut bool) {
     match RustKind::of(node) {
         RustKind::LetDeclaration => {
             if let Some(p) = node.child_by_field_name("pattern")
-                && text(p, source).contains(param)
+                && binds_name(p, source, param)
             {
                 *shadowed = true;
             }
@@ -567,5 +602,63 @@ mod tests {
             "{FAT}pub fn a(s: &dyn Store) {{ s.get(); }}\npub fn b(s: &dyn Store) {{ s.put(1); }}\npub fn c(_s: &dyn Store) {{}}\n"
         );
         assert!(run(&src).is_empty());
+    }
+
+    #[test]
+    fn check_should_Fire_When_TraitObjectCarriesAutoTraitOrLifetimeBounds() {
+        for ty in [
+            "&dyn Store",
+            "Box<dyn Store + Send>",
+            "&(dyn Store + Send)",
+            "&'a (dyn Store + 'a)",
+            "Arc<dyn Store + Send + Sync>",
+        ] {
+            let src = format!(
+                "{FAT}pub fn a<'a>(s: {ty}) {{ s.get(); }}\npub fn b(s: &dyn Store) {{ s.put(1); }}\npub fn c(s: &dyn Store) {{ s.flush(); }}\n"
+            );
+            assert_eq!(run(&src).len(), 1, "{ty}");
+        }
+    }
+
+    #[test]
+    fn check_should_NotTreatAnUnrelatedLocalAsShadowing_When_ItsNameContainsTheParameter() {
+        let src = format!(
+            "{FAT}pub fn a(s: &dyn Store) {{ s.get(); }}\npub fn b(s: &dyn Store) {{ s.put(1); }}\npub fn c(s: &dyn Store) {{ s.flush(); }}\npub fn d(s: &dyn Store) {{ let status = 1; let _ = status; s.get(); s.put(1); s.delete(); s.list(); s.flush(); }}\n"
+        );
+        assert!(run(&src).is_empty());
+    }
+
+    #[test]
+    fn check_should_ScaleLinearly_When_ManyFunctionsShareOneFile() {
+        let mut src = FAT.to_string();
+        for k in 0..3000 {
+            src.push_str(&format!("pub fn f{k}(s: &dyn Store) {{ s.get(); }}\n"));
+        }
+        let start = std::time::Instant::now();
+        assert_eq!(run(&src).len(), 1);
+        assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
+    }
+
+    #[test]
+    fn check_should_Fire_When_ConsumersLiveInSeparateFiles() {
+        let repo = TempRepo::new(
+            "isp-fat-interface-rust-multi",
+            &[
+                ("Cargo.toml", "[package]\nname = \"app\"\n"),
+                ("src/lib.rs", &format!("{FAT}pub mod x;\npub mod y;\n")),
+                (
+                    "src/x.rs",
+                    "use super::Store;\npub fn a(s: &dyn Store) { s.get(); }\npub fn b(s: &dyn Store) { s.put(1); }\n",
+                ),
+                (
+                    "src/y.rs",
+                    "use super::Store;\npub fn c(s: &dyn Store) { s.flush(); }\n",
+                ),
+            ],
+        );
+        let found = repo
+            .run_registry_entry(CHECK, &ArchitectureConfig::default())
+            .expect("check runs");
+        assert_eq!(found.len(), 1, "{found:?}");
     }
 }

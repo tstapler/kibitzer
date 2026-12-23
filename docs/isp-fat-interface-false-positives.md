@@ -69,6 +69,8 @@ independent:
 After the two rules, 0 findings. That is 2 of 5 raw findings false, 2 arguable, 1 unclear. It is
 too small to give a rate, and a rate from reviewed code would be uninformative anyway.
 
+Re-run after review fixes (`dyn Trait + Send`/lifetime bounds recognised, exact-name shadow detection, one tree walk per file instead of per symbol; release build): still 0 findings on all three repos, in 2 s (ripgrep), 25 s (deno) and 92 s (servo), whole-run times including model build.
+
 ### (c) False-positive rate
 
 Not measured, and not demonstrated bad: there are no findings left to judge. The check is
