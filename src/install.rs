@@ -180,33 +180,53 @@ fn apply_steering(dir: &std::path::Path, install: bool, dry_run: bool) -> Result
     Ok(changes)
 }
 
-/// Deletes every hook command containing `kibitzer hook`, then prunes entries, event
-/// arrays and the `hooks` object left empty. Returns whether anything was removed.
+/// Whether `command` is exactly what install writes: `<path>/kibitzer hook`, with no
+/// other arguments. Anything else (`echo kibitzer hook-audit`, `my-kibitzer hook`) is
+/// another tool's hook and is left alone.
+fn is_kibitzer_hook_command(command: &str) -> bool {
+    let Some(binary) = command.trim().strip_suffix(" hook") else {
+        return false;
+    };
+    let name = binary.rsplit(['/', '\\']).next().unwrap_or(binary);
+    matches!(name, "kibitzer" | "kibitzer.exe")
+}
+
+/// Deletes every hook command install wrote, then prunes only the entries, event arrays
+/// and `hooks` object this removal emptied. Returns whether anything was removed.
 fn remove_hooks(settings: &mut Value) -> bool {
     let Some(hooks) = settings.get_mut("hooks").and_then(Value::as_object_mut) else {
         return false;
     };
     let mut removed = false;
-    for entries in hooks.values_mut().filter_map(Value::as_array_mut) {
-        for entry in entries.iter_mut() {
-            if let Some(cmds) = entry.get_mut("hooks").and_then(Value::as_array_mut) {
-                let before = cmds.len();
-                cmds.retain(|h| {
-                    !h.get("command")
-                        .and_then(Value::as_str)
-                        .is_some_and(|c| c.contains("kibitzer hook"))
-                });
-                removed |= cmds.len() != before;
-            }
-        }
-        entries.retain(|e| {
-            e.get("hooks")
-                .and_then(Value::as_array)
-                .is_none_or(|cmds| !cmds.is_empty())
+    let mut emptied_events = Vec::new();
+    for (event, entries) in hooks.iter_mut() {
+        let Some(entries) = entries.as_array_mut() else {
+            continue;
+        };
+        let mut touched = false;
+        entries.retain_mut(|entry| {
+            let Some(cmds) = entry.get_mut("hooks").and_then(Value::as_array_mut) else {
+                return true;
+            };
+            let before = cmds.len();
+            cmds.retain(|h| {
+                !h.get("command")
+                    .and_then(Value::as_str)
+                    .is_some_and(is_kibitzer_hook_command)
+            });
+            let changed = cmds.len() != before;
+            touched |= changed;
+            !(changed && cmds.is_empty())
         });
+        removed |= touched;
+        if touched && entries.is_empty() {
+            emptied_events.push(event.clone());
+        }
     }
-    hooks.retain(|_, v| v.as_array().is_none_or(|a| !a.is_empty()));
-    if removed && hooks.is_empty() {
+    for event in &emptied_events {
+        hooks.remove(event);
+    }
+    if !emptied_events.is_empty() && hooks.is_empty() {
         settings.as_object_mut().map(|o| o.remove("hooks"));
     }
     removed
@@ -622,5 +642,47 @@ mod tests {
             .unwrap();
         assert_eq!(cmds.len(), 1);
         assert_eq!(cmds[0]["command"], "prettier --write");
+    }
+
+    #[test]
+    fn remove_hooks_leaves_other_tools_whose_command_mentions_kibitzer_hook() {
+        let mut settings = json!({"hooks": {"PostToolUse": [{"hooks": [
+            {"type": "command", "command": "echo kibitzer hook-audit"},
+            {"type": "command", "command": "my-kibitzer hook-wrapper"},
+            {"type": "command", "command": "/opt/my-kibitzer hook"},
+            {"type": "command", "command": "/bin/kibitzer hook --extra"},
+            {"type": "command", "command": "/my dir/kibitzer hook"}]}]}});
+        assert!(remove_hooks(&mut settings));
+        let cmds = settings["hooks"]["PostToolUse"][0]["hooks"]
+            .as_array()
+            .unwrap();
+        let left: Vec<_> = cmds
+            .iter()
+            .map(|c| c["command"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            left,
+            [
+                "echo kibitzer hook-audit",
+                "my-kibitzer hook-wrapper",
+                "/opt/my-kibitzer hook",
+                "/bin/kibitzer hook --extra"
+            ]
+        );
+    }
+
+    #[test]
+    fn remove_hooks_keeps_pre_existing_empty_containers_it_did_not_empty() {
+        let mut settings = json!({"hooks": {
+            "Notification": [],
+            "PreToolUse": [{"matcher": "Bash", "hooks": []}],
+            "Stop": [{"hooks": [{"type": "command", "command": "/bin/kibitzer hook"}]}]}});
+        assert!(remove_hooks(&mut settings));
+        assert_eq!(
+            settings,
+            json!({"hooks": {
+                "Notification": [],
+                "PreToolUse": [{"matcher": "Bash", "hooks": []}]}})
+        );
     }
 }

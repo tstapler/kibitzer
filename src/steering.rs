@@ -52,9 +52,13 @@ fn find_block(text: &str) -> Result<Option<(usize, usize)>> {
     }
 }
 
-/// Line ending of `text`: CRLF as soon as any CRLF is present, else LF.
+/// Line ending of `text`: that of its first line break (CRLF or LF), so a stray
+/// mixed ending later in the file does not flip the whole file.
 fn eol_of(text: &str) -> &'static str {
-    if text.contains("\r\n") { "\r\n" } else { "\n" }
+    match text.find('\n') {
+        Some(i) if text[..i].ends_with('\r') => "\r\n",
+        _ => "\n",
+    }
 }
 
 /// `text` with the block added (appended after a blank line) or, when already present,
@@ -120,6 +124,15 @@ mod tests {
         assert!(b.contains("kibitzer:ignore"));
         assert!(b.contains("report_false_positive"));
         assert!(b.contains("kibitzer explain"));
+    }
+
+    #[test]
+    fn a_stray_crlf_in_a_mostly_lf_file_round_trips_byte_for_byte() {
+        let original = "# rules\nline two\r\nline three\nline four\n";
+        let with_block = upsert(original).unwrap();
+        assert!(!with_block.contains("\r\n\r\n"));
+        assert_eq!(with_block.matches("\r\n").count(), 1);
+        assert_eq!(remove(&with_block).unwrap().unwrap(), original);
     }
 
     #[test]
