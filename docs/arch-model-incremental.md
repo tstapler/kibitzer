@@ -164,3 +164,34 @@ If no candidate clears the bar, OR the only survivor is a non-placement check an
 ### Deviations
 
 (none yet)
+
+## Single-parse `FileFacts` and `assemble` (Stories 2.2.1 and 2.2.2)
+
+Pure refactor: the full build is now `assemble(extract_all(files))` with one tree-sitter parse per file (`src/file_facts.rs`, `src/arch_assemble.rs`). The import graph is resolved from the raw imports in the same facts instead of a second parse (`import_graph::extract_import_part` / `graph_from_parts`; the old `import_graph::build` stays for callers that pass a prebuilt graph and for the legacy switch below).
+
+MEASURED with `ARCH_BASE_REV=7e28b4c ARCH_RUNS=2 scripts/arch-model-backtest.sh stapler-squad deno servo kubernetes` and `ARCH_RUNS=3 ... ripgrep`. Base `7e28b4c` is the commit immediately before this change (oracle only), head is the working tree. Wall = min of N, RSS = min of N peak.
+
+| Repo | Base wall (s) | Head wall (s) | Head/base | Base RSS (MB) | Head RSS (MB) | Output |
+|---|---|---|---|---|---|---|
+| ripgrep | 0.488 | 0.334 | 0.684 | 48 | 22 | identical (bytes) |
+| stapler-squad | 9.227 | 7.158 | 0.776 | 431 | 291 | identical (canonical; byte order differs) |
+| deno | 13.110 | 12.807 | 0.977 | 412 | 369 | identical (bytes) |
+| servo | 61.330 | 45.424 | 0.741 | 1,394 | 1,344 | identical (bytes) |
+| kubernetes | 43.838 | 34.478 | 0.786 | 3,305 | 938 | identical (canonical; byte order differs) |
+
+Gates (Story 1.3.1, plan Story 2.2.1): wall at most base x 1.05 and peak RSS at most base x 1.05 on all five repos; ripgrep at most 57.8 MB, kubernetes at most 3.47 GB. All five pass with margin (head is faster and smaller everywhere). Java, Python, Go, TS and Rust fixtures (`testdata/arch-oracle/*`, copied outside the repo so `find_config` does not climb into it) are byte-identical base vs head.
+
+Explanation of the faster, smaller head (INFERRED from the code diff, not separately profiled): the old Go/JS/Java/Python/Rust import-graph builders kept every parsed tree and source of a language alive until their second pass, then `build_model` parsed everything again and cloned the raw call-site vector, the field-access site vector and `import_graph.edges`. The new path parses once, drops each tree after extraction, moves the vectors, and clones the call sites only when a SCIP overlay needs them. Wall time falls because the import-graph parse is gone.
+
+Byte-identity clarification (coordinator, Epic 1 gap 3): the export is not byte-deterministic on Go repos (two runs of the pre-change binary differ in bytes but are canonically equal), so the pure-refactor proof is (a) canonical equality on all five repos and (b) byte equality where the pre-change export is itself deterministic (ripgrep, deno, servo and the five fixtures: verdict `identical` with no "byte order differs" note). The cause is probably the inner `HashMap` of `file_import_aliases` (INFERRED); it is an output change owned by Story 2.2.3 and is not fixed here.
+
+Deviations from plan.md, with reasons:
+
+- `FileFacts` carries the file's own `PackageKey` (and, for Go/Java/Kotlin, the file's package identity computed with the per-run `go.mod` memo), not a package-independent form. Symbol ids and site ids embed the key and a second parse is forbidden, so a package-independent form would need a stamping pass over every id-bearing field. The key is still a pure function of the file (path, package clause, `go.mod` on disk); a package-clause change is `RebuildRequired(PackageClauseChanged)` in Epic 3 anyway.
+- `PackageKey`, `SymbolId`, `CalleeName` are newtypes at the facts/sidecar seam; `symbol_extract` internals (`build_id` and the site extractors) still take `&str`, so the "does not type-check" example is not enforced there.
+- `resolve_in` and the other `resolve_*` passes are `pub(crate)` but stay in `arch_model.rs` (moving ~400 lines with their tests was out of scope for a pure refactor); `assemble`, the accumulation pass and `NameSidecar` live in `arch_assemble.rs`.
+- The legacy switch `KIBITZER_ARCH_LEGACY_BUILD=1` (Task 2.2.2e) selects the old two-parse path in `build_model_from_files` and `architecture export`; its test exercises the internal `legacy` argument (`build_model_from_files_mode`) rather than the env var, because setting a process-wide env var in a parallel test run is racy.
+- `extract_file_facts_should_match_old_loop_...ripgrep_defs_rs_fixture` is replaced by the corpus backtest above (ripgrep byte-identical); a 246 KB copy of `defs.rs` was not vendored.
+- A Rust file over a syntax cap that the import graph still needs is parsed a second time (plain parse), because the capped parser discards its tree; the parse counter is 1 for every other file.
+
+File sizes (`wc -l`): `src/arch_model.rs` 3,570 -> 3,375 (shorter); `src/architecture_checks.rs` 2,727 -> 2,727 (unchanged).

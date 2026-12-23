@@ -9,8 +9,7 @@ use std::time::Instant;
 use anyhow::{Context, Result};
 
 use crate::arch_model::{
-    ArchBuildTimings, ArchModel, ModelLevel, PruneConfig, build_model_timed,
-    collect_repo_files_timed, timing_enabled,
+    ArchBuildTimings, ArchModel, ModelLevel, PruneConfig, build_walked_repo_model, timing_enabled,
 };
 use crate::checker::Language;
 use crate::config::find_config;
@@ -21,7 +20,7 @@ use crate::config::find_config;
 /// here independently and silently missed `Rust`, the same miss `arch_model.rs`'s own
 /// former copy made). Lets this command cheaply detect the "no supported languages"
 /// case up front, before doing any parsing.
-fn has_supported_extension(path: &Path) -> bool {
+pub(crate) fn has_supported_extension(path: &Path) -> bool {
     Language::for_path(path).is_some_and(Language::has_symbol_extraction)
 }
 
@@ -70,18 +69,16 @@ pub fn run_export(
     };
 
     let export_start = Instant::now();
-    let (graph, files, mut timings) = collect_repo_files_timed(&repo_root)?;
-    if !files.iter().any(|(f, _)| has_supported_extension(f)) {
+    let prune = PruneConfig { include_private };
+    let built = build_walked_repo_model(&repo_root, &prune)?;
+    let (model, mut timings) = (built.model, built.timings);
+    if !built.any_supported_file {
         println!(
             "no supported languages found under {}; nothing to export",
             path.display()
         );
         return Ok(ExitCode::SUCCESS);
     }
-
-    let prune = PruneConfig { include_private };
-    let (model, build_timings) = build_model_timed(&repo_root, &files, &graph, &prune)?;
-    timings.merge(&build_timings);
 
     let export_model = if let Some(scope_glob) = &scope {
         let filtered = model.filtered(std::slice::from_ref(scope_glob), ModelLevel::Code);
