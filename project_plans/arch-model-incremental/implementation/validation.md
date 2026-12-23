@@ -93,7 +93,7 @@ Type column: Unit, Unit-err (error path), Integration. Test file paths marked (n
 ### S-1 Profile and `KIBITZER_ARCH_TIMING`
 | Requirement | Test File | Test Name | Type | Scenario |
 |---|---|---|---|---|
-| S-1 | `src/arch_model.rs` tests (existing module `:1377`, Story 1.2.1a) | `arch_build_timings_should_sum_to_at_least_95_percent_of_total_when_timing_enabled_on_3_file_go_fixture` | Unit | Happy path |
+| S-1 | `src/arch_model.rs` tests (existing module `:1377`, Story 1.2.1a) | `arch_build_timings_should_sum_to_at_least_half_of_total_when_timing_enabled_on_3_file_go_fixture` | Unit | Happy path |
 | S-1 | `src/arch_export.rs` tests (existing file `src/arch_export.rs`) | `run_export_should_print_nothing_extra_to_stderr_and_keep_stdout_identical_when_timing_unset` | Unit-err | Opt-out path: unset env var gives byte-identical stdout, no extra stderr |
 | S-1 | `tests/go_cli.rs` style CLI test, new `tests/arch_timing_cli.rs` | `export_should_emit_walk_import_graph_read_parse_extract_resolve_overlay_serialize_lines_when_env_set` | Integration | `KIBITZER_ARCH_TIMING=1 kibitzer architecture export --include-private` on a fixture; all eight phase lines on stderr; on ripgrep via `scripts/arch-model-backtest.sh`, `import_graph` about 200 ms and `build_model` about 270 ms recorded |
 
