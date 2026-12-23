@@ -63,11 +63,43 @@ fn read_source(file: &Path) -> Result<Option<String>> {
 /// Go/Java/Kotlin "qualified name" family (see that function's doc comment, and
 /// `build_python`'s own doc comment for why).
 pub fn build(repo_root: &Path, files: &[PathBuf]) -> Result<ImportGraph> {
+    let (graph, timings) = build_timed(repo_root, files)?;
+    if crate::arch_model::timing_enabled() {
+        for (lang, d) in &timings.languages {
+            eprintln!(
+                "[kibitzer] timing import_graph.{lang} {:.1} ms",
+                d.as_secs_f64() * 1e3
+            );
+        }
+    }
+    Ok(graph)
+}
+
+/// Wall time of each per-language builder in `build_timed`; a language with no files is absent.
+/// Each builder parses and resolves in one pass, so parse and resolve are not split here.
+#[derive(Debug, Default, Clone)]
+pub struct ImportGraphTimings {
+    pub languages: Vec<(&'static str, std::time::Duration)>,
+    pub total: std::time::Duration,
+}
+
+/// `build` plus per-language wall times (`ImportGraphTimings`).
+pub fn build_timed(
+    repo_root: &Path,
+    files: &[PathBuf],
+) -> Result<(ImportGraph, ImportGraphTimings)> {
+    let start = std::time::Instant::now();
     let mut graph = ImportGraph::default();
+    let mut timings = ImportGraphTimings::default();
+    let mut lap = |name: &'static str, since: std::time::Instant| {
+        timings.languages.push((name, since.elapsed()));
+    };
 
     let go_files: Vec<&PathBuf> = files_for(files, Language::Go);
     if !go_files.is_empty() {
+        let t = std::time::Instant::now();
         build_qualified_name_language(repo_root, &go_files, &mut graph, &go_lang_config())?;
+        lap("go", t);
     }
 
     let js_files: Vec<&PathBuf> = files
@@ -75,30 +107,41 @@ pub fn build(repo_root: &Path, files: &[PathBuf]) -> Result<ImportGraph> {
         .filter(|f| is_js_like(Language::for_path(f)))
         .collect();
     if !js_files.is_empty() {
+        let t = std::time::Instant::now();
         build_js(&js_files, &mut graph)?;
+        lap("js", t);
     }
 
     let java_files: Vec<&PathBuf> = files_for(files, Language::Java);
     if !java_files.is_empty() {
+        let t = std::time::Instant::now();
         build_qualified_name_language(repo_root, &java_files, &mut graph, &java_lang_config())?;
+        lap("java", t);
     }
 
     let kotlin_files: Vec<&PathBuf> = files_for(files, Language::Kotlin);
     if !kotlin_files.is_empty() {
+        let t = std::time::Instant::now();
         build_qualified_name_language(repo_root, &kotlin_files, &mut graph, &kotlin_lang_config())?;
+        lap("kotlin", t);
     }
 
     let python_files: Vec<&PathBuf> = files_for(files, Language::Python);
     if !python_files.is_empty() {
+        let t = std::time::Instant::now();
         build_python(repo_root, &python_files, &mut graph)?;
+        lap("python", t);
     }
 
     let rust_files: Vec<&PathBuf> = files_for(files, Language::Rust);
     if !rust_files.is_empty() {
+        let t = std::time::Instant::now();
         build_rust(repo_root, &rust_files, &mut graph)?;
+        lap("rust", t);
     }
 
-    Ok(graph)
+    timings.total = start.elapsed();
+    Ok((graph, timings))
 }
 
 /// Every file in `files` whose extension `Language::for_path` maps to `lang` — the
@@ -1530,6 +1573,25 @@ mod tests {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, contents).unwrap();
         path
+    }
+
+    #[test]
+    fn build_timed_should_report_per_language_times_within_total_and_match_build_output() {
+        let dir = tmp_dir("timed");
+        write(&dir, "go.mod", "module example.com/app\n\ngo 1.21\n");
+        let a = write(
+            &dir,
+            "a/a.go",
+            "package a\n\nimport \"example.com/app/b\"\n\nvar _ = b.B\n",
+        );
+        let b = write(&dir, "b/b.go", "package b\n\nvar B = 1\n");
+        let files = vec![a, b];
+        let (graph, timings) = build_timed(&dir, &files).unwrap();
+        assert_eq!(graph.edges, build(&dir, &files).unwrap().edges);
+        assert_eq!(timings.languages.len(), 1, "{timings:?}");
+        assert_eq!(timings.languages[0].0, "go");
+        let sum: std::time::Duration = timings.languages.iter().map(|(_, d)| *d).sum();
+        assert!(sum <= timings.total, "{timings:?}");
     }
 
     struct DirGuard(PathBuf);

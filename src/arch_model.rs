@@ -8,6 +8,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
@@ -19,6 +20,75 @@ use crate::symbol_extract::{
     extract_field_access_sites_for_file, extract_struct_field_types_for_file,
     extract_symbols_for_file, extract_type_relation_sites_for_file,
 };
+
+/// Wall time per phase of one architecture build. Always measured (an `Instant` pair per
+/// phase, per-file ones included, is noise next to a tree-sitter parse); printed to stderr
+/// only when `KIBITZER_ARCH_TIMING` is set, see `timing_enabled`. `walk`/`import_graph`/
+/// `read` come from `collect_repo_files_timed`, `parse`..`overlay` from `build_model_timed`,
+/// `serialize` from `arch_export::run_export`; a phase a caller did not run stays zero.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct ArchBuildTimings {
+    pub walk: Duration,
+    pub import_graph: Duration,
+    pub read: Duration,
+    pub parse: Duration,
+    pub extract: Duration,
+    pub resolve: Duration,
+    pub overlay: Duration,
+    pub serialize: Duration,
+    pub total: Duration,
+}
+
+impl ArchBuildTimings {
+    pub fn phase_sum(&self) -> Duration {
+        self.walk
+            + self.import_graph
+            + self.read
+            + self.parse
+            + self.extract
+            + self.resolve
+            + self.overlay
+            + self.serialize
+    }
+
+    /// Copies the phases `other` measured (`other`'s zero phases leave `self` unchanged).
+    pub fn merge(&mut self, other: &ArchBuildTimings) {
+        self.walk += other.walk;
+        self.import_graph += other.import_graph;
+        self.read += other.read;
+        self.parse += other.parse;
+        self.extract += other.extract;
+        self.resolve += other.resolve;
+        self.overlay += other.overlay;
+        self.serialize += other.serialize;
+    }
+
+    /// One `[kibitzer] timing <phase> <ms>` line per phase, then `other` (total minus the
+    /// phases) and `total`.
+    pub fn report(&self) -> String {
+        let phases = [
+            ("walk", self.walk),
+            ("import_graph", self.import_graph),
+            ("read", self.read),
+            ("parse", self.parse),
+            ("extract", self.extract),
+            ("resolve", self.resolve),
+            ("overlay", self.overlay),
+            ("serialize", self.serialize),
+            ("other", self.total.saturating_sub(self.phase_sum())),
+            ("total", self.total),
+        ];
+        phases
+            .iter()
+            .map(|(name, d)| format!("[kibitzer] timing {name} {:.1} ms\n", d.as_secs_f64() * 1e3))
+            .collect()
+    }
+}
+
+/// True when `KIBITZER_ARCH_TIMING` is set to anything but empty or `0`.
+pub fn timing_enabled() -> bool {
+    std::env::var("KIBITZER_ARCH_TIMING").is_ok_and(|v| !v.is_empty() && v != "0")
+}
 
 /// The kind of a single extracted symbol. Exhaustively matched by every consumer (the
 /// diagram renderer, the LSP `SymbolKind` mapper, the MCP `kind` filter) so a new kind
@@ -483,6 +553,20 @@ pub fn build_model(
     import_graph: &ImportGraph,
     prune: &PruneConfig,
 ) -> Result<ArchModel> {
+    build_model_timed(repo_root, files, import_graph, prune).map(|(model, _)| model)
+}
+
+/// `build_model` plus its per-phase wall times (`parse`, `extract`, `resolve`, `overlay`
+/// and `total`; the I/O phases belong to the caller). `extract` is the per-file loop minus
+/// `parse`, so it includes package keying and the generated-file check.
+pub fn build_model_timed(
+    repo_root: &Path,
+    files: &[(PathBuf, String)],
+    import_graph: &ImportGraph,
+    prune: &PruneConfig,
+) -> Result<(ArchModel, ArchBuildTimings)> {
+    let build_start = Instant::now();
+    let mut timings = ArchBuildTimings::default();
     let mut packages: BTreeMap<String, PackageNode> = BTreeMap::new();
     let mut generated_files_skipped = 0usize;
     let mut private_symbols_skipped = 0usize;
@@ -505,6 +589,7 @@ pub fn build_model(
     let mut package_short_names: HashMap<String, String> = HashMap::new();
     let mut raw_file_imports: Vec<(PathBuf, Vec<crate::import_graph::GoImportSpec>)> = Vec::new();
 
+    let overlay_load_start = Instant::now();
     let artifacts = crate::scip_overlay::configured_artifacts(repo_root);
     let (overlay, warnings) = if artifacts.is_empty() {
         (None, Vec::new())
@@ -514,9 +599,11 @@ pub fn build_model(
     for warning in warnings {
         eprintln!("[kibitzer] {warning}");
     }
+    timings.overlay = overlay_load_start.elapsed();
     // Every symbol, pruned ones included; kept only for the overlay.
     let mut all_symbols: Vec<SymbolNode> = Vec::new();
 
+    let loop_start = Instant::now();
     for (path, source) in files {
         let Some(language) = language_for_path(path) else {
             unsupported_language_files += 1;
@@ -528,8 +615,11 @@ pub fn build_model(
             continue;
         }
 
+        let parse_start = Instant::now();
         let cache = GrammarCache::new();
-        let tree = match cache.parse(language, source) {
+        let parsed = cache.parse(language, source);
+        timings.parse += parse_start.elapsed();
+        let tree = match parsed {
             Ok(tree) => tree,
             Err(err) => match crate::checker::rust_cap_of(&err) {
                 Some(cap) => {
@@ -626,6 +716,9 @@ pub fn build_model(
         ));
     }
 
+    timings.extract = loop_start.elapsed().saturating_sub(timings.parse);
+    let resolve_start = Instant::now();
+    let mut overlay_apply = Duration::ZERO;
     for (path, package) in &mut packages {
         for symbol in &mut package.symbols {
             // Bare names are package-scoped evidence, not resolved invocation edges.
@@ -638,7 +731,9 @@ pub fn build_model(
     let mut call_edges = resolve_call_edges(&packages, raw_call_sites.clone());
     if let Some(overlay) = overlay {
         let pruned = pruned_symbol_ids.iter().cloned().collect();
+        let apply_start = Instant::now();
         let summary = overlay.apply(&all_symbols, &pruned, &raw_call_sites, &mut call_edges);
+        overlay_apply = apply_start.elapsed();
         eprintln!(
             "[kibitzer] scip: {} file(s) covered, {} call edge(s) added, {} corrected, {} confirmed, {} unresolved",
             summary.files, summary.added, summary.corrected, summary.confirmed, summary.unresolved
@@ -662,7 +757,7 @@ pub fn build_model(
     let promoted_field_accesses =
         resolve_promoted_field_accesses(&struct_field_names, &type_edges, &raw_field_access_sites);
 
-    Ok(ArchModel {
+    let model = ArchModel {
         repo_root: repo_root.to_path_buf(),
         packages,
         import_edges: import_graph.edges.clone(),
@@ -683,7 +778,11 @@ pub fn build_model(
             unsupported_language_files,
             total_files_scanned,
         },
-    })
+    };
+    timings.overlay += overlay_apply;
+    timings.resolve = resolve_start.elapsed().saturating_sub(overlay_apply);
+    timings.total = build_start.elapsed();
+    Ok((model, timings))
 }
 
 /// The package half of `caller_id`'s `"{package_path}::{name}"` / `"{package_path}::
@@ -1305,18 +1404,35 @@ impl ModelCache {
 pub(crate) fn collect_repo_files(
     repo_root: &Path,
 ) -> Result<(ImportGraph, Vec<(PathBuf, String)>)> {
+    collect_repo_files_timed(repo_root).map(|(graph, files, _)| (graph, files))
+}
+
+/// Every readable repo file with its contents.
+pub(crate) type RepoFiles = Vec<(PathBuf, String)>;
+
+/// `collect_repo_files` plus the `walk`, `import_graph` and `read` phase times.
+pub(crate) fn collect_repo_files_timed(
+    repo_root: &Path,
+) -> Result<(ImportGraph, RepoFiles, ArchBuildTimings)> {
+    let mut timings = ArchBuildTimings::default();
+    let start = Instant::now();
     let all_files = crate::check::walk_and_collect_files(repo_root)
         .with_context(|| format!("walking {}", repo_root.display()))?;
+    timings.walk = start.elapsed();
 
+    let start = Instant::now();
     let graph = crate::import_graph::build(repo_root, &all_files)
         .with_context(|| format!("building import graph for {}", repo_root.display()))?;
+    timings.import_graph = start.elapsed();
 
+    let start = Instant::now();
     let files: Vec<(PathBuf, String)> = all_files
         .into_iter()
         .filter_map(|f| std::fs::read_to_string(&f).ok().map(|s| (f, s)))
         .collect();
+    timings.read = start.elapsed();
 
-    Ok((graph, files))
+    Ok((graph, files, timings))
 }
 
 /// Builds an `ArchModel` from an already-walked file list: import graph + file contents +
@@ -1376,6 +1492,37 @@ pub(crate) fn load_cached_model(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn arch_build_timings_should_sum_to_at_least_95_percent_of_total_when_timing_enabled_on_3_file_go_fixture()
+     {
+        let files: Vec<(PathBuf, String)> = [
+            ("a.go", "package pkg\n\nfunc A() { B() }\n"),
+            ("b.go", "package pkg\n\nfunc B() { C() }\n"),
+            ("c.go", "package pkg\n\nfunc C() {}\n"),
+        ]
+        .iter()
+        .map(|(n, src)| (PathBuf::from(format!("/repo/pkg/{n}")), (*src).to_string()))
+        .collect();
+        let (_, timings) = build_model_timed(
+            Path::new("/repo"),
+            &files,
+            &crate::import_graph::ImportGraph::default(),
+            &PruneConfig {
+                include_private: true,
+            },
+        )
+        .unwrap();
+        let sum = timings.phase_sum().as_secs_f64();
+        let total = timings.total.as_secs_f64();
+        assert!(total > 0.0, "{timings:?}");
+        assert!(
+            sum >= 0.95 * total,
+            "sum {sum} < 95% of total {total}: {timings:?}"
+        );
+        assert!(sum <= total, "phases overlap: {timings:?}");
+        assert!(timings.parse > Duration::ZERO, "{timings:?}");
+    }
+
     #[test]
     fn build_model_attributes_promoted_go_field_access_to_the_embedded_declarer() {
         let src = "package pkg\n\ntype Base struct{ N int }\n\ntype A struct{ Base }\n\nfunc (a *A) Bump() {\n\ta.N++\n}\n";
