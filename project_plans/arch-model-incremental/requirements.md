@@ -11,6 +11,13 @@ Today the graph is built from scratch per process, so the per-write PostToolUse 
 process, cannot consult it at a useful cost. For the agent making the edit, that means structural
 advice arrives late or never.
 
+**Evidence status**: the mechanism and the baseline cost are measured; the incidence of the harm is
+not. Falsifier, run as Story 1.5.1 before Epic 3 and reported at owner decision D-1(a): count, over
+the `~/.claude/projects/*/*.jsonl` transcripts (the `kibitzer check backtest` replay), the edits where
+cross-file placement advice (a symbol referenced mostly from another file) would have applied. If the
+count is near zero the problem statement is not supported and the owner sees that before the gated
+epics start. No incidence is claimed until that count exists.
+
 ## Baseline
 - `kibitzer architecture export` builds the whole `ArchModel`: about 0.5 s on ripgrep and 52 s with
   3.3 GB peak on kubernetes (`docs/scip-overlay.md`, measured 2026-12-22, ripgrep re-measured).
@@ -22,6 +29,10 @@ advice arrives late or never.
 - Where the time goes is measured (`research/architecture.md`, 2026-12-22): per-file parsing and extraction dominate (servo `build_model` 53.3 s, of which 49.7 s is the per-file loop and 233 ms the global resolution passes); on ripgrep `import_graph` is about 200 ms and `build_model` about 270 ms, and the SCIP overlay load is about 340 ms per build. Every file is parsed twice today (once by `import_graph::build`, once by `build_model`). Story 1.2.1 makes the phase timings reproducible.
 
 ## Users / Consumers
+Honest target user: the repo owner dogfooding kibitzer across their own Claude Code sessions (hook,
+daemon, agents). There is no external user research; other users are a hypothesis until the value
+metric below says otherwise.
+
 - The PostToolUse hook (`kibitzer hook`) and the daemon (`src/daemon.rs`), for architecture checks.
 - MCP tools (`list_callers`, `list_callees`, `list_architecture_symbols`) and the LSP server, which
   already hold a `ModelCache`.
@@ -40,8 +51,18 @@ advice arrives late or never.
 - The incrementally updated model is **identical** to a from-scratch build of the same tree on the
   backtest corpus (ripgrep, servo, deno, kubernetes, stapler-squad): same symbols, same edges, same
   `source` per edge. Any difference is a blocker.
-- At least one architecture check that needs cross-file references runs from the hook path and fires
-  on the edits it should, with a measured false-positive rate on the corpus.
+- **Conditional on Story 5.0.1 clearing the bar:** at least one architecture check that needs
+  cross-file references runs from the hook path with a one-sided 95 percent upper bound on its
+  false-positive rate of at most 30 percent on a held-out sample of n >= 32 triaged findings (at most
+  4 FP at n = 32), and at most 1 finding per 50 edits on the `kibitzer check backtest` transcript
+  replay. If no check clears (a real possibility, see Feasibility Risks), this metric is reported
+  unmet, the resident model ships default OFF behind `architecture.incremental=false`, and the value
+  claim is relabelled "faster full export (one parse per file, deterministic order) plus an
+  incremental resident model for later MCP/LSP/export use" (pre-registered pivot, ADR-004; owner
+  decision D-1(a) before Epic 3).
+- **Value (findings acted on):** measured in the Story 5.4.1 replay as the share of emitted findings
+  where the next edit to the flagged file moves or changes the flagged symbol. Reported next to the
+  FP bound; no pass threshold is invented here, the owner reads it with the D-1(b) decision.
 - No regression in existing checks' behavior or in full-export time on the corpus, with two explicit
   deviations (**not yet signed off by the owner; the gate is: implement, then ask**):
   (1) a measured tolerance of +5 percent on full-export wall time and peak RSS (kubernetes at most
@@ -74,7 +95,11 @@ does not depend on; owner review of the check's rule choice.
 - **Performance SLO**: per-write model update plus lookup under the hook budget (see Success Metrics).
 - **Scalability**: kubernetes-sized repos (3.3 GB peak today) must not get worse; resident memory in
   the daemon must be bounded and reported.
-- **Security classification**: internal (local developer tool, no network).
+- **Security classification**: internal (local developer tool, no network). Local trust boundary for
+  `ArchQuery`: the daemon socket stays owner-only (mode 0600, as today at `src/daemon.rs:100`) and the
+  client and daemon verify ownership and mode; a `repo_root`/file path outside the worktree root is
+  rejected (no symlink escape); the persisted disable marker lives in the user state directory with
+  mode 0600 and is never read through a symlink; resident memory is bounded by the budget.
 - **Data residency**: no special requirements.
 
 ## Scope
@@ -97,7 +122,6 @@ does not depend on; owner review of the check's rule choice.
 - One architecture check, run from the hook, that uses references across files (e.g. a symbol used
   mainly from another file); its rule is chosen at the early go/no-go (planning Story 5.0.1) from the backtest evidence; Epics 3-4 start only after that result and an owner decision.
 - Equivalence test: incremental result equals a full rebuild.
-- Fix the failing Stop hooks (done; see below).
 
 ### Out of Scope
 - Making SCIP the universal cache or adding a `kibitzer index` runner (decided against in the wiki
@@ -106,6 +130,8 @@ does not depend on; owner review of the check's rule choice.
   after restart matters).
 - New language support or a new indexer.
 - Editing the SCIP overlay's read format.
+- The failing Stop hooks fix: done outside this repo (see Context below); nothing in this project
+  touches it.
 
 ## Rabbit Holes
 - Shared `directory::name` symbol ids merge same-named symbols and `cfg` variants; a per-file diff can
@@ -127,6 +153,14 @@ does not depend on; owner review of the check's rule choice.
 - The model may not be separable per file (global passes such as symbol resolution or edge
   coalescing). The refactor size depends on the profile.
 - Equivalence with a full rebuild may require rerunning global passes on affected files only.
+- **The placement-advice check may never clear the false-positive bar.** Prior evidence is
+  negative (feature-envy 87.5 percent FP, at least 93.75 percent held-out; no estimated prior that a
+  stricter variant clears, treat it as likely low). Epics 3-4 (about 47 percent of the estimate) have
+  no consumer unless Story 5.0.1 finds one. Mitigation: the early gate, the pre-registered pivot
+  (default OFF, relabelled value claim, success metric 3 reported unmet) and the owner decision D-1(a)
+  before any Epic 3 task. Epics 1-2 and Story 5.1.1a stand on their own value.
+- Resident model default-on (Constraints) conflicts with the pivot's default OFF; the pivot is the
+  documented exception and needs the owner's D-1(a)/(c) answer, not a silent default.
 
 ## Observability Requirements
 Log per-write: update time, files re-parsed, cache hit or fallback to full rebuild, and resident
@@ -138,7 +172,7 @@ Opt-out config key (`architecture.incremental`, name fixed in planning), default
 equivalence backtest passes; any divergence falls back to a full rebuild and logs it. Rollback is the
 key plus the previous release.
 
-## Hook fix (done in this session, outside the repo)
+## Context: hook fix (done in this session, outside the repo, not in scope)
 Root cause: `plugins/core-hooks/hooks/hooks.json` in the dotfiles repo hard-coded
 `$HOME/.cargo/bin/kibitzer hook`, and `~/.claude/settings.json` carried two more copies of that
 path (one absolute). On this machine kibitzer is installed by Homebrew
