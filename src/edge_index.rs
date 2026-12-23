@@ -53,9 +53,11 @@ impl EdgeIndex {
         index
     }
 
-    #[allow(dead_code)] // consumed by ModelState (Story 5.1.1b)
     /// Adds `file`'s resolved call edges, field accesses and method symbols from `model`.
-    /// The caller removes the file first when it is being replaced.
+    /// The caller removes the file first when it is being replaced. Scans the whole model
+    /// (O(model)) to find the file's edges, so it is not a per-edit-cost fast path.
+    // Unused until the resident model (gated on owner decision D-1(a), Story 5.1.1b).
+    #[allow(dead_code)]
     pub fn add_model_file(&mut self, model: &ArchModel, file: &Path) {
         for edge in model
             .call_edges
@@ -74,8 +76,9 @@ impl EdgeIndex {
         }
     }
 
-    #[allow(dead_code)] // consumed by ModelState (Story 5.1.1b)
     /// Drops everything `file` contributed, leaving the index equal to a build without it.
+    // Unused until the resident model (gated on owner decision D-1(a), Story 5.1.1b).
+    #[allow(dead_code)]
     pub fn remove_file(&mut self, file: &Path) {
         let Some(contribution) = self.by_file.remove(file) else {
             return;
@@ -102,8 +105,9 @@ impl EdgeIndex {
         self.callees.get(method_id).map_or(&[], Vec::as_slice)
     }
 
-    #[allow(dead_code)] // consumed by incoming-edge checks (Stories 5.1.1b, 5.3.1a)
     /// Resolved callers of `symbol_id`, in model order.
+    // Unused until the resident model (gated on owner decision D-1(a), Story 5.1.1b).
+    #[allow(dead_code)]
     pub fn incoming(&self, symbol_id: &str) -> &[SymbolId] {
         self.callers.get(symbol_id).map_or(&[], Vec::as_slice)
     }
@@ -166,6 +170,7 @@ impl EdgeIndex {
     }
 
     /// Order-insensitive view of every map, for equality against a rebuild.
+    #[cfg(test)]
     fn canonical(&self) -> CanonicalIndex {
         CanonicalIndex {
             callees: sorted(&self.callees),
@@ -184,14 +189,17 @@ impl EdgeIndex {
     }
 }
 
+#[cfg(test)]
 impl PartialEq for EdgeIndex {
     fn eq(&self, other: &Self) -> bool {
         self.canonical() == other.canonical()
     }
 }
 
+#[cfg(test)]
 impl Eq for EdgeIndex {}
 
+#[cfg(test)]
 #[derive(PartialEq, Eq)]
 struct CanonicalIndex {
     callees: Vec<(SymbolId, Vec<SymbolId>)>,
@@ -200,6 +208,7 @@ struct CanonicalIndex {
     type_methods: Vec<(TypeKey, Vec<SymbolId>)>,
 }
 
+#[cfg(test)]
 fn sorted<K: Clone + Ord + std::hash::Hash>(
     map: &HashMap<K, Vec<SymbolId>>,
 ) -> Vec<(K, Vec<SymbolId>)> {
@@ -215,8 +224,10 @@ fn sorted<K: Clone + Ord + std::hash::Hash>(
     v
 }
 
-#[allow(dead_code)] // only reached through remove_file
 /// Removes one occurrence of `value` under `key`, dropping the key when it empties.
+/// Linear in the length of the value list.
+// Unused until the resident model (gated on owner decision D-1(a), Story 5.1.1b).
+#[allow(dead_code)]
 fn remove_one<K: std::hash::Hash + Eq>(map: &mut HashMap<K, Vec<SymbolId>>, key: &K, value: &str) {
     if let Some(values) = map.get_mut(key) {
         if let Some(pos) = values.iter().position(|v| v == value) {

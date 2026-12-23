@@ -281,7 +281,8 @@ pub(crate) struct NameSidecar {
 #[cfg_attr(not(test), allow(dead_code))]
 impl NameSidecar {
     /// Indexes the model part of every fact; pruned symbols are not indexed (they are not in
-    /// the resolution set when `include_private` is false).
+    /// the resolution set when `include_private` is false). Callers pass `facts` in PathOrder:
+    /// per-callee site order follows input order.
     pub(crate) fn build(facts: &[FileFacts], prune: PruneConfig) -> Self {
         let mut sidecar = Self::default();
         for model in facts.iter().filter_map(|f| f.model.as_ref().ok()) {
@@ -485,7 +486,7 @@ pub(crate) fn load_overlay<'a>(
 mod tests {
     use super::*;
     use crate::arch_model::{build_model, build_model_from_files_mode};
-    use crate::arch_model_oracle::{CanonicalModel, Dialect, Workspace};
+    use crate::arch_model_oracle::{CanonicalModel, Dialect, MutationOp, OpKind, Workspace};
     use crate::file_facts::parse_count_take;
 
     fn both_prunes() -> [PruneConfig; 2] {
@@ -606,6 +607,42 @@ mod tests {
         assert_eq!(sidecar.defining_files(&id.0).len(), 1);
         sidecar.undefine(&id, &files[1].0);
         assert!(sidecar.defining_files(&id.0).is_empty());
+    }
+
+    #[test]
+    fn assemble_should_equal_sorted_input_result_when_facts_arrive_reversed() {
+        let mut ws = Workspace::from_fixture(Dialect::Go);
+        ws.apply(MutationOp {
+            kind: OpKind::CfgTwinDifferentFieldTypes,
+            pick: 0,
+        });
+        let paths = ws.paths();
+        let graph = crate::import_graph::build(ws.root(), &paths).unwrap();
+        let assembled = |reverse: bool| {
+            let mut ctx = ExtractCtx::new(ws.root(), PackageSource::Graph(&graph));
+            let mut facts: Vec<FileFacts> = paths
+                .iter()
+                .map(|p| {
+                    let src = std::fs::read_to_string(p).unwrap();
+                    extract_file_facts(&mut ctx, p, &src).unwrap()
+                })
+                .collect();
+            if reverse {
+                facts.reverse();
+            }
+            let params = AssembleParams {
+                repo_root: ws.root(),
+                import_edges: graph.edges.clone(),
+                overlay: None,
+                prune: PruneConfig {
+                    include_private: true,
+                },
+                total_files_scanned: paths.len(),
+            };
+            serde_json::to_string(&assemble(facts, params, &mut ArchBuildTimings::default()))
+                .unwrap()
+        };
+        assert_eq!(assembled(false), assembled(true));
     }
 
     #[test]

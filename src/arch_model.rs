@@ -1208,8 +1208,9 @@ pub(crate) fn collect_repo_files_timed(
     Ok((graph, files, timings))
 }
 
-/// `KIBITZER_ARCH_LEGACY_BUILD=1` keeps the pre-seam two-parse full build reachable for one
-/// release (plan Task 2.2.2e); removed one release after the default flip.
+/// `KIBITZER_ARCH_LEGACY_BUILD=1` keeps the legacy two-parse full build reachable for one
+/// release (plan Task 2.2.2e); removed one release after the default flip. It is still
+/// PathOrder-sorted and alias-sorted, so it is not byte-equal to pre-branch master.
 pub(crate) fn legacy_build_enabled() -> bool {
     std::env::var("KIBITZER_ARCH_LEGACY_BUILD").is_ok_and(|v| v == "1")
 }
@@ -1618,6 +1619,24 @@ mod tests {
             struct_field_types: Default::default(),
             promoted_field_accesses: Default::default(),
             pruning: empty_pruning(),
+        }
+    }
+
+    #[test]
+    fn export_should_serialize_file_import_aliases_in_key_order_when_a_file_has_many_aliases() {
+        let export = || {
+            let mut model = empty_model(Path::new("/repo"));
+            let aliases: HashMap<String, String> = (0..40)
+                .map(|i| (format!("alias{i:02}"), format!("example.com/p{i:02}")))
+                .collect();
+            model
+                .file_import_aliases
+                .insert(PathBuf::from("/repo/a.go"), aliases);
+            serde_json::to_string(&model).unwrap()
+        };
+        let first = export();
+        for _ in 0..5 {
+            assert_eq!(first, export());
         }
     }
 

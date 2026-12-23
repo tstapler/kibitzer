@@ -7,6 +7,7 @@
 //! and site ids embed it and a second parse is not allowed. A package-clause change therefore
 //! needs a rebuild of that file's facts (`RebuildReason::PackageClauseChanged`).
 
+#[cfg(test)]
 use std::cell::Cell;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -82,6 +83,7 @@ pub(crate) struct FileFacts {
     pub model: Result<ModelFacts, ModelSkip>,
 }
 
+#[cfg(test)]
 thread_local! {
     static PARSE_COUNT: Cell<usize> = const { Cell::new(0) };
 }
@@ -132,6 +134,7 @@ fn parse_once(
     source: &str,
     capped: bool,
 ) -> Result<tree_sitter::Tree> {
+    #[cfg(test)]
     PARSE_COUNT.with(|c| c.set(c.get() + 1));
     let start = Instant::now();
     let tree = if capped {
