@@ -330,17 +330,29 @@ def cmd_list(args: argparse.Namespace) -> None:
 
 def clopper_pearson_upper(k: int, n: int, alpha: float = 0.05) -> float:
     """One-sided exact upper bound on a binomial rate: the p where P(X <= k | p) = alpha."""
-    if n <= 0:
-        raise ValueError("n must be positive")
-    if k >= n:
+    if n <= 0 or not 0 <= k <= n:
+        raise ValueError(f"need n > 0 and 0 <= k <= n, got k={k}, n={n}")
+    if not 0 < alpha < 1:
+        raise ValueError(f"alpha must be in (0, 1), got {alpha}")
+    if k == n:
         return 1.0
 
     def cdf(p: float) -> float:
-        return sum(math.comb(n, i) * p**i * (1 - p) ** (n - i) for i in range(k + 1))
+        # Log-space terms: math.comb(n, i) * p**i overflows a float for large n.
+        log_p, log_q = math.log(p), math.log1p(-p)
+        return sum(
+            math.exp(
+                math.lgamma(n + 1) - math.lgamma(i + 1) - math.lgamma(n - i + 1)
+                + i * log_p + (n - i) * log_q
+            )
+            for i in range(k + 1)
+        )
 
     lo, hi = k / n, 1.0
     for _ in range(100):
         mid = (lo + hi) / 2
+        if mid <= 0.0 or mid >= 1.0:
+            break
         if cdf(mid) > alpha:
             lo = mid
         else:
@@ -367,6 +379,8 @@ def gate_counts(slugs: list[str], rule: str | None, borderline: str) -> tuple[in
         store = load_shard(slug, rule) if rule else load_all(slug)
         for rec in store.values():
             verdict = rec["verdict"]
+            if verdict not in VERDICTS:
+                sys.exit(f"{slug}: unknown verdict {verdict!r} at {rec['file']}:{rec['line']}")
             if verdict == "needs_discussion":
                 borderline_n += 1
                 if borderline == "exclude":
@@ -383,7 +397,8 @@ def cmd_gate(args: argparse.Namespace) -> None:
     scope = ", ".join(args.repo_slug) + (f" [{args.rule}]" if args.rule else "")
     print(f"=== gate: {scope} ===")
     if n == 0:
-        sys.exit("no triaged findings")
+        print("no triaged findings", file=sys.stderr)
+        sys.exit(2)
     if args.method == "wilson":
         upper = wilson_upper(fp, n)
         label = "two-sided 95% Wilson upper bound"

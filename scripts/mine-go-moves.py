@@ -40,11 +40,25 @@ FUNC_RE = re.compile(r"^func\s*(?:\(\s*\w*\s*\*?\s*(\w+)(?:\[[^\]]*\])?\s*\)\s*)
 GEN_PATH = re.compile(r"(zz_generated|\.pb\.go$|_gen\.go$|generated|/vendor/|^vendor/|third_party|testdata|\.pb\.gw\.go$)")
 
 
-def git(repo, *args, check=True):
+def _git_cmd(repo, args):
     # Hardened for untrusted repos: no fsmonitor, no system config, unquoted non-ASCII paths.
-    cmd = ["git", "-C", repo, "-c", "core.fsmonitor=false", "-c", "core.quotepath=off", *args]
+    return ["git", "-C", repo, "-c", "core.fsmonitor=false", "-c", "core.quotepath=off", *args]
+
+
+def git_lines(repo, *args):
+    """Stream a git command's stdout line by line (a `log -p` of a big repo is not buffered)."""
     env = {**os.environ, "GIT_CONFIG_NOSYSTEM": "1"}
-    r = subprocess.run(cmd, capture_output=True, text=True, errors="replace", env=env)
+    proc = subprocess.Popen(_git_cmd(repo, args), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            text=True, errors="replace", env=env)
+    yield from (line.rstrip("\n") for line in proc.stdout)
+    err = proc.stderr.read()
+    if proc.wait():
+        raise RuntimeError(f"git {args}: {err[:300]}")
+
+
+def git(repo, *args, check=True):
+    env = {**os.environ, "GIT_CONFIG_NOSYSTEM": "1"}
+    r = subprocess.run(_git_cmd(repo, args), capture_output=True, text=True, errors="replace", env=env)
     if check and r.returncode:
         raise RuntimeError(f"git {args}: {r.stderr[:300]}")
     return r.stdout
@@ -103,13 +117,13 @@ def numstat_table(repo, since):
 
 
 def mine_moves(repo, tbl, subj, stats, since=MINE_SINCE):
-    out = git(repo, "log", "--no-merges", f"--since={since}", "-p", "-M", "-U0", "--format=@@C@@%H %P",
-              "--", "*.go")
+    out = git_lines(repo, "log", "--no-merges", f"--since={since}", "-p", "-M", "-U0",
+                    "--format=@@C@@%H %P", "--", "*.go")
     commits = []  # (hash, parent, files{path:{removed,added,new,deleted}})
     cur = None
     path = None
     inhunk = False
-    for ln in out.split("\n"):
+    for ln in out:
         if ln.startswith("@@C@@"):
             parts = ln[5:].split()
             cur = {"h": parts[0], "p": parts[1] if len(parts) > 1 else None, "files": {}}
@@ -211,15 +225,22 @@ def main():
     ap.add_argument("--out", help="write JSON lines here (default stdout)")
     args = ap.parse_args()
     out = open(args.out, "w") if args.out else sys.stdout
+    failed = 0
     for repo in args.repos:
         stats = Counter()
-        tbl, subj = numstat_table(repo, args.since)
-        moves = mine_moves(repo, tbl, subj, stats, args.since)
+        try:
+            tbl, subj = numstat_table(repo, args.since)
+            moves = mine_moves(repo, tbl, subj, stats, args.since)
+        except RuntimeError as error:
+            print(f"{repo}: FAILED: {error}", file=sys.stderr)
+            failed += 1
+            continue
         for m in moves:
             out.write(json.dumps({"repo": repo, **m}, sort_keys=True) + "\n")
         commits = len({m["commit"] for m in moves})
         print(f"{repo}: {len(moves)} moves in {commits} commits; {dict(sorted(stats.items()))}", file=sys.stderr)
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

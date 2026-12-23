@@ -57,6 +57,102 @@ class MineMovesTests(unittest.TestCase):
             self.assertTrue(moves[0]["same_dir"])
             self.assertFalse(moves[0]["G_new"])
 
+    def _move_handle(self, root, message="move Handle", dest="b.go", body=None):
+        handle = A[A.index("func (s *Server) Handle"):]
+        (root / "a.go").write_text(A.replace(handle, "").rstrip() + "\n")
+        existing = (root / dest).read_text() if (root / dest).exists() else "package p\n"
+        (root / dest).write_text(existing + "\n" + (body or handle))
+        git(root, "add", ".")
+        git(root, "commit", "-qm", message)
+
+    def test_revert_commits_are_not_mined(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self.repo(tmp)
+            self._move_handle(root, message="Revert earlier change")
+            self.assertEqual(mine(root), [])
+
+    def test_a_dissimilar_body_is_not_the_same_function(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self.repo(tmp)
+            filler = "".join(f"\tlog.Printf(\"unrelated step {i}: %v\", registry[{i}])\n" for i in range(12))
+            other = "func (s *Server) Handle(x int) int {\n" + filler + "\treturn 0\n}\n"
+            self._move_handle(root, body=other)
+            self.assertEqual(mine(root), [])
+
+    def test_generated_and_vendor_paths_are_not_mined(self):
+        for dest in ["zz_generated.go", "vendor/x/b.go", "api.pb.go"]:
+            with self.subTest(dest=dest), tempfile.TemporaryDirectory() as tmp:
+                root = self.repo(tmp)
+                (root / dest).parent.mkdir(parents=True, exist_ok=True)
+                self._move_handle(root, dest=dest)
+                self.assertEqual(mine(root), [])
+
+    def test_three_functions_into_a_brand_new_file_is_a_split_not_a_move(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            git(root, "init", "-q")
+
+            def fn(i):
+                return f"func F{i}(x int) int {{\n\ty := x + {i}\n\tz := y * 2\n\treturn z\n}}\n\n"
+
+            moved, stay = "".join(fn(i) for i in range(3)), "".join(fn(i) for i in range(3, 10))
+            (root / "a.go").write_text("package p\n\n" + moved + stay)
+            git(root, "add", ".")
+            git(root, "commit", "-qm", "init")
+            (root / "a.go").write_text("package p\n\n" + stay)
+            (root / "new.go").write_text("package p\n\n" + moved)
+            git(root, "add", ".")
+            git(root, "commit", "-qm", "extract three funcs")
+            self.assertEqual(mine(root), [])
+
+    def test_moving_most_of_a_file_into_an_existing_file_is_a_split(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            git(root, "init", "-q")
+
+            def fn(i):
+                return f"func F{i}(x int) int {{\n\ty := x + {i}\n\tz := y * 2\n\treturn z\n}}\n\n"
+
+            allf = "".join(fn(i) for i in range(4))
+            (root / "a.go").write_text("package p\n\n" + allf)
+            (root / "b.go").write_text("package p\n")
+            git(root, "add", ".")
+            git(root, "commit", "-qm", "init")
+            (root / "a.go").write_text("package p\n\n" + fn(0))
+            (root / "b.go").write_text("package p\n\n" + "".join(fn(i) for i in range(1, 4)))
+            git(root, "add", ".")
+            git(root, "commit", "-qm", "shift most of a.go into b.go")
+            self.assertEqual(mine(root), [])
+
+    def test_deleting_the_source_file_is_not_a_move(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self.repo(tmp)
+            handle = A[A.index("func (s *Server) Handle"):]
+            (root / "a.go").unlink()
+            (root / "b.go").write_text(B + "\n" + handle)
+            git(root, "add", "-A")
+            git(root, "commit", "-qm", "drop a.go")
+            self.assertEqual(mine(root), [])
+
+    def test_non_ascii_paths_are_handled(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self.repo(tmp)
+            self._move_handle(root, dest="caf\u00e9.go")
+            moves = mine(root)
+            self.assertEqual([(m["F"], m["G"]) for m in moves], [("a.go", "caf\u00e9.go")])
+
+    def test_a_failing_repo_does_not_stop_the_others(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self.repo(tmp)
+            self._move_handle(root)
+            out = Path(tmp) / "out.jsonl"
+            rc = subprocess.run(
+                ["python3", "-I", str(Path(__file__).with_name("mine-go-moves.py")), "--since", "2025-01-01",
+                 "--out", str(out), str(Path(tmp) / "no-such-repo"), str(root)],
+                capture_output=True, text=True).returncode
+            self.assertEqual(rc, 1)
+            self.assertEqual(len(out.read_text().splitlines()), 1)
+
     def test_a_reverted_move_and_test_files_are_not_mined(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = self.repo(tmp)
