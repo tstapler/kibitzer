@@ -100,6 +100,30 @@ Paste this under `## Backtest record` in `docs/<name>-false-positives.md`:
 The Wilson 95% interval for `k` false positives in `n`:
 `python3 -I -c "from math import sqrt; k,n=7,40; p=k/n; z=1.96; d=1+z*z/n; c=p+z*z/(2*n); h=z*sqrt(p*(1-p)/n+z*z/(4*n*n)); print((c-h)/d,(c+h)/d)"`.
 
+### Gate, sample and regression subcommands
+
+`scripts/backtest-triage.py` also covers the steps around the judge:
+
+- `sample --repo-slug S --repo-dir D --checker C --mode architecture --rule R --n 32 --seed 1`
+  prints a seeded sample of untriaged findings as JSON lines for the judge. The draw depends
+  only on the seed and the finding set, not on checker output order.
+- `gate --repo-slug S1 S2 ... --rule R [--max-fp 0.30] [--min-n 32] [--borderline fp|tp|exclude]`
+  pools the stored verdicts and prints the FP rate with a one-sided exact (Clopper-Pearson) 95%
+  upper bound; exit 1 unless `n >= --min-n` and the bound is at most `--max-fp`. The defaults are
+  the write-time go/no-go bar in `docs/arch-model-incremental.md` (at n=32, 4 false positives
+  pass and 5 fail). `needs_discussion` counts as a false positive unless told otherwise. The
+  ADR-006 ship rule above uses a Wilson interval and a 40% bar; for that, read the rate off the
+  same counts or run the Wilson one-liner. Example on the stored 5.0.1 triage:
+  `unreferenced-private-symbol` 25/32, upper bound 89.3%, FAIL.
+- `run ... --fail-on-known-fp` is the regression check: exit 1 if a finding already triaged
+  `false_positive` is still produced. A fixed false positive shows up as STALE instead.
+
+`scripts/checker-parity.sh [--diff] <checker> <base-bin> <head-bin> <repo>...` compares any
+architecture checker's output between two binaries (byte-identical, or `--diff` to just report
+removed/added counts for a change that is meant to alter findings). `scripts/mine-go-moves.py`
+mines real "function moved between files" commits from history (see its docstring for the rules
+and the caveat that these are refactors people did, not proof the old placement was wrong).
+
 ### Independent-judge protocol (DoD-P step 8)
 
 1. The author writes the rubric first (what counts as a true positive for this check, what is a

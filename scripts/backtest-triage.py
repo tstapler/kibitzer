@@ -22,7 +22,9 @@ from __future__ import annotations
 import argparse
 import fnmatch
 import json
+import math
 import os
+import random
 import re
 import subprocess
 import sys
@@ -268,6 +270,12 @@ def cmd_run(args: argparse.Namespace) -> None:
         for rec in stale:
             print(f"    {rec['file']}:{rec['line']}: [{rec['rule']}] verdict={rec['verdict']}")
 
+    known_fp = by_verdict.get("false_positive", [])
+    if args.fail_on_known_fp and known_fp:
+        print(f"  REGRESSION: {len(known_fp)} finding(s) triaged as false_positive are still produced")
+        for f in known_fp:
+            print_finding(f)
+        sys.exit(1)
     if new:
         sys.exit(1)
 
@@ -310,6 +318,78 @@ def cmd_list(args: argparse.Namespace) -> None:
         print(f"{rec['file']}:{rec['line']}: [{rec['rule']}] {rec['verdict']}{note}")
 
 
+def clopper_pearson_upper(k: int, n: int, alpha: float = 0.05) -> float:
+    """One-sided exact upper bound on a binomial rate: the p where P(X <= k | p) = alpha."""
+    if n <= 0:
+        raise ValueError("n must be positive")
+    if k >= n:
+        return 1.0
+
+    def cdf(p: float) -> float:
+        return sum(math.comb(n, i) * p**i * (1 - p) ** (n - i) for i in range(k + 1))
+
+    lo, hi = k / n, 1.0
+    for _ in range(100):
+        mid = (lo + hi) / 2
+        if cdf(mid) > alpha:
+            lo = mid
+        else:
+            hi = mid
+    return hi
+
+
+def gate_counts(slugs: list[str], rule: str | None, borderline: str) -> tuple[int, int, int]:
+    """(false positives, judged n, borderline) pooled over `slugs`. `borderline`
+    (`needs_discussion`) counts as a false positive, a true positive, or is excluded."""
+    fp = judged = borderline_n = 0
+    for slug in slugs:
+        store = load_shard(slug, rule) if rule else load_all(slug)
+        for rec in store.values():
+            verdict = rec["verdict"]
+            if verdict == "needs_discussion":
+                borderline_n += 1
+                if borderline == "exclude":
+                    continue
+                fp += borderline == "fp"
+            else:
+                fp += verdict == "false_positive"
+            judged += 1
+    return fp, judged, borderline_n
+
+
+def cmd_gate(args: argparse.Namespace) -> None:
+    fp, n, borderline_n = gate_counts(args.repo_slug, args.rule, args.borderline)
+    scope = ", ".join(args.repo_slug) + (f" [{args.rule}]" if args.rule else "")
+    print(f"=== gate: {scope} ===")
+    if n == 0:
+        sys.exit("no triaged findings")
+    upper = clopper_pearson_upper(fp, n, args.alpha)
+    print(f"judged n={n} (borderline {borderline_n} counted as {args.borderline}), false positives={fp}")
+    print(f"FP rate {fp / n:.1%}, one-sided {1 - args.alpha:.0%} Clopper-Pearson upper bound {upper:.1%}")
+    ok = n >= args.min_n and upper <= args.max_fp
+    print(f"bar: n >= {args.min_n} and upper bound <= {args.max_fp:.0%} -> {'PASS' if ok else 'FAIL'}")
+    if not ok:
+        sys.exit(1)
+
+
+def cmd_sample(args: argparse.Namespace) -> None:
+    if args.mode == "native" and not args.glob:
+        sys.exit("--glob is required for --mode native")
+    repo_dir = Path(args.repo_dir).expanduser().resolve()
+    findings = run_checker(repo_dir, args.checker, args.glob, args.kibitzer_bin, args.mode)
+    if args.rule:
+        findings = [f for f in findings if f["rule"] == args.rule]
+    store = load_shard(args.repo_slug, args.rule) if args.rule else load_all(args.repo_slug)
+    _, new, _ = diff_against_store(findings, store)
+    # Sort first so the draw depends only on (--seed, the finding set), not checker output order.
+    new.sort(key=lambda f: (f["file"], f["line"], f["rule"]))
+    chosen = random.Random(args.seed).sample(new, min(args.n, len(new)))
+    chosen.sort(key=lambda f: (f["file"], f["line"], f["rule"]))
+    print(f"# {len(chosen)} of {len(new)} untriaged findings, seed={args.seed}", file=sys.stderr)
+    for f in chosen:
+        print(json.dumps(f, sort_keys=True, ensure_ascii=False))
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -328,6 +408,12 @@ def main() -> None:
     p_run.add_argument("--glob", help="e.g. '*.go' — required for --mode native, ignored for architecture")
     p_run.add_argument("--rule", help="filter to one rule id, e.g. flag-argument")
     p_run.add_argument("--show-known", action="store_true", help="also print already-triaged findings")
+    p_run.add_argument(
+        "--fail-on-known-fp",
+        action="store_true",
+        help="regression check: exit 1 if any finding triaged false_positive is still produced "
+        "(a fixed false positive shows up as STALE instead)",
+    )
     p_run.add_argument("--kibitzer-bin", default=os.environ.get("KIBITZER_BIN", "kibitzer"))
     p_run.set_defaults(func=cmd_run)
 
@@ -347,6 +433,36 @@ def main() -> None:
     p_list.add_argument("--rule", help="filter to one rule id's shard")
     p_list.add_argument("--verdict", choices=VERDICTS)
     p_list.set_defaults(func=cmd_list)
+
+    p_gate = sub.add_parser(
+        "gate",
+        help="pooled FP rate and one-sided Clopper-Pearson upper bound over triaged findings; "
+        "exit 1 unless n >= --min-n and the bound <= --max-fp",
+    )
+    p_gate.add_argument("--repo-slug", required=True, nargs="+")
+    p_gate.add_argument("--rule", help="filter to one rule id's shard")
+    p_gate.add_argument("--max-fp", type=float, default=0.30)
+    p_gate.add_argument("--min-n", type=int, default=32)
+    p_gate.add_argument("--alpha", type=float, default=0.05)
+    p_gate.add_argument(
+        "--borderline",
+        choices=("fp", "tp", "exclude"),
+        default="fp",
+        help="how to count needs_discussion verdicts (default fp: borderline counts against the check)",
+    )
+    p_gate.set_defaults(func=cmd_gate)
+
+    p_sample = sub.add_parser("sample", help="seeded sample of untriaged findings, as JSON lines for a judge")
+    p_sample.add_argument("--repo-slug", required=True)
+    p_sample.add_argument("--repo-dir", required=True)
+    p_sample.add_argument("--checker", required=True)
+    p_sample.add_argument("--mode", choices=("native", "architecture"), default="native")
+    p_sample.add_argument("--glob")
+    p_sample.add_argument("--rule")
+    p_sample.add_argument("--n", type=int, required=True)
+    p_sample.add_argument("--seed", type=int, required=True)
+    p_sample.add_argument("--kibitzer-bin", default=os.environ.get("KIBITZER_BIN", "kibitzer"))
+    p_sample.set_defaults(func=cmd_sample)
 
     args = parser.parse_args()
     try:
