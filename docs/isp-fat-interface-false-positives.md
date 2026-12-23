@@ -93,4 +93,4 @@ it (`docs/reporting-false-positives.md`).
   reported when its callers each use a few methods.
 
 Suppress with `kibitzer check disable isp-fat-interface-rust`, or a `!glob` entry in its `scope`.
-A `kibitzer:ignore` comment does not apply to whole-repo checks (`docs/suppressing-checks.md`).
+To dismiss one trait, put `// kibitzer:ignore isp-fat-interface-rust -- <why>` above its declaration; whole-repo findings are suppressed at their anchor line (`docs/suppressing-checks.md`).
