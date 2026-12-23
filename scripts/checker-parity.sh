@@ -40,6 +40,10 @@ for dir in "$@"; do
   if [[ $rc_base -ge 126 && $rc_base -le 127 ]] || [[ $rc_head -ge 126 && $rc_head -le 127 ]]; then
     echo "ERROR  $tag: binary could not run (exit base=$rc_base head=$rc_head)" >&2; exit 2
   fi
+  # Exit 0 = clean, 1 = findings; anything else (usage error, crash) is not a comparable result.
+  if [[ $rc_base -gt 1 || $rc_head -gt 1 ]]; then
+    echo "ERROR  $tag: checker failed (exit base=$rc_base head=$rc_head); see $OUT/$tag.*.txt" >&2; exit 2
+  fi
   n=$(wc -l <"$OUT/$tag.before.txt")
   if [[ $rc_base -eq $rc_head ]] && cmp -s "$OUT/$tag.before.txt" "$OUT/$tag.after.txt"; then
     echo "identical  $tag ($n lines)"

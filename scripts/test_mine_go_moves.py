@@ -141,6 +141,62 @@ class MineMovesTests(unittest.TestCase):
             moves = mine(root)
             self.assertEqual([(m["F"], m["G"]) for m in moves], [("a.go", "caf\u00e9.go")])
 
+    def test_a_quoted_path_is_skipped_without_crashing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self.repo(tmp)
+            self._move_handle(root, dest='we"ird.go')
+            self.assertEqual(mine(root), [])
+
+    def test_user_diff_prefix_config_does_not_break_parsing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self.repo(tmp)
+            self._move_handle(root)
+            git(root, "config", "diff.noprefix", "true")
+            self.assertEqual(len(mine(root)), 1)
+
+    def test_a_function_edited_in_place_is_not_a_move(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self.repo(tmp)
+            (root / "a.go").write_text(A.replace("z := y + 1", "z := y + 2"))
+            self.assertEqual(mine(root), [])
+            git(root, "commit", "-qam", "edit in place")
+            self.assertEqual(mine(root), [])
+
+    def test_reordering_functions_within_one_file_is_not_a_move(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            git(root, "init", "-q")
+            first = "func One(x int) int {\n\ty := x * 2\n\tz := y + 1\n\treturn z\n}\n"
+            second = "func Two(x int) int {\n\ty := x * 3\n\tz := y + 5\n\treturn z\n}\n"
+            (root / "a.go").write_text(f"package p\n\n{first}\n{second}")
+            git(root, "add", ".")
+            git(root, "commit", "-qm", "init")
+            (root / "a.go").write_text(f"package p\n\n{second}\n{first}")
+            git(root, "commit", "-qam", "reorder")
+            self.assertEqual(mine(root), [])
+
+    def test_mass_commits_are_excluded(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self.repo(tmp)
+            for i in range(35):
+                (root / f"f{i}.go").write_text(f"package p\n// {i}\n")
+            self._move_handle(root)
+            self.assertEqual(mine(root), [])
+
+    def test_the_same_function_body_moved_twice_is_reported_once(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self.repo(tmp)
+            self._move_handle(root)
+            (root / "b.go").write_text(B)
+            (root / "a.go").write_text(A)
+            git(root, "commit", "-qam", "move Handle back")
+            self.assertEqual([(m["F"], m["G"]) for m in mine(root)], [("b.go", "a.go")])
+
+    def test_git_failure_is_reported_as_an_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(RuntimeError):
+                list(miner.git_lines(tmp, "log", "--no-such-flag"))
+
     def test_a_failing_repo_does_not_stop_the_others(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = self.repo(tmp)

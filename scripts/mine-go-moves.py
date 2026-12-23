@@ -10,7 +10,7 @@ truth for "this symbol was in the wrong file": in the experiment, one reviewer r
 5-37%) to be genuine placement corrections; the rest were feature-driven, file splits or platform
 splits. That sample was drawn under the experiment's filters, which this script reproduces.
 
-Limitation: paths containing spaces are mis-parsed from `diff --git` headers.
+Limitation: a path that git still quotes (a `"` or tab in the name) is skipped, not mined.
 
 A move: in one non-merge commit, a top-level `func` is removed from non-test file F and a func
 with the same key (`Recv.Name` or `Name`) is added to a different file G with a body
@@ -42,7 +42,8 @@ GEN_PATH = re.compile(r"(zz_generated|\.pb\.go$|_gen\.go$|generated|/vendor/|^ve
 
 def _git_cmd(repo, args):
     # Hardened for untrusted repos: no fsmonitor, no system config, unquoted non-ASCII paths.
-    return ["git", "-C", repo, "-c", "core.fsmonitor=false", "-c", "core.quotepath=off", *args]
+    return ["git", "-C", repo, "-c", "core.fsmonitor=false", "-c", "core.quotepath=off",
+            "-c", "diff.noprefix=false", "-c", "diff.mnemonicPrefix=false", *args]
 
 
 def git_lines(repo, *args):
@@ -50,10 +51,15 @@ def git_lines(repo, *args):
     env = {**os.environ, "GIT_CONFIG_NOSYSTEM": "1"}
     proc = subprocess.Popen(_git_cmd(repo, args), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                             text=True, errors="replace", env=env)
-    yield from (line.rstrip("\n") for line in proc.stdout)
-    err = proc.stderr.read()
-    if proc.wait():
-        raise RuntimeError(f"git {args}: {err[:300]}")
+    try:
+        yield from (line.rstrip("\n") for line in proc.stdout)
+        err = proc.stderr.read()
+        if proc.wait():
+            raise RuntimeError(f"git {args}: {err[:300]}")
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
 
 
 def git(repo, *args, check=True):
@@ -131,6 +137,9 @@ def mine_moves(repo, tbl, subj, stats, since=MINE_SINCE):
             path = None
         elif ln.startswith("diff --git "):
             m = re.match(r"diff --git a/(.*) b/(.*)$", ln)
+            if not m:  # quoted path: cannot be attributed, ignore its hunks
+                path = None
+                continue
             path = m.group(2)
             cur["files"][path] = {"rem": [], "add": [], "new": False, "del": False}
             inhunk = False
