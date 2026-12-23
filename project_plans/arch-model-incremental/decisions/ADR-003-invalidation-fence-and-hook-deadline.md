@@ -33,3 +33,4 @@ The hook sees only the file the agent just wrote. `git checkout`, rebase, format
 - Bash `mv` produces no PostToolUse Write/Edit event (INFERRED); the fence, the sweep and delete-on-missing cover it.
 - The oracle gains an out-of-band write op (ADR-002 decision 6); its harness forces a sweep before comparing, otherwise a rate-limited sweep would make the incremental model legitimately differ.
 - Out-of-band new files are found by the `git ls-files --others --exclude-standard` half of the sweep; a repo with very many untracked files pays more in that listing, which Story 1.4.1 measures.
+- Story 1.4.1 measured the sweep (`docs/arch-model-incremental.md`, warm cache only): per-query on ripgrep and stapler-squad, rate-limited on kubernetes and servo, working `sweep_min_interval_ms` 5,000 and `staleness_bound_ms` 15,000, pending owner sign-off; the `--others` listing, not stat, dominates on large repos.
