@@ -162,6 +162,7 @@ fn findings_for(model: &ArchModel, config: &ArchitectureConfig, arm: Arm) -> Vec
                     }),
                 };
                 ArchFinding {
+                    related_files: Vec::new(),
                     file: Some(first.file.clone()),
                     line: Some(first.line),
                     message,

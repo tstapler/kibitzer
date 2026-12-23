@@ -159,6 +159,7 @@ fn finding_for(
         return None;
     };
     Some(ArchFinding {
+        related_files: Vec::new(),
         file: Some(setter.file.clone()),
         line: Some(setter.line),
         message: format!(

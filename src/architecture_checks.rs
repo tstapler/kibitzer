@@ -31,6 +31,10 @@ pub struct ArchFinding {
     /// `#[serde(default)]` keeps pre-existing cached/serialized findings deserializable.
     #[serde(default)]
     pub operation: Option<AvailableOperation>,
+    /// Other files the finding spans besides the anchor `file` (e.g. the other edges of an
+    /// import cycle). Scope filtering keeps the finding when any of them is in scope.
+    #[serde(default)]
+    pub related_files: Vec<PathBuf>,
 }
 
 /// A refactor operation attached to an [`ArchFinding`] (docs/refactor-tools.md).
@@ -112,7 +116,9 @@ impl ArchitectureChecker for ImportCycleChecker {
                     .min_by_key(|e| is_test_file_edge(e));
                 let mut path = cycle.clone();
                 path.push(cycle[0].clone());
+                let related_files = cycle_edge_files(graph, &cycle);
                 ArchFinding {
+                    related_files,
                     file: edge.map(|e| e.file.clone()),
                     line: edge.map(|e| e.line),
                     message: format!("[import-cycle] import cycle: {}", path.join(" -> ")),
@@ -122,6 +128,20 @@ impl ArchitectureChecker for ImportCycleChecker {
             })
             .collect()
     }
+}
+
+/// Files of every import edge inside the cycle's SCC, so scope filtering sees every location
+/// it spans. SCC member order is not cycle order, so edges are matched by membership.
+fn cycle_edge_files(graph: &ImportGraph, cycle: &[String]) -> Vec<PathBuf> {
+    let mut files: Vec<PathBuf> = graph
+        .edges
+        .iter()
+        .filter(|e| cycle.contains(&e.from) && cycle.contains(&e.to))
+        .map(|e| e.file.clone())
+        .collect();
+    files.sort();
+    files.dedup();
+    files
 }
 
 /// `split_package` hint for the first cycle member that has a clean partition, with the
@@ -188,6 +208,7 @@ impl ArchitectureChecker for LayeringChecker {
                 let to_layer = layer_of(&edge.to, &config.layers)?;
                 if to_layer < from_layer {
                     Some(ArchFinding {
+                        related_files: Vec::new(),
                         file: Some(edge.file.clone()),
                         line: Some(edge.line),
                         message: format!(
@@ -249,6 +270,7 @@ fn fan_out_findings(
             let out = counts.get(node.as_str()).map_or(0, |(out, _)| *out);
             if out > MAX_FAN_OUT {
                 Some(ArchFinding {
+                    related_files: Vec::new(),
                     file: None,
                     line: None,
                     message: format!(
@@ -278,6 +300,7 @@ fn fan_in_findings(
                 .map_or(0, |(_, in_count)| *in_count);
             if in_count > MAX_FAN_IN {
                 Some(ArchFinding {
+                    related_files: Vec::new(),
                     file: None,
                     line: None,
                     message: format!(
@@ -360,6 +383,7 @@ impl ArchitectureChecker for PackageSizeChecker {
             .into_iter()
             .filter(|(_, lines)| *lines > MAX_PACKAGE_LINES)
             .map(|(pkg, lines)| ArchFinding {
+                related_files: Vec::new(),
                 file: None,
                 line: None,
                 message: format!(
@@ -395,6 +419,7 @@ impl ArchitectureChecker for PackageSizeRustChecker {
             .into_values()
             .filter(|d| d.lines > MAX_PACKAGE_LINES)
             .map(|d| ArchFinding {
+                related_files: Vec::new(),
                 file: None,
                 line: None,
                 message: format!(
@@ -616,6 +641,7 @@ pub(crate) fn zero_match_advisory<T>(
         return None;
     }
     Some(ArchFinding {
+        related_files: Vec::new(),
         file: None,
         line: None,
         message: format!(
@@ -669,6 +695,7 @@ impl ArchitectureChecker for ComponentDependencyChecker {
                 let message =
                     component_dependency_finding(from_comp, &edge.from, to_comp, &edge.to, rule)?;
                 Some(ArchFinding {
+                    related_files: Vec::new(),
                     file: Some(edge.file.clone()),
                     line: Some(edge.line),
                     message,
@@ -983,6 +1010,7 @@ fn instability_finding(
 
     if instability <= STABLE_MAX && abstractness <= CONCRETE_MAX {
         return Some(ArchFinding {
+            related_files: Vec::new(),
             file: None,
             line: None,
             message: format!(
@@ -998,6 +1026,7 @@ fn instability_finding(
     }
     if instability >= UNSTABLE_MIN && abstractness >= ABSTRACT_MIN {
         return Some(ArchFinding {
+            related_files: Vec::new(),
             file: None,
             line: None,
             message: format!(
@@ -1066,6 +1095,7 @@ fn dip_finding(
         return None;
     }
     Some(ArchFinding {
+        related_files: Vec::new(),
         file: None,
         line: None,
         message: format!(
@@ -1302,6 +1332,7 @@ fn lcom_findings_for_package(
                 return None;
             }
             Some(ArchFinding {
+                related_files: Vec::new(),
                 file: None,
                 line: None,
                 message: format!(
@@ -1443,6 +1474,44 @@ mod tests {
     #[test]
     fn lookup_returns_none_for_unknown_name() {
         assert!(lookup("does-not-exist").is_none());
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn import_cycle_should_ListEveryEdgeFile_When_CycleSpansFiles() {
+        let mut graph = ImportGraph::default();
+        graph.nodes.insert("a".to_string());
+        graph.nodes.insert("b".to_string());
+        graph.edges.push(edge("a", "b"));
+        graph.edges.push(edge("b", "a"));
+
+        let findings = ImportCycleChecker.check(&graph, &ArchitectureConfig::default(), None);
+
+        assert_eq!(
+            findings[0].related_files,
+            vec![PathBuf::from("a.go"), PathBuf::from("b.go")]
+        );
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn import_cycle_should_ListEveryEdgeFile_When_CycleHasThreeNodes() {
+        let mut graph = ImportGraph::default();
+        graph.nodes.extend(["a", "b", "c"].map(String::from));
+        graph.edges.push(edge("a", "b"));
+        graph.edges.push(edge("b", "c"));
+        graph.edges.push(edge("c", "a"));
+
+        let findings = ImportCycleChecker.check(&graph, &ArchitectureConfig::default(), None);
+
+        assert_eq!(
+            findings[0].related_files,
+            vec![
+                PathBuf::from("a.go"),
+                PathBuf::from("b.go"),
+                PathBuf::from("c.go")
+            ]
+        );
     }
 
     #[test]
@@ -2877,6 +2946,7 @@ mod operation_field_tests {
     #[test]
     fn operation_round_trips_through_serde_json() {
         let f = ArchFinding {
+            related_files: Vec::new(),
             file: None,
             line: Some(3),
             message: "m".into(),

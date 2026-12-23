@@ -2,11 +2,6 @@
 //! as `Supported`, `NotApplicable` or `Planned` for Rust, and tests prove the claims
 //! (reachability by `Reach`, a firing fixture, a registered name, a documented row).
 
-// Umbrella tracking issue approved under owner decision D1.
-pub const UMBRELLA_ISSUE: u32 = 184;
-/// The `Planned` issue reference every not-yet-ported row carries (checked against `UMBRELLA_ISSUE`).
-pub const UMBRELLA_REF: &str = "#184";
-
 /// Bumped on every change to the tables below; `docs/rust-parity.md` must carry the same date.
 pub const TABLE_LAST_VERIFIED: &str = "2026-12-22";
 
@@ -87,21 +82,21 @@ const fn not_applicable(name: &'static str, reason: &'static str) -> ParityRow {
     row(name, RustParity::NotApplicable(reason))
 }
 
-const fn planned(name: &'static str) -> ParityRow {
+const fn planned(name: &'static str, issue: &'static str) -> ParityRow {
     row(
         name,
         RustParity::Planned {
-            issue: UMBRELLA_REF,
+            issue,
             needs_approval: false,
         },
     )
 }
 
-const fn unapproved(name: &'static str) -> ParityRow {
+const fn unapproved(name: &'static str, issue: &'static str) -> ParityRow {
     row(
         name,
         RustParity::Planned {
-            issue: UMBRELLA_REF,
+            issue,
             needs_approval: true,
         },
     )
@@ -195,7 +190,7 @@ pub static DEFAULT_PARITY: &[ParityRow] = &[
         "go-encapsulate-collection",
         "The borrow checker already stops callers mutating a collection field they only hold by shared reference.",
     ),
-    unapproved("go-encapsulate-variable"),
+    unapproved("go-encapsulate-variable", "#218"),
     not_applicable(
         "go-type-switch-clustering",
         "Rust `match` is exhaustive, so the compiler already reports a missing variant instead of a clustering check.",
@@ -377,11 +372,11 @@ pub static NON_DEFAULT_PARITY: &[ParityRow] = &[
         Reach::OptIn("parameter-object-rust"),
     ),
     supported("pull-up-method-rust", Reach::OptIn("pull-up-method-rust")),
-    unapproved("isp-fat-interface"),
-    unapproved("single-call-site-delegation"),
-    unapproved("remove-middle-man"),
-    unapproved("remove-setting-method"),
-    unapproved("feature-envy"),
+    unapproved("isp-fat-interface", "#226"),
+    unapproved("single-call-site-delegation", "#227"),
+    unapproved("remove-middle-man", "#228"),
+    unapproved("remove-setting-method", "#229"),
+    unapproved("feature-envy", "#230"),
     not_applicable(
         "unreferenced-private-symbol",
         "The `dead_code` rustc lint already reports unused private items.",
@@ -429,14 +424,24 @@ pub static FEATURE_PARITY: &[ParityRow] = &[
     supported("hotspots", Reach::ExtractorEmits("complexity")).group(Group::Feature),
     supported("list_callers", Reach::ScipArtifact).group(Group::Feature),
     supported("list_callees", Reach::ScipArtifact).group(Group::Feature),
-    unapproved("affected").group(Group::Feature),
-    unapproved("split-refactor-ops").group(Group::Feature),
+    unapproved("affected", "#232").group(Group::Feature),
+    unapproved("split-refactor-ops", "#233").group(Group::Feature),
     not_applicable(
         "unwrap-expect-context",
         "Unwrap and expect misuse is already covered by the clippy `unwrap_used` and `expect_used` lints.",
     )
     .group(Group::Feature),
 ];
+
+/// The open issue a `Planned` row (by check name or Rust sibling name) is tracked in.
+pub fn planned_issue(name: &str) -> Option<&'static str> {
+    all_rows().find_map(|(_, r)| match r.parity {
+        RustParity::Planned { issue, .. } if r.name == name || r.rust_name == Some(name) => {
+            Some(issue)
+        }
+        _ => None,
+    })
+}
 
 /// `Planned` Rust sibling names are legal doc tokens before the sibling is registered.
 pub fn planned_sibling_names() -> Vec<&'static str> {

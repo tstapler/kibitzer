@@ -474,7 +474,8 @@ enum CheckCommand {
     /// `.kibitzer/inspect.json`'s `checker` field. In a Rust repo (or with `--language rust`
     /// or `--status`) a per-check Rust coverage section follows.
     List {
-        /// `rust` adds the Rust coverage section even when the repo has no `.rs` file.
+        /// Only list this language's checks plus language-agnostic ones; `rust` also adds the
+        /// Rust coverage section even when the repo has no `.rs` file.
         #[arg(long)]
         language: Option<String>,
         /// Only list coverage lines with this status slug (for example `opt-in-off`).
@@ -557,6 +558,22 @@ fn enabled_checker_names() -> Vec<String> {
         .map(|(c, _)| c.checks)
         .unwrap_or_else(|_| config::default_checks());
     checks.into_iter().filter_map(|c| c.checker).collect()
+}
+
+/// True when `checker` applies to `wanted` or to no particular language.
+/// A checker's parse `language()` is `None` for text-only checks like `go-file-size`, so its
+/// target language is also read from the file extensions its globs name.
+fn checker_targets_language(checker: &dyn checker::Checker, wanted: checker::Language) -> bool {
+    let mut targeted = checker.language().into_iter().collect::<Vec<_>>();
+    targeted.extend(
+        checker
+            .file_globs()
+            .iter()
+            .filter(|g| !g.starts_with('!'))
+            .filter_map(|g| g.rsplit_once("*.").map(|(_, ext)| ext))
+            .filter_map(checker::Language::from_extension),
+    );
+    targeted.is_empty() || targeted.contains(&wanted)
 }
 
 /// The Rust coverage section for `check list` over the effective config of the working
@@ -734,9 +751,8 @@ fn main() -> Result<ExitCode> {
                     };
                     (c, cwd.clone())
                 });
-                if !language
-                    .as_deref()
-                    .is_some_and(|l| l.eq_ignore_ascii_case(rust_coverage::LANGUAGE_RUST))
+                if language.as_deref().and_then(checker::Language::from_name)
+                    != Some(checker::Language::Rust)
                 {
                     eprintln!("kibitzer: --json needs --language rust");
                     return Ok(ExitCode::from(2));
@@ -755,12 +771,38 @@ fn main() -> Result<ExitCode> {
             CheckCommand::List {
                 language, status, ..
             } => {
+                let wanted = match language
+                    .as_deref()
+                    .map(|l| (l, checker::Language::from_name(l)))
+                {
+                    Some((raw, None)) => {
+                        let valid: Vec<String> = checker::Language::ALL
+                            .iter()
+                            .map(|l| format!("{l:?}"))
+                            .collect();
+                        eprintln!(
+                            "kibitzer: unknown language \"{raw}\"; valid: {}",
+                            valid.join(", ")
+                        );
+                        return Ok(ExitCode::from(2));
+                    }
+                    other => other.and_then(|(_, l)| l),
+                };
+                // Canonical name so aliases like `rs` reach the Rust coverage section.
+                let language = wanted.map(|l| format!("{l:?}"));
                 let enabled = enabled_checker_names();
                 for checker in checker::registry() {
-                    let language = checker
+                    let language_name = checker
                         .language()
                         .map(|l| format!("{l:?}"))
                         .unwrap_or_else(|| "any".to_string());
+                    // `--language` narrows to that language plus language-agnostic checks.
+                    if let Some(wanted) = wanted
+                        && !checker_targets_language(checker.as_ref(), wanted)
+                    {
+                        continue;
+                    }
+                    let language = language_name;
                     let state = if enabled.iter().any(|n| n == checker.name()) {
                         "on"
                     } else {

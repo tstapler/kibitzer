@@ -399,7 +399,7 @@ fn non_default_parity_should_Pass_When_RowIsModelCheckOnlyInLookupModel() {
 
 #[test]
 fn non_default_parity_should_Fail_When_RowNotInRegistryUnion() {
-    let rows = [NON_DEFAULT_PARITY, &[planned("ghost-check")]].concat();
+    let rows = [NON_DEFAULT_PARITY, &[planned("ghost-check", "#1")]].concat();
     let errors = validate_non_default_rows(&rows, &non_default_registry());
     assert!(
         errors.iter().any(|e| e.contains("ghost-check")),
@@ -509,14 +509,15 @@ fn planned_row_should_Fail_When_ReasonLacksIssueNumber() {
 }
 
 #[test]
-fn umbrella_ref_should_MatchUmbrellaIssue_When_RowsRendered() {
-    assert_eq!(UMBRELLA_REF, format!("#{UMBRELLA_ISSUE}"));
-}
-
-#[test]
-#[allow(clippy::assertions_on_constants)]
-fn umbrella_issue_should_BeSetToRealIssue_When_OwnerApprovesD1() {
-    assert!(UMBRELLA_ISSUE > 0);
+fn planned_rows_should_CiteOwnIssue_When_NotTheClosedUmbrella() {
+    let mut seen = BTreeSet::new();
+    for (_, r) in all_rows() {
+        if let RustParity::Planned { issue, .. } = r.parity {
+            assert_ne!(issue, "#184", "`{}` cites the closed umbrella", r.name);
+            assert!(seen.insert(issue), "`{}` shares issue {issue}", r.name);
+        }
+    }
+    assert!(!seen.is_empty());
 }
 
 #[test]
@@ -1165,9 +1166,9 @@ fn status_for_should_RenderDetailForms_When_RowIsNaOrPlanned() {
     let na = status_for("go-blank-imports", &state_of_none).render();
     assert!(na.starts_with("Not applicable for Rust (reason: "), "{na}");
     let planned = status_for("go-encapsulate-variable", &state_of_none).render();
-    assert_eq!(planned, format!("Planned-unapproved (see {UMBRELLA_REF})"));
+    assert_eq!(planned, "Planned-unapproved (see #218)");
     let un = status_for("feature-envy", &state_of_none).render();
-    assert_eq!(un, format!("Planned-unapproved (see {UMBRELLA_REF})"));
+    assert_eq!(un, "Planned-unapproved (see #230)");
 }
 
 #[test]

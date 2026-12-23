@@ -264,6 +264,7 @@ pub(crate) fn god_class(model: &ArchModel, limits: &GodClassLimits) -> Vec<ArchF
             }
             let at = anchor(pkg, type_name, &methods);
             findings.push(ArchFinding {
+                related_files: Vec::new(),
                 file: Some(at.file.clone()),
                 line: Some(at.line),
                 message: messages.build(&FindingParts {

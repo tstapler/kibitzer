@@ -21,6 +21,14 @@ config. A `.kibitzer/inspect.json` that contains the following makes them return
 
 Read-only tools never check this flag.
 
+## Uncommitted changes
+
+`apply_refactor` refuses (`dirty tree: <files> has uncommitted changes`) when any file the plan
+touches is modified, staged or untracked in git, so a refactor never mixes with your unreviewed
+edits. Other dirty files are ignored, and a directory that is not a git repo is not checked.
+Pass `"allow_dirty": true` on the request to apply anyway. (`apply_split_refactor` already
+refuses any dirty tree.)
+
 ## Read-only tools
 
 ### `suggest_refactors`

@@ -6,8 +6,8 @@ Which kibitzer checks serve a Rust project, which do not apply to Rust and why, 
 planned. The tables are generated from `src/rust_parity.rs`, and `cargo test rust_parity` fails
 if this page drifts from them or if a registered check has no row.
 
-> Every `Planned` row cites the umbrella tracking issue
-> [#184](https://github.com/tstapler/kibitzer/issues/184) (owner decision D1, approved).
+> Every `Planned` row cites its own open issue (#216 to #233). The umbrella
+> [#184](https://github.com/tstapler/kibitzer/issues/184) is closed.
 
 ## What you get by default
 
@@ -585,7 +585,7 @@ compares this table with the constants in `src/rust_parity/coverage.rs`.
 | Kind | Form |
 |---|---|
 | Detail | `(reason: <why>)` |
-| Detail | `(see #184)` |
+| Detail | `(see #<issue>)` |
 | Detail | `(alias of <name>)` |
 | Detail | `(alias of <name>, sibling unaffected)` |
 | Suffix | `(new default in vX.Y.Z)` |
@@ -629,7 +629,7 @@ that still needs the owner's approval.
 | `go-type-switch-density` | Not applicable for Rust | (reason: Rust `match` is exhaustive, so the compiler already reports a missing variant instead of a density check.) | n/a |
 | `introduce-special-case` | Not applicable for Rust | (reason: Rust `Option` and `Result` combinators already are the special-case object this check suggests.) | n/a |
 | `go-encapsulate-collection` | Not applicable for Rust | (reason: The borrow checker already stops callers mutating a collection field they only hold by shared reference.) | n/a |
-| `go-encapsulate-variable` | Planned-unapproved | (see #184) | no |
+| `go-encapsulate-variable` | Planned-unapproved | (see #218) | no |
 | `go-type-switch-clustering` | Not applicable for Rust | (reason: Rust `match` is exhaustive, so the compiler already reports a missing variant instead of a clustering check.) | n/a |
 | `go-bulk-fetch-linear-scan` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `go-table-driven-test-candidate` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
@@ -699,11 +699,11 @@ Registered checks that no default entry runs.
 | `extract-superclass-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `parameter-object-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `pull-up-method-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
-| `isp-fat-interface` | Planned-unapproved | (see #184) | no |
-| `single-call-site-delegation` | Planned-unapproved | (see #184) | no |
-| `remove-middle-man` | Planned-unapproved | (see #184) | no |
-| `remove-setting-method` | Planned-unapproved | (see #184) | no |
-| `feature-envy` | Planned-unapproved | (see #184) | no |
+| `isp-fat-interface` | Planned-unapproved | (see #226) | no |
+| `single-call-site-delegation` | Planned-unapproved | (see #227) | no |
+| `remove-middle-man` | Planned-unapproved | (see #228) | no |
+| `remove-setting-method` | Planned-unapproved | (see #229) | no |
+| `feature-envy` | Planned-unapproved | (see #230) | no |
 | `unreferenced-private-symbol` | Not applicable for Rust | (reason: The `dead_code` rustc lint already reports unused private items.) | n/a |
 | `go-package-focus` | Not applicable for Rust | (reason: Measures Go package build cost, which has no equivalent in Cargo crates and modules.) | n/a |
 | `split-loop-go` | Not applicable for Rust | (reason: Applies to Go files only; Rust files use `split-loop-rust`.) | n/a |
@@ -732,8 +732,8 @@ count and date here).
 | `hotspots` | Supported |  | n/a |
 | `list_callers` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `list_callees` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
-| `affected` | Planned-unapproved | (see #184) | no |
-| `split-refactor-ops` | Planned-unapproved | (see #184) | no |
+| `affected` | Planned-unapproved | (see #232) | no |
+| `split-refactor-ops` | Planned-unapproved | (see #233) | no |
 | `unwrap-expect-context` | Not applicable for Rust | (reason: Unwrap and expect misuse is already covered by the clippy `unwrap_used` and `expect_used` lints.) | n/a |
 
 `kibitzer architecture hotspots` scores `.rs` files as revisions x summed cyclomatic complexity.
@@ -941,7 +941,8 @@ Conventions:
   `remove-middle-man`, `remove-setting-method`, `feature-envy`, `affected` and
   `split-refactor-ops`. The approval is to leave them unbuilt, not to build them.
 - D1 (umbrella issue `Rust check parity: tracking`): approved; the issue is
-  [#184](https://github.com/tstapler/kibitzer/issues/184) and `UMBRELLA_ISSUE` is `184`.
+  [#184](https://github.com/tstapler/kibitzer/issues/184), now closed. The code constant
+  `UMBRELLA_ISSUE` was removed; each `Planned` row carries its own issue.
 - D4 (`?` in Rust complexity): the `?` operator does not count toward cyclomatic complexity. It
   is error-propagation shorthand, and counting it would flag every error-handling function.
   Counted decision points are `if`, `for`, `while`, `loop`, each `match` arm and each `&&`/`||`;

@@ -165,6 +165,7 @@ fn god_class_findings_for_package(pkg: &PackageNode, model: &ArchModel) -> Vec<A
                 return None;
             }
             Some(ArchFinding {
+                related_files: Vec::new(),
                 file: None,
                 line: None,
                 message: format!(

@@ -232,6 +232,7 @@ fn render_rust_finding(messages: &mut MessageBuilder, hit: &Hit) -> ArchFinding 
         shared,
     } = hit;
     ArchFinding {
+        related_files: Vec::new(),
         file: Some(a.file.to_path_buf()),
         line: Some(a.line),
         message: messages.build(&FindingParts {
@@ -259,6 +260,7 @@ fn render_finding(pkg_path: &str, hit: &Hit) -> ArchFinding {
         shared,
     } = hit;
     ArchFinding {
+        related_files: Vec::new(),
         file: Some(a.file.to_path_buf()),
         line: Some(a.line),
         message: format!(

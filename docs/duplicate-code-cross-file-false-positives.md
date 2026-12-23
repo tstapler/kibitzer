@@ -22,11 +22,14 @@ the Fixed entry below.
 On `servo/servo` the check reported 16,220 findings; 15,208 were under `tests/wpt/tests`
 (vendored web-platform-tests, where one `async_test` boilerplate block repeats across
 hundreds of files) and the output was 102 MB, because each finding listed every other
-location (up to 551). Two defaults now bound this: the default scope excludes
-`!**/tests/wpt/**` (path relative to the repo root, so it applies when running from the
-root), and a finding names at most 3 other locations, then `+N more` (the "N other file(s)"
-count still reports the total, which counts locations, not distinct files). A repo with
-its own vendored tests adds a `!` entry to this check's `scope` (`docs/suppressing-checks.md`).
+location (up to 551). Two defaults now bound this: the default scope excludes the vendored layouts
+(`!**/tests/wpt/tests/**`, `!**/tests/wpt/mozilla/tests/**`, `!**/tests/wpt/webgl/**`,
+`!**/tests/wpt/webgpu/**`, `!**/tests/wpt/suite/**`; paths relative to the repo root, so they apply when
+running from the root), and a finding names at most 3 other locations, then `+N more` (the "N other
+file(s)" count still reports the total, which counts locations, not distinct files). A project's own
+`tests/wpt` directory is *not* excluded: on servo every `.js/.py/.rs/.ts` file under `tests/wpt` sits
+in one of those vendored subtrees (0 outside them), and a repo with other vendored tests adds a `!`
+entry to this check's `scope` (`docs/suppressing-checks.md`).
 A batch run keeps the index in memory and writes it once; findings match the per-file path
 (byte-identical on ripgrep and `deno/ext`; full servo and deno exceeded 6,000 s before).
 
