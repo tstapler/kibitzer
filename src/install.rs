@@ -18,6 +18,10 @@ pub fn run_install(global: bool, dry_run: bool, no_steering: bool) -> Result<Exi
     let path = settings_path(global)?;
     let mut settings = read_settings(&path)?;
     let command = hook_command()?;
+    if !no_steering && !dry_run {
+        // Fail before any write so a bad instruction file cannot leave hooks half-installed.
+        apply_steering(&instruction_dir(global)?, true, true)?;
+    }
 
     let added_post_tool_use = merge_hook(&mut settings, &command)?;
     let added_stop = merge_stop_hook(&mut settings, &command)?;
@@ -65,6 +69,9 @@ pub fn run_install(global: bool, dry_run: bool, no_steering: bool) -> Result<Exi
 /// every `kibitzer hook` entry from `settings.json`, leaving all other content alone.
 pub fn run_uninstall(global: bool, dry_run: bool) -> Result<ExitCode> {
     let path = settings_path(global)?;
+    if !dry_run {
+        apply_steering(&instruction_dir(global)?, false, true)?;
+    }
     if path.exists() {
         let mut settings = read_settings(&path)?;
         if remove_hooks(&mut settings) {
@@ -120,7 +127,7 @@ fn write_creating_parent(path: &std::path::Path, contents: &str) -> Result<()> {
 /// Adds (`install`) or removes the steering block in `dir`'s instruction files and returns
 /// one human-readable line per change. Install updates every existing file among
 /// CLAUDE.md/AGENTS.md/GEMINI.md and creates CLAUDE.md when none exists; uninstall touches
-/// only files that hold a block, and deletes a file that the removal leaves empty.
+/// only files that hold a block, and deletes a regular file that the removal leaves empty (a symlink's target is emptied instead).
 fn apply_steering(dir: &std::path::Path, install: bool, dry_run: bool) -> Result<Vec<String>> {
     let existing: Vec<PathBuf> = steering::INSTRUCTION_FILES
         .iter()
@@ -154,7 +161,12 @@ fn apply_steering(dir: &std::path::Path, install: bool, dry_run: bool) -> Result
             changes.push(format!("{verb} steering block in {shown}"));
         } else if let Some(updated) = steering::remove(&current)? {
             if !dry_run {
-                if updated.trim().is_empty() {
+                // A symlinked file is emptied in place, never unlinked.
+                let is_symlink = std::fs::symlink_metadata(&path)
+                    .with_context(|| format!("inspecting {}", path.display()))?
+                    .file_type()
+                    .is_symlink();
+                if updated.trim().is_empty() && !is_symlink {
                     std::fs::remove_file(&path)
                         .with_context(|| format!("removing {}", path.display()))?;
                 } else {

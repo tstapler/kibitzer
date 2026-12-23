@@ -52,38 +52,54 @@ fn find_block(text: &str) -> Result<Option<(usize, usize)>> {
     }
 }
 
+/// Line ending of `text`: CRLF as soon as any CRLF is present, else LF.
+fn eol_of(text: &str) -> &'static str {
+    if text.contains("\r\n") { "\r\n" } else { "\n" }
+}
+
 /// `text` with the block added (appended after a blank line) or, when already present,
-/// replaced in place. Text outside the markers is never altered.
+/// replaced in place. Text outside the markers is never altered; the block uses the file's
+/// line ending. A file without a final newline gets a block without one, so [`remove`] can
+/// tell the two apart.
 pub fn upsert(text: &str) -> Result<String> {
-    let block = render_block();
+    let eol = eol_of(text);
+    let block = render_block().replace('\n', eol);
     if let Some((s, e)) = find_block(text)? {
         return Ok(format!("{}{block}{}", &text[..s], &text[e..]));
     }
     let mut out = text.to_string();
-    if !out.is_empty() {
-        if !out.ends_with('\n') {
-            out.push('\n');
-        }
-        out.push('\n');
+    if out.is_empty() {
+        out.push_str(&block);
+        out.push_str(eol);
+    } else if out.ends_with('\n') {
+        out.push_str(eol);
+        out.push_str(&block);
+        out.push_str(eol);
+    } else {
+        out.push_str(eol);
+        out.push_str(eol);
+        out.push_str(&block);
     }
-    out.push_str(&block);
-    out.push('\n');
     Ok(out)
 }
 
-/// `text` without the block, or `None` when there is no block to remove. Also drops the one
-/// blank line [`upsert`] put before it, so install then uninstall round-trips the file.
+/// `text` without the block, or `None` when there is no block to remove. Also drops the
+/// separator [`upsert`] put before it, so install then uninstall round-trips the file.
 pub fn remove(text: &str) -> Result<Option<String>> {
     let Some((s, e)) = find_block(text)? else {
         return Ok(None);
     };
+    let eol = eol_of(text);
+    let sep = format!("{eol}{eol}");
     let mut before = text[..s].to_string();
     let mut after = &text[e..];
-    after = after.strip_prefix('\n').unwrap_or(after);
-    if before.ends_with("\n\n") && after.is_empty() {
-        before.pop();
-    } else if (before.is_empty() || before.ends_with("\n\n")) && after.starts_with('\n') {
-        after = &after[1..];
+    let had_final_eol = after.starts_with(eol);
+    after = after.strip_prefix(eol).unwrap_or(after);
+    if before.ends_with(&sep) && after.is_empty() {
+        let cut = if had_final_eol { eol.len() } else { sep.len() };
+        before.truncate(before.len() - cut);
+    } else if (before.is_empty() || before.ends_with(&sep)) && after.starts_with(eol) {
+        after = &after[eol.len()..];
     }
     Ok(Some(format!("{before}{after}")))
 }
@@ -140,7 +156,15 @@ mod tests {
 
     #[test]
     fn remove_round_trips_upsert() {
-        for original in ["", "# Project\n", "# Project\n\nmore\n"] {
+        for original in [
+            "",
+            "# Project\n",
+            "# Project\n\nmore\n",
+            "x",
+            "x\n\n",
+            "# P\r\nline\r\n",
+            "# P\r\nline",
+        ] {
             let installed = upsert(original).unwrap();
             assert_eq!(remove(&installed).unwrap().unwrap(), original);
         }

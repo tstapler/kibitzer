@@ -61,4 +61,56 @@ fn install_should_FailWithoutTouchingText_When_BlockMarkersAreHalfWritten() {
         std::fs::read_to_string(dir.join("CLAUDE.md")).unwrap(),
         broken
     );
+    assert!(
+        !dir.join(".claude/settings.json").exists(),
+        "failed steering must not leave the hooks half-installed"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn uninstall_should_CleanSymlinkTarget_When_InstructionFileIsSymlink() {
+    let dir = TestDir::new("kibitzer-cli-steer-");
+    std::fs::write(dir.join("real.md"), "").unwrap();
+    std::os::unix::fs::symlink("real.md", dir.join("CLAUDE.md")).unwrap();
+    assert!(kibitzer(&dir, &["install"]).status.success());
+    assert!(
+        std::fs::read_to_string(dir.join("real.md"))
+            .unwrap()
+            .contains("kibitzer-steering-start")
+    );
+    assert!(kibitzer(&dir, &["uninstall"]).status.success());
+    assert!(
+        std::fs::symlink_metadata(dir.join("CLAUDE.md"))
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+    assert_eq!(std::fs::read_to_string(dir.join("real.md")).unwrap(), "");
+}
+
+#[test]
+fn install_should_RoundTripBytes_When_FileHasNoTrailingNewlineOrUsesCrlf() {
+    for original in ["x", "# P\r\nline\r\n", "# P\r\nline"] {
+        let dir = TestDir::new("kibitzer-cli-steer-");
+        std::fs::write(dir.join("CLAUDE.md"), original).unwrap();
+        assert!(kibitzer(&dir, &["install"]).status.success());
+        let md = std::fs::read(dir.join("CLAUDE.md")).unwrap();
+        if original.contains("\r\n") {
+            let lf_only = md
+                .iter()
+                .enumerate()
+                .any(|(i, b)| *b == b'\n' && (i == 0 || md[i - 1] != b'\r'));
+            assert!(
+                !lf_only,
+                "mixed line endings: {:?}",
+                String::from_utf8_lossy(&md)
+            );
+        }
+        assert!(kibitzer(&dir, &["uninstall"]).status.success());
+        assert_eq!(
+            std::fs::read(dir.join("CLAUDE.md")).unwrap(),
+            original.as_bytes()
+        );
+    }
 }
