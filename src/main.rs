@@ -23,6 +23,7 @@ mod daemon_lock;
 mod declaration_checks;
 mod declarations;
 mod dedup;
+mod edge_index;
 mod encapsulate_variable;
 mod explain;
 mod extract_class;

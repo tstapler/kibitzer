@@ -9,10 +9,11 @@ use std::collections::{HashMap, HashSet};
 
 use tree_sitter::Node;
 
-use crate::arch_model::{ArchModel, PackageNode, SymbolKind, SymbolNode};
+use crate::arch_model::{ArchModel, PackageNode, SymbolNode};
 use crate::architecture_checks::{ArchFinding, ArchModelChecker, methods_by_type};
 use crate::checkers::is_test_file;
 use crate::config::ArchitectureConfig;
+use crate::edge_index::EdgeIndex;
 use crate::god_class::{FileCache, collect_foreign_field_accesses, find_method_node};
 use crate::middle_man::is_intentional_delegation_type;
 
@@ -67,18 +68,9 @@ fn is_orchestrator_receiver(type_name: &str) -> bool {
 /// record / result or summary struct. Reading one (a mapper copying a parameter record, a
 /// `GetStatistics` filling a result) is its purpose, and the type has no behavior to move
 /// logic onto. Parameters are the common case, but locally built records fail the same way.
-fn is_record_target(dominant: &str, model: &ArchModel) -> bool {
+fn is_record_target(dominant: &str, index: &EdgeIndex) -> bool {
     let (pkg_path, type_name) = dominant.rsplit_once("::").unwrap_or(("", dominant));
-    !type_has_methods(model, pkg_path, type_name)
-}
-
-fn type_has_methods(model: &ArchModel, pkg_path: &str, type_name: &str) -> bool {
-    model
-        .packages
-        .values()
-        .filter(|pkg| pkg.path == pkg_path)
-        .flat_map(|pkg| &pkg.symbols)
-        .any(|s| s.kind == SymbolKind::Method && s.parent.as_deref() == Some(type_name))
+    !index.type_has_methods(pkg_path, type_name)
 }
 
 pub struct FeatureEnvyChecker;
@@ -121,47 +113,10 @@ fn foreign_field_accesses_per_type(
     counts
 }
 
-/// Per-method views of the model's edge lists, built once so each method lookup is O(1)
-/// instead of a scan over every edge in the repo.
-struct EdgeIndex<'a> {
-    resolved_callees: HashMap<&'a str, Vec<&'a str>>,
-    own_field_accesses: HashMap<&'a str, usize>,
-}
-
-impl<'a> EdgeIndex<'a> {
-    fn new(model: &'a ArchModel) -> Self {
-        let mut resolved_callees: HashMap<&str, Vec<&str>> = HashMap::new();
-        for edge in model.call_edges.iter().filter(|e| e.resolved) {
-            resolved_callees
-                .entry(edge.from.as_str())
-                .or_default()
-                .push(edge.to.as_str());
-        }
-        let mut own_field_accesses: HashMap<&str, usize> = HashMap::new();
-        for access in &model.field_accesses {
-            *own_field_accesses.entry(access.from.as_str()).or_insert(0) += 1;
-        }
-        Self {
-            resolved_callees,
-            own_field_accesses,
-        }
-    }
-
-    fn callees(&self, method_id: &str) -> &[&'a str] {
-        self.resolved_callees
-            .get(method_id)
-            .map_or(&[], Vec::as_slice)
-    }
-
-    fn local_field_access_count(&self, method_id: &str) -> usize {
-        self.own_field_accesses.get(method_id).copied().unwrap_or(0)
-    }
-}
-
 /// Calls from `method_id` to methods of a different type, keyed `"{pkg}::{Type}"`, plus the
 /// number of calls to its own type. Method ids are `{pkg}::{Type}.{name}`; free-function
 /// targets have no type prefix and are not counted.
-fn call_counts_by_type(method_id: &str, callees: &[&str]) -> (HashMap<String, usize>, usize) {
+fn call_counts_by_type(method_id: &str, callees: &[String]) -> (HashMap<String, usize>, usize) {
     let own_prefix = method_id.rsplit_once('.').map(|(prefix, _)| prefix);
     let mut foreign: HashMap<String, usize> = HashMap::new();
     let mut own_calls = 0;
@@ -272,7 +227,8 @@ fn feature_envy_findings_for_package(
                 call_counts,
                 local,
             };
-            if let Some(finding) = evaluate_method(sym, &pkg.path, type_name, &counts, model) {
+            if let Some(finding) = evaluate_method(sym, &pkg.path, type_name, &counts, model, index)
+            {
                 findings.push(finding);
             }
         }
@@ -330,6 +286,7 @@ fn evaluate_method(
     type_name: &str,
     c: &MethodCounts,
     model: &ArchModel,
+    index: &EdgeIndex,
 ) -> Option<ArchFinding> {
     let Variant {
         label,
@@ -340,7 +297,7 @@ fn evaluate_method(
     } = pick_variant(c)?;
     let local = c.local;
     let (dominant, dominant_n) = dominant_type(&counts)?;
-    if is_record_target(dominant, model) {
+    if is_record_target(dominant, index) {
         return None;
     }
     let ratio = foreign as f64 / (foreign + local) as f64;
@@ -538,6 +495,34 @@ mod tests {
             call_edge(m, "pkg::Order.Calc", "pkg::Customer.Base", false);
         });
         assert!(findings.is_empty());
+    }
+
+    #[test]
+    fn batch_feature_envy_findings_should_be_identical_when_edge_index_is_the_owned_shared_type() {
+        let source = go_source(3);
+        let findings = run("fe-owned-index", "order.go", &source, |m| {
+            own_access(m, "pkg::Order.Calc", 1);
+            call(m, "pkg::Order.Calc", "pkg::Customer.Rate");
+            call(m, "pkg::Order.Calc", "pkg::Customer.Base");
+        });
+        let messages: Vec<String> = findings
+            .iter()
+            .map(|f| {
+                let msg = f.message.as_str();
+                // Drop the temp-dir prefix of the location; everything else is compared whole.
+                let (head, rest) = msg.split_once(" (").unwrap();
+                let (_, tail) = rest.split_once("):").unwrap();
+                format!("{head} (LOC):{tail}")
+            })
+            .collect();
+        assert_eq!(
+            messages,
+            vec![
+                "[feature-envy:move-function] pkg::Order.Calc (LOC): 5 foreign accesses (5 to \
+                 pkg::Customer) vs 1 own (ratio 0.83, threshold 0.33); dominant target: \
+                 pkg::Customer — consider Move Function"
+            ]
+        );
     }
 
     #[test]
