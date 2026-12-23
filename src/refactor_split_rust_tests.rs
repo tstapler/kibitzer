@@ -550,7 +550,10 @@ fn self_and_super_paths_in_moved_bodies_are_rebased() {
         "a",
     );
     assert!(child.contains("super::super::top()"), "{child}");
-    assert!(child.contains("super::b()"), "{child}");
+    assert!(
+        child.contains("use super::{b};") && !child.contains("self::b"),
+        "{child}"
+    );
 }
 
 #[test]
@@ -573,4 +576,81 @@ fn format_captures_parse_names_and_width_args() {
     format_captures("\"{a} {b:?} {{c}} {:>w$} {0} {:.p$}\"", &mut out);
     let got: Vec<&str> = out.iter().map(String::as_str).collect();
     assert_eq!(got, ["a", "b", "p", "w"]);
+}
+
+#[test]
+fn self_qualified_reference_between_moved_items_compiles() {
+    if Command::new("cargo").arg("--version").output().is_err() {
+        return;
+    }
+    let util = "pub fn a() -> u8 {\n    self::b()\n}\n\nfn b() -> u8 {\n    2\n}\n";
+    let main = "mod util;\n\nfn main() {\n    let _ = util::a();\n}\n";
+    for groups in [
+        vec![PartitionGroup {
+            name: "grp".into(),
+            symbols: vec!["a".into(), "b".into()],
+        }],
+        vec![
+            PartitionGroup {
+                name: "ga".into(),
+                symbols: vec!["a".into()],
+            },
+            PartitionGroup {
+                name: "gb".into(),
+                symbols: vec!["b".into()],
+            },
+        ],
+    ] {
+        let dir = fixture();
+        std::fs::write(dir.join("src/util.rs"), util).unwrap();
+        std::fs::write(dir.join("src/main.rs"), main).unwrap();
+        run_git(&dir, &["commit", "-qam", "custom"]);
+        let m = model(&dir);
+        let p = plan_split(&m, &dir, &package_key(&m), &groups).unwrap();
+        let out = apply(&dir, &p.plan_id).unwrap();
+        assert!(
+            out.applied && !out.rolled_back,
+            "{}",
+            out.verification.output
+        );
+    }
+}
+
+#[test]
+fn relative_use_of_a_sibling_mod_is_rebased() {
+    if Command::new("cargo").arg("--version").output().is_err() {
+        return;
+    }
+    let child = split_s_compiles(
+        "mod inner {\n    pub fn q() -> u8 {\n        1\n    }\n}\nuse inner::q;\n\npub struct S;\n\nimpl S {\n    pub fn f(&self) -> u8 {\n        q()\n    }\n}\n",
+    );
+    assert!(child.contains("use super::inner::q;"), "{child}");
+}
+
+#[test]
+fn moved_private_trait_stays_in_scope_for_the_remainder() {
+    if Command::new("cargo").arg("--version").output().is_err() {
+        return;
+    }
+    let util = "trait Speak {\n    fn speak(&self) -> u8;\n}\n\npub struct S;\n\nimpl Speak for S {\n    fn speak(&self) -> u8 {\n        1\n    }\n}\n\npub fn g() -> u8 {\n    S.speak()\n}\n";
+    let dir = fixture();
+    std::fs::write(dir.join("src/util.rs"), util).unwrap();
+    std::fs::write(
+        dir.join("src/main.rs"),
+        "mod util;\n\nfn main() {\n    let _ = util::g();\n}\n",
+    )
+    .unwrap();
+    run_git(&dir, &["commit", "-qam", "custom"]);
+    let m = model(&dir);
+    let group = vec![PartitionGroup {
+        name: "grp".into(),
+        symbols: vec!["Speak".into(), "S".into()],
+    }];
+    let p = plan_split(&m, &dir, &package_key(&m), &group).unwrap();
+    let out = apply(&dir, &p.plan_id).unwrap();
+    assert!(
+        out.applied && !out.rolled_back,
+        "{}",
+        out.verification.output
+    );
 }

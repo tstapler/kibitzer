@@ -102,6 +102,8 @@ struct Item {
     node_start: usize,
     /// Set when the item's visibility (`pub(super)`, `pub(in ..)`) cannot move to a child module.
     bad_vis: Option<String>,
+    /// For a `trait`: its method and associated-const names. Calling one needs the trait in scope.
+    trait_members: BTreeSet<String>,
 }
 
 struct Parsed {
@@ -119,6 +121,8 @@ struct Parsed {
 }
 
 struct UseDecl {
+    /// Bare first path segment (`inner` in `use inner::q;`), for 2018-style relative paths.
+    first: Option<String>,
     /// Leading attributes (`#[cfg(..)]`), one per line, so a gated import stays gated.
     attrs: String,
     text: String,
@@ -216,11 +220,22 @@ fn collect_rebases(node: Node, src: &str, out: &mut Vec<(usize, usize, String)>)
     if node.child_count() == 0 {
         let word = text(node, src);
         let leftmost = !src[..node.start_byte()].trim_end().ends_with("::");
-        if matches!(word, "self" | "super")
-            && leftmost
-            && src[node.end_byte()..].trim_start().starts_with("::")
-        {
-            if word == "self" {
+        let after = src[node.end_byte()..].trim_start();
+        if matches!(word, "self" | "super") && leftmost && after.starts_with("::") {
+            let next_is_name = after[2..]
+                .trim_start()
+                .starts_with(|c: char| c.is_alphabetic() || c == '_');
+            if word == "self" && next_is_name {
+                // `self::b` -> `b`: the dependency pass imports `b` if it lives elsewhere,
+                // so this also holds when `b` moves into the same or another group.
+                let colons = src.len() - after.len() + 2;
+                let name_at = colons + (src[colons..].len() - src[colons..].trim_start().len());
+                out.push((
+                    node.start_byte(),
+                    name_at - node.start_byte(),
+                    String::new(),
+                ));
+            } else if word == "self" {
                 out.push((node.start_byte(), 4, "super".to_string()));
             } else {
                 out.push((node.start_byte(), 0, "super::".to_string()));
@@ -292,6 +307,24 @@ fn impl_target(node: Node, src: &str) -> Option<String> {
             _ => return None,
         }
     }
+}
+
+fn trait_members(node: Node, src: &str) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    let Some(body) = node.child_by_field_name("body") else {
+        return out;
+    };
+    let mut c = body.walk();
+    for child in body.named_children(&mut c) {
+        if matches!(
+            child.kind(),
+            "function_item" | "function_signature_item" | "const_item"
+        ) && let Some(n) = item_name(child, src)
+        {
+            out.insert(n);
+        }
+    }
+    out
 }
 
 fn visibility(node: Node, src: &str) -> Result<Vis, String> {
@@ -431,7 +464,13 @@ fn parse(source: String) -> Result<Parsed, RefactorError> {
                         .filter(|n| RustKind::of(**n) == RustKind::AttributeItem)
                         .map(|n| format!("{}\n", text(*n, src)))
                         .collect();
+                    let t = text(arg, src);
+                    let first: String = t
+                        .chars()
+                        .take_while(|c| c.is_alphanumeric() || *c == '_')
+                        .collect();
                     uses.push(UseDecl {
+                        first: Some(first).filter(|f| !f.is_empty()),
                         attrs,
                         text: rebase_use(arg, src),
                     });
@@ -477,7 +516,18 @@ fn parse(source: String) -> Result<Parsed, RefactorError> {
             rebase,
             node_start: node.start_byte(),
             bad_vis,
+            trait_members: if kind == RustKind::TraitItem {
+                trait_members(node, src)
+            } else {
+                BTreeSet::new()
+            },
         });
+    }
+    // `use inner::q;` names a sibling `mod` relatively; one level deeper it must go via `super`.
+    for u in &mut uses {
+        if u.first.as_ref().is_some_and(|f| loose_defined.contains(f)) {
+            u.text = format!("super::{}", u.text);
+        }
     }
     Ok(Parsed {
         source,
@@ -652,6 +702,21 @@ fn analyze(parsed: &Parsed, partition: &[PartitionGroup]) -> Result<Plan, Refact
     defined[partition.len()].extend(parsed.loose_defined.iter().cloned());
     mentions[partition.len()].extend(parsed.loose_idents.items.iter().cloned());
     member_mentions[partition.len()].extend(parsed.loose_idents.members.iter().cloned());
+    // A method call never names its trait, yet needs the trait in scope: treat calling a trait's
+    // method from another part as mentioning the trait (over-approximates on shared method names).
+    for (tp, idxs) in members.iter().enumerate() {
+        for &i in idxs {
+            let it = &parsed.items[i];
+            let Some(tn) = it.name.as_ref().filter(|_| !it.trait_members.is_empty()) else {
+                continue;
+            };
+            for p in (0..parts).filter(|p| *p != tp) {
+                if !member_mentions[p].is_disjoint(&it.trait_members) {
+                    mentions[p].insert(tn.clone());
+                }
+            }
+        }
+    }
     let mut deps: BTreeMap<(usize, usize), BTreeSet<String>> = BTreeMap::new();
     for (from, mentioned) in mentions.iter().enumerate() {
         for (to, names) in defined.iter().enumerate().filter(|(to, _)| *to != from) {
