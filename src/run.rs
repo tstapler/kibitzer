@@ -5,7 +5,7 @@ use std::sync::atomic::Ordering;
 use anyhow::Result;
 
 use crate::check::{
-    CheckResult, DispatchTarget, run_architecture_check, run_check,
+    CheckResult, DispatchTarget, run_architecture_check_with, run_check,
     run_checks_for_trigger_recorded, walk_and_collect_files,
 };
 use crate::config::{Check, NotesMode, Severity, find_effective_config_with};
@@ -257,7 +257,7 @@ fn run_batch_core(
             continue;
         }
         let result = if check.architecture_checker.is_some() {
-            run_architecture_check(check, &repo_root, &files, &arch_config)?
+            run_architecture_check_with(check, &repo_root, &files, &arch_config, &run_ctx.inline)?
         } else {
             run_check(check, &repo_root, &repo_root, None, &registry, &run_ctx)?
         };

@@ -1271,6 +1271,24 @@ pub fn run_architecture_check(
     files: &[PathBuf],
     arch_config: &crate::config::ArchitectureConfig,
 ) -> anyhow::Result<CheckResult> {
+    run_architecture_check_with(
+        check,
+        repo_root,
+        files,
+        arch_config,
+        &crate::inline_ignores::InlineIgnoreContext::default(),
+    )
+}
+
+/// [`run_architecture_check`] with the caller's inline-ignore context, so a batch run's
+/// `--no-inline-ignores` and suppression counter apply to whole-repo findings too.
+pub fn run_architecture_check_with(
+    check: &Check,
+    repo_root: &Path,
+    files: &[PathBuf],
+    arch_config: &crate::config::ArchitectureConfig,
+    inline: &crate::inline_ignores::InlineIgnoreContext,
+) -> anyhow::Result<CheckResult> {
     let arch_name = check
         .architecture_checker
         .as_deref()
@@ -1321,6 +1339,12 @@ pub fn run_architecture_check(
             checker.check(&graph, arch_config)
         }
     };
+    let findings = crate::encapsulate_variable::apply_arch_inline_ignores(
+        findings,
+        &check.name,
+        check.severity,
+        inline,
+    );
 
     let passed = findings.is_empty();
     let combined = findings

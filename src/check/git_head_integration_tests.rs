@@ -560,7 +560,7 @@ fn import_kind_checker_head_baseline_downgrade_still_works_through_dual_registry
 
 #[test]
 #[allow(non_snake_case)]
-fn architecture_check_should_NotApplyInlineIgnores_When_WholeRepoCheck() {
+fn architecture_check_should_ApplyInlineIgnores_When_DirectiveCoversAnchor() {
     let repo = TempRepo::new("arch-no-inline");
     repo.write_and_commit("go.mod", "module fixture\ngo 1.21\n", "init");
     repo.write_and_commit(
@@ -582,8 +582,7 @@ fn architecture_check_should_NotApplyInlineIgnores_When_WholeRepoCheck() {
     let result =
         run_architecture_check(&layering_check(), &repo.dir, &files, &arch_config).unwrap();
 
-    assert!(!result.passed, "{result:?}");
-    assert!(result.inline.dropped.is_empty(), "{result:?}");
+    assert!(result.passed, "{result:?}");
 }
 
 #[test]

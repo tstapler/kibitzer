@@ -1314,6 +1314,171 @@ fn model_check_scope_exclusion_should_FilterFindings_When_ScopeExcludesTheFile()
     assert!(unscoped.iter().any(|l| l.contains("po.go")), "{unscoped:?}");
 }
 
+/// `[parameter-object]` lines for a batch run over one Go file with the default scope.
+fn parameter_object_lines_for_go(
+    go: &str,
+    mode: crate::inline_ignores::InlineIgnoreMode,
+) -> Vec<String> {
+    let config = r#"{"checks":[{"name":"parameter-object","architecture_checker":"parameter-object","severity":"advisory","triggers":["batch"]}]}"#;
+    let repo = TempRepo::new(
+        "model-check-inline-ignore",
+        &[("po.go", go), (".kibitzer/inspect.json", config)],
+    );
+    let (_, lines) =
+        crate::run::run_batch_collect(repo.root(), "batch", mode, false, None).unwrap();
+    lines
+        .into_iter()
+        .filter(|l| l.contains("[parameter-object]") || l.contains("inline-ignore"))
+        .collect()
+}
+
+fn po_go_with_first_line(directive: &str) -> String {
+    format!(
+        "package po\n\n{directive}\nfunc A(host string, port int, tls bool) {{}}\nfunc B(host string, port int, tls bool) {{}}\nfunc C(host string, port int, tls bool) {{}}\n"
+    )
+}
+
+#[test]
+fn model_check_inline_ignore_should_DropFinding_When_DirectiveSitsAboveAnchor() {
+    use crate::inline_ignores::InlineIgnoreMode::Apply;
+    let baseline = parameter_object_lines_for_go(&po_go_with_first_line("// plain"), Apply);
+    assert!(baseline.iter().any(|l| l.contains("po.go")), "{baseline:?}");
+    let anchor = baseline
+        .iter()
+        .find(|l| l.contains("po.go"))
+        .unwrap()
+        .clone();
+    let line_no: usize = anchor
+        .split("po.go:")
+        .nth(1)
+        .unwrap()
+        .split(':')
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap();
+    let lines: Vec<String> = (1..=6).map(|_| String::new()).collect();
+    let _ = lines;
+    // Insert the directive directly above the anchor row.
+    let mut src: Vec<String> = po_go_with_first_line("// plain")
+        .lines()
+        .map(String::from)
+        .collect();
+    src.insert(
+        line_no - 1,
+        "// kibitzer:ignore parameter-object -- accepted cluster, tracked elsewhere".into(),
+    );
+    let ignored = parameter_object_lines_for_go(&(src.join("\n") + "\n"), Apply);
+    assert!(
+        ignored.iter().all(|l| !l.contains("[parameter-object]")),
+        "{ignored:?}"
+    );
+    assert!(
+        ignored.iter().all(|l| !l.contains("unused-ignore")),
+        "{ignored:?}"
+    );
+}
+
+#[test]
+fn model_check_inline_ignore_should_KeepFinding_When_RuleIsWrong() {
+    use crate::inline_ignores::InlineIgnoreMode::Apply;
+    let baseline = parameter_object_lines_for_go(&po_go_with_first_line("// plain"), Apply);
+    let anchor = baseline
+        .iter()
+        .find(|l| l.contains("po.go"))
+        .unwrap()
+        .clone();
+    let line_no: usize = anchor
+        .split("po.go:")
+        .nth(1)
+        .unwrap()
+        .split(':')
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap();
+    let mut src: Vec<String> = po_go_with_first_line("// plain")
+        .lines()
+        .map(String::from)
+        .collect();
+    src.insert(
+        line_no - 1,
+        "// kibitzer:ignore god-class -- wrong rule for this finding".into(),
+    );
+    let lines = parameter_object_lines_for_go(&(src.join("\n") + "\n"), Apply);
+    assert!(
+        lines.iter().any(|l| l.contains("[parameter-object]")),
+        "{lines:?}"
+    );
+}
+
+#[test]
+fn model_check_inline_ignore_should_KeepFinding_When_ReasonMissing() {
+    use crate::inline_ignores::InlineIgnoreMode::Apply;
+    let baseline = parameter_object_lines_for_go(&po_go_with_first_line("// plain"), Apply);
+    let anchor = baseline
+        .iter()
+        .find(|l| l.contains("po.go"))
+        .unwrap()
+        .clone();
+    let line_no: usize = anchor
+        .split("po.go:")
+        .nth(1)
+        .unwrap()
+        .split(':')
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap();
+    let mut src: Vec<String> = po_go_with_first_line("// plain")
+        .lines()
+        .map(String::from)
+        .collect();
+    src.insert(line_no - 1, "// kibitzer:ignore parameter-object".into());
+    let lines = parameter_object_lines_for_go(&(src.join("\n") + "\n"), Apply);
+    assert!(
+        lines.iter().any(|l| l.contains("[parameter-object]")),
+        "{lines:?}"
+    );
+    assert!(
+        lines.iter().any(|l| l.contains("[ignore-syntax]")),
+        "{lines:?}"
+    );
+}
+
+#[test]
+fn model_check_inline_ignore_should_ShowFinding_When_InlineIgnoresDisabled() {
+    use crate::inline_ignores::InlineIgnoreMode::Disabled;
+    let baseline = parameter_object_lines_for_go(&po_go_with_first_line("// plain"), Disabled);
+    let anchor = baseline
+        .iter()
+        .find(|l| l.contains("po.go"))
+        .unwrap()
+        .clone();
+    let line_no: usize = anchor
+        .split("po.go:")
+        .nth(1)
+        .unwrap()
+        .split(':')
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap();
+    let mut src: Vec<String> = po_go_with_first_line("// plain")
+        .lines()
+        .map(String::from)
+        .collect();
+    src.insert(
+        line_no - 1,
+        "// kibitzer:ignore parameter-object -- accepted cluster, tracked elsewhere".into(),
+    );
+    let lines = parameter_object_lines_for_go(&(src.join("\n") + "\n"), Disabled);
+    assert!(
+        lines.iter().any(|l| l.contains("[parameter-object]")),
+        "{lines:?}"
+    );
+}
+
 #[test]
 fn promoted_tag_should_ShowMarker_When_RunningCrateIsOnPromotionMinorLine() {
     use super::coverage::promoted_tag;
