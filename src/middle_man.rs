@@ -193,8 +193,18 @@ fn findings_for_package(
         }
     }
 
+    // A package can hold several same-named types (Rust modules share one package), and
+    // `parent` is the bare name, so their methods cannot be told apart; skip rather than merge.
+    let mut type_decls: HashMap<&str, usize> = HashMap::new();
+    for sym in &pkg.symbols {
+        if matches!(sym.kind, SymbolKind::Type | SymbolKind::Interface) {
+            *type_decls.entry(sym.name.as_str()).or_default() += 1;
+        }
+    }
+
     methods_by_parent
         .into_iter()
+        .filter(|(type_name, _)| type_decls.get(type_name).is_none_or(|n| *n <= 1))
         .filter_map(|(type_name, methods)| finding_for_type(check, &pkg.path, type_name, &methods))
         .collect()
 }
@@ -572,6 +582,24 @@ mod rust_tests {
     fn test_modules_are_not_counted() {
         let src = "pub struct Inner;\npub struct T { inner: Inner }\n#[cfg(test)]\nmod tests {\n    use super::*;\n    impl T {\n        fn a(&self) -> u8 { self.inner.a() }\n        fn b(&self) -> u8 { self.inner.b() }\n        fn c(&self) -> u8 { self.inner.c() }\n    }\n}\n";
         assert!(run(src).is_empty());
+    }
+
+    #[test]
+    fn same_named_types_in_different_modules_are_not_merged() {
+        let m = |n: usize| {
+            let body: String = ["a", "b", "c"][..n]
+                .iter()
+                .map(|f| format!("    pub fn {f}(&self) -> u8 {{ self.inner.{f}() }}\n"))
+                .collect();
+            format!("impl Facade {{\n{body}}}\n")
+        };
+        let src = format!(
+            "pub struct Inner;\npub mod a {{\n    use super::Inner;\n    pub struct Facade {{ inner: Inner }}\n    {}}}\npub mod b {{\n    use super::Inner;\n    pub struct Facade {{ inner: Inner }}\n    {}}}\n",
+            m(2),
+            m(1)
+        );
+        let found = run(&src);
+        assert!(found.is_empty(), "{found:?}");
     }
 
     #[test]

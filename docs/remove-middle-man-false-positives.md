@@ -68,6 +68,9 @@ remove, and the 4 are all of the "type is a thin facade" shape the check is name
 `kibitzer check backtest remove-middle-man-rust`, 2026-12-23: 1870 transcripts scanned, 1155
 snapshots checked, 409 edits unreconstructable, no findings.
 
+Re-run 2026-12-23 after the same-named-type fix: ripgrep 2, deno 0, servo 2, the same findings as
+the final build, so the fix removed none of them.
+
 **(c) False-positive rate not demonstrated bad.** The only measured rate is the first build's
 (8 of 11 false), which produced the three rules above; the final build's 1 of 4 is a sample too small to judge.
 Decision: default-on, as an advisory check that cannot block, with a one-line off switch.
@@ -80,6 +83,9 @@ Decision: default-on, as an advisory check that cannot block, with a one-line of
 - A type that must exist for a framework (a DOM binding, an `#[op2]` class) and cannot be removed.
 - Forwarding through a `Box<dyn Trait>` or `Arc<dyn Trait>` field is dispatch, not a middle man; the
   field type is not read, so it is flagged when the forward is pure.
+- Same-named types in different modules of one crate (`mod a { struct Error }`, `mod b { struct Error }`)
+  were merged into one type, so their forwards were summed. Fixed: a type name declared more than
+  once in a package is skipped (a missed finding, not a wrong one), as `anchor_rust_type_site` does.
 
 ## Suppressing
 
