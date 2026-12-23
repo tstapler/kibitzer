@@ -1,0 +1,2 @@
+- 1.1.1a done: scripts/arch-model-backtest.sh + selftest (2 tests pass), shellcheck clean
+- Story 1.5.1 / Task 1.5.1a done: scripts/arch-incidence-count.sh; result 2 applicable of 587 resolved edits (732 total, 28 sessions) in progress/incidence.md; doc and ADR-004 not edited (coordinator relays).
