@@ -41,11 +41,10 @@ impl ArchModelChecker for TypeSwitchClusteringChecker {
                 sites.extend(sites_in_file(&pkg.path, file));
             }
         }
-        let findings = clusters(sites)
+        clusters(sites)
             .iter()
             .map(|c| finding_for(c, &model.type_edges))
-            .collect();
-        crate::encapsulate_variable::drop_inline_ignored(findings, self.name())
+            .collect()
     }
 }
 

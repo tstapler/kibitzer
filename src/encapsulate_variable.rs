@@ -51,10 +51,7 @@ impl ArchModelChecker for EncapsulateVariableChecker {
 
     fn check(&self, model: &ArchModel, _config: &ArchitectureConfig) -> Vec<ArchFinding> {
         let edges = cross_package_write_edges(model);
-        drop_inline_ignored(
-            findings_for_edges(&edges, &model.repo_root),
-            "encapsulate-variable",
-        )
+        findings_for_edges(&edges, &model.repo_root)
     }
 }
 
@@ -110,22 +107,6 @@ fn findings_for_edges(edges: &[FieldAccessEdge], repo_root: &std::path::Path) ->
     findings.sort_by(|a, b| (&a.file, a.line, &a.message).cmp(&(&b.file, b.line, &b.message)));
     findings.dedup_by(|a, b| a.file == b.file && a.line == b.line && a.message == b.message);
     findings
-}
-
-/// Checkers that apply directives to their own findings (`encapsulate-variable`,
-/// `go-type-switch-clustering`) call this with a default context; the whole-repo dispatcher
-/// in `check.rs` applies it to every architecture finding. Always `Advisory`: it only
-/// matches directives, never changes severity.
-pub(crate) fn drop_inline_ignored(
-    findings: Vec<ArchFinding>,
-    checker_name: &str,
-) -> Vec<ArchFinding> {
-    apply_arch_inline_ignores(
-        findings,
-        checker_name,
-        crate::config::Severity::Advisory,
-        &crate::inline_ignores::InlineIgnoreContext::default(),
-    )
 }
 
 /// Drops whole-repo findings covered by a `kibitzer:ignore <rule> -- <why>` directive at the
