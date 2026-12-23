@@ -735,6 +735,20 @@ count and date here).
 | `affected` | Supported |  | n/a |
 | `split-refactor-ops` | Planned-unapproved | (see #233) | no |
 | `unwrap-expect-context` | Not applicable for Rust | (reason: Unwrap and expect misuse is already covered by the clippy `unwrap_used` and `expect_used` lints.) | n/a |
+| `primitive-obsession-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
+| `file-complexity-rust` | Supported |  | n/a |
+| `sentinel-return-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
+| `rust-ignored-error` | Supported |  | n/a |
+| `rust-error-context` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
+| `split-loop-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
+| `test-no-assertion-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
+| `api-compat-rust` | Supported |  | n/a |
+| `api-compat-go` | Not applicable for Rust | (reason: Checks that language's public API; Rust is covered by `api-compat-rust`.) | n/a |
+| `api-compat-python` | Not applicable for Rust | (reason: Checks that language's public API; Rust is covered by `api-compat-rust`.) | n/a |
+| `api-compat-javascript` | Not applicable for Rust | (reason: Checks that language's public API; Rust is covered by `api-compat-rust`.) | n/a |
+| `api-compat-typescript` | Not applicable for Rust | (reason: Checks that language's public API; Rust is covered by `api-compat-rust`.) | n/a |
+| `api-compat-tsx` | Not applicable for Rust | (reason: Checks that language's public API; Rust is covered by `api-compat-rust`.) | n/a |
+| `go-package-size-hook` | Not applicable for Rust | (reason: Applies to Go packages only; it has no Rust counterpart.) | n/a |
 
 `kibitzer architecture hotspots` scores `.rs` files as revisions x summed cyclomatic complexity.
 `kibitzer hotspots <path>` is shorthand for it with the default flags.
@@ -754,7 +768,8 @@ config and is available by default. For Rust it maps changed files inside a crat
 fixtures such as `.json`/`.sql` read by `include_str!`) to Cargo crates, closes over reverse dependencies between workspace crates (read from each
 `Cargo.toml`, including `[dev-dependencies]`, `[build-dependencies]` and `package = "..."`
 renames), and prints one crate name per line, ready for `cargo test -p <crate>`. Go packages
-print as before; a repo with both prints both. It bails out with `__ALL__` when a changed file
+print as before; a repo with both prints both by default, so a Go-only consumer such as
+`go test $(...)` should pass `--lang go` (and `--lang rust` selects only crates). It bails out with `__ALL__` when a changed file
 is a `Cargo.lock`, `rust-toolchain(.toml)`, `.cargo/config.toml`, or a manifest declaring
 `[workspace]`, and when a crate's manifest was deleted. `affected.extra_bail_out_globs` extends
 the list. On the last 60 non-merge ripgrep commits (`3fce3b5`), 46 touched Rust or Cargo
@@ -763,20 +778,6 @@ files: 22 bailed out (all on `Cargo.lock` or the workspace manifest), and the ot
 `globset` by path) as the only difference, in 3 commits where kibitzer is the more complete.
 Gaps: module granularity inside a crate, `#[cfg]`/feature-gated dependencies (counted as
 always on), and `[workspace.dependencies]` renames are not modelled.
-| `primitive-obsession-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
-| `file-complexity-rust` | Supported |  | n/a |
-| `sentinel-return-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
-| `rust-ignored-error` | Supported |  | n/a |
-| `rust-error-context` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
-| `split-loop-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
-| `test-no-assertion-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
-| `api-compat-rust` | Supported |  | n/a |
-| `api-compat-go` | Not applicable for Rust | (reason: Checks that language's public API; Rust is covered by `api-compat-rust`.) | n/a |
-| `api-compat-python` | Not applicable for Rust | (reason: Checks that language's public API; Rust is covered by `api-compat-rust`.) | n/a |
-| `api-compat-javascript` | Not applicable for Rust | (reason: Checks that language's public API; Rust is covered by `api-compat-rust`.) | n/a |
-| `api-compat-typescript` | Not applicable for Rust | (reason: Checks that language's public API; Rust is covered by `api-compat-rust`.) | n/a |
-| `api-compat-tsx` | Not applicable for Rust | (reason: Checks that language's public API; Rust is covered by `api-compat-rust`.) | n/a |
-| `go-package-size-hook` | Not applicable for Rust | (reason: Applies to Go packages only; it has no Rust counterpart.) | n/a |
 
 ## Mapping table
 

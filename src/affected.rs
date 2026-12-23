@@ -542,10 +542,31 @@ fn matches_any_bail_out_glob(
 ///   no common history with `base`) is `Ok(AffectedResult::BailOut(_))`.
 /// - Otherwise, `Ok(AffectedResult::Packages(_))` — possibly empty, a valid, successful
 ///   answer distinct from a bail-out.
+#[cfg(test)]
 pub fn compute_affected(
     repo_root: &Path,
     base: &str,
     config: &AffectedConfig,
+) -> Result<AffectedResult> {
+    compute_affected_for(repo_root, base, config, AffectedLang::All)
+}
+
+/// Which package universe `affected` reports. `Go` keeps stdout safe to feed to `go test`
+/// in a repo that also has Cargo crates; `Rust` is the `cargo test -p` mirror.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, clap::ValueEnum)]
+pub enum AffectedLang {
+    #[default]
+    All,
+    Go,
+    Rust,
+}
+
+/// `compute_affected` restricted to one language's package universe (see [`AffectedLang`]).
+pub fn compute_affected_for(
+    repo_root: &Path,
+    base: &str,
+    config: &AffectedConfig,
+    lang: AffectedLang,
 ) -> Result<AffectedResult> {
     let repo_root = repo_toplevel(repo_root)?;
     let base_sha = resolve_base_sha(&repo_root, base)?;
@@ -598,7 +619,13 @@ pub fn compute_affected(
     let touches_go = changed.iter().any(|c| {
         is_go_path(&c.path) || matches!(&c.status, ChangeStatus::Renamed { old } if is_go_path(old))
     });
+    if lang == AffectedLang::Rust {
+        return rust_only_result(&repo_root, &changed);
+    }
     if go_files.is_empty() && !touches_go {
+        if lang == AffectedLang::Go {
+            return Ok(AffectedResult::Packages(Vec::new()));
+        }
         return rust_only_result(&repo_root, &changed);
     }
     let model = arch_model::build_model_from_files(
@@ -641,9 +668,11 @@ pub fn compute_affected(
 
     let adjacency = build_reverse_adjacency(&model.import_edges);
     let mut affected = reverse_bfs(&adjacency, &seeds);
-    match crate::affected_rust::affected_crates(&repo_root, &changed)? {
-        Ok(crates) => affected.extend(crates),
-        Err(reason) => return Ok(AffectedResult::BailOut(reason)),
+    if lang == AffectedLang::All {
+        match crate::affected_rust::affected_crates(&repo_root, &changed)? {
+            Ok(crates) => affected.extend(crates),
+            Err(reason) => return Ok(AffectedResult::BailOut(reason)),
+        }
     }
 
     Ok(AffectedResult::Packages(affected.into_iter().collect()))
@@ -1248,5 +1277,48 @@ mod tests {
             }
             other => panic!("expected Packages, got {other:?}"),
         }
+    }
+
+    fn mixed_go_rust_fixture() -> (TempGitRepo, String) {
+        let repo = TempGitRepo::new("mixed-go-rust");
+        go_mod_fixture(&repo);
+        repo.write("cmd/m.go", "package main\n\nfunc main() {}\n");
+        repo.write("Cargo.toml", "[workspace]\nmembers = [\"core\", \"app\"]\n");
+        repo.write(
+            "core/Cargo.toml",
+            "[package]\nname = \"core\"\nversion = \"0.1.0\"\n",
+        );
+        repo.write("core/src/lib.rs", "pub fn f() {}\n");
+        repo.write(
+            "app/Cargo.toml",
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\ncore = { path = \"../core\" }\n",
+        );
+        repo.write("app/src/lib.rs", "pub fn g() {}\n");
+        repo.commit_all("init");
+        let base = repo.head_sha();
+        repo.write("cmd/m.go", "package main\n\nfunc main() { println(1) }\n");
+        repo.write("core/src/lib.rs", "pub fn f() { let _ = 1; }\n");
+        repo.commit_all("edit both");
+        (repo, base)
+    }
+
+    fn packages(result: AffectedResult) -> Vec<String> {
+        match result {
+            AffectedResult::Packages(p) => p,
+            other => panic!("expected packages, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn lang_go_omits_cargo_crates_in_a_mixed_repo() {
+        let (repo, base) = mixed_go_rust_fixture();
+        let cfg = AffectedConfig::default();
+        let go = packages(compute_affected_for(&repo.dir, &base, &cfg, AffectedLang::Go).unwrap());
+        assert_eq!(go, vec!["example.com/app/cmd".to_string()]);
+        let rust =
+            packages(compute_affected_for(&repo.dir, &base, &cfg, AffectedLang::Rust).unwrap());
+        assert_eq!(rust, vec!["app".to_string(), "core".to_string()]);
+        let all = packages(compute_affected(&repo.dir, &base, &cfg).unwrap());
+        assert_eq!(all.len(), 3, "default prints both: {all:?}");
     }
 }

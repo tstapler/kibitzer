@@ -412,14 +412,15 @@ enum ArchitectureAction {
     /// reverse from the changed files' packages, and prints the affected package set
     /// (or the `__ALL__` bail-out sentinel) — see `affected.rs`. Unlike every other
     /// `ArchitectureAction` variant, this subcommand's stdout is load-bearing for a CI
-    /// consumer (`go test $(kibitzer architecture affected --base ...)`), not a
+    /// consumer (`go test $(kibitzer architecture affected --base ... --lang go)`), not a
     /// "report, don't gate" prioritization list.
     ///
     /// Prints one package per line, or the literal `__ALL__` if the diff can't be
     /// safely narrowed. IMPORTANT: guard callers with `[ -z "$PKGS" ] && exit 0`
     /// before passing output to `go test $PKGS` — an unguarded empty result silently
     /// becomes `go test` with no args, which runs whatever package `cwd` resolves to
-    /// instead of skipping.
+    /// instead of skipping. Without `--lang go`, a repo that also has Cargo crates prints
+    /// crate names too, which `go test` rejects.
     Affected {
         /// Any path inside the repo to analyze (the repo root or a subdirectory).
         #[arg(long, default_value = ".")]
@@ -427,6 +428,11 @@ enum ArchitectureAction {
         /// The base ref (branch, tag, or SHA) to diff the working tree against.
         #[arg(long)]
         base: String,
+        /// Which packages to print: `all` (default; Go packages and Cargo crates, one per
+        /// line), `go` (safe for `go test` in a repo that also has Cargo crates) or `rust`
+        /// (crate names for `cargo test -p`).
+        #[arg(long, value_enum, default_value_t = affected::AffectedLang::All)]
+        lang: affected::AffectedLang,
     },
     /// Read-only what-if for splitting one Go package into several: reports import cycles
     /// the split would create, identifiers that would need exporting, callers to rewrite,
@@ -1065,8 +1071,8 @@ fn main() -> Result<ExitCode> {
                     exclude_tests,
                     exclude_globs,
                 } => run_hotspots(&path, limit, top, exclude_tests, &exclude_globs),
-                ArchitectureAction::Affected { path, base } => {
-                    run_affected(&path, &base, config.as_deref())
+                ArchitectureAction::Affected { path, base, lang } => {
+                    run_affected(&path, &base, config.as_deref(), lang)
                 }
                 ArchitectureAction::SplitSim {
                     package,
@@ -1399,7 +1405,12 @@ fn run_hotspots(
 /// *successful computation* (a narrowed list, an empty list, or the `__ALL__` bail-out
 /// are all valid answers); only a genuine failure to compute an answer at all (bad
 /// repo, git spawn failure, unresolvable `--base`) is non-zero.
-fn run_affected(path: &Path, base: &str, config_override: Option<&Path>) -> Result<ExitCode> {
+fn run_affected(
+    path: &Path,
+    base: &str,
+    config_override: Option<&Path>,
+    lang: affected::AffectedLang,
+) -> Result<ExitCode> {
     let (config, repo_root) = if let Some(file) = config_override {
         (config::read_config(file)?.affected, path.to_path_buf())
     } else {
@@ -1408,7 +1419,7 @@ fn run_affected(path: &Path, base: &str, config_override: Option<&Path>) -> Resu
             None => (config::AffectedConfig::default(), path.to_path_buf()),
         }
     };
-    match affected::compute_affected(&repo_root, base, &config)? {
+    match affected::compute_affected_for(&repo_root, base, &config, lang)? {
         affected::AffectedResult::Packages(packages) if packages.is_empty() => {
             // Distinct `AFFECTED:` prefix (not the usual `[kibitzer] ...` shape) so
             // this line is easy to `grep` for in CI logs — the empty-set case is the
