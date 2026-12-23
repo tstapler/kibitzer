@@ -123,3 +123,44 @@ On every repo the `--others` listing is the larger term for the large repos once
 - Hook end-to-end p50/p95/p99 and the daemon-side component: measured by `scripts/arch-oracle-replay.sh --hook-path` once Task 2.1.1e exists.
 - Cold-cache sweep numbers (needs root or a fresh boot).
 - Incidence count (Story 1.5.1) is another worker's and not recorded here.
+
+## Story 5.0.1 pre-registration (Task 5.0.1a)
+
+Written and committed BEFORE any candidate output on the repos below was read or counted. Nothing in this section is changed after the commit that introduces it; any later deviation is recorded in a separate "Deviations" subsection with its reason.
+
+### The bar
+
+- **FP bar (held-out sample only):** one-sided 95 percent Clopper-Pearson upper bound on the FP rate of at most 30 percent, i.e. `P(X <= x | p = 0.30) <= 0.05`. Allowed FP count `x` by held-out `n` (computed with `math.comb`, exact binomial CDF): n=32 -> 4 (CDF 0.0189; 5 would be 0.0510), n=40 -> 6, n=48 -> 8, n=56 -> 10, n=64 -> 12, n=80 -> 16, n=96 -> 21.
+- **Noise bar:** at most 1 finding per 50 edits on the `kibitzer check backtest <name>` transcript replay (`~/.claude/projects/*/*.jsonl`). The prototype gates only remove findings from the shipped checker's output, so the shipped checker's replay count is a valid upper bound on the prototype's.
+- **Viability for held-out (selection sample only):** a candidate proceeds to the held-out sample if its selection-sample observed FP rate is at most 30 percent (n=32: at most 9 FP; n=64: at most 19 FP). This is a screening rule, not the bar.
+- **Stricter feature-envy rung:** the prototype plus a dominant-target ratio of at least 5:1 and zero unresolved edges from the symbol, selection sample n >= 64. If the selection corpus yields fewer than 64 findings for this rung, the shortfall is reported and the rung counts as "unable to produce a usable volume (not cleared)".
+
+### Sample split (Go repos in `~/code/github.com`, fixed by name, not by output)
+
+Selection corpus, in the order repos are added until the sample size is reached: `kubernetes/kubernetes`, `tstapler/stapler-squad`, `hashicorp/nomad`, `hashicorp/terraform`, `hashicorp/vault`, `istio/istio`, `argoproj/argo-cd`, `helm/helm`, `grafana/grafana`, `cockroachdb/cockroach`.
+
+Held-out corpus, never run during selection, in the order repos are added: `prometheus/prometheus`, `etcd-io/etcd`, `traefik/traefik`, `tailscale/tailscale`, `minio/minio`, `containerd/containerd`, `go-gitea/gitea`, `rclone/rclone`, `syncthing/syncthing`. A candidate that fails its held-out check consumes the held-out repos it was measured on; the next candidate gets the next unused repos from this list.
+
+The earlier feature-envy project's held-out repos (`cli/cli`, `caddyserver/caddy`, `hashicorp/consul`) and its tuning repos (`kubernetes/kubernetes/pkg` and `staging`, stapler-squad) are not reused as held-out here. `kubernetes/kubernetes` and stapler-squad re-appear in the selection corpus only.
+
+Scope: Go only for every candidate (feature-envy is Go only; TS/JS is not measured, so a TS/JS result for `unreferenced-private-symbol` and `single-call-site-delegation` is a GAP).
+
+Sampling: pool all findings of a candidate over the selection repos (or held-out repos), sort by `repo/file:line`, draw `random.Random(seed).sample(list, n)` (seed 20261222 for selection, 20261223 for held-out, n = 32 or 64 per the rung; all findings if fewer). Each sampled finding is triaged by reading the flagged code at the pinned commit and recording a one-line reason via `scripts/backtest-triage.py mark`.
+
+### Candidate order and definitions
+
+1. `feature-envy` (Go) as shipped, `kibitzer check architecture feature-envy <repo>`.
+2. `feature-envy` plus the offline write-mode prototype gates (script under `scripts/`, post-filters over the shipped findings and the batch `ArchModel` export): resolved edges only (a call edge counts only when `resolved`), no unresolved non-external call edge from the symbol, no shared-id collision (the symbol id is declared in one file only), not generated, not test, dominant target is not an interface, delegation and orchestrator guards (already inside the shipped check).
+2b. Stricter rung: candidate 2 plus dominant-target ratio at least 5:1 (accesses to the dominant foreign type versus the sum of all other foreign accesses plus own-receiver accesses, counted from the finding's own numbers) and zero unresolved edges (no unresolved call edge and no unresolved type edge from the symbol).
+3. `unreferenced-private-symbol`.
+4. `single-call-site-delegation`.
+
+Triage rubric (written before judging): feature-envy is a true positive when moving the method onto (or into the file of) the dominant foreign type is a refactor a reviewer would plausibly accept; a false positive when the method is an endpoint, mapper, orchestrator, logger or adapter whose job is to read the other type, or the counts are an artifact. `unreferenced-private-symbol` is a true positive when a whole-repo word search (non-vendored, tests included) finds no use of the name other than its declaration, and no interface satisfaction, linkname, reflection or generated use explains it; false positive otherwise. `single-call-site-delegation` is a true positive when the function is a pure forwarder with exactly one non-test call site and inlining it reads simpler; false positive when there are several call sites, it satisfies an interface or is used as a value, or the name carries real meaning (public seam, test hook). `needs_discussion` counts as a false positive for the bar.
+
+### Pre-registered pivot
+
+If no candidate clears the bar, OR the only survivor is a non-placement check and the owner declines it, then (1) the resident model stays behind `architecture.incremental=false` (default OFF) and no hook check ships; (2) the deliverable is relabelled from "architecture checks on every write" to "faster full export (one parse per file, deterministic order) plus an incremental resident model for later MCP/LSP/export use", a different value claim whose consumers (MCP/LSP adoption) are follow-up work outside this project; (3) the requirements' third success metric is reported unmet in the PR; (4) Story 5.3.1 is skipped and Stories 5.2.1-5.4.1 are deferred; (5) whether Epics 3-4 proceed at all under the relabelled claim is owner decision D-1(a), required before Epic 3 starts. If only `unreferenced-private-symbol` (or any non-placement check) clears, the placement goal is declared unmet and shipping it is escalated to D-1.
+
+### Deviations
+
+(none yet)
