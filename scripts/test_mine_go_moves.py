@@ -31,7 +31,7 @@ def git(root, *args, date="2025-06-01T00:00:00Z"):
 
 
 def mine(root):
-    tbl, subj, _ = miner.numstat_table(str(root), "2025-01-01")
+    tbl, subj = miner.numstat_table(str(root), "2025-01-01")
     return miner.mine_moves(str(root), tbl, subj, Counter(), "2025-01-01")
 
 

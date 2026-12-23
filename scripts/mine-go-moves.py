@@ -4,9 +4,13 @@
 Extracted from the co-change placement experiment (scripts/cochange-eval.py on branch
 eval/cochange-placement; docs/cochange-placement-eval.md). The moves are ground truth for
 *refactoring that people actually did*, usable to build backtest cases for `kibitzer refactor go`
-or to measure recall of a placement idea. They are NOT ground truth for "this symbol was in the
-wrong file": a manual read of 24 mined moves found only about 17% were genuine placement
-corrections (the rest were feature-driven, file splits or platform splits).
+or to measure recall of a placement idea (neither use is validated here). They are NOT ground
+truth for "this symbol was in the wrong file": in the experiment, one reviewer read 24 moves
+(commit subjects and paths only, not diffs) and judged 4 (about 17%, a 95% interval of roughly
+5-37%) to be genuine placement corrections; the rest were feature-driven, file splits or platform
+splits. That sample was drawn under the experiment's filters, which this script reproduces.
+
+Limitation: paths containing spaces are mis-parsed from `diff --git` headers.
 
 A move: in one non-merge commit, a top-level `func` is removed from non-test file F and a func
 with the same key (`Recv.Name` or `Name`) is added to a different file G with a body
@@ -18,10 +22,16 @@ duplicate (key, normalised body) pairs from backports.
 Usage: python3 -I scripts/mine-go-moves.py [--since 2025-01-01] [--out moves.jsonl] REPO...
 (REPO is a git dir or checkout with history; no checkout needed.) One JSON object per move.
 """
-import argparse, difflib, hashlib, json, re, subprocess, sys
+import argparse
+import difflib
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
 from collections import Counter
 
-WINDOW_SINCE = "2024-01-01"
 MINE_SINCE = "2025-01-01"
 MASS = 30
 BODY_RATIO = 0.6
@@ -31,7 +41,10 @@ GEN_PATH = re.compile(r"(zz_generated|\.pb\.go$|_gen\.go$|generated|/vendor/|^ve
 
 
 def git(repo, *args, check=True):
-    r = subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True, errors="replace")
+    # Hardened for untrusted repos: no fsmonitor, no system config, unquoted non-ASCII paths.
+    cmd = ["git", "-C", repo, "-c", "core.fsmonitor=false", "-c", "core.quotepath=off", *args]
+    env = {**os.environ, "GIT_CONFIG_NOSYSTEM": "1"}
+    r = subprocess.run(cmd, capture_output=True, text=True, errors="replace", env=env)
     if check and r.returncode:
         raise RuntimeError(f"git {args}: {r.stderr[:300]}")
     return r.stdout
@@ -72,22 +85,21 @@ def norm(body):
     return re.sub(r"\s+", "", body)
 
 
-def numstat_table(repo, since=WINDOW_SINCE):
-    tbl, subj, ct = {}, {}, {}
+def numstat_table(repo, since):
+    tbl, subj = {}, {}
     cur = None
     out = git(repo, "log", "--no-merges", f"--since={since}", "--numstat", "--no-renames",
-              "--format=@@C@@%H%x09%ct%x09%s")
+              "--format=@@C@@%H%x09%s")
     for ln in out.split("\n"):
         if ln.startswith("@@C@@"):
-            h, t, s = ln[5:].split("\t", 2)
+            h, s = ln[5:].split("\t", 1)
             cur = h
             tbl[h] = {}
             subj[h] = s
-            ct[h] = int(t)
         elif ln and cur:
             a, d, p = ln.split("\t", 2)
             tbl[cur][p] = (int(a) if a != "-" else 0) + (int(d) if d != "-" else 0)
-    return tbl, subj, ct
+    return tbl, subj
 
 
 def mine_moves(repo, tbl, subj, stats, since=MINE_SINCE):
@@ -141,7 +153,8 @@ def mine_moves(repo, tbl, subj, stats, since=MINE_SINCE):
                 blocks, blk = [], []
                 for l in part:
                     if l is None:
-                        blocks.append(blk); blk = []
+                        blocks.append(blk)
+                        blk = []
                     else:
                         blk.append(l)
                 blocks.append(blk)
@@ -155,8 +168,8 @@ def mine_moves(repo, tbl, subj, stats, since=MINE_SINCE):
                 for (gp, ab) in add.get(k, []):
                     if gp == fp:
                         continue
-                    r = difflib.SequenceMatcher(None, rb, ab).quick_ratio() >= BODY_RATIO and \
-                        difflib.SequenceMatcher(None, rb, ab).ratio()
+                    matcher = difflib.SequenceMatcher(None, rb, ab)
+                    r = matcher.quick_ratio() >= BODY_RATIO and matcher.ratio()
                     if r and r >= BODY_RATIO and (best is None or r > best[0]):
                         best = (r, gp, ab)
                 if best:
@@ -169,16 +182,20 @@ def mine_moves(repo, tbl, subj, stats, since=MINE_SINCE):
         for m in cand:
             f, g = c["files"][m["F"]], c["files"][m["G"]]
             if f["del"]:
-                stats["excl_F_deleted"] += 1; continue
+                stats["excl_F_deleted"] += 1
+                continue
             if g["new"] and pair_ct[(m["F"], m["G"])] >= 3:
-                stats["excl_split_new_G"] += 1; continue
+                stats["excl_split_new_G"] += 1
+                continue
             if c["p"]:
                 nF = git(repo, "show", f"{c['p']}:{m['F']}", check=False).count("\nfunc ")
                 if nF and pair_ct[(m["F"], m["G"])] / nF > 0.5:
-                    stats["excl_split_majority"] += 1; continue
+                    stats["excl_split_majority"] += 1
+                    continue
             bh = (m["key"], hashlib.sha1(norm(m["body"]).encode()).hexdigest())
             if bh in seen_hash:
-                stats["excl_duplicate"] += 1; continue
+                stats["excl_duplicate"] += 1
+                continue
             seen_hash.add(bh)
             m["G_new"] = g["new"]
             m["same_dir"] = m["F"].rsplit("/", 1)[0] == m["G"].rsplit("/", 1)[0] if "/" in m["F"] and "/" in m["G"] else m["F"].count("/") == m["G"].count("/") == 0
@@ -196,11 +213,12 @@ def main():
     out = open(args.out, "w") if args.out else sys.stdout
     for repo in args.repos:
         stats = Counter()
-        tbl, subj, _ = numstat_table(repo, args.since)
+        tbl, subj = numstat_table(repo, args.since)
         moves = mine_moves(repo, tbl, subj, stats, args.since)
         for m in moves:
             out.write(json.dumps({"repo": repo, **m}, sort_keys=True) + "\n")
-        print(f"{repo}: {len(moves)} moves in {len({m['commit'] for m in moves})} commits; {dict(sorted(stats.items()))}", file=sys.stderr)
+        commits = len({m["commit"] for m in moves})
+        print(f"{repo}: {len(moves)} moves in {commits} commits; {dict(sorted(stats.items()))}", file=sys.stderr)
 
 
 if __name__ == "__main__":

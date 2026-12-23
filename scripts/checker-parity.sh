@@ -7,7 +7,16 @@
 # Exit 1 on any difference unless --diff (then only report removed/added counts).
 # Output goes to $PARITY_OUT (default ~/.cache/kibitzer-checker-parity), not /tmp.
 set -euo pipefail
-if [[ "${1:-}" == "--help" || $# -lt 4 ]]; then sed -n '2,8p' "$0"; exit 0; fi
+usage() {
+  cat <<'USAGE'
+Usage: scripts/checker-parity.sh [--diff] <checker> <base-bin> <head-bin> <repo-dir>...
+Compares `kibitzer check architecture <checker> <repo>` between two binaries. Exit 1 on any
+difference unless --diff (then only report removed/added counts). Output goes to $PARITY_OUT
+(default ~/.cache/kibitzer-checker-parity).
+USAGE
+}
+if [[ "${1:-}" == "--help" ]]; then usage; exit 0; fi
+if [[ $# -lt 4 ]]; then usage >&2; exit 2; fi
 diff_mode=0
 if [[ "$1" == "--diff" ]]; then diff_mode=1; shift; fi
 CHECKER=$1; BASE=$2; HEAD=$3; shift 3

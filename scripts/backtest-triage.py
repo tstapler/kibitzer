@@ -39,12 +39,22 @@ GITHUB_REMOTE_RE = re.compile(r"github\.com[:/]+(?P<owner>[^/]+)/(?P<repo>[^/]+?
 Key = tuple[str, int, str]
 
 
+SAFE_COMPONENT_RE = re.compile(r"^[\w][\w.-]*$")
+
+
+def _safe_component(value: str, what: str) -> str:
+    """A slug or rule id becomes a path component under TRIAGE_DIR: reject `..`, separators."""
+    if not SAFE_COMPONENT_RE.match(value) or ".." in value:
+        sys.exit(f"invalid {what}: {value!r}")
+    return value
+
+
 def repo_store_dir(repo_slug: str) -> Path:
-    return TRIAGE_DIR / repo_slug
+    return TRIAGE_DIR / _safe_component(repo_slug, "repo slug")
 
 
 def shard_path(repo_slug: str, rule: str) -> Path:
-    return repo_store_dir(repo_slug) / f"{rule}.jsonl"
+    return repo_store_dir(repo_slug) / f"{_safe_component(rule, 'rule id')}.jsonl"
 
 
 def _read_jsonl(path: Path) -> dict[Key, dict]:
@@ -338,6 +348,17 @@ def clopper_pearson_upper(k: int, n: int, alpha: float = 0.05) -> float:
     return hi
 
 
+def wilson_upper(k: int, n: int, z: float = 1.96) -> float:
+    """Upper end of the two-sided 95% Wilson interval (the ADR-006 ship rule's statistic)."""
+    if n <= 0:
+        raise ValueError("n must be positive")
+    p = k / n
+    d = 1 + z * z / n
+    centre = p + z * z / (2 * n)
+    half = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n))
+    return (centre + half) / d
+
+
 def gate_counts(slugs: list[str], rule: str | None, borderline: str) -> tuple[int, int, int]:
     """(false positives, judged n, borderline) pooled over `slugs`. `borderline`
     (`needs_discussion`) counts as a false positive, a true positive, or is excluded."""
@@ -363,9 +384,14 @@ def cmd_gate(args: argparse.Namespace) -> None:
     print(f"=== gate: {scope} ===")
     if n == 0:
         sys.exit("no triaged findings")
-    upper = clopper_pearson_upper(fp, n, args.alpha)
+    if args.method == "wilson":
+        upper = wilson_upper(fp, n)
+        label = "two-sided 95% Wilson upper bound"
+    else:
+        upper = clopper_pearson_upper(fp, n, args.alpha)
+        label = f"one-sided {1 - args.alpha:.0%} Clopper-Pearson upper bound"
     print(f"judged n={n} (borderline {borderline_n} counted as {args.borderline}), false positives={fp}")
-    print(f"FP rate {fp / n:.1%}, one-sided {1 - args.alpha:.0%} Clopper-Pearson upper bound {upper:.1%}")
+    print(f"FP rate {fp / n:.1%}, {label} {upper:.1%}")
     ok = n >= args.min_n and upper <= args.max_fp
     print(f"bar: n >= {args.min_n} and upper bound <= {args.max_fp:.0%} -> {'PASS' if ok else 'FAIL'}")
     if not ok:
@@ -412,7 +438,8 @@ def main() -> None:
         "--fail-on-known-fp",
         action="store_true",
         help="regression check: exit 1 if any finding triaged false_positive is still produced "
-        "(a fixed false positive shows up as STALE instead)",
+        "(a fixed one shows up as STALE; a finding whose line shifted shows as NEW plus STALE, "
+        "so this cannot tell fixed from moved - re-triage after the repo moves)",
     )
     p_run.add_argument("--kibitzer-bin", default=os.environ.get("KIBITZER_BIN", "kibitzer"))
     p_run.set_defaults(func=cmd_run)
@@ -441,6 +468,13 @@ def main() -> None:
     )
     p_gate.add_argument("--repo-slug", required=True, nargs="+")
     p_gate.add_argument("--rule", help="filter to one rule id's shard")
+    p_gate.add_argument(
+        "--method",
+        choices=("clopper-pearson", "wilson"),
+        default="clopper-pearson",
+        help="clopper-pearson (+ --max-fp 0.30 --min-n 32) is the write-time go/no-go bar "
+        "(docs/arch-model-incremental.md); wilson (+ --max-fp 0.40 --min-n 30) is the ADR-006 ship rule",
+    )
     p_gate.add_argument("--max-fp", type=float, default=0.30)
     p_gate.add_argument("--min-n", type=int, default=32)
     p_gate.add_argument("--alpha", type=float, default=0.05)

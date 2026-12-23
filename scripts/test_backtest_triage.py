@@ -113,6 +113,21 @@ class GateTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             triage.clopper_pearson_upper(0, 0)
 
+    def test_wilson_upper_matches_the_documented_one_liner(self):
+        # README one-liner: k=7, n=40 -> upper end of the Wilson 95% interval.
+        self.assertAlmostEqual(triage.wilson_upper(7, 40), 0.31950, places=4)
+        self.assertLess(triage.wilson_upper(0, 30), 0.12)
+        with self.assertRaises(ValueError):
+            triage.wilson_upper(0, 0)
+
+    def test_slugs_and_rules_cannot_escape_the_store(self):
+        for bad in ["../x", "a/b", "", ".hidden/../x", "..", "a..b"]:
+            with self.subTest(bad=bad), self.assertRaises(SystemExit):
+                triage.shard_path("ok", bad)
+            with self.subTest(bad=bad), self.assertRaises(SystemExit):
+                triage.repo_store_dir(bad)
+        self.assertEqual(triage.shard_path("a-b_c.d", "flag-argument").name, "flag-argument.jsonl")
+
     def _store(self, root, slug, verdicts):
         for i, verdict in enumerate(verdicts):
             triage.save_shard(slug, "r", {**triage.load_shard(slug, "r"), ("f.go", i + 1, "r"): {
