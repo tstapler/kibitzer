@@ -21,6 +21,9 @@ A Rust project gets these checks with no configuration, because their scope incl
 - `file-complexity-rust` and `rust-ignored-error`: the Rust ports of the Go checks of the same family.
 - `api-compat-rust`: breaking changes to public Rust API between a file's base and edited version.
 - `feature-envy-rust`: a method that reads another struct's fields far more than its own (whole-repo, batch run; see [feature-envy-false-positives](feature-envy-false-positives.md)).
+- `remove-middle-man-rust`: a type whose inherent methods nearly all forward to one field
+  (`docs/remove-middle-man-false-positives.md`). It is a whole-repo check, so it runs in batch
+  mode, not per edit; turn it off with `kibitzer check disable remove-middle-man-rust`.
 
 <a id="opt-in"></a>
 
@@ -703,7 +706,7 @@ Registered checks that no default entry runs.
 | `pull-up-method-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `isp-fat-interface` | Planned-unapproved | (see #226) | no |
 | `single-call-site-delegation` | Planned-unapproved | (see #227) | no |
-| `remove-middle-man` | Planned-unapproved | (see #228) | no |
+| `remove-middle-man` | Supported |  | n/a |
 | `remove-setting-method` | Supported |  | n/a |
 | `feature-envy` | Supported |  | n/a |
 | `unreferenced-private-symbol` | Not applicable for Rust | (reason: The `dead_code` rustc lint already reports unused private items.) | n/a |
@@ -755,6 +758,7 @@ nothing. A shallow clone has no churn to rank.
 | `sentinel-return-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `rust-ignored-error` | Supported |  | n/a |
 | `feature-envy-rust` | Supported |  | n/a |
+| `remove-middle-man-rust` | Supported |  | n/a |
 | `rust-error-context` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `split-loop-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `test-no-assertion-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
@@ -829,7 +833,7 @@ check serves every language.
 | `pull-up-method-rust` | same name | opt-in |
 | `isp-fat-interface` | same name | not yet available |
 | `single-call-site-delegation` | same name | not yet available |
-| `remove-middle-man` | same name | not yet available |
+| `remove-middle-man` | `remove-middle-man-rust` | default |
 | `remove-setting-method` | `remove-setting-method-rust` | default |
 | `feature-envy` | `feature-envy-rust` | default |
 | `unreferenced-private-symbol` | (no Rust equivalent) | not yet available |
@@ -839,6 +843,7 @@ check serves every language.
 | `sentinel-return-rust` | same name | opt-in |
 | `rust-ignored-error` | same name | default |
 | `feature-envy-rust` | same name | default |
+| `remove-middle-man-rust` | same name | default |
 | `rust-error-context` | same name | opt-in |
 | `split-loop-rust` | same name | opt-in |
 | `test-no-assertion-rust` | same name | opt-in |
@@ -934,6 +939,17 @@ One dated entry per check turned on by default for Rust, newest first.
 - **Turn it off**: `kibitzer check disable remove-setting-method-rust`, or a `!glob` in its `scope`.
 - **Promotion commit**: `feat(rust): add remove-setting-method-rust, on by default`.
 
+### 2026-12-23: `remove-middle-man-rust` is on by default for Rust (v0.1.34)
+
+- **What changed**: `remove-middle-man-rust` is new and runs on every Rust run (it was never opt-in
+  first). Go and TS/JS `remove-middle-man` stays opt-in and unchanged.
+- **Why**: owner decision 2026-12-23 that public corpora have been through review, so low counts
+  there do not argue against a check. The evidence is hand-built positive and negative examples,
+  corpus triage and a false-positive rate that is not demonstrated bad; see
+  [remove-middle-man-false-positives.md](remove-middle-man-false-positives.md).
+- **Turn it off**: `kibitzer check disable remove-middle-man-rust`, or a `!glob` in its `scope`.
+- **Promotion commit**: `feat(rust): add remove-middle-man-rust as a Rust default`.
+
 Demoted on 2026-12-22, from default to opt-in, for missing ADR-006's bar (at least 30 sampled
 findings across 2 repos, Wilson 95% upper bound of 40% or less): `split-loop-rust`,
 `primitive-obsession-rust`, `sentinel-return-rust`, `rust-error-context` and
@@ -965,8 +981,9 @@ Conventions:
 
 ## Decisions recorded
 
-- D6 (deferred checks), owner approval 2026-12-22: these 8 rows stay `Planned-unapproved`, with no
-  per-check issue: `go-encapsulate-variable`, `isp-fat-interface`, `single-call-site-delegation`,
+- D6 (deferred checks), owner approval 2026-12-22, reversed for `remove-middle-man` by owner
+  approval 2026-12-23 (built as `remove-middle-man-rust`, default-on, #228): these 8 rows stayed
+  `Planned-unapproved`, with no per-check issue: `go-encapsulate-variable`, `isp-fat-interface`, `single-call-site-delegation`,
   `remove-middle-man`, `remove-setting-method`, `feature-envy`, `affected` and
   `split-refactor-ops`. The approval is to leave them unbuilt, not to build them.
   Reversed for `split-refactor-ops`, owner approval 2026-12-23: it is built (issue #233) and the
@@ -980,6 +997,8 @@ Conventions:
   ([feature-envy-false-positives](feature-envy-false-positives.md)).
   Reversed for `remove-setting-method` (owner approval 2026-12-23, issue #229): it is built as
   `remove-setting-method-rust` and on by default; the other 7 rows are unchanged.
+  Reversed for `remove-middle-man` (owner approval 2026-12-23, issue #228): it is built as
+  `remove-middle-man-rust` and on by default; Go and TS/JS `remove-middle-man` stay opt-in.
 - D1 (umbrella issue `Rust check parity: tracking`): approved; the issue is
   [#184](https://github.com/tstapler/kibitzer/issues/184), now closed. The code constant
   `UMBRELLA_ISSUE` was removed; each `Planned` row carries its own issue.

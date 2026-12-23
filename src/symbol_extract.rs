@@ -630,9 +630,15 @@ fn classify_node(
         && node
             .child_by_field_name("body")
             .is_some_and(is_single_literal_return);
-    let delegation_field = delegating
-        .filter(|_| symbol_kind == SymbolKind::Method)
-        .and_then(|call| delegation_field_from_call(node, call, language, source));
+    let delegation_field = if language == Language::Rust {
+        (symbol_kind == SymbolKind::Method)
+            .then(|| rust_delegation_field(node, source))
+            .flatten()
+    } else {
+        delegating
+            .filter(|_| symbol_kind == SymbolKind::Method)
+            .and_then(|call| delegation_field_from_call(node, call, language, source))
+    };
 
     let params = if matches!(symbol_kind, SymbolKind::Function | SymbolKind::Method) {
         extract_params(node, language, source)
@@ -1024,6 +1030,87 @@ fn delegation_field_from_call(
     }
     let field = field_access.child_by_field_name(member_field)?;
     Some(node_text(field, source).to_string())
+}
+
+/// The named `self` field a Rust method forwards its whole body to: `self.inner.foo(a, b)` in
+/// `fn foo(&self, a, b)` gives `Some("inner")`, also through `return`, a trailing `?` and
+/// `.await`. A pure forward only: the callee has the method's own name and receives exactly the
+/// method's own parameters, in order (optionally as `&x`, `&mut x` or `*x`). `None` for a deeper
+/// chain, a call chained off a call, a closure, extra or reordered arguments (`self.root.join("x")`,
+/// `self.api.bind(self.id, name)`), several statements, or a tuple field: a tuple newtype is the
+/// idiomatic way to hide or re-trait a type (Rust API guidelines C-NEWTYPE), not a middle man.
+fn rust_delegation_field(method: Node, source: &str) -> Option<String> {
+    let body = method.child_by_field_name("body")?;
+    let mut cursor = body.walk();
+    let mut stmts = body
+        .named_children(&mut cursor)
+        .filter(|c| c.kind() != "line_comment" && c.kind() != "block_comment");
+    let mut expr = stmts.next()?;
+    if stmts.next().is_some() || contains_anonymous_function(expr) {
+        return None;
+    }
+    while matches!(
+        expr.kind(),
+        "expression_statement" | "return_expression" | "try_expression" | "await_expression"
+    ) {
+        expr = expr.named_child(0)?;
+    }
+    if expr.kind() != CALL_EXPRESSION_KIND {
+        return None;
+    }
+    let callee = expr.child_by_field_name("function")?;
+    if callee.kind() != "field_expression" {
+        return None;
+    }
+    let method_name = node_text(method.child_by_field_name("name")?, source);
+    if node_text(callee.child_by_field_name("field")?, source) != method_name {
+        return None;
+    }
+    let owner = callee.child_by_field_name("value")?;
+    if owner.kind() != "field_expression" || owner.child_by_field_name("value")?.kind() != "self" {
+        return None;
+    }
+    let field = node_text(owner.child_by_field_name("field")?, source);
+    if field.starts_with(|c: char| c.is_ascii_digit())
+        || !rust_args_forward_params(method, expr, source)
+    {
+        return None;
+    }
+    Some(field.to_string())
+}
+
+/// True when `call`'s arguments are exactly `method`'s non-`self` parameters, in order.
+fn rust_args_forward_params(method: Node, call: Node, source: &str) -> bool {
+    let mut params = Vec::new();
+    if let Some(list) = method.child_by_field_name("parameters") {
+        let mut cursor = list.walk();
+        for param in list.named_children(&mut cursor) {
+            if param.kind() != "parameter" {
+                continue;
+            }
+            let Some(pattern) = param.child_by_field_name("pattern") else {
+                return false;
+            };
+            params.push(node_text(pattern, source).trim_start_matches("mut ").trim());
+        }
+    }
+    let Some(args) = call.child_by_field_name("arguments") else {
+        return false;
+    };
+    let mut cursor = args.walk();
+    let forwarded: Vec<&str> = args
+        .named_children(&mut cursor)
+        .filter(|a| a.kind() != "line_comment" && a.kind() != "block_comment")
+        .map(|a| {
+            let text = node_text(a, source).trim();
+            let text = text
+                .strip_prefix("&mut ")
+                .or(text.strip_prefix('&'))
+                .unwrap_or(text);
+            text.strip_prefix('*').unwrap_or(text).trim()
+        })
+        .collect();
+    forwarded == params
 }
 
 /// Name of a Go method's receiver parameter (`s` in `func (s *S) Foo()`); `None` when the
@@ -4373,12 +4460,27 @@ func f(int, string) {}
     }
 
     #[test]
-    fn delegation_field_none_for_rust_even_with_a_field_call() {
+    fn delegation_field_set_for_a_rust_field_call_and_not_for_other_shapes() {
         let symbols = extract(
             Language::Rust,
-            "struct S { inner: T }\nimpl S {\n    fn foo(&self) { self.inner.foo(); }\n}\n",
+            "struct S { inner: T }\nimpl S {\n    fn foo(&self) { self.inner.foo(); }\n    fn deep(&self) { self.inner.x.deep() }\n    fn two(&self) { self.inner.a(); self.inner.b() }\n    fn bare(&self) { helper() }\n    fn fwd(&self, a: u8, mut b: &str) -> u8 { self.inner.fwd(a, &b) }\n    fn renamed(&self) { self.inner.other() }\n    fn extra(&self, a: u8) { self.inner.extra(a, 1) }\n    fn swapped(&self, a: u8, b: u8) { self.inner.swapped(b, a) }\n}\nstruct N(T);\nimpl N {\n    fn foo(&self) { self.0.foo() }\n}\n",
             "pkg",
         );
-        assert_eq!(find_by_name(&symbols, "foo").delegation_field, None);
+        assert_eq!(
+            find_by_name(&symbols, "fwd").delegation_field.as_deref(),
+            Some("inner")
+        );
+        assert_eq!(
+            find_by_name(&symbols, "foo").delegation_field.as_deref(),
+            Some("inner")
+        );
+        for name in ["deep", "two", "bare", "renamed", "extra", "swapped"] {
+            assert_eq!(
+                find_by_name(&symbols, name).delegation_field,
+                None,
+                "{name}"
+            );
+        }
+        assert!(!find_by_name(&symbols, "foo").is_pure_delegation);
     }
 }
