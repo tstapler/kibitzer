@@ -99,6 +99,7 @@ impl ArchModelChecker for PushDownFieldChecker {
                 }
                 let only = subs[*owning.iter().next().expect("len checked")];
                 findings.push(ArchFinding {
+                    related_files: Vec::new(),
                     file: Some(sup.file.clone()),
                     line: Some(sup.line),
                     message: format!(

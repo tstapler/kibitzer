@@ -185,6 +185,7 @@ fn finding_for_edge(edge: &FieldAccessEdge) -> Option<ArchFinding> {
         return None;
     }
     Some(ArchFinding {
+        related_files: Vec::new(),
         file: Some(edge.file.clone()),
         line: Some(edge.line),
         message: format!(

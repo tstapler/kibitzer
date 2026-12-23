@@ -1025,8 +1025,13 @@ fn core_checks() -> Vec<Check> {
                 "**/*.rs",
                 "**/*.sh",
                 "**/*.bash",
-                // Vendored web-platform-tests: 94% of servo's findings, none actionable.
-                "!**/tests/wpt/**",
+                // Vendored web-platform-tests, by servo/deno layout (94% of servo's findings,
+                // none actionable); a project's own `tests/wpt` stays in scope.
+                "!**/tests/wpt/tests/**",
+                "!**/tests/wpt/mozilla/tests/**",
+                "!**/tests/wpt/webgl/**",
+                "!**/tests/wpt/webgpu/**",
+                "!**/tests/wpt/suite/**",
             ],
         ),
     ]
@@ -1823,6 +1828,34 @@ mod tests {
             "tests/wpt/tests/FileAPI/a.js",
             &check.scope
         ));
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn default_checks_should_KeepUserOwnWpt_When_CrossFileDuplicateScoped() {
+        let check = default_checks()
+            .into_iter()
+            .find(|c| c.name == "duplicate-code-cross-file")
+            .unwrap();
+        for own in [
+            "tests/wpt/runner/a.rs",
+            "tests/wpt/helpers.js",
+            "wpt/tests/a.js",
+        ] {
+            assert!(crate::glob::matches_scope(own, &check.scope), "{own}");
+        }
+        for vendored in [
+            "tests/wpt/mozilla/tests/a.js",
+            "tests/wpt/webgl/tests/a.js",
+            "tests/wpt/webgpu/tests/a.ts",
+            "tests/wpt/suite/dom/a.js",
+            "ext/tests/wpt/suite/a.js",
+        ] {
+            assert!(
+                !crate::glob::matches_scope(vendored, &check.scope),
+                "{vendored}"
+            );
+        }
     }
 
     #[test]
