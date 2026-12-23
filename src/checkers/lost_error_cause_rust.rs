@@ -233,6 +233,20 @@ mod tests {
     }
 
     #[test]
+    fn lost_error_cause_skips_tokio_tests_and_test_paths() {
+        let src = "async fn t() { g().map_err(|_| E); }";
+        assert!(run(&format!("#[tokio::test]\n{src}")).is_empty());
+        let at = |path| crate::checker::run_checker_configured(NAME, Path::new(path), src, None);
+        assert_eq!(at("src/a.rs").unwrap().len(), 1, "control");
+        assert!(at("tests/a.rs").unwrap().is_empty());
+    }
+
+    #[test]
+    fn lost_error_cause_is_silent_on_a_turbofish_downcast() {
+        assert!(run("fn f(x: B) { x.downcast::<std::io::Error>().map_err(|_| E); }").is_empty());
+    }
+
+    #[test]
     fn lost_error_cause_skips_test_code_and_generated_files() {
         assert!(run("#[cfg(test)]\nmod t { fn h() { g().map_err(|_| E); } }").is_empty());
         assert!(run("#[test]\nfn t() { g().map_err(|_| E); }").is_empty());

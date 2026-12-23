@@ -78,6 +78,10 @@ impl ArchModelChecker for ExtractSuperclassRustChecker {
         RUST_NAME
     }
 
+    fn needs_private_symbols(&self) -> bool {
+        true
+    }
+
     fn check(&self, model: &ArchModel, _config: &ArchitectureConfig) -> Vec<ArchFinding> {
         let accesses = access_index(model);
         let mut messages = MessageBuilder::default();
@@ -274,6 +278,54 @@ fn render_finding(pkg_path: &str, hit: &Hit) -> ArchFinding {
 #[cfg(test)]
 mod rust_tests {
     use super::*;
+
+    fn run_rust(src: &str) -> Vec<ArchFinding> {
+        let files = [
+            ("Cargo.toml", "[package]\nname = \"app\"\n"),
+            ("src/lib.rs", src),
+        ];
+        let repo = crate::test_support::TempRepo::new("extract-superclass-rust", &files);
+        repo.run_registry_entry(RUST_NAME, &ArchitectureConfig::default())
+            .expect("runs")
+    }
+
+    /// `struct name` with one `head` method per entry of `uses`, reading that field.
+    fn rust_type(name: &str, head: &str, uses: &[&str]) -> String {
+        let methods: String = uses
+            .iter()
+            .enumerate()
+            .map(|(i, f)| format!("    fn m{i}(&self) -> u8 {{ self.{f} }}\n"))
+            .collect();
+        format!("struct {name} {{ x: u8, y: u8, z: u8, w: u8 }}\n{head} {name} {{\n{methods}}}\n")
+    }
+
+    #[test]
+    fn extract_superclass_rust_sees_private_types_and_stays_silent_on_near_misses() {
+        let pair = |a: &[&str], b: &[&str]| {
+            run_rust(&format!(
+                "{}{}",
+                rust_type("A", "impl", a),
+                rust_type("B", "impl", b)
+            ))
+        };
+        let xy = ["x", "y", "x", "y"];
+        assert_eq!(pair(&xy, &xy).len(), 1, "control");
+        assert!(
+            pair(&xy, &["z", "w", "z", "w"]).is_empty(),
+            "disjoint fields"
+        );
+        assert!(pair(&["x"; 4], &["x"; 4]).is_empty(), "one shared field");
+        assert!(pair(&xy[..3], &xy[..3]).is_empty(), "three methods");
+        let traits = |name: &str| {
+            let decl: String = (0..4).map(|i| format!("fn m{i}(&self) -> u8; ")).collect();
+            format!(
+                "trait T{name} {{ {decl}}}\n{}",
+                rust_type(name, &format!("impl T{name} for"), &xy)
+            )
+        };
+        let in_traits = run_rust(&format!("{}{}", traits("A"), traits("B")));
+        assert!(in_traits.is_empty(), "trait-impl methods: {in_traits:?}");
+    }
 
     #[test]
     fn extract_superclass_rust_fires_only_under_its_own_name() {

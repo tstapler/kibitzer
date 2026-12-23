@@ -58,8 +58,10 @@ const FALSE_POSITIVE_DOCS: &[&str] = &[
 /// Last line of every `explain <check>` output: when to report and when to ignore.
 pub const REPORT_VS_IGNORE: &str = "Finding wrong? If the check is wrong in general, use report_false_positive (MCP, or see docs/reporting-false-positives.md); if this one site is acceptable, add a `kibitzer:ignore <check> -- <why>` comment above it.";
 
+/// `REPORT_VS_IGNORE` for whole-repo checks, which a `kibitzer:ignore` comment cannot reach.
+const REPORT_VS_DISABLE: &str = "Finding wrong? If the check is wrong in general, use report_false_positive (MCP, or see docs/reporting-false-positives.md). A single site cannot be ignored for whole-repo checks.";
+
 /// The tag-pinned doc URL for a check that has a false-positive doc.
-#[allow(dead_code)] // first caller is `checkers::rust_errors`, which no sibling uses yet
 pub(crate) fn false_positive_doc_url(name: &str) -> Option<String> {
     // These Rust opt-ins are documented on the base check's page.
     let name = match name {
@@ -133,12 +135,15 @@ fn check_page(name: &str, config: &Config) -> Vec<String> {
     }
     out.extend(default_lines(name));
     out.extend(suppress_lines(name));
-    let doc_owner = FALSE_POSITIVE_DOCS.iter().find(|d| **d == name);
-    out.push(match doc_owner {
-        Some(_) => format!("false-positive doc: {}", docs_url(name)),
+    out.push(match false_positive_doc_url(name) {
+        Some(url) => format!("false-positive doc: {url}"),
         None => "false-positive doc: none yet".to_string(),
     });
-    out.push(REPORT_VS_IGNORE.replace("<check>", name));
+    out.push(if crate::check_enable::is_model_level(name) {
+        REPORT_VS_DISABLE.to_string()
+    } else {
+        REPORT_VS_IGNORE.replace("<check>", name)
+    });
     out
 }
 
@@ -182,8 +187,13 @@ fn suppress_lines(name: &str) -> Vec<String> {
     let mut out = vec!["Suppress:".to_string()];
     if crate::check_enable::is_model_level(name) {
         out.push("  one site: not available for whole-repo checks yet".into());
+        let reach = if crate::check_enable::is_shared_model_check(name) {
+            " (turns it off for every language)"
+        } else {
+            ""
+        };
         out.push(format!(
-            "  whole check: kibitzer check disable {name} (turns it off for every language)"
+            "  whole check: kibitzer check disable {name}{reach}"
         ));
     } else {
         out.push(format!(
@@ -256,7 +266,11 @@ mod tests {
                 "{name}: no closed label in {body}"
             );
             assert!(lines.last().unwrap().contains("report_false_positive"));
-            assert!(lines.last().unwrap().contains("kibitzer:ignore"));
+            assert_eq!(
+                lines.last().unwrap().contains("kibitzer:ignore"),
+                !crate::check_enable::is_model_level(name),
+                "{name}"
+            );
         }
     }
 
@@ -377,5 +391,25 @@ mod tests {
         let mut listed: Vec<String> = FALSE_POSITIVE_DOCS.iter().map(|s| s.to_string()).collect();
         listed.sort();
         assert_eq!(listed, on_disk);
+    }
+
+    #[test]
+    fn explain_should_FitTheAdvice_When_CheckIsARustModelCheck() {
+        let page = explain("extract-superclass-rust", &Config::default())
+            .1
+            .join("\n");
+        assert!(
+            page.contains("docs/extract-superclass-false-positives.md"),
+            "{page}"
+        );
+        assert!(
+            !page.contains("every language") && !page.contains("kibitzer:ignore"),
+            "{page}"
+        );
+        let shared = explain("god-class", &Config::default()).1.join("\n");
+        assert!(
+            shared.contains("every language") && !shared.contains("kibitzer:ignore"),
+            "{shared}"
+        );
     }
 }

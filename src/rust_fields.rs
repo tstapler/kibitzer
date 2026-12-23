@@ -86,7 +86,7 @@ fn methods(
     }
 }
 
-fn has_self_parameter(function: Node, source: &str) -> bool {
+pub(crate) fn has_self_parameter(function: Node, source: &str) -> bool {
     let Some(params) = function.child_by_field_name("parameters") else {
         return false;
     };
@@ -189,7 +189,7 @@ fn scan_tokens(tree: Node, source: &str, m: &Method, out: &mut Vec<RawFieldAcces
     }
 }
 
-fn is_callee(field_expression: Node) -> bool {
+pub(crate) fn is_callee(field_expression: Node) -> bool {
     field_expression.parent().is_some_and(|p| {
         let call = if RustKind::of(p) == RustKind::GenericFunction {
             p.parent()
@@ -209,7 +209,15 @@ fn access_kind(node: Node) -> AccessKind {
     let mut cur = node;
     while let Some(parent) = cur.parent() {
         match RustKind::of(parent) {
-            RustKind::FieldExpression | RustKind::IndexExpression => cur = parent,
+            RustKind::FieldExpression => cur = parent,
+            // Only the indexed base is projected; the index itself is read.
+            RustKind::IndexExpression
+                if parent
+                    .named_child(0)
+                    .is_some_and(|b| b.start_byte() == cur.start_byte()) =>
+            {
+                cur = parent
+            }
             RustKind::AssignmentExpression | RustKind::CompoundAssignmentExpr => {
                 let is_left = parent
                     .child_by_field_name("left")
@@ -269,6 +277,26 @@ mod tests {
             u.iter()
                 .any(|a| a.caller_id == "p::A.g" && a.access == AccessKind::Write)
         );
+    }
+
+    #[test]
+    fn rust_field_access_kind_is_write_only_for_assignment_targets_and_mutable_borrows() {
+        use AccessKind::{Read, Write};
+        for (body, want) in [
+            ("self.x = 1", Write),
+            ("self.x += 1", Write),
+            ("self.x[0] = 1", Write),
+            ("self.x.y = 1", Write),
+            ("g(&mut self.x)", Write),
+            ("g(&self.x)", Read),
+            ("let a = self.x", Read),
+            ("a = self.x", Read),
+            ("a[self.x] += 1", Read),
+        ] {
+            let u = uses(&format!("impl A {{ fn f(&mut self) {{ {body}; }} }}"));
+            let kinds: Vec<AccessKind> = u.iter().map(|a| a.access).collect();
+            assert_eq!(kinds, [want], "{body}");
+        }
     }
 
     #[test]

@@ -1491,6 +1491,37 @@ mod tests {
         assert_eq!(got[0].to, "pkg::B.N");
     }
 
+    fn rust_field_access_targets(structs: &[&str]) -> Vec<String> {
+        let op = "impl S { fn f(&self) -> u8 { self.n } }\n";
+        let mut files = vec![(PathBuf::from("/repo/src/ops/a.rs"), op.to_string())];
+        for dir in structs {
+            let path = PathBuf::from(format!("/repo/src/{dir}/t.rs"));
+            files.push((path, "pub struct S { n: u8 }\n".to_string()));
+        }
+        let graph = crate::import_graph::ImportGraph::default();
+        let prune = PruneConfig {
+            include_private: true,
+        };
+        let model = build_model(Path::new("/repo"), &files, &graph, &prune).unwrap();
+        model.field_accesses.iter().map(|a| a.to.clone()).collect()
+    }
+
+    #[test]
+    fn rust_impl_in_another_module_reaches_the_only_struct_of_that_name() {
+        let found = rust_field_access_targets(&["types"]);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(
+            found[0].contains("types") && found[0].ends_with("::S.n"),
+            "{found:?}"
+        );
+    }
+
+    #[test]
+    fn rust_impl_in_another_module_is_dropped_when_the_struct_name_is_ambiguous() {
+        let found = rust_field_access_targets(&["types", "other"]);
+        assert!(found.is_empty(), "{found:?}");
+    }
+
     #[test]
     fn build_model_persists_struct_field_names_and_types() {
         let files = vec![(

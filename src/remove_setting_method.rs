@@ -267,6 +267,18 @@ mod tests {
     }
 
     #[test]
+    fn ignores_rust_setters() {
+        let src = "struct T { name: String }\nimpl T {\n    fn setName(&mut self, v: String) { self.name = v; }\n}\n";
+        let model = model_from(vec![("/repo/src/a.rs", src)]);
+        assert_eq!(
+            single_field_writers(&model).len(),
+            1,
+            "control: a candidate write"
+        );
+        assert!(findings(vec![("/repo/src/a.rs", src)]).is_empty());
+    }
+
+    #[test]
     fn ignores_test_files() {
         assert!(findings(vec![("/repo/pkg/a_test.go", TYPE)]).is_empty());
     }

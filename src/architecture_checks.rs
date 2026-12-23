@@ -464,7 +464,9 @@ fn rust_module_dirs(graph: &ImportGraph) -> BTreeMap<std::path::PathBuf, ModuleD
         );
         let own_dir = file.with_extension("");
         // `foo.rs` roots `foo/` when that directory holds modules, so both layouts measure alike.
-        let dir = if !is_dir_root && dirs.contains(own_dir.as_path()) {
+        // Each `src/bin/x.rs` is its own binary crate.
+        let is_bin = file.parent() == Some(&crate_dir.join("src/bin"));
+        let dir = if is_bin || !is_dir_root && dirs.contains(own_dir.as_path()) {
             own_dir
         } else {
             file.parent().map(Into::into).unwrap_or_default()

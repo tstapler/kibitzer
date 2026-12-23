@@ -202,6 +202,19 @@ mod tests {
     }
 
     #[test]
+    fn suppress_hint_should_NameDisableRoute_When_CheckIsARustModelCheck() {
+        let hint = suppress_hint("parameter-object-rust");
+        assert!(
+            hint.contains("check disable parameter-object-rust"),
+            "{hint}"
+        );
+        assert!(
+            !hint.contains("!**/*.rs") && !hint.contains("kibitzer:ignore"),
+            "{hint}"
+        );
+    }
+
+    #[test]
     fn docs_hint_should_SayNoneYet_When_CheckHasNoFalsePositiveDoc() {
         assert_eq!(docs_hint("lcom-rust"), "false-positive doc: none yet");
         assert!(docs_hint("duplicate-code").contains("/blob/v"));

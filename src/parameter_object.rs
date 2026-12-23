@@ -620,12 +620,21 @@ mod tests {
     #[test]
     #[allow(non_snake_case)]
     fn parameter_object_rust_should_StaySilent_When_SignaturesAreTraitImplsOrCfgTest() {
-        let sig = "fn go(&self, x: u32, y: u32, z: u32) {}";
-        let impls: String = ["A", "B", "C"]
+        // Each impl adds its own extra parameter, so `is_interface_implementation` (which needs
+        // the group to be the whole list) cannot be what silences the shared three.
+        let impls: String = ["a", "b", "c"]
             .iter()
-            .map(|t| format!("struct {t};\nimpl Run for {t} {{ {sig} }}\n"))
+            .map(|t| {
+                let sig = format!("fn go(&self, x: u32, y: u32, z: u32, {t}: u8)");
+                format!("trait Run{t} {{ {sig}; }}\nstruct S{t};\nimpl Run{t} for S{t} {{ {sig} {{}} }}\n")
+            })
             .collect();
-        assert!(rust_findings(&format!("trait Run {{}}\n{impls}")).is_empty());
+        assert!(rust_findings(&impls).is_empty());
+        let inherent: String = ["a", "b", "c"]
+            .iter()
+            .map(|t| format!("struct S{t};\nimpl S{t} {{ fn go(&self, x: u32, y: u32, z: u32, {t}: u8) {{}} }}\n"))
+            .collect();
+        assert_eq!(rust_findings(&inherent).len(), 1, "control");
         let tests = "#[cfg(test)]\nmod t {\n    fn a(x: u32, y: u32) {}\n    fn b(x: u32, y: u32) {}\n    fn c(x: u32, y: u32) {}\n}\n";
         assert!(rust_findings(tests).is_empty());
     }

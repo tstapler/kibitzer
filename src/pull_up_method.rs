@@ -97,13 +97,65 @@ mod rust_tests {
     }
 
     #[test]
-    fn pull_up_method_rust_is_silent_for_different_traits() {
+    fn pull_up_method_rust_groups_a_body_only_under_its_own_trait() {
+        let both = |ty: &str| {
+            format!(
+                "{}impl Area for {ty} {{ fn area(&self) -> u32 {{ self.n }} }}\n",
+                imp("Label", ty, BODY)
+            )
+        };
         let src = format!(
-            "pub trait Shape {{ fn name(&self) -> String; }}\npub trait Label {{ fn name(&self) -> String; }}\n{}{}",
-            imp("Shape", "A", BODY),
-            imp("Label", "B", BODY)
+            "pub trait Area {{ fn area(&self) -> u32; }}\npub trait Label {{ fn name(&self) -> String; }}\n{}{}",
+            both("A"),
+            both("B")
+        );
+        let found = run(&src);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(found[0].message.contains("trait `Label`"), "{found:?}");
+    }
+
+    #[test]
+    fn pull_up_method_rust_never_merges_different_trait_type_arguments() {
+        let src = format!(
+            "pub trait Shape<T> {{ fn name(&self) -> String; }}\n{}{}",
+            imp("Shape<u8>", "A", BODY),
+            imp("Shape<u16>", "B", BODY)
         );
         assert!(run(&src).is_empty());
+    }
+
+    #[test]
+    fn pull_up_method_rust_needs_more_than_half_of_the_implementors() {
+        let other = |n: &str| format!("        let base = \"{n}\";\n        base.to_string()\n");
+        let three = format!(
+            "{}{}",
+            two_impls(SHAPE, BODY),
+            imp("Shape", "C", &other("c"))
+        );
+        assert_eq!(run(&three).len(), 1, "2 of 3 is a majority");
+        let four = format!("{three}{}", imp("Shape", "D", &other("d")));
+        assert!(run(&four).is_empty(), "2 of 4 is not");
+    }
+
+    #[test]
+    fn pull_up_method_rust_treats_same_named_implementors_as_platform_copies() {
+        let found = |second: &str| {
+            let module = |ty: &str| format!("use crate::Shape;\n{}", imp("Shape", ty, BODY));
+            let (x, y) = (module("A"), module(second));
+            let lib = format!("mod x;\nmod y;\n{SHAPE}");
+            let files = [
+                ("Cargo.toml", "[package]\nname = \"app\"\n"),
+                ("src/lib.rs", lib.as_str()),
+                ("src/x/mod.rs", x.as_str()),
+                ("src/y/mod.rs", y.as_str()),
+            ];
+            TempRepo::new("pull-up-method-rust", &files)
+                .run_registry_entry("pull-up-method-rust", &ArchitectureConfig::default())
+                .expect("check runs")
+                .len()
+        };
+        assert_eq!(found("B"), 1, "control");
+        assert_eq!(found("A"), 0);
     }
 
     #[test]

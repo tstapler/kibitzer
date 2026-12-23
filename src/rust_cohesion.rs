@@ -14,6 +14,7 @@ use crate::checkers::complexity::rust_cyclomatic_complexity;
 use crate::checkers::rust_errors::{FindingParts, MessageBuilder, measured_vs_threshold};
 use crate::hierarchy_checks::is_ignorable_symbol;
 use crate::node_kind::RustKind;
+use crate::rust_fields::{has_self_parameter, is_callee};
 
 /// Inherent production methods of `pkg`, by owning type name.
 pub(crate) fn inherent_methods<'a>(
@@ -139,6 +140,7 @@ impl ForeignScan<'_, '_> {
             && let Some(field) = node.child_by_field_name("field")
             && let Some(&ty) = self.locals.get(text(value, self.source))
             && ty != self.own
+            && !is_callee(node)
             && self
                 .fields_by_type
                 .get(ty)
@@ -200,6 +202,13 @@ fn fields_by_type(model: &ArchModel) -> HashMap<&str, &BTreeSet<String>> {
         .collect()
 }
 
+/// An associated function (no `self`) is not a method. A file that cannot be re-read keeps it.
+fn takes_self(m: &SymbolNode, files: &mut Files) -> bool {
+    files.get(&m.file).is_none_or(|(source, tree)| {
+        function_at(tree.root_node(), m.line).is_none_or(|f| has_self_parameter(f, source))
+    })
+}
+
 /// `(WMC, ATFD)` of one type's methods; a file that cannot be re-read contributes nothing.
 fn wmc_and_atfd(
     methods: &[&SymbolNode],
@@ -241,6 +250,10 @@ pub(crate) fn god_class(model: &ArchModel, limits: &GodClassLimits) -> Vec<ArchF
         for (type_name, mut methods) in inherent_methods(model, pkg) {
             methods.sort_by_key(|m| (&m.file, m.line));
             methods.dedup_by(|a, b| a.id == b.id);
+            if methods.len() < limits.min_methods {
+                continue;
+            }
+            methods.retain(|m| takes_self(m, &mut files));
             let tcc = tight_class_cohesion(&methods, &accesses);
             if methods.len() < limits.min_methods || tcc >= limits.tcc {
                 continue;
@@ -318,7 +331,53 @@ mod tests {
 
     #[test]
     fn god_class_rust_is_silent_without_foreign_data() {
+        // Only ATFD drops: the methods stay disjoint in `self` fields and keep their branches.
         let local = god_source().replace(" + o.a + o.b + o.c + o.d + o.e + o.f", "");
-        assert!(run("god-class", &local.replace("o.a > 0", "self.a > 0")).is_empty());
+        assert!(run("god-class", &local).is_empty());
+    }
+
+    #[test]
+    fn god_class_rust_is_silent_when_one_other_metric_is_below_its_bar() {
+        let low_wmc = god_source().replace(&"if o.a > 0 {} ".repeat(12), "");
+        let cohesive = god_source()
+            .replace("self.b +", "self.a +")
+            .replace("self.c +", "self.a +")
+            .replace("self.d +", "self.a +");
+        let few = god_source()
+            .lines()
+            .filter(|l| !l.contains("fn mc(") && !l.contains("fn md("))
+            .collect::<Vec<_>>()
+            .join("\n")
+            .replace(&"if o.a > 0 {} ".repeat(12), &"if o.a > 0 {} ".repeat(30));
+        for (metric, src) in [("WMC", low_wmc), ("TCC", cohesive), ("min_methods", few)] {
+            assert!(run("god-class", &src).is_empty(), "{metric}");
+        }
+    }
+
+    #[test]
+    fn god_class_rust_ignores_associated_fns_and_trait_impl_methods() {
+        let cohesive = god_source()
+            .replace("self.b +", "self.a +")
+            .replace("self.c +", "self.a +")
+            .replace("self.d +", "self.a +");
+        let extra: String = (0..8)
+            .map(|i| format!("    pub fn x{i}(o: &Other) -> u8 {{ o.a }}\n"))
+            .collect();
+        let assoc = format!("{cohesive}impl G {{\n{extra}}}\n");
+        assert!(run("god-class", &assoc).is_empty(), "associated fns");
+        let traits: String = (0..8)
+            .map(|i| format!("pub trait T{i} {{ fn t{i}(&self); }}\nimpl T{i} for G {{ fn t{i}(&self) {{}} }}\n"))
+            .collect();
+        let in_traits = format!("{cohesive}{traits}");
+        assert!(run("god-class", &in_traits).is_empty(), "trait impls");
+    }
+
+    #[test]
+    fn god_class_rust_does_not_count_accessor_calls_as_foreign_fields() {
+        let calls = god_source().replace(
+            " + o.a + o.b + o.c + o.d + o.e + o.f",
+            " + o.a() + o.b() + o.c() + o.d() + o.e() + o.f()",
+        );
+        assert!(run("god-class", &calls).is_empty());
     }
 }

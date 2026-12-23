@@ -77,13 +77,21 @@ fn is_bulk_name(name: &str) -> bool {
     })
 }
 
-/// The bulk callee name when `node` is such a call, seen through `?`, `.await`, `.unwrap()`,
-/// `.expect()` and iterator adapters.
-fn bulk_source<'a>(mut node: Node, source: &'a str) -> Option<&'a str> {
+/// The bulk callee name behind `node`, a call or a variable bound to one in `vars`, seen
+/// through `?`, `.await`, `&`, `*`, `.unwrap()`, `.expect()` and iterator adapters.
+fn bulk_source<'a>(
+    mut node: Node,
+    source: &'a str,
+    vars: &[(&'a str, &'a str)],
+) -> Option<&'a str> {
     loop {
         match node.kind() {
-            "try_expression" | "await_expression" | "reference_expression" => {
+            "try_expression" | "await_expression" | "reference_expression" | "unary_expression" => {
                 node = node.named_child(node.named_child_count().checked_sub(1)? as u32)?;
+            }
+            "identifier" => {
+                let var = text(node, source);
+                return vars.iter().find(|(v, _)| *v == var).map(|(_, f)| *f);
             }
             "call_expression" => {
                 let func = node.child_by_field_name("function")?;
@@ -112,22 +120,6 @@ struct Scan<'a> {
 }
 
 impl<'a> Scan<'a> {
-    /// The bulk fetch behind `value`: a bound variable (through adapters) or the call itself.
-    fn fetch_of(&self, value: Node) -> Option<&'a str> {
-        if let Some(name) = bulk_source(value, self.source) {
-            return Some(name);
-        }
-        let head = text(value, self.source).trim_start_matches(['&', '*']);
-        let (var, rest) = head.split_at(head.find('.').unwrap_or(head.len()));
-        if !matches!(rest, "" | ".iter()" | ".into_iter()") {
-            return None;
-        }
-        self.bulk_vars
-            .iter()
-            .find(|(v, _)| *v == var)
-            .map(|(_, fetch)| *fetch)
-    }
-
     /// `item.field == param` in either order, `item` being the element binding.
     fn matches_key(&self, cond: Node, item: &str) -> bool {
         if cond.kind() != "binary_expression"
@@ -162,21 +154,23 @@ impl<'a> Scan<'a> {
         if !matches!(text(field, self.source), "find" | "position") {
             return None;
         }
-        let fetch = self.fetch_of(func.child_by_field_name("value")?)?;
+        let value = func.child_by_field_name("value")?;
+        let fetch = bulk_source(value, self.source, &self.bulk_vars)?;
         let closure = call.child_by_field_name("arguments")?.named_child(0)?;
         if closure.kind() != "closure_expression" {
             return None;
         }
-        let item = text(closure.child_by_field_name("parameters")?, self.source)
-            .trim_matches('|')
-            .trim_start_matches(['&', ' ']);
+        let params = text(closure.child_by_field_name("parameters")?, self.source);
+        let item = params.trim_matches('|').split(':').next()?;
+        let item = item.trim().trim_start_matches(['&', ' ']);
         self.matches_key(closure.child_by_field_name("body")?, item)
             .then(|| (field.start_position().row + 1, fetch))
     }
 
     /// `for x in xs { if x.id == id { return .. } }`.
     fn for_loop(&self, node: Node) -> Option<(usize, &'a str)> {
-        let fetch = self.fetch_of(node.child_by_field_name("value")?)?;
+        let value = node.child_by_field_name("value")?;
+        let fetch = bulk_source(value, self.source, &self.bulk_vars)?;
         let item = text(node.child_by_field_name("pattern")?, self.source);
         let mut hit = false;
         walk_preorder(node.child_by_field_name("body")?, &mut |n| {
@@ -231,7 +225,7 @@ fn scan_function<'a>(func: Node, source: &'a str) -> Option<(usize, &'a str)> {
                     n.child_by_field_name("pattern"),
                     n.child_by_field_name("value"),
                 ) && pattern.kind() == "identifier"
-                    && let Some(fetch) = bulk_source(value, source)
+                    && let Some(fetch) = bulk_source(value, source, &[])
                 {
                     scan.bulk_vars.push((text(pattern, source), fetch));
                 }
@@ -284,6 +278,41 @@ mod tests {
         ] {
             assert!(run(src).is_empty(), "{src}");
         }
+    }
+
+    #[test]
+    fn bulk_fetch_rust_follows_a_bound_fetch_through_chains_and_typed_closures() {
+        for src in [
+            "fn f(r: &R, id: u64) { let xs = r.list_users(); xs\n.iter()\n.find(|u| u.id == id); }",
+            "fn f(r: &R, id: u64) { let xs = r.list_users(); xs.iter().filter(|u| u.ok).find(|u| u.id == id); }",
+            "fn f(r: &R, id: u64) { r.list_users().iter().find(|u: &&U| u.id == id); }",
+        ] {
+            assert_eq!(run(src).len(), 1, "{src}");
+        }
+    }
+
+    #[test]
+    fn bulk_fetch_rust_needs_the_compared_value_to_be_a_parameter() {
+        for src in [
+            "fn f(r: &R, id: u64) { let want = pick(); let xs = r.list_users(); xs.iter().find(|u| u.id == want); }",
+            "fn f(r: &R, id: u64) { let xs = r.list_users(); for u in &xs { if u.id == u.parent_id { return; } } }",
+        ] {
+            assert!(run(src).is_empty(), "{src}");
+        }
+    }
+
+    #[test]
+    fn bulk_fetch_rust_ignores_a_for_loop_that_visits_every_match() {
+        let src = "fn f(r: &R, id: u64) { let xs = r.list_users(); for u in &xs { if u.id == id { log(u); } } }";
+        assert!(run(src).is_empty());
+    }
+
+    #[test]
+    fn bulk_fetch_rust_skips_test_paths() {
+        let src = "fn f(id: u64) { list_u().iter().find(|u| u.id == id); }";
+        let at = |path| crate::checker::run_checker_configured(NAME, Path::new(path), src, None);
+        assert_eq!(at("src/a.rs").unwrap().len(), 1);
+        assert!(at("tests/a.rs").unwrap().is_empty());
     }
 
     #[test]

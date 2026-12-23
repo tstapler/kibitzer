@@ -75,6 +75,11 @@ pub(crate) fn is_model_level(name: &str) -> bool {
         || crate::checker::lookup(name).is_none() && find_checker_row(name).is_some()
 }
 
+/// A whole-repo check whose one name also covers other languages; a `-rust` name does not.
+pub(crate) fn is_shared_model_check(name: &str) -> bool {
+    is_model_level(name) && !name.ends_with("-rust")
+}
+
 fn parse(text: Option<&str>) -> Result<Map<String, Value>, String> {
     let Some(text) = text else {
         return Ok(Map::new());
@@ -196,7 +201,7 @@ enum Step {
 }
 
 fn enable(name: &str, map: &mut Map<String, Value>, lines: &mut Vec<String>) -> Step {
-    let model = is_model_level(name);
+    let shared = is_shared_model_check(name);
     let disabled = names_in(map, "disabled");
     match coverage_for(name) {
         Coverage::OptIn if has_check(map, name) => {
@@ -222,13 +227,13 @@ fn enable(name: &str, map: &mut Map<String, Value>, lines: &mut Vec<String>) -> 
         }
         _ => {
             lines.push(format!("{name}: already enabled by default"));
-            if model {
+            if shared {
                 lines.push(ALL_LANGUAGES_NOTE.to_string());
             }
             return Step::NoOp;
         }
     }
-    if model {
+    if shared {
         lines.push(ALL_LANGUAGES_NOTE.to_string());
     }
     Step::Write
@@ -241,7 +246,7 @@ fn disable(
     map: &mut Map<String, Value>,
     lines: &mut Vec<String>,
 ) -> Step {
-    if rust && is_model_level(name) {
+    if rust && is_shared_model_check(name) {
         return Step::Refuse(Outcome::fail(
             EXIT_REFUSED,
             format!("{name}: {MODEL_DISABLE_ROUTE}"),
@@ -518,6 +523,21 @@ mod tests {
         let o = plan(Action::Disable, "import-cycles", true, None);
         assert_eq!(o.code, EXIT_REFUSED);
         assert!(o.lines[0].contains("scope entry") && o.lines[0].contains("check disable"));
+    }
+
+    #[test]
+    fn disable_rust_should_Work_When_ModelCheckIsRustOnly() {
+        for name in [
+            "parameter-object",
+            "package-size-rust",
+            "extract-superclass-rust",
+        ] {
+            let on = plan(Action::Enable, name, false, None);
+            assert!(!on.lines.iter().any(|l| l == ALL_LANGUAGES_NOTE), "{name}");
+            let off = plan(Action::Disable, name, true, Some(text_of(&on)));
+            assert_eq!(off.code, EXIT_OK, "{name}: {:?}", off.lines);
+            assert!(!text_of(&off).contains("-rust"), "{name}");
+        }
     }
 
     #[test]

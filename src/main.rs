@@ -103,6 +103,10 @@ use crate::inline_ignores::sanitize::{display_path, strip_unsafe_with_paths};
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 
+/// Defaults shared by `hotspots` and `architecture hotspots`.
+const HISTORY_LIMIT: usize = 1000;
+const TOP_HOTSPOTS: usize = 20;
+
 #[derive(Parser)]
 #[command(
     name = "kibitzer",
@@ -368,10 +372,10 @@ enum ArchitectureAction {
         #[arg(long, default_value = ".")]
         path: PathBuf,
         /// How many of the most recent non-merge commits to scan.
-        #[arg(long, default_value_t = 1000)]
+        #[arg(long, default_value_t = HISTORY_LIMIT)]
         limit: usize,
         /// How many top-scoring files to report, same convention as `change-coupling --top`.
-        #[arg(long, default_value_t = 20)]
+        #[arg(long, default_value_t = TOP_HOTSPOTS)]
         top: usize,
         /// Exclude test code from the report: `_test.go` files, and Rust test items and test directories.
         #[arg(long)]
@@ -956,7 +960,7 @@ fn main() -> Result<ExitCode> {
         }
         Command::Status => status::run_status(),
         Command::Install { global, dry_run } => install::run_install(global, dry_run),
-        Command::Hotspots { path } => run_hotspots(&path, 1000, 20, false, &[]),
+        Command::Hotspots { path } => run_hotspots(&path, HISTORY_LIMIT, TOP_HOTSPOTS, false, &[]),
         Command::Architecture { config, action } => {
             if config.is_some() && !matches!(action, ArchitectureAction::Affected { .. }) {
                 anyhow::bail!(
