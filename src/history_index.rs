@@ -5,17 +5,16 @@
 //! `KIBITZER_HISTORY_INDEX=0`. Signals (hotspots today; co-change, churn, bug-fix density
 //! later) read from [`HistoryIndex`] and never shell out to `git log` themselves.
 //!
-//! On-disk format (JSON lines, append-only, oldest commit first):
-//! `{"v":1,"shallow":"<hash>"}` header, then `{"p":"<path>"}` lines that intern a path
-//! (ids are assigned in order of appearance), `{"s":sha,"t":unix_ts,"m":subject,"f":[ids]}`
-//! commit lines, and `{"h":sha}` lines recording the `HEAD` the index covers (last one wins).
-//! New commits are `h..HEAD`: `git log` is date-ordered, so "newest indexed commit" is not a
-//! topological frontier and `last..HEAD` would re-add side-branch commits after a merge. A torn final line is dropped on load; duplicate shas are skipped, so two
-//! racing writers can at worst waste work.
+//! On-disk format (JSON lines, append-only): a `{"v","shallow"}` header, `{"s","t","m","f"}`
+//! commit lines (sha, time, subject, inline paths) and `{"h"}` lines naming the `HEAD` covered
+//! (last wins). Inline paths and sha-dedup keep racing or interrupted writers harmless; a torn
+//! final line is dropped. New commits are `h..HEAD` (`git log` is date-ordered, so the newest
+//! indexed commit is not a topological frontier). CLI-only: see `git_cmd::CLI_ONLY_GIT_FILES`.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::io::Write;
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
@@ -42,12 +41,12 @@ pub struct IndexedCommit {
 
 #[derive(Debug, Default)]
 pub struct HistoryIndex {
-    /// In on-disk (insertion) order; path ids are first-use order over this sequence.
+    /// In on-disk (insertion) order; `files` index into `paths` (in-memory interning only).
     commits: Vec<IndexedCommit>,
-    /// Positions into `commits`, oldest first by (timestamp, sha): the logical history
-    /// order, independent of whether the index was built cold or extended incrementally.
+    /// Positions into `commits`, oldest first by timestamp (insertion order breaks ties).
     order: Vec<u32>,
     paths: Vec<String>,
+    path_ids: HashMap<String, u32>,
     /// `HEAD` the index is complete for: every non-merge commit reachable from it is present.
     head: Option<String>,
 }
@@ -59,9 +58,6 @@ enum Line {
         v: u32,
         shallow: String,
     },
-    Path {
-        p: String,
-    },
     Head {
         h: String,
     },
@@ -69,7 +65,7 @@ enum Line {
         s: String,
         t: i64,
         m: String,
-        f: Vec<u32>,
+        f: Vec<String>,
     },
 }
 
@@ -81,7 +77,7 @@ impl HistoryIndex {
         let toplevel = git_output(path, &["rev-parse", "--show-toplevel"])?;
         let toplevel = PathBuf::from(toplevel.trim());
         let persist = !cfg!(test) && std::env::var("KIBITZER_HISTORY_INDEX").as_deref() != Ok("0");
-        let cache_file = persist.then(|| default_index_path(&toplevel));
+        let cache_file = persist.then(|| default_index_path(&toplevel)).flatten();
         Self::open_at(&toplevel, cache_file.as_deref())
     }
 
@@ -173,12 +169,9 @@ impl HistoryIndex {
                 break;
             };
             match parsed {
-                Line::Path { p } => index.paths.push(p),
                 Line::Head { h } => index.head = Some(h),
                 Line::Commit { s, t, m, f } => {
-                    if f.iter().any(|&i| i as usize >= index.paths.len()) {
-                        return None;
-                    }
+                    let files = index.intern_all(f);
                     if !seen.insert(s.clone()) {
                         clean = false;
                         continue;
@@ -187,7 +180,7 @@ impl HistoryIndex {
                         sha: s,
                         timestamp: t,
                         subject: m,
-                        files: f,
+                        files,
                     });
                 }
                 Line::Header { .. } => return None,
@@ -220,6 +213,8 @@ impl HistoryIndex {
                 .to_string(),
         );
         let mut args = vec![
+            "-c".to_string(),
+            "core.quotepath=off".into(),
             "log".to_string(),
             "--no-merges".into(),
             "--name-only".into(),
@@ -230,23 +225,13 @@ impl HistoryIndex {
         let text = git_output(toplevel, &arg_refs)?;
         let mut fresh = parse_log(&text);
         fresh.reverse();
-        let mut ids: HashMap<String, u32> = self
-            .paths
-            .iter()
-            .enumerate()
-            .map(|(i, p)| (p.clone(), i as u32))
-            .collect();
+        let mut known: HashSet<String> = self.commits.iter().map(|c| c.sha.clone()).collect();
         for raw in fresh {
-            let files = raw
-                .files
-                .into_iter()
-                .map(|p| {
-                    *ids.entry(p.clone()).or_insert_with(|| {
-                        self.paths.push(p);
-                        (self.paths.len() - 1) as u32
-                    })
-                })
-                .collect();
+            // A torn earlier write can leave commits past the recorded head; never add twice.
+            if !known.insert(raw.sha.clone()) {
+                continue;
+            }
+            let files = self.intern_all(raw.files);
             self.commits.push(IndexedCommit {
                 sha: raw.sha,
                 timestamp: raw.timestamp,
@@ -258,18 +243,35 @@ impl HistoryIndex {
         Ok(rebuilt)
     }
 
+    fn intern_all(&mut self, files: Vec<String>) -> Vec<u32> {
+        files
+            .into_iter()
+            .map(|p| match self.path_ids.get(&p) {
+                Some(&id) => id,
+                None => {
+                    let id = self.paths.len() as u32;
+                    self.path_ids.insert(p.clone(), id);
+                    self.paths.push(p);
+                    id
+                }
+            })
+            .collect()
+    }
+
+    /// Stable by timestamp: equal-second commits keep insertion order, which for a cold build is
+    /// the reverse of `git log`'s, so `recent(n)` matches `git log -n` on ties too.
     fn reorder(&mut self) {
         let mut order: Vec<u32> = (0..self.commits.len() as u32).collect();
-        order.sort_by(|&a, &b| {
-            let (a, b) = (&self.commits[a as usize], &self.commits[b as usize]);
-            (a.timestamp, &a.sha).cmp(&(b.timestamp, &b.sha))
-        });
+        order.sort_by_key(|&i| self.commits[i as usize].timestamp);
         self.order = order;
     }
 
     fn write_full(&self, file: &Path, shallow: &str) -> Result<()> {
         if let Some(dir) = file.parent() {
-            fs::create_dir_all(dir)?;
+            std::fs::DirBuilder::new()
+                .recursive(true)
+                .mode(0o700)
+                .create(dir)?;
         }
         let header = Line::Header {
             v: FORMAT_VERSION,
@@ -279,9 +281,23 @@ impl HistoryIndex {
         buf.push('\n');
         buf.push_str(&self.render(0)?);
         buf.push_str(&self.head_line()?);
-        let tmp = file.with_extension(format!("tmp{}", std::process::id()));
-        fs::write(&tmp, buf)?;
-        fs::rename(&tmp, file)?;
+        // The index holds commit subjects and paths of possibly private repos: owner-only, and a
+        // fresh `create_new` temp file so a planted symlink or predictable name can't redirect it.
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.subsec_nanos());
+        let tmp = file.with_extension(format!("tmp{}-{nanos}", std::process::id()));
+        let mut out = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&tmp)?;
+        let written = out.write_all(buf.as_bytes());
+        drop(out);
+        if let Err(e) = written.and_then(|()| fs::rename(&tmp, file)) {
+            let _ = fs::remove_file(&tmp);
+            return Err(e.into());
+        }
         Ok(())
     }
 
@@ -304,31 +320,15 @@ impl HistoryIndex {
         Ok(serde_json::to_string(&Line::Head { h })? + "\n")
     }
 
-    /// Lines for `commits[from..]`. Path ids appear in first-use order, so a path line is
-    /// emitted exactly when a commit references an id the file doesn't define yet.
+    /// Lines for `commits[from..]`.
     fn render(&self, from: usize) -> Result<String> {
-        let mut defined = self.commits[..from]
-            .iter()
-            .flat_map(|c| c.files.iter())
-            .max()
-            .map_or(0, |m| *m as usize + 1);
         let mut buf = String::new();
         for c in &self.commits[from..] {
-            for &id in &c.files {
-                while defined <= id as usize {
-                    let line = Line::Path {
-                        p: self.paths[defined].clone(),
-                    };
-                    buf.push_str(&serde_json::to_string(&line)?);
-                    buf.push('\n');
-                    defined += 1;
-                }
-            }
             let line = Line::Commit {
                 s: c.sha.clone(),
                 t: c.timestamp,
                 m: c.subject.clone(),
-                f: c.files.clone(),
+                f: c.files.iter().map(|&i| self.path(i).to_string()).collect(),
             };
             buf.push_str(&serde_json::to_string(&line)?);
             buf.push('\n');
@@ -370,18 +370,23 @@ fn parse_log(text: &str) -> Vec<RawCommit> {
     out
 }
 
-fn default_index_path(toplevel: &Path) -> PathBuf {
-    let base = match std::env::var("XDG_CACHE_HOME") {
-        Ok(dir) => PathBuf::from(dir),
-        Err(_) => {
-            PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| ".".into())).join(".cache")
-        }
+/// `None` without an absolute cache base: a relative fallback would drop the cache into the
+/// process cwd, which can be inside the analyzed repo.
+fn default_index_path(toplevel: &Path) -> Option<PathBuf> {
+    let base = match std::env::var_os("XDG_CACHE_HOME").map(PathBuf::from) {
+        Some(dir) if dir.is_absolute() => dir,
+        _ => PathBuf::from(std::env::var_os("HOME")?).join(".cache"),
     };
+    if !base.is_absolute() {
+        return None;
+    }
     let digest = Sha256::digest(toplevel.to_string_lossy().as_bytes());
     let name: String = digest.iter().take(8).map(|b| format!("{b:02x}")).collect();
-    base.join("kibitzer")
-        .join("history")
-        .join(format!("{name}.jsonl"))
+    Some(
+        base.join("kibitzer")
+            .join("history")
+            .join(format!("{name}.jsonl")),
+    )
 }
 
 /// Hash of `.git/shallow` (empty string for a full clone): deepening a shallow clone adds
@@ -636,5 +641,145 @@ mod tests {
         assert_eq!(incremental.file_revisions(10), cold.file_revisions(10));
         let reloaded = HistoryIndex::open_at(&repo.dir, Some(&file)).unwrap();
         assert_eq!(subjects(&reloaded), subjects(&cold));
+    }
+
+    fn lines(file: &Path) -> Vec<String> {
+        fs::read_to_string(file)
+            .unwrap()
+            .lines()
+            .map(String::from)
+            .collect()
+    }
+
+    #[test]
+    fn cache_should_store_paths_inline_so_hand_appended_lines_cannot_shift_ids() {
+        let repo = Repo::new("inline");
+        repo.commit(&["foo.rs"], "one");
+        let file = cache(&repo);
+        HistoryIndex::open_at(&repo.dir, Some(&file)).unwrap();
+        assert!(
+            lines(&file)
+                .iter()
+                .any(|l| l.contains("\"f\":[\"foo.rs\"]"))
+        );
+        // A second writer's commit, appended after ours with its own (different) first path.
+        let mut text = fs::read_to_string(&file).unwrap();
+        text.push_str(&format!(
+            "{{\"s\":\"{}\",\"t\":1,\"m\":\"other\",\"f\":[\"bar.rs\"]}}\n",
+            "0".repeat(40)
+        ));
+        fs::write(&file, text).unwrap();
+        let idx = HistoryIndex::open_at(&repo.dir, Some(&file)).unwrap();
+        let revs = idx.file_revisions(10);
+        assert_eq!((revs["foo.rs"], revs["bar.rs"]), (1, 1));
+    }
+
+    #[test]
+    fn open_should_not_double_count_when_commits_follow_the_last_head_line() {
+        let repo = Repo::new("tornhead");
+        repo.commit(&["a.txt"], "one");
+        let file = cache(&repo);
+        HistoryIndex::open_at(&repo.dir, Some(&file)).unwrap();
+        repo.commit(&["a.txt"], "two");
+        HistoryIndex::open_at(&repo.dir, Some(&file)).unwrap();
+        // Lose only the final `{"h"}` line: the commit line survives, head is stale.
+        let mut kept = lines(&file);
+        assert!(kept.pop().unwrap().starts_with("{\"h\""));
+        fs::write(&file, kept.join("\n") + "\n").unwrap();
+        let idx = HistoryIndex::open_at(&repo.dir, Some(&file)).unwrap();
+        assert_eq!(idx.file_revisions(10)["a.txt"], 2);
+        assert_eq!(subjects(&idx), ["two", "one"]);
+    }
+
+    #[test]
+    fn open_should_rebuild_when_the_shallow_fingerprint_changed() {
+        let repo = Repo::new("shallow");
+        repo.commit(&["a.txt"], "one");
+        let file = cache(&repo);
+        HistoryIndex::open_at(&repo.dir, Some(&file)).unwrap();
+        let mut all = lines(&file);
+        all[0] = "{\"v\":1,\"shallow\":\"deadbeef\"}".to_string();
+        fs::write(&file, all.join("\n") + "\n").unwrap();
+        HistoryIndex::open_at(&repo.dir, Some(&file)).unwrap();
+        assert_eq!(lines(&file)[0], "{\"v\":1,\"shallow\":\"\"}");
+    }
+
+    #[test]
+    fn open_should_reuse_the_file_when_nothing_changed() {
+        use std::os::unix::fs::MetadataExt;
+        let repo = Repo::new("reuse");
+        repo.commit(&["a.txt"], "one");
+        let file = cache(&repo);
+        HistoryIndex::open_at(&repo.dir, Some(&file)).unwrap();
+        let ino = fs::metadata(&file).unwrap().ino();
+        HistoryIndex::open_at(&repo.dir, Some(&file)).unwrap();
+        // A full rewrite renames a new file into place, so the inode would change.
+        assert_eq!(fs::metadata(&file).unwrap().ino(), ino);
+    }
+
+    #[test]
+    fn cache_file_should_be_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let repo = Repo::new("perms");
+        repo.commit(&["a.txt"], "one");
+        let file = cache(&repo);
+        HistoryIndex::open_at(&repo.dir, Some(&file)).unwrap();
+        assert_eq!(
+            fs::metadata(&file).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+
+    /// The index runs an unbounded cold `git log`; only the CLI hotspots report may open it.
+    #[test]
+    fn open_should_only_be_called_from_cli_only_modules() {
+        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut stack = vec![src];
+        let mut offenders = Vec::new();
+        while let Some(dir) = stack.pop() {
+            for entry in fs::read_dir(&dir).unwrap().flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    stack.push(path);
+                    continue;
+                }
+                let name = path.file_name().unwrap().to_string_lossy().into_owned();
+                if !name.ends_with(".rs") || name == "history_index.rs" || name == "hotspots.rs" {
+                    continue;
+                }
+                if fs::read_to_string(&path)
+                    .unwrap()
+                    .contains("HistoryIndex::open")
+                {
+                    offenders.push(name);
+                }
+            }
+        }
+        assert!(
+            offenders.is_empty(),
+            "hook-reachable callers: {offenders:?}"
+        );
+    }
+
+    #[test]
+    fn recent_should_follow_git_log_order_when_timestamps_tie() {
+        let repo = Repo::new("ties");
+        for msg in ["a", "b", "c", "d", "e", "f"] {
+            repo.commit_at(&["x.txt"], msg, "2024-02-01T00:00:00Z");
+        }
+        let out = Command::new("git")
+            .args(["log", "--no-merges", "--format=%s"])
+            .current_dir(&repo.dir)
+            .output()
+            .unwrap();
+        let expected: Vec<String> = String::from_utf8(out.stdout)
+            .unwrap()
+            .lines()
+            .map(String::from)
+            .collect();
+        let idx = HistoryIndex::open_at(&repo.dir, Some(&cache(&repo))).unwrap();
+        assert_eq!(subjects(&idx), expected);
+        let reloaded = HistoryIndex::open_at(&repo.dir, Some(&cache(&repo))).unwrap();
+        assert_eq!(subjects(&reloaded), expected);
     }
 }
