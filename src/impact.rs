@@ -3,7 +3,7 @@
 //! capped with a "+N more" tail and honest about what it could not resolve.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use serde::Serialize;
 
@@ -119,6 +119,23 @@ fn relative<'a>(model: &ArchModel, file: &'a Path) -> &'a Path {
     file.strip_prefix(&model.repo_root).unwrap_or(file)
 }
 
+/// Drops `.` components and folds `dir/..` pairs without touching the filesystem.
+fn lexically_normalized(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for c in path.components() {
+        match c {
+            Component::CurDir => {}
+            Component::ParentDir
+                if matches!(out.components().next_back(), Some(Component::Normal(_))) =>
+            {
+                out.pop();
+            }
+            other => out.push(other),
+        }
+    }
+    out
+}
+
 fn all_symbols(model: &ArchModel) -> impl Iterator<Item = &SymbolNode> {
     model.packages.values().flat_map(|p| p.symbols.iter())
 }
@@ -166,9 +183,11 @@ fn resolve_starts<'m>(
     let starts: Vec<&SymbolNode> = match target {
         ImpactTarget::Symbol(id) => all_symbols(model).filter(|s| s.id == *id).collect(),
         ImpactTarget::File(f) => {
-            let wanted = Path::new(f);
+            let wanted = lexically_normalized(Path::new(f));
             all_symbols(model)
-                .filter(|s| relative(model, &s.file) == relative(model, wanted))
+                .filter(|s| {
+                    lexically_normalized(relative(model, &s.file)) == relative(model, &wanted)
+                })
                 .collect()
         }
     };
@@ -246,7 +265,13 @@ pub fn compute_impact(
             break;
         }
         if hop == depth {
-            depth_truncated = next.iter().any(|n| by_callee.contains_key(n));
+            depth_truncated = next.iter().any(|n| {
+                by_callee.get(n).is_some_and(|edges| {
+                    edges
+                        .iter()
+                        .any(|&i| !seen.contains(model.call_edges[i].from.as_str()))
+                })
+            });
         }
         frontier = next;
     }

@@ -3315,6 +3315,39 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn get_impact_recursive_callers_at_the_depth_boundary_are_not_truncation() {
+        let dir = tmp_dir("impact-recursive");
+        write_impact_fixture(&dir);
+        std::fs::create_dir_all(dir.join("rec")).unwrap();
+        std::fs::write(
+            dir.join("rec/r.go"),
+            "package rec\n\nfunc Leaf() {}\n\nfunc B() {\n\tLeaf()\n}\n\nfunc C() {\n\tB()\n}\n\nfunc D() {\n\tC()\n\tD()\n}\n",
+        )
+        .unwrap();
+        let json = impact_json(
+            &KibitzerServer::new(),
+            impact_req(&dir, Some("fixture/rec::Leaf"), None),
+        )
+        .await;
+        assert_eq!(json["affected_symbol_count"], 3, "got: {json}");
+        assert_eq!(json["depth_truncated"], false, "got: {json}");
+        assert_eq!(json["status"], "ok", "got: {json}");
+    }
+
+    #[tokio::test]
+    async fn get_impact_file_argument_accepts_dot_slash_prefix() {
+        let dir = tmp_dir("impact-dotslash");
+        write_impact_fixture(&dir);
+        let server = KibitzerServer::new();
+        let plain = impact_json(&server, impact_req(&dir, None, Some("chain/c.go"))).await;
+        for form in ["./chain/c.go", "chain/./c.go", "chain/../chain/c.go"] {
+            let json = impact_json(&server, impact_req(&dir, None, Some(form))).await;
+            assert_ne!(json["status"], "not_found", "{form}: {json}");
+            assert_eq!(json["start_symbols"], plain["start_symbols"], "{form}");
+        }
+    }
+
+    #[tokio::test]
     async fn get_impact_unknown_node_is_not_found_and_bad_args_error() {
         let dir = tmp_dir("impact-notfound");
         write_impact_fixture(&dir);
@@ -3443,6 +3476,29 @@ mod tests {
         req.limit = 9999;
         let json = impact_json(&KibitzerServer::new(), req).await;
         assert_eq!(json["depth"], MAX_CALL_DEPTH, "got: {json}");
+    }
+
+    #[tokio::test]
+    async fn get_impact_clamps_limit_to_500_upper_bound() {
+        let dir = tmp_dir("impact-limit-max");
+        let mut many = String::from("package big\n\nfunc Target() {}\n");
+        for i in 0..502 {
+            many.push_str(&format!("\nfunc Caller{i}() {{\n\tTarget()\n}}\n"));
+        }
+        std::fs::create_dir_all(dir.join("big")).unwrap();
+        write_call_graph_fixture(&dir);
+        std::fs::write(dir.join("big/b.go"), many).unwrap();
+        let mut req = impact_req(&dir, Some("fixture/big::Target"), None);
+        req.limit = 9999;
+        let json = impact_json(&KibitzerServer::new(), req).await;
+        assert_eq!(
+            json["affected_symbol_count"], 502,
+            "got: {}",
+            json["status"]
+        );
+        assert_eq!(json["symbols"].as_array().unwrap().len(), 500);
+        assert_eq!(json["files"].as_array().unwrap().len(), 1);
+        assert_eq!(json["more"]["symbols"], 2);
     }
 
     #[tokio::test]
