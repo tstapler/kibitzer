@@ -315,8 +315,42 @@ impl DuplicateIndex {
     fn load(path: &Path) -> Self {
         std::fs::read_to_string(path)
             .ok()
-            .and_then(|raw| serde_json::from_str(&raw).ok())
+            .and_then(|raw| serde_json::from_str::<DuplicateIndex>(&raw).ok())
+            .map(DuplicateIndex::with_normalized_keys)
             .unwrap_or_default()
+    }
+
+    /// Rewrites keys an older build stored un-normalized (`./a.rs`) to the absolute form
+    /// `normalize_file_key` now produces, resolved against the current directory. Without
+    /// this, the old and new keys for one file coexist and it reports itself as a duplicate.
+    fn with_normalized_keys(mut self) -> Self {
+        if self
+            .files
+            .keys()
+            .all(|k| normalize_file_key(Path::new(k)) == *k)
+        {
+            return self;
+        }
+        let mut files: HashMap<String, Vec<String>> = HashMap::new();
+        for (key, windows) in std::mem::take(&mut self.files) {
+            files
+                .entry(normalize_file_key(Path::new(&key)))
+                .or_default()
+                .extend(windows);
+        }
+        for occurrences in self.windows.values_mut() {
+            for (f, _) in occurrences.iter_mut() {
+                *f = normalize_file_key(Path::new(f));
+            }
+            let mut seen = HashSet::new();
+            occurrences.retain(|o| seen.insert(o.clone()));
+        }
+        for windows in files.values_mut() {
+            let mut seen = HashSet::new();
+            windows.retain(|w| seen.insert(w.clone()));
+        }
+        self.files = files;
+        self
     }
 
     /// Writes via a uniquely-named temp file plus an atomic rename onto `path`, so a
@@ -787,6 +821,35 @@ mod tests {
         assert!(!path.exists(), "inner finish must not save");
         outer.finish().unwrap();
         assert!(DuplicateIndex::load(&path).files.contains_key("/r/a.go"));
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn load_should_MigrateRelativeKeys_When_IndexWrittenByOldBuild() {
+        let src = other_file_src();
+        let cwd = std::env::current_dir().unwrap();
+        let abs_a = normalize_file_key(Path::new("./a.rs"));
+        let dir = crate::test_support::unique_temp_dir("migrate-keys");
+        let path = dir.join("idx.json");
+        let mut old = DuplicateIndex::default();
+        for rel in ["./a.rs", "./b.rs"] {
+            old.insert_file(rel, &file_windows(Path::new(rel), &src));
+        }
+        old.save(&path).unwrap();
+
+        let mut loaded = DuplicateIndex::load(&path);
+        assert!(!loaded.files.contains_key("./a.rs"));
+        assert!(loaded.files.contains_key(&abs_a));
+        assert!(abs_a.starts_with(&*cwd.to_string_lossy()));
+        let findings = loaded.reindex_file_and_find_duplicates(Path::new("./a.rs"), &src);
+        let _ = findings;
+        let windows = file_windows(Path::new("./a.rs"), &src);
+        let text = &windows[0].1;
+        let files: Vec<&str> = loaded.windows[text]
+            .iter()
+            .map(|(f, _)| f.as_str())
+            .collect();
+        assert_eq!(files.len(), 2, "no self-duplicate: {files:?}");
     }
 
     #[test]
