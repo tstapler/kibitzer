@@ -136,6 +136,7 @@ const LCOM_NOISE: &str = "Shared-field cohesion does not separate responsibiliti
 pub static DEFAULT_PARITY: &[ParityRow] = &[
     supported("file-complexity-rust", Reach::ScopeGlob),
     supported("rust-ignored-error", Reach::ScopeGlob),
+    supported("feature-envy-rust", Reach::ScopeGlob),
     supported("api-compat-rust", Reach::ScopeGlob),
     other_language("api-compat-go", API_COMPAT_OTHER),
     other_language("api-compat-python", API_COMPAT_OTHER),
@@ -376,7 +377,7 @@ pub static NON_DEFAULT_PARITY: &[ParityRow] = &[
     unapproved("single-call-site-delegation", "#227"),
     unapproved("remove-middle-man", "#228"),
     unapproved("remove-setting-method", "#229"),
-    unapproved("feature-envy", "#230"),
+    supported("feature-envy", Reach::Sibling("feature-envy-rust")).rust("feature-envy-rust"),
     not_applicable(
         "unreferenced-private-symbol",
         "The `dead_code` rustc lint already reports unused private items.",

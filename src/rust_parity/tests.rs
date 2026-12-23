@@ -568,7 +568,6 @@ fn hierarchy_rows_should_HaveNotApplicableReason_When_NoRustAnalogue() {
 fn deferred_rows_should_BeFlaggedUnapproved_When_OwnerHasNotApprovedThem() {
     for name in [
         "go-encapsulate-variable",
-        "feature-envy",
         "isp-fat-interface",
         "single-call-site-delegation",
         "remove-middle-man",
@@ -1171,7 +1170,7 @@ fn label_for_should_FollowPrecedence_When_StatesCombine() {
         Label::PlannedUnapproved
     );
     assert_eq!(
-        label_for("feature-envy", &disabled),
+        label_for("isp-fat-interface", &disabled),
         Label::PlannedUnapproved
     );
     // A Supported check disabled by config is Disabled; opt-in too.
@@ -1215,8 +1214,8 @@ fn status_for_should_RenderDetailForms_When_RowIsNaOrPlanned() {
     assert!(na.starts_with("Not applicable for Rust (reason: "), "{na}");
     let planned = status_for("go-encapsulate-variable", &state_of_none).render();
     assert_eq!(planned, "Planned-unapproved (see #218)");
-    let un = status_for("feature-envy", &state_of_none).render();
-    assert_eq!(un, "Planned-unapproved (see #230)");
+    let un = status_for("isp-fat-interface", &state_of_none).render();
+    assert_eq!(un, "Planned-unapproved (see #226)");
 }
 
 #[test]
@@ -1559,8 +1558,7 @@ fn promoted_tag_should_ReturnNone_When_CheckNotPromotedOrVersionMalformed() {
 }
 
 #[test]
-fn promoted_in_should_BeEmpty_When_NoCheckHasBeenPromoted() {
-    assert!(PROMOTED_IN.is_empty());
+fn promoted_in_should_BeNone_When_CheckWasNeverPromoted() {
     assert_eq!(promoted_in("rust-file-size"), None);
 }
 

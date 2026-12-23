@@ -1718,7 +1718,10 @@ mod tests {
                 .any(|l| l.starts_with(&format!("{NOTE_LINE_PREFIX}{name}: ")))
         };
         assert!(
-            has("go-blank-imports") && has("lcom") && has("feature-envy") && has("import-cycles")
+            has("go-blank-imports")
+                && has("lcom")
+                && has("isp-fat-interface")
+                && has("import-cycles")
         );
         assert!(!has("rust-file-size"));
         assert!(
