@@ -90,7 +90,9 @@ pub fn cross_module_writes(model: &ArchModel) -> Vec<CrossModuleWrite> {
     let mut out = Vec::new();
     for f in &files {
         let prod = RustProdContext::new(f.tree.root_node(), f.source.as_bytes());
-        collect_writes(f, f.tree.root_node(), &prod, &decls, &mut out);
+        let mut aliases = HashSet::new();
+        collect_aliases(f.tree.root_node(), &f.source, &mut aliases);
+        collect_writes(f, f.tree.root_node(), &prod, &decls, &aliases, &mut out);
     }
     out
 }
@@ -185,14 +187,36 @@ fn base_type_name(ty: Node, source: &str) -> String {
                 Some(inner) => node = inner,
                 None => break,
             },
-            "scoped_type_identifier" => match node.child_by_field_name("name") {
-                Some(inner) => node = inner,
-                None => break,
-            },
+            // Only an in-crate path names the declared type; `ext::Account` keeps its full text
+            // so it never matches a same-named in-repo struct.
+            "scoped_type_identifier" if is_in_crate_path(node, source) => {
+                match node.child_by_field_name("name") {
+                    Some(inner) => node = inner,
+                    None => break,
+                }
+            }
             _ => break,
         }
     }
     text(node, source).to_string()
+}
+
+fn is_in_crate_path(scoped: Node, source: &str) -> bool {
+    let first = text(scoped, source).split("::").next().unwrap_or("");
+    matches!(first, "crate" | "self" | "super")
+}
+
+/// Local names introduced by `use path as Name` (including inside `use` groups).
+fn collect_aliases(node: Node, source: &str, out: &mut HashSet<String>) {
+    if node.kind() == "use_as_clause"
+        && let Some(alias) = node.child_by_field_name("alias")
+    {
+        out.insert(text(alias, source).to_string());
+    }
+    let mut cursor = node.walk();
+    for child in node.children(&mut cursor) {
+        collect_aliases(child, source, out);
+    }
 }
 
 fn collect_writes(
@@ -200,15 +224,16 @@ fn collect_writes(
     node: Node,
     prod: &RustProdContext,
     decls: &HashMap<String, StructDecl>,
+    aliases: &HashSet<String>,
     out: &mut Vec<CrossModuleWrite>,
 ) {
     if RustKind::of(node) == RustKind::FunctionItem && prod.is_production(node) {
-        scan_function(f, node, decls, out);
+        scan_function(f, node, decls, aliases, out);
         // Nested functions are visited separately by the recursion below.
     }
     let mut cursor = node.walk();
     for child in node.children(&mut cursor) {
-        collect_writes(f, child, prod, decls, out);
+        collect_writes(f, child, prod, decls, aliases, out);
     }
 }
 
@@ -216,6 +241,7 @@ fn scan_function(
     f: &ParsedFile,
     func: Node,
     decls: &HashMap<String, StructDecl>,
+    aliases: &HashSet<String>,
     out: &mut Vec<CrossModuleWrite>,
 ) {
     let Some(body) = func.child_by_field_name("body") else {
@@ -235,7 +261,8 @@ fn scan_function(
                 && pat.kind() == "identifier"
             {
                 let ty_name = base_type_name(ty, &f.source);
-                if !generics.contains(&ty_name) {
+                // An aliased name may be a different type than the same-named in-repo struct.
+                if !generics.contains(&ty_name) && !aliases.contains(&ty_name) {
                     locals.insert(text(pat, &f.source).to_string(), ty_name);
                 }
             }
@@ -312,7 +339,8 @@ fn collect_rebindings(node: Node, source: &str, out: &mut HashSet<String>) {
 }
 
 fn collect_identifiers(node: Node, source: &str, out: &mut HashSet<String>) {
-    if node.kind() == "identifier" {
+    // `shorthand_field_identifier` is the `a` in `let W { a } = s`.
+    if matches!(node.kind(), "identifier" | "shorthand_field_identifier") {
         out.insert(text(node, source).to_string());
     }
     let mut cursor = node.walk();
@@ -475,6 +503,38 @@ mod tests {
             ),
         );
         assert!(found.is_empty(), "{found:?}");
+    }
+
+    #[test]
+    fn silent_when_a_struct_pattern_shorthand_rebinds_the_name() {
+        let found = writes(
+            ACCOUNT,
+            &other(
+                "pub fn r(a: &mut Account, s: Wrap) { let Wrap { a } = s; a.balance = 0; }\n\
+                 pub fn i(a: &mut Account, s: Option<W>) { if let Some(W { a }) = s { a.balance = 0; } }\n\
+                 pub fn l(a: &mut Account, s: W) { let W { a } = s else { return; }; a.balance = 0; }\n\
+                 pub fn m(a: &mut Account, s: Wrap) { match s { Wrap { a } => a.balance = 0 } }\n",
+            ),
+        );
+        assert!(found.is_empty(), "{found:?}");
+    }
+
+    #[test]
+    fn silent_for_foreign_qualified_or_aliased_types() {
+        let src = "pub fn a(x: &mut ext::Account) { x.balance = 0; }\n\
+                   use ext2::Thing as Account;\n\
+                   pub fn c(x: &mut Account) { x.balance = 5; }\n";
+        let found = writes(ACCOUNT, src);
+        assert!(found.is_empty(), "{found:?}");
+    }
+
+    #[test]
+    fn fires_for_crate_qualified_path_to_the_type() {
+        let src = "pub fn a(x: &mut crate::account::Account) { x.balance = 0; }\n";
+        assert_eq!(
+            writes(ACCOUNT, src),
+            vec![("a".to_string(), "balance".to_string())]
+        );
     }
 
     #[test]
