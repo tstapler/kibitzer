@@ -1,0 +1,325 @@
+//! `bulk-fetch-linear-scan-rust` (opt-in): Rust sibling of `go-bulk-fetch-linear-scan`. A
+//! `list*`/`get_all*`/`find_all*`/`fetch_all*`/`load_all*` result searched for one element that
+//! matches a function parameter. Backtest: docs/bulk-fetch-linear-scan-rust-false-positives.md.
+
+use std::path::Path;
+
+use anyhow::{Context, Result};
+use tree_sitter::Node;
+
+use super::rust_common::{callee_last_segment, in_test_code, is_test_path, text};
+use super::rust_errors::{FindingParts, MessageBuilder};
+use crate::checker::{CheckContext, Checker, Finding, Language};
+use crate::rust_syntax::is_generated_rust;
+use crate::tree_walk::walk_preorder;
+
+const NAME: &str = "bulk-fetch-linear-scan-rust";
+const BULK_PREFIXES: &[&str] = &["list", "get_all", "find_all", "fetch_all", "load_all"];
+
+pub struct BulkFetchLinearScanRustChecker;
+
+impl Checker for BulkFetchLinearScanRustChecker {
+    fn name(&self) -> &str {
+        NAME
+    }
+
+    fn description(&self) -> &str {
+        "flags a bulk `list*`/`get_all*` fetch searched linearly for one parameter match"
+    }
+
+    fn language(&self) -> Option<Language> {
+        Some(Language::Rust)
+    }
+
+    fn file_globs(&self) -> &[&str] {
+        &["**/*.rs"]
+    }
+
+    fn check(&self, file: &Path, ctx: &CheckContext) -> Result<Vec<Finding>> {
+        if is_test_path(file) || is_generated_rust(ctx.source) {
+            return Ok(Vec::new());
+        }
+        let tree = ctx
+            .tree
+            .context("bulk-fetch-linear-scan-rust requires a parsed tree")?;
+        let mut messages = MessageBuilder::default();
+        let mut findings = Vec::new();
+        walk_preorder(tree.root_node(), &mut |node| {
+            if node.kind() == "function_item"
+                && !in_test_code(node, ctx.source)
+                && let Some((line, fetch)) = scan_function(node, ctx.source)
+            {
+                findings.push(Finding {
+                    line,
+                    message: messages.build(&FindingParts {
+                        check: NAME,
+                        symbol: &format!("`{fetch}`"),
+                        line,
+                        problem: "everything is fetched, then searched for one match",
+                        fix: "query by that key, or index the collection in a `HashMap`",
+                    }),
+                });
+            }
+            true
+        });
+        Ok(findings)
+    }
+}
+
+inventory::submit! {
+    crate::checker::CheckerFactory(|| vec![Box::new(BulkFetchLinearScanRustChecker)])
+}
+
+fn is_bulk_name(name: &str) -> bool {
+    BULK_PREFIXES.iter().any(|p| {
+        name.strip_prefix(p)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('_'))
+    })
+}
+
+/// The bulk callee name behind `node`, a call or a variable bound to one in `vars`, seen
+/// through `?`, `.await`, `&`, `*`, `.unwrap()`, `.expect()` and iterator adapters.
+fn bulk_source<'a>(
+    mut node: Node,
+    source: &'a str,
+    vars: &[(&'a str, &'a str)],
+) -> Option<&'a str> {
+    loop {
+        match node.kind() {
+            "try_expression" | "await_expression" | "reference_expression" | "unary_expression" => {
+                node = node.named_child(node.named_child_count().checked_sub(1)? as u32)?;
+            }
+            "identifier" => {
+                let var = text(node, source);
+                return vars.iter().find(|(v, _)| *v == var).map(|(_, f)| *f);
+            }
+            "call_expression" => {
+                let func = node.child_by_field_name("function")?;
+                let name = callee_last_segment(text(func, source));
+                if is_bulk_name(name) {
+                    return Some(name);
+                }
+                if !matches!(
+                    name,
+                    "unwrap" | "expect" | "iter" | "into_iter" | "filter" | "context"
+                ) || func.kind() != "field_expression"
+                {
+                    return None;
+                }
+                node = func.child_by_field_name("value")?;
+            }
+            _ => return None,
+        }
+    }
+}
+
+struct Scan<'a> {
+    source: &'a str,
+    params: Vec<&'a str>,
+    bulk_vars: Vec<(&'a str, &'a str)>,
+}
+
+impl<'a> Scan<'a> {
+    /// `item.field == param` in either order, `item` being the element binding.
+    fn matches_key(&self, cond: Node, item: &str) -> bool {
+        if cond.kind() != "binary_expression"
+            || cond
+                .child_by_field_name("operator")
+                .is_none_or(|o| text(o, self.source) != "==")
+        {
+            return false;
+        }
+        let side = |field| {
+            cond.child_by_field_name(field)
+                .map(|n| text(n, self.source).trim_start_matches(['&', '*']))
+        };
+        let (Some(left), Some(right)) = (side("left"), side("right")) else {
+            return false;
+        };
+        let of_item = |s: &str| {
+            s.strip_prefix(item)
+                .is_some_and(|rest| rest.starts_with('.'))
+        };
+        let of_param = |s: &str| self.params.contains(&s.split('.').next().unwrap_or(s));
+        (of_item(left) && of_param(right)) || (of_item(right) && of_param(left))
+    }
+
+    /// `xs.iter().find(|x| x.id == id)` (also `position`, `any` is left alone).
+    fn find_call(&self, call: Node) -> Option<(usize, &'a str)> {
+        let func = call.child_by_field_name("function")?;
+        if func.kind() != "field_expression" {
+            return None;
+        }
+        let field = func.child_by_field_name("field")?;
+        if !matches!(text(field, self.source), "find" | "position") {
+            return None;
+        }
+        let value = func.child_by_field_name("value")?;
+        let fetch = bulk_source(value, self.source, &self.bulk_vars)?;
+        let closure = call.child_by_field_name("arguments")?.named_child(0)?;
+        if closure.kind() != "closure_expression" {
+            return None;
+        }
+        let params = text(closure.child_by_field_name("parameters")?, self.source);
+        let item = params.trim_matches('|').split(':').next()?;
+        let item = item.trim().trim_start_matches(['&', ' ']);
+        self.matches_key(closure.child_by_field_name("body")?, item)
+            .then(|| (field.start_position().row + 1, fetch))
+    }
+
+    /// `for x in xs { if x.id == id { return .. } }`.
+    fn for_loop(&self, node: Node) -> Option<(usize, &'a str)> {
+        let value = node.child_by_field_name("value")?;
+        let fetch = bulk_source(value, self.source, &self.bulk_vars)?;
+        let item = text(node.child_by_field_name("pattern")?, self.source);
+        let mut hit = false;
+        walk_preorder(node.child_by_field_name("body")?, &mut |n| {
+            if n.kind() == "if_expression"
+                && let (Some(cond), Some(body)) = (
+                    n.child_by_field_name("condition"),
+                    n.child_by_field_name("consequence"),
+                )
+                && self.matches_key(cond, item)
+            {
+                walk_preorder(body, &mut |inner| {
+                    hit |= matches!(inner.kind(), "return_expression" | "break_expression");
+                    !hit
+                });
+            }
+            !hit
+        });
+        hit.then(|| (node.start_position().row + 1, fetch))
+    }
+}
+
+/// Parameter names of `func`, `self` excluded.
+fn param_names<'a>(func: Node, source: &'a str) -> Vec<&'a str> {
+    let Some(params) = func.child_by_field_name("parameters") else {
+        return Vec::new();
+    };
+    let mut cursor = params.walk();
+    params
+        .named_children(&mut cursor)
+        .filter_map(|p| p.child_by_field_name("pattern"))
+        .filter(|p| p.kind() == "identifier")
+        .map(|p| text(p, source))
+        .collect()
+}
+
+fn scan_function<'a>(func: Node, source: &'a str) -> Option<(usize, &'a str)> {
+    let params = param_names(func, source);
+    if params.is_empty() {
+        return None;
+    }
+    let mut scan = Scan {
+        source,
+        params,
+        bulk_vars: Vec::new(),
+    };
+    let mut found = None;
+    walk_preorder(func.child_by_field_name("body")?, &mut |n| {
+        match n.kind() {
+            "function_item" => return false,
+            "let_declaration" => {
+                if let (Some(pattern), Some(value)) = (
+                    n.child_by_field_name("pattern"),
+                    n.child_by_field_name("value"),
+                ) && pattern.kind() == "identifier"
+                    && let Some(fetch) = bulk_source(value, source, &[])
+                {
+                    scan.bulk_vars.push((text(pattern, source), fetch));
+                }
+            }
+            "call_expression" => found = found.or_else(|| scan.find_call(n)),
+            "for_expression" => found = found.or_else(|| scan.for_loop(n)),
+            _ => {}
+        }
+        found.is_none()
+    });
+    found
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn run(src: &str) -> Vec<Finding> {
+        crate::test_support::check_rust_source(&BulkFetchLinearScanRustChecker, src).unwrap()
+    }
+
+    #[test]
+    fn bulk_fetch_rust_flags_find_on_a_bound_fetch() {
+        let found = run(
+            "fn f(repo: &R, id: u64) -> Option<U> {\n    let xs = repo.list_users()?;\n    xs.into_iter().find(|u| u.id == id)\n}",
+        );
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].line, 3);
+        assert!(found[0].message.contains("`list_users`"));
+    }
+
+    #[test]
+    fn bulk_fetch_rust_flags_a_chained_fetch_and_a_for_loop() {
+        for src in [
+            "async fn f(id: u64) { get_all_users().await.iter().find(|u| id == u.id); }",
+            "fn f(r: &R, name: &str) -> Option<U> {\n    let all = r.find_all().unwrap();\n    for u in &all {\n        if u.name == name { return Some(u.clone()); }\n    }\n    None\n}",
+        ] {
+            assert_eq!(run(src).len(), 1, "{src}");
+        }
+    }
+
+    #[test]
+    fn bulk_fetch_rust_is_silent_on_keyed_lookups_and_other_scans() {
+        for src in [
+            "fn f(m: &M, id: u64) { let xs = m.load_map(); xs.get(&id); }",
+            "fn f(id: u64) { let xs = listen(); xs.iter().find(|u| u.id == id); }",
+            "fn f(id: u64) { let xs = list_users(); xs.iter().find(|u| u.active); }",
+            "fn f(id: u64) { let xs = list_users(); xs.iter().filter(|u| u.id == id).count(); }",
+            "fn f() { let xs = list_users(); xs.iter().find(|u| u.id == 1); }",
+        ] {
+            assert!(run(src).is_empty(), "{src}");
+        }
+    }
+
+    #[test]
+    fn bulk_fetch_rust_follows_a_bound_fetch_through_chains_and_typed_closures() {
+        for src in [
+            "fn f(r: &R, id: u64) { let xs = r.list_users(); xs\n.iter()\n.find(|u| u.id == id); }",
+            "fn f(r: &R, id: u64) { let xs = r.list_users(); xs.iter().filter(|u| u.ok).find(|u| u.id == id); }",
+            "fn f(r: &R, id: u64) { r.list_users().iter().find(|u: &&U| u.id == id); }",
+        ] {
+            assert_eq!(run(src).len(), 1, "{src}");
+        }
+    }
+
+    #[test]
+    fn bulk_fetch_rust_needs_the_compared_value_to_be_a_parameter() {
+        for src in [
+            "fn f(r: &R, id: u64) { let want = pick(); let xs = r.list_users(); xs.iter().find(|u| u.id == want); }",
+            "fn f(r: &R, id: u64) { let xs = r.list_users(); for u in &xs { if u.id == u.parent_id { return; } } }",
+        ] {
+            assert!(run(src).is_empty(), "{src}");
+        }
+    }
+
+    #[test]
+    fn bulk_fetch_rust_ignores_a_for_loop_that_visits_every_match() {
+        let src = "fn f(r: &R, id: u64) { let xs = r.list_users(); for u in &xs { if u.id == id { log(u); } } }";
+        assert!(run(src).is_empty());
+    }
+
+    #[test]
+    fn bulk_fetch_rust_skips_test_paths() {
+        let src = "fn f(id: u64) { list_u().iter().find(|u| u.id == id); }";
+        let at = |path| crate::checker::run_checker_configured(NAME, Path::new(path), src, None);
+        assert_eq!(at("src/a.rs").unwrap().len(), 1);
+        assert!(at("tests/a.rs").unwrap().is_empty());
+    }
+
+    #[test]
+    fn bulk_fetch_rust_skips_test_code() {
+        assert!(
+            run("#[cfg(test)]\nmod t { fn f(id: u64) { list_u().iter().find(|u| u.id == id); } }")
+                .is_empty()
+        );
+    }
+}

@@ -6,8 +6,9 @@
 
 use std::collections::BTreeMap;
 
-use crate::arch_model::{ArchModel, SymbolNode};
+use crate::arch_model::{ArchModel, SymbolKind, SymbolNode, TypeRelationKind};
 use crate::architecture_checks::ArchFinding;
+use crate::checkers::rust_errors::{FindingParts, MessageBuilder};
 use crate::hierarchy_checks::{
     SourceCache, go_receiver_ident_from_line, go_subtype_is_foreign, is_constructor,
     is_ignorable_symbol, methods_of, resolved_extends, subtypes_by_super, type_index,
@@ -136,6 +137,7 @@ pub(crate) fn find_pull_up_candidates(model: &ArchModel, kind: MemberKind) -> Ve
             }
             let (_, first) = members[0];
             findings.push(ArchFinding {
+                related_files: Vec::new(),
                 file: Some(first.file.clone()),
                 line: Some(first.line),
                 message: format!(
@@ -155,6 +157,133 @@ pub(crate) fn find_pull_up_candidates(model: &ArchModel, kind: MemberKind) -> Ve
     }
     findings.sort_by(|a, b| (&a.file, a.line, &a.message).cmp(&(&b.file, b.line, &b.message)));
     findings
+}
+
+/// The Rust arm: siblings are the implementors of one local trait, the method must come
+/// from their `impl Trait for X` blocks, and the trait must have no default for it. A body
+/// that mentions `self`/`Self` is skipped, since a default method cannot see the
+/// implementor's fields and `Self` there is not the concrete type.
+pub(crate) fn find_rust_trait_candidates(model: &ArchModel) -> Vec<ArchFinding> {
+    const CHECK: &str = "pull-up-method-rust";
+    let symbols: BTreeMap<&str, (&crate::arch_model::PackageNode, &SymbolNode)> = model
+        .packages
+        .values()
+        .flat_map(|pkg| pkg.symbols.iter().map(move |s| (s.id.as_str(), (pkg, s))))
+        .filter(|(_, (_, s))| {
+            matches!(s.kind, SymbolKind::Type | SymbolKind::Interface)
+                && s.file.extension().is_some_and(|e| e == "rs")
+        })
+        .collect();
+    let mut implementors: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for e in &model.type_edges {
+        if e.resolved
+            && e.kind == Some(TypeRelationKind::Implements)
+            && symbols.contains_key(e.from.as_str())
+            && symbols.contains_key(e.to.as_str())
+        {
+            implementors.entry(&e.to).or_default().push(&e.from);
+        }
+    }
+    let mut sources = SourceCache::default();
+    let mut messages = MessageBuilder::default();
+    let mut findings = Vec::new();
+    for (trait_id, mut subs) in implementors {
+        subs.sort_unstable();
+        subs.dedup();
+        if subs.len() < 2 {
+            continue;
+        }
+        let (trait_pkg, tr) = symbols[trait_id];
+        let has_default = |name: &str| {
+            trait_pkg.symbols.iter().any(|s| {
+                s.in_trait_default && s.parent.as_deref() == Some(&tr.name) && s.name == name
+            })
+        };
+        // (method, `via_trait`, signature, body): `From<A>` and `From<B>` never merge.
+        type Key = (String, String, String, String);
+        let mut groups: BTreeMap<Key, Vec<(&str, &SymbolNode)>> = BTreeMap::new();
+        for &sub_id in &subs {
+            let (pkg, st) = symbols[sub_id];
+            for m in methods_of(model, pkg, &st.name) {
+                let Some(via) = m.via_trait.as_deref() else {
+                    continue;
+                };
+                if via.split('<').next() != Some(tr.name.as_str()) || has_default(&m.name) {
+                    continue;
+                }
+                let Some((_, body)) = signature_and_body(&mut sources, model, m) else {
+                    continue;
+                };
+                if mentions_self(&body) || names_constant(&body) {
+                    continue;
+                }
+                let Some(sig) = rust_signature(&mut sources, model, m) else {
+                    continue;
+                };
+                groups
+                    .entry((m.name.clone(), via.to_string(), sig, body))
+                    .or_default()
+                    .push((sub_id, m));
+            }
+        }
+        for ((name, _, _, _), members) in groups {
+            let mut owners: Vec<&str> = members.iter().map(|(s, _)| *s).collect();
+            owners.dedup();
+            let mut names: Vec<&str> = owners.iter().map(|o| symbols[o].1.name.as_str()).collect();
+            names.sort_unstable();
+            names.dedup();
+            // Same-named types are cfg/platform copies; a minority of implementors sharing a
+            // body is a variation point, not a missing default.
+            if owners.len() < 2 || names.len() != owners.len() || owners.len() * 2 <= subs.len() {
+                continue;
+            }
+            let (_, first) = members[0];
+            findings.push(ArchFinding {
+                related_files: Vec::new(),
+                file: Some(first.file.clone()),
+                line: Some(first.line),
+                message: messages.build(&FindingParts {
+                    check: CHECK,
+                    symbol: &name,
+                    line: first.line,
+                    problem: &format!(
+                        "identical body in the impls for {} ({} of {} implementors)",
+                        names.join(", "),
+                        owners.len(),
+                        subs.len()
+                    ),
+                    fix: &format!("make it a default method on trait `{}`", tr.name),
+                }),
+                severity_override: None,
+                operation: None,
+            });
+        }
+    }
+    findings.sort_by(|a, b| (&a.file, a.line, &a.message).cmp(&(&b.file, b.line, &b.message)));
+    findings
+}
+
+/// Rust constants are often one word (`HEIGHT`), and each module may define its own, so any
+/// all-caps identifier disqualifies, not only [`uses_upper_snake_constant`]'s `FOO_BAR`.
+fn names_constant(body: &str) -> bool {
+    body.split(|c: char| !(c.is_alphanumeric() || c == '_'))
+        .any(|t| {
+            t.chars().filter(|c| c.is_ascii_uppercase()).count() >= 2
+                && t.chars()
+                    .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
+        })
+}
+
+fn mentions_self(body: &str) -> bool {
+    find_word(body, "self", 0).is_some() || find_word(body, "Self", 0).is_some()
+}
+
+/// Whole signature text, so differing return types (associated-type impls) never merge.
+fn rust_signature(sources: &mut SourceCache, model: &ArchModel, m: &SymbolNode) -> Option<String> {
+    let lines = sources.lines(model, &m.file)?;
+    let slice = lines.get(m.line.checked_sub(1)?..m.end_line?.min(lines.len()))?;
+    let text = signature_lines(slice).join(" ");
+    Some(text.split_whitespace().collect::<Vec<_>>().join(" "))
 }
 
 /// `(parameter-list text, normalised body)`. The text is needed because `params` is only

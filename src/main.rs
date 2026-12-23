@@ -75,7 +75,9 @@ mod remove_subclass;
 mod root_cause_clusters;
 mod run;
 mod run_context;
+mod rust_cohesion;
 mod rust_coverage;
+mod rust_fields;
 #[allow(dead_code)] // consumed at runtime from Story 1.8
 mod rust_parity;
 mod rust_syntax;
@@ -105,6 +107,10 @@ use std::process::ExitCode;
 use crate::inline_ignores::sanitize::{display_path, strip_unsafe_with_paths};
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
+
+/// Defaults shared by `hotspots` and `architecture hotspots`.
+const HISTORY_LIMIT: usize = 1000;
+const TOP_HOTSPOTS: usize = 20;
 
 #[derive(Parser)]
 #[command(
@@ -138,7 +144,8 @@ enum Command {
         /// key of `.kibitzer/inspect.json`.
         #[arg(long, value_name = "off|summary|full")]
         notes: Option<config::NotesMode>,
-        /// Print one JSON object `{"blocking": bool, "lines": [..]}` instead of text output.
+        /// Print one JSON object `{"blocking": bool, "warnings": [..], "lines": [..]}` instead of
+        /// text output; config warnings go in `warnings`, not `lines`.
         #[arg(long)]
         json: bool,
     },
@@ -198,6 +205,12 @@ enum Command {
     Tests {
         #[command(subcommand)]
         action: test_effectiveness::cli::TestsCommand,
+    },
+    /// Shorthand for `architecture hotspots <PATH>`.
+    Hotspots {
+        /// Any path inside the repo to analyze.
+        #[arg(default_value = ".")]
+        path: PathBuf,
     },
     /// Query the shared architecture model (packages, symbols, import edges) — export it
     /// as JSON, or render it as a diagram.
@@ -355,22 +368,22 @@ enum ArchitectureAction {
         top: usize,
     },
     /// Batch-only git-churn × complexity hotspot report (see `hotspots.rs`): scores every
-    /// Go file touched in the scanned window by revisions × complexity, the technique
+    /// Go and Rust file touched in the scanned window by revisions × complexity, the technique
     /// behind CodeScene. A "look here" prioritization report — which files are both
     /// complex and frequently changed, i.e. where incidents concentrate — never a
     /// pass/fail check. Never wired into `default_checks()`/hook mode, same convention as
-    /// `change-coupling`/`root-cause-clusters`. v1 is Go-only (see #15).
+    /// `change-coupling`/`root-cause-clusters`.
     Hotspots {
         /// Any path inside the repo to analyze (the repo root or a subdirectory).
         #[arg(long, default_value = ".")]
         path: PathBuf,
         /// How many of the most recent non-merge commits to scan.
-        #[arg(long, default_value_t = 1000)]
+        #[arg(long, default_value_t = HISTORY_LIMIT)]
         limit: usize,
         /// How many top-scoring files to report, same convention as `change-coupling --top`.
-        #[arg(long, default_value_t = 20)]
+        #[arg(long, default_value_t = TOP_HOTSPOTS)]
         top: usize,
-        /// Exclude `_test.go` files from the report.
+        /// Exclude test code from the report: `_test.go` files, and Rust test items and test directories.
         #[arg(long)]
         exclude_tests: bool,
         /// Exclude files whose repo-root-relative path matches this glob (repeatable). Anchored at
@@ -467,7 +480,8 @@ enum CheckCommand {
     /// `.kibitzer/inspect.json`'s `checker` field. In a Rust repo (or with `--language rust`
     /// or `--status`) a per-check Rust coverage section follows.
     List {
-        /// `rust` adds the Rust coverage section even when the repo has no `.rs` file.
+        /// Only list this language's checks plus language-agnostic ones; `rust` also adds the
+        /// Rust coverage section even when the repo has no `.rs` file.
         #[arg(long)]
         language: Option<String>,
         /// Only list coverage lines with this status slug (for example `opt-in-off`).
@@ -550,6 +564,22 @@ fn enabled_checker_names() -> Vec<String> {
         .map(|(c, _)| c.checks)
         .unwrap_or_else(|_| config::default_checks());
     checks.into_iter().filter_map(|c| c.checker).collect()
+}
+
+/// True when `checker` applies to `wanted` or to no particular language.
+/// A checker's parse `language()` is `None` for text-only checks like `go-file-size`, so its
+/// target language is also read from the file extensions its globs name.
+fn checker_targets_language(checker: &dyn checker::Checker, wanted: checker::Language) -> bool {
+    let mut targeted = checker.language().into_iter().collect::<Vec<_>>();
+    targeted.extend(
+        checker
+            .file_globs()
+            .iter()
+            .filter(|g| !g.starts_with('!'))
+            .filter_map(|g| g.rsplit_once("*.").map(|(_, ext)| ext))
+            .filter_map(checker::Language::from_extension),
+    );
+    targeted.is_empty() || targeted.contains(&wanted)
 }
 
 /// The Rust coverage section for `check list` over the effective config of the working
@@ -727,9 +757,8 @@ fn main() -> Result<ExitCode> {
                     };
                     (c, cwd.clone())
                 });
-                if !language
-                    .as_deref()
-                    .is_some_and(|l| l.eq_ignore_ascii_case(rust_coverage::LANGUAGE_RUST))
+                if language.as_deref().and_then(checker::Language::from_name)
+                    != Some(checker::Language::Rust)
                 {
                     eprintln!("kibitzer: --json needs --language rust");
                     return Ok(ExitCode::from(2));
@@ -748,12 +777,38 @@ fn main() -> Result<ExitCode> {
             CheckCommand::List {
                 language, status, ..
             } => {
+                let wanted = match language
+                    .as_deref()
+                    .map(|l| (l, checker::Language::from_name(l)))
+                {
+                    Some((raw, None)) => {
+                        let valid: Vec<String> = checker::Language::ALL
+                            .iter()
+                            .map(|l| format!("{l:?}"))
+                            .collect();
+                        eprintln!(
+                            "kibitzer: unknown language \"{raw}\"; valid: {}",
+                            valid.join(", ")
+                        );
+                        return Ok(ExitCode::from(2));
+                    }
+                    other => other.and_then(|(_, l)| l),
+                };
+                // Canonical name so aliases like `rs` reach the Rust coverage section.
+                let language = wanted.map(|l| format!("{l:?}"));
                 let enabled = enabled_checker_names();
                 for checker in checker::registry() {
-                    let language = checker
+                    let language_name = checker
                         .language()
                         .map(|l| format!("{l:?}"))
                         .unwrap_or_else(|| "any".to_string());
+                    // `--language` narrows to that language plus language-agnostic checks.
+                    if let Some(wanted) = wanted
+                        && !checker_targets_language(checker.as_ref(), wanted)
+                    {
+                        continue;
+                    }
+                    let language = language_name;
                     let state = if enabled.iter().any(|n| n == checker.name()) {
                         "on"
                     } else {
@@ -953,6 +1008,7 @@ fn main() -> Result<ExitCode> {
         }
         Command::Status => status::run_status(),
         Command::Install { global, dry_run } => install::run_install(global, dry_run),
+        Command::Hotspots { path } => run_hotspots(&path, HISTORY_LIMIT, TOP_HOTSPOTS, false, &[]),
         Command::Architecture { config, action } => {
             if config.is_some() && !matches!(action, ArchitectureAction::Affected { .. }) {
                 anyhow::bail!(
@@ -1300,7 +1356,7 @@ fn run_hotspots(
         .with_context(|| format!("analyzing hotspots for {}", path.display()))?;
 
     if hotspots.is_empty() {
-        println!("[kibitzer] no Go files with git history found in the scanned window");
+        println!("[kibitzer] no Go or Rust files with git history found in the scanned window");
         return Ok(ExitCode::SUCCESS);
     }
 

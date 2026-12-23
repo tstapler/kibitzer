@@ -106,6 +106,8 @@ fn is_candidate(
     implementers: &HashSet<&str>,
 ) -> bool {
     sym.kind == SymbolKind::Method
+        // Rust field accesses exist in the model, but Rust has no call edges to vet callers.
+        && sym.file.extension().is_none_or(|e| e != "rs")
         && is_setter_name(&sym.name)
         && (!sym.exported || is_internal_package(pkg_path))
         && !is_test_file(sym.file.strip_prefix(repo_root).unwrap_or(&sym.file))
@@ -157,6 +159,7 @@ fn finding_for(
         return None;
     };
     Some(ArchFinding {
+        related_files: Vec::new(),
         file: Some(setter.file.clone()),
         line: Some(setter.line),
         message: format!(
@@ -262,6 +265,18 @@ mod tests {
         let src = "package pkg\n\ntype t struct{ n int }\n\nfunc (x *t) reset(v int) { x.n = v }\n\
             func (x *t) settle(v int) { x.n = v }\n";
         assert!(findings(vec![("/repo/pkg/a.go", src)]).is_empty());
+    }
+
+    #[test]
+    fn ignores_rust_setters() {
+        let src = "struct T { name: String }\nimpl T {\n    fn setName(&mut self, v: String) { self.name = v; }\n}\n";
+        let model = model_from(vec![("/repo/src/a.rs", src)]);
+        assert_eq!(
+            single_field_writers(&model).len(),
+            1,
+            "control: a candidate write"
+        );
+        assert!(findings(vec![("/repo/src/a.rs", src)]).is_empty());
     }
 
     #[test]

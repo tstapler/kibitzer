@@ -185,7 +185,7 @@ fn rust_is_exported(node: Node, _source: &str) -> bool {
 /// `impl_item` has no name of its own. `strip_generic_params` handles a generic Self type
 /// (`impl<T> Foo<T>` has `type: (generic_type type: (type_identifier) ...)`, whose full
 /// text is `Foo<T>`) the same way it handles a generic function name elsewhere.
-fn rust_impl_type_name(node: Node, source: &str) -> Option<String> {
+pub(crate) fn rust_impl_type_name(node: Node, source: &str) -> Option<String> {
     let mut cur = node.parent();
     while let Some(n) = cur {
         if RustKind::of(n) == RustKind::ImplItem {
@@ -374,7 +374,7 @@ fn strip_generic_params(name: &str) -> String {
 /// that survives in `PackageNode::symbols` (last-extraction-wins) — an explicit v1
 /// decision, not an undiscovered gap. Not fixed speculatively; revisit only if a real
 /// ambiguous-lookup report comes in.
-fn build_id(package_path: &str, parent: Option<&str>, name: &str) -> String {
+pub(crate) fn build_id(package_path: &str, parent: Option<&str>, name: &str) -> String {
     match parent {
         Some(p) => format!("{package_path}::{p}.{name}"),
         None => format!("{package_path}::{name}"),
@@ -1431,16 +1431,20 @@ pub fn extract_struct_fields_for_file(
 }
 
 /// Like [`extract_struct_fields_for_file`] but also yields each field's type text
-/// (whitespace-normalised): `(type_name, field_name, type_text)`. Go-only.
+/// (whitespace-normalised): `(type_name, field_name, type_text)`. Go and Rust.
 pub fn extract_struct_field_types_for_file(
     language: Language,
     source: &str,
     tree: &Tree,
 ) -> Vec<(String, String, String)> {
-    if language != Language::Go {
-        return Vec::new();
-    }
     let mut out = Vec::new();
+    if language == Language::Rust {
+        crate::rust_fields::struct_fields(tree.root_node(), source, &mut out);
+        return out;
+    }
+    if language != Language::Go {
+        return out;
+    }
     walk_struct_fields(tree.root_node(), language, source, &mut out);
     out
 }
@@ -1463,13 +1467,12 @@ pub struct RawFieldAccessSite {
     pub line: usize,
 }
 
-/// Field-access extraction is Go-only for v1 — Go's fields are always accessed through an
-/// explicit `recv.Field` selector, which this extraction matches by identifier; other
-/// languages (attribute access in Python, class-field access in TS/JS/Java/Kotlin, `self.`
-/// in Rust) would each need their own selector-shape handling, deferred rather than
+/// Go fields are accessed through an explicit `recv.Field` selector and Rust ones through
+/// `self.field` (`rust_fields`); other languages (attribute access in Python, class-field
+/// access in TS/JS/Java/Kotlin) would each need their own handling, deferred rather than
 /// guessed at.
 fn field_access_supports(language: Language) -> bool {
-    matches!(language, Language::Go)
+    matches!(language, Language::Go | Language::Rust)
 }
 
 /// The enclosing method context `walk_field_accesses` threads through the walk: `None`
@@ -1738,6 +1741,9 @@ pub fn extract_field_access_sites_for_file(
 ) -> Vec<RawFieldAccessSite> {
     if !field_access_supports(language) {
         return Vec::new();
+    }
+    if language == Language::Rust {
+        return crate::rust_fields::self_accesses(tree.root_node(), source, package_path);
     }
     let mut sites = Vec::new();
     walk_field_accesses(tree.root_node(), source, package_path, None, &mut sites);

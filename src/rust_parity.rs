@@ -2,13 +2,8 @@
 //! as `Supported`, `NotApplicable` or `Planned` for Rust, and tests prove the claims
 //! (reachability by `Reach`, a firing fixture, a registered name, a documented row).
 
-// Umbrella tracking issue approved under owner decision D1.
-pub const UMBRELLA_ISSUE: u32 = 184;
-/// The `Planned` issue reference every not-yet-ported row carries (checked against `UMBRELLA_ISSUE`).
-pub const UMBRELLA_REF: &str = "#184";
-
 /// Bumped on every change to the tables below; `docs/rust-parity.md` must carry the same date.
-pub const TABLE_LAST_VERIFIED: &str = "2026-11-14";
+pub const TABLE_LAST_VERIFIED: &str = "2026-12-22";
 
 /// The closed label set shared by the doc and (from Story 1.8) the tool output.
 pub const STATUS_LABELS: [&str; 8] = [
@@ -87,21 +82,21 @@ const fn not_applicable(name: &'static str, reason: &'static str) -> ParityRow {
     row(name, RustParity::NotApplicable(reason))
 }
 
-const fn planned(name: &'static str) -> ParityRow {
+const fn planned(name: &'static str, issue: &'static str) -> ParityRow {
     row(
         name,
         RustParity::Planned {
-            issue: UMBRELLA_REF,
+            issue,
             needs_approval: false,
         },
     )
 }
 
-const fn unapproved(name: &'static str) -> ParityRow {
+const fn unapproved(name: &'static str, issue: &'static str) -> ParityRow {
     row(
         name,
         RustParity::Planned {
-            issue: UMBRELLA_REF,
+            issue,
             needs_approval: true,
         },
     )
@@ -135,15 +130,12 @@ const API_COMPAT_OTHER: &str =
     "Checks that language's public API; Rust is covered by `api-compat-rust`.";
 const NO_INHERITANCE: &str = "Rust has no class inheritance; traits cannot carry fields or constructors, so there is no hierarchy to refactor.";
 
+const LCOM_NOISE: &str = "Shared-field cohesion does not separate responsibilities in Rust data types, newtypes, handles and facade structs: 2 of 26 prototype findings on ripgrep, deno and servo were worth acting on.";
+
 /// One row per `config::default_checks()` name.
 pub static DEFAULT_PARITY: &[ParityRow] = &[
-    supported("primitive-obsession-rust", Reach::ScopeGlob),
     supported("file-complexity-rust", Reach::ScopeGlob),
-    supported("sentinel-return-rust", Reach::ScopeGlob),
     supported("rust-ignored-error", Reach::ScopeGlob),
-    supported("rust-error-context", Reach::ScopeGlob),
-    supported("split-loop-rust", Reach::ScopeGlob),
-    supported("test-no-assertion-rust", Reach::ScopeGlob),
     supported("api-compat-rust", Reach::ScopeGlob),
     other_language("api-compat-go", API_COMPAT_OTHER),
     other_language("api-compat-python", API_COMPAT_OTHER),
@@ -158,7 +150,7 @@ pub static DEFAULT_PARITY: &[ParityRow] = &[
     non_code("markdown-link-integrity", MARKDOWN_ONLY),
     supported(
         "primitive-obsession",
-        Reach::Sibling("primitive-obsession-rust"),
+        Reach::OptIn("primitive-obsession-rust"),
     )
     .rust("primitive-obsession-rust"),
     supported("file-complexity", Reach::Sibling("file-complexity-rust"))
@@ -166,14 +158,18 @@ pub static DEFAULT_PARITY: &[ParityRow] = &[
     supported("duplicate-code", Reach::ScopeGlob),
     supported("duplicate-code-cross-file", Reach::ScopeGlob),
     not_applicable("remove-subclass", NO_INHERITANCE),
-    planned("extract-superclass"),
+    supported(
+        "extract-superclass",
+        Reach::OptIn("extract-superclass-rust"),
+    )
+    .rust("extract-superclass-rust"),
     not_applicable("collapse-hierarchy", NO_INHERITANCE),
     not_applicable(
         "push-down-method",
         "Trait methods cannot be pushed down into implementors the way class methods move to subclasses.",
     ),
     not_applicable("push-down-field", NO_INHERITANCE),
-    planned("pull-up-method"),
+    supported("pull-up-method", Reach::OptIn("pull-up-method-rust")).rust("pull-up-method-rust"),
     not_applicable("pull-up-constructor-body", NO_INHERITANCE),
     not_applicable("pull-up-field", NO_INHERITANCE),
     not_applicable(
@@ -181,7 +177,7 @@ pub static DEFAULT_PARITY: &[ParityRow] = &[
         "Rust has no blank-import pitfall; `use x as _` is the required form for trait-only imports.",
     ),
     supported("go-ignored-error", Reach::Sibling("rust-ignored-error")).rust("rust-ignored-error"),
-    supported("go-error-context", Reach::Sibling("rust-error-context")).rust("rust-error-context"),
+    supported("go-error-context", Reach::OptIn("rust-error-context")).rust("rust-error-context"),
     not_applicable(
         "go-type-switch-density",
         "Rust `match` is exhaustive, so the compiler already reports a missing variant instead of a density check.",
@@ -194,43 +190,52 @@ pub static DEFAULT_PARITY: &[ParityRow] = &[
         "go-encapsulate-collection",
         "The borrow checker already stops callers mutating a collection field they only hold by shared reference.",
     ),
-    unapproved("go-encapsulate-variable"),
+    unapproved("go-encapsulate-variable", "#218"),
     not_applicable(
         "go-type-switch-clustering",
         "Rust `match` is exhaustive, so the compiler already reports a missing variant instead of a clustering check.",
     ),
-    planned("go-bulk-fetch-linear-scan").rust("bulk-fetch-linear-scan-rust"),
-    planned("go-table-driven-test-candidate"),
+    supported(
+        "go-bulk-fetch-linear-scan",
+        Reach::OptIn("bulk-fetch-linear-scan-rust"),
+    )
+    .rust("bulk-fetch-linear-scan-rust"),
+    supported(
+        "go-table-driven-test-candidate",
+        Reach::OptIn("table-driven-test-candidate-rust"),
+    )
+    .rust("table-driven-test-candidate-rust"),
     supported("java-ignored-error", Reach::Sibling("rust-ignored-error"))
         .rust("rust-ignored-error"),
-    supported("java-error-context", Reach::Sibling("rust-error-context"))
-        .rust("rust-error-context"),
+    supported("java-error-context", Reach::OptIn("rust-error-context")).rust("rust-error-context"),
     not_applicable(
         "java-swallowed-interrupt",
         "Rust has no checked thread interruption, so there is no swallowed interrupt to flag.",
     ),
-    planned("java-lost-exception-cause").rust("lost-error-cause-rust"),
     supported(
-        "sentinel-return-java",
-        Reach::Sibling("sentinel-return-rust"),
+        "java-lost-exception-cause",
+        Reach::OptIn("lost-error-cause-rust"),
     )
-    .rust("sentinel-return-rust"),
+    .rust("lost-error-cause-rust"),
+    supported("sentinel-return-java", Reach::OptIn("sentinel-return-rust"))
+        .rust("sentinel-return-rust"),
     supported(
         "sentinel-return-kotlin",
-        Reach::Sibling("sentinel-return-rust"),
+        Reach::OptIn("sentinel-return-rust"),
     )
     .rust("sentinel-return-rust"),
     supported(
         "sentinel-return-javascript",
-        Reach::Sibling("sentinel-return-rust"),
+        Reach::OptIn("sentinel-return-rust"),
     )
     .rust("sentinel-return-rust"),
     other_language(
         "go-file-size",
         "Applies to Go files only; Rust files use `rust-file-size`.",
     ),
-    planned("go-package-size").rust("package-size-rust"),
-    planned("parameter-object"),
+    supported("go-package-size", Reach::OptIn("package-size-rust")).rust("package-size-rust"),
+    supported("parameter-object", Reach::OptIn("parameter-object-rust"))
+        .rust("parameter-object-rust"),
     other_language(
         "typescript-file-size",
         "Applies to TypeScript files only; Rust files use `rust-file-size`.",
@@ -336,7 +341,16 @@ pub static DEFAULT_PARITY: &[ParityRow] = &[
 /// One row per registered checker name that no default check runs (and is not a default's engine).
 pub static NON_DEFAULT_PARITY: &[ParityRow] = &[
     supported("duplicate-code-fuzzy", Reach::ScopeGlob),
+    supported("split-loop-rust", Reach::ScopeGlob),
+    supported("primitive-obsession-rust", Reach::ScopeGlob),
+    supported("sentinel-return-rust", Reach::ScopeGlob),
+    supported("rust-error-context", Reach::ScopeGlob),
+    supported("test-no-assertion-rust", Reach::ScopeGlob),
+    supported("lost-error-cause-rust", Reach::ScopeGlob),
+    supported("bulk-fetch-linear-scan-rust", Reach::ScopeGlob),
+    supported("table-driven-test-candidate-rust", Reach::ScopeGlob),
     supported("import-cycles", Reach::ExtractorEmits("import_graph")),
+    supported("package-size-rust", Reach::ExtractorEmits("import_graph")),
     supported("instability", Reach::ExtractorEmits("import_graph")),
     supported("layering", Reach::ExtractorEmits("import_graph")),
     supported("coupling", Reach::ExtractorEmits("import_graph")),
@@ -347,13 +361,22 @@ pub static NON_DEFAULT_PARITY: &[ParityRow] = &[
     ),
     supported("content-rules", Reach::ExtractorEmits("declarations")),
     supported("naming-rules", Reach::ExtractorEmits("declarations")),
-    planned("lcom"),
-    planned("god-class"),
-    unapproved("isp-fat-interface"),
-    unapproved("single-call-site-delegation"),
-    unapproved("remove-middle-man"),
-    unapproved("remove-setting-method"),
-    unapproved("feature-envy"),
+    not_applicable("lcom", LCOM_NOISE),
+    supported("god-class", Reach::OptIn("god-class")),
+    supported(
+        "extract-superclass-rust",
+        Reach::OptIn("extract-superclass-rust"),
+    ),
+    supported(
+        "parameter-object-rust",
+        Reach::OptIn("parameter-object-rust"),
+    ),
+    supported("pull-up-method-rust", Reach::OptIn("pull-up-method-rust")),
+    unapproved("isp-fat-interface", "#226"),
+    unapproved("single-call-site-delegation", "#227"),
+    unapproved("remove-middle-man", "#228"),
+    unapproved("remove-setting-method", "#229"),
+    unapproved("feature-envy", "#230"),
     not_applicable(
         "unreferenced-private-symbol",
         "The `dead_code` rustc lint already reports unused private items.",
@@ -362,32 +385,30 @@ pub static NON_DEFAULT_PARITY: &[ParityRow] = &[
         "go-package-focus",
         "Measures Go package build cost, which has no equivalent in Cargo crates and modules.",
     ),
-    supported("split-loop-go", Reach::Sibling("split-loop-rust")).rust("split-loop-rust"),
-    supported(
+    other_language(
+        "split-loop-go",
+        "Applies to Go files only; Rust files use `split-loop-rust`.",
+    ),
+    other_language(
         "test-no-assertion-go",
-        Reach::Sibling("test-no-assertion-rust"),
-    )
-    .rust("test-no-assertion-rust"),
-    supported(
+        "Applies to Go files only; Rust files use `test-no-assertion-rust`.",
+    ),
+    other_language(
         "test-no-assertion-python",
-        Reach::Sibling("test-no-assertion-rust"),
-    )
-    .rust("test-no-assertion-rust"),
-    supported(
+        "Applies to Python files only; Rust files use `test-no-assertion-rust`.",
+    ),
+    other_language(
         "test-no-assertion-kotlin",
-        Reach::Sibling("test-no-assertion-rust"),
-    )
-    .rust("test-no-assertion-rust"),
-    supported(
+        "Applies to Kotlin files only; Rust files use `test-no-assertion-rust`.",
+    ),
+    other_language(
         "sentinel-return-typescript",
-        Reach::Sibling("sentinel-return-rust"),
-    )
-    .rust("sentinel-return-rust"),
-    supported(
+        "Applies to TypeScript files only; Rust files use `sentinel-return-rust`.",
+    ),
+    other_language(
         "sentinel-return-python",
-        Reach::Sibling("sentinel-return-rust"),
-    )
-    .rust("sentinel-return-rust"),
+        "Applies to Python files only; Rust files use `sentinel-return-rust`.",
+    ),
     non_code("sentence-length-uniformity", MARKDOWN_ONLY),
     non_code("hollow-qualifier-phrasing", MARKDOWN_ONLY),
     non_code("filler-phrase-density", MARKDOWN_ONLY),
@@ -400,17 +421,27 @@ pub static NON_DEFAULT_PARITY: &[ParityRow] = &[
 pub static FEATURE_PARITY: &[ParityRow] = &[
     supported("list_supertypes", Reach::ExtractorEmits("type_edges")).group(Group::Feature),
     supported("list_subtypes", Reach::ExtractorEmits("type_edges")).group(Group::Feature),
-    planned("hotspots").group(Group::Feature),
+    supported("hotspots", Reach::ExtractorEmits("complexity")).group(Group::Feature),
     supported("list_callers", Reach::ScipArtifact).group(Group::Feature),
     supported("list_callees", Reach::ScipArtifact).group(Group::Feature),
-    unapproved("affected").group(Group::Feature),
-    unapproved("split-refactor-ops").group(Group::Feature),
+    unapproved("affected", "#232").group(Group::Feature),
+    unapproved("split-refactor-ops", "#233").group(Group::Feature),
     not_applicable(
         "unwrap-expect-context",
         "Unwrap and expect misuse is already covered by the clippy `unwrap_used` and `expect_used` lints.",
     )
     .group(Group::Feature),
 ];
+
+/// The open issue a `Planned` row (by check name or Rust sibling name) is tracked in.
+pub fn planned_issue(name: &str) -> Option<&'static str> {
+    all_rows().find_map(|(_, r)| match r.parity {
+        RustParity::Planned { issue, .. } if r.name == name || r.rust_name == Some(name) => {
+            Some(issue)
+        }
+        _ => None,
+    })
+}
 
 /// `Planned` Rust sibling names are legal doc tokens before the sibling is registered.
 pub fn planned_sibling_names() -> Vec<&'static str> {

@@ -108,6 +108,7 @@ fn is_candidate(symbol: &SymbolNode) -> bool {
 fn finding_for(symbol: &SymbolNode) -> ArchFinding {
     let kind = symbol.kind.function_or_method_word();
     ArchFinding {
+        related_files: Vec::new(),
         file: Some(symbol.file.clone()),
         line: Some(symbol.line),
         message: format!(

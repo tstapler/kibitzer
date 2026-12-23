@@ -188,6 +188,36 @@ fn aggregate_findings(complex: &[(usize, usize)]) -> Vec<Finding> {
         .collect()
 }
 
+/// `rust_common::is_test_path` for callers outside `checkers`.
+pub(crate) fn is_rust_test_path(file: &std::path::Path) -> bool {
+    crate::checkers::rust_common::is_test_path(file)
+}
+
+/// Rust counterpart of [`total_complexity`] for `hotspots.rs`: every `fn` with a body, with
+/// `#[cfg(test)]`/`#[test]` items left out when `exclude_tests`.
+pub(crate) fn total_rust_complexity(node: Node, source: &str, exclude_tests: bool) -> usize {
+    let kind = RustKind::of(node);
+    if exclude_tests
+        && matches!(
+            kind,
+            RustKind::ModItem | RustKind::FunctionItem | RustKind::ImplItem
+        )
+        && crate::checkers::rust_common::in_test_code(node, source)
+    {
+        return 0;
+    }
+    let own = if kind == RustKind::FunctionItem {
+        1 + rust_decision_points(node)
+    } else {
+        0
+    };
+    let mut cursor = node.walk();
+    own + node
+        .children(&mut cursor)
+        .map(|c| total_rust_complexity(c, source, exclude_tests))
+        .sum::<usize>()
+}
+
 /// Sum of cyclomatic complexity across every Go function/method declaration in `root` —
 /// `hotspots.rs`'s complexity proxy for its churn × complexity hotspot score (see #15).
 /// Distinct from [`complex_functions`]: no [`CYCLOMATIC_COMPLEXITY_THRESHOLD`] filter (a

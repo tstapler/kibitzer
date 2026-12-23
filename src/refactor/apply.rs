@@ -163,6 +163,38 @@ fn check_not_stale(plan: &RefactorPlan) -> Result<()> {
     Ok(())
 }
 
+const GIT_STATUS_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Refuses when a touched file is modified, staged or untracked in git, so a refactor never
+/// mixes with the user's unsaved-to-history edits. Outside a git repo (or if git cannot run)
+/// there is nothing to compare against, so the check passes.
+fn check_not_dirty(root: &Path, plan: &RefactorPlan) -> Result<()> {
+    if plan.touched.is_empty() {
+        return Ok(());
+    }
+    let mut cmd = crate::git_cmd::git_command(root);
+    cmd.args(["--literal-pathspecs", "status", "--porcelain", "-z", "--"]);
+    cmd.args(plan.touched.iter().map(|t| &t.path));
+    let Some(out) = crate::git_cmd::bounded_output(cmd, GIT_STATUS_TIMEOUT) else {
+        return Ok(());
+    };
+    if !out.status.success() {
+        return Ok(());
+    }
+    let dirty: Vec<String> = String::from_utf8_lossy(&out.stdout)
+        .split('\0')
+        .filter_map(|e| e.get(3..).filter(|p| !p.is_empty()))
+        .map(str::to_string)
+        .collect();
+    if dirty.is_empty() {
+        return Ok(());
+    }
+    bail!(
+        "dirty tree: {} has uncommitted changes; commit or stash them, or pass allow_dirty: true",
+        dirty.join(", ")
+    )
+}
+
 /// Applies every edit to in-memory bodies. Nothing touches the disk, so an edit that no
 /// longer matches (an import that is gone) aborts before the first write.
 fn compute_outputs(plan: &RefactorPlan) -> Result<Vec<Output>> {
@@ -244,14 +276,29 @@ fn go_module_dir(root: &Path, start: &Path) -> PathBuf {
     root.to_path_buf()
 }
 
-/// Applies `plan` under `root`. Errors leave the tree as it was: a stale or invalid plan is
-/// rejected before any write, and a failed write or failed build/vet is rolled back.
+/// Applies `plan` under `root`, refusing when a file it touches has uncommitted changes.
+/// Errors leave the tree as it was: a stale, dirty or invalid plan is rejected before any
+/// write, and a failed write or failed build/vet is rolled back.
+#[cfg(test)]
 pub fn apply_plan(root: &Path, plan: &RefactorPlan, io: &dyn ApplyIo) -> Result<ApplyResult> {
+    apply_plan_with(root, plan, io, false)
+}
+
+/// [`apply_plan`] with the uncommitted-changes refusal opt-out (`allow_dirty`).
+pub fn apply_plan_with(
+    root: &Path,
+    plan: &RefactorPlan,
+    io: &dyn ApplyIo,
+    allow_dirty: bool,
+) -> Result<ApplyResult> {
     // Lock and crash-recover first, so the stale check and the new bodies below are computed
     // against a tree no other apply can change before our writes land.
     let session = txn::session(root)?;
     check_plan(root, plan)?;
     check_not_stale(plan)?;
+    if !allow_dirty {
+        check_not_dirty(root, plan)?;
+    }
     let outputs = compute_outputs(plan)?;
     let mut changes = Vec::new();
     for o in &outputs {

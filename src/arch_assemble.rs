@@ -440,7 +440,9 @@ pub(crate) fn build_repo_model(
         }
     }
     sort_by_path_order(repo_root, &mut parts, |p| p.file.as_path());
-    let graph = graph_from_parts(&parts);
+    let mut graph = graph_from_parts(&parts);
+    graph.root = repo_root.to_path_buf();
+    graph.files = paths.clone();
     drop(parts);
     timings.import_graph = graph_start.elapsed();
 

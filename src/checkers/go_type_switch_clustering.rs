@@ -266,6 +266,7 @@ fn finding_for(cluster: &Cluster, edges: &[TypeRelationEdge]) -> ArchFinding {
     };
     let anchor = &cluster.sites[0];
     ArchFinding {
+        related_files: Vec::new(),
         file: Some(anchor.file.clone()),
         line: Some(anchor.line),
         message: format!(

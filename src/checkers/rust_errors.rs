@@ -5,7 +5,7 @@
 //! A finding reads `<check>: <symbol> (line N): <problem>; fix: <fix> (kibitzer explain <check>)`.
 //! The first finding of a check in a run also carries the long suppress and docs hint.
 
-// No `*-rust` sibling calls these yet; each ported story wires its messages through here.
+// Some helpers are only used by tests until more `*-rust` siblings use this contract.
 #![allow(dead_code)]
 
 use std::collections::HashSet;
@@ -45,7 +45,11 @@ pub fn measured_vs_threshold(measured: impl Display, threshold: impl Display) ->
 /// Long suppress hint. Whole-repo model checks cannot take `kibitzer:ignore`, so they get the
 /// path-scope route instead (verified in Task 1.9g, `docs/suppressing-checks.md`).
 pub fn suppress_hint(check: &str) -> String {
-    if crate::check_enable::is_model_level(check) {
+    if crate::check_enable::is_model_level(check) && check.ends_with("-rust") {
+        format!(
+            "disable: `kibitzer check disable {check}`; wrong in general: report_false_positive"
+        )
+    } else if crate::check_enable::is_model_level(check) {
         format!(
             "suppress for Rust only: add \"!**/*.rs\" to this check's `scope`; wrong in general: report_false_positive ({check})"
         )
@@ -198,6 +202,19 @@ mod tests {
     }
 
     #[test]
+    fn suppress_hint_should_NameDisableRoute_When_CheckIsARustModelCheck() {
+        let hint = suppress_hint("parameter-object-rust");
+        assert!(
+            hint.contains("check disable parameter-object-rust"),
+            "{hint}"
+        );
+        assert!(
+            !hint.contains("!**/*.rs") && !hint.contains("kibitzer:ignore"),
+            "{hint}"
+        );
+    }
+
+    #[test]
     fn docs_hint_should_SayNoneYet_When_CheckHasNoFalsePositiveDoc() {
         assert_eq!(docs_hint("lcom-rust"), "false-positive doc: none yet");
         assert!(docs_hint("duplicate-code").contains("/blob/v"));
@@ -247,6 +264,18 @@ mod tests {
         vec![
             b.build(&parts("file-complexity-rust", "complexity 34 > 25")),
             b.build(&parts("parameter-object", "5 parameters travel together")),
+            b.build(&parts(
+                "lost-error-cause-rust",
+                "`.map_err` discards the source error",
+            )),
+            b.build(&parts(
+                "bulk-fetch-linear-scan-rust",
+                "everything is fetched, then searched",
+            )),
+            b.build(&parts(
+                "table-driven-test-candidate-rust",
+                "3 tests differ only in literals",
+            )),
         ]
     }
 

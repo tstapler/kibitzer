@@ -7,7 +7,7 @@
 //! (ATFD) *or* look internally fragmented (TCC) for perfectly ordinary reasons, but all
 //! three at once is a much stronger God Class signal (PMD's `GodClassRule`, iPlasma).
 //!
-//! Go-only for v1 — see [`GodClassChecker`]'s doc comment for the full scope/ceiling
+//! Go here, Rust in `rust_cohesion`; see [`GodClassChecker`]'s doc comment for the full scope/ceiling
 //! list, especially ATFD's syntactic-type-only detection. ATFD's `pkg.Foo`-qualified
 //! locals resolve cross-package via `ArchModel::file_import_aliases`; same-package
 //! resolution needed no such step in the first place.
@@ -96,6 +96,15 @@ impl ArchModelChecker for GodClassChecker {
             .packages
             .values()
             .flat_map(|pkg| god_class_findings_for_package(pkg, model))
+            .chain(crate::rust_cohesion::god_class(
+                model,
+                &crate::rust_cohesion::GodClassLimits {
+                    wmc: WMC_THRESHOLD,
+                    atfd: ATFD_THRESHOLD,
+                    tcc: TCC_THRESHOLD,
+                    min_methods: GOD_CLASS_MIN_METHODS,
+                },
+            ))
             .collect()
     }
 }
@@ -156,6 +165,7 @@ fn god_class_findings_for_package(pkg: &PackageNode, model: &ArchModel) -> Vec<A
                 return None;
             }
             Some(ArchFinding {
+                related_files: Vec::new(),
                 file: None,
                 line: None,
                 message: format!(

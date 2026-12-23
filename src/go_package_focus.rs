@@ -136,6 +136,7 @@ impl ArchModelChecker for GoPackageFocusChecker {
                 let message = render::render(&report);
                 let (file, line) = report.anchor.take().unzip();
                 ArchFinding {
+                    related_files: Vec::new(),
                     file,
                     line,
                     message,

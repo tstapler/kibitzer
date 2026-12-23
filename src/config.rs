@@ -405,25 +405,70 @@ pub(crate) fn nearest_name<'a>(name: &str, candidates: &'a [String]) -> Option<&
         .map(|(k, _)| k)
 }
 
+/// Warnings for top-level keys `Config` ignores. A misspelt opt-out such as `allow_write_tool`
+/// would otherwise leave the feature it meant to disable on.
+fn unknown_key_warnings(unknown: &[String], source: Option<&Path>) -> Vec<String> {
+    let location = source.map_or_else(
+        || ".kibitzer/inspect.json".to_string(),
+        |p| p.display().to_string(),
+    );
+    let valid = valid_top_level_keys();
+    unknown
+        .iter()
+        .map(|key| {
+            let hint = nearest_name(key, &valid)
+                .map(|n| format!("; did you mean \"{n}\"?"))
+                .unwrap_or_default();
+            format!("warning: {location} has unknown key \"{key}\", which is ignored{hint}")
+        })
+        .collect()
+}
+
+/// Every top-level key `Config` accepts, taken from its schema so a new field can't be missed.
+fn valid_top_level_keys() -> Vec<String> {
+    let schema = serde_json::to_value(schemars::schema_for!(Config)).unwrap_or_default();
+    schema["properties"]
+        .as_object()
+        .map(|p| p.keys().cloned().collect())
+        .unwrap_or_default()
+}
+
+/// Top-level keys of `raw` that `Config` doesn't define; `$schema` (editor hint) is allowed.
+fn find_unknown_keys(raw: &serde_json::Value) -> Vec<String> {
+    let valid = valid_top_level_keys();
+    raw.as_object()
+        .map(|o| {
+            o.keys()
+                .filter(|k| *k != "$schema" && !valid.contains(k))
+                .cloned()
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// `warning:` lines for check names in `config` that match nothing (policy item 8): a typo'd
 /// `disabled` entry or `checker`/`architecture_checker` would otherwise be a silent no-op.
 /// A `Planned` Rust sibling name is known-but-unbuilt and gets its own wording.
 pub fn unknown_name_warnings(config: &Config) -> Vec<String> {
+    name_warnings(config, &crate::rust_parity::planned_sibling_names())
+}
+
+fn name_warnings(config: &Config, planned: &[&str]) -> Vec<String> {
     let known = known_check_names();
-    let planned = crate::rust_parity::planned_sibling_names();
     let mut named: Vec<&str> = config.disabled.iter().map(String::as_str).collect();
     for c in &config.checks {
         named.extend(c.checker.as_deref());
         named.extend(c.architecture_checker.as_deref());
     }
-    let mut out: Vec<String> = Vec::new();
+    let mut out: Vec<String> =
+        unknown_key_warnings(&config.unknown_keys, config.source_path.as_deref());
     for name in named {
         let line = if known.iter().any(|k| k == name) {
             continue;
         } else if planned.contains(&name) {
             format!(
                 "warning: .kibitzer/inspect.json names \"{name}\", which is planned for Rust (see {}) and not built yet; it has no effect",
-                crate::rust_parity::UMBRELLA_REF
+                crate::rust_parity::planned_issue(name).unwrap_or("the Rust parity docs")
             )
         } else {
             let hint = nearest_name(name, &known)
@@ -537,6 +582,15 @@ pub struct Config {
     /// `--notes` flag and the MCP `notes` parameter override it.
     #[serde(default)]
     pub notes: Option<NotesMode>,
+    /// Top-level keys in the file that `Config` doesn't define (a typo like `allow_write_tool`),
+    /// filled in by [`read_config`] and reported by [`unknown_name_warnings`].
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub unknown_keys: Vec<String>,
+    /// The file [`read_config`] loaded, so warnings name the real path (legacy or `--config`).
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub source_path: Option<PathBuf>,
 }
 
 /// Verbosity of the Rust coverage notes (Story 1.8, policy item 3).
@@ -795,7 +849,7 @@ pub fn find_config(start: &Path) -> Result<Option<(Config, PathBuf)>> {
 pub fn read_config(path: &Path) -> Result<Config> {
     let raw =
         std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
-    let config: Config = serde_json::from_str(&raw).with_context(|| {
+    let mut config: Config = serde_json::from_str(&raw).with_context(|| {
         format!(
             "parsing {} (kibitzer {}, resolved from {})",
             path.display(),
@@ -805,6 +859,10 @@ pub fn read_config(path: &Path) -> Result<Config> {
                 .unwrap_or_else(|_| "<unknown>".to_string())
         )
     })?;
+    config.unknown_keys = serde_json::from_str(&raw)
+        .map(|v| find_unknown_keys(&v))
+        .unwrap_or_default();
+    config.source_path = Some(path.to_path_buf());
     validate(&config, path)?;
     Ok(config)
 }
@@ -1025,8 +1083,13 @@ fn core_checks() -> Vec<Check> {
                 "**/*.rs",
                 "**/*.sh",
                 "**/*.bash",
-                // Vendored web-platform-tests: 94% of servo's findings, none actionable.
-                "!**/tests/wpt/**",
+                // Vendored web-platform-tests, by servo/deno layout (94% of servo's findings,
+                // none actionable); a project's own `tests/wpt` stays in scope.
+                "!**/tests/wpt/tests/**",
+                "!**/tests/wpt/mozilla/tests/**",
+                "!**/tests/wpt/webgl/**",
+                "!**/tests/wpt/webgpu/**",
+                "!**/tests/wpt/suite/**",
             ],
         ),
     ]
@@ -1049,13 +1112,8 @@ fn hierarchy_checks() -> Vec<Check> {
 /// Rust-specific and Rust-ported checks (docs/rust-parity.md).
 fn rust_checks() -> Vec<Check> {
     vec![
-        native_check("test-no-assertion-rust", Severity::Advisory, &["**/*.rs"]),
-        native_check("primitive-obsession-rust", Severity::Advisory, &["**/*.rs"]),
         native_check("file-complexity-rust", Severity::Advisory, &["**/*.rs"]),
-        native_check("sentinel-return-rust", Severity::Advisory, &["**/*.rs"]),
         native_check("rust-ignored-error", Severity::Advisory, &["**/*.rs"]),
-        native_check("rust-error-context", Severity::Advisory, &["**/*.rs"]),
-        native_check("split-loop-rust", Severity::Advisory, &["**/*.rs"]),
     ]
 }
 
@@ -1313,6 +1371,8 @@ fn overlay_local(defaults: Vec<Check>, local: Config) -> Config {
         disabled: local.disabled,
         allow_write_tools: local.allow_write_tools,
         notes: local.notes,
+        unknown_keys: local.unknown_keys,
+        source_path: local.source_path,
     }
 }
 
@@ -1370,6 +1430,8 @@ pub fn find_effective_config_with(
                 disabled: Vec::new(),
                 allow_write_tools: None,
                 notes: None,
+                unknown_keys: Vec::new(),
+                source_path: None,
             },
             start_dir(start),
             ConfigSource::Defaults,
@@ -1394,9 +1456,12 @@ mod tests {
         );
         let far = unknown_name_warnings(&cfg(r#"{"disabled": ["zzzzzzzz"]}"#));
         assert!(!far[0].contains("did you mean"));
-        let planned =
-            unknown_name_warnings(&cfg(r#"{"disabled": ["bulk-fetch-linear-scan-rust"]}"#));
+        let planned = name_warnings(
+            &cfg(r#"{"disabled": ["not-yet-built-rust"]}"#),
+            &["not-yet-built-rust"],
+        );
         assert!(planned[0].contains("planned for Rust") && !planned[0].contains("unknown"));
+        assert!(planned[0].contains("(see the Rust parity docs)") && !planned[0].contains("#184"));
         assert!(
             unknown_name_warnings(&cfg(r#"{"disabled": ["rust-file-size", "lcom"]}"#)).is_empty()
         );
@@ -1823,6 +1888,34 @@ mod tests {
             "tests/wpt/tests/FileAPI/a.js",
             &check.scope
         ));
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn default_checks_should_KeepUserOwnWpt_When_CrossFileDuplicateScoped() {
+        let check = default_checks()
+            .into_iter()
+            .find(|c| c.name == "duplicate-code-cross-file")
+            .unwrap();
+        for own in [
+            "tests/wpt/runner/a.rs",
+            "tests/wpt/helpers.js",
+            "wpt/tests/a.js",
+        ] {
+            assert!(crate::glob::matches_scope(own, &check.scope), "{own}");
+        }
+        for vendored in [
+            "tests/wpt/mozilla/tests/a.js",
+            "tests/wpt/webgl/tests/a.js",
+            "tests/wpt/webgpu/tests/a.ts",
+            "tests/wpt/suite/dom/a.js",
+            "ext/tests/wpt/suite/a.js",
+        ] {
+            assert!(
+                !crate::glob::matches_scope(vendored, &check.scope),
+                "{vendored}"
+            );
+        }
     }
 
     #[test]
@@ -2406,6 +2499,75 @@ mod tests {
             config.affected.extra_bail_out_globs,
             vec!["proto/**".to_string()]
         );
+    }
+
+    #[test]
+    fn read_config_warns_on_unknown_top_level_key_with_suggestion() {
+        let dir = tmp_dir("unknown-key");
+        let path = dir.join("inspect.json");
+        std::fs::write(
+            &path,
+            r#"{"$schema": "x", "allow_write_tool": false, "zzzzzzzz": 1, "notes": "off"}"#,
+        )
+        .unwrap();
+        let config = read_config(&path).unwrap();
+        std::fs::remove_dir_all(&dir).ok();
+        let warnings = unknown_name_warnings(&config);
+        assert_eq!(warnings.len(), 2, "{warnings:?}");
+        assert!(
+            warnings[0].contains("\"allow_write_tool\"")
+                && warnings[0].contains("did you mean \"allow_write_tools\"?"),
+            "{warnings:?}"
+        );
+        assert!(
+            warnings[1].contains("\"zzzzzzzz\"") && !warnings[1].contains("did you mean"),
+            "{warnings:?}"
+        );
+    }
+
+    #[test]
+    fn unknown_key_warning_names_the_legacy_config_path() {
+        let dir = tmp_dir("unknown-key-legacy");
+        std::fs::create_dir_all(dir.join(".claude")).unwrap();
+        let path = dir.join(".claude/inspect.json");
+        std::fs::write(&path, r#"{"allow_write_tool": false}"#).unwrap();
+        let (config, _) = find_config(&dir).unwrap().unwrap();
+        std::fs::remove_dir_all(&dir).ok();
+        let warnings = unknown_name_warnings(&config);
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(
+            warnings[0].contains(".claude/inspect.json") && !warnings[0].contains(".kibitzer/"),
+            "{warnings:?}"
+        );
+    }
+
+    #[test]
+    fn unknown_key_warning_names_the_explicit_config_path() {
+        let dir = tmp_dir("unknown-key-explicit");
+        let path = dir.join("custom-config.json");
+        std::fs::write(&path, r#"{"zzzzzzzz": 1}"#).unwrap();
+        let config = read_config(&path).unwrap();
+        std::fs::remove_dir_all(&dir).ok();
+        let warnings = unknown_name_warnings(&config);
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(
+            warnings[0].contains("custom-config.json") && !warnings[0].contains(".kibitzer/"),
+            "{warnings:?}"
+        );
+    }
+
+    #[test]
+    fn read_config_is_quiet_when_every_key_is_known() {
+        let dir = tmp_dir("known-keys");
+        let path = dir.join("inspect.json");
+        std::fs::write(
+            &path,
+            r#"{"checks": [], "architecture": {}, "affected": {}, "disabled": [], "allow_write_tools": true, "notes": "off"}"#,
+        )
+        .unwrap();
+        let config = read_config(&path).unwrap();
+        std::fs::remove_dir_all(&dir).ok();
+        assert!(unknown_name_warnings(&config).is_empty());
     }
 
     #[test]

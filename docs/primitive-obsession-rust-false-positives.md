@@ -1,5 +1,9 @@
 # primitive-obsession-rust: backtest and known false positives
 
+**Opt-in (off by default)**: enable with `kibitzer check enable primitive-obsession-rust`. It shipped default-on in
+Epic 1 and was demoted on 2026-12-22 under ADR-006 (n >= 30 across >= 2 repos, Wilson 95% upper
+bound <= 40%): 2 false of 11 findings; the sample is under 30.
+
 Advisory, `**/*.rs`. The Go checker flags parameter piles; the Rust analogue flags a named-field
 struct whose fields are **all** raw primitives (`String`, integers, floats, `bool`, `char`) with
 at least 3 fields, at least 2 distinct types, **two or more `String` fields** (easy to swap at a

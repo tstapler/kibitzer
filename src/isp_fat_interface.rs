@@ -195,6 +195,7 @@ fn build_findings(
                 return None;
             }
             Some(ArchFinding {
+                related_files: Vec::new(),
                 file: None,
                 line: None,
                 message: format!(

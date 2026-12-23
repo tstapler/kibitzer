@@ -876,8 +876,27 @@ pub(crate) fn resolve_field_access_edges(
     struct_fields: &HashMap<(String, String), std::collections::HashSet<String>>,
     raw_sites: &[RawFieldAccessSite],
 ) -> Vec<FieldAccessEdge> {
+    let mut packages_by_type: HashMap<&str, Vec<&str>> = HashMap::new();
+    for (package, ty) in struct_fields.keys() {
+        packages_by_type.entry(ty).or_default().push(package);
+    }
     raw_sites
         .iter()
+        // A Rust `impl` may sit in another module than its struct: fall back to the only
+        // struct of that name.
+        .map(|site| {
+            let mut site = site.clone();
+            let own = (site.package_path.clone(), site.receiver_type.clone());
+            if site.file.extension().is_some_and(|e| e == "rs")
+                && !struct_fields.contains_key(&own)
+                && let Some([only]) = packages_by_type
+                    .get(site.receiver_type.as_str())
+                    .map(Vec::as_slice)
+            {
+                site.package_path = only.to_string();
+            }
+            site
+        })
         .filter(|site| {
             struct_fields
                 .get(&(site.package_path.clone(), site.receiver_type.clone()))
@@ -1440,6 +1459,37 @@ mod tests {
         let got = resolve_promoted_field_accesses(&names, &edges, &[site]);
         assert_eq!(got.len(), 1);
         assert_eq!(got[0].to, "pkg::B.N");
+    }
+
+    fn rust_field_access_targets(structs: &[&str]) -> Vec<String> {
+        let op = "impl S { fn f(&self) -> u8 { self.n } }\n";
+        let mut files = vec![(PathBuf::from("/repo/src/ops/a.rs"), op.to_string())];
+        for dir in structs {
+            let path = PathBuf::from(format!("/repo/src/{dir}/t.rs"));
+            files.push((path, "pub struct S { n: u8 }\n".to_string()));
+        }
+        let graph = crate::import_graph::ImportGraph::default();
+        let prune = PruneConfig {
+            include_private: true,
+        };
+        let model = build_model(Path::new("/repo"), &files, &graph, &prune).unwrap();
+        model.field_accesses.iter().map(|a| a.to.clone()).collect()
+    }
+
+    #[test]
+    fn rust_impl_in_another_module_reaches_the_only_struct_of_that_name() {
+        let found = rust_field_access_targets(&["types"]);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(
+            found[0].contains("types") && found[0].ends_with("::S.n"),
+            "{found:?}"
+        );
+    }
+
+    #[test]
+    fn rust_impl_in_another_module_is_dropped_when_the_struct_name_is_ambiguous() {
+        let found = rust_field_access_targets(&["types", "other"]);
+        assert!(found.is_empty(), "{found:?}");
     }
 
     #[test]

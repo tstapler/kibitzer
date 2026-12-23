@@ -1,5 +1,8 @@
 # rust-ignored-error: backtest and known false positives
 
+**On by default.** ADR-006 bar (n >= 30 across >= 2 repos, Wilson 95% upper bound <= 40%): 5 false of
+52 sampled findings, upper bound 20.6% (ripgrep and servo; the exclusion rules were derived from part of this sample). Judged by the check's author, not independently.
+
 Advisory, `**/*.rs`. Two shapes in non-test code (`#[cfg(test)]`, `#[test]`, and files under
 `tests/`, `benches/`, `examples/` are skipped):
 
