@@ -21,7 +21,7 @@ Builds `master` (a detached worktree under `~/.cache/kibitzer-arch-model-backtes
 
 Verdicts: `output: identical` is byte equality. `identical (canonical; byte order differs)` means the sorted symbol, edge and counter sets are equal but the bytes are not.
 
-**Finding: export is not byte-deterministic on every repo.** Two runs of the *same* binary on stapler-squad and kubernetes produce different bytes but equal canonical sets (ripgrep, deno and servo are byte-identical run to run). The likely cause (INFERRED, not isolated) is `ArchModel::file_import_aliases`, a `BTreeMap<PathBuf, HashMap<..>>` whose inner `HashMap` serializes in random order (`src/arch_model.rs`, `file_import_aliases`). Story 2.2.2's "byte-identical export" criterion cannot hold on Go repos until that serialization is ordered, or the criterion has to be "canonical-identical". Raised for the owner; no code changed here.
+**Finding: export is not byte-deterministic on every repo.** Two runs of the *same* binary on stapler-squad and kubernetes produce different bytes but equal canonical sets (ripgrep, deno and servo are byte-identical run to run). The likely cause (INFERRED, not isolated) is `ArchModel::file_import_aliases`, a `BTreeMap<PathBuf, HashMap<..>>` whose inner `HashMap` serializes in random order (`src/arch_model.rs`, `file_import_aliases`). Story 2.2.2's "byte-identical export" criterion cannot hold on Go repos until that serialization is ordered, or the criterion has to be "canonical-identical". Raised for the owner; no code changed in Epic 1. Superseded: cause confirmed and fixed in Story 2.2.3 (see the byte-determinism entry below).
 
 ## Baselines (Task 1.1.1b)
 
@@ -119,10 +119,10 @@ On every repo the `--others` listing is the larger term for the large repos once
 
 ## Open items
 
-- Owner sign-off on the WORKING values above (Task 1.3.1a), and a decision on the byte-determinism finding.
+- Owner sign-off on the WORKING values above (Task 1.3.1a). The byte-determinism finding is superseded by Story 2.2.3 (fixed).
 - Hook end-to-end p50/p95/p99 and the daemon-side component: measured by `scripts/arch-oracle-replay.sh --hook-path` once Task 2.1.1e exists.
 - Cold-cache sweep numbers (needs root or a fresh boot).
-- Incidence count (Story 1.5.1) is another worker's and not recorded here.
+- Incidence count (Story 1.5.1): recorded in `project_plans/arch-model-incremental/implementation/progress/incidence.md` and ADR-004 (2 of 587 resolved edits).
 
 ## Story 5.0.1 pre-registration (Task 5.0.1a)
 
@@ -191,11 +191,11 @@ The "no unresolved call edge" gate fails 96 percent of feature-envy findings (63
 
 | Candidate | n | TP | FP | FP rate | One-sided 95% upper bound | Findings per 50 edits (transcript replay) | Verdict |
 |---|---|---|---|---|---|---|---|
-| 1. feature-envy shipped | 32 | 0 | 32 | 100% | 100% | 0 (0 of 1,153 snapshots; single-file replay cannot see cross-file signals) | fails viability |
-| 2. prototype gates | 29 (whole pool) | 1 | 28 | 96.6% | 99.8% | at most candidate 1's, 0 | fails; n < 32 |
-| 2b. stricter rung | 13 (whole pool) | 1 | 12 | 92.3% | 99.6% | at most 0 | fails; n < 64 |
+| 1. feature-envy shipped | 32 | 0 | 32 | 100% | 100% | n/a (single-file replay; 0 of 1,153 snapshots, cannot see cross-file signals) | fails viability |
+| 2. prototype gates | 29 (whole pool) | 1 | 28 | 96.6% | 99.8% | n/a (single-file replay) | fails; n < 32 |
+| 2b. stricter rung | 13 (whole pool) | 1 | 12 | 92.3% | 99.6% | n/a (single-file replay) | fails; n < 64 |
 | 3. unreferenced-private-symbol | 32 | 7 | 25 | 78.1% | 89.3% | 0.22 (5 new findings) to 0.56 (13 incl. pre-existing) | fails viability |
-| 4. single-call-site-delegation | 32 | 1 | 31 | 96.9% | 99.8% | 0 | fails viability |
+| 4. single-call-site-delegation | 32 | 1 | 31 | 96.9% | 99.8% | n/a (single-file replay) | fails viability |
 
 Viability screen (pre-registered): at most 9 FP of 32 (30 percent). No candidate came within 15 FP of it, so no candidate went to the held-out sample, and **the held-out repos (`prometheus/prometheus`, `etcd-io/etcd`, `traefik/traefik`, `tailscale/tailscale`, `minio/minio`, `containerd/containerd`, `go-gitea/gitea`, `rclone/rclone`, `syncthing/syncthing`) were never run**. Number of candidates tried: 4 (5 rungs).
 
@@ -211,7 +211,7 @@ Candidate 3 write-time evidence (transcript replay, single-file model, `--only-n
 
 - Go only; TS/JS and Rust were not measured (Rust has no call edges, TS/JS candidates were dominated by minified files).
 - One reviewer, one pass; the independent-judge protocol was not run (Deviation 5).
-- The transcript replay builds the model from one reconstructed file, so candidates 1, 2 and 4 cannot fire there; "0 per 50 edits" is absence of signal, not evidence of low noise.
+- The transcript replay builds the model from one reconstructed file, so candidates 1, 2 and 4 cannot fire there; "0 per 50 edits" would be absence of signal, not evidence of low noise.
 - Triage permalinks are pinned to the clone commits above; the clones are shallow and must not be re-pulled before the records are re-read.
 
 ## Single-parse `FileFacts` and `assemble` (Stories 2.2.1 and 2.2.2)
@@ -232,7 +232,7 @@ Gates (Story 1.3.1, plan Story 2.2.1): wall at most base x 1.05 and peak RSS at 
 
 Explanation of the faster, smaller head (INFERRED from the code diff, not separately profiled): the old Go/JS/Java/Python/Rust import-graph builders kept every parsed tree and source of a language alive until their second pass, then `build_model` parsed everything again and cloned the raw call-site vector, the field-access site vector and `import_graph.edges`. The new path parses once, drops each tree after extraction, moves the vectors, and clones the call sites only when a SCIP overlay needs them. Wall time falls because the import-graph parse is gone.
 
-Byte-identity clarification (coordinator, Epic 1 gap 3): the export is not byte-deterministic on Go repos (two runs of the pre-change binary differ in bytes but are canonically equal), so the pure-refactor proof is (a) canonical equality on all five repos and (b) byte equality where the pre-change export is itself deterministic (ripgrep, deno, servo and the five fixtures: verdict `identical` with no "byte order differs" note). The cause is probably the inner `HashMap` of `file_import_aliases` (INFERRED); it is an output change owned by Story 2.2.3 and is not fixed here.
+Byte-identity clarification (coordinator, Epic 1 gap 3): the export is not byte-deterministic on Go repos (two runs of the pre-change binary differ in bytes but are canonically equal), so the pure-refactor proof is (a) canonical equality on all five repos and (b) byte equality where the pre-change export is itself deterministic (ripgrep, deno, servo and the five fixtures: verdict `identical` with no "byte order differs" note). The cause is probably the inner `HashMap` of `file_import_aliases` (INFERRED); it is an output change owned by Story 2.2.3 (fixed there; superseded).
 
 Deviations from plan.md, with reasons:
 
@@ -267,7 +267,7 @@ No section has a set difference in any run: no tie-case value changed (`struct_f
 
 Attribution: every difference is the old `PathBuf` component-wise order versus bytewise `PathOrder` reaching the edge `Vec`s (pass 5, `call_edges`/`field_accesses`/`type_edges`), the `import_edges` `Vec` (pass 7) and `files_with_parse_errors` (an eighth order-dependent `Vec`, not in ADR-002's list of seven; it follows the same file order). Evidence is the inversion counts above (zero set differences, order changes only where the two comparators disagree, ripgrep's output unaffected despite 10 inversions because none of them reorders anything it emits), not a per-edge trace.
 
-Unit coverage: `src/arch_model_oracle.rs` `oracle_should_agree_on_path_order_when_inputs_permuted_or_untracked_file_added` and six `path_order_should_*` tests (cfg twin field types, differing package names, type vs interface by_package kind, differing embeds, `foo.go` vs `foo/x.go`, untracked-to-tracked move). Removing the sort fails 7 of 12 oracle tests.
+Unit coverage: `src/arch_model_oracle.rs` `oracle_should_agree_on_path_order_when_inputs_permuted_or_untracked_file_added` and six `path_order_should_*` tests (cfg twin field types, differing package names, type vs interface by_package kind, differing embeds, `foo.go` vs `foo/x.go`, untracked-to-tracked move). Mutation check: removing the `PathOrder` sort in `build_model_from_files_mode` fails 5 oracle tests and replacing the comparator fails 1; removing the sort inside `assemble` alone fails none of them, because every oracle entry point already sorts. `assemble_should_equal_sorted_input_result_when_facts_arrive_reversed` covers that sort and fails with it removed. `export_should_serialize_file_import_aliases_in_key_order_when_a_file_has_many_aliases` covers the alias serializer (the fixtures have at most one alias per file) and fails with `serialize_with` removed.
 
 Timing (single run, gates not enforced here): clean wall ratio 0.90 (ripgrep), 0.98, 0.91 (servo), 1.03 (deno), 0.90 (kubernetes); with untracked 0.94, 1.12 (stapler-squad), 0.92, 1.15 (deno), 1.04. The 1.12 and 1.15 are single-run noise candidates and are not re-measured.
 

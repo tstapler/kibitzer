@@ -16,6 +16,10 @@
 # Usage: scripts/arch-incidence-count.sh [transcripts-dir] [path-to-kibitzer]
 set -euo pipefail
 
+case "${1:-}" in
+  -h | --help) sed -n 2,16p "$0"; exit 0 ;;
+esac
+
 TDIR="${1:-$HOME/.claude/projects}"
 KIB="${2:-$(dirname "$0")/../target/release/kibitzer}"
 [ -x "$KIB" ] || { echo "kibitzer binary not found: $KIB" >&2; exit 2; }

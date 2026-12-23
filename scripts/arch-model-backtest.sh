@@ -14,6 +14,9 @@
 # ARCH_ENFORCE_GATES=1 (also exit 1 on wall time or peak RSS over base x ARCH_GATE, default 1.05).
 set -euo pipefail
 
+case "${1:-}" in
+  -h | --help) sed -n 2,13p "$0"; exit 0 ;;
+esac
 [ $# -ge 1 ] || { sed -n 2,13p "$0"; exit 2; }
 
 ROOT=$(git rev-parse --show-toplevel)

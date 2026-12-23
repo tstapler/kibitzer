@@ -977,7 +977,7 @@ Highest-risk story: **3.1.1** (apply core: incoming-edge exactness under shared 
 
 ## Effort estimate
 
-Basis: bands and weights INFERRED; recalibrate after the first implementer run. Task classes from [ESTIMATION.md](/home/tstapler/dotfiles/.claude/skills/sdd/skills/ESTIMATION.md): XS 20k, S 55k, M 130k raw tokens (band midpoints). CU = raw x 0.9, assuming about 12 percent output and the rest mostly cached reads (0.88 x 0.37 + 0.12 x 5 = 0.93, rounded down). The last column applies the x1.75 verification multiplier (spec and quality review per story, `6-verify` layers, CI reruns).
+Basis: bands and weights INFERRED; recalibrate after the first implementer run. Task classes from [ESTIMATION.md](~/dotfiles/.claude/skills/sdd/skills/ESTIMATION.md): XS 20k, S 55k, M 130k raw tokens (band midpoints). CU = raw x 0.9, assuming about 12 percent output and the rest mostly cached reads (0.88 x 0.37 + 0.12 x 5 = 0.93, rounded down). The last column applies the x1.75 verification multiplier (spec and quality review per story, `6-verify` layers, CI reruns).
 
 | Story | Tasks | Classes | Raw tokens | Est. CU | With verification | Wall-clock blocker |
 |---|---|---|---|---|---|---|

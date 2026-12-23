@@ -42,14 +42,14 @@ Full method, per-repo volumes, deviations and gaps are in `docs/arch-model-incre
 
 | Candidate | n | TP | FP | FP rate | One-sided 95% upper bound | Findings per 50 edits (replay) |
 |---|---|---|---|---|---|---|
-| 1. feature-envy as shipped | 32 of 666 | 0 | 32 | 100% | 100% | 0 |
-| 2. + write-mode gates (prototype) | 29 (whole pool, n < 32) | 1 | 28 | 96.6% | 99.8% | 0 |
-| 2b. stricter rung (5:1, zero unresolved) | 13 (whole pool, n < 64) | 1 | 12 | 92.3% | 99.6% | 0 |
+| 1. feature-envy as shipped | 32 of 666 | 0 | 32 | 100% | 100% | n/a (single-file replay) |
+| 2. + write-mode gates (prototype) | 29 (whole pool, n < 32) | 1 | 28 | 96.6% | 99.8% | n/a (single-file replay) |
+| 2b. stricter rung (5:1, zero unresolved) | 13 (whole pool, n < 64) | 1 | 12 | 92.3% | 99.6% | n/a (single-file replay) |
 | 3. `unreferenced-private-symbol` | 32 of 330 (Go) | 7 | 25 | 78.1% | 89.3% | 0.22 to 0.56 |
-| 4. `single-call-site-delegation` | 32 of 1,263 (Go) | 1 | 31 | 96.9% | 99.8% | 0 |
+| 4. `single-call-site-delegation` | 32 of 1,263 (Go) | 1 | 31 | 96.9% | 99.8% | n/a (single-file replay) |
 
 - The write-mode gates keep 29 of 666 feature-envy findings (4.4 percent); 637 fail "no unresolved call edge". The stricter rung keeps 13 and cannot reach the required n = 64: reported as unable to produce a usable volume, not cleared. Even the 13 are 12 FP.
-- Findings per 50 edits is 0 for candidates 1, 2, 2b and 4 only because the transcript replay builds a one-file model; it is not evidence of low noise. Candidate 3 fires 0.22 (new findings) to 0.56 per 50 edits, and its write-time sample is 1 VERIFIED FP plus 4 UNVERIFIED.
+- Findings per 50 edits is n/a for candidates 1, 2, 2b and 4 because the transcript replay builds a one-file model; it is not evidence of low noise. Candidate 3 fires 0.22 (new findings) to 0.56 per 50 edits, and its write-time sample is 1 VERIFIED FP plus 4 UNVERIFIED.
 - Candidate 3 is dead-code detection, not placement advice. Its 7 true positives are dead test helpers; most of its false positives are callers in generated code. It does not clear the bar either, so the "only non-placement check survives" branch does not arise.
 - Caveats: single reviewer, Go only, `needs_discussion` counted as FP (flipping all of them to TP does not bring any candidate near 30 percent). Candidate 1's result agrees with the earlier project's 87.5 to 93.75 percent.
 
