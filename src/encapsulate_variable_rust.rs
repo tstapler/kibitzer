@@ -5,7 +5,8 @@
 //! Rust-specific narrowing (`docs/go-encapsulate-variable-false-positives.md`): only plain
 //! assignments count (`&mut x.f` is the disjoint-borrow idiom), the receiver must be a function
 //! parameter typed `T`/`&mut T` (a local the function built is initialisation), the struct must
-//! have a `&mut self` method somewhere (else it is plain data), its name must be unique in the
+//! have an inherent (non-trait) `&mut self` method somewhere (`Drop::drop`/`Iterator::next` do not
+//! count; else it is plain data), its name must be unique in the
 //! repo, and writes inside its own `impl` blocks are skipped. Known ceilings: receivers that are
 //! not parameters (closure args, `for` bindings, call results) are not seen, and a parameter name
 //! rebound anywhere in the body (`let` without self-reference, `for`, closure, `match`) is dropped; `pub(crate)` fields
@@ -105,6 +106,7 @@ fn collect_decls(
         RustKind::StructItem if prod.is_production(node) => record_struct(f, node, decls),
         RustKind::ImplItem if prod.is_production(node) => {
             if let Some(ty) = node.child_by_field_name("type")
+                && node.child_by_field_name("trait").is_none()
                 && impl_has_mut_self_method(node, &f.source)
             {
                 mutators.insert(base_type_name(ty, &f.source));
@@ -507,6 +509,23 @@ mod tests {
             )
             .is_empty()
         );
+    }
+
+    #[test]
+    fn silent_when_the_only_mut_self_method_is_a_trait_impl() {
+        for trait_impl in [
+            "impl Drop for Account { fn drop(&mut self) {} }",
+            "impl Iterator for Account { type Item = i64; fn next(&mut self) -> Option<i64> { None } }",
+        ] {
+            let account = format!("pub struct Account {{ pub balance: i64 }}\n{trait_impl}\n");
+            assert!(
+                writes(
+                    &account,
+                    &other("pub fn a(x: &mut Account) { x.balance = 1; }")
+                )
+                .is_empty()
+            );
+        }
     }
 
     #[test]

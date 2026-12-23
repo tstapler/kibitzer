@@ -19,7 +19,7 @@ A Rust project gets these checks with no configuration, because their scope incl
 - `duplicate-code` and `duplicate-code-cross-file`: repeated function bodies, in one file or across files.
 - `inline-ignore`: malformed or unknown `kibitzer:ignore` directives.
 - `file-complexity-rust` and `rust-ignored-error`: the Rust ports of the Go checks of the same family.
-- `go-encapsulate-variable`: a plain-`pub` field assigned from another file (module) through a parameter, for a struct that has its own `&mut self` methods.
+- `go-encapsulate-variable`: a plain-`pub` field assigned from another file (module) through a parameter, for a struct that has its own inherent (non-trait) `&mut self` methods; `Drop`/`Iterator` impls do not count.
 - `api-compat-rust`: breaking changes to public Rust API between a file's base and edited version.
 - `feature-envy-rust`: a method that reads another struct's fields far more than its own (whole-repo, batch run; see [feature-envy-false-positives](feature-envy-false-positives.md)).
 - `remove-middle-man-rust`: a type whose inherent methods nearly all forward to one field

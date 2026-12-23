@@ -83,7 +83,7 @@ suffix for record types (`Entry`) and/or a package-scope exemption for builder p
 `src/encapsulate_variable_rust.rs`, same check name and `kibitzer:ignore encapsulate-variable`
 directive, same `DTO_SUFFIXES`. Module = file. Mechanism, all syntactic:
 
-- The declaring struct has at least one plain-`pub` named field, a `&mut self` method in some `impl`,
+- The declaring struct has at least one plain-`pub` named field, an inherent (non-trait) `&mut self` method in some `impl` (Rust arm: `Drop::drop`, `Iterator::next` etc. do not count),
   and a name unique in the repo (so there is no module resolution to guess at).
 - A function **parameter** typed `T`, `&T` or `&mut T` is assigned to (`x.f = v`, `x.f += v`,
   `x.f[i] = v`, `x.f.g = v`) from a different file than the one declaring `T`, outside `T`'s own `impl`.
@@ -126,6 +126,7 @@ Unit tests in `src/encapsulate_variable_rust.rs` and `tests/encapsulate_variable
 | casbin/casbin (Go arm unchanged) | 0, matching run 3 above |
 
 The three Rust repos hold 2812 `.rs` files together. Re-run after the shadowing/generics fix: identical counts (0 / 1 / 10).
+Re-run after restricting the mutator gate to inherent impls (trait `&mut self` methods such as `Drop::drop` no longer count): identical counts again (0 / 1 / 10), so none of the 11 findings depended on a trait-only mutator.
 
 ripgrep, servo and deno have been through code review, so a low count is expected and is not
 evidence against the check. Author-triage of all 11 (read from the source, not independent):
