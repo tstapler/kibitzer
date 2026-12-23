@@ -92,7 +92,13 @@ fn is_test_support_path(path: &Path) -> bool {
 /// reads a test helper's type is test glue, not an envious member.
 fn is_test_support_target(dominant: &str) -> bool {
     let pkg_path = dominant.rsplit_once("::").map_or("", |(pkg, _)| pkg);
-    is_test_support_path(Path::new(pkg_path))
+    // Narrower than the source side: `spec` and `testing` name product packages too
+    // (go-openapi/spec, client-go/testing), so only unambiguous test directories count here.
+    Path::new(pkg_path).components().any(|c| {
+        c.as_os_str()
+            .to_str()
+            .is_some_and(|n| TEST_SUPPORT_DIRS.contains(&n) || matches!(n, "test" | "tests"))
+    })
 }
 
 pub struct FeatureEnvyChecker;
@@ -483,6 +489,29 @@ mod tests {
     }
 
     #[test]
+    fn skips_a_method_whose_dominant_target_lives_in_a_test_support_package() {
+        let findings = run("fe-tgt", "order.go", &go_source(3), |m| {
+            envious_setup(m);
+            // Same relationships, but the whole package now lives at `x/testutil`.
+            let mut pkg = m.packages.remove("pkg").unwrap();
+            pkg.path = "x/testutil".to_string();
+            for sym in &mut pkg.symbols {
+                sym.id = sym.id.replace("pkg::", "x/testutil::");
+            }
+            m.packages.insert("x/testutil".to_string(), pkg);
+            for e in &mut m.call_edges {
+                e.from = e.from.replace("pkg::", "x/testutil::");
+                e.to = e.to.replace("pkg::", "x/testutil::");
+            }
+            for e in &mut m.field_accesses {
+                e.from = e.from.replace("pkg::", "x/testutil::");
+                e.to = e.to.replace("pkg::", "x/testutil::");
+            }
+        });
+        assert!(findings.is_empty(), "got: {findings:?}");
+    }
+
+    #[test]
     fn still_flags_lookalike_directory_names() {
         for dir in ["testutility", "contestutil", "latest"] {
             let findings = run(
@@ -508,7 +537,13 @@ mod tests {
         ] {
             assert!(is_test_support_target(&format!("{pkg}::Cluster")), "{pkg}");
         }
-        for pkg in ["pkg", "k8s.io/api/core", "x/testutility"] {
+        for pkg in [
+            "pkg",
+            "k8s.io/api/core",
+            "x/testutility",
+            "github.com/go-openapi/spec",
+            "k8s.io/client-go/testing",
+        ] {
             assert!(!is_test_support_target(&format!("{pkg}::Cluster")), "{pkg}");
         }
         assert!(!is_test_support_target("Cluster"));

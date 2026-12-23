@@ -189,8 +189,8 @@ fn build_word_occurrence_counts(model: &ArchModel) -> HashMap<String, usize> {
             count_words(file, &mut counts);
         }
     }
-    // The model skips generated and unparsable files, but they still call private helpers
-    // (mocks, deepcopy, protobuf glue): count every source file next to a modelled one.
+    // The model skips generated, oversized and unparsable files, but they still call private
+    // helpers (mocks, deepcopy, protobuf glue): count every source file next to a modelled one.
     for dir in &dirs {
         let Ok(entries) = std::fs::read_dir(dir) else {
             continue;
