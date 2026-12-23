@@ -30,24 +30,40 @@ Managed by `kibitzer install`; edits between the markers are overwritten (`--no-
     )
 }
 
-/// Byte range of the block (start marker through end marker), `None` when absent. Errors on
-/// a half-written or duplicated block rather than guessing which text to replace.
+/// Byte offsets `(line_start, line_end_without_eol)` of every line that is exactly `marker`
+/// (an optional trailing `\r` allowed). Inline or prose mentions do not count.
+fn marker_lines(text: &str, marker: &str) -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
+    let mut pos = 0;
+    for line in text.split('\n') {
+        let content = line.strip_suffix('\r').unwrap_or(line);
+        if content == marker {
+            out.push((pos, pos + content.len()));
+        }
+        pos += line.len() + 1;
+    }
+    out
+}
+
+/// Byte range of the block (start marker line through end marker line), `None` when absent.
+/// Markers count only when alone on their line, so prose mentioning them is left untouched.
+/// Errors on a half-written or duplicated block rather than guessing which text to replace.
 fn find_block(text: &str) -> Result<Option<(usize, usize)>> {
-    let starts = text.matches(START).count();
-    let ends = text.matches(END).count();
-    match (starts, ends) {
-        (0, 0) => Ok(None),
-        (1, 1) => {
-            let s = text.find(START).expect("counted one start marker");
-            let e = text.find(END).expect("counted one end marker");
+    let starts = marker_lines(text, START);
+    let ends = marker_lines(text, END);
+    match (starts.as_slice(), ends.as_slice()) {
+        ([], []) => Ok(None),
+        ([(s, _)], [(_, e)]) => {
             if e < s {
                 bail!("kibitzer steering end marker precedes its start marker");
             }
-            Ok(Some((s, e + END.len())))
+            Ok(Some((*s, *e)))
         }
         _ => bail!(
-            "found {starts} start and {ends} end kibitzer steering markers; expected exactly one \
-             pair. Fix or delete them by hand"
+            "found {} start and {} end kibitzer steering markers on their own lines; expected \
+             exactly one pair. Fix or delete them by hand",
+            starts.len(),
+            ends.len()
         ),
     }
 }
@@ -192,6 +208,33 @@ mod tests {
     #[test]
     fn remove_without_a_block_is_none() {
         assert_eq!(remove("# Project\n").unwrap(), None);
+    }
+
+    #[test]
+    fn inline_marker_mentions_survive_install_and_uninstall_byte_for_byte() {
+        let original = format!("doc: {START} then {END} x\n\nuse `{START}` to open\n- {END}\n");
+        let installed = upsert(&original).unwrap();
+        assert!(installed.starts_with(&original));
+        assert!(installed.ends_with(&format!("{}\n", render_block())));
+        assert_eq!(remove(&installed).unwrap().unwrap(), original);
+        assert_eq!(remove(&original).unwrap(), None);
+    }
+
+    #[test]
+    fn inline_mentions_do_not_make_a_real_block_ambiguous() {
+        let text = format!("see {START} and {END}\n\n{}\n", render_block());
+        let out = upsert(&text).unwrap();
+        assert_eq!(out, text);
+        assert_eq!(
+            remove(&text).unwrap().unwrap(),
+            format!("see {START} and {END}\n")
+        );
+    }
+
+    #[test]
+    fn a_block_with_crlf_markers_is_found() {
+        let text = format!("a\r\n\r\n{}\r\n", render_block().replace('\n', "\r\n"));
+        assert_eq!(remove(&text).unwrap().unwrap(), "a\r\n");
     }
 
     #[test]

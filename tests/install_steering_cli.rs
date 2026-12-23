@@ -35,8 +35,11 @@ fn install_should_WriteBlockAndHooks_ThenUninstallRestoreOriginals() {
         std::fs::read_to_string(dir.join("CLAUDE.md")).unwrap(),
         "# rules\n"
     );
-    let settings = std::fs::read_to_string(dir.join(".claude/settings.json")).unwrap();
-    assert!(!settings.contains("kibitzer hook"), "{settings}");
+    assert!(
+        !dir.join(".claude/settings.json").exists(),
+        "empty settings left behind"
+    );
+    assert!(!dir.join(".claude").exists(), "empty .claude left behind");
 }
 
 #[test]

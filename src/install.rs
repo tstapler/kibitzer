@@ -81,8 +81,7 @@ pub fn run_uninstall(global: bool, dry_run: bool) -> Result<ExitCode> {
                     path.display()
                 );
             } else {
-                let rendered = serde_json::to_string_pretty(&settings)? + "\n";
-                write_creating_parent(&path, &rendered)?;
+                write_uninstalled_settings(&path, &settings)?;
                 println!("[kibitzer] removed kibitzer hooks from {}", path.display());
             }
         } else {
@@ -114,6 +113,20 @@ fn instruction_dir(global: bool) -> Result<PathBuf> {
     } else {
         std::env::current_dir().context("resolving current directory")
     }
+}
+
+/// Writes `settings` back after uninstall. An empty object is what a fresh install on a
+/// project without `.claude/` leaves behind, so delete the file and its directory (only if
+/// the directory is then empty) instead of leaving `{}`.
+fn write_uninstalled_settings(path: &std::path::Path, settings: &Value) -> Result<()> {
+    if settings.as_object().is_some_and(|o| o.is_empty()) {
+        std::fs::remove_file(path).with_context(|| format!("removing {}", path.display()))?;
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::remove_dir(parent); // fails harmlessly when not empty
+        }
+        return Ok(());
+    }
+    write_creating_parent(path, &(serde_json::to_string_pretty(settings)? + "\n"))
 }
 
 fn write_creating_parent(path: &std::path::Path, contents: &str) -> Result<()> {
@@ -530,6 +543,41 @@ mod tests {
     }
 
     use crate::test_dir::TestDir;
+
+    #[test]
+    fn uninstall_deletes_an_empty_settings_file_and_its_empty_dir() {
+        let dir = TestDir::new("kibitzer-settings-");
+        let claude = dir.join(".claude");
+        let path = claude.join("settings.json");
+        let mut settings = json!({});
+        merge_hook(&mut settings, "/bin/kibitzer hook").unwrap();
+        merge_stop_hook(&mut settings, "/bin/kibitzer hook").unwrap();
+        write_creating_parent(&path, &serde_json::to_string_pretty(&settings).unwrap()).unwrap();
+        assert!(remove_hooks(&mut settings));
+        write_uninstalled_settings(&path, &settings).unwrap();
+        assert!(!path.exists());
+        assert!(!claude.exists());
+    }
+
+    #[test]
+    fn uninstall_keeps_the_dir_when_it_holds_other_files() {
+        let dir = TestDir::new("kibitzer-settings-");
+        let claude = dir.join(".claude");
+        let path = claude.join("settings.json");
+        write_creating_parent(&path, "{}").unwrap();
+        std::fs::write(claude.join("other.json"), "x").unwrap();
+        write_uninstalled_settings(&path, &json!({})).unwrap();
+        assert!(!path.exists());
+        assert!(claude.join("other.json").exists());
+    }
+
+    #[test]
+    fn uninstall_keeps_a_non_empty_settings_file() {
+        let dir = TestDir::new("kibitzer-settings-");
+        let path = dir.join(".claude").join("settings.json");
+        write_uninstalled_settings(&path, &json!({"model": "sonnet"})).unwrap();
+        assert!(path.exists());
+    }
 
     #[test]
     fn steering_install_creates_claude_md_when_no_instruction_file_exists() {
