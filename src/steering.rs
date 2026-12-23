@@ -10,6 +10,26 @@ use anyhow::{Result, bail};
 const START: &str = "<!-- kibitzer-steering-start -->";
 const END: &str = "<!-- kibitzer-steering-end -->";
 
+/// First line of a file `kibitzer install` created, so uninstall can tell it from a
+/// pre-existing (possibly empty) file and delete only what install made.
+const CREATED: &str = "<!-- kibitzer-created-file -->";
+
+/// Full content install writes when it creates an instruction file.
+pub fn created_file_content() -> String {
+    format!("{CREATED}\n{}\n", render_block())
+}
+
+/// `text` without the created-file marker line (leading `\n`/`\r\n` ending included).
+pub fn strip_created_marker(text: &str) -> &str {
+    text.strip_prefix(CREATED)
+        .map(|rest| {
+            rest.strip_prefix("\r\n")
+                .or_else(|| rest.strip_prefix('\n'))
+                .unwrap_or(rest)
+        })
+        .unwrap_or(text)
+}
+
 /// Instruction files the block is written to, in the order they are looked for.
 pub const INSTRUCTION_FILES: [&str; 3] = ["CLAUDE.md", "AGENTS.md", "GEMINI.md"];
 

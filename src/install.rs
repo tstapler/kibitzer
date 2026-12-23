@@ -140,7 +140,7 @@ fn write_creating_parent(path: &std::path::Path, contents: &str) -> Result<()> {
 /// Adds (`install`) or removes the steering block in `dir`'s instruction files and returns
 /// one human-readable line per change. Install updates every existing file among
 /// CLAUDE.md/AGENTS.md/GEMINI.md and creates CLAUDE.md when none exists; uninstall touches
-/// only files that hold a block, and deletes a regular file that the removal leaves empty (a symlink's target is emptied instead).
+/// only files that hold a block, and deletes only a file install itself created (marker + block, byte for byte) that is not a symlink or symlink target.
 fn apply_steering(dir: &std::path::Path, install: bool, dry_run: bool) -> Result<Vec<String>> {
     let existing: Vec<PathBuf> = steering::INSTRUCTION_FILES
         .iter()
@@ -162,7 +162,12 @@ fn apply_steering(dir: &std::path::Path, install: bool, dry_run: bool) -> Result
         };
         let shown = path.display();
         if install {
-            let updated = steering::upsert(&current)?;
+            let created = !path.exists();
+            let updated = if created {
+                steering::created_file_content()
+            } else {
+                steering::upsert(&current)?
+            };
             if updated == current {
                 changes.push(format!("steering block already current in {shown}"));
                 continue;
@@ -174,16 +179,15 @@ fn apply_steering(dir: &std::path::Path, install: bool, dry_run: bool) -> Result
             changes.push(format!("{verb} steering block in {shown}"));
         } else if let Some(updated) = steering::remove(&current)? {
             if !dry_run {
-                // A symlinked file is emptied in place, never unlinked.
-                let is_symlink = std::fs::symlink_metadata(&path)
-                    .with_context(|| format!("inspecting {}", path.display()))?
-                    .file_type()
-                    .is_symlink();
-                if updated.trim().is_empty() && !is_symlink {
+                // Delete only a file whose whole content is what install created, and never
+                // a symlink or a symlink target; anything else is rewritten in place.
+                let delete = current == steering::created_file_content()
+                    && !is_symlink_or_target(dir, &path)?;
+                if delete {
                     std::fs::remove_file(&path)
                         .with_context(|| format!("removing {}", path.display()))?;
                 } else {
-                    write_creating_parent(&path, &updated)?;
+                    write_creating_parent(&path, steering::strip_created_marker(&updated))?;
                 }
             }
             let verb = if dry_run { "would remove" } else { "removed" };
@@ -191,6 +195,27 @@ fn apply_steering(dir: &std::path::Path, install: bool, dry_run: bool) -> Result
         }
     }
     Ok(changes)
+}
+
+/// Whether `path` is a symlink, or another instruction file in `dir` symlinks to it.
+fn is_symlink_or_target(dir: &std::path::Path, path: &std::path::Path) -> Result<bool> {
+    let is_link = |p: &std::path::Path| {
+        std::fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_symlink())
+    };
+    if is_link(path) {
+        return Ok(true);
+    }
+    let Ok(canonical) = path.canonicalize() else {
+        return Ok(false);
+    };
+    Ok(steering::INSTRUCTION_FILES
+        .iter()
+        .map(|n| dir.join(n))
+        .any(|other| {
+            other != path
+                && is_link(&other)
+                && other.canonicalize().ok().as_ref() == Some(&canonical)
+        }))
 }
 
 /// Whether `command` is exactly what install writes: `<path>/kibitzer hook`, with no
@@ -585,7 +610,7 @@ mod tests {
         let changes = apply_steering(&dir, true, false).unwrap();
         assert_eq!(changes.len(), 1);
         let written = std::fs::read_to_string(dir.join("CLAUDE.md")).unwrap();
-        assert_eq!(written, format!("{}\n", steering::render_block()));
+        assert_eq!(written, steering::created_file_content());
     }
 
     #[test]
@@ -655,6 +680,42 @@ mod tests {
         apply_steering(&dir, true, false).unwrap();
         apply_steering(&dir, false, false).unwrap();
         assert!(!dir.join("CLAUDE.md").exists());
+    }
+
+    #[test]
+    fn steering_uninstall_keeps_a_pre_existing_empty_or_blank_file() {
+        for original in ["", "  \n\n"] {
+            let dir = TestDir::new("kibitzer-steer-");
+            std::fs::write(dir.join("CLAUDE.md"), original).unwrap();
+            apply_steering(&dir, true, false).unwrap();
+            apply_steering(&dir, false, false).unwrap();
+            assert_eq!(
+                std::fs::read_to_string(dir.join("CLAUDE.md")).unwrap(),
+                original
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn steering_uninstall_never_leaves_a_dangling_symlink() {
+        let dir = TestDir::new("kibitzer-steer-");
+        std::fs::write(dir.join("CLAUDE.md"), "").unwrap();
+        std::os::unix::fs::symlink("CLAUDE.md", dir.join("AGENTS.md")).unwrap();
+        apply_steering(&dir, true, false).unwrap();
+        apply_steering(&dir, false, false).unwrap();
+        assert!(dir.join("CLAUDE.md").exists());
+        assert!(dir.join("AGENTS.md").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn steering_uninstall_keeps_an_install_created_file_that_is_a_symlink_target() {
+        let dir = TestDir::new("kibitzer-steer-");
+        apply_steering(&dir, true, false).unwrap();
+        std::os::unix::fs::symlink("CLAUDE.md", dir.join("AGENTS.md")).unwrap();
+        apply_steering(&dir, false, false).unwrap();
+        assert!(dir.join("AGENTS.md").exists());
     }
 
     #[test]
