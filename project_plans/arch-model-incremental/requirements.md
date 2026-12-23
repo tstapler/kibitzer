@@ -66,7 +66,13 @@ does not depend on; owner review of the check's rule choice.
 
 ## Scope
 ### In Scope
-- Profile of where model build time goes.
+- Profile of where model build time goes, including a permanent env-gated phase-timing output
+  (`KIBITZER_ARCH_TIMING`) so the profile is reproducible and satisfies Observability Requirements.
+- Single parse per file in the full build, delivered by the `FileFacts` seam (not a separate epic).
+- Protocol-version field in the daemon handshake (the crate version does not change per feature), and
+  bounded warm-up (size estimate, concurrency cap) so default-on never starts a runaway background build.
+- Promoting `feature_envy`'s existing `EdgeIndex` into a shared index the hook check reads; no change to
+  other existing checks and no change to MCP/LSP (`ModelCache` adoption is a follow-up issue).
 - Per-file incremental update of `ArchModel` (that file's symbols, outgoing edges, and incoming edges
   that name its symbols) and a model resident in the daemon across hook invocations.
 - Handling of SCIP overlay edges under incremental updates (stale-file rule).
