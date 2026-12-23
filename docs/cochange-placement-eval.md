@@ -97,4 +97,78 @@ still on the raw flag rate, because that is what a user sees as advisories.
 
 ## Results
 
-(filled in after the run)
+Run: `python3 -I scripts/cochange-eval.py --out OUT squad=<repo> terraform=<clone> nomad=<clone> helm=<clone>`
+(raw JSON kept in the scratchpad, not committed). `kubernetes` was not needed (labelled set >= 32).
+
+### Labelled set (pre-registered rules)
+
+| repo | commits with .go changes since 2025-01-01 | labelled moves | same-dir |
+|---|---|---|---|
+| stapler-squad | 1110 | 21 | 20 |
+| terraform | 1621 | 8 | 5 |
+| nomad | 934 | 111 | 107 |
+| helm | 983 | 10 | 6 |
+| **pooled** | | **150** | 138 |
+
+Exclusions applied (counts of raw candidate moves): mass commits (>30 files) 114+38+39+26 commits
+skipped; new-G splits 188 (squad) / 61 (nomad) / 3+3; F deleted 8/5/7; duplicates 2 (helm).
+
+Caveat on the 150: they cluster in 31 distinct commits, and one nomad commit (`72b7aff`, "move
+allocation-, deployment-, eval- and plan-related definitions out of structs.go") accounts for 95.
+Excluding it leaves 55 moves in 30 commits. The pre-registered "< 32 moves" kill does not
+fire at either count at the move level, but the effective sample is about 30 independent events.
+
+### Predictor, pre-registered settings (tau = 0.5, min history 3)
+
+- Moves with at least 3 prior commits touching the symbol's span (scorable): **5 of 150** (141
+  `short_history`, 4 `no_span`, mostly files renamed in the move commit). Stable symbols: 19 of 300.
+- Recall top-1 at every tau in {0.2..0.9}: **0/150 (0 percent)**; top-3: 0/150. No flagged move
+  at any tau, so no recall-30 operating point exists. Ceiling: destination G existed at the
+  parent for 122/150 (the rest are new files, which history cannot name).
+- False-flag rate on 300 stable symbols (75 per repo, seed 20261222, pool 21,048 symbols):
+  tau 0.5 -> 1/300 = 0.3 per 100 (95 percent upper bound 1.6 percent); tau 0.2 -> 4/300 = 1.3
+  (UB 3.0 percent). This is low only because 281/300 stable symbols abstain: 94 percent of
+  functions have fewer than 3 commits touching them in the window.
+- Baseline (F's most co-changing file, ignoring s): top-1 1/150, top-3 2/150 at min history 3.
+
+### Exploratory, not pre-registered: min history 1 (`--min-hist 1`)
+
+- Scorable moves 50/150, scorable stable 112/300.
+- Correct top-1 flagged: 0/150 at every tau. 5 moves are flagged at all, all with the wrong
+  destination. G appears anywhere in the co-change ranking for 2/50 scorable moves (rank 1 and
+  rank 7), and the rank-1 case scored below tau.
+- Stable flag rate rises: tau 0.5 -> 12/300 = 4.0 percent (UB 6.4 percent); tau 0.2 -> 15/300 =
+  5.0 percent (UB 7.6 percent).
+- Baseline top-1 1/150, top-3 8/150 (5.3 percent).
+- Implied PPV is 0 (recall 0), not computed further.
+
+### Manual read (24 moves, one per sampled commit, chosen by `random.Random(1)`)
+
+Read from commit subject plus F/G paths, not full diffs (a limit). Classes: feature-driven
+(new code arrived and the symbol moved with it) 9; file-split / extraction refactor 7;
+platform or build-tag split (`_unix.go`) 3; genuine placement correction, a symbol moved
+alone to its natural home (dependency or concept ownership) 4; package relocation 1. So about
+17 percent (4/24) look like "this was in the wrong file" events; most moves are side effects
+of feature work or restructuring, which co-change coupling to the old file would not predict
+(the symbol was changing with F because F was its feature).
+
+### Verdict against the pre-registered kill criteria
+
+- Labelled set < 32: not triggered (150 moves; ~31 independent commits).
+- Top-1 recall < 30 percent at any tau: **triggered** (0 percent, with 5 scorable moves).
+- False-flag > 5 percent at recall-30 point: undefined (no such point exists); at the
+  exploratory thin-history setting the raw flag rate reaches 4-5 percent with 0 correct hits.
+
+**Co-change placement is declared unusable for a write-time advisory.** Two independent reasons:
+(1) coverage: most symbols, moved or stable, lack enough history; (2) where history exists,
+it does not name the destination.
+
+### Not determined
+
+- Whether line-level co-change on a decade of history (the windows here are 2024-2026)
+  would do better; whether kubernetes-scale repos differ (not run).
+- Whether a different predictor family (identifier/import similarity to G, which needs no
+  history and so also works for new symbols) would work; this experiment says nothing about it.
+- The 17 percent genuine-correction share rests on one reviewer reading subjects, not diffs.
+- Flagged stable symbols were not triaged for true misplacement (the flag rate is an upper
+  bound on FP), but with 0 correct hits among moves the point is moot.
