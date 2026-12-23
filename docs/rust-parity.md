@@ -737,6 +737,7 @@ count and date here).
 | `unwrap-expect-context` | Not applicable for Rust | (reason: Unwrap and expect misuse is already covered by the clippy `unwrap_used` and `expect_used` lints.) | n/a |
 
 `kibitzer architecture hotspots` scores `.rs` files as revisions x summed cyclomatic complexity.
+`kibitzer hotspots <path>` is shorthand for it with the default flags.
 On a full ripgrep clone (`3e85c6c`, last 1000 non-merge commits, `--top 3 --exclude-tests`):
 
 ```text

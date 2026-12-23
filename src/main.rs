@@ -196,6 +196,12 @@ enum Command {
         #[command(subcommand)]
         action: test_effectiveness::cli::TestsCommand,
     },
+    /// Shorthand for `architecture hotspots <PATH>`.
+    Hotspots {
+        /// Any path inside the repo to analyze.
+        #[arg(default_value = ".")]
+        path: PathBuf,
+    },
     /// Query the shared architecture model (packages, symbols, import edges) — export it
     /// as JSON, or render it as a diagram.
     Architecture {
@@ -950,6 +956,7 @@ fn main() -> Result<ExitCode> {
         }
         Command::Status => status::run_status(),
         Command::Install { global, dry_run } => install::run_install(global, dry_run),
+        Command::Hotspots { path } => run_hotspots(&path, 1000, 20, false, &[]),
         Command::Architecture { config, action } => {
             if config.is_some() && !matches!(action, ArchitectureAction::Affected { .. }) {
                 anyhow::bail!(
