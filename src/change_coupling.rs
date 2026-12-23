@@ -13,7 +13,7 @@ use regex::Regex;
 
 /// A commit touching more files than this is treated as a mass refactor / mechanical
 /// rename, not a real co-change signal, and excluded entirely (CodeScene's noise filter).
-const MAX_FILES_PER_COMMIT: usize = 50;
+pub(crate) const MAX_FILES_PER_COMMIT: usize = 50;
 /// Minimum total revisions (revA + revB - shared) for a pair to be reported — below this
 /// the coupling percentage is too noisy to act on.
 const MIN_TOTAL_REVISIONS: u32 = 10;
@@ -319,28 +319,6 @@ fn tally_revisions_and_shared_commits(commits: &[Vec<String>]) -> RevisionAndSha
         }
     }
     (revisions, shared)
-}
-
-/// Per-file revision counts across `commits`, applying the same mass-refactor noise
-/// filter as [`tally_revisions_and_shared_commits`] ([`MAX_FILES_PER_COMMIT`]) so a single
-/// huge rename/vendor-update commit doesn't inflate every touched file's churn count.
-/// A standalone pass rather than reusing `tally_revisions_and_shared_commits` and
-/// discarding its pairwise `shared` map: that map costs O(files²) per commit to build,
-/// pure overhead for `hotspots.rs`'s single-file churn score.
-pub(crate) fn file_revisions(commits: &[Vec<String>]) -> BTreeMap<String, u32> {
-    let mut revisions: BTreeMap<String, u32> = BTreeMap::new();
-    for commit in commits {
-        if commit.is_empty() || commit.len() > MAX_FILES_PER_COMMIT {
-            continue;
-        }
-        let mut files: Vec<&str> = commit.iter().map(String::as_str).collect();
-        files.sort_unstable();
-        files.dedup();
-        for f in files {
-            *revisions.entry(f.to_string()).or_default() += 1;
-        }
-    }
-    revisions
 }
 
 /// Second pass: turns the raw tallies into [`CoupledPair`]s, dropping anything below

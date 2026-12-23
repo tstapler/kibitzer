@@ -40,6 +40,7 @@ mod go_refactor;
 mod go_syntax;
 mod god_class;
 mod hierarchy_checks;
+mod history_index;
 mod hook;
 mod hook_footer;
 mod hook_log;
