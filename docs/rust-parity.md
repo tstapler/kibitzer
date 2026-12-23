@@ -19,6 +19,7 @@ A Rust project gets these checks with no configuration, because their scope incl
 - `duplicate-code` and `duplicate-code-cross-file`: repeated function bodies, in one file or across files.
 - `inline-ignore`: malformed or unknown `kibitzer:ignore` directives.
 - `file-complexity-rust` and `rust-ignored-error`: the Rust ports of the Go checks of the same family.
+- `go-encapsulate-variable`: a plain-`pub` field assigned from another file (module) through a parameter, for a struct that has its own `&mut self` methods.
 - `api-compat-rust`: breaking changes to public Rust API between a file's base and edited version.
 - `feature-envy-rust`: a method that reads another struct's fields far more than its own (whole-repo, batch run; see [feature-envy-false-positives](feature-envy-false-positives.md)).
 - `remove-middle-man-rust`: a type whose inherent methods nearly all forward to one field
@@ -633,7 +634,7 @@ that still needs the owner's approval.
 | `go-type-switch-density` | Not applicable for Rust | (reason: Rust `match` is exhaustive, so the compiler already reports a missing variant instead of a density check.) | n/a |
 | `introduce-special-case` | Not applicable for Rust | (reason: Rust `Option` and `Result` combinators already are the special-case object this check suggests.) | n/a |
 | `go-encapsulate-collection` | Not applicable for Rust | (reason: The borrow checker already stops callers mutating a collection field they only hold by shared reference.) | n/a |
-| `go-encapsulate-variable` | Planned-unapproved | (see #218) | no |
+| `go-encapsulate-variable` | Supported |  | n/a |
 | `go-type-switch-clustering` | Not applicable for Rust | (reason: Rust `match` is exhaustive, so the compiler already reports a missing variant instead of a clustering check.) | n/a |
 | `go-bulk-fetch-linear-scan` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `go-table-driven-test-candidate` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
@@ -796,7 +797,7 @@ check serves every language.
 | `go-type-switch-density` | (no Rust equivalent) | not yet available |
 | `introduce-special-case` | (no Rust equivalent) | not yet available |
 | `go-encapsulate-collection` | (no Rust equivalent) | not yet available |
-| `go-encapsulate-variable` | same name | not yet available |
+| `go-encapsulate-variable` | same name | default |
 | `go-type-switch-clustering` | (no Rust equivalent) | not yet available |
 | `go-bulk-fetch-linear-scan` | `bulk-fetch-linear-scan-rust` | opt-in |
 | `go-table-driven-test-candidate` | `table-driven-test-candidate-rust` | opt-in |
@@ -950,6 +951,13 @@ One dated entry per check turned on by default for Rust, newest first.
 - **Turn it off**: `kibitzer check disable remove-middle-man-rust`, or a `!glob` in its `scope`.
 - **Promotion commit**: `feat(rust): add remove-middle-man-rust as a Rust default`.
 
+### 2026-12-23: `go-encapsulate-variable` is now on by default for Rust (v0.1.34)
+
+- **What changed**: the check was `Planned-unapproved` for Rust; its Rust arm is new and runs on every Rust run.
+- **Why**: hand-built positive and negative examples, 11 corpus findings on ripgrep, servo and deno (7 plausible true, 4 false, none on ripgrep), and no demonstrated false-positive problem. Evidence and the owner's evidence rule are in [docs/go-encapsulate-variable-false-positives.md](go-encapsulate-variable-false-positives.md).
+- **Turn it off**: `kibitzer check disable go-encapsulate-variable`, or `// kibitzer:ignore encapsulate-variable -- <why>` at one write.
+- **Promotion commit**: `feat(rust): port go-encapsulate-variable and make it a Rust default`.
+
 Demoted on 2026-12-22, from default to opt-in, for missing ADR-006's bar (at least 30 sampled
 findings across 2 repos, Wilson 95% upper bound of 40% or less): `split-loop-rust`,
 `primitive-obsession-rust`, `sentinel-return-rust`, `rust-error-context` and
@@ -999,6 +1007,12 @@ Conventions:
   `remove-setting-method-rust` and on by default; the other 7 rows are unchanged.
   Reversed for `remove-middle-man` (owner approval 2026-12-23, issue #228): it is built as
   `remove-middle-man-rust` and on by default; Go and TS/JS `remove-middle-man` stay opt-in.
+  **Reversed 2026-12-23 (owner approval):** build them, and make each default-on where the evidence
+  supports it. Public corpora such as ripgrep, servo and deno have been through code review, so a low
+  finding count there is not evidence of a bad check and ADR-006's 30-finding sample is not required.
+  The case is hand-built positive and negative examples, honestly triaged corpus findings, and a
+  false-positive rate that is not demonstrated bad. `go-encapsulate-variable` (#218) is built and now
+  `Supported`.
 - D1 (umbrella issue `Rust check parity: tracking`): approved; the issue is
   [#184](https://github.com/tstapler/kibitzer/issues/184), now closed. The code constant
   `UMBRELLA_ISSUE` was removed; each `Planned` row carries its own issue.

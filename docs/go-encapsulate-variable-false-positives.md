@@ -77,3 +77,78 @@ the local, not the embedded declarer.
 On these two repos no finding looked like a real encapsulation gap; that is a reading of the
 text, not of the code, so treat "0 true positives" as unverified. Candidate follow-up: a
 suffix for record types (`Entry`) and/or a package-scope exemption for builder packages.
+
+## Rust arm (issue #218): default-on
+
+`src/encapsulate_variable_rust.rs`, same check name and `kibitzer:ignore encapsulate-variable`
+directive, same `DTO_SUFFIXES`. Module = file. Mechanism, all syntactic:
+
+- The declaring struct has at least one plain-`pub` named field, a `&mut self` method in some `impl`,
+  and a name unique in the repo (so there is no module resolution to guess at).
+- A function **parameter** typed `T`, `&T` or `&mut T` is assigned to (`x.f = v`, `x.f += v`,
+  `x.f[i] = v`, `x.f.g = v`) from a different file than the one declaring `T`, outside `T`'s own `impl`.
+- One finding per (file, function, type), at the first write, naming every field written.
+- Not flagged: `&mut x.f` borrows, locals the function built (`let x = T { .. }`, `T::new()`),
+  `pub(crate)` and private fields, plain-data structs with no `&mut self` method, test code
+  and `tests/`, `benches/`, `examples/`.
+
+### Why these narrowings
+
+A first, wider cut (every write including `&mut x.f`, and locals built from `T { .. }`/`T::ctor()`)
+gave 63 findings on servo and deno. Reading them showed two idioms that are not defects in Rust:
+`&mut x.f` passed to a helper is how code splits a borrow across disjoint fields (most of the dropped findings),
+and `let mut t = T::default(); t.flag = true;` is initialisation, not a bypass (the servo `EntityTypes`
+cluster). Both were removed before the numbers below; the "not demonstrated bad" case rests on the
+narrowed check, which was triaged after the narrowing, not on the first cut.
+
+### Hand-built examples (the evidence the owner's 2026-12-23 rule asks for first)
+
+Unit tests in `src/encapsulate_variable_rust.rs` and `tests/encapsulate_variable_cli.rs`.
+
+| Shape | Result |
+|---|---|
+| `fn reset(a: &mut Account) { a.balance = 0; }`, `Account` in another file with `pub balance` and `fn deposit(&mut self, ..)` | fires |
+| `a.balance += 2`, `a.history[0] = 3`, `a.pos.y = 4` | fires |
+| `a.deposit(3)` (the setter route) | silent |
+| `let r = &mut a.balance;`, `take(&mut a.history)` | silent |
+| `let mut a = Account::new(); a.balance = 1;` and `Account { .. }` literals | silent |
+| plain data struct, no `&mut self` method | silent |
+| private field, `*Config` named type, same-file write, `#[cfg(test)]` write, duplicate type name | silent |
+| `// kibitzer:ignore encapsulate-variable -- why` at the write | suppressed |
+
+### Corpus backtest (debug build, `kibitzer check architecture encapsulate-variable <repo>`)
+
+| Repo | Findings |
+|---|---|
+| BurntSushi/ripgrep | 0 (about 4s) |
+| servo/servo | 1 |
+| denoland/deno | 10 |
+| casbin/casbin (Go arm unchanged) | 0, matching run 3 above |
+
+The three Rust repos hold 2812 `.rs` files together.
+
+ripgrep, servo and deno have been through code review, so a low count is expected and is not
+evidence against the check. Author-triage of all 11 (read from the source, not independent):
+
+- Plausible true, 7: `servo/components/net/cookie_storage.rs:169` assigns `ServoCookie.creation_time`
+  although `ServoCookie` has its own mutators (`touch`, `set_expiry_time_in_past`); six deno `napi`
+  functions (`ext/napi/node_api.rs`, `js_native_api.rs`, `util.rs`) bump `Env.open_callback_scopes`,
+  `next_async_id`, `last_error`, `last_exception` directly from three files instead of through `Env`.
+  A maintainer could defend the napi sites as FFI bookkeeping, so "plausible", not "confirmed".
+- False, 4: deno `ext/web/console` fills or brackets the `Ctx` options struct (`apply_options`,
+  `finish_options`, `indentation_lvl += 4` around a call, `circular_error_message`), a builder-style
+  state bag.
+
+4 of 11 false (36%; a 95% Wilson interval is roughly 15% to 65% at n=11, so this is a small sample and
+the interval is wide). No ADR-006 30-finding sample was taken, per the owner's 2026-12-23 rule.
+
+### Default-on decision
+
+Default-on. (a) The hand-built table above shows it fires on the defect shapes and stays silent on the
+idiomatic ones. (b) The corpus findings, honestly triaged, are majority plausible-true, and the main
+false cluster (`Ctx`) is a known shape. (c) A 36% false rate on 11 findings is not demonstrated bad,
+and the Go arm of the same check has shipped default-on with a larger estimated rate. Revisit if
+`report_false_positive` reports show the napi-style "FFI handle bookkeeping" shape recurring.
+
+Known gaps: receivers that are not parameters (closure args, `for` bindings, call results) and
+`pub(crate)` fields are not seen; type names are matched by bare name, so a repeated name is skipped.

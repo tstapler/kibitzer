@@ -427,7 +427,6 @@ mod tests {
     #[test]
     fn enable_should_RefuseWithLabel_When_CheckIsPlannedOrNotApplicable() {
         for (name, label) in [
-            ("go-encapsulate-variable", Label::PlannedUnapproved),
             ("isp-fat-interface", Label::PlannedUnapproved),
             ("go-blank-imports", Label::NotApplicable),
         ] {
@@ -542,9 +541,9 @@ mod tests {
 
     #[test]
     fn enable_should_ResolveAliasBeforeUnknownAndNoOp_When_GoNameGiven() {
-        // `go-encapsulate-variable` is Planned with no Rust sibling: the resolver returns the
+        // `isp-fat-interface` is Planned with no Rust sibling: the resolver returns the
         // name unchanged and the Planned refusal applies, never "unknown" or "already enabled".
-        let o = plan(Action::Enable, "go-encapsulate-variable", false, None);
+        let o = plan(Action::Enable, "isp-fat-interface", false, None);
         assert_eq!(o.code, EXIT_REFUSED);
         assert!(!o.lines[0].contains("already enabled"), "{:?}", o.lines);
     }

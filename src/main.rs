@@ -25,6 +25,7 @@ mod declarations;
 mod dedup;
 mod edge_index;
 mod encapsulate_variable;
+mod encapsulate_variable_rust;
 mod explain;
 mod extract_class;
 mod extract_superclass;
