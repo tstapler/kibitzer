@@ -1575,7 +1575,7 @@ impl KibitzerServer {
         description = "Impact view: what does changing `node` (a SymbolNode id) or every symbol \
                         in `file` break? Reverse-walks call edges up to `depth` hops (default 3) \
                         and returns JSON ({status, depth_truncated, affected_symbol_count, \
-                        affected_file_count, affected_test_count, edge_sources, unresolved_count, \
+                        affected_file_count, affected_test_count, edge_sources, unresolved_count, possible_unresolved_count, \
                         symbols, files, tests, more, tail, not_checked}). Each list is capped at \
                         `limit` (default 50) with a '+N more' `tail`. `status`: ok, partial \
                         (unresolved calls, the depth cap or parse failures — the lists are a \
@@ -3344,10 +3344,154 @@ mod tests {
             impact_req(&dir, None, Some("src/lib.rs")),
         )
         .await;
+        assert_eq!(json["status"], "unsupported", "got: {json}");
+    }
+
+    #[tokio::test]
+    async fn get_impact_rust_with_a_scip_edge_elsewhere_is_not_unsupported() {
+        let dir = tmp_dir("impact-rust-scip");
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(
+            dir.join("Cargo.toml"),
+            "[package]\nname = \"fx\"\nversion = \"0.1.0\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("src/lib.rs"),
+            "pub fn read() {}\npub fn go() { read() }\n",
+        )
+        .unwrap();
+        let repo_root = KibitzerServer::resolve_repo_root(&dir).unwrap();
+        let model = KibitzerServer::new()
+            .load_model_off_stack(repo_root, true)
+            .await
+            .unwrap();
+        let mut model = (*model).clone();
+        model.call_edges.push(CallEdge {
+            from: "a".into(),
+            to: "b".into(),
+            resolved: true,
+            file: PathBuf::from("src/lib.rs"),
+            line: 1,
+            source: EdgeSource::Scip,
+            external: false,
+        });
+        let report = crate::impact::compute_impact(
+            &model,
+            crate::impact::ImpactTarget::File("src/lib.rs"),
+            3,
+            50,
+        );
+        assert_ne!(report.status, crate::impact::ImpactStatus::Unsupported);
+        assert_ne!(report.status, crate::impact::ImpactStatus::NotFound);
+    }
+
+    #[tokio::test]
+    async fn get_impact_rejects_node_and_file_together() {
+        let dir = tmp_dir("impact-both");
+        write_impact_fixture(&dir);
+        let json = impact_json(
+            &KibitzerServer::new(),
+            impact_req(&dir, Some("fixture/chain::Leaf"), Some("chain/c.go")),
+        )
+        .await;
+        assert!(json["error"].is_string(), "got: {json}");
+    }
+
+    #[tokio::test]
+    async fn get_impact_caps_files_and_tests_lists() {
+        let dir = tmp_dir("impact-cap-files");
+        write_impact_fixture(&dir);
+        std::fs::create_dir_all(dir.join("fan")).unwrap();
+        std::fs::write(dir.join("fan/t.go"), "package fan\n\nfunc Target() {}\n").unwrap();
+        for i in 0..4 {
+            std::fs::write(
+                dir.join(format!("fan/c{i}.go")),
+                format!("package fan\n\nfunc Caller{i}() {{\n\tTarget()\n}}\n"),
+            )
+            .unwrap();
+            std::fs::write(
+                dir.join(format!("fan/c{i}_test.go")),
+                format!("package fan\n\nfunc TestCaller{i}() {{\n\tTarget()\n}}\n"),
+            )
+            .unwrap();
+        }
+        let mut req = impact_req(&dir, Some("fixture/fan::Target"), None);
+        req.limit = 2;
+        let json = impact_json(&KibitzerServer::new(), req).await;
+        assert_eq!(json["affected_file_count"], 8, "got: {json}");
+        assert_eq!(json["files"].as_array().unwrap().len(), 2, "got: {json}");
+        assert_eq!(json["more"]["files"], 6, "got: {json}");
+        assert_eq!(json["affected_test_count"], 4, "got: {json}");
+        assert_eq!(json["tests"].as_array().unwrap().len(), 2, "got: {json}");
+        assert_eq!(json["more"]["tests"], 2, "got: {json}");
+    }
+
+    #[tokio::test]
+    async fn get_impact_clamps_depth_and_limit_to_at_least_one() {
+        let dir = tmp_dir("impact-clamp");
+        write_impact_fixture(&dir);
+        let mut req = impact_req(&dir, Some("fixture/many::Target"), None);
+        req.depth = 0;
+        req.limit = 0;
+        let json = impact_json(&KibitzerServer::new(), req).await;
+        assert_eq!(json["depth"], 1, "got: {json}");
+        assert_eq!(json["symbols"].as_array().unwrap().len(), 1, "got: {json}");
+
+        let mut req = impact_req(&dir, Some("fixture/many::Target"), None);
+        req.depth = 9999;
+        req.limit = 9999;
+        let json = impact_json(&KibitzerServer::new(), req).await;
+        assert_eq!(json["depth"], MAX_CALL_DEPTH, "got: {json}");
+    }
+
+    #[tokio::test]
+    async fn get_impact_reports_parse_failures_as_not_checked() {
+        let dir = tmp_dir("impact-parse");
+        write_impact_fixture(&dir);
+        std::fs::write(dir.join("many/bad.go"), "package many\n\nfunc ((( {\n").unwrap();
+        let json = impact_json(
+            &KibitzerServer::new(),
+            impact_req(&dir, Some("fixture/many::Target"), None),
+        )
+        .await;
+        assert_eq!(json["status"], "partial", "got: {json}");
         assert!(
-            json["status"] == "unsupported" || json["status"] == "not_found",
+            json["not_checked"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|n| n.as_str().unwrap().contains("failed to parse")),
             "got: {json}"
         );
+    }
+
+    #[tokio::test]
+    async fn get_impact_common_method_names_do_not_force_partial() {
+        let dir = tmp_dir("impact-noise");
+        write_impact_fixture(&dir);
+        std::fs::create_dir_all(dir.join("noise")).unwrap();
+        std::fs::create_dir_all(dir.join("other")).unwrap();
+        std::fs::write(
+            dir.join("other/o.go"),
+            "package other\n\nfunc Target() {}\n",
+        )
+        .unwrap();
+        let mut src = String::from("package noise\n\nfunc Use(x X) {\n");
+        for _ in 0..5 {
+            src.push_str("\tx.Target()\n");
+        }
+        src.push_str(
+            "}\n\ntype X struct{}\ntype Y struct{}\n\nfunc (X) Target() {}\nfunc (Y) Target() {}\n",
+        );
+        std::fs::write(dir.join("noise/n.go"), src).unwrap();
+        let json = impact_json(
+            &KibitzerServer::new(),
+            impact_req(&dir, Some("fixture/many::Target"), None),
+        )
+        .await;
+        assert_eq!(json["status"], "ok", "got: {json}");
+        assert_eq!(json["unresolved_count"], 0, "got: {json}");
     }
 
     #[test]

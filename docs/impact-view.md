@@ -17,11 +17,12 @@ Answers "what does changing this symbol, or this file, break?" over MCP
 No config file is needed. The response carries `status`, the three capped lists, the
 uncapped `affected_*_count` totals, `more` and a `tail` string ("+N more ..."), per-source
 edge counts (`edge_sources.scip` / `.heuristic`, per the edge-source reporting from #206),
-`unresolved_count` and `not_checked`.
+`unresolved_count`, `possible_unresolved_count` and `not_checked`.
 
 `status` is `ok`, `partial`, `not_found` or `unsupported`. `partial` means the lists are a lower
-bound: unresolved call sites name an affected function (same name-based count as
-`list_callers`, so it over-counts on large repos), the `depth` cap cut the walk, or files
+bound: unresolved call sites plausibly call an affected function (a bare name the resolver found
+ambiguous, or `pkg.Name` with `pkg` matching the target's package; `x.Run()`-style sites that
+share only the last name are counted in `possible_unresolved_count` and never downgrade status), the `depth` cap cut the walk, or files
 failed to parse. `unsupported` covers Rust without a SCIP index and any language with no call
 edges. For a `file` target, a symbol called by another symbol in the same file is reported as
 affected. `tests` is the subset of affected symbols in test files (`*_test.go`,

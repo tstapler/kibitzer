@@ -70,8 +70,13 @@ pub struct ImpactReport {
     pub affected_test_count: usize,
     /// Edges walked, by who resolved them.
     pub edge_sources: EdgeSourceCounts,
-    /// Unresolved call sites naming a queried or affected function; any may be a further caller.
+    /// Unresolved call sites that plausibly call a queried or affected function (a bare name
+    /// the resolver found ambiguous, or `pkg.Name` where `pkg` matches the target's package);
+    /// any may be a further caller, so a nonzero count makes the answer `partial`.
     pub unresolved_count: usize,
+    /// Unresolved call sites sharing only the callee's last name (`x.Run()`); too common to
+    /// trust, so informational only and never downgrades `status`.
+    pub possible_unresolved_count: usize,
     pub symbols: Vec<AffectedSymbol>,
     pub files: Vec<AffectedFile>,
     /// Affected symbols that live in test files.
@@ -140,6 +145,7 @@ fn empty_report(
         affected_test_count: 0,
         edge_sources: EdgeSourceCounts::default(),
         unresolved_count: 0,
+        possible_unresolved_count: 0,
         symbols: Vec::new(),
         files: Vec::new(),
         tests: Vec::new(),
@@ -277,17 +283,13 @@ pub fn compute_impact(
         .collect();
     files.sort_by(|a, b| b.symbols.cmp(&a.symbols).then_with(|| a.file.cmp(&b.file)));
 
-    let names: HashSet<&str> = starts
-        .iter()
-        .map(|s| s.id.as_str())
-        .chain(affected.iter().map(|a| a.id.as_str()))
-        .map(last_name)
-        .collect();
-    let unresolved_count = model
-        .call_edges
-        .iter()
-        .filter(|e| !e.resolved && !e.external && names.contains(last_name(&e.to)))
-        .count();
+    let (unresolved_count, possible_unresolved_count) = count_unresolved(
+        model,
+        starts
+            .iter()
+            .map(|s| s.id.as_str())
+            .chain(affected.iter().map(|a| a.id.as_str())),
+    );
 
     let tests_all: Vec<&AffectedSymbol> = affected.iter().filter(|s| s.is_test).collect();
     let (symbol_total, file_total, test_total) = (affected.len(), files.len(), tests_all.len());
@@ -312,7 +314,7 @@ pub fn compute_impact(
 
     let mut not_checked = Vec::new();
     if unresolved_count > 0 {
-        not_checked.push(format!("{unresolved_count} unresolved call site(s) name an affected function; they may be further callers"));
+        not_checked.push(format!("{unresolved_count} unresolved call site(s) plausibly call an affected function; they may be further callers"));
     }
     if depth_truncated {
         not_checked.push(format!("callers beyond {depth} hop(s); raise `depth`"));
@@ -344,6 +346,7 @@ pub fn compute_impact(
         affected_test_count: test_total,
         edge_sources: sources,
         unresolved_count,
+        possible_unresolved_count,
         symbols: affected,
         files,
         tests,
@@ -363,6 +366,48 @@ fn clone_symbol(s: &AffectedSymbol) -> AffectedSymbol {
         hops: s.hops,
         is_test: s.is_test,
     }
+}
+
+/// Splits unresolved, non-external call edges that name one of `ids` into
+/// `(plausible, name_only)`. A bare call to a function is plausible (the resolver only leaves a
+/// bare name unresolved when it is ambiguous); a `pkg.Name` call to a function is plausible when
+/// `pkg` is the target package's last path segment; anything else matching by name alone
+/// (method receivers, other qualifiers) is `name_only`.
+fn count_unresolved<'a>(model: &ArchModel, ids: impl Iterator<Item = &'a str>) -> (usize, usize) {
+    struct Target<'a> {
+        package_leaf: &'a str,
+        is_function: bool,
+    }
+    let mut by_name: HashMap<&str, Vec<Target>> = HashMap::new();
+    for id in ids {
+        let (pkg, local) = id.split_once("::").unwrap_or(("", id));
+        by_name.entry(last_name(id)).or_default().push(Target {
+            package_leaf: pkg.rsplit('/').next().unwrap_or(pkg),
+            is_function: !local.contains('.'),
+        });
+    }
+    let (mut plausible, mut name_only) = (0, 0);
+    for e in model
+        .call_edges
+        .iter()
+        .filter(|e| !e.resolved && !e.external)
+    {
+        let Some(targets) = by_name.get(last_name(&e.to)) else {
+            continue;
+        };
+        let qualifier =
+            e.to.rsplit_once('.')
+                .map(|(q, _)| q.rsplit('.').next().unwrap_or(q));
+        let is_plausible = targets
+            .iter()
+            .any(|t| t.is_function && qualifier.is_none_or(|q| q == t.package_leaf));
+        if is_plausible {
+            plausible += 1;
+        } else {
+            name_only += 1;
+        }
+    }
+    (plausible, name_only)
 }
 
 fn last_name(text: &str) -> &str {
