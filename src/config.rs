@@ -1397,6 +1397,7 @@ mod tests {
         let planned =
             unknown_name_warnings(&cfg(r#"{"disabled": ["bulk-fetch-linear-scan-rust"]}"#));
         assert!(planned[0].contains("planned for Rust") && !planned[0].contains("unknown"));
+        assert!(planned[0].contains("(see #219)") && !planned[0].contains("#184"));
         assert!(
             unknown_name_warnings(&cfg(r#"{"disabled": ["rust-file-size", "lcom"]}"#)).is_empty()
         );
