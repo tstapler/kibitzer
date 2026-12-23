@@ -119,8 +119,9 @@ fn display_rel(root: &Path, file: &Path) -> String {
 /// `deny_blocking_suppression` also fails the run (exit 1) when any finding of a blocking
 /// check was suppressed inline, so CI can refuse a `kibitzer:ignore` on a blocking check.
 ///
-/// With `json`, prints one JSON object (`{"blocking": bool, "lines": [..]}`) instead of text and
-/// leaves out the Rust coverage note, which is prose for a terminal reader.
+/// With `json`, prints one JSON object (`{"blocking": bool, "warnings": [..], "lines": [..]}`,
+/// config warnings in `warnings` rather than `lines`) instead of text and leaves out the Rust
+/// coverage note, which is prose for a terminal reader.
 pub fn run_batch(
     dir: PathBuf,
     trigger: &str,

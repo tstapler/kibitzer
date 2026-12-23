@@ -79,3 +79,13 @@ fn json_mode_puts_config_warnings_in_warnings_field_not_lines() {
         "{json}"
     );
 }
+
+#[test]
+fn help_documents_the_json_warnings_field() {
+    let out = Command::new(env!("CARGO_BIN_EXE_kibitzer"))
+        .args(["run", "--help"])
+        .output()
+        .unwrap();
+    let help = String::from_utf8(out.stdout).unwrap();
+    assert!(help.contains("\"warnings\""), "{help}");
+}
