@@ -2,7 +2,7 @@
 
 **Feature**: A per-file incremental `ArchModel`, resident in the daemon, so architecture checks can run on every write; the first consumer is a hook-path check chosen by an early measured go/no-go (feature-envy for Go only if it clears the bar).
 **Date**: 2026-12-22 (revised after architecture and adversarial review)
-**Status**: Ready, with gated tasks (see Unresolved Questions)
+**Status**: Ready for Epics 1-2 and Story 5.1.1a. Epics 3-4 are blocked by the Story 5.0.1 gate and owner decision D-1(a) (see Step 0.5 and Unresolved Questions); Phase 4 pre-mortem P1 items #1-#4 are adopted in this revision
 **ADRs**: [ADR-001](../decisions/ADR-001-resident-model-in-daemon-supersedes-no-daemon-rpc.md) (resident model in daemon, protocol version, bounded warm-up; supersedes the "no daemon RPC" half of architecture-export ADR-002), [ADR-002](../decisions/ADR-002-filefacts-seam-and-full-rebuild-oracle.md) (`FileFacts` seam, unparseable and pruning semantics, canonical order, oracle), [ADR-003](../decisions/ADR-003-invalidation-fence-and-hook-deadline.md) (invalidation fence plus measured worktree sweep; SLO vs abort deadline), [ADR-004](../decisions/ADR-004-first-hook-check-chosen-by-early-go-no-go.md) (first hook check chosen by an early go/no-go)
 
 Inputs: [requirements.md](../requirements.md); research under `../research/` (`architecture.md`, `pitfalls.md`, `features.md`, `stack.md`, `build-vs-buy.md`; no `ux.md`, this is infrastructure); [architecture-review.md](architecture-review.md) and [adversarial-review.md](adversarial-review.md), whose blockers and scope-changing concerns this revision resolves. Labels follow the research: VERIFIED = measured or opened; INFERRED = reasoning.
@@ -19,7 +19,7 @@ Context only: the failing Stop hooks were fixed outside this repo (dotfiles `hoo
 | B. Just make the full build faster (single parse, rayon) and rebuild per hook | Simplest, no equivalence risk | Servo is about 90 s and kubernetes 52 s; even a 3x win cannot meet a per-write budget on large repos. The single-parse win is taken inside A's seam |
 | C. Salsa-style query graph, or a persisted SQLite model loaded per hook | Automatic dependency tracking (salsa); no resident memory (SQLite) | Salsa is a rewrite with heavy dependency and per-query memory (kubernetes already 3.3 GB); SQLite pays load cost per hook and still needs invalidation |
 
-Chosen: A. Infrastructure (Epics 2-4) is justified on its own (faster full export through one parse per file, a resident model for later MCP/LSP/export use) and is not gated on the hook check (ADR-004).
+Chosen: A. Gating rule (resolves the tension between "infrastructure is independently valuable" and "the only consumer may not exist", ADR-004 decision 1): **Epics 1-2 are ungated.** The profile, the oracle, the single-parse `FileFacts` seam and the `PathOrder` canonicalisation are valuable for the full export on their own (one parse per file, a reproducible profile, deterministic output); Story 5.1.1a (owned `EdgeIndex`) is also infrastructure and does not depend on Story 5.0.1. **Epics 3-4 are gated:** no Epic 3 or Epic 4 task starts until Story 5.0.1 has reported and owner decision D-1(a) is recorded, because the resident model's value claim (checks on every write) is unmet if no hook check clears the bar. Of Epic 2, only Stories 2.3.1 and 2.3.2 (per-file import splitting, used only by the incremental path) serve nothing but Epics 3-4; they run ungated as an accepted risk (about 0.33M CU table value) and the owner may hold them at the same gate. If no check clears, the pivot is pre-registered in Story 5.0.1: the resident model stays behind `architecture.incremental=false` (default OFF) and the deliverable is relabelled "faster full export plus an incremental model for later MCP/LSP/export use", a different value claim that needs the owner's D-1(a) answer before Epic 3.
 
 ---
 
@@ -50,7 +50,8 @@ Chosen: A. Infrastructure (Epics 2-4) is justified on its own (faster full expor
 | `ArchRegistry` | Registry of slots with LRU, byte budget, idle sweep, warm-up scheduling, fence, sweep, stats | New (`src/arch_resident.rs`); socket-free API; `daemon.rs` only dispatches |
 | `ArchQuery` | New daemon request: apply the hook file's change and answer architecture lookups | Next to `RunChecks` |
 | `ArchAnswer` | Sum type: `Answer(findings)` / `NoAnswerYet` / `Skipped(SkipReason)` | A cold or over-deadline query is never a foreground rebuild |
-| `SkipReason` | Enum: `Warming` / `WarmupBusy` / `TooLarge{files,est_mb}` / `DeadlineExceeded` / `OverBudget` / `Disabled` / `DaemonTooOld` / `UnsupportedLanguage` / `BuildFailed` | Logged and shown in `kibitzer status` |
+| `SkipReason` | Enum: `WarmupBusy` / `TooLarge{files,est_mb}` / `DeadlineExceeded` / `OverBudget` / `Disabled` / `DaemonTooOld` / `UnsupportedLanguage` / `BuildFailed` / `StaleBeyondBound` | Logged and shown in `kibitzer status`. A slot that is still warming answers `NoAnswerYet`, not a skip (no `Warming` variant). `UnsupportedLanguage` and `StaleBeyondBound` each have an AC (Stories 4.2.1 and 4.3.1) |
+| `StalenessBound` | `architecture.staleness_bound_ms` (T): the maximum age of the last completed full worktree sweep for which a finding may name a file other than the edited one | Set from Story 1.4.1 data; older than T answers `Skipped(StaleBeyondBound)` for cross-file claims (Story 4.3.1) |
 | `GitFence` | The `(HEAD content, index mtime, HEAD commit)` triple of the per-worktree git dir (resolved once per slot) | Change forces revalidation; does not see formatter, `sed -i` or codegen edits (hence the sweep) |
 | `WorktreeSweep` | Bounded sweep: stat of the resident file set plus `git ls-files --others --exclude-standard` (new out-of-band files); cadence and bulk threshold set from Story 1.4.1 data. Independent of cadence, each query stat-checks the edited file, its referencing files and the files defining the symbols it calls | ADR-003 decision 3 |
 | `StampConfidence` | Enum: `Confirmed` / `Unconfirmed` (racy tick, content hash on next use) | Wraps `Stamp` (`src/cache.rs:13-30`), which needs `pub(crate)` field access |
@@ -58,10 +59,10 @@ Chosen: A. Infrastructure (Epics 2-4) is justified on its own (faster full expor
 | `SessionDedupKey` | `(SymbolId, target file)` pair, remembered per session | One finding per pair |
 | `ArchBuildTimings` | Phase timings of one build (walk, import graph, read, parse, extract, resolve, overlay, serialize) | Emitted when `KIBITZER_ARCH_TIMING=1` |
 | `ResidentStats` | Counters in `kibitzer status`: update time percentiles, files re-parsed, hit/fallback counts, resident bytes, oracle divergences | Observability surface |
-| `SLO` / `HookDeadline` | SLO: p95 <= 200 ms warm update plus lookup (pass/fail metric). `architecture.hook_deadline_ms`: abort bound, default 500 ms | Two numbers, never confused (ADR-001 decision 6) |
+| `SLO` / `HookDeadline` | SLO: measured END TO END on the hook process (spawn, connect, handshake, daemon update plus lookup, print): working p95 <= 300 ms; its daemon-side component (warm update plus lookup) p95 <= 200 ms. `architecture.hook_deadline_ms`: abort bound, default 500 ms | Pass/fail metrics vs abort, never confused (ADR-001 decision 6); both SLO numbers are INFERRED working values fixed in Story 1.3.1 |
 | `PathOrder` | The single comparator for every ordering in the full build and `assemble`: bytewise order of the repo-relative path string (`str::cmp` on `/`-separated UTF-8), NOT `PathBuf::cmp` | Git order is bytewise (`foo.go` before `foo/x.go`); `PathBuf` order is component-wise (`foo/x.go` before `foo.go`) |
 
-Glossary terms: 32 (counted with `grep -c '^| `'` over the table rows).
+Glossary terms: 33 (counted with `grep -c '^| `'` over the table rows).
 
 ---
 
@@ -103,55 +104,62 @@ Not applicable: no schema or persisted data changes. The only persisted file is 
 
 ## Observability Plan
 - **Logs** (per `ArchQuery`, structured, via the existing hook log `src/hook_log.rs`): `repo, file, outcome(Applied|NoAnswerYet|Skipped(reason)|Fallback(reason)), update_ms, lock_wait_ms, files_reparsed, names_dirty, resident_bytes`. Error paths log error + repo + file. An equivalence failure logs the minimal diff (owning file, missing/extra symbol or edge) and, in debug/test, the seed. `rust_syntax::record_skip` output on the resident path is routed through `hook_log`, not daemon stderr.
-- **Metrics** (in `kibitzer status`, `src/status.rs`): `arch_query_latency_ms` p50/p95/p99; `arch_update_ms`; `arch_files_reparsed`; `arch_hits`, `arch_fallbacks{reason}`, `arch_no_answer_yet`, `arch_skipped{reason}`; `arch_resident_bytes` per slot and total vs budget; `arch_oracle_divergences`; `arch_warmup_ms`; `arch_sweep_ms`. One entry per operation above 100 ms (warm-up, fallback rebuild, fence revalidation, sweep).
+- **Metrics** (in `kibitzer status`, `src/status.rs`): `arch_query_latency_ms` p50/p95/p99; `arch_update_ms`; `arch_files_reparsed`; `arch_hits`, `arch_fallbacks{reason}`, `arch_no_answer_yet`, `arch_skipped{reason}`; `arch_resident_bytes` per slot and total vs budget; `arch_oracle_divergences`; `arch_warmup_ms`; `arch_time_to_first_answer_ms`; `arch_hook_e2e_ms` (end to end on the hook process, the SLO metric); `arch_sweep_ms`; `arch_last_sweep_age_ms` (vs the staleness bound). One entry per operation above 100 ms (warm-up, fallback rebuild, fence revalidation, sweep).
 - **Alerts**: no pager (local tool). `kibitzer status` flags: any divergence ever recorded for a repo (incremental disabled for it, persisted), slot evicted by budget twice in a session (thrash), p95 above the SLO.
 
 ## Risk Control
-- **Feature flags**: `architecture.incremental` (bool; shipped default `false` in intermediate commits, flips to `true` only after Story 3.4.1's gate passes), `architecture.resident_budget_mb`, `architecture.resident_idle_minutes`, `architecture.hook_deadline_ms`, `architecture.oracle_sample_every`, `architecture.warmup_concurrency`. The hook check's opt-out is the standard `disabled` entry (`docs/suppressing-checks.md`). Everything works with no `.kibitzer/inspect.json`; keys only tune or opt out.
+- **Feature flags**: `architecture.incremental` (bool; shipped default `false` in intermediate commits, flips to `true` only after Story 3.4.1's gate passes), `architecture.resident_budget_mb`, `architecture.resident_idle_minutes`, `architecture.hook_deadline_ms`, `architecture.oracle_sample_every`, `architecture.oracle_shadow_updates` (early-life 1-in-1 shadow oracle window), `architecture.warmup_concurrency`, `architecture.sweep_min_interval_ms` and `architecture.sweep_bulk_fraction` (both set from Story 1.4.1 data, added in Task 4.3.1b), `architecture.staleness_bound_ms` (Task 4.3.1b). The hook check's opt-out is the standard `disabled` entry (`docs/suppressing-checks.md`). Everything works with no `.kibitzer/inspect.json`; keys only tune or opt out.
 - **Flag coverage**: `architecture.incremental` gates every behaviour change that is new: `ArchQuery` handling, resident model, warm-up, sweep, hook-path check. Changes that are NOT behind the flag are limited to (a) env-gated timings (no output change), (b) the `FileFacts` refactor of the full build (byte-identical, Story 2.2.2 gate), (c) the `PathOrder` canonicalisation of every order-dependent pass in the full build (Story 2.2.3, the single deliberate output change; each differing output is listed in `docs/arch-model-incremental.md`; deterministic by design), (d) the protocol field (additive), (e) the `EdgeIndex` promotion (batch feature-envy findings identical). MCP/LSP and other existing checks are untouched.
 - **Rollback**: set `architecture.incremental: false` (slots dropped, `ArchQuery` returns `Skipped(Disabled)`, the full-build path is unchanged); or revert the PR and the previous release. A per-repo divergence disable persists across daemon restart in the marker file and clears on a kibitzer version change or `kibitzer status --reset`.
-- **Staged rollout**: default flips on only after the oracle passes with zero diffs on the whole corpus; whether the hook check ships on by default follows the noise bar (ADR-004), and shipping it opt-in is an owner decision (D-1).
+- **Staged rollout**: default flips on only after the oracle passes with zero diffs on the whole corpus and the pass-coverage report (Story 3.4.1d) shows every order-dependent pass of `build_model` exercised by at least one `MutationOp`; whether the hook check ships on by default follows the noise bar (ADR-004), and shipping it opt-in is an owner decision (D-1). **Pre-registered pivot (Story 5.0.1):** if no check clears the bar, `architecture.incremental` stays `false` by default, the resident model is kept behind the flag and the deliverable is relabelled (see Step 0.5); the default-on flip then needs a fresh owner decision, not just the oracle gate.
 
 ---
 
 ## Unresolved Questions
-- [ ] Latency numbers: SLO p95 200 ms (working, unconfirmed) and abort deadline 500 ms (working). Re-fix both from the Epic 1 profile; no hook timeout is configured in `src/install.rs` and Claude Code's default is 600 s — blocks Task 4.2.1a — owner: implementer, with owner sign-off on the numbers.
-- [ ] Worktree-sweep cadence and bulk-change fraction: set from the Story 1.4.1 measurements (stat-all-files on ripgrep, servo, kubernetes; `git status --porcelain=v2`). The earlier 5 percent figure was INFERRED and is withdrawn — blocks Tasks 4.3.1b and 4.3.1c — owner: implementer.
-- [ ] Which check is first and does it clear the bar? Story 5.0.1 decides (bar: one-sided 95 percent upper bound on FP <= 30 percent on a held-out sample of n >= 32, i.e. at most 4 FP at n = 32; at most 1 finding per 50 edits on transcript replay). Feature-envy measured 87.5 percent FP (28/32) and at least 93.75 percent (30/32) held-out in `project_plans/feature-envy-detection/decisions/validation.md` — blocks Stories 5.1.1-5.4.1 only, not Epics 2-4 — owner: implementer; owner reviews the bar.
-- [ ] **D-1 (owner decision)**: (a) if the chosen check misses the bar in Story 5.4.1, may it ship opt-in? (b) if the only check that clears the early bar is `unreferenced-private-symbol` (dead-code detection, not placement), the project's placement goal is unmet; does the owner want it shipped anyway, opt-in, or no hook check at all? Never substituted silently. CLAUDE.md says new capabilities ship on by default with an opt-out key, never an opt-in key. Default recommendation: opt-in, recorded in `docs/arch-model-incremental.md` — blocks Task 6.1.1a — owner: repo owner (wall-clock blocker, see Effort).
+- [ ] Latency numbers: SLO working values (end to end on the hook process p95 300 ms; daemon-side update plus lookup p95 200 ms; both INFERRED), the time-to-first-answer gate, the `NoAnswerYet` fraction gate, and abort deadline 500 ms (working). Re-fix all from the Epic 1 profile; no hook timeout is configured in `src/install.rs` and Claude Code's default is 600 s — blocks Task 4.2.1a — owner: implementer, with owner sign-off on the numbers.
+- [ ] Worktree-sweep cadence (`sweep_min_interval_ms`), bulk-change fraction (`sweep_bulk_fraction`) and staleness bound T (`staleness_bound_ms`): set from the Story 1.4.1 measurements (stat-all-files on ripgrep, servo, kubernetes; `git status --porcelain=v2`). The earlier 5 percent figure was INFERRED and is withdrawn — blocks Tasks 4.3.1b and 4.3.1c — owner: implementer.
+- [ ] Which check is first and does it clear the bar? Story 5.0.1 decides (bar: one-sided 95 percent upper bound on FP <= 30 percent on a held-out sample of n >= 32, i.e. at most 4 FP at n = 32; at most 1 finding per 50 edits on transcript replay). Feature-envy measured 87.5 percent FP (28/32) and at least 93.75 percent (30/32) held-out in `project_plans/feature-envy-detection/decisions/validation.md` — **blocks the start of every Epic 3 and Epic 4 task** and Stories 5.2.1-5.4.1; does NOT block Epics 1-2 or Story 5.1.1a (infrastructure) — owner: implementer; owner reviews the bar.
+- [ ] **D-1 (owner decision, three parts)**: (a) **before Epic 3 starts (recorded with the Story 5.0.1 result, Task 5.0.1e):** if no check clears the early bar, or only `unreferenced-private-symbol` (dead-code detection, not placement) does, the placement goal is unmet; does the owner (i) continue Epics 3-4 under the relabelled deliverable with `architecture.incremental` default OFF, (ii) continue and ship the non-placement check, or (iii) stop after Epic 2 (Epics 3-4 and 5.2.1-5.4.1 deferred)? Never substituted silently; (b) if the chosen check misses the bar in Story 5.4.1, may it ship opt-in? (c) the default-on flip of the resident model when (a) was (i). CLAUDE.md says new capabilities ship on by default with an opt-out key, never an opt-in key. Default recommendation: (a)(i), (b) opt-in, recorded in `docs/arch-model-incremental.md` — (a) blocks Stories 3.1.1 and 4.1.1 (the first task of each epic); (b)/(c) block Task 6.1.1a — owner: repo owner (wall-clock blocker, see Effort).
 - [ ] Which corpus repos are resident by default vs `Skipped(TooLarge)`? Story 4.4.1 measures steady-state bytes and the bytes-per-file coefficient; servo (1.4 GB build peak) may be skipped by the default budget, in which case the servo SLO measurement runs with a raised budget and says so — blocks Task 4.4.1b — owner: implementer.
 - [ ] Does the SCIP overlay cache own its sources or become offset-indexed? Task 3.3.1a decides on measured resident cost — blocks Tasks 3.3.1b-c — owner: implementer.
-- [ ] Corpus clones present and current (`scripts/clone-backtest-repos.sh`)? Kubernetes runs take minutes and 3.3 GB — blocks Tasks 1.1.1b, 1.4.1a, 2.2.3b, 3.4.1c, 5.0.1b, 6.2.1a — owner: repo owner/environment.
+- [ ] Corpus clones present and current (`scripts/clone-backtest-repos.sh`)? Kubernetes runs take minutes and 3.3 GB — blocks every corpus-running task: 1.1.1b, 1.4.1a, 2.1.1d, 2.1.1e, 2.2.2c, 2.2.3b, 3.4.1b, 3.4.1c, 4.4.1c, 5.0.1b, 5.0.1c, 5.1.1a (batch parity), 5.4.1b, 6.2.1a — owner: repo owner/environment.
 - [ ] Whether Claude Code runs parallel-tool PostToolUse hooks concurrently (unverified in research; assumed yes) — affects only the Task 4.1.1c test; correctness does not depend on it (per-repo lock) — owner: implementer.
 - [ ] Follow-ups, not in this project: MCP/LSP adoption of the resident state; TS/JS feature-envy (needs a model-level field-access extractor); both become issues at ship time.
 
 ## Dependency Visualization
 
 ```
-Phase 1  [1.1 harness+baseline] --> [1.2 timings] --> [1.3 SLO/deadline from profile]
+UNGATED (Epics 1-2, plus 5.1.1a):
+Phase 1  [1.1 harness+baseline] --> [1.2 timings] --> [1.3 SLO/deadline from profile (end to end on hook process)]
               |                                  \--> [1.4 SPIKE stat sweep + size estimate]
-              +--> [5.0 EARLY go/no-go: pick the hook check, incl. offline gate prototype]   (before Epics 3-4 spend effort)
+              +--> [5.0 EARLY go/no-go: pick the hook check, incl. offline gate prototype]  ===> [5.0.1e D-1(a) recorded]
 Phase 2  [2.1 ORACLE harness (first test)] --> [2.2.1 FileFacts + single parse] --> [2.2.2 assemble] --> [2.2.3 PathOrder for every pass + backtest]
-                         |                                                  \--> [2.3 per-file import facts]
-Phase 3                  +--------------------------+------------------------------------+
+                         |                                                  \--> [2.3 per-file import facts]   (incremental-only; ungated, accepted risk)
+         [5.1.1a owned EdgeIndex promotion] (needs nothing from Epics 3-4; batch parity only)
+
+   ############ BLOCKING GATE: Story 5.0.1 reported AND D-1(a) recorded; Epic 2 stories 2.1-2.2 complete ############
+GATED (Epics 3-4 and the rest of Epic 5):
+Phase 3  [3.1 apply_file_change core] --> [3.2 edge cases] --> [3.3 SCIP overlay]
                                                      v
-                         [3.1 apply_file_change core] --> [3.2 edge cases] --> [3.3 SCIP overlay]
-                                                     v
-                         [3.4 ORACLE GATE: corpus + history replay (Rust, Go, TS)]  <== ship gate
-Phase 4        [4.1 ArchQuery + protocol + registry] --> [4.2 warm-up/deadline] --> [4.3 fence + sweep]
+                         [3.4 ORACLE GATE: corpus + history replay (Rust, Go, TS) + shadow oracle + pass-coverage report]  <== ship gate
+Phase 4  [4.1 ArchQuery + protocol + registry] --> [4.2 warm-up/deadline/pre-warm] --> [4.3 fence + sweep + staleness bound + target re-validation]
                          |                                       |
-                         +--> [4.4 LRU/budget/size gate] --------+--> [4.5 sampled oracle + persisted opt-out] --> [4.6 status]
-Phase 5   [5.1 EdgeIndex promotion] (needs 3.1) --> [5.2 hook-path scoped checks] --> [5.3 chosen check] --> [5.4 backtest + hook-path parity]
+                         +--> [4.4 LRU/budget/size gate] --------+--> [4.5 sampled+shadow oracle + persisted opt-out] --> [4.6 status]
+Phase 5   [5.1.1b incremental EdgeIndex maintenance] (needs 3.1) --> [5.2 hook-path scoped checks] --> [5.3 chosen check] --> [5.4 backtest + hook-path parity + NoAnswerYet gate]
 Phase 6   [6.1 default-on flip, docs, ADR note] <-- 3.4 + 4.5 + 5.4 --> [6.2 final before/after report]
 ```
-Parallel agent waves where files do not collide: {1.1, then 2.1.1a-c after 1.1.1a}; {1.4 and 5.0 after 1.1/1.2}; {2.3.1 Rust/Go in parallel with JS/TS}; {4.4, 4.6, 5.1} after 4.1/3.1: Epic 3 and Story 5.1 touch only `arch_state.rs`, `arch_assemble.rs`, `edge_index.rs`, `feature_envy.rs` (disjoint from `arch_resident.rs`), so 5.1 runs in parallel with Epic 4; 4.4 and 4.6 both edit `arch_resident.rs`, so they run serially.
+Stories 5.2.1-5.4.1 are skipped or deferred if 5.0.1 reports "none cleared" and D-1(a) says so.
+
+Parallel agent waves where files do not collide:
+- Before the gate: {1.1, then 2.1.1a-c after 1.1.1a}; {1.4 and 5.0 in parallel with Epic 2, after 1.1/1.2}; {2.3.1 Rust/Go in parallel with JS/TS}; {5.1.1a in parallel with any Epic 2 story that does not touch `feature_envy.rs`}.
+- After the gate: Epic 3 stories touch `arch_state.rs`, `arch_assemble.rs`, `file_facts.rs`; Story 5.1.1b also edits `arch_state.rs`, so it runs serially after 3.1.1 (not in parallel with it) and may run in parallel with Epic 4, which touches `arch_resident.rs`, `daemon.rs`, `config.rs`. Within Epic 4, 4.4 and 4.6 both edit `arch_resident.rs`, so they run serially; 4.3 and 4.4 both add keys to `config.rs` and run serially as well.
 
 ---
 
 ## Phase 1: Measure, set numeric gates, pick the check
 
 ### Epic 1: Profile harness, timings, SLO and spikes
-**Goal**: Reusable before/after harness, permanent phase timings, SLO and deadline fixed from data, and the two measurements ADR-003 needs.
+**Goal**: Reusable before/after harness, permanent phase timings, SLO and deadline fixed from data (SLO measured end to end on the hook process), and the two measurements ADR-003 needs. Ungated.
 
 #### Story 1.1.1: Before/after backtest harness
 **As a** maintainer, **I want** a script that builds a baseline worktree and the head, runs `architecture export` on corpus repos and compares output and timing, **so that** every later story can show before/after numbers (CLAUDE.md "Backtest every functional change").
@@ -192,7 +200,11 @@ Parallel agent waves where files do not collide: {1.1, then 2.1.1a-c after 1.1.1
 #### Story 1.3.1: Fix the SLO, the abort deadline and the numeric gates from the profile
 **As a** maintainer, **I want** every success metric to have a pass/fail number, **so that** later stories and Story 6.2.1 can fail on a miss.
 **Acceptance Criteria**:
-- `docs/arch-model-incremental.md` states, with the profile as evidence: SLO (working p95 200 ms, warm update plus lookup, ripgrep and servo); abort deadline (default 500 ms, at least 2.5x the SLO); full-export wall time gate (within +5 percent of the baseline on all five repos); full-export peak RSS gate (**one gate**: within +5 percent of the baseline on all five repos, kubernetes at most 3.47 GB); update-time gate (p95 at most the SLO on ripgrep and servo); oracle gate (zero diffs).
+- The SLO is defined and measured end to end on the hook process: `kibitzer hook` spawn, daemon connect and handshake (including the 750 ms probe path in `daemon.rs`), daemon update plus lookup, and print. The daemon-internal time is reported as a component, never as the SLO. A harness mode (`scripts/arch-oracle-replay.sh --hook-path`, Task 2.1.1e) records both numbers per edit.
+  - *Given* ripgrep with a warm daemon, *When* 100 edits replay through the real hook binary, *Then* the doc lists p50/p95/p99 end to end and the daemon-side component separately, and the gate applies to the end-to-end figure.
+- Time to first answer and the `NoAnswerYet` fraction have numeric gates, fixed here from the measured full-build and warm-up times: time to first answer after the first hook of a session at most 2 x the full-build wall time on the repo (ripgrep about 1 s, stapler-squad about 28 s; INFERRED working values), and `NoAnswerYet` at most 30 percent of queries over a session replay.
+  - *Given* the Story 1.1/1.2 numbers, *When* the owner reviews, *Then* both gates appear with the data that fixed them.
+- `docs/arch-model-incremental.md` states, with the profile as evidence: SLO (working end-to-end p95 300 ms on ripgrep and servo, with the daemon-side warm update plus lookup component at p95 200 ms); abort deadline (default 500 ms, at least 2.5x the SLO); full-export wall time gate (within +5 percent of the baseline on all five repos); full-export peak RSS gate (**one gate**: within +5 percent of the baseline on all five repos, kubernetes at most 3.47 GB); update-time gate (p95 at most the SLO on ripgrep and servo); oracle gate (zero diffs).
   - *Given* the Story 1.1/1.2 numbers, *When* the owner reviews, *Then* the doc lists each number with its source and the owner's sign-off is recorded in the doc, replacing the working values in the plan.
 **Files**: `docs/arch-model-incremental.md`
 
@@ -220,7 +232,7 @@ Parallel agent waves where files do not collide: {1.1, then 2.1.1a-c after 1.1.1
 ## Phase 2: The seam and the oracle
 
 ### Epic 2: `FileFacts`, `assemble`, and the equivalence oracle
-**Goal**: An exact, order-independent oracle exists first; then `build_model` is refactored to `assemble(facts)` with one parse per file and identical output, then every order-dependent pass is put under one comparator (`PathOrder`) and backtested.
+**Goal**: An exact, order-independent oracle exists first; then `build_model` is refactored to `assemble(facts)` with one parse per file and identical output, then every order-dependent pass is put under one comparator (`PathOrder`) and backtested. Ungated by Story 5.0.1 (valuable for the full export on its own); Stories 2.3.1/2.3.2 serve only Epics 3-4 and run ungated as an accepted risk (Step 0.5).
 
 #### Story 2.1.1: Differential oracle harness (first test written)
 **As a** maintainer, **I want** `incremental == full` asserted after every step of seeded mutation sequences, for both `include_private` values, **so that** the patch logic cannot ship wrong silently (`research/pitfalls.md` risk 1).
@@ -369,9 +381,11 @@ Parallel agent waves where files do not collide: {1.1, then 2.1.1a-c after 1.1.1
 
 ### Epic 3: `ModelState` and `apply_file_change`
 **Goal**: An update replaces one file's facts and re-resolves exactly what depends on it; equal to a full rebuild on the whole corpus for both `include_private` values.
+**Gate (blocking, enforced by the dependency diagram, wave plan and critical path)**: no task of this epic starts until Story 5.0.1 has reported (Task 5.0.1d) and owner decision D-1(a) is recorded (Task 5.0.1e). The Epic 2 oracle (Story 2.1.1) and the `PathOrder` backtest (Story 2.2.3) must also be complete.
 
 #### Story 3.1.1: Apply core
 **As a** hook consumer, **I want** `apply_file_change(state, path, FileChange)`, **so that** the model reflects the write at a cost proportional to the file.
+**Precondition (gate)**: Story 5.0.1 reported and D-1(a) recorded (Task 5.0.1e); Story 2.1.1's oracle committed. No task below starts before both.
 **Acceptance Criteria**:
 - Body-only edit: no `DirtyNames`; only the file's raw sites and outgoing edges are recomputed.
   - *Given* a `ModelState` for the Go fixture and an edit that changes a function body only, *When* applied, *Then* `names_dirty` is empty, `files_reparsed` is 1, and `CanonicalModel` equals a full rebuild.
@@ -475,6 +489,8 @@ Parallel agent waves where files do not collide: {1.1, then 2.1.1a-c after 1.1.1
   - *Given* each replay, *When* run, *Then* 100 percent of steps match the full rebuild and the same-named add/remove commit count is reported (Story 2.1.1).
 - Update time vs full rebuild is recorded and meets the SLO at servo scale, not only ripgrep.
   - *Given* ripgrep and servo warm, *When* a typical file and the largest file (`crates/core/flags/defs.rs` on ripgrep) are edited, *Then* update p95 is at most 200 ms on both repos and the numbers sit next to the full-build wall times (expected low single-digit ms and about 90 ms on ripgrep, INFERRED from the research).
+- Pass-coverage report (pre-mortem P1 #2): a generated report maps each `MutationOp` to each of `build_model`'s order-dependent passes (`package_short_names` first writer, `struct_field_types` last writer, `by_package` last writer, promoted-field parent order, `pruned_symbol_ids` order/multiset, `PackageNode`/edge `Vec` order, `import_edges` order), counting how many oracle steps exercised each pass. A pass exercised by zero ops is a blocker for the default-on flip (Story 6.1.1) and either gets a new `MutationOp` or an explicit owner-signed exception in the doc.
+  - *Given* the oracle run on the Go and TS fixtures, *When* the report is generated, *Then* every one of the seven passes shows at least one exercising op and a non-zero step count, and a deliberately removed op (`CfgTwinTypeVsInterface`) makes the `by_package` row show zero and the report exit non-zero.
 **Files**: `src/arch_model_oracle.rs`, `scripts/arch-oracle-replay.sh`, `docs/arch-model-incremental.md`
 
 ##### Task 3.4.1a: Seeded fixture sweep as a normal `cargo test` target (S)
@@ -487,23 +503,28 @@ Parallel agent waves where files do not collide: {1.1, then 2.1.1a-c after 1.1.1
 - Wall-clock blocker: minutes per run, 3.3 GB.
 - Files: `docs/arch-model-incremental.md`
 
+##### Task 3.4.1d: Pass-coverage report mapping `MutationOp`s to `build_model`'s order-dependent passes (S)
+- Files: `src/arch_model_oracle.rs`, `scripts/arch-oracle-replay.sh`
+
 ---
 
 ## Phase 4: Daemon residency
 
 ### Epic 4: `ArchQuery`, `ResidentModel`, lifecycle, observability
 **Goal**: A bounded, correct, observable resident model; a cold hook never blocks and never starts an unbounded build.
+**Gate (blocking)**: same as Epic 3: Story 5.0.1 reported and D-1(a) recorded before the first Epic 4 task; Epic 4 also follows the Epic 3 oracle gate (Story 3.4.1) on the critical path.
 
 #### Story 4.1.1: Protocol and slot
 **As a** hook, **I want** an `ArchQuery` request answered from a per-repo resident slot, **so that** I pay one socket round trip.
+**Precondition (gate)**: Story 5.0.1 reported and D-1(a) recorded (Task 5.0.1e), plus Epic 3's critical path through Story 3.4.1 as sequenced below.
 **Acceptance Criteria**:
 - `Request::ArchQuery` is handled by a thin arm that calls `ArchRegistry` in `src/arch_resident.rs`; the handshake carries an explicit `protocol: u32` field (absent = 0) so an old same-version daemon is retired (`DAEMON_VERSION` is the crate version, `daemon.rs:34`, and does not change).
   - *Given* a running daemon at the same crate version without the field, *When* the new client sends `ArchQuery`, *Then* the old daemon is asked to exit and a new one starts; *Given* a fake old daemon answering `bad request`, *Then* the client reports `Skipped(DaemonTooOld)` and requests restart.
 - Per-repo serialisation under a bounded lock wait: the daemon reads the file from disk under the lock, so the newest content always wins and no generation counter exists (ADR-001 decision 3). The lock is acquired by polling `try_lock` (1 ms sleep, no new crate) until the remaining abort deadline (500 ms default from request receipt); on timeout the answer is `Skipped(DeadlineExceeded)` and the slot is untouched. An update that has started always completes, so a slot is never half-applied.
   - *Given* two concurrent updates to one repo where the older edit's request finishes last, *When* both apply, *Then* the resulting model equals a full rebuild of the newer tree (the later lock holder read the newer file).
   - *Given* an update holding the lock past the deadline, *When* a second query arrives, *Then* it returns `Skipped(DeadlineExceeded)` after at most the deadline, the first update completes, and the model afterwards equals a full rebuild.
-- The hook path queries exactly one slot per worktree, `(RepoRoot, selected_check.needs_private_symbols())` (existing checks derive this value the same way: `ArchModelChecker::needs_private_symbols`, default false, `architecture_checks.rs:723`, passed through `check.rs:1244`/`:1308`; `feature-envy` and `unreferenced-private-symbol` return true, so the hook slot is `include_private=true`, the larger model). The other value's slot is built lazily only on an explicit MCP/export request, never by a hook.
-  - *Given* a hook-triggered `ArchQuery` for the selected check, *When* the registry is inspected, *Then* it holds one slot for that worktree and no `include_private` twin; *Given* a later export request for the other value, *Then* a second slot is built on demand and counted against the budget.
+- The hook path queries exactly one slot per worktree, `(RepoRoot, selected_check.needs_private_symbols())` (existing checks derive this value the same way: `ArchModelChecker::needs_private_symbols`, default false, `architecture_checks.rs:723`, passed through `check.rs:1244`/`:1308`; `feature-envy` and `unreferenced-private-symbol` return true, so the hook slot is `include_private=true`, the larger model). The other value's slot is built lazily and only through the registry API, never by a hook. No MCP or export caller of it exists in this project (MCP/LSP adoption is a follow-up), so this is tested at the registry API only.
+  - *Given* a hook-triggered `ArchQuery` for the selected check, *When* the registry is inspected, *Then* it holds one slot for that worktree and no `include_private` twin; *Given* a registry-API call `ArchRegistry::slot(repo, other_include_private)` made directly by a unit test, *Then* a second slot is built on demand and counted against the budget, and no code path outside that API (hook, daemon dispatch) can trigger it.
 - A panic mid-update drops that repo's slot.
   - *Given* an injected panic in `apply_file_change`, *When* the next `ArchQuery` arrives, *Then* the slot is absent, `RebuildRequired(PanicInUpdate)` is logged, and the poison-recovery shortcut is not used.
 - `daemon.rs` grows by a dispatch arm and a field only.
@@ -532,12 +553,19 @@ Parallel agent waves where files do not collide: {1.1, then 2.1.1a-c after 1.1.1
   - *Given* `architecture.hook_deadline_ms: 1` and ripgrep warm, *When* a query runs on `crates/core/flags/defs.rs`, *Then* the hook gets `Skipped(DeadlineExceeded)` and a log line.
 - No foreground full build exists on the hook path.
   - *Given* the hook binary, *When* a test counts `build_model` calls made on the hook's thread, *Then* the count is 0; only the daemon's warm-up thread builds.
+- Pre-warm (pre-mortem P1 #4): the first hook of a session (a `SessionStart` hook if installed, otherwise the first Edit/Write of any supported-language file in the worktree) starts the single-flight warm-up for that worktree's slot, not only the first `ArchQuery` naming a file; a time-to-first-answer metric is recorded from that first hook to the first `Answer`, and `kibitzer status` shows it.
+  - *Given* a fresh daemon and stapler-squad, *When* the first hook of a session arrives for an unrelated file, *Then* the warm-up starts at once and the recorded time to first answer is at most the Story 1.3.1 gate (2 x full-build wall time, working value).
+- A warm-up starts only if the edited file's language has a usable consumer (Go, TS, JS for the selected check); otherwise the answer is `Skipped(UnsupportedLanguage)`, no slot is built and the skip is logged once per repo and language (gives `SkipReason::UnsupportedLanguage` its AC; also keeps Rust-first repos from paying resident memory for no answer).
+  - *Given* an edit to a Rust file in a repo with no Go/TS/JS edit this session, *When* `ArchQuery` runs, *Then* the answer is `Skipped(UnsupportedLanguage)` and `resident_bytes` stays 0.
 **Files**: `src/arch_resident.rs`, `src/daemon.rs`, `src/hook.rs`, `src/config.rs`
 
 ##### Task 4.2.1a: Fix SLO and deadline defaults from Story 1.3.1; add `architecture.hook_deadline_ms` and `architecture.warmup_concurrency` (S)
 - Files: `src/config.rs`, `docs/arch-model-incremental.md`
 
 ##### Task 4.2.1b: Warm-up thread, `NoAnswerYet` path, single-flight, size-estimate gate, concurrency cap (M)
+- Files: `src/arch_resident.rs`, `src/hook.rs`
+
+##### Task 4.2.1c: First-hook pre-warm, time-to-first-answer metric, language gate and `Skipped(UnsupportedLanguage)` (S)
 - Files: `src/arch_resident.rs`, `src/hook.rs`
 
 #### Story 4.3.1: Invalidation (ADR-003)
@@ -559,17 +587,26 @@ Parallel agent waves where files do not collide: {1.1, then 2.1.1a-c after 1.1.1
   - *Given* a linked worktree, *When* the fence reads, *Then* it uses that path and no `git` subprocess runs per query.
 - The sweep cost per query is logged as `arch_sweep_ms` and never exceeds the deadline.
   - *Given* servo warm, *When* queries run, *Then* p95 `arch_sweep_ms` is within the rule's budget from Story 1.4.1.
-**Files**: `src/arch_resident.rs`, `src/cache.rs`
+- Pre-emit re-validation is unconditional, independent of the sweep rule and of the rate limit (pre-mortem P1 #2/#3): before any cross-file finding is emitted, the edited file and the finding's target file are stat-checked and, if their stamp differs from the slot's, re-parsed and re-applied; the finding is then re-evaluated against the fresh facts and dropped if it no longer holds. At most 2 file parses are attributable to this step (counted in Story 5.3.1's parse counter).
+  - *Given* a warm slot on a rate-limited repo and a finding whose target file `pricing.go` was edited out of band by `sed -i` so the claimed reference count no longer holds, *When* `order.go` is edited, *Then* the finding is not emitted (or is emitted with the fresh count) and the counter shows at most 2 parses.
+- A published staleness bound: `architecture.staleness_bound_ms` (T, set from Story 1.4.1) is the maximum age of the last completed full worktree sweep for any finding that names a file other than the edited one; if the last sweep is older than T the answer for cross-file claims is `Skipped(StaleBeyondBound)` and the stale age is logged and shown in `kibitzer status`. A finding that involves only the edited file is unaffected. (Gives `SkipReason::StaleBeyondBound` its AC.)
+  - *Given* a rate-limited repo (kubernetes-class, raised budget) where the last sweep finished T + 1 ms ago, *When* a query would emit a cross-file finding, *Then* the answer is `Skipped(StaleBeyondBound)` and no finding names another file; *Given* a sweep completed 1 ms ago, *Then* findings are allowed.
+- Two writers, no forced sweep: a second writer (a second process modifying files in the same worktree, as two concurrent sessions would) changes a call target and adds a same-named symbol while hook queries run; the harness does NOT force a sweep before comparing.
+  - *Given* a warm slot, *When* a second writer renames the dominant target file and adds a twin of a callee `Run` between two hook queries, *Then* no emitted finding names the old target or the now-ambiguous callee, in the window before the next scheduled sweep, on a slot whose sweep is rate-limited.
+**Files**: `src/arch_resident.rs`, `src/cache.rs`, `src/config.rs`
 
 ##### Task 4.3.1a: Fence, cached git dir, delete-on-missing, racy-tick hash (M)
 - `Stamp` visibility change (`pub(crate)` fields) here.
 - Files: `src/arch_resident.rs`, `src/cache.rs`
 
-##### Task 4.3.1b: Worktree sweep (stat set plus `git ls-files --others`, per-query call-target stats) per the measured rule, bulk threshold (M)
-- Files: `src/arch_resident.rs`
+##### Task 4.3.1b: Worktree sweep (stat set plus `git ls-files --others`, per-query call-target stats) per the measured rule, bulk threshold; config keys `architecture.sweep_min_interval_ms`, `architecture.sweep_bulk_fraction`, `architecture.staleness_bound_ms` with defaults from Story 1.4.1 (M)
+- Files: `src/arch_resident.rs`, `src/config.rs`
 
-##### Task 4.3.1c: Tests: formatter rewrite, `sed -i`, codegen-created file, checkout, `mv` of a call target, bulk threshold (S)
+##### Task 4.3.1c: Tests: formatter rewrite, `sed -i`, codegen-created file, checkout, `mv` of a call target, bulk threshold, and the two-writers run that does not force the sweep (S)
 - Files: `src/arch_resident.rs` (tests)
+
+##### Task 4.3.1d: Unconditional pre-emit target re-validation and the staleness bound with `Skipped(StaleBeyondBound)` (S)
+- Files: `src/arch_resident.rs`, `src/arch_state.rs`
 
 #### Story 4.4.1: Memory bound
 **As a** user with a laptop, **I want** a bounded resident footprint, **so that** the daemon never pins gigabytes.
@@ -598,6 +635,9 @@ Parallel agent waves where files do not collide: {1.1, then 2.1.1a-c after 1.1.1
 **Acceptance Criteria**:
 - Debug builds and a 1-in-`architecture.oracle_sample_every` sample run a background full rebuild and compare; divergence logs the diff, increments `arch_oracle_divergences`, drops the slot, and persists a disable marker keyed by repo root and kibitzer version.
   - *Given* an injected stale edge in a resident slot, *When* the sample runs, *Then* a divergence line with the owning file is logged, the counter is 1, later queries return `Skipped(Disabled)`, and after a daemon restart they still do.
+- Early-life shadow oracle (pre-mortem P1 #2): for the first `architecture.oracle_shadow_updates` updates of each slot (default 50, working value) the sample rate is 1 in 1 regardless of `oracle_sample_every`, then tapers to the configured rate; the comparison runs on a background thread off the hook path and never delays an answer. A divergence in this window has the same effect as above (log, counter, slot dropped, persisted marker).
+  - *Given* a fresh slot with an injected stale edge on its 3rd update, *When* the 3rd update completes, *Then* the divergence is detected before the 4th query is answered, and with `oracle_sample_every: 1000` it would not have been (test asserts both).
+  - *Given* a slot past its 50th update, *When* an update applies, *Then* the sample rate is the configured 1-in-N and the hook-path latency is unchanged (the comparison is off-path).
 - A kibitzer version change or `kibitzer status --reset` clears the marker.
   - *Given* a marker from the previous version, *When* the new version's daemon starts, *Then* incremental is enabled again.
 - `architecture.incremental: false` disables the resident model; with no config the post-gate default applies.
@@ -607,13 +647,13 @@ Parallel agent waves where files do not collide: {1.1, then 2.1.1a-c after 1.1.1
 ##### Task 4.5.1a: Sampled background oracle and divergence fallback (S)
 - Files: `src/arch_resident.rs`
 
-##### Task 4.5.1b: `architecture.incremental` and `oracle_sample_every` keys; persisted disable marker (S)
+##### Task 4.5.1b: `architecture.incremental`, `oracle_sample_every` and `oracle_shadow_updates` keys; early-life 1-in-1 shadow window; persisted disable marker (S)
 - Files: `src/config.rs`, `src/arch_resident.rs`, `docs/arch-model-incremental.md`
 
 #### Story 4.6.1: Observability in `kibitzer status`
 **As a** user, **I want** hook latency percentiles and model health in `kibitzer status`, **so that** I can see the feature working.
 **Acceptance Criteria**:
-- Status shows `arch_query_latency_ms` p50/p95/p99, hits, fallbacks by reason, skips by reason, `NoAnswerYet` count, resident bytes vs budget, divergence count, sweep time.
+- Status shows `arch_query_latency_ms` p50/p95/p99, hits, fallbacks by reason, skips by reason, `NoAnswerYet` count, resident bytes vs budget, divergence count, sweep time, last-sweep age vs the staleness bound, time to first answer, and end-to-end hook p95.
   - *Given* 100 recorded queries, *When* `kibitzer status` runs, *Then* it prints p95 and resident MB for each resident repo.
 - The per-update log line carries `update_ms, files_reparsed, outcome, resident_bytes`.
   - *Given* one update, *When* the hook log is read, *Then* a line with those fields exists.
@@ -630,10 +670,11 @@ Parallel agent waves where files do not collide: {1.1, then 2.1.1a-c after 1.1.1
 ## Phase 5: First hook-path check
 
 ### Epic 5: Check selection, shared edge index, the chosen check
-**Goal**: One cross-file check runs from the hook with strict gates, a measured noise budget and an FP doc. The check is chosen early by data, and Epics 2-4 do not wait on it. Story 5.0.1 runs right after Epic 1 and before Epics 3-4 consume effort.
+**Goal**: One cross-file check runs from the hook with strict gates, a measured noise budget and an FP doc. The check is chosen early by data. Story 5.0.1 runs right after Epic 1, in parallel with Epic 2, and is a blocking gate for Epics 3-4 (not for Epics 1-2): no Epic 3 or Epic 4 task starts before it reports and D-1(a) is recorded. Story 5.1.1a does not wait on it.
 
 #### Story 5.0.1: Early go/no-go on the first hook check
 **As a** maintainer, **I want** candidate checks re-measured before the expensive epics start, **so that** the sole consumer is not a check with a known 87.5 to 93.75 percent FP baseline.
+**Gate semantics (blocking)**: this story is a pre-registered gate. Epics 3 and 4 (about 2.58M of the 5.26M CU, 49 percent) start only after Task 5.0.1d has recorded the result in ADR-004 AND Task 5.0.1e has recorded the owner's D-1(a) answer. The gate is enforced in the dependency diagram, the wave plan and the critical path, and each of Stories 3.1.1 and 4.1.1 lists it as its precondition. Epics 1-2 and Story 5.1.1a are not gated.
 **Acceptance Criteria**:
 - The bar, the sample split and the held-out repos are written down before any candidate output on them is read (timestamped commit): a *selection sample* (n >= 32 triaged findings per candidate) ranks candidates and tunes the prototype gates; a *held-out sample* (n >= 32, different repos or directories, never opened during selection) confirms the single selected candidate once. The FP bar is a one-sided 95 percent Clopper-Pearson upper bound of at most 30 percent on the held-out sample (binomial tail `P(X <= x | p = 0.30) <= 0.05`: n = 32 allows at most 4 FP, n = 48 at most 8, n = 64 at most 12, n = 96 at most 21); the noise bar is at most 1 finding per 50 edits on the `kibitzer check backtest` transcript replay. The number of candidates tried is reported with the result; a candidate that fails its held-out check is rejected and the next candidate gets a fresh held-out sample.
   - *Given* the repo list in `docs/backtest-repos.md`, *When* Task 5.0.1a runs, *Then* the doc names the selection and held-out repos, the bound rule and the table of allowed FP counts per n with a timestamped commit before Task 5.0.1c.
@@ -641,11 +682,15 @@ Parallel agent waves where files do not collide: {1.1, then 2.1.1a-c after 1.1.1
   - *Given* the corpus runs, *When* triage is done, *Then* ADR-004 records each candidate's n, TP, FP, FP rate, upper bound and findings per 50 edits, and names the selected check or "none cleared".
 - `unreferenced-private-symbol` is dead-code detection, not placement advice, and fires on a private helper written before its caller; its batch FP rate does not predict write-time FP, so its transcript replay is binding. If it (or any non-placement check) is the only survivor, the placement goal is declared unmet in ADR-004 and the PR, and shipping it is escalated to owner decision D-1 rather than silently substituted.
   - *Given* a result where only `unreferenced-private-symbol` clears, *When* ADR-004 is updated, *Then* it says the placement goal is unmet and D-1 is raised.
-- If none clears the bar, no hook check ships by default; the requirements' third success metric is reported unmet in the PR and Story 5.3.1 is skipped; Epics 2-4 proceed unchanged.
-  - *Given* a "none cleared" result, *When* the plan is updated, *Then* Stories 5.2.1-5.4.1 are marked deferred with the reason and D-1 is raised to the owner.
+- Stricter feature-envy rung (pre-mortem P1 #1), added between candidate 2 and 3: the Task 5.0.1b prototype also requires a dominant-target ratio of at least 5:1 (references to the single dominant foreign file versus the next foreign file plus own-type references) and a zero-unresolved-edge gate (no unresolved call, field or type edge from the symbol), and is measured offline at a selection sample of n >= 64 triaged findings. If the stricter rung produces fewer than 64 findings on the selection corpus, the shortfall is reported and the rung is treated as unable to produce a usable volume (not cleared).
+  - *Given* the corpus runs, *When* triage is done, *Then* ADR-004 lists the stricter rung's n, TP, FP, upper bound and findings per 50 edits next to the plain prototype's.
+- Pre-registered pivot (written down in Task 5.0.1a before any candidate output is read): if no candidate clears the bar, OR the only survivor is a non-placement check and the owner declines it, then (1) the resident model stays behind `architecture.incremental=false` (default OFF) and no hook check ships; (2) the deliverable is relabelled from "architecture checks on every write" to "faster full export (one parse per file, deterministic order) plus an incremental resident model for later MCP/LSP/export use", which is a different value claim whose consumers (MCP/LSP adoption) are follow-up work outside this project; (3) the requirements' third success metric is reported unmet in the PR; (4) Story 5.3.1 is skipped and Stories 5.2.1-5.4.1 are deferred; (5) whether Epics 3-4 proceed at all under the relabelled claim is owner decision D-1(a), required BEFORE Epic 3 starts.
+  - *Given* a "none cleared" result, *When* Task 5.0.1e runs, *Then* ADR-004 records the pivot, `docs/arch-model-incremental.md` states the relabelled claim, Stories 5.2.1-5.4.1 are marked deferred with the reason, and the owner's D-1(a) answer ((i) continue relabelled with default OFF, (ii) continue and ship the non-placement check, (iii) stop after Epic 2) is recorded before any Epic 3 task is started.
+- D-1(a) is obtained here, not at Story 6.1.1: even when a check clears, the owner reviews the bar and the selected check's rule and confirms continuation, so the owner is never first asked after the infrastructure exists.
+  - *Given* a cleared result, *When* Task 5.0.1e runs, *Then* the doc records the owner's confirmation to continue, with the selected check and its n, FP count and upper bound.
 **Files**: `project_plans/arch-model-incremental/decisions/ADR-004-first-hook-check-chosen-by-early-go-no-go.md`, `docs/backtest-triage/`, `docs/arch-model-incremental.md`, `scripts/` (prototype gate filter, scratch unless kept)
 
-##### Task 5.0.1a: Fix the bar, sample split, candidate order and held-out repo list (S)
+##### Task 5.0.1a: Fix the bar, sample split, candidate order, held-out repo list and the pre-registered pivot, in one timestamped commit before any candidate output is read (S)
 - Files: `docs/arch-model-incremental.md`
 
 ##### Task 5.0.1b: Offline prototype of the write-mode gates as post-filters over batch findings (S)
@@ -659,8 +704,13 @@ Parallel agent waves where files do not collide: {1.1, then 2.1.1a-c after 1.1.1
 ##### Task 5.0.1d: Triage, confirm on the held-out sample, decide, record in ADR-004 (S)
 - Files: ADR-004 file above
 
+##### Task 5.0.1e: Record the result, apply the pre-registered pivot if needed, obtain owner decision D-1(a) before Epic 3 (XS)
+- Wall-clock blocker: owner answer. This task is the release of the gate on Epics 3-4.
+- Files: ADR-004 file above, `docs/arch-model-incremental.md`, this plan's status line
+
 #### Story 5.1.1: Shared `EdgeIndex` (promoted from feature-envy)
 **As a** check author, **I want** one per-symbol edge index with incoming and outgoing resolved edges and a type-to-methods map, **so that** a lookup is O(degree) and `type_has_methods` stops scanning every package.
+**Dependencies**: Task 5.1.1a (the owned index and batch parity) does not depend on Story 5.0.1 or on any Epic 3-4 work, and runs ungated with Epic 2. Task 5.1.1b (incremental maintenance inside `ModelState`) needs Story 3.1.1 and therefore starts only after the gate.
 **Acceptance Criteria**:
 - `EdgeIndex` moves from `src/feature_envy.rs:126` to `src/edge_index.rs` as an OWNED index over `SymbolId`s: the existing `EdgeIndex<'a>` holds `HashMap<&'a str, Vec<&'a str>>` borrowed from `&'a ArchModel`, which cannot be owned and incrementally updated by `ModelState` (a self-referential borrow). The batch path builds the same type from an `ArchModel` through the same code; the index gains incoming edges and a type-to-methods map, is owned by `ModelState` (not a field of `ArchModel`), is maintained per file, and equals a rebuild after any oracle step. This is infrastructure, not check-specific: it lands even if the selected check is the fallback.
   - *Given* a Go fixture and a delete of `b.go`, *When* applied, *Then* `incoming("pkg::Run")` lacks `b.go` edges and equals the full build's.
@@ -698,6 +748,8 @@ Parallel agent waves where files do not collide: {1.1, then 2.1.1a-c after 1.1.1
   - *Given* method `Order.Total` in `order.go` reading `Pricing` 7 times from `pricing.go` and its own type once, *When* written, *Then* one finding reads "`Order.Total` reads `Pricing` 7 times (`pricing.go`) vs 1 on its own type" with `file:line`.
 - The foreign-access input comes from the transient tree already produced for the edited file plus `field_accesses` and `EdgeIndex`; no file other than the edited file is re-parsed except at most the dominant target's file, counted against the deadline.
   - *Given* a warm slot, *When* the check runs, *Then* a counter shows at most 2 file parses attributable to the check.
+- Before emitting, the finding is re-validated against fresh facts of the edited file and the dominant target file (Task 4.3.1d, unconditional); a finding that no longer holds is dropped, and a cross-file finding is never emitted when the answer would be `Skipped(StaleBeyondBound)`.
+  - *Given* a finding whose target was changed on disk after the last sweep, *When* the check is about to emit, *Then* it re-reads the target's facts and emits only if the rule still holds.
 - Silent on ambiguity, and silent when the edited file is `broken`.
   - *Given* a method with one unresolved edge, *When* written, *Then* no finding; *Given* a syntactically broken edited file, *Then* no finding.
 - One finding per `SessionDedupKey`, and none when the edit touches neither the symbol nor its callers.
@@ -724,6 +776,8 @@ Parallel agent waves where files do not collide: {1.1, then 2.1.1a-c after 1.1.1
   - *Given* `kibitzer check backtest <check>` on `~/.claude/projects/*/*.jsonl`, *When* run, *Then* findings per 50 edits is recorded and compared to 1.
 - Hook-path replay (not only the batch path): over a session replay, the count of edits answered vs `NoAnswerYet`/`Skipped` is recorded, and hook-path findings equal batch findings on the answered edits.
   - *Given* ripgrep-style and stapler-squad edit replays, *When* both paths run, *Then* the answered fraction is recorded and the finding sets are equal on answered edits.
+- Release gates on the hook path (pre-mortem P1 #4), using the numbers fixed in Story 1.3.1: `NoAnswerYet` is at most 30 percent of queries over the session replay; time to first answer meets its gate on ripgrep and stapler-squad; end-to-end hook p95 (spawn, connect, daemon, print) is within the end-to-end SLO. Story 6.2.1 fails on a miss.
+  - *Given* the replay with a fresh daemon per session, *When* results are tallied, *Then* `arch_no_answer_yet` over total queries, time to first answer and end-to-end p95 are recorded and compared to the three gates.
 - Every corpus finding is triaged with `scripts/backtest-triage.py`; `docs/feature-envy-on-write-false-positives.md` (or the fallback check's doc) has a gates table, a known-FP pattern table, the counts and an honest small-n statement.
   - *Given* the corpus runs, *When* triage is done, *Then* the doc exists with those sections.
 - Before/after numbers for existing checks and full export show no regression beyond the Story 2.2.3 recorded differences.
@@ -749,7 +803,7 @@ Parallel agent waves where files do not collide: {1.1, then 2.1.1a-c after 1.1.1
 #### Story 6.1.1: Default-on flip and documentation
 **As a** user, **I want** the feature on by default with documented opt-outs, **so that** it works with no config.
 **Acceptance Criteria**:
-- `architecture.incremental` defaults `true` only if Stories 3.4.1 and 4.5.1 passed; the owner has reviewed the check rule and decided D-1.
+- `architecture.incremental` defaults `true` only if Stories 3.4.1 (including the pass-coverage report with no uncovered order-dependent pass) and 4.5.1 passed; the owner has reviewed the check rule and decided D-1(b)/(c). If Story 5.0.1 took the pre-registered pivot, the default stays `false` unless D-1(c) says otherwise.
   - *Given* a clean tree with no config, *When* a Go edit occurs on a warm daemon, *Then* the model answers and the check obeys the noise-budget decision and D-1.
 - `docs/arch-model-incremental.md` documents the design, keys, limits (Rust has no heuristic call edges; NFS best-effort; unsupported-language fallback; the sweep's staleness bound) and measured numbers, lists the follow-up issues (MCP/LSP adoption, TS/JS feature-envy) and records the owner decision; `CLAUDE.md`'s default-check list mentions the check if default-on.
   - *Given* the repo, *When* `markdown-link-integrity` runs on the docs, *Then* no broken links.
@@ -771,7 +825,7 @@ Parallel agent waves where files do not collide: {1.1, then 2.1.1a-c after 1.1.1
 #### Story 6.2.1: Final before/after report
 **As a** reviewer, **I want** one before/after table against the pre-change build on all five repos, **so that** the PR meets the CLAUDE.md backtest rule.
 **Acceptance Criteria**:
-- A table of wall time, peak RSS, update time, resident bytes, p95 hook latency and equivalence result per repo, with the commands, checked against the Story 1.3.1 gates: export wall time and peak RSS within +5 percent of baseline, update p95 at most the SLO on ripgrep and servo, oracle zero diffs, check FP and noise within the bar. The story fails on any miss.
+- A table of wall time, peak RSS, update time, resident bytes, p95 hook latency and equivalence result per repo, with the commands, checked against the Story 1.3.1 gates: export wall time and peak RSS within +5 percent of baseline, update p95 at most the SLO on ripgrep and servo, oracle zero diffs, end-to-end hook p95, `NoAnswerYet` fraction and time to first answer within their gates, check FP and noise within the bar. The story fails on any miss.
   - *Given* ripgrep, servo, deno, kubernetes, stapler-squad, *When* the harness and oracle run on the final build, *Then* the table is complete, every gate is marked pass or fail, and any fail or oracle diff is a blocker.
 **Files**: `docs/arch-model-incremental.md`
 
@@ -817,14 +871,14 @@ Basis: bands and weights INFERRED; recalibrate after the first implementer run. 
 | 3.1.1 | 5 | S M M M M | 575k | 518k | 906k |  |
 | 3.2.1 | 4 | M S S S | 295k | 266k | 466k |  |
 | 3.3.1 | 3 | M M S | 315k | 284k | 497k |  |
-| 3.4.1 | 3 | S M S | 240k | 216k | 378k | kubernetes minutes, 3.3 GB |
+| 3.4.1 | 4 | S M S S | 295k | 266k | 466k | kubernetes minutes, 3.3 GB |
 | 4.1.1 | 3 | M M S | 315k | 284k | 497k |  |
-| 4.2.1 | 2 | S M | 185k | 166k | 290k | owner sign-off on latency numbers |
-| 4.3.1 | 3 | M M S | 315k | 284k | 497k |  |
+| 4.2.1 | 3 | S M S | 240k | 216k | 378k | owner sign-off on latency numbers |
+| 4.3.1 | 4 | M M S S | 370k | 333k | 583k |  |
 | 4.4.1 | 3 | M S S | 240k | 216k | 378k |  |
 | 4.5.1 | 2 | S S | 110k | 99k | 173k |  |
 | 4.6.1 | 2 | S S | 110k | 99k | 173k |  |
-| 5.0.1 | 4 | S S M S | 295k | 266k | 466k | corpus runs per candidate; owner review of the bar |
+| 5.0.1 | 5 | S S M S XS | 315k | 284k | 497k | corpus runs per candidate; owner review of the bar; owner answer D-1(a) (releases the Epic 3-4 gate) |
 | 5.1.1 | 2 | M S | 185k | 166k | 290k |  |
 | 5.2.1 | 2 | M S | 185k | 166k | 290k |  |
 | 5.3.1 | 3 | M S S | 240k | 216k | 378k | owner review of rule |
@@ -834,19 +888,19 @@ Basis: bands and weights INFERRED; recalibrate after the first implementer run. 
 
 Changes from the first plan: the single-parse epic is folded into Story 2.2.1; Story 4.7.1 (MCP/LSP) and the old Story 5.4.1 (TS/JS) are removed; Stories 1.3.1 (numeric gates), 1.4.1 (sweep spike), 2.2.3 (canonical tie-breaks), and 5.0.1 (early go/no-go) are new; Story 3.3.1 is M-heavy (the overlay borrows its sources). Round-2 repair: Story 2.2.3 widened to every order-dependent pass; Story 3.2.1 gained Task 3.2.1d (Rust cap, generated precedence, non-cap `Err`, empty-package lifecycle); Story 5.0.1 gained Task 5.0.1b (offline gate prototype) and a held-out statistical rule; Task 5.1.1a re-sized S to M (owned `EdgeIndex`); `arch_state.rs` split out of `arch_resident.rs`; generation counter dropped.
 
-Totals (recounted with `grep`, see Counts below; per-story rows rounded then summed): 6 epics, 27 stories, 72 tasks; raw about 5.66M tokens, about 5.09M CU, about 8.91M CU with the verification multiplier. Planning overhead is excluded. Size band: **Large (3-15M CU)**, consistent with the requirements' INFERRED size; no downscaling asked.
+Totals (recounted with `grep`, see Counts below; per-story rows rounded then summed): 6 epics, 27 stories, 76 tasks; raw about 5.84M tokens, about 5.26M CU, about 9.21M CU with the verification multiplier (the pre-mortem revision added four tasks: 3.4.1d, 4.2.1c, 4.3.1d, 5.0.1e, about +0.17M CU, +0.30M with verification). Planning overhead is excluded. Size band: **Large (3-15M CU)**, consistent with the requirements' INFERRED size; no downscaling asked.
 
-Critical path in agent waves (INFERRED): 1.1 -> 1.2 -> 1.3 -> 5.0 (go/no-go) -> 2.2 -> 2.3 -> 3.1 (serial: its five tasks share `arch_state.rs`) -> 3.2 -> 3.3 -> 3.4 -> 4.1 -> 4.2 -> 4.3 -> 4.5 -> 5.2 -> 5.3 -> 5.4 -> 6.1 -> 6.2, about 19 serial waves. Fan-out: Story 1.4.1 and 5.0.1 run in parallel with 2.1.1 after 1.1/1.2; Story 2.1.1 starts after Task 1.1.1a; Stories 2.3.1a/b run in 2 parallel agents; Story 5.1.1 runs parallel to Epic 4 after 3.1 (disjoint files); Stories 4.4 and 4.6 share `arch_resident.rs` and run serially.
+Critical path in agent waves (INFERRED): 1.1 -> 1.2 -> 1.3 -> 2.2 -> 2.3 -> **GATE (join)** -> 3.1 (serial: its five tasks share `arch_state.rs`) -> 3.2 -> 3.3 -> 3.4 -> 4.1 -> 4.2 -> 4.3 -> 4.5 -> 5.2 -> 5.3 -> 5.4 -> 6.1 -> 6.2, about 18 serial waves plus the gate join. Story 5.0 (go/no-go, ending in Task 5.0.1e and the owner's D-1(a)) is NOT serial before Epic 2: it branches after 1.1/1.2 and runs in parallel with Epic 2, but it is a hard join in front of Story 3.1.1, so Epic 3 starts when BOTH Epic 2 (2.1-2.2, and 2.3 if run) AND Story 5.0.1 have finished. Whichever finishes later sets the start of Epic 3; the owner answer in Task 5.0.1e is a wall-clock blocker on that join, not agent work. Fan-out: Story 1.4.1 and the Story 5.0.1 corpus runs run in parallel with 2.1.1 after 1.1/1.2; Story 2.1.1 starts after Task 1.1.1a; Stories 2.3.1a/b run in 2 parallel agents; Task 5.1.1a runs ungated in parallel with Epic 2; Task 5.1.1b needs 3.1 and runs after the gate, parallel to Epic 4 only where files are disjoint (it edits `arch_state.rs`, so it is serial with Epic 3 tasks); Stories 4.3 and 4.4 share `config.rs`, and 4.4 and 4.6 share `arch_resident.rs`, so they run serially.
 
-Overrun checkpoint: if CU spent exceeds the table value for completed stories by more than 25 percent, pause and report the delta and cause (informational, not a cut). Phase checkpoints at the end of Epic 2 (table cumulative about 1.83M CU including Story 5.0.1, about 3.20M with verification) and Epic 3 (about 3.11M CU, about 5.45M with verification).
+Overrun checkpoint: if CU spent exceeds the table value for completed stories by more than 25 percent, pause and report the delta and cause (informational, not a cut). Phase checkpoints: **the gate checkpoint** (all of Epic 1, Epic 2 and Story 5.0.1 complete, immediately before the first Epic 3 task; table cumulative about 1.85M CU, about 3.23M with verification) is also the kill-or-continue review: report spend against the table, the Story 5.0.1 result and the oracle pass rate on fixtures, and obtain D-1(a); Epics 3-4 remaining after it are about 2.58M CU (about 4.52M with verification). The next checkpoint is after Story 3.1.1 against the oracle pass rate on fixtures (not only cost), and the end of Epic 3 (about 3.18M CU cumulative, about 5.57M with verification).
 
 Wall-clock blockers and owners:
 - Corpus clones present and current; long runs on servo, deno, kubernetes (minutes each, 3.3 GB on kubernetes) - repo owner/environment.
 - Owner sign-off on the SLO and abort deadline numbers (Tasks 1.3.1a, 4.2.1a) - repo owner.
 - Owner review of the Story 5.0.1 bar and of the chosen check's rule before default-on (Stories 5.0.1, 5.3.1, 6.1.1) - repo owner.
-- **Owner decision D-1: opt-in fallback for the hook check, and shipping a non-placement check if it is the only survivor** (CLAUDE.md "no opt-in key" rule; placement goal) - repo owner; blocks Task 6.1.1a.
+- **Owner decision D-1(a), before Epic 3: what happens if no placement check clears the early bar (relabelled deliverable with default OFF, ship the non-placement check, or stop after Epic 2), and confirmation to continue when one does** - repo owner; blocks Stories 3.1.1 and 4.1.1 (Task 5.0.1e). **D-1(b)/(c): opt-in fallback for the hook check and the default-on flip** (CLAUDE.md "no opt-in key" rule; placement goal) - repo owner; blocks Task 6.1.1a.
 - Transcript corpus (`~/.claude/projects/*/*.jsonl`) available for `kibitzer check backtest` - environment.
 - PR #215 (ridx evaluation) awaiting merge; this work does not depend on it - none.
 
 ## Counts
-Counted with `grep -c` after the last edit: 6 epics (`^### Epic`), 27 stories (`^#### Story`), 72 tasks (`^##### Task`).
+Counted with `grep -c` after the last edit: 6 epics (`^### Epic`), 27 stories (`^#### Story`), 76 tasks (`^##### Task`).

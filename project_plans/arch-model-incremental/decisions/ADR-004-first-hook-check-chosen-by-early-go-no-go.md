@@ -1,6 +1,6 @@
 # ADR-004: The first hook-path architecture check is chosen by an early, measured go/no-go (feature-envy for Go only if it clears the bar)
 
-**Status**: Proposed (accepted when Story 5.0.1 records its result)
+**Status**: Proposed (accepted when Story 5.0.1 records its result in this ADR AND the owner's D-1(a) answer is recorded, Task 5.0.1e)
 **Date**: 2026-12-22 (revised after review; the earlier "feature-envy is already backtested" rationale was wrong)
 
 ## Context
@@ -9,8 +9,8 @@ No model checker runs on the hook today (`src/task_stop.rs:34-36`). `research/fe
 
 ## Decision
 
-1. **Infrastructure is justified independently of the check.** Epics 2-4 (FileFacts seam, incremental update, resident model) are justified by faster full export and a resident model usable by MCP/LSP/export later; they are not gated on any check outcome.
-2. **Early go/no-go (Story 5.0.1), placed right after the Epic 1 profile and before Epics 3-4 consume effort.** Candidates are measured through the existing batch path on the corpus, with the bar and the sample split written down (timestamped commit) before any candidate output is read:
+1. **Part of the infrastructure is justified independently of the check; the resident model is not.** Epics 1-2 (profile, oracle, `FileFacts` seam with one parse per file, `PathOrder`) and the owned `EdgeIndex` promotion (Story 5.1.1a) are valuable for the full export on their own and are NOT gated on any check outcome. Epics 3-4 (incremental update, resident model) exist to serve checks on every write; if no check clears the bar below, their value claim is unmet, so they ARE gated: no Epic 3 or Epic 4 task starts until Story 5.0.1 has reported and D-1(a) is recorded. Of Epic 2, only Stories 2.3.1/2.3.2 (per-file import splitting) serve only the incremental path; they run ungated as an accepted risk.
+2. **Early go/no-go (Story 5.0.1), a blocking pre-registered gate: it branches after Epic 1's harness and timings, runs in parallel with Epic 2, and is a hard join in front of Story 3.1.1 (enforced in the plan's dependency diagram, wave plan and critical path).** Candidates are measured through the existing batch path on the corpus, with the bar and the sample split written down (timestamped commit) before any candidate output is read:
    - **Samples.** A *selection sample* (n >= 32 triaged findings per candidate, drawn from the corpus repos named in the commit) is used to rank candidates and to tune the prototype gates; a *held-out sample* (n >= 32 triaged findings from different repos, or different directories of the same repos, never opened during selection) is used once, for the single selected candidate. Testing up to four candidates in sequence on one sample would otherwise pick a winner by luck, so the bar below is applied only on the held-out sample, and the number of candidates tried is reported next to the result.
    - **FP bar, with its statistics.** The selected check must satisfy a one-sided 95 percent Clopper-Pearson upper bound on the FP rate of at most 30 percent on the held-out sample. Computed (binomial tail, `P(X <= x | p = 0.30) <= 0.05`): n = 32 allows at most 4 FP (12.5 percent observed), n = 48 at most 8, n = 64 at most 12, n = 96 at most 21. A bare point estimate of 30 percent at n = 32 is not the bar, since a check with a true FP rate near 40 percent passes that about one time in eight by chance. Larger n loosens the required observed rate, never the 30 percent bound.
    - **Noise bar.** At most 1 finding per 50 edits on the `kibitzer check backtest` transcript replay (binding for every candidate; for `unreferenced-private-symbol` it is the ONLY write-time evidence, see decision 3).
@@ -30,4 +30,6 @@ No model checker runs on the hook today (`src/task_stop.rs:34-36`). `research/fe
 ## Consequences
 
 - Story 5.0.1 costs a corpus run per candidate early plus an offline gate prototype (wall-clock blocker: corpus clones, owner review of the bar and of the sample split).
-- Story 5.1/5.2 depend on the chosen check; their text is written against "the chosen check" and names feature-envy only as the first candidate.
+- Story 5.1.1a (owned `EdgeIndex`) is infrastructure and does not depend on the chosen check or on this gate; Stories 5.2.1-5.4.1 depend on the chosen check, and their text is written against "the chosen check", naming feature-envy only as the first candidate. Story 5.1.1b needs Story 3.1.1 and so starts after the gate.
+- **Pre-registered pivot.** If no candidate clears the bar (or the only survivor is a non-placement check the owner declines), the resident model stays behind `architecture.incremental=false` (default OFF), no hook check ships, and the deliverable is relabelled "faster full export plus an incremental resident model for later MCP/LSP/export use": a different value claim whose consumers are follow-up work. Whether Epics 3-4 then proceed, ship the non-placement check, or stop after Epic 2 is owner decision D-1(a), required before Epic 3 starts, not at Story 6.1.1.
+- The stricter feature-envy rung (dominant-target ratio at least 5:1, zero unresolved edges from the symbol, n >= 64 selection sample, measured offline) is part of the candidate ladder between the plain prototype and `unreferenced-private-symbol`.
