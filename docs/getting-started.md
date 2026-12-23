@@ -81,12 +81,35 @@ the nearest valid key; under `kibitzer run --json` the warnings are in a separat
 kibitzer install             # this project only: <cwd>/.claude/settings.json
 kibitzer install --global    # every project: ~/.claude/settings.json
 kibitzer install --dry-run   # preview the resulting file without writing it
+kibitzer install --no-steering  # hooks only, skip the instruction-file block below
+kibitzer uninstall           # undo it (add --global for the global install)
 ```
 
 This merges `PostToolUse` (runs on every `Edit`/`Write`) and `Stop` hook
 entries into `settings.json` using the resolved absolute path to the
 installed binary — idempotent, safe to rerun, and it won't clobber other
 hooks already configured there.
+
+By default `install` also writes a short steering block (about 12 lines)
+between `<!-- kibitzer-steering-start -->` and `<!-- kibitzer-steering-end -->`
+markers in the agent instruction file, so agents and subagents that never see
+MCP guidance still learn to fix real findings, add a `kibitzer:ignore`
+comment for acceptable ones, call `report_false_positive` for wrong ones, and
+run `kibitzer explain <check>`. The file is `CLAUDE.md` in the project (or
+`~/.claude/CLAUDE.md` with `--global`); every existing `CLAUDE.md`,
+`AGENTS.md` and `GEMINI.md` there is updated, and `CLAUDE.md` is created if
+none exists. Re-running replaces only the fenced block, never text outside the
+markers, and refuses to edit a file whose markers are half-written.
+`kibitzer uninstall` removes the block (and deletes a file the removal leaves
+empty) along with the hooks. There is no config key: the opt-out is
+`--no-steering`, and a block you delete by hand stays deleted until the next
+`install`.
+
+Whether the block changes agent behavior (fix vs. ignore vs. report) is
+unmeasured; see `docs/roadmap.md` theme T3. Method for the replay once
+transcripts with and without the block exist: run `kibitzer check backtest`
+over both sets and compare, per finding, whether the next edit fixes it,
+adds a `kibitzer:ignore`, or calls `report_false_positive`.
 
 ## 4. The daemon (optional, auto-starts itself)
 

@@ -1,0 +1,64 @@
+//! Exercises the real `kibitzer install` / `uninstall` binary against a temp project,
+//! covering the steering block's end-to-end contract.
+#![allow(non_snake_case)]
+
+#[path = "../src/test_dir.rs"]
+mod test_dir;
+
+use std::process::{Command, Output};
+use test_dir::TestDir;
+
+fn kibitzer(dir: &std::path::Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_kibitzer"))
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn install_should_WriteBlockAndHooks_ThenUninstallRestoreOriginals() {
+    let dir = TestDir::new("kibitzer-cli-steer-");
+    std::fs::write(dir.join("CLAUDE.md"), "# rules\n").unwrap();
+
+    assert!(kibitzer(&dir, &["install"]).status.success());
+    let md = std::fs::read_to_string(dir.join("CLAUDE.md")).unwrap();
+    assert!(md.starts_with("# rules\n\n") && md.contains("report_false_positive"));
+    assert!(dir.join(".claude/settings.json").exists());
+
+    // Rerun is a no-op for the block.
+    assert!(kibitzer(&dir, &["install"]).status.success());
+    assert_eq!(std::fs::read_to_string(dir.join("CLAUDE.md")).unwrap(), md);
+
+    assert!(kibitzer(&dir, &["uninstall"]).status.success());
+    assert_eq!(
+        std::fs::read_to_string(dir.join("CLAUDE.md")).unwrap(),
+        "# rules\n"
+    );
+    let settings = std::fs::read_to_string(dir.join(".claude/settings.json")).unwrap();
+    assert!(!settings.contains("kibitzer hook"), "{settings}");
+}
+
+#[test]
+fn install_should_SkipBlock_When_NoSteeringFlagGiven() {
+    let dir = TestDir::new("kibitzer-cli-steer-");
+    assert!(
+        kibitzer(&dir, &["install", "--no-steering"])
+            .status
+            .success()
+    );
+    assert!(!dir.join("CLAUDE.md").exists());
+    assert!(dir.join(".claude/settings.json").exists());
+}
+
+#[test]
+fn install_should_FailWithoutTouchingText_When_BlockMarkersAreHalfWritten() {
+    let dir = TestDir::new("kibitzer-cli-steer-");
+    let broken = "keep\n<!-- kibitzer-steering-start -->\nno end\n";
+    std::fs::write(dir.join("CLAUDE.md"), broken).unwrap();
+    assert!(!kibitzer(&dir, &["install"]).status.success());
+    assert_eq!(
+        std::fs::read_to_string(dir.join("CLAUDE.md")).unwrap(),
+        broken
+    );
+}
