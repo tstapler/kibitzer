@@ -1,0 +1,94 @@
+# `isp-fat-interface-rust` check — default-on decision, false positives and limits
+
+`isp-fat-interface-rust` (`src/isp_fat_interface_rust.rs`) is the Rust arm of `isp-fat-interface`
+(`src/isp_fat_interface.rs`), the Interface Segregation check: a trait many functions depend on,
+each using a small slice of it. Advisory, batch-only, **on by default for Rust** since v0.1.34. The
+Go check `isp-fat-interface` is unchanged and stays opt-in; it has no false-positive sample of its
+own.
+
+## What it requires
+
+| Gate | Why |
+|---|---|
+| Trait has at least 5 *required* methods (no default body) | A provided method costs an implementor nothing, so an `Iterator`-style trait with one required method is not fat. |
+| At least 3 functions take the trait | One or two callers is a data point, not a pattern. |
+| The heaviest caller uses at most half of the required methods | If one caller already needs most of it, splitting decouples nothing. |
+| A caller is a parameter typed `&dyn T`, `&mut dyn T`, `Box`/`Arc`/`Rc<dyn T>`, `impl T`, or a generic `T` bounded by it (inline, `where`, or on the enclosing `impl`) | The syntactic shapes where the trait is visible in a signature. |
+| A caller that passes the parameter to anything other than a method call, or calls a provided method, counts as using every required method | It may reach any method that way. Without this rule the first corpus run reported 5 findings that were plumbing, not narrow use (below). |
+| A caller that never touches the parameter is not counted | An unused or merely stored handle says nothing about need. |
+| `#[cfg(test)]` code, and a parameter shadowed by `let`, are skipped | Test doubles and rebinding are not consumers. |
+
+## Default-on decision (owner rule of 2026-12-23)
+
+Public corpora have been through code review, so a low or zero finding count there is not evidence
+of a bad check, and ADR-006's 30-finding sample is not required. Default-on needs (a) hand-built
+examples showing it fires on defect shapes and stays silent on idiomatic ones, (b) any corpus
+findings honestly triaged, and (c) a false-positive rate that is not demonstrated bad.
+
+**Chosen: default-on.** Evidence and its limits:
+
+### (a) Hand-built examples (author-built, `cargo test isp_fat_interface_rust` and `src/rust_parity/fixtures.rs`)
+
+Fires on:
+
+- An 8-method `Storage` trait with five functions each calling 1 or 2 methods, through
+  `&dyn`, `Box<dyn>`, `impl` and a generic bound.
+- A 6-method trait reached through a `where T: Trait` clause and through an `impl<T: Trait>` block.
+
+Silent on:
+
+- A caller that uses most of the trait (a driver calling 5 of 6 methods plus three thin readers).
+- A trait whose callers forward the handle to another function.
+- A trait with fewer than 5 required methods, or with only 2 callers.
+- An `Iterator`-style trait: one required method, the rest provided.
+- A caller of a provided method, a shadowed parameter, a never-used parameter, and callers inside
+  `#[cfg(test)]`.
+
+### (b) Corpus (2026-12-23, release build, `kibitzer check architecture isp-fat-interface-rust`)
+
+| Repo | Traits with 5+ required methods | Of those, 3+ callers seen (counted before the unused-caller rule) | Findings |
+|---|---|---|---|
+| BurntSushi/ripgrep | 1 | 0 | 0 |
+| denoland/deno | 19 | 2 | 0 |
+| servo/servo | 50 | 6 | 0 |
+
+`kibitzer check backtest isp-fat-interface-rust`, 2026-12-23 over 1867 session transcripts (1155
+snapshots checked, 409 edits unreconstructable): no findings.
+
+The first build had no forwarding rule and reported 5 raw findings. Author-judged, not
+independent:
+
+| Finding | Judgement |
+|---|---|
+| servo `FetchResponseListener` (5 required, 4 callers, max 0 used) | False: callers store the handle and never call a method. Fixed by not counting such callers. |
+| servo `ImageCache` (14 required, 10 callers, max 1 used) | False: 9 of 10 callers hand the handle on. Fixed by the forwarding rule. |
+| deno `File` (37 required, 5 callers, max 2 used) | Unclear: 3 of 5 callers forward it to wrappers. The trait is large, but the callers do not show which parts they need. |
+| servo `NameMember` (5 required, 3 callers, max 2 used) | Arguably true: read accessors and write accessors could be separate traits. A design opinion, not a defect. |
+| servo-xpath `Node` (19 required, 4 callers) | Arguably true: three callers use 1 method each and one forwards. A deliberate abstraction boundary, so low value. |
+
+After the two rules, 0 findings. That is 2 of 5 raw findings false, 2 arguable, 1 unclear. It is
+too small to give a rate, and a rate from reviewed code would be uninformative anyway.
+
+### (c) False-positive rate
+
+Not measured, and not demonstrated bad: there are no findings left to judge. The check is
+conservative by construction (any caller that may use the whole trait suppresses it), so its
+expected failure is silence, not noise. That is the reason for default-on despite no sample. If
+real use shows noise, disable it with `kibitzer check disable isp-fat-interface-rust` and report
+it (`docs/reporting-false-positives.md`).
+
+## Known false negatives and remaining risks
+
+- Callers that reach the trait through a struct field, a collection, or a return value are
+  invisible; only parameters count. Few callers means silence, not a clean bill.
+- A trait with several required methods that callers call through a re-export under another name
+  is resolved by bare name: the same module directory first, otherwise only an unambiguous name
+  across the repo.
+- Supertraits and generic arguments are not followed (`trait A: B` counts only A's own methods).
+- A public trait of a library may have many callers outside the repo that this check cannot see;
+  it judges in-repo callers only.
+- A deliberately wide abstraction boundary (a DOM node, a filesystem handle) can still be
+  reported when its callers each use a few methods.
+
+Suppress with `kibitzer check disable isp-fat-interface-rust`, or a `!glob` entry in its `scope`.
+A `kibitzer:ignore` comment does not apply to whole-repo checks (`docs/suppressing-checks.md`).

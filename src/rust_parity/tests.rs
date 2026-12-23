@@ -543,7 +543,6 @@ fn deferred_rows_should_BeFlaggedUnapproved_When_OwnerHasNotApprovedThem() {
     for name in [
         "go-encapsulate-variable",
         "feature-envy",
-        "isp-fat-interface",
         "single-call-site-delegation",
         "remove-middle-man",
         "remove-setting-method",
@@ -1511,8 +1510,13 @@ fn promoted_tag_should_ReturnNone_When_CheckNotPromotedOrVersionMalformed() {
 }
 
 #[test]
-fn promoted_in_should_BeEmpty_When_NoCheckHasBeenPromoted() {
-    assert!(PROMOTED_IN.is_empty());
+fn promoted_in_should_MatchADocEntry_When_CheckHasBeenPromoted() {
+    for (name, tag) in PROMOTED_IN {
+        assert!(
+            DOC.contains(&format!("`{name}` is now on by default for Rust ({tag})")),
+            "{name} has no What-changed entry for {tag}"
+        );
+    }
     assert_eq!(promoted_in("rust-file-size"), None);
 }
 

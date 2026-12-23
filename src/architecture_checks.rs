@@ -933,6 +933,7 @@ pub fn model_registry() -> Vec<Box<dyn ArchModelChecker>> {
         Box::new(LcomChecker),
         Box::new(crate::god_class::GodClassChecker),
         Box::new(crate::isp_fat_interface::IspFatInterfaceChecker),
+        Box::new(crate::isp_fat_interface_rust::IspFatInterfaceRustChecker),
         Box::new(crate::unreferenced_symbols::UnreferencedPrivateSymbolChecker),
         Box::new(crate::single_call_site_delegation::SingleCallSiteDelegationChecker),
         Box::new(crate::middle_man::MiddleManChecker),

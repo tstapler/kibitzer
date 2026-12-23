@@ -1114,6 +1114,7 @@ fn rust_checks() -> Vec<Check> {
     vec![
         native_check("file-complexity-rust", Severity::Advisory, &["**/*.rs"]),
         native_check("rust-ignored-error", Severity::Advisory, &["**/*.rs"]),
+        whole_repo_check("isp-fat-interface-rust", "isp-fat-interface-rust"),
     ]
 }
 

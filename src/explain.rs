@@ -33,6 +33,7 @@ const FALSE_POSITIVE_DOCS: &[&str] = &[
     "go-primitive-obsession",
     "go-type-switch-clustering",
     "introduce-special-case",
+    "isp-fat-interface",
     "lcom",
     "lost-error-cause-rust",
     "package-size-rust",
@@ -66,6 +67,7 @@ pub(crate) fn false_positive_doc_url(name: &str) -> Option<String> {
     // These Rust opt-ins are documented on the base check's page.
     let name = match name {
         "extract-superclass-rust" => "extract-superclass",
+        "isp-fat-interface-rust" => "isp-fat-interface",
         "parameter-object-rust" => "parameter-object",
         "pull-up-method-rust" => "pull-up-method",
         other => other,

@@ -35,12 +35,12 @@ use crate::node_kind::GoKind;
 /// of it" observation is worth flagging — same "too small to matter" status as
 /// `GOD_CLASS_MIN_METHODS`/`LCOM_MIN_METHODS`. A 2-method interface where one consumer
 /// uses only 1 of them isn't a design smell, it's just how interfaces are used.
-const ISP_MIN_INTERFACE_METHODS: usize = 5;
+pub(crate) const ISP_MIN_INTERFACE_METHODS: usize = 5;
 
 /// The largest fraction of an interface's methods any single observed consumer may use
 /// before the interface no longer reads as "fat" — if some consumer already needs most of
 /// it, splitting the interface wouldn't actually decouple that consumer from anything.
-const ISP_MAX_USAGE_FRACTION: f64 = 0.5;
+pub(crate) const ISP_MAX_USAGE_FRACTION: f64 = 0.5;
 
 /// Minimum number of *distinct* consumers observed before "the heaviest one uses only M
 /// of N methods" is worth reporting at all. Confirmed as a real gap backtesting against
@@ -54,7 +54,7 @@ const ISP_MAX_USAGE_FRACTION: f64 = 0.5;
 /// stops the checker from asserting a design smell off evidence too thin to support it.
 /// No stronger literature citation than "a sample of one proves nothing," same status as
 /// `ISP_MIN_INTERFACE_METHODS`/`GOD_CLASS_MIN_METHODS`.
-const ISP_MIN_CONSUMERS: usize = 3;
+pub(crate) const ISP_MIN_CONSUMERS: usize = 3;
 
 /// ISP fat-interface detector. See this module's doc comment for the full design and its
 /// scope (Go-only, declared-methods-only).

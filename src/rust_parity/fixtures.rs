@@ -47,6 +47,7 @@ pub(super) static RUST_FIXTURES: &[(&str, Fixture)] = &[
     ("pull-up-method-rust", pull_up_method_rust),
     ("extract-superclass-rust", extract_superclass_rust),
     ("god-class", god_class),
+    ("isp-fat-interface-rust", isp_fat_interface_rust),
 ];
 
 const SUM_BODY: &str = "    let mut total = 0u64;\n    for item in items.iter() {\n        if item.enabled {\n            total += item.weight as u64;\n        }\n    }\n    total\n";
@@ -553,6 +554,21 @@ fn extract_superclass_rust() -> usize {
     model_check(
         "extract-superclass-rust",
         &format!("{}{}", ty("A"), ty("B")),
+    )
+}
+
+fn isp_fat_interface_rust() -> usize {
+    let methods: String = ["a", "b", "c", "d", "e", "f"]
+        .iter()
+        .map(|m| format!("    fn {m}(&self);\n"))
+        .collect();
+    let consumers: String = [("one", "a"), ("two", "b"), ("three", "c")]
+        .iter()
+        .map(|(f, m)| format!("pub fn {f}(s: &dyn Wide) {{ s.{m}(); }}\n"))
+        .collect();
+    model_check(
+        "isp-fat-interface-rust",
+        &format!("pub trait Wide {{\n{methods}}}\n{consumers}"),
     )
 }
 
