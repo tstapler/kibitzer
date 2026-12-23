@@ -133,8 +133,9 @@ Read from each repo's README and, for spannercg, its usage doc (VERIFIED); behav
 
 The steering idea worth testing first is CodeGraph's instruction-file section. The installer
 writes a short marker-fenced block into `CLAUDE.md`/`AGENTS.md`/`GEMINI.md` so agents and subagents
-that never see the MCP guidance still learn the command. `kibitzer install` writes the hook only
-(`kibitzer --help`); whether a similar block for Kibitzer would change behavior is O2.
+that never see the MCP guidance still learn the command. `kibitzer install` now writes such a block by default (#244; `--no-steering` opts out,
+`kibitzer uninstall` removes it, see `docs/getting-started.md`); whether it changes behavior is still
+unmeasured (T3), and the optional prompt hook half of O2 is not built.
 
 ## 7. Open decisions for the owner
 

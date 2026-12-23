@@ -89,6 +89,7 @@ mod scratch;
 mod single_call_site_delegation;
 mod split_sim;
 mod status;
+mod steering;
 mod symbol_extract;
 mod task_stop;
 mod test_code;
@@ -190,13 +191,27 @@ enum Command {
     /// stats, and per-repo activity.
     Status,
     /// Install kibitzer's PostToolUse hook into a Claude Code settings.json, merging
-    /// with whatever hooks are already configured there.
+    /// with whatever hooks are already configured there, and add a short steering block
+    /// to the agent instruction file (CLAUDE.md / AGENTS.md / GEMINI.md).
     Install {
         /// Install into ~/.claude/settings.json (all projects) instead of
         /// <cwd>/.claude/settings.json (this project only).
         #[arg(long)]
         global: bool,
         /// Print what would be written instead of writing it.
+        #[arg(long)]
+        dry_run: bool,
+        /// Skip writing the steering block into CLAUDE.md / AGENTS.md / GEMINI.md.
+        #[arg(long)]
+        no_steering: bool,
+    },
+    /// Undo `install`: remove kibitzer's hooks from settings.json and its steering block
+    /// from the instruction file(s), leaving everything else untouched.
+    Uninstall {
+        /// Uninstall from ~/.claude instead of the current project.
+        #[arg(long)]
+        global: bool,
+        /// Print what would change instead of changing it.
         #[arg(long)]
         dry_run: bool,
     },
@@ -1007,7 +1022,12 @@ fn main() -> Result<ExitCode> {
             Ok(ExitCode::from(code))
         }
         Command::Status => status::run_status(),
-        Command::Install { global, dry_run } => install::run_install(global, dry_run),
+        Command::Install {
+            global,
+            dry_run,
+            no_steering,
+        } => install::run_install(global, dry_run, no_steering),
+        Command::Uninstall { global, dry_run } => install::run_uninstall(global, dry_run),
         Command::Hotspots { path } => run_hotspots(&path, HISTORY_LIMIT, TOP_HOTSPOTS, false, &[]),
         Command::Architecture { config, action } => {
             if config.is_some() && !matches!(action, ArchitectureAction::Affected { .. }) {
