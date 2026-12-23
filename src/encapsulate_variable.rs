@@ -110,9 +110,37 @@ fn findings_for_edges(edges: &[FieldAccessEdge], repo_root: &std::path::Path) ->
 }
 
 /// Drops whole-repo findings covered by a `kibitzer:ignore <rule> -- <why>` directive at the
-/// finding's anchor `file:line` only; a multi-file finding (`related_files`) answers to the
+/// finding's anchor `file:line` only, matching any of `names` (a check's configured name and
+/// its registered `architecture_checker` name); a multi-file finding (`related_files`) answers to the
 /// directive in its anchor file. Findings with no file or line are kept.
 pub(crate) fn apply_arch_inline_ignores(
+    findings: Vec<ArchFinding>,
+    names: &[&str],
+    severity: crate::config::Severity,
+    ctx: &crate::inline_ignores::InlineIgnoreContext,
+) -> Vec<ArchFinding> {
+    let mut names = names.to_vec();
+    names.dedup();
+    names.into_iter().fold(findings, |kept, name| {
+        apply_named_arch_inline_ignores(kept, name, severity, ctx)
+    })
+}
+
+/// [`apply_arch_inline_ignores`] for callers that run a checker directly (no `Check` config):
+/// the default context, so directives always apply and nothing is counted.
+pub(crate) fn drop_inline_ignored(
+    findings: Vec<ArchFinding>,
+    checker_name: &str,
+) -> Vec<ArchFinding> {
+    apply_arch_inline_ignores(
+        findings,
+        &[checker_name],
+        crate::config::Severity::Advisory,
+        &crate::inline_ignores::InlineIgnoreContext::default(),
+    )
+}
+
+fn apply_named_arch_inline_ignores(
     findings: Vec<ArchFinding>,
     checker_name: &str,
     severity: crate::config::Severity,

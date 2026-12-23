@@ -46,6 +46,9 @@ pub(crate) struct FirstPass<'a> {
     pub ran: Vec<&'a str>,
     pub dropped: Vec<&'a DroppedFinding>,
     pub kept: Vec<&'a Anchor>,
+    /// Names of the repo's configured checks and their `architecture_checker`s: a rule naming
+    /// one is a real rule even when that check (a whole-repo one) did not run this pass.
+    pub configured: Vec<&'a str>,
 }
 
 /// Verdicts for the rules of `directives` (limited to those touching `rows`, when given) whose
@@ -142,7 +145,8 @@ fn unowned_verdict(d: &Directive, rule: &RuleId, first: &FirstPass) -> Option<Un
         (UnusedKind::WrongRow, wrong_row_message(d, rule, n))
     } else if first.ran.contains(&name) {
         (UnusedKind::RemoveIt, remove_it_message(name))
-    } else if !known_rule(name) && did_you_mean(name).is_none() {
+    } else if !known_rule(name) && !first.configured.contains(&name) && did_you_mean(name).is_none()
+    {
         (UnusedKind::UnknownRule, unknown_rule_message(name))
     } else {
         return None;

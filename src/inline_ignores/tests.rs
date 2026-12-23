@@ -1182,8 +1182,23 @@ fn unowned(d: &Directive, dropped: &[DroppedFinding]) -> Vec<UnusedVerdict> {
         ran: SYNTAX.to_vec(),
         dropped: dropped.iter().collect(),
         kept: Vec::new(),
+        configured: Vec::new(),
     };
     unowned_verdicts([d], &first, None)
+}
+
+#[test]
+fn unused_ignores_should_StaySilent_When_RuleNamesConfiguredCheck() {
+    let d = directive_at(&["my-cycles"], 9, 9, true);
+    let mut first = FirstPass {
+        ran: SYNTAX.to_vec(),
+        dropped: Vec::new(),
+        kept: Vec::new(),
+        configured: Vec::new(),
+    };
+    assert_eq!(unowned_verdicts([&d], &first, None).len(), 1);
+    first.configured = vec!["my-cycles"];
+    assert!(unowned_verdicts([&d], &first, None).is_empty());
 }
 
 #[test]

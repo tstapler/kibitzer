@@ -110,7 +110,7 @@ fn unused_advisories(input: &PostPassInput, changed_lines: &[(usize, usize)]) ->
     if touched.is_empty() {
         return Vec::new();
     }
-    let first = first_pass(input.results);
+    let first = first_pass(input.results, input.checks);
     let raw = rerun_owning_checks(&RerunCtx::of(input), &first.ran, &touched, &source);
     unused_ignores(touched.iter().copied(), &raw, &first.ran, None)
         .into_iter()
@@ -123,8 +123,13 @@ fn unused_advisories(input: &PostPassInput, changed_lines: &[(usize, usize)]) ->
         .collect()
 }
 
-fn first_pass(results: &[CheckResult]) -> FirstPass<'_> {
+fn first_pass<'a>(results: &'a [CheckResult], checks: &'a [Check]) -> FirstPass<'a> {
     FirstPass {
+        configured: checks
+            .iter()
+            .flat_map(|c| [Some(c.name.as_str()), c.architecture_checker.as_deref()])
+            .flatten()
+            .collect(),
         ran: results.iter().map(|r| r.check_name.as_str()).collect(),
         dropped: results.iter().flat_map(|r| &r.inline.dropped).collect(),
         kept: results.iter().flat_map(|r| &r.inline.kept).collect(),
@@ -155,7 +160,7 @@ pub(crate) fn run_audit(
     if directives.is_empty() {
         return Vec::new();
     }
-    let mut first = first_pass(results);
+    let mut first = first_pass(results, checks);
     // A check fed by a persistent index sees only the files visited so far, so a directive
     // for it would look unused on a fresh run; leave those unjudged.
     first

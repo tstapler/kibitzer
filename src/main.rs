@@ -1251,6 +1251,7 @@ fn run_architecture_cli(name: &str, dir: &Path) -> Result<ExitCode> {
             checker.check(&graph, &arch_config)
         }
     };
+    let findings = encapsulate_variable::drop_inline_ignored(findings, name);
 
     if findings.is_empty() {
         return Ok(ExitCode::SUCCESS);
@@ -1677,6 +1678,15 @@ mod architecture_cli_tests {
         repo.write("a/a.go", "package a\n");
 
         let exit = run_architecture_cli("import-cycles", &repo.dir).unwrap();
+        assert_eq!(exit, ExitCode::SUCCESS);
+    }
+
+    #[test]
+    fn cli_architecture_check_honors_inline_ignore_directive() {
+        let repo = TempRepo::new("inline-ignore");
+        repo.write("t.go", crate::test_support::SUPPRESSED_TYPE_SWITCH_SRC);
+
+        let exit = run_architecture_cli("go-type-switch-clustering", &repo.dir).unwrap();
         assert_eq!(exit, ExitCode::SUCCESS);
     }
 
