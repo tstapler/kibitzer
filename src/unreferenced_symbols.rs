@@ -43,7 +43,9 @@
 //!   against `tstapler/stapler-squad`: every HTTP-handler method registered this way (the
 //!   dominant Go `net/http` idiom) was a false positive on the call-graph signal alone. So
 //!   this checker also does its own cheap word-boundary scan of every scanned file's raw
-//!   source for the candidate's bare name; a second textual occurrence anywhere (beyond the
+//!   source (plus every same-language sibling file in those directories, so callers in
+//!   generated, oversized or unparsable files the model skipped still count) for the
+//!   candidate's bare name; a second textual occurrence anywhere (beyond the
 //!   declaration itself) counts as a reference regardless of syntactic shape. This can
 //!   under-flag (an unrelated identically-named identifier elsewhere in the repo silences a
 //!   real dead symbol) but never over-flags — the same false-negative-over-false-positive
@@ -198,7 +200,11 @@ fn build_word_occurrence_counts(model: &ArchModel) -> HashMap<String, usize> {
         let mut siblings: Vec<PathBuf> = entries
             .flatten()
             .map(|e| e.path())
-            .filter(|p| p.is_file() && crate::arch_model::language_for_path(p).is_some())
+            .filter(|p| {
+                // `symlink_metadata`: a symlink to a file outside the repo is not read.
+                std::fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_file())
+                    && crate::arch_model::language_for_path(p).is_some()
+            })
             .collect();
         siblings.sort();
         for path in siblings {
