@@ -1,0 +1,946 @@
+//! Rust arm of `split_package` (docs/refactor-tools.md, "Rust modules"): moves named top-level
+//! items out of one Rust module file into new child modules, keeping every old path working.
+//!
+//! A Rust "package" in the model is one module (`crate::util`) backed by one file. A partition
+//! group becomes `<module dir>/<group>.rs`; the original file keeps the remainder plus
+//! `mod <group>;` and `use`/`pub use` re-exports, so importers never need rewriting. Items are
+//! cut by tree-sitter byte range (attributes and doc comments travel with them); `impl` blocks
+//! follow the type they implement. References between parts are found by identifier name, not
+//! by type resolution, so a local variable that shadows a moved name can add a spurious
+//! dependency; `cargo check` (the plan's verification step) is the backstop.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+
+use tree_sitter::{Node, Parser};
+
+use crate::arch_model::ArchModel;
+use crate::architecture_checks::find_cycles;
+use crate::import_graph::{ImportEdge, ImportGraph};
+use crate::node_kind::RustKind;
+use crate::refactor_split::{PartitionGroup, PlannedEdit, RefactorError, SimulationResult};
+
+const RUST_KEYWORDS: &[&str] = &[
+    "as", "async", "await", "break", "const", "continue", "crate", "dyn", "else", "enum", "extern",
+    "false", "fn", "for", "if", "impl", "in", "let", "loop", "match", "mod", "move", "mut", "pub",
+    "ref", "return", "self", "static", "struct", "super", "trait", "true", "type", "unsafe", "use",
+    "where", "while", "abstract", "become", "box", "do", "final", "macro", "override", "priv",
+    "try", "typeof", "unsized", "virtual", "yield",
+];
+
+/// A module part name becomes a file stem and a `mod` identifier.
+fn valid_rust_ident(name: &str) -> bool {
+    let mut chars = name.chars();
+    matches!(chars.next(), Some(c) if c.is_ascii_lowercase() || c == '_')
+        && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+        && name != "_"
+        && !RUST_KEYWORDS.contains(&name)
+}
+
+/// The single `.rs` file behind `package`, or `None` when it is not a Rust module.
+pub fn module_file(model: &ArchModel, package: &str) -> Option<PathBuf> {
+    let pkg = model.packages.get(package)?;
+    match pkg.files.as_slice() {
+        [f] if f.extension().is_some_and(|e| e == "rs") => Some(f.clone()),
+        _ => None,
+    }
+}
+
+/// Why `file` cannot host child modules: only `src/` modules whose children live where cargo
+/// does not auto-discover them as targets are supported.
+fn layout_error(file: &Path) -> Option<&'static str> {
+    let comps: Vec<_> = file
+        .components()
+        .map(|c| c.as_os_str().to_string_lossy())
+        .collect();
+    let stem = file.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+    if !comps.iter().any(|c| c == "src") {
+        return Some(
+            "only modules under a crate's src/ directory can be split (not benches, examples, tests or build scripts)",
+        );
+    }
+    let parent_is_bin = comps.len() >= 2 && comps[comps.len() - 2] == "bin";
+    if parent_is_bin && !matches!(stem, "mod" | "main") {
+        return Some(
+            "a src/bin/<name>.rs binary root cannot take child modules beside it without creating new binary targets",
+        );
+    }
+    None
+}
+
+fn fail<T>(code: &'static str, message: impl Into<String>) -> Result<T, RefactorError> {
+    Err(RefactorError {
+        code,
+        message: message.into(),
+    })
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Vis {
+    Private,
+    Public,
+    Crate,
+}
+
+struct Item {
+    /// Byte range including leading attributes and doc comments.
+    start: usize,
+    end: usize,
+    /// Declared name; `None` for an `impl` block.
+    name: Option<String>,
+    /// The type an `impl` is for, or the item's own name.
+    owner: String,
+    vis: Vis,
+    cfg_gated: bool,
+    /// Insert positions (byte offset, text) that widen private members to `pub(super)`,
+    /// applied only if the member's name is referenced from another part.
+    widen: Vec<(usize, String, String)>,
+    idents: Idents,
+    /// Offset of the item keyword itself (after attributes and doc comments).
+    node_start: usize,
+    /// Set when the item's visibility (`pub(super)`, `pub(in ..)`) cannot move to a child module.
+    bad_vis: Option<String>,
+}
+
+struct Parsed {
+    source: String,
+    items: Vec<Item>,
+    /// Named top-level items that stay put, plus `mod` and `use` names, for collision checks.
+    taken_names: BTreeSet<String>,
+    /// Top-level `use` declarations: (byte range, leaf names, wildcard, text without visibility).
+    uses: Vec<UseDecl>,
+    /// Identifiers of everything not an item (inline `mod`s, macros); belongs to the remainder.
+    loose_idents: Idents,
+}
+
+struct UseDecl {
+    text: String,
+}
+
+fn text<'a>(node: Node, src: &'a str) -> &'a str {
+    &src[node.byte_range()]
+}
+
+/// Identifiers that can name a top-level item (values and types) and, separately, the ones
+/// that can name an inherent method or field.
+#[derive(Default)]
+struct Idents {
+    items: BTreeSet<String>,
+    members: BTreeSet<String>,
+}
+
+fn collect_idents(node: Node, src: &str, out: &mut Idents) {
+    match RustKind::of(node) {
+        RustKind::Identifier => {
+            out.items.insert(text(node, src).to_string());
+            out.members.insert(text(node, src).to_string());
+        }
+        RustKind::TypeIdentifier => {
+            out.items.insert(text(node, src).to_string());
+        }
+        RustKind::FieldIdentifier | RustKind::ShorthandFieldIdentifier => {
+            out.members.insert(text(node, src).to_string());
+        }
+        _ => {
+            let mut c = node.walk();
+            for child in node.children(&mut c) {
+                collect_idents(child, src, out);
+            }
+        }
+    }
+}
+
+/// Leaf names a `use` brings into scope (`use a::{b, c as d}` gives `b`, `d`).
+fn use_leaves(node: Node, src: &str, leaves: &mut BTreeSet<String>, wildcard: &mut bool) {
+    match RustKind::of(node) {
+        RustKind::UseWildcard => *wildcard = true,
+        RustKind::UseAsClause => {
+            if let Some(alias) = node.child_by_field_name("alias") {
+                leaves.insert(text(alias, src).to_string());
+            }
+        }
+        RustKind::ScopedIdentifier => {
+            if let Some(n) = node.child_by_field_name("name") {
+                leaves.insert(text(n, src).to_string());
+            }
+        }
+        RustKind::Identifier | RustKind::TypeIdentifier => {
+            leaves.insert(text(node, src).to_string());
+        }
+        RustKind::ScopedUseList => {
+            if let Some(list) = node.child_by_field_name("list") {
+                use_leaves(list, src, leaves, wildcard);
+            }
+        }
+        _ => {
+            let mut c = node.walk();
+            for child in node.children(&mut c) {
+                use_leaves(child, src, leaves, wildcard);
+            }
+        }
+    }
+}
+
+fn last_row(node: Node, src: &str) -> usize {
+    let end = node.end_byte();
+    if end > node.start_byte() && src.as_bytes()[end - 1] == b'\n' {
+        node.end_position().row.saturating_sub(1)
+    } else {
+        node.end_position().row
+    }
+}
+
+fn item_name(node: Node, src: &str) -> Option<String> {
+    node.child_by_field_name("name")
+        .map(|n| text(n, src).to_string())
+}
+
+/// `impl<T> Trait for Wrapper<T>` -> `Wrapper`.
+fn impl_target(node: Node, src: &str) -> Option<String> {
+    let mut ty = node.child_by_field_name("type")?;
+    loop {
+        match RustKind::of(ty) {
+            RustKind::TypeIdentifier => return Some(text(ty, src).to_string()),
+            RustKind::GenericType => ty = ty.child_by_field_name("type")?,
+            RustKind::ScopedTypeIdentifier => {
+                return Some(text(ty.child_by_field_name("name")?, src).to_string());
+            }
+            _ => return None,
+        }
+    }
+}
+
+fn visibility(node: Node, src: &str) -> Result<Vis, String> {
+    let mut c = node.walk();
+    let vm = node
+        .children(&mut c)
+        .find(|n| RustKind::of(*n) == RustKind::VisibilityModifier);
+    match vm.map(|n| text(n, src).split_whitespace().collect::<String>()) {
+        None => Ok(Vis::Private),
+        Some(t) if t == "pub" => Ok(Vis::Public),
+        Some(t) if t == "pub(crate)" => Ok(Vis::Crate),
+        Some(t) => Err(t),
+    }
+}
+
+/// Private members of an inherent impl or struct that other parts reference.
+fn widenable(node: Node, src: &str, out: &mut Vec<(usize, String, String)>) {
+    let mut c = node.walk();
+    for child in node.children(&mut c) {
+        match RustKind::of(child) {
+            RustKind::FunctionItem | RustKind::FieldDeclaration => {
+                let mut cc = child.walk();
+                let has_vis = child
+                    .children(&mut cc)
+                    .any(|n| RustKind::of(n) == RustKind::VisibilityModifier);
+                if !has_vis && let Some(name) = item_name(child, src) {
+                    out.push((child.start_byte(), name, "pub(super) ".to_string()));
+                }
+            }
+            RustKind::OrderedFieldDeclarationList => {
+                // Tuple fields have no name to match; they widen with the struct's own name.
+                let mut cc = child.walk();
+                let mut has_vis = false;
+                for field in child.named_children(&mut cc) {
+                    match RustKind::of(field) {
+                        RustKind::VisibilityModifier => has_vis = true,
+                        RustKind::AttributeItem => {}
+                        _ => {
+                            if !has_vis {
+                                out.push((field.start_byte(), "*".into(), "pub(super) ".into()));
+                            }
+                            has_vis = false;
+                        }
+                    }
+                }
+            }
+            RustKind::DeclarationList | RustKind::FieldDeclarationList => {
+                widenable(child, src, out)
+            }
+            _ => {}
+        }
+    }
+}
+
+fn parse(source: String) -> Result<Parsed, RefactorError> {
+    let mut parser = Parser::new();
+    parser
+        .set_language(&tree_sitter_rust::LANGUAGE.into())
+        .map_err(|e| RefactorError {
+            code: "io",
+            message: e.to_string(),
+        })?;
+    let Some(tree) = parser.parse(&source, None) else {
+        return fail("parse_failed", "could not parse the module file");
+    };
+    let root = tree.root_node();
+    if root.has_error() {
+        return fail(
+            "parse_failed",
+            "the module file has syntax errors; fix them before splitting",
+        );
+    }
+    let src = source.as_str();
+    let mut items = vec![];
+    let mut uses = vec![];
+    let mut taken_names = BTreeSet::new();
+    let mut loose_idents = Idents::default();
+    let mut pending: Vec<Node> = vec![];
+    let mut c = root.walk();
+    for node in root.children(&mut c) {
+        let kind = RustKind::of(node);
+        if matches!(
+            kind,
+            RustKind::AttributeItem | RustKind::LineComment | RustKind::BlockComment
+        ) {
+            if let Some(prev) = pending.last()
+                && node.start_position().row > last_row(*prev, src) + 1
+            {
+                pending.clear();
+            }
+            pending.push(node);
+            continue;
+        }
+        let lead: Vec<Node> = std::mem::take(&mut pending);
+        let adjacent = lead
+            .last()
+            .is_some_and(|p| node.start_position().row <= last_row(*p, src) + 1);
+        let lead = if adjacent { lead } else { vec![] };
+        let (name, owner, inherent) = match kind {
+            RustKind::FunctionItem
+            | RustKind::StructItem
+            | RustKind::EnumItem
+            | RustKind::UnionItem
+            | RustKind::TraitItem
+            | RustKind::TypeItem
+            | RustKind::ConstItem
+            | RustKind::StaticItem => {
+                let Some(n) = item_name(node, src) else {
+                    continue;
+                };
+                (Some(n.clone()), n, false)
+            }
+            RustKind::ImplItem => {
+                let Some(t) = impl_target(node, src) else {
+                    collect_idents(node, src, &mut loose_idents);
+                    continue;
+                };
+                (None, t, node.child_by_field_name("trait").is_none())
+            }
+            RustKind::ModItem => {
+                if let Some(n) = item_name(node, src) {
+                    taken_names.insert(n);
+                }
+                collect_idents(node, src, &mut loose_idents);
+                continue;
+            }
+            RustKind::UseDeclaration => {
+                let mut leaves = BTreeSet::new();
+                let mut wildcard = false;
+                if let Some(arg) = node.child_by_field_name("argument") {
+                    use_leaves(arg, src, &mut leaves, &mut wildcard);
+                    taken_names.extend(leaves.iter().cloned());
+                    uses.push(UseDecl {
+                        text: rebase_use(arg, src),
+                    });
+                }
+                continue;
+            }
+            _ => {
+                collect_idents(node, src, &mut loose_idents);
+                continue;
+            }
+        };
+        let (vis, bad_vis) = match visibility(node, src) {
+            Ok(v) => (v, None),
+            Err(t) => (Vis::Private, Some(t)),
+        };
+        let cfg_gated = lead
+            .iter()
+            .any(|n| RustKind::of(*n) == RustKind::AttributeItem && text(*n, src).contains("cfg"));
+        let mut widen = vec![];
+        if inherent || matches!(kind, RustKind::StructItem) {
+            widenable(node, src, &mut widen);
+        }
+        let mut idents = Idents::default();
+        collect_idents(node, src, &mut idents);
+        let start = lead.first().map_or(node.start_byte(), |n| n.start_byte());
+        if let Some(n) = &name {
+            taken_names.insert(n.clone());
+        }
+        items.push(Item {
+            start,
+            end: node.end_byte(),
+            name,
+            owner,
+            vis,
+            cfg_gated,
+            widen,
+            idents,
+            node_start: node.start_byte(),
+            bad_vis,
+        });
+    }
+    Ok(Parsed {
+        source,
+        items,
+        taken_names,
+        uses,
+        loose_idents,
+    })
+}
+
+/// The `use` argument as it must read inside a child module: `self::` becomes `super::`,
+/// `super::` becomes `super::super::`.
+fn rebase_use(arg: Node, src: &str) -> String {
+    let t = text(arg, src);
+    if let Some(rest) = t.strip_prefix("self::") {
+        format!("super::{rest}")
+    } else if t.starts_with("super::") {
+        format!("super::{t}")
+    } else {
+        t.to_string()
+    }
+}
+
+/// Where each top-level symbol lives after the split. Index `partition.len()` is the remainder.
+struct Plan {
+    /// Per part: byte-range indices into `Parsed::items`.
+    members: Vec<Vec<usize>>,
+    /// Per part: names it defines (kept for diagnostics and tests).
+    #[allow(dead_code)]
+    defined: Vec<BTreeSet<String>>,
+    /// Per part: identifiers it mentions (item names, then member names).
+    mentions: Vec<BTreeSet<String>>,
+    member_mentions: Vec<BTreeSet<String>>,
+    /// Words in descendant module files (`crate::m::child`), which see this module's private
+    /// items; only widening and re-export decisions use them, never cycle detection.
+    descendant: BTreeSet<String>,
+    /// (from part, to part) -> sorted symbol names `from` uses from `to`.
+    deps: BTreeMap<(usize, usize), BTreeSet<String>>,
+}
+
+fn analyze(parsed: &Parsed, partition: &[PartitionGroup]) -> Result<Plan, RefactorError> {
+    let mut names = BTreeSet::new();
+    let mut owner_part: BTreeMap<&str, usize> = BTreeMap::new();
+    for (i, g) in partition.iter().enumerate() {
+        if g.name.is_empty() || !names.insert(g.name.as_str()) {
+            return fail(
+                "bad_partition",
+                format!("group name '{}' is empty or duplicated", g.name),
+            );
+        }
+        if !valid_rust_ident(&g.name) {
+            return fail(
+                "bad_partition",
+                format!(
+                    "group name '{}' must match [a-z_][a-z0-9_]* and not be a Rust keyword",
+                    g.name
+                ),
+            );
+        }
+        if parsed.taken_names.contains(&g.name) {
+            return fail(
+                "name_collision",
+                format!(
+                    "group name '{}' collides with an item, `mod` or `use` already in the module",
+                    g.name
+                ),
+            );
+        }
+        if g.symbols.is_empty() {
+            return fail(
+                "bad_partition",
+                format!("group '{}' has no symbols", g.name),
+            );
+        }
+        for s in &g.symbols {
+            if owner_part.insert(s.as_str(), i).is_some() {
+                return fail(
+                    "bad_partition",
+                    format!("symbol '{s}' appears in more than one group"),
+                );
+            }
+            if !parsed
+                .items
+                .iter()
+                .any(|it| it.name.as_deref() == Some(s.as_str()))
+            {
+                return fail(
+                    "bad_partition",
+                    format!("symbol '{s}' is not a top-level item of this module"),
+                );
+            }
+        }
+    }
+    let parts = partition.len() + 1;
+    let mut members = vec![vec![]; parts];
+    for (idx, it) in parsed.items.iter().enumerate() {
+        let part = owner_part
+            .get(it.owner.as_str())
+            .copied()
+            .unwrap_or(partition.len());
+        if part < partition.len() {
+            if it.cfg_gated {
+                return fail(
+                    "unsupported_item",
+                    format!(
+                        "'{}' carries a cfg attribute; moving it would need the re-export gated the same way",
+                        it.owner
+                    ),
+                );
+            }
+            if let Some(bad) = &it.bad_vis {
+                return fail(
+                    "unsupported_visibility",
+                    format!(
+                        "'{}' has visibility {bad}, which changes meaning in a child module",
+                        it.owner
+                    ),
+                );
+            }
+        }
+        members[part].push(idx);
+    }
+    let mut defined = vec![BTreeSet::new(); parts];
+    let mut mentions = vec![BTreeSet::new(); parts];
+    let mut member_mentions = vec![BTreeSet::new(); parts];
+    for (p, idxs) in members.iter().enumerate() {
+        for &i in idxs {
+            let it = &parsed.items[i];
+            if let Some(n) = &it.name {
+                defined[p].insert(n.clone());
+            }
+            mentions[p].extend(it.idents.items.iter().cloned());
+            member_mentions[p].extend(it.idents.members.iter().cloned());
+        }
+    }
+    mentions[partition.len()].extend(parsed.loose_idents.items.iter().cloned());
+    member_mentions[partition.len()].extend(parsed.loose_idents.members.iter().cloned());
+    let mut deps: BTreeMap<(usize, usize), BTreeSet<String>> = BTreeMap::new();
+    for (from, mentioned) in mentions.iter().enumerate() {
+        for (to, names) in defined.iter().enumerate().filter(|(to, _)| *to != from) {
+            let used: BTreeSet<String> = names.intersection(mentioned).cloned().collect();
+            if !used.is_empty() {
+                deps.insert((from, to), used);
+            }
+        }
+    }
+    Ok(Plan {
+        members,
+        defined,
+        mentions,
+        member_mentions,
+        descendant: BTreeSet::new(),
+        deps,
+    })
+}
+
+/// Every word in the files of modules nested under `package`, read lazily and bounded.
+fn descendant_words(model: &ArchModel, repo: &Path, package: &str) -> BTreeSet<String> {
+    const MAX_FILE_BYTES: u64 = 2_000_000;
+    let prefix = format!("{package}::");
+    let mut words = BTreeSet::new();
+    for pkg in model
+        .packages
+        .iter()
+        .filter(|(k, _)| k.starts_with(&prefix))
+    {
+        for file in &pkg.1.files {
+            let path = if file.is_absolute() {
+                file.clone()
+            } else {
+                repo.join(file)
+            };
+            let small = std::fs::metadata(&path).is_ok_and(|m| m.len() <= MAX_FILE_BYTES);
+            let Some(text) = small.then(|| std::fs::read_to_string(&path).ok()).flatten() else {
+                continue;
+            };
+            words.extend(
+                text.split(|c: char| !(c.is_alphanumeric() || c == '_'))
+                    .filter(|w| !w.is_empty())
+                    .map(str::to_string),
+            );
+        }
+    }
+    words
+}
+
+fn part_label(partition: &[PartitionGroup], idx: usize) -> String {
+    partition
+        .get(idx)
+        .map_or_else(|| "the remainder".to_string(), |g| g.name.clone())
+}
+
+/// Mutual dependencies between parts: each is a cycle the split would create.
+fn cycles(plan: &Plan, partition: &[PartitionGroup], package: &str) -> Vec<Vec<String>> {
+    let key = |i: usize| match partition.get(i) {
+        Some(g) => format!("{package}::{}", g.name),
+        None => package.to_string(),
+    };
+    let mut graph = ImportGraph::default();
+    graph.nodes.extend((0..=partition.len()).map(key));
+    for (from, to) in plan.deps.keys() {
+        graph.edges.push(ImportEdge {
+            from: key(*from),
+            to: key(*to),
+            file: PathBuf::new(),
+            line: 0,
+        });
+    }
+    find_cycles(&graph)
+}
+
+fn read_module(repo: &Path, file: &Path) -> Result<Parsed, RefactorError> {
+    let path = if file.is_absolute() {
+        file.to_path_buf()
+    } else {
+        repo.join(file)
+    };
+    let source = std::fs::read_to_string(&path).map_err(|e| RefactorError {
+        code: "io",
+        message: format!("reading {}: {e}", path.display()),
+    })?;
+    parse(source)
+}
+
+/// What-if for a Rust module split. Never writes.
+pub fn simulate(
+    model: &ArchModel,
+    package: &str,
+    file: &Path,
+    partition: &[PartitionGroup],
+) -> SimulationResult {
+    let infeasible = |blocker: String| SimulationResult {
+        feasible: false,
+        blocker,
+        violations_resolved: 0,
+        violations_introduced: 0,
+        importers_affected: 0,
+        importer_list: vec![],
+        importer_list_truncated: false,
+    };
+    if let Some(why) = layout_error(file.strip_prefix(&model.repo_root).unwrap_or(file)) {
+        return infeasible(why.to_string());
+    }
+    let analyzed = read_module(&model.repo_root, file)
+        .and_then(|p| analyze(&p, partition).map(|plan| (p, plan)));
+    let (_, plan) = match analyzed {
+        Ok(x) => x,
+        Err(e) => return infeasible(e.message),
+    };
+    let found = cycles(&plan, partition, package);
+    let importers: BTreeSet<String> = model
+        .import_edges
+        .iter()
+        .filter(|e| e.to == package)
+        .map(|e| e.from.clone())
+        .collect();
+    let blocker = if found.is_empty() {
+        String::new()
+    } else {
+        describe_cycles(&plan, partition, found.len())
+    };
+    let (importer_list, importer_list_truncated) = {
+        let mut v: Vec<String> = importers.iter().cloned().collect();
+        let t = v.len() > crate::refactor_split::LIST_CAP;
+        v.truncate(crate::refactor_split::LIST_CAP);
+        (v, t)
+    };
+    SimulationResult {
+        feasible: found.is_empty(),
+        blocker,
+        violations_resolved: 0,
+        violations_introduced: found.len(),
+        importers_affected: importers.len(),
+        importer_list,
+        importer_list_truncated,
+    }
+}
+
+fn describe_cycles(plan: &Plan, partition: &[PartitionGroup], n: usize) -> String {
+    let mut parts = vec![];
+    for ((from, to), used) in &plan.deps {
+        if from < to
+            && let Some(back) = plan.deps.get(&(*to, *from))
+        {
+            parts.push(format!(
+                "{} uses {:?} from {}, which uses {:?} back",
+                part_label(partition, *from),
+                used,
+                part_label(partition, *to),
+                back
+            ));
+        }
+    }
+    format!(
+        "partition introduces {n} new module cycle(s): {}",
+        parts.join("; ")
+    )
+}
+
+/// The directory child modules of `file` live in.
+fn child_dir(file: &Path) -> PathBuf {
+    let parent = file.parent().unwrap_or(Path::new(""));
+    match file.file_stem().and_then(|s| s.to_str()) {
+        Some("mod" | "lib" | "main") => parent.to_path_buf(),
+        Some(stem) => parent.join(stem),
+        None => parent.to_path_buf(),
+    }
+}
+
+fn apply_insertions(src: &str, range: (usize, usize), ins: &[(usize, String)]) -> String {
+    let mut out = String::new();
+    let mut at = range.0;
+    let mut sorted: Vec<&(usize, String)> = ins.iter().collect();
+    sorted.sort_by_key(|(pos, _)| *pos);
+    for (pos, text) in sorted {
+        out.push_str(&src[at..*pos]);
+        out.push_str(text);
+        at = *pos;
+    }
+    out.push_str(&src[at..range.1]);
+    out
+}
+
+/// Nearest `Cargo.toml` at or above `file`'s directory, repo-relative, for the verification step.
+fn manifest_for(repo: &Path, file_rel: &Path) -> Option<PathBuf> {
+    let mut dir = file_rel.parent();
+    while let Some(d) = dir {
+        let candidate = d.join("Cargo.toml");
+        if repo.join(&candidate).is_file() {
+            return Some(candidate);
+        }
+        dir = if d.as_os_str().is_empty() {
+            None
+        } else {
+            d.parent()
+        };
+    }
+    None
+}
+
+fn shell_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "'\\''"))
+}
+
+pub struct RustSplit {
+    pub edits: Vec<PlannedEdit>,
+    pub surface: Vec<String>,
+    pub verification_steps: Vec<String>,
+}
+
+/// Builds the edits for splitting `package` (backed by `file`, repo-relative or absolute).
+pub fn plan_edits(
+    model: &ArchModel,
+    repo: &Path,
+    package: &str,
+    file: &Path,
+    partition: &[PartitionGroup],
+) -> Result<RustSplit, RefactorError> {
+    if let Some(why) = layout_error(file.strip_prefix(repo).unwrap_or(file)) {
+        return fail("unsupported_module", why);
+    }
+    let parsed = read_module(repo, file)?;
+    let mut plan = analyze(&parsed, partition)?;
+    plan.descendant = descendant_words(model, repo, package);
+    let found = cycles(&plan, partition, package);
+    if !found.is_empty() {
+        return fail("infeasible", describe_cycles(&plan, partition, found.len()));
+    }
+    let rel = file.strip_prefix(repo).unwrap_or(file).to_path_buf();
+    let rel = rel.strip_prefix("./").unwrap_or(&rel).to_path_buf();
+    let src = parsed.source.as_str();
+    let remainder = partition.len();
+    let dir = child_dir(&rel);
+    let mut edits = vec![];
+    let mut surface = vec![];
+    let mut cuts: Vec<(usize, usize)> = vec![];
+    let mut reexports: Vec<(Vis, String, String)> = vec![];
+    let mut mods = vec![];
+    for (gi, g) in partition.iter().enumerate() {
+        let dest = dir.join(format!("{}.rs", g.name));
+        let dest_s = dest.to_string_lossy().to_string();
+        if repo.join(&dest).exists() {
+            return fail("dest_exists", format!("{dest_s} already exists"));
+        }
+        let mut header = String::new();
+        let mut body = vec![];
+        for &i in &plan.members[gi] {
+            let it = &parsed.items[i];
+            // A member is widened only when another part mentions its name.
+            let others_mention = |name: &str| {
+                plan.descendant.contains(name)
+                    || (0..=remainder)
+                        .filter(|p| *p != gi)
+                        .any(|p| plan.mentions[p].contains(name))
+            };
+            let others_mention_member = |name: &str| {
+                plan.descendant.contains(name)
+                    || (0..=remainder)
+                        .filter(|p| *p != gi)
+                        .any(|p| plan.member_mentions[p].contains(name))
+            };
+            let mut ins: Vec<(usize, String)> = vec![];
+            if let Some(name) = &it.name {
+                let widen_top = it.vis == Vis::Private && others_mention(name);
+                if widen_top {
+                    ins.push((it.node_start, "pub(super) ".to_string()));
+                    surface.push(format!("`{name}` widened from private to pub(super)"));
+                }
+            }
+            for (pos, member, text) in &it.widen {
+                let used = if member == "*" {
+                    others_mention(&it.owner)
+                } else {
+                    others_mention_member(member)
+                };
+                if used {
+                    ins.push((*pos, text.clone()));
+                    surface.push(format!(
+                        "member `{}.{member}` widened from private to pub(super)",
+                        it.owner
+                    ));
+                }
+            }
+            body.push(apply_insertions(src, (it.start, it.end), &ins));
+            cuts.push((it.start, it.end));
+        }
+        // Every parent `use` is copied: a trait imported only for its methods (`.context()`)
+        // leaves no identifier to match, so unused ones are silenced instead of pruned.
+        for u in &parsed.uses {
+            header.push_str(&format!("use {};\n", u.text));
+        }
+        if !parsed.uses.is_empty() {
+            header.insert_str(0, "#![allow(unused_imports)]\n");
+        }
+        for ((from, to), used) in &plan.deps {
+            if *from != gi {
+                continue;
+            }
+            let names: Vec<&String> = used.iter().collect();
+            let path = if *to == remainder {
+                "super".to_string()
+            } else {
+                format!("super::{}", partition[*to].name)
+            };
+            header.push_str(&format!(
+                "use {path}::{{{}}};\n",
+                names
+                    .iter()
+                    .map(|s| s.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ));
+        }
+        let mut content = header;
+        if !content.is_empty() {
+            content.push('\n');
+        }
+        content.push_str(&body.join("\n\n"));
+        content.push('\n');
+        edits.push(PlannedEdit {
+            file: dest_s.clone(),
+            kind: "write".into(),
+            description: format!("move {:?} into module {}", g.symbols, g.name),
+            content: Some(content),
+            original: None,
+        });
+        mods.push(g.name.clone());
+        let used_by_remainder = plan.deps.get(&(remainder, gi));
+        for &i in &plan.members[gi] {
+            let it = &parsed.items[i];
+            let Some(name) = &it.name else { continue };
+            let from_remainder = used_by_remainder.is_some_and(|u| u.contains(name))
+                || plan.descendant.contains(name);
+            if it.vis != Vis::Private || from_remainder {
+                reexports.push((it.vis, g.name.clone(), name.clone()));
+            }
+        }
+        surface.push(format!(
+            "symbols {:?} move to module {package}::{}",
+            g.symbols, g.name
+        ));
+    }
+    let new_source = rebuild_remainder(src, &cuts, &mods, &reexports);
+    let rel_s = rel.to_string_lossy().to_string();
+    edits.push(PlannedEdit {
+        file: rel_s.clone(),
+        kind: "write".into(),
+        description: format!(
+            "keep the remainder of {rel_s}; declare and re-export the new modules"
+        ),
+        content: Some(new_source),
+        original: Some(parsed.source.clone()),
+    });
+    let verification_steps = match manifest_for(repo, &rel) {
+        Some(m) => vec![format!(
+            "cargo check --quiet --all-targets --manifest-path {}",
+            shell_quote(&m.to_string_lossy())
+        )],
+        None => vec![],
+    };
+    Ok(RustSplit {
+        edits,
+        surface,
+        verification_steps,
+    })
+}
+
+fn rebuild_remainder(
+    src: &str,
+    cuts: &[(usize, usize)],
+    mods: &[String],
+    reexports: &[(Vis, String, String)],
+) -> String {
+    let mut sorted = cuts.to_vec();
+    sorted.sort_unstable();
+    let mut out = String::new();
+    let mut at = 0;
+    for (start, end) in sorted {
+        out.push_str(&src[at..start]);
+        // Swallow the blank lines that separated the removed item from its neighbour.
+        let mut e = end;
+        while src[e..].starts_with('\n') {
+            e += 1;
+        }
+        at = e;
+    }
+    out.push_str(&src[at..]);
+    while out.ends_with("\n\n") {
+        out.pop();
+    }
+    if !out.ends_with('\n') {
+        out.push('\n');
+    }
+    out.push('\n');
+    for m in mods {
+        out.push_str(&format!("mod {m};\n"));
+    }
+    for m in mods {
+        for (vis, prefix) in [
+            (Vis::Private, ""),
+            (Vis::Public, "pub "),
+            (Vis::Crate, "pub(crate) "),
+        ] {
+            let names: Vec<&str> = reexports
+                .iter()
+                .filter(|(v, g, _)| *v == vis && g == m)
+                .map(|(_, _, n)| n.as_str())
+                .collect();
+            match names.as_slice() {
+                [] => {}
+                [one] => out.push_str(&format!("{prefix}use self::{m}::{one};\n")),
+                many => out.push_str(&format!(
+                    "{prefix}use self::{m}::{{{}}};\n",
+                    many.join(", ")
+                )),
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+#[path = "refactor_split_rust_tests.rs"]
+mod tests;

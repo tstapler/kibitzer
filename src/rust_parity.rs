@@ -425,7 +425,7 @@ pub static FEATURE_PARITY: &[ParityRow] = &[
     supported("list_callers", Reach::ScipArtifact).group(Group::Feature),
     supported("list_callees", Reach::ScipArtifact).group(Group::Feature),
     unapproved("affected", "#232").group(Group::Feature),
-    unapproved("split-refactor-ops", "#233").group(Group::Feature),
+    supported("split-refactor-ops", Reach::ExtractorEmits("rust_split_plan")).group(Group::Feature),
     not_applicable(
         "unwrap-expect-context",
         "Unwrap and expect misuse is already covered by the clippy `unwrap_used` and `expect_used` lints.",

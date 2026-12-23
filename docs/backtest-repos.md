@@ -116,3 +116,44 @@ Noise worth knowing: `replace-magic-literal` is nondeterministic in the baseline
 binary reports a different literal, line and count per run on `cli/tsc/dts/lib.es2020.bigint.d.ts`),
 so the harness compares it per (check, file) rather than per finding. Fixing the tie-break is a
 separate change.
+
+## Rust module split (`split-refactor-ops`)
+
+Measured 2026-12-23 on `BurntSushi/ripgrep` at `3fce3b5` (a copy without `.git`/`target`),
+whole tree, no file cap. The harness is the ignored test `backtest_rust_split_on_repo` in
+`src/refactor_split_rust_tests.rs`:
+
+```sh
+KIBITZER_RUST_SPLIT_REPO=/path/to/ripgrep KIBITZER_RUST_SPLIT_SAMPLE=30 \
+  cargo test --bin kibitzer backtest_rust_split -- --include-ignored --nocapture
+```
+
+It tries moving each capitalised top-level item (and its `impl` blocks) out of each of the 69
+single-file modules into one new child module, then compiles an evenly spaced sample of the
+planned splits (the plan's own `cargo check --all-targets` step, with the split written to disk
+and restored afterwards).
+
+| Outcome | Count |
+|---|---|
+| Candidates (module, item) | 228 |
+| Planned (feasible, plan built) | 90 |
+| Blocked: the two parts reference each other | 126 |
+| Refused: module outside `src/` (benches, examples) | 9 |
+| Refused: `cfg` attribute on the item | 2 |
+| Refused: `pub(super)` visibility | 1 |
+
+Compile check of 30 planned splits: 27 compile, 0 fail, 3 are in `globset`, which does not
+build on stable Rust before the split either (`#![feature]`), so they prove nothing. The two
+earlier harness runs found real bugs, both fixed before these numbers: a first run (12 sampled)
+compiled 10 and failed on benches/examples modules (now refused), and a second (30 sampled)
+compiled 20 and failed 10, from trait-only `use` imports the child did not copy, private items
+that sibling-file children reach through `crate::`/`super::`, and tuple-struct fields.
+
+Low counts of "planned" are expected from a clean, reviewed corpus (ripgrep modules are small and
+tightly coupled, so most single-type moves are mutually dependent); they say little about
+the feature. The hand-built round trip is in the same test file: `simulate_split`, then
+`plan_split_refactor`, `apply_split_refactor` (real `cargo check`), `verify_refactor`, then
+`revert_refactor`, and a split sabotaged to fail to compile rolls back. The same sequence run
+through `kibitzer mcp` over stdio on a hand-built crate returned `feasible: true`, a plan
+touching `src/util/counter.rs` and `src/util.rs`, `applied: true` with `verification.passed`
+true, and a revert that left `git status` clean.

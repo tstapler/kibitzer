@@ -733,7 +733,7 @@ count and date here).
 | `list_callers` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `list_callees` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `affected` | Planned-unapproved | (see #232) | no |
-| `split-refactor-ops` | Planned-unapproved | (see #233) | no |
+| `split-refactor-ops` | Supported |  | n/a |
 | `unwrap-expect-context` | Not applicable for Rust | (reason: Unwrap and expect misuse is already covered by the clippy `unwrap_used` and `expect_used` lints.) | n/a |
 
 `kibitzer architecture hotspots` scores `.rs` files as revisions x summed cyclomatic complexity.
@@ -940,6 +940,9 @@ Conventions:
   per-check issue: `go-encapsulate-variable`, `isp-fat-interface`, `single-call-site-delegation`,
   `remove-middle-man`, `remove-setting-method`, `feature-envy`, `affected` and
   `split-refactor-ops`. The approval is to leave them unbuilt, not to build them.
+  Reversed for `split-refactor-ops`, owner approval 2026-12-23: it is built (issue #233) and the
+  row is `Supported`. It needs no config; see "Rust modules" in
+  [refactor-tools.md](refactor-tools.md).
 - D1 (umbrella issue `Rust check parity: tracking`): approved; the issue is
   [#184](https://github.com/tstapler/kibitzer/issues/184), now closed. The code constant
   `UMBRELLA_ISSUE` was removed; each `Planned` row carries its own issue.
