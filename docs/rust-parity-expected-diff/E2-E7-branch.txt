@@ -15,3 +15,4 @@ parameter-object-rust                 # new opt-in check
 extract-superclass-rust               # new opt-in check
 god-class denoland/deno               # new Rust arm
 architecture_assessment               # only the header total and the new checks' own lines differ
+rust-ignored-error denoland/deno      # -2 (ext/web/locks.rs:355,434): callee_last_segment now strips `::<T>`, so `take::<T>(rid)` matches the checker's `take` exemption; before, the turbofish garbled the segment and the lines were flagged by accident
