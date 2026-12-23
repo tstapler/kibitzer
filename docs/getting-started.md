@@ -66,8 +66,14 @@ Which config kibitzer uses, in priority order:
 
 A found or explicit config *overlays* the defaults (see
 `docs/suppressing-checks.md`). The MCP write tools work with no config; a
-walk-found config turns them off with `"allow_write_tools": false` (`--config`
-is not consulted for this).
+walk-found config turns them off with `"allow_write_tools": false`. The nearest
+config wins wholesale, so a nearer `.kibitzer/inspect.json` without the key
+re-enables them even if a legacy `.claude/inspect.json` or an ancestor's config
+opts out. A write tool's optional `config` parameter can also opt out, but never
+re-enable writes a walk-found config disabled. Top-level keys kibitzer doesn't
+know (for example `allow_write_tool`) are ignored with a `warning:` that suggests
+the nearest valid key; under `kibitzer run --json` the warnings are in a separate
+`warnings` array, not in `lines`.
 
 ## 3. Register the `PostToolUse` hook
 

@@ -119,8 +119,9 @@ fn display_rel(root: &Path, file: &Path) -> String {
 /// `deny_blocking_suppression` also fails the run (exit 1) when any finding of a blocking
 /// check was suppressed inline, so CI can refuse a `kibitzer:ignore` on a blocking check.
 ///
-/// With `json`, prints one JSON object (`{"blocking": bool, "lines": [..]}`) instead of text and
-/// leaves out the Rust coverage note, which is prose for a terminal reader.
+/// With `json`, prints one JSON object (`{"blocking": bool, "warnings": [..], "lines": [..]}`,
+/// config warnings in `warnings` rather than `lines`) instead of text and leaves out the Rust
+/// coverage note, which is prose for a terminal reader.
 pub fn run_batch(
     dir: PathBuf,
     trigger: &str,
@@ -130,7 +131,7 @@ pub fn run_batch(
     notes: Option<NotesMode>,
     json: bool,
 ) -> Result<ExitCode> {
-    let (any_blocking_failure, lines) = run_batch_collect_noted(
+    let (any_blocking_failure, warnings, lines) = run_batch_core(
         &dir,
         trigger,
         mode,
@@ -140,9 +141,16 @@ pub fn run_batch(
         !json,
     )?;
     if json {
-        let out = serde_json::json!({ "blocking": any_blocking_failure, "lines": lines });
+        let out = serde_json::json!({
+            "blocking": any_blocking_failure,
+            "warnings": warnings,
+            "lines": lines,
+        });
         println!("{out}");
     } else {
+        for line in &warnings {
+            println!("{line}");
+        }
         for line in &lines {
             println!("{line}");
         }
@@ -179,6 +187,7 @@ pub(crate) fn run_batch_collect(
 
 /// [`run_batch_collect`] plus the Rust coverage notes (`notes` is the `--notes` flag; they are
 /// left out when `include_coverage_note` is false, as for `--json`).
+#[cfg(test)]
 fn run_batch_collect_noted(
     dir: &Path,
     trigger: &str,
@@ -188,6 +197,30 @@ fn run_batch_collect_noted(
     notes_flag: Option<NotesMode>,
     include_coverage_note: bool,
 ) -> Result<(bool, Vec<String>)> {
+    let (blocking, mut warnings, lines) = run_batch_core(
+        dir,
+        trigger,
+        mode,
+        deny_blocking_suppression,
+        config_override,
+        notes_flag,
+        include_coverage_note,
+    )?;
+    warnings.extend(lines);
+    Ok((blocking, warnings))
+}
+
+/// The batch run with config warnings kept apart from the report lines, so `--json` can emit
+/// them in their own field.
+fn run_batch_core(
+    dir: &Path,
+    trigger: &str,
+    mode: InlineIgnoreMode,
+    deny_blocking_suppression: bool,
+    config_override: Option<&Path>,
+    notes_flag: Option<NotesMode>,
+    include_coverage_note: bool,
+) -> Result<(bool, Vec<String>, Vec<String>)> {
     let (config, repo_root, _source) = find_effective_config_with(config_override, dir)?;
     let notes = resolve_notes(notes_flag, &config);
     let notes_config = config.clone();
@@ -197,7 +230,8 @@ fn run_batch_collect_noted(
         config.checks.into_iter().partition(Check::is_per_file);
 
     let mut any_blocking_failure = false;
-    let mut lines = crate::config::unknown_name_warnings(&notes_config);
+    let warnings = crate::config::unknown_name_warnings(&notes_config);
+    let mut lines: Vec<String> = Vec::new();
     // Only a native, anchored finding can be dismissed by a directive (as in the hook and MCP).
     let mut any_dismissible = false;
 
@@ -309,7 +343,7 @@ fn run_batch_collect_noted(
         ));
     }
     lines.extend(notes_at_end);
-    Ok((any_blocking_failure, lines))
+    Ok((any_blocking_failure, warnings, lines))
 }
 
 #[cfg(test)]
