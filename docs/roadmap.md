@@ -73,7 +73,7 @@ Grouped by who is acting. "Evidence" is where the status was checked.
 | A2 | Learn that a finding is wrong and say so without leaving the loop | Works | `report_false_positive` MCP tool; Rust language recorded and echoed (`c116ca1`) |
 | A3 | Dismiss one accepted finding with a reason | Works for per-file checks; **Open** for whole-repo checks | `docs/suppressing-checks.md` ("Whole-repo model checks and `scope`") |
 | A4 | Ask who calls a symbol before changing it, in Rust | Works with a SCIP artifact | `docs/scip-overlay.md`; issue #200, J1 |
-| A5 | Ask what a signature change breaks | **Open** (no impact view over MCP) | #200, J2; `architecture affected` is CLI-only |
+| A5 | Ask what a signature change breaks | Works for Go/TS/JS (and Rust with a SCIP artifact); symbol-level, capped | `get_impact` MCP tool, `docs/impact-view.md` (#242); `architecture affected` stays CLI-only |
 | A6 | Know whether a clean result means "clean" or "not checked" | Partial | Coverage note (merged); partial results in other tools carry no count |
 
 ### 4.2 A human in an editor or terminal

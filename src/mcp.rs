@@ -253,6 +253,37 @@ struct ApplyRefactorRequest {
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
+struct ImpactRequest {
+    /// Any path inside the repo to query (the repo root or a subdirectory).
+    path: String,
+    /// A `SymbolNode::id` whose callers to measure. Exactly one of `node`/`file` is required.
+    #[serde(default)]
+    node: Option<String>,
+    /// A repo-relative (or absolute) file path: the impact of changing any symbol in it.
+    #[serde(default)]
+    file: Option<String>,
+    /// Caller hops to follow. Defaults to 3; clamped to [1, `MAX_CALL_DEPTH`].
+    #[serde(default = "default_impact_depth")]
+    depth: usize,
+    /// Cap on each returned list (symbols, files, tests); the rest is a "+N more" tail.
+    /// Defaults to 50; clamped to [1, 500].
+    #[serde(default = "default_impact_limit")]
+    limit: usize,
+    /// Include unexported symbols. Defaults to true: a private function's callers are the
+    /// usual impact question.
+    #[serde(default = "default_true")]
+    include_private: bool,
+}
+
+fn default_impact_depth() -> usize {
+    3
+}
+
+fn default_impact_limit() -> usize {
+    50
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
 struct CallTraversalRequest {
     /// Any path inside the repo to query (the repo root or a subdirectory).
     path: String,
@@ -1541,6 +1572,46 @@ impl KibitzerServer {
     }
 
     #[tool(
+        description = "Impact view: what does changing `node` (a SymbolNode id) or every symbol \
+                        in `file` break? Reverse-walks call edges up to `depth` hops (default 3) \
+                        and returns JSON ({status, depth_truncated, affected_symbol_count, \
+                        affected_file_count, affected_test_count, edge_sources, unresolved_count, \
+                        symbols, files, tests, more, tail, not_checked}). Each list is capped at \
+                        `limit` (default 50) with a '+N more' `tail`. `status`: ok, partial \
+                        (unresolved calls, the depth cap or parse failures — the lists are a \
+                        lower bound, see not_checked), not_found, or unsupported (call edges \
+                        cover Go/TS/JS; Rust only with an `architecture.scip` index). Works with \
+                        no config file."
+    )]
+    async fn get_impact(&self, req: Parameters<ImpactRequest>) -> String {
+        let req = req.0;
+        let target_arg = match (&req.node, &req.file) {
+            (Some(n), None) => crate::impact::ImpactTarget::Symbol(n),
+            (None, Some(f)) => crate::impact::ImpactTarget::File(f),
+            _ => return json_error("provide exactly one of `node` or `file`".to_string()),
+        };
+        let repo_root = match Self::resolve_repo_root(&PathBuf::from(&req.path)) {
+            Ok(root) => root,
+            Err(e) => return json_error(e),
+        };
+        let model = match self
+            .load_model_off_stack(repo_root, req.include_private)
+            .await
+        {
+            Ok(m) => m,
+            Err(e) => return json_error(e),
+        };
+        let report = crate::impact::compute_impact(
+            &model,
+            target_arg,
+            req.depth.clamp(1, MAX_CALL_DEPTH),
+            req.limit.clamp(1, 500),
+        );
+        serde_json::to_string(&report)
+            .unwrap_or_else(|e| json_error(format!("error serializing response: {e}")))
+    }
+
+    #[tool(
         description = "Backward type-hierarchy traversal: what `node` (a Type/Interface \
                         SymbolNode id) extends or implements, up to `depth` hops (default 1, \
                         clamped to 10) — returns JSON \
@@ -2062,7 +2133,7 @@ impl ServerHandler for KibitzerServer {
                  model instead of a whole-repo report, use list_architecture_symbols (a \
                  paginated, filtered symbol slice), get_architecture_node (one package or \
                  symbol by exact reference), or list_callers/list_callees (function-level \
-                 call-graph traversal, Go/TS/JS; Rust only with an `architecture.scip` index) — all four return JSON, not prose. To check \
+                 call-graph traversal, Go/TS/JS; Rust only with an `architecture.scip` index) — all four return JSON, not prose. Before changing a signature, call get_impact (by `node` or `file`) for the affected symbols, files and tests; it caps each list with a '+N more' tail and `status: partial` plus `not_checked` mean the answer is a lower bound. To check \
                  whether a proposed Go package split is feasible before editing anything, call \
                  split_sim. If a \
                  check fires on an edit that didn't actually introduce the problem it claims, \
@@ -3119,6 +3190,172 @@ mod tests {
         assert_eq!(callees, 2);
         let entry = serde_json::to_value(CallEdgeEntry::from(all[0].clone())).unwrap();
         assert_eq!(entry["source"], "scip");
+    }
+
+    // --- get_impact ---
+
+    fn impact_req(dir: &std::path::Path, node: Option<&str>, file: Option<&str>) -> ImpactRequest {
+        ImpactRequest {
+            path: dir.display().to_string(),
+            node: node.map(String::from),
+            file: file.map(String::from),
+            depth: 3,
+            limit: 50,
+            include_private: true,
+        }
+    }
+
+    async fn impact_json(server: &KibitzerServer, req: ImpactRequest) -> serde_json::Value {
+        let output = server.get_impact(Parameters(req)).await;
+        serde_json::from_str(&output).unwrap_or_else(|e| panic!("expected JSON: {e}\n{output}"))
+    }
+
+    fn write_impact_fixture(dir: &std::path::Path) {
+        write_call_graph_fixture(dir);
+        std::fs::write(
+            dir.join("chain/c_test.go"),
+            "package chain\n\nimport \"testing\"\n\nfunc TestLeaf(t *testing.T) {\n\tLeaf()\n}\n",
+        )
+        .unwrap();
+        let mut many = String::from("package many\n\nfunc Target() {}\n");
+        for i in 0..7 {
+            many.push_str(&format!("\nfunc Caller{i}() {{\n\tTarget()\n}}\n"));
+        }
+        std::fs::create_dir_all(dir.join("many")).unwrap();
+        std::fs::write(dir.join("many/m.go"), many).unwrap();
+    }
+
+    #[tokio::test]
+    async fn get_impact_lists_transitive_callers_and_tests_for_a_symbol() {
+        let dir = tmp_dir("impact-symbol");
+        write_impact_fixture(&dir);
+        let json = impact_json(
+            &KibitzerServer::new(),
+            impact_req(&dir, Some("fixture/chain::Leaf"), None),
+        )
+        .await;
+        let ids: Vec<&str> = json["symbols"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| s["id"].as_str().unwrap())
+            .collect();
+        assert!(ids.contains(&"fixture/chain::Middle"), "got: {json}");
+        assert!(ids.contains(&"fixture/chain::Entry"), "got: {json}");
+        assert_eq!(json["affected_test_count"], 1, "got: {json}");
+        assert_eq!(json["tests"][0]["file"], "chain/c_test.go", "got: {json}");
+        assert!(
+            json["edge_sources"]["heuristic"].as_u64().unwrap() >= 3,
+            "got: {json}"
+        );
+    }
+
+    #[tokio::test]
+    async fn get_impact_caps_each_list_and_reports_the_more_tail() {
+        let dir = tmp_dir("impact-cap");
+        write_impact_fixture(&dir);
+        let mut req = impact_req(&dir, Some("fixture/many::Target"), None);
+        req.limit = 3;
+        let json = impact_json(&KibitzerServer::new(), req).await;
+        assert_eq!(json["affected_symbol_count"], 7, "got: {json}");
+        assert_eq!(json["symbols"].as_array().unwrap().len(), 3, "got: {json}");
+        assert_eq!(json["more"]["symbols"], 4, "got: {json}");
+        assert!(
+            json["tail"].as_str().unwrap().contains("+4 more symbols"),
+            "got: {json}"
+        );
+    }
+
+    #[tokio::test]
+    async fn get_impact_by_file_unions_the_file_symbols() {
+        let dir = tmp_dir("impact-file");
+        write_impact_fixture(&dir);
+        let json = impact_json(
+            &KibitzerServer::new(),
+            impact_req(&dir, None, Some("chain/c.go")),
+        )
+        .await;
+        assert_eq!(json["target_kind"], "file", "got: {json}");
+        assert!(json["start_symbols"].as_u64().unwrap() >= 4, "got: {json}");
+        assert!(
+            json["affected_symbol_count"].as_u64().unwrap() >= 3,
+            "got: {json}"
+        );
+    }
+
+    #[tokio::test]
+    async fn get_impact_reports_unresolved_callers_as_partial() {
+        let dir = tmp_dir("impact-partial");
+        write_impact_fixture(&dir);
+        let json = impact_json(
+            &KibitzerServer::new(),
+            impact_req(&dir, Some("fixture/one::Ambiguous"), None),
+        )
+        .await;
+        assert_eq!(json["status"], "partial", "got: {json}");
+        assert!(
+            json["unresolved_count"].as_u64().unwrap() >= 1,
+            "got: {json}"
+        );
+        assert!(
+            !json["not_checked"].as_array().unwrap().is_empty(),
+            "got: {json}"
+        );
+    }
+
+    #[tokio::test]
+    async fn get_impact_depth_cap_sets_truncated_and_partial() {
+        let dir = tmp_dir("impact-depth");
+        write_impact_fixture(&dir);
+        let mut req = impact_req(&dir, Some("fixture/chain::Leaf"), None);
+        req.depth = 1;
+        let json = impact_json(&KibitzerServer::new(), req).await;
+        assert_eq!(json["depth_truncated"], true, "got: {json}");
+        assert_eq!(json["status"], "partial", "got: {json}");
+    }
+
+    #[tokio::test]
+    async fn get_impact_unknown_node_is_not_found_and_bad_args_error() {
+        let dir = tmp_dir("impact-notfound");
+        write_impact_fixture(&dir);
+        let server = KibitzerServer::new();
+        let json = impact_json(&server, impact_req(&dir, Some("fixture/chain::Nope"), None)).await;
+        assert_eq!(json["status"], "not_found", "got: {json}");
+        let json = impact_json(&server, impact_req(&dir, None, None)).await;
+        assert!(json["error"].is_string(), "got: {json}");
+    }
+
+    #[tokio::test]
+    async fn get_impact_on_rust_without_scip_is_unsupported() {
+        let dir = tmp_dir("impact-rust");
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(
+            dir.join("Cargo.toml"),
+            "[package]\nname = \"fx\"\nversion = \"0.1.0\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("src/lib.rs"),
+            "pub fn read() {}\npub fn go() { read() }\n",
+        )
+        .unwrap();
+        let json = impact_json(
+            &KibitzerServer::new(),
+            impact_req(&dir, None, Some("src/lib.rs")),
+        )
+        .await;
+        assert!(
+            json["status"] == "unsupported" || json["status"] == "not_found",
+            "got: {json}"
+        );
+    }
+
+    #[test]
+    fn get_impact_is_registered_and_named_in_instructions() {
+        let tools = KibitzerServer::tool_router().list_all();
+        assert!(tools.iter().any(|t| t.name == "get_impact"));
+        let instructions = KibitzerServer::new().get_info().instructions.unwrap();
+        assert!(instructions.contains("get_impact"), "got: {instructions}");
     }
 
     #[tokio::test]

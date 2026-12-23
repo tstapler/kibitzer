@@ -45,6 +45,7 @@ mod hook_footer;
 mod hook_log;
 mod hook_note;
 mod hotspots;
+mod impact;
 mod import_graph;
 mod inline_ignores;
 mod inline_post_pass;
