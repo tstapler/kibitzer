@@ -512,6 +512,31 @@ func sysctlsV1Dot27(podMetadata *ObjectMeta, podSpec *PodSpec) CheckResult {
     }
 
     #[test]
+    fn rust_counts_turbofish_qualified_calls_as_sites() {
+        let head = "struct W<T>(T);\nimpl<T> W<T> {\n    fn fwd(x: i32) -> i32 { Self::g(x) }\n    fn g(x: i32) -> i32 { x + 1 }\n}\n";
+        for calls in [
+            "fn real() -> i32 { W::<u8>::fwd(1) }\nfn real2() -> i32 { W::fwd(1) }\n",
+            "fn a() -> i32 { W::<u8>::fwd(1) }\nfn b() -> i32 { W::<u16>::fwd(1) }\nfn c() -> i32 { <W<u8>>::fwd(1) }\n",
+        ] {
+            let src = format!("{head}{calls}");
+            assert!(rust_names(&src).is_empty(), "{src}");
+        }
+    }
+
+    #[test]
+    fn rust_counts_calls_in_module_level_item_macros_and_macro_rules() {
+        let base = "fn t(x: i32) -> i32 { base(x) }\nfn base(x: i32) -> i32 { x + 1 }\n\
+                    pub fn real() -> i32 { t(1) }\n";
+        for extra in [
+            "thread_local! { static FOO: i32 = t(2); }\n",
+            "macro_rules! mk { () => { t(5) } }\n",
+        ] {
+            let src = format!("{base}{extra}");
+            assert!(rust_names(&src).is_empty(), "{src}");
+        }
+    }
+
+    #[test]
     fn rust_counts_a_call_in_a_static_initializer_as_a_second_site() {
         let src = "fn t() -> u8 { base() }\nfn base() -> u8 { 1 + 1 }\n\
                    static X: std::sync::LazyLock<u8> = std::sync::LazyLock::new(|| t());\n\

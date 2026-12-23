@@ -1311,10 +1311,16 @@ fn walk_calls(
         });
     }
 
+    // A module-level item macro (`thread_local!`, `lazy_static!`) or `macro_rules!` body has no
+    // enclosing function or closure, so it gets its own synthetic caller.
     if ctx.language == Language::Rust
         && let Some(caller_id) = current_caller
             .clone()
             .or_else(|| callback.map(module_level_caller))
+            .or_else(|| {
+                matches!(node.kind(), "macro_invocation" | "macro_definition")
+                    .then(|| module_level_caller(node.start_byte()))
+            })
     {
         for (callee_text, line, column) in crate::rust_calls::macro_call_sites(node, ctx.source) {
             out.push(RawCallSite {

@@ -19,21 +19,47 @@ fn starts_upper(name: &str) -> bool {
 
 /// The type segment of a call path's qualifier: `S` for `S`, `a::S`, `<S>` and `<S as Trait>`
 /// (a `<..>` qualifier is not a plain path, so the `::` split alone would see `<S>`).
-fn qualifier_type(path: &str) -> &str {
+fn qualifier_type(path: &str) -> String {
     let inner = path
         .strip_prefix('<')
         .and_then(|p| p.strip_suffix('>'))
         .unwrap_or(path);
     let ty = inner.split(" as ").next().unwrap_or(inner);
-    let ty = ty.split('<').next().unwrap_or(ty);
-    ty.rsplit("::").next().unwrap_or_default().trim()
+    let ty = strip_generic_args(ty);
+    ty.rsplit("::")
+        .map(str::trim)
+        .find(|seg| !seg.is_empty())
+        .unwrap_or_default()
+        .to_string()
+}
+
+/// `path` with every balanced every balanced `<..>` group (`W::<u8>` -> `W::`, `a::S<T>::` -> `a::S::`).
+fn strip_generic_args(path: &str) -> std::borrow::Cow<'_, str> {
+    if !path.contains('<') {
+        return path.into();
+    }
+    let mut depth = 0usize;
+    path.chars()
+        .filter(|c| match c {
+            '<' => {
+                depth += 1;
+                false
+            }
+            '>' => {
+                depth = depth.saturating_sub(1);
+                false
+            }
+            _ => depth == 0,
+        })
+        .collect::<String>()
+        .into()
 }
 
 /// `Type.method` for `Type::method`/`Self::method` and a bare `name` for `module::name`, so the
 /// shared resolver (which splits on `.`) looks a type-qualified call up among methods first.
 fn scoped_callee(path: Node, name: &str, source: &str) -> String {
     let qualifier = qualifier_type(text(path, source));
-    if starts_upper(qualifier) {
+    if starts_upper(&qualifier) {
         format!("{qualifier}.{name}")
     } else {
         name.to_string()
@@ -99,6 +125,9 @@ pub(crate) fn macro_call_sites(node: Node, source: &str) -> Vec<(String, usize, 
         for child in node.children(&mut cursor) {
             if RustKind::of(child) == RustKind::TokenTree {
                 scan_tokens(child, source, &mut out);
+            } else if let Some(body) = child.child_by_field_name("right") {
+                // `macro_rules!` rules are `macro_rule` nodes whose expansion is the `right` tree.
+                scan_tokens(body, source, &mut out);
             }
         }
     }

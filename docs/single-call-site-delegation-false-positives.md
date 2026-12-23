@@ -133,7 +133,9 @@ A default `kibitzer run` on ripgrep took 13 s against 12 s before.
   repo method (`x.get()` vs. a private `get`) counts as a call site, which can hide a finding or,
   for a function with no real caller, create a false single caller.
 - Macro-generated functions and calls produced by `macro_rules!` expansion are invisible; token
-  trees are scanned only for `name(` and `.name(` shapes.
+  trees are scanned only for `name(` and `.name(` shapes. Module-level item macros
+  (`thread_local!`, `lazy_static!`) and `macro_rules!` bodies get a synthetic caller, so calls in
+  them count as sites.
 - A function referenced only from another crate's `#[path]`/`include!` or a build script is not seen
   as having a second caller.
 - Two `#[cfg]` variants of one fn share a name, so neither resolves and neither is flagged.
