@@ -912,8 +912,9 @@ One dated entry per check promoted from opt-in to default, newest first.
 - **What changed**: `feature-envy-rust` is new and runs on every Rust run; it never had an opt-in
   period.
 - **Why**: owner decision of the same date (D6 reversal below). Hand-built positive and negative
-  examples, 0 findings on ripgrep, 39 triaged findings on servo and deno, and no demonstrated
-  false-positive problem: [feature-envy-false-positives](feature-envy-false-positives.md).
+  examples, 0 findings on ripgrep, 39 findings on servo and deno (25 are one repeated shape in
+  deno `cli/lsp/tsc.rs`; the author read 10 of the other 14, not independent), and no demonstrated
+  false-positive problem (not a measured rate): [feature-envy-false-positives](feature-envy-false-positives.md).
 - **Turn it off**: `kibitzer check disable feature-envy-rust`, or a `!glob` in its `scope`.
 - **Promotion commit**: `feat(rust): promote feature-envy-rust to a Rust default`.
 

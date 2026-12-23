@@ -210,4 +210,35 @@ mod tests {
             .replace("o.unit", "o.unit()");
         assert!(run(&envious("Invoice", &calls)).is_empty());
     }
+
+    #[test]
+    fn skips_reads_inside_nested_fns() {
+        let body =
+            "fn h(o: &Order) -> u32 { o.qty + o.unit + o.tax + o.fee + o.disc } self.label + h(o)";
+        assert!(run(&envious("Invoice", body)).is_empty());
+    }
+
+    #[test]
+    fn counts_typed_parameters_not_let_bound_values() {
+        let body = "let b: Order = make(); self.label + b.qty + b.unit + b.tax + b.fee + b.disc";
+        let src = envious("Invoice", body).replace("o: &Order", "k: u32");
+        assert!(run(&src).is_empty(), "typed let");
+        let built = "let b = Order { qty: 1, unit: 1, tax: 1, fee: 1, disc: 1 }; self.label + b.qty + b.unit + b.tax + b.fee + b.disc";
+        let src = envious("Invoice", built).replace("o: &Order", "k: u32");
+        assert!(run(&src).is_empty(), "struct-literal let");
+    }
+
+    #[test]
+    fn silent_when_reads_spread_over_several_types() {
+        let other = "pub struct Item { pub a: u32, pub b: u32, pub c: u32 }\nimpl Item { pub fn m(&self) -> u32 { self.a } }\n";
+        let src = format!(
+            "{other}{}",
+            envious(
+                "Invoice",
+                "self.label + o.qty + o.unit + o.tax + i.a + i.b + i.c"
+            )
+        )
+        .replace("o: &Order", "o: &Order, i: &Item");
+        assert!(run(&src).is_empty());
+    }
 }

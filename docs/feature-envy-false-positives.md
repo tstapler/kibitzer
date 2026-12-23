@@ -57,7 +57,8 @@ Transcript replay (`kibitzer check backtest feature-envy-rust`): 0 findings over
 Default-on, by the owner's promotion rule of 2026-12-23: (a) the hand-built tests in
 `src/rust_feature_envy.rs` show it firing on an envious method and staying silent on own-state
 dominated, few-read, associated-fn, trait-impl, orchestrator, method-less-record and accessor-call
-shapes; (b) the corpus findings above are real design smells or debatable mappers, none a misread;
+shapes, plus regression tests for the three post-backtest fixes (nested fns skipped, typed
+parameters only, one envied type); (b) the corpus findings above are real design smells or debatable mappers, none a misread;
 (c) no false-positive rate is demonstrated bad. Opt out with `kibitzer check disable feature-envy-rust`.
 
 Known gaps: no call-based variant (no Rust call edges); typed locals other than parameters are not
