@@ -68,12 +68,30 @@ impl ArchModelChecker for RemoveSettingMethodRustChecker {
                 let only_constructors = used
                     .iter()
                     .all(|u| u.constructor_of.as_ref() == Some(&s.type_name));
-                only_constructors.then(|| finding(s, &mut messages))
+                (only_constructors
+                    && called_once_per_constructor(used)
+                    && writes_field_alone(s, &setters))
+                .then(|| finding(s, &mut messages))
             })
             .collect();
         findings.sort_by(|a, b| (&a.file, a.line).cmp(&(&b.file, b.line)));
         findings
     }
+}
+
+/// A constructor argument replaces the setter only if each constructor calls it once.
+fn called_once_per_constructor(used: &[Use]) -> bool {
+    let mut seen = std::collections::HashSet::new();
+    used.iter()
+        .all(|u| u.site.as_ref().is_some_and(|k| seen.insert(k.clone())))
+}
+
+/// Two setters writing one field mean the field is set more than once.
+fn writes_field_alone(s: &Setter, all: &[Setter]) -> bool {
+    all.iter()
+        .filter(|o| o.type_name == s.type_name && o.field == s.field)
+        .count()
+        == 1
 }
 
 fn rust_files(model: &ArchModel) -> Vec<PathBuf> {
@@ -101,6 +119,8 @@ struct Setter {
 struct Use {
     /// The impl type of the constructor the mention is a plain method call inside, if it is one.
     constructor_of: Option<String>,
+    /// The (file, node id) of that constructor, to spot several calls from one constructor.
+    site: Option<(PathBuf, usize)>,
 }
 
 fn finding(s: &Setter, messages: &mut MessageBuilder) -> ArchFinding {
@@ -261,16 +281,19 @@ impl Scan<'_> {
         }) {
             return;
         }
-        let constructor_of = self.constructor_calling(node);
-        self.uses
-            .entry(name.to_string())
-            .or_default()
-            .push(Use { constructor_of });
+        let (constructor_of, site) = match self.constructor_calling(node) {
+            Some((ty, id)) => (Some(ty), Some((self.file.to_path_buf(), id))),
+            None => (None, None),
+        };
+        self.uses.entry(name.to_string()).or_default().push(Use {
+            constructor_of,
+            site,
+        });
     }
 
     /// The impl type when `node` is the method name of a plain `recv.set_x(..)` call written
     /// directly in a constructor body (not in a closure, a macro, or a test).
-    fn constructor_calling(&self, node: Node) -> Option<String> {
+    fn constructor_calling(&self, node: Node) -> Option<(String, usize)> {
         let field_expr = node.parent()?;
         if RustKind::of(node) != RustKind::FieldIdentifier
             || RustKind::of(field_expr) != RustKind::FieldExpression
@@ -283,10 +306,19 @@ impl Scan<'_> {
         while let Some(n) = cur {
             match RustKind::of(n) {
                 RustKind::ClosureExpression => return None,
+                _ if matches!(
+                    n.kind(),
+                    "for_expression" | "while_expression" | "loop_expression"
+                ) =>
+                {
+                    return None;
+                }
                 RustKind::FunctionItem => {
                     let ty = self.constructor_type(n)?;
                     let receiver = field_expr.child_by_field_name("value")?;
-                    return self.is_local_of_type(n, receiver, &ty).then_some(ty);
+                    return self
+                        .is_local_of_type(n, receiver, &ty)
+                        .then_some((ty, n.id()));
                 }
                 _ => cur = n.parent(),
             }
@@ -411,6 +443,24 @@ mod tests {
     fn fires_for_a_generic_type() {
         let src = "pub struct W<T> { v: T }\nimpl<T> W<T> {\n    fn set_v(&mut self, x: T) { self.v = x }\n    pub fn new(x: T, y: T) -> Self { let mut w = W { v: y }; w.set_v(x); w }\n}\n";
         assert_eq!(run(src).len(), 1);
+    }
+
+    #[test]
+    fn is_silent_when_the_constructor_calls_the_setter_in_a_loop() {
+        let body = "    pub fn new() -> Self {\n        let mut c = Conn { name: String::new(), n: 0 };\n        for i in 0..3 { c.set_name(i.to_string()); }\n        c\n    }\n";
+        assert!(run(&imp(body)).is_empty());
+    }
+
+    #[test]
+    fn is_silent_when_one_constructor_calls_the_setter_twice() {
+        let body = "    pub fn new() -> Self {\n        let mut c = Conn { name: String::new(), n: 0 };\n        c.set_name(String::new());\n        c.set_name(String::new());\n        c\n    }\n";
+        assert!(run(&imp(body)).is_empty());
+    }
+
+    #[test]
+    fn is_silent_when_two_setters_write_the_same_field() {
+        let body = "    fn set_name2(&mut self, v: String) { self.name = v; }\n    pub fn new() -> Self {\n        let mut c = Conn { name: String::new(), n: 0 };\n        c.set_name(String::new());\n        c.set_name2(String::new());\n        c\n    }\n";
+        assert!(run(&imp(body)).is_empty());
     }
 
     #[test]

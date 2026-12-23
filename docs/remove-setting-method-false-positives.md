@@ -16,6 +16,7 @@ A method that passes all of these gates:
 | Not plain `pub` (`pub(crate)`, `pub(super)`, `pub(in ..)` and private pass) | A plain `pub` setter is public API; callers outside the repo are invisible. |
 | Signature is exactly `(&mut self, v)`, no return type | A `-> &mut Self` or `-> Self` setter is a builder; a `&self` or zero-argument method is not a setter. |
 | Body is only `self.<field> = v` | Validation, normalization (`v.trim()`), a second write or a call is behavior a constructor argument cannot replace. |
+| Each constructor calls it at most once, not in a `for`/`while`/`loop`, and no other setter of the type writes the same field | One constructor argument cannot replace a setter that runs several times or a field written by two setters. |
 | Every mention of the name is a plain `recv.set_x(..)` call written directly in a constructor of the same type (`new`, `default`, `new_*`, `with_*`, `from_*`; no `self` parameter) | Any other mention keeps the setter: another method, a closure, a macro argument, a function value (`Self::set_x`), test code, another type's constructor, another file's code. |
 
 Callers are matched by name alone over every `.rs` file of the model, so a same-named setter on
