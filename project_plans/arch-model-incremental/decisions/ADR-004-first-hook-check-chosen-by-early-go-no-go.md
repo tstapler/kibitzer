@@ -33,3 +33,38 @@ No model checker runs on the hook today (`src/task_stop.rs:34-36`). `research/fe
 - Story 5.1.1a (owned `EdgeIndex`) is infrastructure and does not depend on the chosen check or on this gate; Stories 5.2.1-5.4.1 depend on the chosen check, and their text is written against "the chosen check", naming feature-envy only as the first candidate. Story 5.1.1b needs Story 3.1.1 and so starts after the gate.
 - **Pre-registered pivot.** If no candidate clears the bar (or the only survivor is a non-placement check the owner declines), the resident model stays behind `architecture.incremental=false` (default OFF), no hook check ships, and the deliverable is relabelled "faster full export plus an incremental resident model for later MCP/LSP/export use": a different value claim whose consumers are follow-up work. Whether Epics 3-4 then proceed, ship the non-placement check, or stop after Epic 2 is owner decision D-1(a), required before Epic 3 starts, not at Story 6.1.1.
 - The stricter feature-envy rung (dominant-target ratio at least 5:1, zero unresolved edges from the symbol, n >= 64 selection sample, measured offline) is part of the candidate ladder between the plain prototype and `unreferenced-private-symbol`.
+
+## Result of Story 5.0.1 (Task 5.0.1d, recorded 2026-12-22): none cleared
+
+Full method, per-repo volumes, deviations and gaps are in `docs/arch-model-incremental.md` ("Story 5.0.1 pre-registration" at commit `45e64d9`, then "Story 5.0.1 results"). Verdicts, each pinned to a commit permalink with a one-line reason, are in `docs/backtest-triage/<owner>-<repo>/<rule>.jsonl`.
+
+**Selected check: none cleared.** Candidates tried: 4 (feature-envy as shipped, feature-envy with write-mode gates plus its stricter rung, `unreferenced-private-symbol`, `single-call-site-delegation`), measured on the ten Go selection repos pre-registered in `45e64d9`. The pre-registered viability screen (at most 9 FP of 32 on the selection sample) was failed by every candidate, so none went to the held-out sample and the nine held-out repos were never run.
+
+| Candidate | n | TP | FP | FP rate | One-sided 95% upper bound | Findings per 50 edits (replay) |
+|---|---|---|---|---|---|---|
+| 1. feature-envy as shipped | 32 of 666 | 0 | 32 | 100% | 100% | 0 |
+| 2. + write-mode gates (prototype) | 29 (whole pool, n < 32) | 1 | 28 | 96.6% | 99.8% | 0 |
+| 2b. stricter rung (5:1, zero unresolved) | 13 (whole pool, n < 64) | 1 | 12 | 92.3% | 99.6% | 0 |
+| 3. `unreferenced-private-symbol` | 32 of 330 (Go) | 7 | 25 | 78.1% | 89.3% | 0.22 to 0.56 |
+| 4. `single-call-site-delegation` | 32 of 1,263 (Go) | 1 | 31 | 96.9% | 99.8% | 0 |
+
+- The write-mode gates keep 29 of 666 feature-envy findings (4.4 percent); 637 fail "no unresolved call edge". The stricter rung keeps 13 and cannot reach the required n = 64: reported as unable to produce a usable volume, not cleared. Even the 13 are 12 FP.
+- Findings per 50 edits is 0 for candidates 1, 2, 2b and 4 only because the transcript replay builds a one-file model; it is not evidence of low noise. Candidate 3 fires 0.22 (new findings) to 0.56 per 50 edits, and its write-time sample is 1 VERIFIED FP plus 4 UNVERIFIED.
+- Candidate 3 is dead-code detection, not placement advice. Its 7 true positives are dead test helpers; most of its false positives are callers in generated code. It does not clear the bar either, so the "only non-placement check survives" branch does not arise.
+- Caveats: single reviewer, Go only, `needs_discussion` counted as FP (flipping all of them to TP does not bring any candidate near 30 percent). Candidate 1's result agrees with the earlier project's 87.5 to 93.75 percent.
+
+**Incidence (Story 1.5.1).** 2 applicable edits of 587 resolved edits (732 Go/TS/JS/Rust edits, 28 sessions, 16 repos, one user), `project_plans/arch-model-incremental/implementation/progress/incidence.md`. Caveats there: current-state model rather than edit-time, no Rust call edges, so only 123 non-Rust edits could count.
+
+**Stated prior and outcome.** Prior: a placement check clears the bar is likely low given the 87.5 to 93.75 percent history. Outcome: consistent with the prior; the best placement rung left a 29-finding pool with 1 true positive.
+
+**Effect on the decision.** The pre-registered pivot's trigger ("no candidate clears the bar") is met. Its steps (resident model behind `architecture.incremental=false`, deliverable relabelled to faster full export plus a resident model for later MCP/LSP use, third success metric reported unmet, Story 5.3.1 skipped, Stories 5.2.1-5.4.1 deferred) take effect when the owner answers D-1(a). Nothing in Epic 3 or 4 may start before that answer.
+
+### Task 5.0.1e: PENDING OWNER DECISION D-1(a)
+
+Not decided. Options (from the plan):
+
+- (i) Continue Epics 3-4 under the relabelled claim, resident model default OFF, no hook check. Cost: about 3.03M CU (47 percent of the project). Value claim: MCP/LSP/export consumers, none of which exist yet.
+- (ii) Continue and ship a non-placement check. No candidate cleared, so this has nothing to ship; shown for completeness.
+- (iii) Stop after Epic 2 (plus the already-landed owned `EdgeIndex`, Story 5.1.1a). Keeps the one-parse-per-file seam, deterministic order and the oracle; defers the resident model until a consumer with measured demand exists.
+
+Recommendation, from the evidence only: (iii). No candidate came within 48 points of the 30 percent bound, the incidence count (2 of 587) does not support the problem, and the gated epics' only stated consumer is a hook check that cannot ship. (i) is the choice if the owner wants the resident model for MCP/LSP regardless of hook checks; it should then name that consumer and a measurable adoption target first, since no number in this ADR supports it. (ii) is not available.

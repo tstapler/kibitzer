@@ -163,7 +163,56 @@ If no candidate clears the bar, OR the only survivor is a non-placement check an
 
 ### Deviations
 
-(none yet)
+Recorded after the pre-registration commit `45e64d9`; none changes the bar or the held-out list.
+
+1. **Ratio unit.** The 5:1 dominant-target ratio is computed per dominant foreign type from the finding's own counts (dominant accesses versus all other foreign accesses plus own-receiver accesses), not per foreign file, because the shipped finding text carries per-type counts only. Task 5.3.1a inherits this definition.
+2. **Field-edge gate is vacuous.** `field_accesses` carry no `resolved` flag, so "zero unresolved field edges" cannot be tested; the stricter rung's extra gate is "no unresolved type edge from the method id", which is also vacuous in practice (0 findings were removed by it). The binding gate in both rungs is "no unresolved call edge from the method".
+3. **First candidate 3 and 4 draw discarded.** The first seeded draw for `unreferenced-private-symbol` and `single-call-site-delegation` did not apply the pre-registered Go-only scope (it contained minified JS, vendored `.cjs` and docs assets). I viewed 11 of those 32 entries only to see that they were non-Go, assigned no verdicts, and redrew with the same seed from the `.go`-restricted pool (330 and 1,263 findings). Only the second draw was triaged.
+4. **Selection corpus exhausted.** Candidate 2 yielded 29 findings and the stricter rung 13 over all ten selection repos, below n = 32 and n = 64. Per the pre-registered rule the whole pool was triaged and the shortfall is reported rather than filled from the held-out list.
+5. **Judge.** One reviewer (the implementing agent) read the code and labelled every finding; the independent-judge protocol in `docs/backtest-triage/README.md` was not run. `needs_discussion` verdicts were counted as FP, as pre-registered.
+
+## Story 5.0.1 results (Tasks 5.0.1b, 5.0.1c, 5.0.1f)
+
+Run 2026-12-22 on host `onyx`. Binary: kibitzer built from `e8403eb` plus the Story 5.1.1a working tree for feature-envy parity only; every candidate number below comes from the pre-change binary (`~/.cache/kibitzer-5-0-1/kibitzer-base`). Commands per repo: `kibitzer check architecture <checker> <repo>` and `kibitzer architecture export --include-private`; gates by `scripts/arch-feature-envy-gates.py` (offline, not shipped behaviour); samples by `scripts/arch-feature-envy-gates.py sample --seed 20261222`; verdicts in `docs/backtest-triage/<owner>-<repo>/<rule>.jsonl` (one line each, `permalink` pinned to the commit read). Selection repos at: stapler-squad `d320c038c`, kubernetes `0ba07e086`, nomad `df630b26e`, terraform `44fcc1316`, vault `7649ad40d`, istio `d0f7ef54a`, argo-cd `4e6829804`, helm `9b88efd62`, grafana `e40de7898`, cockroach `d30c905ff`.
+
+### Volume (findings over the ten selection repos, Go)
+
+| Candidate | Findings | Note |
+|---|---|---|
+| 1. feature-envy as shipped | 666 | cockroach 308, grafana 97, nomad 75, vault 70, terraform 44, kubernetes 37, istio 17, argo-cd 14, stapler-squad 2, helm 2 |
+| 2. + write-mode gates (prototype) | 29 | 637 of 666 fail "no unresolved call edge" (537 fail the 5:1 ratio), 0 by shared-id, 0 by interface target |
+| 2b. stricter rung (5:1, zero unresolved) | 13 | needs n >= 64: shortfall, rung cannot produce a usable volume |
+| 3. unreferenced-private-symbol (Go only) | 330 | after dropping 1,305 JS/TS findings (minified and vendored files dominate) |
+| 4. single-call-site-delegation (Go only) | 1,263 | |
+
+The "no unresolved call edge" gate fails 96 percent of feature-envy findings (637 of 666) because most method bodies contain at least one call the heuristic resolver leaves unresolved (the stapler-squad export has 142,634 unresolved against 55,519 resolved call edges). A write-time check gated this strictly is nearly silent.
+
+### Selection-sample triage (every finding read in the checked-out source)
+
+| Candidate | n | TP | FP | FP rate | One-sided 95% upper bound | Findings per 50 edits (transcript replay) | Verdict |
+|---|---|---|---|---|---|---|---|
+| 1. feature-envy shipped | 32 | 0 | 32 | 100% | 100% | 0 (0 of 1,153 snapshots; single-file replay cannot see cross-file signals) | fails viability |
+| 2. prototype gates | 29 (whole pool) | 1 | 28 | 96.6% | 99.8% | at most candidate 1's, 0 | fails; n < 32 |
+| 2b. stricter rung | 13 (whole pool) | 1 | 12 | 92.3% | 99.6% | at most 0 | fails; n < 64 |
+| 3. unreferenced-private-symbol | 32 | 7 | 25 | 78.1% | 89.3% | 0.22 (5 new findings) to 0.56 (13 incl. pre-existing) | fails viability |
+| 4. single-call-site-delegation | 32 | 1 | 31 | 96.9% | 99.8% | 0 | fails viability |
+
+Viability screen (pre-registered): at most 9 FP of 32 (30 percent). No candidate came within 15 FP of it, so no candidate went to the held-out sample, and **the held-out repos (`prometheus/prometheus`, `etcd-io/etcd`, `traefik/traefik`, `tailscale/tailscale`, `minio/minio`, `containerd/containerd`, `go-gitea/gitea`, `rclone/rclone`, `syncthing/syncthing`) were never run**. Number of candidates tried: 4 (5 rungs).
+
+Sensitivity: counting every `needs_discussion` as a true positive moves candidate 1 to 31/32 FP, candidate 2 to 27/29, candidate 2b to 11/13 and candidate 4 to 26/32; none gets near 30 percent. Candidate 2's 29 findings include candidate 1's sample entry `trackPlanningStats`, judged identically in both.
+
+What the false positives are (feature-envy, 59 of 60 distinct findings judged): RPC endpoint request builders (nomad), planner visitors and `Replica` methods (cockroach), `Format(ctx)` formatter methods, mappers between wire and domain structs, interface implementations, and optimizer rule helpers. The gates cannot see "this method is the type's declared job", the same cause as the earlier project's 87.5 to 93.75 percent (`project_plans/feature-envy-detection/decisions/validation.md`). The one true positive (`genValidations.hasValidationsImpl`, kubernetes) is a recursive walk over `typeNode` that uses its receiver only to recurse.
+
+Candidate 3's 25 FPs: 15 are called from generated code (13 `build<Op>Props` methods called from optgen output that is gitignored, one template method, one forwarding method), 5 are cross-file calls the checker missed, 3 are linter or analyzer fixtures, 1 is an `!enterprise` stub, 1 is a ruleguard rule loaded by name. Its 7 true positives are dead test helpers (a whole-repo word search finds only the declaration), a real but low-value finding, and not placement advice.
+
+Candidate 3 write-time evidence (transcript replay, single-file model, `--only-new`): 5 findings of 1,153 snapshots; `extractSelectors` is a VERIFIED false positive (defined in `postcss.config.js`, used from `postcss.shared.js`), the four `prompt_sections.go` helpers (`forSeed`, `forItem`, `forItemID`, `onFailSection`) are UNVERIFIED (no such symbol exists in the current checkouts). Without `--only-new`, 6 more findings repeat `registerOwnerActionTools`, a VERIFIED false positive (called from `tool_modules.go`). The replay noise bar (at most 1 per 50 edits) is met by every candidate, but it measures nothing for cross-file checks and is binding only as the plan says.
+
+### Limits and gaps
+
+- Go only; TS/JS and Rust were not measured (Rust has no call edges, TS/JS candidates were dominated by minified files).
+- One reviewer, one pass; the independent-judge protocol was not run (Deviation 5).
+- The transcript replay builds the model from one reconstructed file, so candidates 1, 2 and 4 cannot fire there; "0 per 50 edits" is absence of signal, not evidence of low noise.
+- Triage permalinks are pinned to the clone commits above; the clones are shallow and must not be re-pulled before the records are re-read.
 
 ## Single-parse `FileFacts` and `assemble` (Stories 2.2.1 and 2.2.2)
 
@@ -195,3 +244,7 @@ Deviations from plan.md, with reasons:
 - A Rust file over a syntax cap that the import graph still needs is parsed a second time (plain parse), because the capped parser discards its tree; the parse counter is 1 for every other file.
 
 File sizes (`wc -l`): `src/arch_model.rs` 3,570 -> 3,375 (shorter); `src/architecture_checks.rs` 2,727 -> 2,727 (unchanged).
+
+## Story 5.1.1a: owned `EdgeIndex` parity (MEASURED 2026-12-22)
+
+`EdgeIndex` moved from `src/feature_envy.rs` to `src/edge_index.rs` as an owned index (ids are `String` aliased `SymbolId`, no borrow of `ArchModel`), with incoming edges and a type-to-methods map added and `remove_file` / `add_model_file` for per-file maintenance. `scripts/feature-envy-parity.sh <base-bin> <head-bin> <repo>...` (the `fan-in-out-backtest.sh` pattern) runs the batch `feature-envy` check with the pre-change and post-change binaries and requires byte-identical output. Result: identical on stapler-squad (2 findings), kubernetes (37), ripgrep, deno and servo (0 each; Go-only check), and on the nine other Go repos of the Story 5.0.1 selection corpus (nomad 75, terraform 44, vault 70, istio 17, argo-cd 14, helm 2, grafana 97, cockroach 308; 666 findings in all), compared against the saved pre-change output. Not measured: the per-file maintenance path inside `ModelState` (Story 5.1.1b, gated).
