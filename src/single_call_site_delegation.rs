@@ -533,6 +533,42 @@ func sysctlsV1Dot27(podMetadata *ObjectMeta, podSpec *PodSpec) CheckResult {
     }
 
     #[test]
+    fn rust_ignores_a_function_used_as_a_value_in_const_match_block_or_closure() {
+        let base = "fn base(x: u8) -> u8 { x + 1 }\nfn t(x: u8) -> u8 { base(x) }\n\
+                    pub fn run() -> u8 { t(1) }\n";
+        let uses = [
+            "const F: fn(u8) -> u8 = t;\n",
+            "static G: fn(u8) -> u8 = t;\n",
+            "pub fn m(k: u8, o: fn(u8) -> u8) -> fn(u8) -> u8 { match k { 1 => t, _ => o } }\n",
+            "pub fn i(k: bool, o: fn(u8) -> u8) -> fn(u8) -> u8 { if k { t } else { o } }\n",
+            "pub fn c() -> impl Fn() -> fn(u8) -> u8 { || t }\n",
+            "pub fn p() -> fn(u8) -> u8 { (t) }\n",
+        ];
+        for extra in uses {
+            let src = format!("{base}{extra}");
+            assert!(
+                rust_names(&src).is_empty(),
+                "{extra}: {:?}",
+                rust_names(&src)
+            );
+        }
+    }
+
+    #[test]
+    fn rust_counts_aliased_and_qualified_type_calls_as_callers() {
+        let aliased = "fn base(x: u8) -> u8 { x + 1 }\nfn thin(x: u8) -> u8 { base(x) }\n\
+                       mod m { use super::thin as t; pub fn a() -> u8 { t(1) } }\n\
+                       pub fn run() -> u8 { thin(1) }\n";
+        let qualified = "pub struct S;\nimpl S {\n    fn base(&self) -> u8 { 1 + 1 }\n\
+                         fn thin(s: &S) -> u8 { s.base() }\n\
+                         pub fn a(s: &S) -> u8 { <S>::thin(s) }\n\
+                         pub fn b(s: &S) -> u8 { S::thin(s) }\n}\n";
+        for src in [aliased, qualified] {
+            assert!(rust_names(src).is_empty(), "{src}: {:?}", rust_names(src));
+        }
+    }
+
+    #[test]
     fn rust_ignores_trait_impl_and_trait_default_methods() {
         let src = "pub trait Shape {\n    fn area(&self) -> u8;\n    fn twice(&self) -> u8 { self.area() }\n}\n\
                    pub struct Sq(u8);\nimpl Sq { fn side(&self) -> u8 { self.0 + 1 } }\n\

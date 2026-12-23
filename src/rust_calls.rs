@@ -1,7 +1,7 @@
 //! Rust call sites, function-value uses and the pure-delegation shape that
 //! `single-call-site-delegation-rust` needs (`docs/single-call-site-delegation-false-positives.md`).
-//! Syntactic and conservative: a call the extractor cannot see only ever hides a finding,
-//! because an unseen caller must not turn a two-caller function into a one-caller one.
+//! Syntactic and conservative: a call the extractor cannot attribute (a `use .. as` alias is
+//! treated as a value use) only ever hides a finding, never creates one.
 
 use std::collections::HashSet;
 
@@ -17,10 +17,22 @@ fn starts_upper(name: &str) -> bool {
     name.chars().next().is_some_and(char::is_uppercase)
 }
 
+/// The type segment of a call path's qualifier: `S` for `S`, `a::S`, `<S>` and `<S as Trait>`
+/// (a `<..>` qualifier is not a plain path, so the `::` split alone would see `<S>`).
+fn qualifier_type(path: &str) -> &str {
+    let inner = path
+        .strip_prefix('<')
+        .and_then(|p| p.strip_suffix('>'))
+        .unwrap_or(path);
+    let ty = inner.split(" as ").next().unwrap_or(inner);
+    let ty = ty.split('<').next().unwrap_or(ty);
+    ty.rsplit("::").next().unwrap_or_default().trim()
+}
+
 /// `Type.method` for `Type::method`/`Self::method` and a bare `name` for `module::name`, so the
 /// shared resolver (which splits on `.`) looks a type-qualified call up among methods first.
 fn scoped_callee(path: Node, name: &str, source: &str) -> String {
-    let qualifier = text(path, source).rsplit("::").next().unwrap_or_default();
+    let qualifier = qualifier_type(text(path, source));
     if starts_upper(qualifier) {
         format!("{qualifier}.{name}")
     } else {
@@ -373,6 +385,13 @@ fn collect_values(node: Node, source: &str, names: &mut HashSet<String>) {
             }
         }
         RustKind::TokenTree => collect_token_values(node, source, names),
+        // `use path::thin as t` makes `t(..)` a caller the resolver cannot attribute to `thin`.
+        RustKind::UseAsClause => {
+            if let Some(path) = node.child_by_field_name("path") {
+                let name = text(path, source).rsplit("::").next().unwrap_or_default();
+                names.insert(name.to_string());
+            }
+        }
         _ => {}
     }
     let mut cursor = node.walk();
@@ -417,9 +436,16 @@ fn is_value_position(node: Node) -> bool {
         | RustKind::TupleExpression
         | RustKind::ReferenceExpression
         | RustKind::ReturnExpression
+        | RustKind::ParenthesizedExpression
         | RustKind::TypeCastExpression => true,
-        RustKind::FieldInitializer => is_field("value"),
-        RustKind::LetDeclaration => is_field("value"),
+        // A block's tail expression (`if c { thin } else { o }`) is an expression child of the block.
+        RustKind::Block => true,
+        RustKind::FieldInitializer
+        | RustKind::LetDeclaration
+        | RustKind::ConstItem
+        | RustKind::StaticItem
+        | RustKind::MatchArm => is_field("value"),
+        RustKind::ClosureExpression => is_field("body"),
         RustKind::AssignmentExpression => is_field("right"),
         _ => false,
     }

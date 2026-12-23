@@ -82,6 +82,10 @@ from `scripts/clone-backtest-repos.sh`: ripgrep `3fce3b5` (110 `.rs` files, 1 s)
 | deno | 54 | 3 |
 | servo | 69 | 2 |
 
+Re-run after the PR #255 review fixes (value uses in const/static/match-arm/block-tail/closure
+bodies, `use .. as` aliases, `<S>::f` qualifiers all now suppress): same commits, counts unchanged
+(ripgrep 0, deno 3, servo 2).
+
 The first cut accepted any one-call body. Reading its output showed the dominant misfires, and each
 became a rule: iterator and builder chains (`s.lines().next().unwrap_or_default()`), wrappers that
 supply a constant or turbofish, methods forwarding to their own field (`handle_*` event sinks,
