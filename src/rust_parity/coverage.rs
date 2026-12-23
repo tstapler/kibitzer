@@ -400,7 +400,7 @@ pub const GROUP_ENABLED_OPT_IN: &str = "enabled opt-in";
 pub const GROUP_NEW_DEFAULT_OPEN: &str = "new default in ";
 
 /// Checks promoted to a Rust default, as `(check, release tag)`; Task 1.9d fills it.
-pub const PROMOTED_IN: &[(&str, &str)] = &[];
+pub const PROMOTED_IN: &[(&str, &str)] = &[("single-call-site-delegation-rust", "v0.1.34")];
 
 /// The release tag of `name`'s promotion while the running crate is on that tag's minor line.
 pub fn promoted_in(name: &str) -> Option<&'static str> {

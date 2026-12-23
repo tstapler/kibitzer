@@ -617,10 +617,11 @@ fn classify_node(
 
     let id = build_id(package_path, parent.as_deref(), &name);
 
-    let delegating = if matches!(symbol_kind, SymbolKind::Function | SymbolKind::Method)
-        && call_graph_supports(language)
-    {
+    let is_fn = matches!(symbol_kind, SymbolKind::Function | SymbolKind::Method);
+    let delegating = if is_fn && call_graph_supports(language) {
         node.child_by_field_name("body").and_then(delegating_call)
+    } else if is_fn && language == Language::Rust {
+        crate::rust_calls::delegating_call(node, source)
     } else {
         None
     };
@@ -1145,6 +1146,9 @@ pub(crate) fn function_value_names(
         }
     }
     let mut names = std::collections::HashSet::new();
+    if language == Language::Rust {
+        return crate::rust_calls::value_names(tree.root_node(), source);
+    }
     if call_graph_supports(language) {
         visit(tree.root_node(), source, &mut names);
     }
@@ -1179,6 +1183,14 @@ pub(crate) fn call_graph_supports(language: Language) -> bool {
     )
 }
 
+/// Languages whose call sites are extracted into `ArchModel::call_edges`: `call_graph_supports`
+/// plus Rust, whose edges only `single-call-site-delegation-rust` reads. Rust stays out of
+/// `call_graph_supports` so `unreferenced-private-symbol` and the `middle-man` family, which
+/// gate on it, keep skipping Rust.
+pub(crate) fn call_edges_supported(language: Language) -> bool {
+    call_graph_supports(language) || language == Language::Rust
+}
+
 /// Reads a `call_expression`'s target text: the bare identifier for `Foo()`, or the full
 /// qualified text for `pkg.Foo()`/`recv.Method()` — kept qualified (not trimmed to the
 /// last segment here) so `arch_model::resolve_call_edges` can itself tell a bare call
@@ -1187,7 +1199,10 @@ pub(crate) fn call_graph_supports(language: Language) -> bool {
 // this match arm unions Go's `selector_expression` and JS/TS's `member_expression`
 // vocabularies in one arm, which no single `<Lang>Kind` enum can express without a shared
 // trait; deliberately excluded per ADR-001's Option C — see ADR-001.
-fn callee_text_for(call: Node, source: &str) -> Option<String> {
+fn callee_text_for(language: Language, call: Node, source: &str) -> Option<String> {
+    if language == Language::Rust {
+        return crate::rust_calls::callee_text(call, source);
+    }
     let function = call.child_by_field_name("function")?;
     match function.kind() {
         "identifier" | "selector_expression" | "member_expression" => {
@@ -1231,6 +1246,10 @@ const ANONYMOUS_FUNCTION_KINDS: &[&str] = &[
     "function_expression",
     "function",
     "generator_function",
+    // Rust: a call in a `static`/`const` initializer or a module-level closure.
+    "closure_expression",
+    "const_item",
+    "static_item",
 ];
 
 /// Synthetic caller name prefix for a call in a module-level anonymous callback; the full id is
@@ -1281,7 +1300,7 @@ fn walk_calls(
         && let Some(caller_id) = current_caller
             .clone()
             .or_else(|| callback.map(module_level_caller))
-        && let Some(callee_text) = callee_text_for(node, ctx.source)
+        && let Some(callee_text) = callee_text_for(ctx.language, node, ctx.source)
     {
         out.push(RawCallSite {
             caller_id,
@@ -1290,6 +1309,22 @@ fn walk_calls(
             line: node.start_position().row + 1,
             name_at: callee_name_at(node, ctx.source),
         });
+    }
+
+    if ctx.language == Language::Rust
+        && let Some(caller_id) = current_caller
+            .clone()
+            .or_else(|| callback.map(module_level_caller))
+    {
+        for (callee_text, line, column) in crate::rust_calls::macro_call_sites(node, ctx.source) {
+            out.push(RawCallSite {
+                caller_id: caller_id.clone(),
+                callee_text,
+                file: PathBuf::new(),
+                line,
+                name_at: (line, column),
+            });
+        }
     }
 
     let mut cursor = node.walk();
@@ -1309,7 +1344,7 @@ pub fn extract_call_sites_for_file(
     tree: &Tree,
     package_path: &str,
 ) -> Vec<RawCallSite> {
-    if !call_graph_supports(language) {
+    if !call_edges_supported(language) {
         return Vec::new();
     }
     let cfg = lang_symbol_config(language);
@@ -4221,11 +4256,67 @@ func f(int, string) {}
     }
 
     #[test]
-    fn is_pure_delegation_false_for_rust_even_with_a_single_call_body() {
-        // Rust isn't in `call_graph_supports` — `is_pure_delegation` must stay false
-        // regardless of body shape, since there's no call-graph signal to pair it with.
-        let symbols = extract(Language::Rust, "fn thin() {\n\thelper();\n}\n", "pkg");
-        assert!(!find_by_name(&symbols, "thin").is_pure_delegation);
+    fn is_pure_delegation_true_for_a_private_rust_fn_with_a_single_call_body() {
+        let symbols = extract(Language::Rust, "fn thin() {\n    helper();\n}\n", "pkg");
+        assert!(find_by_name(&symbols, "thin").is_pure_delegation);
+    }
+
+    #[test]
+    fn is_pure_delegation_false_for_rust_shapes_that_are_not_a_plain_forward() {
+        for src in [
+            "pub fn thin() { helper(); }",
+            "pub(crate) fn thin() { helper(); }",
+            "fn thin<T: Copy>(x: T) { helper(x); }",
+            "fn thin(x: impl Copy) { helper(x); }",
+            "unsafe fn thin() { helper(); }",
+            "fn thin() { helper(); other(); }",
+            "fn thin() -> Option<u8> { Some(1) }",
+            "fn thin() -> Result<u8, ()> { helper()?; Ok(1) }",
+            "fn thin() { v.iter().for_each(|x| helper(x)); }",
+            "#[no_mangle]\nfn thin() { helper(); }",
+            "#[test]\nfn thin() { helper(); }",
+            "fn main() { helper(); }",
+            "fn thin(s: &str) -> Option<&str> { s.lines().next() }",
+            "fn thin(x: u8) -> u8 { helper(x, 1) }",
+            "fn thin(x: u8) -> u8 { helper(make(x)) }",
+            "fn thin(x: u8) -> u8 { helper(LIMIT) }",
+            "fn thin(x: u8) -> u8 { helper(y) }",
+            "fn thin(&self) -> u8 { self.inner.helper() }",
+            "fn thin(x: u8) -> u8 { helper::<4>(x, 1) }",
+            "fn thin(&self) -> u8 { helper(&self.state) }",
+            "fn thin(x: u8) -> u8 { helper::<4>(x) }",
+            "fn thin(#[smi] x: u8) -> u8 { helper(x) }",
+            "#[op2]\nimpl S { fn thin(&self) -> u8 { helper() } }",
+        ] {
+            let wrapped = if src.contains("self") && !src.contains("impl S") {
+                format!("struct S;\nimpl S {{ {src} }}\n")
+            } else {
+                src.to_string()
+            };
+            let symbols = extract(Language::Rust, &wrapped, "pkg");
+            let name = if src.contains("fn main") {
+                "main"
+            } else {
+                "thin"
+            };
+            assert!(!find_by_name(&symbols, name).is_pure_delegation, "{src}");
+        }
+    }
+
+    #[test]
+    fn is_pure_delegation_true_for_rust_forms_a_reviewer_would_inline() {
+        for src in [
+            "fn thin() -> u8 { helper() }",
+            "fn thin() -> u8 { return helper(); }",
+            "fn thin(&self) -> u8 { self.other() }",
+            "#[inline]\nfn thin() -> u8 { Self::helper() }",
+            "fn thin() -> u8 { module::helper() }",
+            "fn thin(x: &u8, y: &mut u8) -> u8 { helper(x, &mut *y, *x) }",
+        ] {
+            let src = format!("struct S;\nimpl S {{ {src} }}\n");
+            let symbols = extract(Language::Rust, &src, "pkg");
+            assert!(find_by_name(&symbols, "thin").is_pure_delegation, "{src}");
+        }
     }
 
     // --- `delegation_field` (remove-middle-man checker's input) ---

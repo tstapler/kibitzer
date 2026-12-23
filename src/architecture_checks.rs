@@ -935,6 +935,7 @@ pub fn model_registry() -> Vec<Box<dyn ArchModelChecker>> {
         Box::new(crate::isp_fat_interface::IspFatInterfaceChecker),
         Box::new(crate::unreferenced_symbols::UnreferencedPrivateSymbolChecker),
         Box::new(crate::single_call_site_delegation::SingleCallSiteDelegationChecker),
+        Box::new(crate::single_call_site_delegation::SingleCallSiteDelegationRustChecker),
         Box::new(crate::middle_man::MiddleManChecker),
         Box::new(crate::encapsulate_variable::EncapsulateVariableChecker),
         Box::new(crate::remove_setting_method::RemoveSettingMethodChecker),

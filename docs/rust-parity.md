@@ -1,6 +1,6 @@
 # Rust check parity
 
-Last verified: 2026-12-22
+Last verified: 2026-12-23
 
 Which kibitzer checks serve a Rust project, which do not apply to Rust and why, and which are
 planned. The tables are generated from `src/rust_parity.rs`, and `cargo test rust_parity` fails
@@ -19,6 +19,7 @@ A Rust project gets these checks with no configuration, because their scope incl
 - `duplicate-code` and `duplicate-code-cross-file`: repeated function bodies, in one file or across files.
 - `inline-ignore`: malformed or unknown `kibitzer:ignore` directives.
 - `file-complexity-rust` and `rust-ignored-error`: the Rust ports of the Go checks of the same family.
+- `single-call-site-delegation-rust`: a private function or method whose whole body forwards to one call and that has exactly one call site (`docs/single-call-site-delegation-false-positives.md`).
 - `api-compat-rust`: breaking changes to public Rust API between a file's base and edited version.
 
 <a id="opt-in"></a>
@@ -700,7 +701,7 @@ Registered checks that no default entry runs.
 | `parameter-object-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `pull-up-method-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `isp-fat-interface` | Planned-unapproved | (see #226) | no |
-| `single-call-site-delegation` | Planned-unapproved | (see #227) | no |
+| `single-call-site-delegation` | Supported |  | n/a |
 | `remove-middle-man` | Planned-unapproved | (see #228) | no |
 | `remove-setting-method` | Planned-unapproved | (see #229) | no |
 | `feature-envy` | Planned-unapproved | (see #230) | no |
@@ -752,6 +753,7 @@ nothing. A shallow clone has no churn to rank.
 | `file-complexity-rust` | Supported |  | n/a |
 | `sentinel-return-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `rust-ignored-error` | Supported |  | n/a |
+| `single-call-site-delegation-rust` | Supported |  | n/a |
 | `rust-error-context` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `split-loop-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `test-no-assertion-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
@@ -824,7 +826,7 @@ check serves every language.
 | `parameter-object-rust` | same name | opt-in |
 | `pull-up-method-rust` | same name | opt-in |
 | `isp-fat-interface` | same name | not yet available |
-| `single-call-site-delegation` | same name | not yet available |
+| `single-call-site-delegation` | `single-call-site-delegation-rust` | default |
 | `remove-middle-man` | same name | not yet available |
 | `remove-setting-method` | same name | not yet available |
 | `feature-envy` | same name | not yet available |
@@ -834,6 +836,7 @@ check serves every language.
 | `file-complexity-rust` | same name | default |
 | `sentinel-return-rust` | same name | opt-in |
 | `rust-ignored-error` | same name | default |
+| `single-call-site-delegation-rust` | same name | default |
 | `rust-error-context` | same name | opt-in |
 | `split-loop-rust` | same name | opt-in |
 | `test-no-assertion-rust` | same name | opt-in |
@@ -898,12 +901,38 @@ read or written through `self`, 40 were recorded (recall 89%, bar 80%) and nothi
 (precision 40/40, bar 90%). The 5 misses are tuple fields (`self.0`, 3) and fields of a foreign type
 (`impl .. for euclid::Point2D`, 2), neither of which has a named local struct in the model.
 
+### Rust call edges
+
+The model records Rust call sites (`src/rust_calls.rs`) so `single-call-site-delegation-rust` can
+count callers: `f(x)`, `Type::f(x)`, `recv.f(x)`, and `name(` shapes inside macro arguments, `static`
+and `const` initializers. Resolution is by name only, the same heuristic Go and TypeScript use
+(`EdgeSource::Heuristic`), and a covered `architecture.scip` replaces the heuristic edges of the
+files it covers.
+
+| Consumer | Rust effect |
+|---|---|
+| `single_call_site_delegation.rs` | Fires as `single-call-site-delegation-rust`; the Go/TS check skips `.rs`. |
+| `unreferenced_symbols.rs`, `middle_man.rs` | Inert: they gate on `call_graph_supports`, which still excludes Rust. |
+| `feature_envy.rs`, `remove_setting_method.rs`, `go_package_focus.rs` | Inert: each selects Go files or skips `.rs`. |
+| `push_down_method.rs` | Inert: it needs `Extends` edges, which Rust does not have. |
+| `impact.rs`, `list_callers`, `list_callees` | Rust can now return heuristic edges without a SCIP artifact; they are name-resolved, not type-resolved. |
+
 <a id="what-changed"></a>
 
 ## What changed
 
-One dated entry per check promoted from opt-in to default, newest first. No promotions have
-happened yet.
+One dated entry per check promoted from opt-in to default, newest first. Entries below
+cover checks that shipped on by default.
+
+### 2026-12-23: `single-call-site-delegation-rust` is on by default for Rust (v0.1.34)
+
+- **What changed**: new check, on from its first release. It flags a private function or method
+  whose entire body forwards to one call and that has exactly one call site in the repo.
+- **Why**: owner decision 2026-12-23 (D6 reversal) with a hand-built positive and negative example
+  set and a corpus run; the numbers and the reasoning are in
+  [the false-positive doc](single-call-site-delegation-false-positives.md#rust).
+- **Turn it off**: `kibitzer check disable single-call-site-delegation-rust`, or a `!glob` in its `scope`.
+- **Promotion commit**: `feat(rust): add single-call-site-delegation-rust as a Rust default`.
 
 Demoted on 2026-12-22, from default to opt-in, for missing ADR-006's bar (at least 30 sampled
 findings across 2 repos, Wilson 95% upper bound of 40% or less): `split-loop-rust`,
@@ -940,6 +969,9 @@ Conventions:
   per-check issue: `go-encapsulate-variable`, `isp-fat-interface`, `single-call-site-delegation`,
   `remove-middle-man`, `remove-setting-method`, `feature-envy`, `affected` and
   `split-refactor-ops`. The approval is to leave them unbuilt, not to build them.
+  Reversed 2026-12-23 (owner approval): build them, on by default where the evidence supports it.
+  `single-call-site-delegation` is now `Supported` as `single-call-site-delegation-rust`, on by
+  default (see [What changed](#what-changed)).
 - D1 (umbrella issue `Rust check parity: tracking`): approved; the issue is
   [#184](https://github.com/tstapler/kibitzer/issues/184), now closed. The code constant
   `UMBRELLA_ISSUE` was removed; each `Planned` row carries its own issue.

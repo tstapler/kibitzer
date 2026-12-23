@@ -76,6 +76,7 @@ mod remove_subclass;
 mod root_cause_clusters;
 mod run;
 mod run_context;
+mod rust_calls;
 mod rust_cohesion;
 mod rust_coverage;
 mod rust_fields;

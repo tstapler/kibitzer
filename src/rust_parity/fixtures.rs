@@ -47,6 +47,10 @@ pub(super) static RUST_FIXTURES: &[(&str, Fixture)] = &[
     ("pull-up-method-rust", pull_up_method_rust),
     ("extract-superclass-rust", extract_superclass_rust),
     ("god-class", god_class),
+    (
+        "single-call-site-delegation-rust",
+        single_call_site_delegation_rust,
+    ),
 ];
 
 const SUM_BODY: &str = "    let mut total = 0u64;\n    for item in items.iter() {\n        if item.enabled {\n            total += item.weight as u64;\n        }\n    }\n    total\n";
@@ -568,4 +572,11 @@ fn god_class() -> usize {
         "pub struct Other {{ pub a: u8, pub b: u8, pub c: u8, pub d: u8, pub e: u8, pub f: u8 }}\npub struct G {{ a: u8, b: u8, c: u8, d: u8 }}\nimpl G {{\n{methods}}}\n"
     );
     model_check("god-class", &src)
+}
+
+fn single_call_site_delegation_rust() -> usize {
+    model_check(
+        "single-call-site-delegation-rust",
+        "fn parse_header(raw: &str) -> usize { parse_impl(raw) }\nfn parse_impl(raw: &str) -> usize { raw.len() * 2 }\npub fn run(raw: &str) -> usize { parse_header(raw) }\n",
+    )
 }

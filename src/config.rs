@@ -1114,6 +1114,15 @@ fn rust_checks() -> Vec<Check> {
     vec![
         native_check("file-complexity-rust", Severity::Advisory, &["**/*.rs"]),
         native_check("rust-ignored-error", Severity::Advisory, &["**/*.rs"]),
+        // On by default after the hand-built evidence in
+        // docs/single-call-site-delegation-false-positives.md.
+        Check {
+            scope: vec!["**/*.rs".to_string()],
+            ..whole_repo_check(
+                "single-call-site-delegation-rust",
+                "single-call-site-delegation-rust",
+            )
+        },
     ]
 }
 

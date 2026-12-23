@@ -161,6 +161,11 @@ const ANCHOR_EXEMPT: &[(&str, &str)] = &[
         "whole-repo architecture check, reports a cluster of functions at its first member",
     ),
     (
+        "single-call-site-delegation-rust",
+        "whole-repo architecture check needing a cross-function model, not a single-file fixture; \
+         end-to-end suppression is covered in tests/single_call_site_delegation_rust_cli.rs",
+    ),
+    (
         "go-encapsulate-variable",
         "whole-repo architecture check needing a two-package model, not a single-file fixture; \
          end-to-end suppression is covered in tests/encapsulate_variable_cli.rs",

@@ -544,7 +544,6 @@ fn deferred_rows_should_BeFlaggedUnapproved_When_OwnerHasNotApprovedThem() {
         "go-encapsulate-variable",
         "feature-envy",
         "isp-fat-interface",
-        "single-call-site-delegation",
         "remove-middle-man",
         "remove-setting-method",
         "affected",
@@ -1511,8 +1510,7 @@ fn promoted_tag_should_ReturnNone_When_CheckNotPromotedOrVersionMalformed() {
 }
 
 #[test]
-fn promoted_in_should_BeEmpty_When_NoCheckHasBeenPromoted() {
-    assert!(PROMOTED_IN.is_empty());
+fn promoted_in_should_ReturnNone_When_CheckWasNeverPromoted() {
     assert_eq!(promoted_in("rust-file-size"), None);
 }
 

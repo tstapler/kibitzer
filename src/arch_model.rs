@@ -588,6 +588,10 @@ pub(crate) fn resolve_in<'a>(
     None
 }
 
+fn is_rust_file(path: &Path) -> bool {
+    path.extension().is_some_and(|e| e == "rs")
+}
+
 type SymbolIndex<'a> = HashMap<&'a str, Vec<(&'a str, &'a str)>>;
 
 /// Builds the `SymbolNode.name -> [(package, id)]` indexes `resolve_one_call_edge` looks
@@ -595,12 +599,13 @@ type SymbolIndex<'a> = HashMap<&'a str, Vec<(&'a str, &'a str)>>;
 /// qualified one against `Method`s first (see `resolve_one_call_edge`).
 fn build_call_target_indexes(
     packages: &BTreeMap<String, PackageNode>,
+    rust: bool,
 ) -> (SymbolIndex<'_>, SymbolIndex<'_>) {
     let mut functions_by_name: SymbolIndex = HashMap::new();
     let mut methods_by_name: SymbolIndex = HashMap::new();
 
     for (pkg_path, pkg) in packages {
-        for sym in &pkg.symbols {
+        for sym in pkg.symbols.iter().filter(|s| is_rust_file(&s.file) == rust) {
             let bucket = match sym.kind {
                 SymbolKind::Function => &mut functions_by_name,
                 SymbolKind::Method => &mut methods_by_name,
@@ -671,10 +676,20 @@ pub(crate) fn resolve_call_edges(
     packages: &BTreeMap<String, PackageNode>,
     raw_sites: Vec<RawCallSite>,
 ) -> Vec<CallEdge> {
-    let (functions_by_name, methods_by_name) = build_call_target_indexes(packages);
+    // A call never resolves across the Rust/non-Rust boundary: a Rust `self.0(x)` must not
+    // become a caller of a JS method named `0`, nor a JS call a caller of a Rust fn.
+    let other = build_call_target_indexes(packages, false);
+    let rust = build_call_target_indexes(packages, true);
     raw_sites
         .into_iter()
-        .map(|site| resolve_one_call_edge(&functions_by_name, &methods_by_name, site))
+        .map(|site| {
+            let (functions, methods) = if is_rust_file(&site.file) {
+                &rust
+            } else {
+                &other
+            };
+            resolve_one_call_edge(functions, methods, site)
+        })
         .collect()
 }
 

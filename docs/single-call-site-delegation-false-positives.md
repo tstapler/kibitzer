@@ -6,6 +6,134 @@ Tracks false-positive firings of `single-call-site-delegation`
 against this list before re-investigating from scratch. Interface-implementation misfires are
 tracked as #117 and are not repeated here, except where TypeScript makes them much larger.
 
+<a id="rust"></a>
+
+## Rust: `single-call-site-delegation-rust` (on by default)
+
+The Go/TS check above is opt-in and measured 96.9% false positives on Go
+(`docs/arch-model-incremental.md`, candidate 4), so the Rust port does not reuse its rules as they
+stand. It ships as a separate name, `single-call-site-delegation-rust`, **on by default** for Rust
+(owner decision, 2026-12-23, reversing D6 in `docs/rust-parity.md`). `kibitzer check disable
+single-call-site-delegation-rust` or a `!glob` in its `scope` turns it off. The Go/TS check skips
+`.rs` files, so a mixed repo is not reported twice.
+
+**Evidence rule.** Public corpora have been through code review, so a low or zero count there is not
+evidence of a bad check, and ADR-006's 30-finding sample is not required. The case rests on (a)
+hand-built positive and negative examples, (b) the corpus findings that do exist, triaged honestly,
+and (c) a false-positive rate that is not demonstrated bad.
+
+### What it flags
+
+A private (no `pub`, no `pub(crate)`) function or method whose whole body forwards to one call and
+that has exactly one call site in the repo. "Forwards" is stricter than the Go check: every argument
+and the method receiver must be a parameter, `self`, or a field of a parameter, so a wrapper that
+supplies a constant, builds a value, or chains off another call is a transformation and is not
+flagged.
+
+Not flagged, and why:
+
+- Trait impl and trait default methods (the trait dictates them; this is the Rust half of #117, no
+  type-implements-trait edge needed).
+- A method forwarding to a call on its own field (`self.items.insert(k, v)`), or passing `self.field`
+  as an argument: that is encapsulation (`remove-middle-man` territory, #228), not Inline Function.
+- Generic fns and `impl Trait` parameters (the non-generic-inner idiom), a turbofish call
+  (`f::<136>(x)`), `unsafe`/`extern`/`async` fns, tail `?` or `.await`, tuple-struct and variant
+  constructors (`Some(x)`), closures, and `main`.
+- Anything with an attribute other than `inline`, `must_use`, `allow`, `expect`, `doc`,
+  `deprecated`, `cold`, `track_caller`; any fn inside an `impl` carrying such an attribute (`#[op2]`,
+  `#[wasm_bindgen]`, `#[pymethods]`); any parameter carrying an attribute (`#[smi]`).
+- A name used as a value (`.map(thin)`, `Self::thin` as an argument, a struct field, a `let`), or
+  named in an attribute string (`#[serde(default = "thin")]`).
+- `#[cfg(test)]` and `#[test]` code.
+
+Call sites are counted through macro arguments (`println!("{}", thin(x))` is a call site), `static`
+and `const` initializers, and module-level closures, so an unseen caller does not turn a two-caller
+function into a one-caller one.
+
+### (a) Hand-built examples
+
+Each row is a test in `src/single_call_site_delegation.rs` (`rust_*`) or `src/symbol_extract.rs`
+(`is_pure_delegation_*_rust_*`). The parity fixture and `tests/single_call_site_delegation_rust_cli.rs`
+cover the default-on path with no config file.
+
+| Shape | Result |
+|---|---|
+| `fn parse(raw) { parse_impl(raw) }` plus one caller | flagged |
+| `return base();`, bare `sink();`, `Self::build()`, `self.load_impl(n)` | flagged |
+| two call sites; one real call plus one inside `println!` | silent |
+| call in a `static` initializer plus one real call | silent |
+| used as `.map(t)` or `.map(Self::t)`; `#[serde(default = "t")]` | silent |
+| `impl Display for X { fn fmt(..) { self.render(f) } }`; trait default method | silent |
+| `pub fn`, `pub(crate) fn`, generic wrapper, `Some(x)`, `f()?; Ok(1)` | silent |
+| `#[no_mangle] extern fn`; `#[cfg(test)]` helper; `#[op2] impl` method | silent |
+| `s.lines().next()`, `helper(x, 1)`, `helper(make(x))`, `helper::<4>(x)`, `helper(&self.state)` | silent |
+| `self.items.clear()`, `self.inner.load_all()` | silent |
+| `fn t() { go() }` where `go` is defined in two modules | `t` flagged: it has one call site, and the ambiguous callee gets no edge |
+
+### (b) Corpus run (2026-12-23)
+
+`kibitzer check architecture single-call-site-delegation-rust <repo>`, release build, shallow clones
+from `scripts/clone-backtest-repos.sh`: ripgrep `3fce3b5` (110 `.rs` files, 1 s), deno `60e01b1`
+(1,052 files, 16 s), servo `7821ec2` (1,650 files, about 80 s).
+
+| Repo | First cut (receiver and argument rules absent) | Final |
+|---|---|---|
+| ripgrep | 2 | 0 |
+| deno | 54 | 3 |
+| servo | 69 | 2 |
+
+The first cut accepted any one-call body. Reading its output showed the dominant misfires, and each
+became a rule: iterator and builder chains (`s.lines().next().unwrap_or_default()`), wrappers that
+supply a constant or turbofish, methods forwarding to their own field (`handle_*` event sinks,
+`clear_damage`, `set_locked`), and `#[op2]` methods registered by a macro (`get_position`,
+`set_icon_dark`). **These rules were tuned on this same sample, so the final numbers are not an
+independent measurement.** The first-cut findings were not all labeled; only the shapes above were
+read.
+
+Final findings, all read in the clone:
+
+| Finding | Verdict | Reason |
+|---|---|---|
+| [`deno cli/lsp/analysis.rs:164`](https://github.com/denoland/deno/blob/60e01b1dabc1fce03ccd819a01796b52496671a4/cli/lsp/analysis.rs#L164) `as_lsp_range_from_lint_diagnostic` | true positive | forwards two fields of its parameter to `as_lsp_range`; one caller at line 201 |
+| [`deno cli/tools/bundle/html.rs:110`](https://github.com/denoland/deno/blob/60e01b1dabc1fce03ccd819a01796b52496671a4/cli/tools/bundle/html.rs#L110) `is_ascii_alpha` | true positive | renames `u8::is_ascii_alphabetic`; one caller at line 166 |
+| [`deno cli/type_checker.rs:1593`](https://github.com/denoland/deno/blob/60e01b1dabc1fce03ccd819a01796b52496671a4/cli/type_checker.rs#L1593) `is_untagged_jsdoc_dynamic_import_range` | true positive | forwards `range.range.start`; one caller at line 1250 |
+| [`servo components/script/dom/globalscope/globalscope.rs:624`](https://github.com/servo/servo/blob/7821ec2dd43aeeefb1b65c4530732e6a1877f7f5/components/script/dom/globalscope/globalscope.rs#L624) `stream_handle_eof` | true positive | forwards to `controller_close_native`; one caller at line 688 |
+| [`servo components/script/dom/fetch/headers.rs:497`](https://github.com/servo/servo/blob/7821ec2dd43aeeefb1b65c4530732e6a1877f7f5/components/script/dom/fetch/headers.rs#L497) `is_field_name` | false positive (needs discussion) | `is_token(name)` under the WHATWG term "field name"; the name carries spec meaning |
+
+Four of five are true positives (80%); n is 5, so the Wilson 95% interval for the false-positive
+rate is 4% to 62%. That is a small sample and does not reach ADR-006's bar; it is also not a
+demonstrated-bad rate like the Go check's 31 of 32. The rate on code outside these three repos is
+unmeasured. Findings are rare (5 across 2,812 files).
+
+**Transcript replay.** `kibitzer check backtest single-call-site-delegation-rust`, 2026-12-23: 1,869
+transcripts, 1,155 reconstructed snapshots, 409 edits unreconstructable, 0 findings. A whole-repo
+model checker is replayed on one reconstructed file, so this cannot see cross-file callers; it shows
+the check is silent on ordinary edits, not that it catches anything.
+
+**Regression run (before and after).** Rust call sites now enter `ArchModel::call_edges`. Every
+other model checker that could read them (`unreferenced-private-symbol`, `remove-middle-man`,
+`push-down-method`, `remove-setting-method`, `feature-envy`, `god-class`, `extract-superclass-rust`)
+was run with the pre-change binary (master at `e6c14a1`) and this build on servo and deno, and the
+output compared byte for byte. Ripgrep ran all 23 registered model checkers on the first build
+(before the two fixes below; it has no JS). Result: identical on all of them, after two fixes the
+first servo comparison forced. Servo's `unreferenced-private-symbol`
+dropped 43 JavaScript findings because a Rust `self.0(x)` call resolved to, and then masked, a
+same-named JS getter named `0`. Call resolution now stays inside one side of the Rust/non-Rust line
+(`resolve_call_edges`) and `unreferenced-private-symbol` ignores Rust's unresolved edges. One side
+effect: a Go/TS/JS call no longer counts as a caller of a same-named Rust symbol either.
+A default `kibitzer run` on ripgrep took 13 s against 12 s before.
+
+### Known gaps
+
+- Resolution is by name only (`resolve_one_call_edge`): a std method with the same name as a unique
+  repo method (`x.get()` vs. a private `get`) counts as a call site, which can hide a finding or,
+  for a function with no real caller, create a false single caller.
+- Macro-generated functions and calls produced by `macro_rules!` expansion are invisible; token
+  trees are scanned only for `name(` and `.name(` shapes.
+- A function referenced only from another crate's `#[path]`/`include!` or a build script is not seen
+  as having a second caller.
+- Two `#[cfg]` variants of one fn share a name, so neither resolves and neither is flagged.
+
 ## Log
 
 ### 2026-10-19 — callback registration resolution

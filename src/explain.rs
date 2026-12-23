@@ -68,6 +68,7 @@ pub(crate) fn false_positive_doc_url(name: &str) -> Option<String> {
         "extract-superclass-rust" => "extract-superclass",
         "parameter-object-rust" => "parameter-object",
         "pull-up-method-rust" => "pull-up-method",
+        "single-call-site-delegation-rust" => "single-call-site-delegation",
         other => other,
     };
     FALSE_POSITIVE_DOCS.contains(&name).then(|| docs_url(name))

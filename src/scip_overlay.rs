@@ -261,8 +261,8 @@ impl<'s> Overlay<'s> {
         }
     }
 
-    /// Upgrades `edges` (parallel to `sites`) and appends edges for Rust, which has no
-    /// heuristic call sites. `symbols` includes pruned ones, which may call but not be called.
+    /// Upgrades `edges` (parallel to `sites`) and appends edges for Rust, replacing the
+    /// heuristic ones in files the index covers. `symbols` includes pruned ones, which may call but not be called.
     pub(crate) fn apply(
         &self,
         symbols: &[SymbolNode],
@@ -275,9 +275,14 @@ impl<'s> Overlay<'s> {
             files: self.files.len(),
             ..Summary::default()
         };
+        let is_rust = |path: &Path| path.extension().is_some_and(|e| e == "rs");
         for (site, edge) in sites.iter().zip(edges.iter_mut()) {
-            self.resolve_site(&nodes, site, edge, &mut summary);
+            if !is_rust(&site.file) {
+                self.resolve_site(&nodes, site, edge, &mut summary);
+            }
         }
+        // Rust has native heuristic edges too; a covered file's come from the index instead.
+        edges.retain(|e| !(is_rust(&e.file) && self.files.contains_key(&e.file)));
         let added = self.rust_edges(&nodes);
         summary.added = added.len();
         summary.unresolved += added.iter().filter(|e| !e.resolved).count();
