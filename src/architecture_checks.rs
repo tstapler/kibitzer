@@ -128,20 +128,14 @@ impl ArchitectureChecker for ImportCycleChecker {
     }
 }
 
-/// Files holding the import edge from each cycle member to the next, so scope filtering can
-/// see every location a cycle spans, not just the anchor edge.
+/// Files of every import edge inside the cycle's SCC, so scope filtering sees every location
+/// it spans. SCC member order is not cycle order, so edges are matched by membership.
 fn cycle_edge_files(graph: &ImportGraph, cycle: &[String]) -> Vec<PathBuf> {
-    let mut files: Vec<PathBuf> = cycle
+    let mut files: Vec<PathBuf> = graph
+        .edges
         .iter()
-        .enumerate()
-        .filter_map(|(i, from)| {
-            let to = &cycle[(i + 1) % cycle.len()];
-            graph
-                .edges
-                .iter()
-                .find(|e| &e.from == from && &e.to == to)
-                .map(|e| e.file.clone())
-        })
+        .filter(|e| cycle.contains(&e.from) && cycle.contains(&e.to))
+        .map(|e| e.file.clone())
         .collect();
     files.sort();
     files.dedup();
@@ -1319,6 +1313,27 @@ mod tests {
         assert_eq!(
             findings[0].related_files,
             vec![PathBuf::from("a.go"), PathBuf::from("b.go")]
+        );
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn import_cycle_should_ListEveryEdgeFile_When_CycleHasThreeNodes() {
+        let mut graph = ImportGraph::default();
+        graph.nodes.extend(["a", "b", "c"].map(String::from));
+        graph.edges.push(edge("a", "b"));
+        graph.edges.push(edge("b", "c"));
+        graph.edges.push(edge("c", "a"));
+
+        let findings = ImportCycleChecker.check(&graph, &ArchitectureConfig::default(), None);
+
+        assert_eq!(
+            findings[0].related_files,
+            vec![
+                PathBuf::from("a.go"),
+                PathBuf::from("b.go"),
+                PathBuf::from("c.go")
+            ]
         );
     }
 
