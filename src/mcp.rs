@@ -242,6 +242,10 @@ struct ApplyRefactorRequest {
     path: String,
     /// A plan exactly as returned by `plan_refactor`.
     plan: crate::refactor::RefactorPlan,
+    /// Apply even when a file the plan touches has uncommitted changes in git. Defaults to
+    /// false: the apply is refused so the refactor cannot mix with unreviewed edits.
+    #[serde(default)]
+    allow_dirty: bool,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -1418,7 +1422,8 @@ impl KibitzerServer {
         description = "Apply a RefactorPlan from plan_refactor atomically: a stale plan (any \
                         touched file changed since planning) is rejected before any write; after \
                         the writes `go build ./...` and `go vet ./...` run and a failure rolls \
-                        everything back, returning the command output as the error. Disabled only by \
+                        everything back, returning the command output as the error. Refuses when a touched \
+                        file has uncommitted changes unless allow_dirty is true. Disabled only by \
                         \"allow_write_tools\": false in .kibitzer/inspect.json."
     )]
     async fn apply_refactor(&self, req: Parameters<ApplyRefactorRequest>) -> String {
@@ -1429,10 +1434,11 @@ impl KibitzerServer {
             return refusal;
         }
         let applied = tokio::task::spawn_blocking(move || {
-            crate::refactor::apply::apply_plan(
+            crate::refactor::apply::apply_plan_with(
                 &repo_root,
                 &req.plan,
                 &crate::refactor::apply::RealIo,
+                req.allow_dirty,
             )
         })
         .await;
@@ -4910,6 +4916,7 @@ mod tests {
             .apply_refactor(Parameters(ApplyRefactorRequest {
                 path: dir.display().to_string(),
                 plan: empty_plan(),
+                allow_dirty: false,
             }))
             .await;
         std::fs::remove_dir_all(&dir).ok();
@@ -4957,6 +4964,7 @@ mod tests {
             .apply_refactor(Parameters(ApplyRefactorRequest {
                 path: repo.display().to_string(),
                 plan: signed(plan),
+                allow_dirty: false,
             }))
             .await;
         // Passed the integrity check and the opt-out gate; refused only because the root is
@@ -4981,6 +4989,7 @@ mod tests {
             .apply_refactor(Parameters(ApplyRefactorRequest {
                 path: sub.clone(),
                 plan: signed(empty_plan()),
+                allow_dirty: false,
             }))
             .await;
         let reverted = server

@@ -356,7 +356,7 @@ mod apply_tests {
 
     use super::*;
     use crate::refactor::RefactorPlan;
-    use crate::refactor::apply::{ApplyIo, RealIo, apply_plan, recover};
+    use crate::refactor::apply::{ApplyIo, RealIo, apply_plan, apply_plan_with, recover};
 
     /// Fails the Nth rename and/or every verification command, otherwise behaves like the real thing.
     struct FakeIo {
@@ -452,6 +452,87 @@ mod apply_tests {
             !dir.join(".kibitzer/plans/.wal").exists(),
             "rejected before the WAL"
         );
+    }
+
+    fn git_init_committed(dir: &Path) {
+        for args in [
+            &["init", "-q"][..],
+            &["add", "."][..],
+            &[
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@example.com",
+                "commit",
+                "-q",
+                "-m",
+                "init",
+            ][..],
+        ] {
+            let ok = std::process::Command::new("git")
+                .args(args)
+                .current_dir(dir)
+                .status()
+                .unwrap()
+                .success();
+            assert!(ok, "git {args:?}");
+        }
+    }
+
+    #[test]
+    fn apply_should_RefuseBeforeAnyWrite_When_TouchedFileHasUncommittedChanges() {
+        let files = base_files();
+        let (dir, _) = plan_for("apply-dirty", &files, &op("a", "b", &["a/a1.go"]));
+        git_init_committed(&dir);
+        // Plan over the edited file so the stale check passes and only the dirty check can refuse.
+        std::fs::write(dir.join("user1/user1.go"), format!("{USER1}// wip\n")).unwrap();
+        let paths: Vec<_> = files.iter().map(|(r, _)| dir.join(r)).collect();
+        let prune = crate::arch_model::PruneConfig {
+            include_private: true,
+        };
+        let model = crate::arch_model::build_model_from_files(&dir, &paths, &prune).unwrap();
+        let plan = plan_move_files(&model, &op("a", "b", &["a/a1.go"])).unwrap();
+        let err = apply_plan(&dir, &plan, &RealIo).unwrap_err();
+        let msg = format!("{err:#}");
+        assert!(msg.contains("uncommitted changes"), "got: {msg}");
+        assert!(msg.contains("user1/user1.go"), "names the file: {msg}");
+        assert!(dir.join("a/a1.go").exists());
+        assert!(!dir.join("b").exists());
+        assert!(read(&dir, "user1/user1.go").contains("// wip"), "edit kept");
+    }
+
+    #[test]
+    fn apply_should_Proceed_When_TreeIsCleanOrDirtyFileIsUntouched() {
+        let files = base_files();
+        let (dir, plan) = plan_for("apply-clean-git", &files, &op("a", "b", &["a/a1.go"]));
+        git_init_committed(&dir);
+        apply_plan(&dir, &plan, &RealIo).unwrap();
+
+        let (dir, plan) = plan_for("apply-allow-dirty", &files, &op("a", "b", &["a/a1.go"]));
+        git_init_committed(&dir);
+        std::fs::write(dir.join("a/a2.go"), format!("{A2}// unrelated\n")).unwrap();
+        // An unrelated dirty file is not touched by the plan, so it never blocks.
+        apply_plan(&dir, &plan, &RealIo).unwrap();
+    }
+
+    #[test]
+    fn apply_should_Proceed_When_AllowDirtyAndTouchedFileHasUncommittedChanges() {
+        let files = base_files();
+        let (dir, _) = plan_for(
+            "apply-allow-dirty-touched",
+            &files,
+            &op("a", "b", &["a/a1.go"]),
+        );
+        git_init_committed(&dir);
+        std::fs::write(dir.join("user1/user1.go"), format!("{USER1}// wip\n")).unwrap();
+        let paths: Vec<_> = files.iter().map(|(r, _)| dir.join(r)).collect();
+        let prune = crate::arch_model::PruneConfig {
+            include_private: true,
+        };
+        let model = crate::arch_model::build_model_from_files(&dir, &paths, &prune).unwrap();
+        let plan = plan_move_files(&model, &op("a", "b", &["a/a1.go"])).unwrap();
+        apply_plan_with(&dir, &plan, &RealIo, true).unwrap();
+        assert!(read(&dir, "user1/user1.go").contains("// wip"));
     }
 
     #[test]
