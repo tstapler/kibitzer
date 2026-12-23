@@ -232,6 +232,10 @@ pub fn default_bail_out_globs() -> Vec<String> {
         "**/go.mod".to_string(),
         "**/go.sum".to_string(),
         "**/*.proto".to_string(),
+        "**/Cargo.lock".to_string(),
+        "**/rust-toolchain".to_string(),
+        "**/rust-toolchain.toml".to_string(),
+        "**/.cargo/config.toml".to_string(),
     ]
 }
 
@@ -240,7 +244,8 @@ pub fn default_bail_out_globs() -> Vec<String> {
 pub struct AffectedConfig {
     /// Extra glob patterns (matched via `glob::matches_scope`, `**` supported) that
     /// trigger `affected`'s `__ALL__` bail-out sentinel, in addition to the hardcoded
-    /// [`default_bail_out_globs`] (`**/go.mod`, `**/go.sum`, `**/*.proto`) — never a
+    /// [`default_bail_out_globs`] (`**/go.mod`, `**/go.sum`, `**/*.proto`, plus the Rust `Cargo.lock`, toolchain and
+    /// `.cargo/config.toml` files) — never a
     /// replacement for them. Use this to protect repo-specific codegen inputs or build
     /// config `affected` can't otherwise know are unbounded-blast-radius (e.g.
     /// `"Makefile"`, `".golangci.yml"`). See [`AffectedConfig::effective_bail_out_globs`].

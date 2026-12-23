@@ -256,3 +256,96 @@ fn empty_affected_output_reaches_the_ci_wrapper_guard_branch() {
 
     assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "SKIPPED");
 }
+
+fn rust_workspace(repo: &TempRepo) {
+    repo.write(
+        "Cargo.toml",
+        "[workspace]\nmembers = [\"crates/core\", \"crates/app\", \"crates/tool\"]\n",
+    );
+    repo.write(
+        "crates/core/Cargo.toml",
+        "[package]\nname = \"core-lib\"\nversion = \"0.1.0\"\n",
+    );
+    repo.write("crates/core/src/lib.rs", "pub fn c() {}\n");
+    repo.write(
+        "crates/app/Cargo.toml",
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\ncore-lib = { path = \"../core\" }\n",
+    );
+    repo.write("crates/app/src/main.rs", "fn main() {}\n");
+    repo.write(
+        "crates/tool/Cargo.toml",
+        "[package]\nname = \"tool\"\nversion = \"0.1.0\"\n",
+    );
+    repo.write("crates/tool/src/main.rs", "fn main() {}\n");
+    repo.commit_all("init");
+}
+
+#[test]
+fn affected_cli_rust_change_reaches_dependent_crates_but_not_unrelated_ones() {
+    let repo = TempRepo::new("rust-closure");
+    rust_workspace(&repo);
+    let base = repo.head_sha();
+    repo.write("crates/core/src/lib.rs", "pub fn c() { let _ = 1; }\n");
+    repo.commit_all("edit core");
+
+    let (code, stdout, _) = repo.run_affected(&base);
+
+    assert_eq!(code, 0);
+    assert_eq!(stdout, "app\ncore-lib\n");
+}
+
+#[test]
+fn affected_cli_rust_leaf_change_is_only_that_crate() {
+    let repo = TempRepo::new("rust-leaf");
+    rust_workspace(&repo);
+    let base = repo.head_sha();
+    repo.write("crates/app/src/main.rs", "fn main() { let _ = 1; }\n");
+
+    let (code, stdout, _) = repo.run_affected(&base);
+
+    assert_eq!(code, 0);
+    assert_eq!(stdout, "app\n");
+}
+
+#[test]
+fn affected_cli_rust_lockfile_or_workspace_manifest_change_bails_out() {
+    let repo = TempRepo::new("rust-bail");
+    rust_workspace(&repo);
+    let base = repo.head_sha();
+    repo.write("Cargo.lock", "# lock\n");
+    let (_, stdout, stderr) = repo.run_affected(&base);
+    assert_eq!(stdout, "__ALL__\n");
+    assert!(stderr.contains("Cargo.lock"), "got: {stderr}");
+
+    let repo = TempRepo::new("rust-bail-ws");
+    rust_workspace(&repo);
+    let base = repo.head_sha();
+    repo.write(
+        "Cargo.toml",
+        "[workspace]\nmembers = [\"crates/core\", \"crates/app\"]\n",
+    );
+    let (_, stdout, stderr) = repo.run_affected(&base);
+    assert_eq!(stdout, "__ALL__\n");
+    assert!(stderr.contains("[workspace]"), "got: {stderr}");
+}
+
+#[test]
+fn affected_cli_rust_deleted_crate_bails_out_and_doc_change_does_not() {
+    let repo = TempRepo::new("rust-delete");
+    rust_workspace(&repo);
+    repo.write("docs/notes.md", "hi\n");
+    repo.commit_all("docs");
+    let base = repo.head_sha();
+    std::fs::remove_dir_all(repo.dir.join("crates/tool")).unwrap();
+    let (_, stdout, _) = repo.run_affected(&base);
+    assert_eq!(stdout, "__ALL__\n");
+
+    let repo = TempRepo::new("rust-doc");
+    rust_workspace(&repo);
+    let base = repo.head_sha();
+    repo.write("docs/notes.md", "hi\n");
+    let (code, stdout, stderr) = repo.run_affected(&base);
+    assert_eq!(code, 0);
+    assert_eq!(stdout, "");
+    assert!(stderr.contains("AFFECTED: 0 packages"), "got: {stderr}");
+}

@@ -732,7 +732,7 @@ count and date here).
 | `hotspots` | Supported |  | n/a |
 | `list_callers` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `list_callees` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
-| `affected` | Planned-unapproved | (see #232) | no |
+| `affected` | Supported |  | n/a |
 | `split-refactor-ops` | Planned-unapproved | (see #233) | no |
 | `unwrap-expect-context` | Not applicable for Rust | (reason: Unwrap and expect misuse is already covered by the clippy `unwrap_used` and `expect_used` lints.) | n/a |
 
@@ -748,6 +748,21 @@ score 5848: crates/globset/src/lib.rs (34 revisions x complexity 172)
 
 `crates/ignore/src/default_types.rs` has the most commits (108) but no functions, so it scores
 nothing. A shallow clone has no churn to rank.
+
+`kibitzer architecture affected --base <ref>` is a command, not a per-file check, so it needs no
+config and is available by default. For Rust it maps changed `.rs` and `Cargo.toml` files to
+Cargo crates, closes over reverse dependencies between workspace crates (read from each
+`Cargo.toml`, including `[dev-dependencies]`, `[build-dependencies]` and `package = "..."`
+renames), and prints one crate name per line, ready for `cargo test -p <crate>`. Go packages
+print as before; a repo with both prints both. It bails out with `__ALL__` when a changed file
+is a `Cargo.lock`, `rust-toolchain(.toml)`, `.cargo/config.toml`, or a manifest declaring
+`[workspace]`, and when a crate's manifest was deleted. `affected.extra_bail_out_globs` extends
+the list. On the last 60 non-merge ripgrep commits (`3fce3b5`), 46 touched Rust or Cargo
+files: 22 bailed out (all on `Cargo.lock` or the workspace manifest), and the other 24 matched a
+`cargo metadata` reverse-dependency oracle, with `fuzz` (outside the workspace, depends on
+`globset` by path) as the only difference, in 3 commits where kibitzer is the more complete.
+Gaps: module granularity inside a crate, `#[cfg]`/feature-gated dependencies (counted as
+always on), and `[workspace.dependencies]` renames are not modelled.
 | `primitive-obsession-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `file-complexity-rust` | Supported |  | n/a |
 | `sentinel-return-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
@@ -940,6 +955,8 @@ Conventions:
   per-check issue: `go-encapsulate-variable`, `isp-fat-interface`, `single-call-site-delegation`,
   `remove-middle-man`, `remove-setting-method`, `feature-envy`, `affected` and
   `split-refactor-ops`. The approval is to leave them unbuilt, not to build them.
+  Reversed 2026-12-23 (owner approval): the deferred rows are to be built. `affected` is now
+  `Supported` ([#232](https://github.com/tstapler/kibitzer/issues/232)).
 - D1 (umbrella issue `Rust check parity: tracking`): approved; the issue is
   [#184](https://github.com/tstapler/kibitzer/issues/184), now closed. The code constant
   `UMBRELLA_ISSUE` was removed; each `Planned` row carries its own issue.

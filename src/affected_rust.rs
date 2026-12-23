@@ -1,0 +1,284 @@
+//! Rust half of `kibitzer architecture affected`: maps changed files to Cargo crates and walks
+//! the crate dependency graph in reverse, so the output feeds `cargo test -p <crate>`.
+//!
+//! Crate granularity, not module: `use crate::` edges stay inside one crate, and the edges that
+//! decide who must re-test (path/workspace dependencies between crates) live in `Cargo.toml`
+//! manifests, which the import graph never reads. Manifest parsing is a line scan, not a TOML
+//! parser, like `rust_crate_key`; see `docs/rust-parity.md` for the accepted gaps.
+
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result};
+
+use crate::affected::{BailOutReason, ChangeStatus, ChangedFile};
+
+/// What one `Cargo.toml` declares.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct Manifest {
+    pub package: Option<String>,
+    pub has_workspace: bool,
+    /// Dependency names (the `package = "..."` rename wins over the table key).
+    pub deps: BTreeSet<String>,
+}
+
+fn is_dependency_table(table: &str) -> bool {
+    !table.starts_with("workspace")
+        && (table.ends_with("dependencies") || table.contains("dependencies."))
+}
+
+fn quoted_value(rest: &str) -> Option<String> {
+    let value = rest.trim_start().strip_prefix('=')?.trim();
+    let value = value.strip_prefix('"')?;
+    Some(value[..value.find('"')?].to_string())
+}
+
+/// Value of a `package = "x"` rename inside an inline table such as `{ path = "..", package = "x" }`.
+fn inline_package_rename(rest: &str) -> Option<String> {
+    let idx = rest.find("package")?;
+    quoted_value(&rest[idx + "package".len()..])
+}
+
+pub(crate) fn parse_manifest(text: &str) -> Manifest {
+    let mut manifest = Manifest::default();
+    let mut table = String::new();
+    // `[dependencies.foo]` form: the key comes from the header, a later `package =` renames it.
+    let mut header_dep: Option<String> = None;
+    for raw in text.lines() {
+        let line = raw.split('#').next().unwrap_or("").trim();
+        if let Some(header) = line.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+            let header = header.trim_matches(['[', ']']).trim().to_string();
+            header_dep = None;
+            if let Some((prefix, name)) = header.rsplit_once('.')
+                && is_dependency_table(prefix)
+                && !prefix.starts_with("workspace")
+            {
+                let name = name.trim_matches(['"', '\'']).to_string();
+                manifest.deps.insert(name.clone());
+                header_dep = Some(name);
+            }
+            if header == "workspace" || header.starts_with("workspace.") {
+                manifest.has_workspace = true;
+            }
+            table = header;
+            continue;
+        }
+        if let Some(dep) = &header_dep {
+            if let Some(rest) = line.strip_prefix("package")
+                && let Some(real) = quoted_value(rest)
+            {
+                manifest.deps.remove(dep);
+                manifest.deps.insert(real);
+            }
+            continue;
+        }
+        if table == "package" {
+            if let Some(rest) = line.strip_prefix("name")
+                && let Some(name) = quoted_value(rest)
+            {
+                manifest.package = Some(name);
+            }
+        } else if is_dependency_table(&table)
+            && let Some((key, rest)) = line.split_once('=')
+        {
+            let key = key.trim().split('.').next().unwrap_or("").trim();
+            if key.is_empty() {
+                continue;
+            }
+            let name = inline_package_rename(rest).unwrap_or_else(|| key.to_string());
+            manifest.deps.insert(name);
+        }
+    }
+    manifest
+}
+
+/// Cargo treats `-` and `_` in crate names as the same name.
+fn norm(name: &str) -> String {
+    name.replace('-', "_")
+}
+
+/// A crate directory (repo-relative) with its parsed manifest.
+struct CrateDir {
+    dir: PathBuf,
+    manifest: Manifest,
+}
+
+fn discover_crates(repo_root: &Path) -> Result<Vec<CrateDir>> {
+    let mut command = crate::git_cmd::git_command(repo_root);
+    command.args([
+        "ls-files",
+        "-z",
+        "--cached",
+        "--others",
+        "--exclude-standard",
+        "--",
+        "Cargo.toml",
+        "**/Cargo.toml",
+    ]);
+    let output = crate::git_cmd::bounded_output(command, std::time::Duration::from_secs(30))
+        .context("failed to run git ls-files for Cargo.toml")?;
+    let listing = String::from_utf8_lossy(&output.stdout).into_owned();
+    let mut crates = Vec::new();
+    for rel in listing.split('\0').filter(|s| !s.is_empty()) {
+        let path = repo_root.join(rel);
+        // A file listed by git but deleted in the working tree is not a crate any more.
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        let dir = Path::new(rel)
+            .parent()
+            .unwrap_or(Path::new(""))
+            .to_path_buf();
+        crates.push(CrateDir {
+            dir,
+            manifest: parse_manifest(&text),
+        });
+    }
+    Ok(crates)
+}
+
+fn nearest_crate<'a>(crates: &'a [CrateDir], path: &Path) -> Option<&'a CrateDir> {
+    crates
+        .iter()
+        .filter(|c| path.starts_with(&c.dir))
+        .max_by_key(|c| c.dir.components().count())
+}
+
+/// Whether a changed path can alter a crate's build or tests.
+fn is_rust_relevant(path: &Path) -> bool {
+    path.extension().and_then(|e| e.to_str()) == Some("rs")
+        || path.file_name().and_then(|n| n.to_str()) == Some("Cargo.toml")
+}
+
+fn is_manifest(path: &Path) -> bool {
+    path.file_name().and_then(|n| n.to_str()) == Some("Cargo.toml")
+}
+
+/// The crate a touched path seeds, or a bail-out when the touch cannot be narrowed.
+fn seed_for(
+    crates: &[CrateDir],
+    path: &Path,
+    removed: bool,
+) -> std::result::Result<Option<String>, BailOutReason> {
+    if !is_rust_relevant(path) {
+        return Ok(None);
+    }
+    let owner = nearest_crate(crates, path);
+    let own_manifest =
+        owner.filter(|c| is_manifest(path) && c.dir == path.parent().unwrap_or(Path::new("")));
+    if own_manifest.is_some_and(|c| c.manifest.has_workspace) {
+        return Err(BailOutReason::WorkspaceManifestChanged {
+            path: path.to_path_buf(),
+        });
+    }
+    let gone = removed
+        && (is_manifest(path) && own_manifest.is_none()
+            || owner.is_none() && has_crate_ancestor(path));
+    if gone {
+        return Err(BailOutReason::PackageFullyRemoved {
+            path: path.to_path_buf(),
+        });
+    }
+    Ok(owner.and_then(|c| c.manifest.package.clone()))
+}
+
+/// `(path, was_removed)` for every path an entry touches: both sides of a rename.
+fn touched_paths(entry: &ChangedFile) -> Vec<(&Path, bool)> {
+    match &entry.status {
+        ChangeStatus::Deleted => vec![(&entry.path, true)],
+        ChangeStatus::Renamed { old } => vec![(old, true), (&entry.path, false)],
+        _ => vec![(&entry.path, false)],
+    }
+}
+
+/// Transitive closure of `seeds` over reverse dependency edges between workspace crates.
+fn close_over_dependents(crates: &[CrateDir], seeds: BTreeSet<String>) -> BTreeSet<String> {
+    let known: BTreeMap<String, String> = crates
+        .iter()
+        .filter_map(|c| c.manifest.package.as_ref())
+        .map(|n| (norm(n), n.clone()))
+        .collect();
+    let mut dependents: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for c in crates {
+        let Some(from) = &c.manifest.package else {
+            continue;
+        };
+        for dep in &c.manifest.deps {
+            if let Some(real) = known.get(&norm(dep)) {
+                dependents
+                    .entry(real.clone())
+                    .or_default()
+                    .insert(from.clone());
+            }
+        }
+    }
+    let mut visited = seeds.clone();
+    let mut queue: VecDeque<String> = seeds.into_iter().collect();
+    while let Some(node) = queue.pop_front() {
+        for importer in dependents.get(&node).into_iter().flatten() {
+            if visited.insert(importer.clone()) {
+                queue.push_back(importer.clone());
+            }
+        }
+    }
+    visited
+}
+
+/// Affected crate names, or a bail-out when the diff cannot be narrowed.
+pub(crate) fn affected_crates(
+    repo_root: &Path,
+    changed: &[ChangedFile],
+) -> Result<std::result::Result<BTreeSet<String>, BailOutReason>> {
+    let touches_rust = changed
+        .iter()
+        .any(|c| touched_paths(c).iter().any(|(p, _)| is_rust_relevant(p)));
+    if !touches_rust {
+        return Ok(Ok(BTreeSet::new()));
+    }
+    let crates = discover_crates(repo_root)?;
+    let mut seeds = BTreeSet::new();
+    for (path, removed) in changed.iter().flat_map(touched_paths) {
+        match seed_for(&crates, path, removed) {
+            Ok(Some(name)) => {
+                seeds.insert(name);
+            }
+            Ok(None) => {}
+            Err(bail) => return Ok(Err(bail)),
+        }
+    }
+    Ok(Ok(close_over_dependents(&crates, seeds)))
+}
+
+/// A removed path under `src/`, `tests/`, `benches/` or `examples/` belonged to a crate dir
+/// that no longer has a manifest.
+fn has_crate_ancestor(path: &Path) -> bool {
+    path.components().any(|c| {
+        matches!(
+            c.as_os_str().to_str(),
+            Some("src" | "tests" | "benches" | "examples")
+        )
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_name_deps_renames_and_workspace() {
+        let m = parse_manifest(
+            "[package]\nname = \"app\"\n\n[dependencies]\ncore = { path = \"../core\" }\nfoo = { package = \"real-foo\", version = \"1\" }\nserde = \"1\" # c\n\n[dev-dependencies.util]\npath = \"../util\"\n\n[target.'cfg(unix)'.dependencies]\nlibc = \"0.2\"\n\n[workspace.dependencies]\nignored = \"1\"\n",
+        );
+        assert_eq!(m.package.as_deref(), Some("app"));
+        assert!(m.has_workspace);
+        let deps: Vec<&str> = m.deps.iter().map(String::as_str).collect();
+        assert_eq!(deps, ["core", "libc", "real-foo", "serde", "util"]);
+    }
+
+    #[test]
+    fn plain_package_manifest_is_not_a_workspace() {
+        let m = parse_manifest("[package]\nname = \"x\"\n");
+        assert!(!m.has_workspace);
+        assert!(m.deps.is_empty());
+    }
+}

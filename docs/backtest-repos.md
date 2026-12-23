@@ -116,3 +116,13 @@ Noise worth knowing: `replace-magic-literal` is nondeterministic in the baseline
 binary reports a different literal, line and count per run on `cli/tsc/dts/lib.es2020.bigint.d.ts`),
 so the harness compares it per (check, file) rather than per finding. Fixing the tie-break is a
 separate change.
+
+### `affected` on ripgrep (2026-12-23)
+
+`kibitzer architecture affected --base <commit>~1` at each of the last 60 non-merge commits of
+`BurntSushi/ripgrep` (`3fce3b5`); 46 touched `.rs`, `Cargo.toml` or `Cargo.lock`. 22 bailed out to
+`__ALL__` (all on `Cargo.lock` or the `[workspace]` manifest). The other 24 were compared with a
+reverse-dependency closure from `cargo metadata --no-deps`: 21 identical, 3 differing only by the
+`fuzz` crate (not a workspace member, depends on `globset` by path), which kibitzer includes
+and the oracle cannot see. Each run took 0.03 to 0.22s. Ripgrep has been through code review, so a
+low count of unexpected results says little about the check; the oracle comparison is the evidence.

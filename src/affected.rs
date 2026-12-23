@@ -4,8 +4,9 @@
 //! when the diff touches something with unbounded blast radius. See
 //! `project_plans/affected-tests/implementation/plan.md` for the design.
 //!
-//! Batch-only — never wired into `default_checks()`/hook mode, matching the rest of the
-//! `ArchitectureAction` family. v1 is Go-only (see `ArchModel`'s import-graph coverage).
+//! A command, not a per-file check, so it is available with no config and never wired into
+//! `default_checks()`/hook mode. Go packages come from the import graph; Rust crates from the
+//! Cargo manifest graph (`affected_rust.rs`).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -38,9 +39,21 @@ pub struct ChangedFile {
 /// case is a hard `Err` from [`resolve_base_sha`], since no diff was ever computed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BailOutReason {
-    GlobMatched { glob: String, path: PathBuf },
-    PackageFullyRemoved { path: PathBuf },
-    PackageClauseChanged { path: PathBuf },
+    GlobMatched {
+        glob: String,
+        path: PathBuf,
+    },
+    PackageFullyRemoved {
+        path: PathBuf,
+    },
+    PackageClauseChanged {
+        path: PathBuf,
+    },
+    /// A Cargo manifest declaring `[workspace]` changed: members, shared dependency versions
+    /// and lints can all move, so no crate subset is safe.
+    WorkspaceManifestChanged {
+        path: PathBuf,
+    },
     ShallowCloneOrNoCommonHistory,
 }
 
@@ -61,6 +74,13 @@ impl std::fmt::Display for BailOutReason {
                 write!(
                     f,
                     "{}'s `package` clause changed without a rename",
+                    path.display()
+                )
+            }
+            BailOutReason::WorkspaceManifestChanged { path } => {
+                write!(
+                    f,
+                    "{} declares a Cargo [workspace] and changed",
                     path.display()
                 )
             }
@@ -575,6 +595,12 @@ pub fn compute_affected(
             .into_iter()
             .cloned()
             .collect();
+    let touches_go = changed.iter().any(|c| {
+        is_go_path(&c.path) || matches!(&c.status, ChangeStatus::Renamed { old } if is_go_path(old))
+    });
+    if go_files.is_empty() && !touches_go {
+        return rust_only_result(&repo_root, &changed);
+    }
     let model = arch_model::build_model_from_files(
         &repo_root,
         &go_files,
@@ -614,9 +640,23 @@ pub fn compute_affected(
     }
 
     let adjacency = build_reverse_adjacency(&model.import_edges);
-    let affected = reverse_bfs(&adjacency, &seeds);
+    let mut affected = reverse_bfs(&adjacency, &seeds);
+    match crate::affected_rust::affected_crates(&repo_root, &changed)? {
+        Ok(crates) => affected.extend(crates),
+        Err(reason) => return Ok(AffectedResult::BailOut(reason)),
+    }
 
     Ok(AffectedResult::Packages(affected.into_iter().collect()))
+}
+
+/// Result for a repo with no Go files: only the Cargo crate graph applies.
+fn rust_only_result(repo_root: &Path, changed: &[ChangedFile]) -> Result<AffectedResult> {
+    Ok(
+        match crate::affected_rust::affected_crates(repo_root, changed)? {
+            Ok(crates) => AffectedResult::Packages(crates.into_iter().collect()),
+            Err(reason) => AffectedResult::BailOut(reason),
+        },
+    )
 }
 
 #[cfg(test)]

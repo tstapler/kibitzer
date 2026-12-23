@@ -1,5 +1,6 @@
 mod accepted_findings;
 mod affected;
+mod affected_rust;
 mod api_compat;
 mod arch_assemble;
 mod arch_diagram;

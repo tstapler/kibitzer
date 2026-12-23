@@ -224,6 +224,13 @@ fn extractor_output_len(extractor: &str, repo: &TempRepo) -> Result<usize, Strin
             .map_err(|e| format!("{e:#}")),
         "type_edges" => Ok(model()?.type_edges.len()),
         "field_accesses" => Ok(model()?.field_accesses.len()),
+        "cargo_manifest" => std::fs::read_to_string(repo.root().join("Cargo.toml"))
+            .map(|text| {
+                crate::affected_rust::parse_manifest(&text)
+                    .package
+                    .map_or(0, |n| n.len())
+            })
+            .map_err(|e| format!("{e:#}")),
         other => Err(format!("no extractor named `{other}` exists yet")),
     }
 }
@@ -547,7 +554,6 @@ fn deferred_rows_should_BeFlaggedUnapproved_When_OwnerHasNotApprovedThem() {
         "single-call-site-delegation",
         "remove-middle-man",
         "remove-setting-method",
-        "affected",
         "split-refactor-ops",
     ] {
         let (_, r) = all_rows().find(|(_, r)| r.name == name).expect(name);
@@ -566,7 +572,7 @@ fn deferred_rows_should_BeFlaggedUnapproved_When_OwnerHasNotApprovedThem() {
 
 #[test]
 fn rust_parity_rows_should_BePlanned_When_BehaviorLandsInLaterStories() {
-    let name = "affected";
+    let name = "split-refactor-ops";
     let r = FEATURE_PARITY.iter().find(|r| r.name == name).expect(name);
     assert!(matches!(r.parity, RustParity::Planned { .. }), "{name}");
     assert!(DEFAULT_PARITY.iter().all(|d| d.name != name));
