@@ -68,6 +68,9 @@ pub struct ImpactReport {
     pub affected_symbol_count: usize,
     pub affected_file_count: usize,
     pub affected_test_count: usize,
+    /// Affected callers with no symbol node (a synthetic `<module-level callback @N>` id); they
+    /// are listed in `symbols`/`files`/`tests` with the call site's file and line.
+    pub module_level_callers: usize,
     /// Edges walked, by who resolved them.
     pub edge_sources: EdgeSourceCounts,
     /// Unresolved call sites that plausibly call a queried or affected function (a bare name
@@ -160,6 +163,7 @@ fn empty_report(
         affected_symbol_count: 0,
         affected_file_count: 0,
         affected_test_count: 0,
+        module_level_callers: 0,
         edge_sources: EdgeSourceCounts::default(),
         unresolved_count: 0,
         possible_unresolved_count: 0,
@@ -237,6 +241,7 @@ pub fn compute_impact(
     }
 
     let mut hops: BTreeMap<String, usize> = BTreeMap::new();
+    let mut call_sites: HashMap<&str, (&Path, usize)> = HashMap::new();
     // A file target reports its own symbols too when another symbol of the file calls
     // them (a signature change breaks same-file callers); a symbol target never reports itself.
     let mut frontier: Vec<&str> = starts.iter().map(|s| s.id.as_str()).collect();
@@ -257,6 +262,7 @@ pub fn compute_impact(
                 }
                 if seen.insert(e.from.as_str()) {
                     hops.insert(e.from.clone(), hop);
+                    call_sites.insert(e.from.as_str(), (e.file.as_path(), e.line));
                     next.push(e.from.as_str());
                 }
             }
@@ -278,16 +284,24 @@ pub fn compute_impact(
 
     let index: HashMap<&str, &SymbolNode> =
         all_symbols(model).map(|s| (s.id.as_str(), s)).collect();
+    let mut module_level_callers = 0;
     let mut affected: Vec<AffectedSymbol> = hops
         .iter()
         .filter_map(|(id, &h)| {
-            let sym = index.get(id.as_str())?;
-            let rel = relative(model, &sym.file).to_path_buf();
+            // A caller with no symbol node (module-level callback) falls back to its call site.
+            let (file, line) = match index.get(id.as_str()) {
+                Some(sym) => (sym.file.as_path(), sym.line),
+                None => {
+                    module_level_callers += 1;
+                    *call_sites.get(id.as_str())?
+                }
+            };
+            let rel = relative(model, file).to_path_buf();
             Some(AffectedSymbol {
                 id: id.clone(),
                 is_test: is_test_path(&rel),
                 file: rel,
-                line: sym.line,
+                line,
                 hops: h,
             })
         })
@@ -375,6 +389,7 @@ pub fn compute_impact(
         affected_symbol_count: symbol_total,
         affected_file_count: file_total,
         affected_test_count: test_total,
+        module_level_callers,
         edge_sources: sources,
         unresolved_count,
         possible_unresolved_count,

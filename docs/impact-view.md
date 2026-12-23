@@ -19,6 +19,11 @@ uncapped `affected_*_count` totals, `more` and a `tail` string ("+N more ..."), 
 edge counts (`edge_sources.scip` / `.heuristic`, per the edge-source reporting from #206),
 `unresolved_count`, `possible_unresolved_count` and `not_checked`.
 
+A caller with no symbol node, such as a call inside a module-level anonymous callback
+(`describe('x', () => { it('works', () => { core() }) })`, id `<module-level callback @N>`), is
+listed in `symbols`, `files` and `tests` (when its file is a test file) with the call site's file
+and line, and counted in `module_level_callers`.
+
 `status` is `ok`, `partial`, `not_found` or `unsupported`. `partial` means the lists are a lower
 bound: unresolved call sites plausibly call an affected function (a bare name the resolver found
 ambiguous, or `pkg.Name` with `pkg` matching the target's package; `x.Run()`-style sites that

@@ -3251,6 +3251,31 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn get_impact_surfaces_module_level_callback_callers() {
+        let dir = tmp_dir("impact-module-callback");
+        std::fs::create_dir_all(dir.join("ui")).unwrap();
+        std::fs::write(dir.join("ui/core.ts"), "export function core() {}\n").unwrap();
+        std::fs::write(
+            dir.join("ui/core.test.ts"),
+            "import { core } from './core';\ndescribe('x', () => {\n  it('works', () => {\n    core();\n  });\n});\n",
+        )
+        .unwrap();
+        let json = impact_json(
+            &KibitzerServer::new(),
+            impact_req(&dir, None, Some("ui/core.ts")),
+        )
+        .await;
+        assert_eq!(json["module_level_callers"], 1, "got: {json}");
+        assert_eq!(json["affected_test_count"], 1, "got: {json}");
+        assert_eq!(json["tests"][0]["file"], "ui/core.test.ts", "got: {json}");
+        assert!(
+            json["tests"][0]["line"].as_u64().unwrap() > 0,
+            "got: {json}"
+        );
+        assert_eq!(json["files"][0]["file"], "ui/core.test.ts", "got: {json}");
+    }
+
+    #[tokio::test]
     async fn get_impact_caps_each_list_and_reports_the_more_tail() {
         let dir = tmp_dir("impact-cap");
         write_impact_fixture(&dir);
