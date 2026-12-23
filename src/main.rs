@@ -1,9 +1,12 @@
 mod accepted_findings;
 mod affected;
 mod api_compat;
+mod arch_assemble;
 mod arch_diagram;
 mod arch_export;
 mod arch_model;
+#[cfg(test)]
+mod arch_model_oracle;
 mod architecture_checks;
 mod backtest;
 mod cache;
@@ -20,12 +23,14 @@ mod daemon_lock;
 mod declaration_checks;
 mod declarations;
 mod dedup;
+mod edge_index;
 mod encapsulate_variable;
 mod explain;
 mod extract_class;
 mod extract_superclass;
 mod false_positive;
 mod feature_envy;
+mod file_facts;
 mod git_cmd;
 mod glob;
 mod go_build_cost;

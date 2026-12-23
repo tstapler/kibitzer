@@ -4,10 +4,13 @@
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::time::Instant;
 
 use anyhow::{Context, Result};
 
-use crate::arch_model::{ArchModel, ModelLevel, PruneConfig, build_model, collect_repo_files};
+use crate::arch_model::{
+    ArchBuildTimings, ArchModel, ModelLevel, PruneConfig, build_walked_repo_model, timing_enabled,
+};
 use crate::checker::Language;
 use crate::config::find_config;
 
@@ -17,7 +20,7 @@ use crate::config::find_config;
 /// here independently and silently missed `Rust`, the same miss `arch_model.rs`'s own
 /// former copy made). Lets this command cheaply detect the "no supported languages"
 /// case up front, before doing any parsing.
-fn has_supported_extension(path: &Path) -> bool {
+pub(crate) fn has_supported_extension(path: &Path) -> bool {
     Language::for_path(path).is_some_and(Language::has_symbol_extraction)
 }
 
@@ -42,6 +45,14 @@ fn package_key_hint(model: &ArchModel) -> String {
     format!(" (model package keys: {}{more})", keys.join(", "))
 }
 
+/// Prints the phase breakdown to stderr when `KIBITZER_ARCH_TIMING` is set; silent otherwise.
+fn report_timings(timings: &mut ArchBuildTimings, export_start: Instant) {
+    if timing_enabled() {
+        timings.total = export_start.elapsed();
+        eprint!("{}", timings.report());
+    }
+}
+
 /// Runs `kibitzer architecture export`. Always exits `ExitCode::SUCCESS` on a successful
 /// write, regardless of model contents (no pass/fail concept for export, per UX research);
 /// nonzero only on genuine I/O/config errors, propagated via `anyhow`.
@@ -57,17 +68,17 @@ pub fn run_export(
         None => path.clone(),
     };
 
-    let (graph, files) = collect_repo_files(&repo_root)?;
-    if !files.iter().any(|(f, _)| has_supported_extension(f)) {
+    let export_start = Instant::now();
+    let prune = PruneConfig { include_private };
+    let built = build_walked_repo_model(&repo_root, &prune)?;
+    let (model, mut timings) = (built.model, built.timings);
+    if !built.any_supported_file {
         println!(
             "no supported languages found under {}; nothing to export",
             path.display()
         );
         return Ok(ExitCode::SUCCESS);
     }
-
-    let prune = PruneConfig { include_private };
-    let model = build_model(&repo_root, &files, &graph, &prune)?;
 
     let export_model = if let Some(scope_glob) = &scope {
         let filtered = model.filtered(std::slice::from_ref(scope_glob), ModelLevel::Code);
@@ -84,7 +95,9 @@ pub fn run_export(
         model
     };
 
+    let serialize_start = Instant::now();
     let rendered = serde_json::to_string_pretty(&export_model)? + "\n";
+    timings.serialize = serialize_start.elapsed();
     if dry_run {
         print!("{rendered}");
     } else {
@@ -97,6 +110,8 @@ pub fn run_export(
         std::fs::write(&out, &rendered).with_context(|| format!("writing {}", out.display()))?;
         println!("[kibitzer] wrote {}", out.display());
     }
+
+    report_timings(&mut timings, export_start);
 
     let pruning = &export_model.pruning;
     if pruning.total_files_scanned > 0 {

@@ -1,0 +1,6 @@
+- 5.0.1a done: bar, sample split, candidate order, rubric and pivot pre-registered in docs/arch-model-incremental.md, commit 45e64d9, before any candidate output was read
+- 5.0.1b done: offline gate prototype scripts/arch-feature-envy-gates.py (post-filters over batch findings + export; not shipped behaviour)
+- 5.0.1c/f done: 4 candidates (5 rungs) on 10 Go selection repos, 124 findings triaged by reading code, verdicts in docs/backtest-triage; selection FP: feature-envy 32/32, gates 28/29 (n<32), stricter 12/13 (n<64), unreferenced-private-symbol 25/32, single-call-site-delegation 31/32; held-out repos never run
+- 5.0.1d done: result recorded in ADR-004 (none cleared; incidence 2/587; prior and bounds side by side), commit 6e13772
+- 5.0.1e NOT DONE: PENDING OWNER DECISION D-1(a); ADR-004 has the options and a recommendation, not a decision; no Epic 3 or 4 task may start
+- 5.1.1a done: owned EdgeIndex in src/edge_index.rs, batch feature-envy byte-identical on 10 Go repos plus ripgrep/deno/servo, 30 unit tests (6 edge_index + 24 feature_envy) in edge_index+feature_envy pass, clippy -D warnings and fmt clean, commit 3d1c1de

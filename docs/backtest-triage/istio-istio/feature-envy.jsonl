@@ -1,0 +1,1 @@
+{"commit": "d0f7ef54abc3205104f00a7fe30df40399fd9530", "file": "pilot/pkg/simulation/traffic.go", "line": 282, "note": "[sel:c1] simulation driver running a Call; owns the run state", "permalink": "https://github.com/istio/istio/blob/d0f7ef54abc3205104f00a7fe30df40399fd9530/pilot/pkg/simulation/traffic.go#L282", "rule": "feature-envy", "verdict": "false_positive"}

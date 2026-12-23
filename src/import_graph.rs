@@ -67,15 +67,47 @@ fn read_source(file: &Path) -> Result<Option<String>> {
 /// Go/Java/Kotlin "qualified name" family (see that function's doc comment, and
 /// `build_python`'s own doc comment for why).
 pub fn build(repo_root: &Path, files: &[PathBuf]) -> Result<ImportGraph> {
+    let (graph, timings) = build_timed(repo_root, files)?;
+    if crate::arch_model::timing_enabled() {
+        for (lang, d) in &timings.languages {
+            eprintln!(
+                "[kibitzer] timing import_graph.{lang} {:.1} ms",
+                d.as_secs_f64() * 1e3
+            );
+        }
+    }
+    Ok(graph)
+}
+
+/// Wall time of each per-language builder in `build_timed`; a language with no files is absent.
+/// Each builder parses and resolves in one pass, so parse and resolve are not split here.
+#[derive(Debug, Default, Clone)]
+pub struct ImportGraphTimings {
+    pub languages: Vec<(&'static str, std::time::Duration)>,
+    pub total: std::time::Duration,
+}
+
+/// `build` plus per-language wall times (`ImportGraphTimings`).
+pub fn build_timed(
+    repo_root: &Path,
+    files: &[PathBuf],
+) -> Result<(ImportGraph, ImportGraphTimings)> {
+    let start = std::time::Instant::now();
     let mut graph = ImportGraph {
         root: repo_root.to_path_buf(),
         files: files.to_vec(),
         ..ImportGraph::default()
     };
+    let mut timings = ImportGraphTimings::default();
+    let mut lap = |name: &'static str, since: std::time::Instant| {
+        timings.languages.push((name, since.elapsed()));
+    };
 
     let go_files: Vec<&PathBuf> = files_for(files, Language::Go);
     if !go_files.is_empty() {
+        let t = std::time::Instant::now();
         build_qualified_name_language(repo_root, &go_files, &mut graph, &go_lang_config())?;
+        lap("go", t);
     }
 
     let js_files: Vec<&PathBuf> = files
@@ -83,30 +115,41 @@ pub fn build(repo_root: &Path, files: &[PathBuf]) -> Result<ImportGraph> {
         .filter(|f| is_js_like(Language::for_path(f)))
         .collect();
     if !js_files.is_empty() {
+        let t = std::time::Instant::now();
         build_js(&js_files, &mut graph)?;
+        lap("js", t);
     }
 
     let java_files: Vec<&PathBuf> = files_for(files, Language::Java);
     if !java_files.is_empty() {
+        let t = std::time::Instant::now();
         build_qualified_name_language(repo_root, &java_files, &mut graph, &java_lang_config())?;
+        lap("java", t);
     }
 
     let kotlin_files: Vec<&PathBuf> = files_for(files, Language::Kotlin);
     if !kotlin_files.is_empty() {
+        let t = std::time::Instant::now();
         build_qualified_name_language(repo_root, &kotlin_files, &mut graph, &kotlin_lang_config())?;
+        lap("kotlin", t);
     }
 
     let python_files: Vec<&PathBuf> = files_for(files, Language::Python);
     if !python_files.is_empty() {
+        let t = std::time::Instant::now();
         build_python(repo_root, &python_files, &mut graph)?;
+        lap("python", t);
     }
 
     let rust_files: Vec<&PathBuf> = files_for(files, Language::Rust);
     if !rust_files.is_empty() {
+        let t = std::time::Instant::now();
         build_rust(repo_root, &rust_files, &mut graph)?;
+        lap("rust", t);
     }
 
-    Ok(graph)
+    timings.total = start.elapsed();
+    Ok((graph, timings))
 }
 
 /// Every file in `files` whose extension `Language::for_path` maps to `lang` — the
@@ -405,6 +448,7 @@ fn collect_go_imports(node: Node, src: &[u8], out: &mut Vec<(String, usize)>) {
 /// `pkg.Type`-qualified local's package back to a real import path (see
 /// `arch_model`'s `file_import_aliases`), which requires knowing whether the alias was
 /// written explicitly or must fall back to the imported package's own declared name.
+#[derive(Debug)]
 pub(crate) struct GoImportSpec {
     pub path: String,
     pub alias: Option<String>,
@@ -1046,7 +1090,8 @@ fn resolve_python_relative_import(
 /// Each import target `collect_python_imports` finds, tagged by which of the two
 /// resolvers (`resolve_python_absolute_import` / `resolve_python_relative_import`)
 /// handles it.
-enum PythonImportTarget {
+#[derive(Debug, Clone)]
+pub(crate) enum PythonImportTarget {
     Absolute(String),
     Relative { dots: usize, suffix: String },
 }
@@ -1525,6 +1570,283 @@ fn build_rust(repo_root: &Path, files: &[&PathBuf], graph: &mut ImportGraph) -> 
     Ok(())
 }
 
+// ---------------------------------------------------------------------------------
+// Facts-based graph build: each file's imports are extracted from the tree that also
+// feeds the model (`file_facts`), then `graph_from_parts` resolves them. Produces the
+// same graph as `build` (same node/edge order) without a second parse.
+// ---------------------------------------------------------------------------------
+
+/// One file's raw import-graph contribution (no cross-file resolution yet).
+#[derive(Debug, Clone)]
+pub(crate) enum ImportPart {
+    /// Go, Java, Kotlin.
+    Qualified {
+        pkg: Option<String>,
+        excluded: bool,
+        imports: Vec<ImportTarget>,
+    },
+    /// TS/TSX/JS; an unreadable file is `Js` with no imports (it still registers a node).
+    Js { imports: Vec<ImportTarget> },
+    Python {
+        pkg: Option<String>,
+        imports: Vec<(PythonImportTarget, usize)>,
+    },
+    Rust {
+        module: Option<String>,
+        imports: Vec<(Vec<String>, usize)>,
+    },
+}
+
+/// Per-run memo shared by `extract_import_part` calls (Go's nearest-`go.mod` lookups).
+#[derive(Default)]
+pub(crate) struct ImportExtractCtx {
+    cache: PackageIdentityCache,
+}
+
+fn qualified_config(language: Language) -> Option<QualifiedImportLangConfig> {
+    match language {
+        Language::Go => Some(go_lang_config()),
+        Language::Java => Some(java_lang_config()),
+        Language::Kotlin => Some(kotlin_lang_config()),
+        _ => None,
+    }
+}
+
+/// Whether `build` extracts imports for `language` (and so a file needs an `ImportPart`).
+pub(crate) fn has_import_graph(language: Language) -> bool {
+    is_js_like(Some(language))
+        || matches!(
+            language,
+            Language::Go | Language::Java | Language::Kotlin | Language::Python | Language::Rust
+        )
+}
+
+/// Extracts `file`'s raw imports from an already-parsed `tree`; `None` for a language the
+/// graph does not cover. Mirrors each builder's per-file pass-1/pass-2 reads exactly.
+pub(crate) fn extract_import_part(
+    ctx: &mut ImportExtractCtx,
+    repo_root: &Path,
+    file: &Path,
+    language: Language,
+    tree: &tree_sitter::Tree,
+    source: &str,
+) -> Option<ImportPart> {
+    let src = source.as_bytes();
+    if let Some(cfg) = qualified_config(language) {
+        let pkg = (cfg.package_identity)(repo_root, file, tree, src, &mut ctx.cache);
+        let excluded = pkg.is_some() && (cfg.excludes_from_graph)(tree, src);
+        let mut imports = Vec::new();
+        if pkg.is_some() && !excluded {
+            (cfg.collect_imports)(tree.root_node(), src, &mut imports);
+        }
+        return Some(ImportPart::Qualified {
+            pkg,
+            excluded,
+            imports,
+        });
+    }
+    match language {
+        Language::Python => {
+            let pkg = python_package_of(repo_root, file);
+            let mut imports = Vec::new();
+            if pkg.is_some() {
+                collect_python_imports(tree.root_node(), src, &mut imports);
+            }
+            Some(ImportPart::Python { pkg, imports })
+        }
+        Language::Rust => {
+            let module = rust_module_key(repo_root, file);
+            let mut imports = Vec::new();
+            if module.is_some() {
+                collect_rust_imports(tree.root_node(), src, &mut imports);
+            }
+            Some(ImportPart::Rust { module, imports })
+        }
+        l if is_js_like(Some(l)) => {
+            let mut imports = Vec::new();
+            collect_js_imports(tree.root_node(), src, &mut imports);
+            Some(ImportPart::Js { imports })
+        }
+        _ => None,
+    }
+}
+
+/// The package key `graph_from_parts` would register `file` under, from its own part alone
+/// (`None`: the graph does not map the file, so the caller falls back to its directory).
+pub(crate) fn package_key_from_part(file: &Path, part: &ImportPart) -> Option<String> {
+    match part {
+        ImportPart::Qualified { pkg, .. } => pkg.clone(),
+        ImportPart::Js { .. } => Some(dir_key(&js_module_dir(file))),
+        ImportPart::Python { pkg, .. } => pkg.clone(),
+        ImportPart::Rust { module, .. } => module.clone(),
+    }
+}
+
+/// A file with an `ImportPart`, in the order `build` would see it.
+pub(crate) struct ImportPartRef<'a> {
+    pub file: &'a PathBuf,
+    pub language: Language,
+    pub part: &'a ImportPart,
+}
+
+/// Resolves every part into a graph, in `build_timed`'s language order (go, js, java,
+/// kotlin, python, rust) and, within a language, the input order.
+pub(crate) fn graph_from_parts(parts: &[ImportPartRef<'_>]) -> ImportGraph {
+    let mut graph = ImportGraph::default();
+    resolve_qualified_parts(&mut graph, parts, Language::Go);
+    resolve_js_parts(&mut graph, parts);
+    resolve_qualified_parts(&mut graph, parts, Language::Java);
+    resolve_qualified_parts(&mut graph, parts, Language::Kotlin);
+    resolve_python_parts(&mut graph, parts);
+    resolve_rust_parts(&mut graph, parts);
+    graph
+}
+
+fn resolve_qualified_parts(graph: &mut ImportGraph, parts: &[ImportPartRef<'_>], lang: Language) {
+    let mut registered: Vec<(&PathBuf, &String, &Vec<ImportTarget>)> = Vec::new();
+    for p in parts.iter().filter(|p| p.language == lang) {
+        let ImportPart::Qualified {
+            pkg: Some(pkg),
+            excluded,
+            imports,
+        } = p.part
+        else {
+            continue;
+        };
+        if *excluded {
+            graph.excluded_files.insert(p.file.clone(), pkg.clone());
+            continue;
+        }
+        graph.nodes.insert(pkg.clone());
+        graph.file_packages.insert(p.file.clone(), pkg.clone());
+        registered.push((p.file, pkg, imports));
+    }
+    for (file, pkg, imports) in registered {
+        for (import_path, line) in imports {
+            if import_path != pkg && graph.nodes.contains(import_path) {
+                graph.edges.push(ImportEdge {
+                    from: pkg.clone(),
+                    to: import_path.clone(),
+                    file: file.clone(),
+                    line: *line,
+                });
+            }
+        }
+    }
+}
+
+fn resolve_js_parts(graph: &mut ImportGraph, parts: &[ImportPartRef<'_>]) {
+    let js: Vec<(&PathBuf, &Vec<ImportTarget>)> = parts
+        .iter()
+        .filter_map(|p| match p.part {
+            ImportPart::Js { imports } if is_js_like(Some(p.language)) => Some((p.file, imports)),
+            _ => None,
+        })
+        .collect();
+    let known_files: std::collections::HashMap<PathBuf, PathBuf> = js
+        .iter()
+        .filter_map(|(f, _)| f.canonicalize().ok().map(|canon| (canon, (*f).clone())))
+        .collect();
+    for (file, _) in &js {
+        let key = dir_key(&js_module_dir(file));
+        graph.nodes.insert(key.clone());
+        graph.file_packages.insert((*file).clone(), key);
+    }
+    for (file, imports) in &js {
+        let from_dir = dir_key(&js_module_dir(file));
+        for (spec, line) in *imports {
+            if !(spec.starts_with("./") || spec.starts_with("../")) {
+                continue;
+            }
+            let Some(resolved) = resolve_relative_import(file, spec, &known_files) else {
+                continue;
+            };
+            let to_dir = dir_key(&js_module_dir(&resolved));
+            if to_dir != from_dir {
+                graph.edges.push(ImportEdge {
+                    from: from_dir.clone(),
+                    to: to_dir,
+                    file: (*file).clone(),
+                    line: *line,
+                });
+            }
+        }
+    }
+}
+
+fn resolve_python_parts(graph: &mut ImportGraph, parts: &[ImportPartRef<'_>]) {
+    let mut known_dirs: std::collections::HashMap<PathBuf, String> =
+        std::collections::HashMap::new();
+    let mut registered = Vec::new();
+    for p in parts.iter().filter(|p| p.language == Language::Python) {
+        let ImportPart::Python {
+            pkg: Some(pkg),
+            imports,
+        } = p.part
+        else {
+            continue;
+        };
+        graph.nodes.insert(pkg.clone());
+        graph.file_packages.insert(p.file.clone(), pkg.clone());
+        if let Some(dir) = p.file.parent().and_then(|d| d.canonicalize().ok()) {
+            known_dirs.insert(dir, pkg.clone());
+        }
+        registered.push((p.file, pkg, imports));
+    }
+    for (file, pkg, imports) in registered {
+        for (target, line) in imports {
+            let resolved = match target {
+                PythonImportTarget::Absolute(dotted) => {
+                    resolve_python_absolute_import(dotted, &graph.nodes)
+                }
+                PythonImportTarget::Relative { dots, suffix } => {
+                    resolve_python_relative_import(file, *dots, suffix, &known_dirs)
+                }
+            };
+            if let Some(to) = resolved
+                && &to != pkg
+            {
+                graph.edges.push(ImportEdge {
+                    from: pkg.clone(),
+                    to,
+                    file: file.clone(),
+                    line: *line,
+                });
+            }
+        }
+    }
+}
+
+fn resolve_rust_parts(graph: &mut ImportGraph, parts: &[ImportPartRef<'_>]) {
+    let mut registered = Vec::new();
+    for p in parts.iter().filter(|p| p.language == Language::Rust) {
+        let ImportPart::Rust {
+            module: Some(module),
+            imports,
+        } = p.part
+        else {
+            continue;
+        };
+        graph.nodes.insert(module.clone());
+        graph.file_packages.insert(p.file.clone(), module.clone());
+        registered.push((p.file, module, imports));
+    }
+    for (file, module, imports) in registered {
+        for (raw, line) in imports {
+            if let Some(to) = resolve_rust_use_path(raw, module, &graph.nodes)
+                && &to != module
+            {
+                graph.edges.push(ImportEdge {
+                    from: module.clone(),
+                    to,
+                    file: file.clone(),
+                    line: *line,
+                });
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1538,6 +1860,25 @@ mod tests {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, contents).unwrap();
         path
+    }
+
+    #[test]
+    fn build_timed_should_report_per_language_times_within_total_and_match_build_output() {
+        let dir = tmp_dir("timed");
+        write(&dir, "go.mod", "module example.com/app\n\ngo 1.21\n");
+        let a = write(
+            &dir,
+            "a/a.go",
+            "package a\n\nimport \"example.com/app/b\"\n\nvar _ = b.B\n",
+        );
+        let b = write(&dir, "b/b.go", "package b\n\nvar B = 1\n");
+        let files = vec![a, b];
+        let (graph, timings) = build_timed(&dir, &files).unwrap();
+        assert_eq!(graph.edges, build(&dir, &files).unwrap().edges);
+        assert_eq!(timings.languages.len(), 1, "{timings:?}");
+        assert_eq!(timings.languages[0].0, "go");
+        let sum: std::time::Duration = timings.languages.iter().map(|(_, d)| *d).sum();
+        assert!(sum <= timings.total, "{timings:?}");
     }
 
     struct DirGuard(PathBuf);

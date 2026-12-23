@@ -1,0 +1,6 @@
+- 1.1.1a done: scripts/arch-model-backtest.sh + selftest (2 tests pass), shellcheck clean
+- Story 1.5.1 / Task 1.5.1a done: scripts/arch-incidence-count.sh; result 2 applicable of 587 resolved edits (732 total, 28 sessions) in progress/incidence.md; doc and ADR-004 not edited (coordinator relays).
+- 1.1.1b done: baselines for ripgrep, stapler-squad, servo, deno, kubernetes in docs/arch-model-incremental.md (commit: see 1.4.1 line, same doc commit series)
+- 1.2.1 done: commit 45af2ee (KIBITZER_ARCH_TIMING; clippy/fmt clean; before/after within noise, output identical)
+- 1.3.1 done with WORKING values pending owner sign-off; hook end-to-end p50/p95/p99 is a GAP until Task 2.1.1e exists
+- 1.4.1 done: sweep spike warm-cache only (cold cache is a GAP: needs root); per-query on ripgrep/stapler-squad, rate-limited on kubernetes/servo

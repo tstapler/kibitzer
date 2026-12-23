@@ -8,17 +8,85 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
-use crate::checker::{GrammarCache, Language};
+use crate::arch_assemble::{AssembleParams, RepoBuild, assemble, build_repo_model};
+use crate::checker::Language;
+use crate::file_facts::{ExtractCtx, PackageSource, extract_file_facts};
 use crate::import_graph::{ImportEdge, ImportGraph};
-use crate::symbol_extract::{
-    RawCallSite, RawFieldAccessSite, RawTypeRelationSite, extract_call_sites_for_file,
-    extract_field_access_sites_for_file, extract_struct_field_types_for_file,
-    extract_symbols_for_file, extract_type_relation_sites_for_file,
-};
+use crate::symbol_extract::{RawCallSite, RawFieldAccessSite, RawTypeRelationSite};
+
+/// Wall time per phase of one architecture build. Always measured (an `Instant` pair per
+/// phase, per-file ones included, is noise next to a tree-sitter parse); printed to stderr
+/// only when `KIBITZER_ARCH_TIMING` is set, see `timing_enabled`. `walk`/`import_graph`/
+/// `read` come from `collect_repo_files_timed`, `parse`..`overlay` from `build_model_timed`,
+/// `serialize` from `arch_export::run_export`; a phase a caller did not run stays zero.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct ArchBuildTimings {
+    pub walk: Duration,
+    pub import_graph: Duration,
+    pub read: Duration,
+    pub parse: Duration,
+    pub extract: Duration,
+    pub resolve: Duration,
+    pub overlay: Duration,
+    pub serialize: Duration,
+    pub total: Duration,
+}
+
+impl ArchBuildTimings {
+    pub fn phase_sum(&self) -> Duration {
+        self.walk
+            + self.import_graph
+            + self.read
+            + self.parse
+            + self.extract
+            + self.resolve
+            + self.overlay
+            + self.serialize
+    }
+
+    /// Copies the phases `other` measured (`other`'s zero phases leave `self` unchanged).
+    pub fn merge(&mut self, other: &ArchBuildTimings) {
+        self.walk += other.walk;
+        self.import_graph += other.import_graph;
+        self.read += other.read;
+        self.parse += other.parse;
+        self.extract += other.extract;
+        self.resolve += other.resolve;
+        self.overlay += other.overlay;
+        self.serialize += other.serialize;
+    }
+
+    /// One `[kibitzer] timing <phase> <ms>` line per phase, then `other` (total minus the
+    /// phases) and `total`.
+    pub fn report(&self) -> String {
+        let phases = [
+            ("walk", self.walk),
+            ("import_graph", self.import_graph),
+            ("read", self.read),
+            ("parse", self.parse),
+            ("extract", self.extract),
+            ("resolve", self.resolve),
+            ("overlay", self.overlay),
+            ("serialize", self.serialize),
+            ("other", self.total.saturating_sub(self.phase_sum())),
+            ("total", self.total),
+        ];
+        phases
+            .iter()
+            .map(|(name, d)| format!("[kibitzer] timing {name} {:.1} ms\n", d.as_secs_f64() * 1e3))
+            .collect()
+    }
+}
+
+/// True when `KIBITZER_ARCH_TIMING` is set to anything but empty or `0`.
+pub fn timing_enabled() -> bool {
+    std::env::var("KIBITZER_ARCH_TIMING").is_ok_and(|v| !v.is_empty() && v != "0")
+}
 
 /// The kind of a single extracted symbol. Exhaustively matched by every consumer (the
 /// diagram renderer, the LSP `SymbolKind` mapper, the MCP `kind` filter) so a new kind
@@ -296,6 +364,19 @@ pub struct TypeRelationEdge {
     pub line: usize,
 }
 
+/// Serializes the inner alias maps in key order: a `HashMap` iterates randomly, which made two
+/// exports of the same tree differ in bytes (Story 2.2.3).
+fn serialize_sorted_aliases<S: serde::Serializer>(
+    aliases: &BTreeMap<PathBuf, HashMap<String, String>>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    let sorted: BTreeMap<&PathBuf, BTreeMap<&String, &String>> = aliases
+        .iter()
+        .map(|(file, map)| (file, map.iter().collect()))
+        .collect();
+    sorted.serialize(serializer)
+}
+
 /// The shared, repo-scoped architecture model: packages (keyed by path), the import
 /// edges between them, the function/method call edges within them, and the method↔field
 /// access edges within a type. The one model all consumer interfaces (CLI export, MCP
@@ -322,6 +403,7 @@ pub struct ArchModel {
     /// a package this scan actually modeled — same "graph membership guard" convention
     /// `import_graph::build_qualified_name_language` already uses for `ImportEdge`s, so
     /// an external/stdlib import never appears here as a resolvable target.
+    #[serde(serialize_with = "serialize_sorted_aliases")]
     pub file_import_aliases: BTreeMap<PathBuf, HashMap<String, String>>,
     /// `"{package_path}::{type_name}"` -> declared field names (Go structs only today).
     /// Derived: rebuilt by `build_model`, so not serialized into `architecture export`.
@@ -390,7 +472,11 @@ pub(crate) fn language_for_path(path: &Path) -> Option<Language> {
 /// them either), so this fallback is unreachable in practice, but it's kept so a file isn't
 /// silently dropped from grouping if `import_graph.rs` support lags future
 /// `language_for_path` additions.
-fn package_key_for_file(repo_root: &Path, file: &Path, import_graph: &ImportGraph) -> String {
+pub(crate) fn package_key_for_file(
+    repo_root: &Path,
+    file: &Path,
+    import_graph: &ImportGraph,
+) -> String {
     if let Some(key) = import_graph
         .file_packages
         .get(file)
@@ -398,6 +484,11 @@ fn package_key_for_file(repo_root: &Path, file: &Path, import_graph: &ImportGrap
     {
         return key.clone();
     }
+    fallback_package_key(repo_root, file)
+}
+
+/// The directory key a file groups under when the import graph does not map it.
+pub(crate) fn fallback_package_key(repo_root: &Path, file: &Path) -> String {
     let dir = file.parent().unwrap_or(Path::new("."));
     let rel = dir.strip_prefix(repo_root).unwrap_or(dir);
     let s = rel.to_string_lossy().replace('\\', "/");
@@ -409,63 +500,6 @@ fn package_key_for_file(repo_root: &Path, file: &Path, import_graph: &ImportGrap
 /// the caller (CLI `arch_export.rs`, or a `ModelCache` build closure in `mcp.rs`/`lsp.rs`)
 /// collects files and reads their source before calling this.
 ///
-/// `file`'s call sites with `file` filled in — split out of `build_model`'s per-file loop
-/// purely to keep that loop short; resolution against the whole-repo symbol index still
-/// happens later, in `resolve_call_edges`.
-fn collect_call_sites(
-    language: Language,
-    source: &str,
-    tree: &tree_sitter::Tree,
-    package_path: &str,
-    file: &Path,
-) -> Vec<RawCallSite> {
-    extract_call_sites_for_file(language, source, tree, package_path)
-        .into_iter()
-        .map(|site| RawCallSite {
-            file: file.to_path_buf(),
-            ..site
-        })
-        .collect()
-}
-
-/// `file`'s field-access sites with `file` filled in — the `FieldAccessEdge` sibling of
-/// `collect_call_sites`. Resolution against the whole-package struct-field index still
-/// happens later, in `resolve_field_access_edges`.
-fn collect_field_access_sites(
-    language: Language,
-    source: &str,
-    tree: &tree_sitter::Tree,
-    package_path: &str,
-    file: &Path,
-) -> Vec<RawFieldAccessSite> {
-    extract_field_access_sites_for_file(language, source, tree, package_path)
-        .into_iter()
-        .map(|site| RawFieldAccessSite {
-            file: file.to_path_buf(),
-            ..site
-        })
-        .collect()
-}
-
-/// `file`'s `extends`/`implements` sites with `file` filled in — the `TypeRelationEdge`
-/// sibling of `collect_call_sites`/`collect_field_access_sites`. Resolution against the
-/// whole-repo `Type`/`Interface` index still happens later, in `resolve_type_edges`.
-fn collect_type_relation_sites(
-    language: Language,
-    source: &str,
-    tree: &tree_sitter::Tree,
-    package_path: &str,
-    file: &Path,
-) -> Vec<RawTypeRelationSite> {
-    extract_type_relation_sites_for_file(language, source, tree, package_path)
-        .into_iter()
-        .map(|site| RawTypeRelationSite {
-            file: file.to_path_buf(),
-            ..site
-        })
-        .collect()
-}
-
 /// Groups `files` by `package_key_for_file`, skipping files with no recognized `Language`
 /// (counted in `PruningSummary.unsupported_language_files` rather than silently dropped).
 /// For each recognized file: generated files are skipped whole (`generated_files_skipped`
@@ -483,207 +517,44 @@ pub fn build_model(
     import_graph: &ImportGraph,
     prune: &PruneConfig,
 ) -> Result<ArchModel> {
-    let mut packages: BTreeMap<String, PackageNode> = BTreeMap::new();
-    let mut generated_files_skipped = 0usize;
-    let mut private_symbols_skipped = 0usize;
-    let mut pruned_symbol_ids: Vec<String> = Vec::new();
-    let mut files_with_parse_errors: Vec<PathBuf> = Vec::new();
-    let mut unsupported_language_files = 0usize;
-    let total_files_scanned = files.len();
-    let mut raw_call_sites: Vec<RawCallSite> = Vec::new();
-    let mut value_names: HashMap<String, std::collections::HashSet<String>> = HashMap::new();
-    let mut raw_field_access_sites: Vec<RawFieldAccessSite> = Vec::new();
-    let mut raw_type_relation_sites: Vec<RawTypeRelationSite> = Vec::new();
-    let mut struct_field_types: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
-    let mut struct_fields: HashMap<(String, String), std::collections::HashSet<String>> =
-        HashMap::new();
-    // Go-only, see `ArchModel::file_import_aliases`'s doc comment. Collected per-file
-    // during this same walk (the tree is already parsed) and resolved into
-    // `file_import_aliases` once `packages` is complete, since an implicit alias needs
-    // the target package's own declared name, which might come from a file later in
-    // this loop than the one importing it.
-    let mut package_short_names: HashMap<String, String> = HashMap::new();
-    let mut raw_file_imports: Vec<(PathBuf, Vec<crate::import_graph::GoImportSpec>)> = Vec::new();
+    build_model_timed(repo_root, files, import_graph, prune).map(|(model, _)| model)
+}
 
-    let artifacts = crate::scip_overlay::configured_artifacts(repo_root);
-    let (overlay, warnings) = if artifacts.is_empty() {
-        (None, Vec::new())
-    } else {
-        crate::scip_overlay::Overlay::load(repo_root, &artifacts, files)
-    };
-    for warning in warnings {
-        eprintln!("[kibitzer] {warning}");
-    }
-    // Every symbol, pruned ones included; kept only for the overlay.
-    let mut all_symbols: Vec<SymbolNode> = Vec::new();
+/// `build_model` plus its per-phase wall times (`parse`, `extract`, `resolve`, `overlay`
+/// and `total`; the I/O phases belong to the caller). `extract` is the per-file loop minus
+/// `parse`, so it includes package keying and the generated-file check.
+pub fn build_model_timed(
+    repo_root: &Path,
+    files: &[(PathBuf, String)],
+    import_graph: &ImportGraph,
+    prune: &PruneConfig,
+) -> Result<(ArchModel, ArchBuildTimings)> {
+    let build_start = Instant::now();
+    let mut timings = ArchBuildTimings::default();
+    let overlay_start = Instant::now();
+    let overlay = crate::arch_assemble::load_overlay(repo_root, files);
+    timings.overlay = overlay_start.elapsed();
 
-    for (path, source) in files {
-        let Some(language) = language_for_path(path) else {
-            unsupported_language_files += 1;
-            continue;
-        };
-
-        if looks_generated(source) {
-            generated_files_skipped += 1;
-            continue;
-        }
-
-        let cache = GrammarCache::new();
-        let tree = match cache.parse(language, source) {
-            Ok(tree) => tree,
-            Err(err) => match crate::checker::rust_cap_of(&err) {
-                Some(cap) => {
-                    crate::rust_syntax::record_skip(path, cap);
-                    continue;
-                }
-                None => return Err(err),
-            },
-        };
-        if tree.root_node().has_error() {
-            files_with_parse_errors.push(path.clone());
-            continue;
-        }
-
-        let package_path = package_key_for_file(repo_root, path, import_graph);
-        let package = packages
-            .entry(package_path.clone())
-            .or_insert_with(|| PackageNode {
-                path: package_path.clone(),
-                files: Vec::new(),
-                symbols: Vec::new(),
-            });
-        package.files.push(path.clone());
-
-        if language == crate::checker::Language::Go {
-            let go_imports = crate::import_graph::extract_go_file_imports(&tree, source);
-            if let Some(name) = go_imports.package_name {
-                package_short_names
-                    .entry(package_path.clone())
-                    .or_insert(name);
-            }
-            if !go_imports.imports.is_empty() {
-                raw_file_imports.push((path.clone(), go_imports.imports));
-            }
-        }
-
-        value_names.entry(package_path.clone()).or_default().extend(
-            crate::symbol_extract::function_value_names(language, source, &tree),
-        );
-        let symbols = extract_symbols_for_file(language, source, &tree, &package_path);
-        for symbol in symbols {
-            if overlay.is_some() {
-                all_symbols.push(SymbolNode {
-                    file: path.clone(),
-                    ..symbol.clone()
-                });
-            }
-            if !prune.include_private && !symbol.exported {
-                private_symbols_skipped += 1;
-                pruned_symbol_ids.push(symbol.id);
-                continue;
-            }
-            package.symbols.push(SymbolNode {
-                file: path.clone(),
-                ..symbol
-            });
-        }
-
-        raw_call_sites.extend(collect_call_sites(
-            language,
-            source,
-            &tree,
-            &package_path,
-            path,
-        ));
-
-        for (type_name, field_name, type_text) in
-            extract_struct_field_types_for_file(language, source, &tree)
-        {
-            let key = format!("{package_path}::{type_name}");
-            struct_field_types
-                .entry(key)
-                .or_default()
-                .insert(field_name.clone(), type_text);
-            struct_fields
-                .entry((package_path.clone(), type_name))
-                .or_default()
-                .insert(field_name);
-        }
-        raw_field_access_sites.extend(collect_field_access_sites(
-            language,
-            source,
-            &tree,
-            &package_path,
-            path,
-        ));
-
-        raw_type_relation_sites.extend(collect_type_relation_sites(
-            language,
-            source,
-            &tree,
-            &package_path,
-            path,
-        ));
-    }
-
-    for (path, package) in &mut packages {
-        for symbol in &mut package.symbols {
-            // Bare names are package-scoped evidence, not resolved invocation edges.
-            symbol.used_as_value = matches!(symbol.kind, SymbolKind::Function | SymbolKind::Method)
-                && value_names
-                    .get(path)
-                    .is_some_and(|names| names.contains(&symbol.name));
-        }
-    }
-    let mut call_edges = resolve_call_edges(&packages, raw_call_sites.clone());
-    if let Some(overlay) = overlay {
-        let pruned = pruned_symbol_ids.iter().cloned().collect();
-        let summary = overlay.apply(&all_symbols, &pruned, &raw_call_sites, &mut call_edges);
-        eprintln!(
-            "[kibitzer] scip: {} file(s) covered, {} call edge(s) added, {} corrected, {} confirmed, {} unresolved",
-            summary.files, summary.added, summary.corrected, summary.confirmed, summary.unresolved
-        );
-    }
-    let field_accesses = resolve_field_access_edges(&struct_fields, raw_field_access_sites.clone());
-    let file_import_aliases =
-        resolve_file_import_aliases(&packages, &package_short_names, raw_file_imports);
-    // Must run after `file_import_aliases` is fully computed — Go qualified-embed
-    // resolution (`resolve_one_type_edge`) depends on it.
-    let type_edges = resolve_type_edges(&packages, &file_import_aliases, raw_type_relation_sites);
-    let struct_field_names: BTreeMap<String, BTreeSet<String>> = struct_fields
+    let mut ctx = ExtractCtx::new(repo_root, PackageSource::Graph(import_graph));
+    let facts = files
         .iter()
-        .map(|((pkg, ty), names)| {
-            (
-                format!("{pkg}::{ty}"),
-                names.iter().cloned().collect::<BTreeSet<_>>(),
-            )
-        })
-        .collect();
-    let promoted_field_accesses =
-        resolve_promoted_field_accesses(&struct_field_names, &type_edges, &raw_field_access_sites);
+        .map(|(path, source)| extract_file_facts(&mut ctx, path, source))
+        .collect::<Result<Vec<_>>>()?;
+    ctx.add_to(&mut timings);
 
-    Ok(ArchModel {
-        repo_root: repo_root.to_path_buf(),
-        packages,
-        import_edges: import_graph.edges.clone(),
-        call_edges,
-        field_accesses,
-        type_edges,
-        file_import_aliases,
-        struct_field_names,
-        struct_field_types,
-        promoted_field_accesses,
-        pruning: PruningSummary {
-            include_private: prune.include_private,
-            excluded_dirs: vec![],
-            generated_files_skipped,
-            private_symbols_skipped,
-            pruned_symbol_ids,
-            files_with_parse_errors,
-            unsupported_language_files,
-            total_files_scanned,
+    let model = assemble(
+        facts,
+        AssembleParams {
+            repo_root,
+            import_edges: import_graph.edges.clone(),
+            overlay,
+            prune: *prune,
+            total_files_scanned: files.len(),
         },
-    })
+        &mut timings,
+    );
+    timings.total = build_start.elapsed();
+    Ok((model, timings))
 }
 
 /// The package half of `caller_id`'s `"{package_path}::{name}"` / `"{package_path}::
@@ -698,7 +569,7 @@ fn caller_package(caller_id: &str) -> &str {
 /// package) and falling back to a globally unique match. `None` when `name` isn't in the
 /// index at all, or when it's ambiguous at both tiers — resolution intentionally never
 /// guesses among multiple candidates.
-fn resolve_in<'a>(
+pub(crate) fn resolve_in<'a>(
     index: &HashMap<&str, Vec<(&'a str, &'a str)>>,
     caller_pkg: &str,
     name: &str,
@@ -796,7 +667,7 @@ fn resolve_one_call_edge(
 /// Resolves every `RawCallSite`'s `callee_text` against a whole-repo index of `Function`
 /// and `Method` symbols built fresh from `packages` — the call graph's only source of
 /// resolution truth.
-fn resolve_call_edges(
+pub(crate) fn resolve_call_edges(
     packages: &BTreeMap<String, PackageNode>,
     raw_sites: Vec<RawCallSite>,
 ) -> Vec<CallEdge> {
@@ -964,7 +835,7 @@ fn resolve_one_type_edge(
 /// Resolves every `RawTypeRelationSite` against a whole-repo index of `Type`/`Interface`
 /// symbols built fresh from `packages` — the type-hierarchy graph's only source of
 /// resolution truth, mirroring `resolve_call_edges`.
-fn resolve_type_edges(
+pub(crate) fn resolve_type_edges(
     packages: &BTreeMap<String, PackageNode>,
     file_import_aliases: &BTreeMap<PathBuf, HashMap<String, String>>,
     raw_sites: Vec<RawTypeRelationSite>,
@@ -1001,19 +872,20 @@ fn anchor_rust_type_site(
 /// `build_model`'s loop) — a site whose `field_name` isn't a declared field of its
 /// `(package_path, receiver_type)` is dropped rather than kept as an unresolved edge (see
 /// `FieldAccessEdge`'s doc comment for why that differs from `CallEdge`'s convention).
-fn resolve_field_access_edges(
+pub(crate) fn resolve_field_access_edges(
     struct_fields: &HashMap<(String, String), std::collections::HashSet<String>>,
-    raw_sites: Vec<RawFieldAccessSite>,
+    raw_sites: &[RawFieldAccessSite],
 ) -> Vec<FieldAccessEdge> {
     let mut packages_by_type: HashMap<&str, Vec<&str>> = HashMap::new();
     for (package, ty) in struct_fields.keys() {
         packages_by_type.entry(ty).or_default().push(package);
     }
     raw_sites
-        .into_iter()
+        .iter()
         // A Rust `impl` may sit in another module than its struct: fall back to the only
         // struct of that name.
-        .map(|mut site| {
+        .map(|site| {
+            let mut site = site.clone();
             let own = (site.package_path.clone(), site.receiver_type.clone());
             if site.file.extension().is_some_and(|e| e == "rs")
                 && !struct_fields.contains_key(&own)
@@ -1031,13 +903,13 @@ fn resolve_field_access_edges(
                 .is_some_and(|fields| fields.contains(&site.field_name))
         })
         .map(|site| FieldAccessEdge {
-            from: site.caller_id,
+            from: site.caller_id.clone(),
             to: format!(
                 "{}::{}.{}",
                 site.package_path, site.receiver_type, site.field_name
             ),
             access: site.access,
-            file: site.file,
+            file: site.file.clone(),
             line: site.line,
         })
         .collect()
@@ -1045,7 +917,7 @@ fn resolve_field_access_edges(
 
 /// Attributes `recv.field` sites whose receiver type does not declare `field` to the
 /// nearest resolved-`Extends` ancestor that does (breadth-first, cycle-safe).
-fn resolve_promoted_field_accesses(
+pub(crate) fn resolve_promoted_field_accesses(
     struct_field_names: &BTreeMap<String, BTreeSet<String>>,
     type_edges: &[TypeRelationEdge],
     raw_sites: &[RawFieldAccessSite],
@@ -1110,7 +982,7 @@ fn resolve_promoted_field_accesses(
 /// An import that doesn't resolve to a `packages` key at all (stdlib, an external
 /// module) is dropped — same graph-membership guard `import_graph` already applies to
 /// `ImportEdge`s.
-fn resolve_file_import_aliases(
+pub(crate) fn resolve_file_import_aliases(
     packages: &BTreeMap<String, PackageNode>,
     package_short_names: &HashMap<String, String>,
     raw_file_imports: Vec<(PathBuf, Vec<crate::import_graph::GoImportSpec>)>,
@@ -1323,18 +1195,69 @@ impl ModelCache {
 pub(crate) fn collect_repo_files(
     repo_root: &Path,
 ) -> Result<(ImportGraph, Vec<(PathBuf, String)>)> {
+    collect_repo_files_timed(repo_root).map(|(graph, files, _)| (graph, files))
+}
+
+/// Every readable repo file with its contents.
+pub(crate) type RepoFiles = Vec<(PathBuf, String)>;
+
+/// `collect_repo_files` plus the `walk`, `import_graph` and `read` phase times.
+pub(crate) fn collect_repo_files_timed(
+    repo_root: &Path,
+) -> Result<(ImportGraph, RepoFiles, ArchBuildTimings)> {
+    let mut timings = ArchBuildTimings::default();
+    let start = Instant::now();
     let all_files = crate::check::walk_and_collect_files(repo_root)
         .with_context(|| format!("walking {}", repo_root.display()))?;
+    let all_files = crate::arch_assemble::path_ordered(repo_root, &all_files);
+    timings.walk = start.elapsed();
 
+    let start = Instant::now();
     let graph = crate::import_graph::build(repo_root, &all_files)
         .with_context(|| format!("building import graph for {}", repo_root.display()))?;
+    timings.import_graph = start.elapsed();
 
+    let start = Instant::now();
     let files: Vec<(PathBuf, String)> = all_files
         .into_iter()
         .filter_map(|f| std::fs::read_to_string(&f).ok().map(|s| (f, s)))
         .collect();
+    timings.read = start.elapsed();
 
-    Ok((graph, files))
+    Ok((graph, files, timings))
+}
+
+/// `KIBITZER_ARCH_LEGACY_BUILD=1` keeps the legacy two-parse full build reachable for one
+/// release (plan Task 2.2.2e); removed one release after the default flip. It is still
+/// PathOrder-sorted and alias-sorted, so it is not byte-equal to pre-branch master.
+pub(crate) fn legacy_build_enabled() -> bool {
+    std::env::var("KIBITZER_ARCH_LEGACY_BUILD").is_ok_and(|v| v == "1")
+}
+
+/// Walks `repo_root` and builds its model: one parse per file, or the legacy two-parse
+/// path under `KIBITZER_ARCH_LEGACY_BUILD=1`.
+pub(crate) fn build_walked_repo_model(repo_root: &Path, prune: &PruneConfig) -> Result<RepoBuild> {
+    if !legacy_build_enabled() {
+        let walk_start = Instant::now();
+        let paths = crate::check::walk_and_collect_files(repo_root)
+            .with_context(|| format!("walking {}", repo_root.display()))?;
+        let walk = walk_start.elapsed();
+        let mut built = build_repo_model(repo_root, &paths, prune)?;
+        built.timings.walk = walk;
+        built.timings.total += walk;
+        return Ok(built);
+    }
+    let (graph, files, mut timings) = collect_repo_files_timed(repo_root)?;
+    let any_supported_file = files
+        .iter()
+        .any(|(path, _)| crate::arch_export::has_supported_extension(path));
+    let (model, build_timings) = build_model_timed(repo_root, &files, &graph, prune)?;
+    timings.merge(&build_timings);
+    Ok(RepoBuild {
+        model,
+        timings,
+        any_supported_file,
+    })
 }
 
 /// Builds an `ArchModel` from an already-walked file list: import graph + file contents +
@@ -1348,6 +1271,22 @@ pub(crate) fn build_model_from_files(
     files: &[PathBuf],
     prune: &PruneConfig,
 ) -> Result<ArchModel> {
+    build_model_from_files_mode(repo_root, files, prune, legacy_build_enabled())
+}
+
+/// `build_model_from_files` with the build path chosen by the caller (`legacy`: two parses).
+pub(crate) fn build_model_from_files_mode(
+    repo_root: &Path,
+    files: &[PathBuf],
+    prune: &PruneConfig,
+    legacy: bool,
+) -> Result<ArchModel> {
+    if !legacy {
+        return build_repo_model(repo_root, files, prune)
+            .map(|built| built.model)
+            .with_context(|| format!("building architecture model for {}", repo_root.display()));
+    }
+    let files = &crate::arch_assemble::path_ordered(repo_root, files);
     let graph = crate::import_graph::build(repo_root, files)
         .with_context(|| format!("building import graph for {}", repo_root.display()))?;
     let files_with_content: Vec<(PathBuf, String)> = files
@@ -1394,6 +1333,37 @@ pub(crate) fn load_cached_model(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn arch_build_timings_should_sum_to_at_least_half_of_total_when_timing_enabled_on_3_file_go_fixture()
+     {
+        let files: Vec<(PathBuf, String)> = [
+            ("a.go", "package pkg\n\nfunc A() { B() }\n"),
+            ("b.go", "package pkg\n\nfunc B() { C() }\n"),
+            ("c.go", "package pkg\n\nfunc C() {}\n"),
+        ]
+        .iter()
+        .map(|(n, src)| (PathBuf::from(format!("/repo/pkg/{n}")), (*src).to_string()))
+        .collect();
+        let (_, timings) = build_model_timed(
+            Path::new("/repo"),
+            &files,
+            &crate::import_graph::ImportGraph::default(),
+            &PruneConfig {
+                include_private: true,
+            },
+        )
+        .unwrap();
+        let sum = timings.phase_sum().as_secs_f64();
+        let total = timings.total.as_secs_f64();
+        assert!(total > 0.0, "{timings:?}");
+        assert!(
+            sum >= 0.5 * total,
+            "sum {sum} < 50% of total (loose: microsecond fixture, CI jitter) {total}: {timings:?}"
+        );
+        assert!(sum <= total, "phases overlap: {timings:?}");
+        assert!(timings.parse > Duration::ZERO, "{timings:?}");
+    }
+
     #[test]
     fn build_model_attributes_promoted_go_field_access_to_the_embedded_declarer() {
         let src = "package pkg\n\ntype Base struct{ N int }\n\ntype A struct{ Base }\n\nfunc (a *A) Bump() {\n\ta.N++\n}\n";
@@ -1699,6 +1669,24 @@ mod tests {
             struct_field_types: Default::default(),
             promoted_field_accesses: Default::default(),
             pruning: empty_pruning(),
+        }
+    }
+
+    #[test]
+    fn export_should_serialize_file_import_aliases_in_key_order_when_a_file_has_many_aliases() {
+        let export = || {
+            let mut model = empty_model(Path::new("/repo"));
+            let aliases: HashMap<String, String> = (0..40)
+                .map(|i| (format!("alias{i:02}"), format!("example.com/p{i:02}")))
+                .collect();
+            model
+                .file_import_aliases
+                .insert(PathBuf::from("/repo/a.go"), aliases);
+            serde_json::to_string(&model).unwrap()
+        };
+        let first = export();
+        for _ in 0..5 {
+            assert_eq!(first, export());
         }
     }
 

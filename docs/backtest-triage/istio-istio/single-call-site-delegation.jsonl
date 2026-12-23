@@ -1,0 +1,1 @@
+{"commit": "d0f7ef54abc3205104f00a7fe30df40399fd9530", "file": "istioctl/pkg/dashboard/dashboard.go", "line": 285, "note": "[sel:scsd] builds a config literal; not a forwarder", "permalink": "https://github.com/istio/istio/blob/d0f7ef54abc3205104f00a7fe30df40399fd9530/istioctl/pkg/dashboard/dashboard.go#L285", "rule": "single-call-site-delegation", "verdict": "false_positive"}
