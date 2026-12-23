@@ -1,14 +1,20 @@
 //! `parameter-object`: Fowler's *Introduce Parameter Object*. Flags a `(name, type)`
 //! parameter group of 2+ that recurs, exactly, across 3+ functions/methods.
 //!
-//! Needs `SymbolNode::params`, which Go, TypeScript/TSX and (extraction only) Rust populate
-//! — every other language is silently skipped. Rust stays gated out until Story 3.1. Functions with more than `MAX_ENUMERATED_PARAMS` usable
-//! params are skipped (`long-parameter-list` already covers them). Exact-subset matching only (no fuzzy/Jaccard similarity).
+//! Needs `SymbolNode::params`, which Go, TypeScript/TSX and Rust populate — every other
+//! language is silently skipped. Functions with more than `MAX_ENUMERATED_PARAMS` usable
+//! params are skipped (`long-parameter-list` already covers them). Exact-subset matching only
+//! (no fuzzy/Jaccard similarity).
+//!
+//! Rust is a separate opt-in name, `parameter-object-rust` (backtest in
+//! `docs/parameter-object-false-positives.md`); it skips `impl Trait for X` methods, whose
+//! signatures the trait fixes, and test/bench/example code.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::arch_model::{ArchModel, SymbolKind, SymbolNode};
 use crate::architecture_checks::{ArchFinding, ArchitectureChecker};
+use crate::checkers::rust_errors::{FindingParts, MessageBuilder};
 use crate::config::{ArchitectureConfig, Severity};
 use crate::import_graph::ImportGraph;
 use crate::symbol_extract::RUST_PATTERN_PREFIX;
@@ -28,7 +34,40 @@ const MAX_ENUMERATED_PARAMS: usize = 10;
 
 type Param = (String, String);
 
+const RUST_NAME: &str = "parameter-object-rust";
+
+/// Which files one registered name looks at; the two never cluster together.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Arm {
+    NonRust,
+    Rust,
+}
+
 pub struct ParameterObjectChecker;
+pub struct ParameterObjectRustChecker;
+
+impl ArchitectureChecker for ParameterObjectRustChecker {
+    fn name(&self) -> &str {
+        RUST_NAME
+    }
+
+    fn needs_private_symbols(&self) -> bool {
+        true
+    }
+
+    fn check(
+        &self,
+        _graph: &ImportGraph,
+        config: &ArchitectureConfig,
+        model: Option<&ArchModel>,
+    ) -> Vec<ArchFinding> {
+        model.map_or_else(Vec::new, |model| findings_for(model, config, Arm::Rust))
+    }
+
+    fn needs_model(&self) -> bool {
+        true
+    }
+}
 
 impl ArchitectureChecker for ParameterObjectChecker {
     fn name(&self) -> &str {
@@ -46,7 +85,7 @@ impl ArchitectureChecker for ParameterObjectChecker {
         config: &ArchitectureConfig,
         model: Option<&ArchModel>,
     ) -> Vec<ArchFinding> {
-        model.map_or_else(Vec::new, |model| findings_for(model, config))
+        model.map_or_else(Vec::new, |model| findings_for(model, config, Arm::NonRust))
     }
 
     fn needs_model(&self) -> bool {
@@ -54,7 +93,7 @@ impl ArchitectureChecker for ParameterObjectChecker {
     }
 }
 
-fn findings_for(model: &ArchModel, config: &ArchitectureConfig) -> Vec<ArchFinding> {
+fn findings_for(model: &ArchModel, config: &ArchitectureConfig, arm: Arm) -> Vec<ArchFinding> {
     let suppressed: BTreeSet<Param> = match &config.parameter_object_suppress {
         Some(pairs) => pairs.iter().cloned().collect(),
         None => DEFAULT_SUPPRESSED_PAIRS
@@ -69,7 +108,8 @@ fn findings_for(model: &ArchModel, config: &ArchitectureConfig) -> Vec<ArchFindi
         .flat_map(|pkg| pkg.symbols.iter())
         .filter(|s| matches!(s.kind, SymbolKind::Function | SymbolKind::Method))
         .filter(|s| !is_test_file(&s.file) && !in_fixture_dir(&s.file) && !s.is_test_code)
-        .filter(|s| !is_gated_rust(s))
+        .filter(|s| is_rust(&s.file) == (arm == Arm::Rust))
+        .filter(|s| arm != Arm::Rust || is_rust_candidate(model, s))
         .collect();
     functions.sort_by(|a, b| (&a.file, a.line).cmp(&(&b.file, b.line)));
 
@@ -86,6 +126,7 @@ fn findings_for(model: &ArchModel, config: &ArchitectureConfig) -> Vec<ArchFindi
         .filter(|(_, fns)| fns.len() >= MIN_CLUSTER_FUNCTIONS)
         .collect();
 
+    let mut messages = MessageBuilder::default();
     // A strict superset with the same member count has identical members (its members are a
     // subset of ours), so it already reports this group.
     clusters
@@ -102,15 +143,29 @@ fn findings_for(model: &ArchModel, config: &ArchitectureConfig) -> Vec<ArchFindi
             })
             .map(|(subset, fns)| {
                 let first = functions[fns[0]];
-                ArchFinding {
-                    related_files: Vec::new(),
-                    file: Some(first.file.clone()),
-                    line: Some(first.line),
-                    message: format!(
+                let message = match arm {
+                    Arm::NonRust => format!(
                         "[parameter-object] {} functions share parameter group ({}) — consider Introduce Parameter Object",
                         fns.len(),
                         format_group(subset)
                     ),
+                    Arm::Rust => messages.build(&FindingParts {
+                        check: RUST_NAME,
+                        symbol: &first.name,
+                        line: first.line,
+                        problem: &format!(
+                            "{} functions share parameter group ({})",
+                            fns.len(),
+                            format_group(subset)
+                        ),
+                        fix: "introduce a struct that carries them",
+                    }),
+                };
+                ArchFinding {
+                    related_files: Vec::new(),
+                    file: Some(first.file.clone()),
+                    line: Some(first.line),
+                    message,
                     severity_override: Some(Severity::Advisory),
                     operation: None,
                 }
@@ -134,10 +189,15 @@ fn is_interface_implementation(
         && distinct_parents.len() >= MIN_CLUSTER_FUNCTIONS
 }
 
-/// Rust params are extracted (Story 1.2) but the checker is `Planned` for Rust until Story 3.1
-/// adds trait-impl and lifetime handling; its removal there flips this check on for `.rs`.
-fn is_gated_rust(s: &SymbolNode) -> bool {
-    s.file.extension().is_some_and(|e| e == "rs")
+fn is_rust(file: &std::path::Path) -> bool {
+    file.extension().is_some_and(|e| e == "rs")
+}
+
+/// A trait dictates an `impl Trait for X` signature, so its group is not the author's to
+/// change. `tests/`, `benches/`, `examples/` and `build.rs` are not production code.
+fn is_rust_candidate(model: &ArchModel, s: &SymbolNode) -> bool {
+    let rel = s.file.strip_prefix(&model.repo_root).unwrap_or(&s.file);
+    !s.in_trait_impl && crate::rust_syntax::is_production_path(rel)
 }
 
 fn in_fixture_dir(file: &std::path::Path) -> bool {
@@ -270,7 +330,19 @@ mod tests {
     }
 
     fn run(symbols: Vec<SymbolNode>) -> Vec<ArchFinding> {
-        findings_for(&model_of(symbols), &ArchitectureConfig::default())
+        findings_for(
+            &model_of(symbols),
+            &ArchitectureConfig::default(),
+            Arm::NonRust,
+        )
+    }
+
+    fn run_rust(symbols: Vec<SymbolNode>) -> Vec<ArchFinding> {
+        findings_for(
+            &model_of(symbols),
+            &ArchitectureConfig::default(),
+            Arm::Rust,
+        )
     }
 
     const USER: (&str, &str) = ("user_id", "string");
@@ -333,7 +405,7 @@ mod tests {
             parameter_object_suppress: Some(vec![]),
             ..Default::default()
         };
-        assert_eq!(findings_for(&model, &config).len(), 1);
+        assert_eq!(findings_for(&model, &config, Arm::NonRust).len(), 1);
     }
 
     #[test]
@@ -488,9 +560,84 @@ mod tests {
 
     #[test]
     #[allow(non_snake_case)]
-    fn parameter_object_should_StaySilentOnRust_When_Story31NotYetLanded() {
+    fn parameter_object_should_KeepRustOutOfTheDefaultName_When_RustIsOptIn() {
         assert!(run(three_with("src/a.go", |_| {})).len() == 1, "control");
         assert!(run(three_with("src/a.rs", |_| {})).is_empty());
+        assert_eq!(run_rust(three_with("src/a.rs", |_| {})).len(), 1);
+        assert!(run_rust(three_with("src/a.go", |_| {})).is_empty());
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn parameter_object_rust_should_StaySilent_When_TraitImplOrNonProduction() {
+        assert!(run_rust(three_with("src/a.rs", |f| f.in_trait_impl = true)).is_empty());
+        assert!(run_rust(three_with("src/a.rs", |f| f.is_test_code = true)).is_empty());
+        for dir in ["tests", "benches", "examples"] {
+            assert!(run_rust(three_with(&format!("{dir}/a.rs"), |_| {})).is_empty());
+        }
+    }
+
+    fn rust_findings(src: &str) -> Vec<ArchFinding> {
+        let repo = crate::test_support::TempRepo::new(
+            "parameter-object-rust",
+            &[
+                ("Cargo.toml", "[package]\nname = \"app\"\n"),
+                ("src/lib.rs", src),
+            ],
+        );
+        repo.run_registry_entry(RUST_NAME, &ArchitectureConfig::default())
+            .expect("check runs")
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn parameter_object_rust_should_Fire_When_ThreeFunctionsShareSamePrimitiveParams() {
+        let found = rust_findings(
+            "fn a(x: u32, y: u32, z: u32) {}\nfn b(x: u32, y: u32, z: u32) {}\nfn c(x: u32, y: u32, z: u32) {}\n",
+        );
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(found[0].message.contains("(x u32, y u32, z u32)"));
+        assert!(
+            found[0]
+                .message
+                .contains("(kibitzer explain parameter-object-rust)")
+        );
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn parameter_object_rust_should_GroupAcrossLifetimes_When_TypesDifferOnlyByLifetime() {
+        let found = rust_findings(
+            "fn a(root: &Path, cfg: &Config, depth: usize) {}\nfn b<'a>(root: &'a Path, cfg: &'a Config, depth: usize) {}\nfn c<'b>(root: &'b Path, cfg: &'b Config, depth: usize) {}\n",
+        );
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(
+            found[0]
+                .message
+                .starts_with("parameter-object-rust: a (line 1): 3 functions")
+        );
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn parameter_object_rust_should_StaySilent_When_SignaturesAreTraitImplsOrCfgTest() {
+        // Each impl adds its own extra parameter, so `is_interface_implementation` (which needs
+        // the group to be the whole list) cannot be what silences the shared three.
+        let impls: String = ["a", "b", "c"]
+            .iter()
+            .map(|t| {
+                let sig = format!("fn go(&self, x: u32, y: u32, z: u32, {t}: u8)");
+                format!("trait Run{t} {{ {sig}; }}\nstruct S{t};\nimpl Run{t} for S{t} {{ {sig} {{}} }}\n")
+            })
+            .collect();
+        assert!(rust_findings(&impls).is_empty());
+        let inherent: String = ["a", "b", "c"]
+            .iter()
+            .map(|t| format!("struct S{t};\nimpl S{t} {{ fn go(&self, x: u32, y: u32, z: u32, {t}: u8) {{}} }}\n"))
+            .collect();
+        assert_eq!(rust_findings(&inherent).len(), 1, "control");
+        let tests = "#[cfg(test)]\nmod t {\n    fn a(x: u32, y: u32) {}\n    fn b(x: u32, y: u32) {}\n    fn c(x: u32, y: u32) {}\n}\n";
+        assert!(rust_findings(tests).is_empty());
     }
 
     #[test]

@@ -198,6 +198,21 @@ fn extractor_output_len(extractor: &str, repo: &TempRepo) -> Result<usize, Strin
         "import_graph" => crate::import_graph::build(repo.root(), repo.files())
             .map(|g| g.edges.len())
             .map_err(|e| format!("{e:#}")),
+        "complexity" => Ok(repo
+            .files()
+            .iter()
+            .filter_map(|f| std::fs::read_to_string(f).ok())
+            .filter_map(|source| {
+                let tree = crate::checker::GrammarCache::new()
+                    .parse(crate::checker::Language::Rust, &source)
+                    .ok()?;
+                Some(crate::checkers::complexity::total_rust_complexity(
+                    tree.root_node(),
+                    &source,
+                    false,
+                ))
+            })
+            .sum()),
         "params" => Ok(model()?
             .packages
             .values()
@@ -551,7 +566,7 @@ fn deferred_rows_should_BeFlaggedUnapproved_When_OwnerHasNotApprovedThem() {
 
 #[test]
 fn rust_parity_rows_should_BePlanned_When_BehaviorLandsInLaterStories() {
-    let name = "hotspots";
+    let name = "affected";
     let r = FEATURE_PARITY.iter().find(|r| r.name == name).expect(name);
     assert!(matches!(r.parity, RustParity::Planned { .. }), "{name}");
     assert!(DEFAULT_PARITY.iter().all(|d| d.name != name));
@@ -1103,7 +1118,10 @@ fn label_for_should_FollowPrecedence_When_StatesCombine() {
         label_for("go-blank-imports", &disabled),
         Label::NotApplicable
     );
-    assert_eq!(label_for("lcom", &disabled), Label::Planned);
+    assert_eq!(
+        label_for("go-encapsulate-variable", &disabled),
+        Label::PlannedUnapproved
+    );
     assert_eq!(
         label_for("feature-envy", &disabled),
         Label::PlannedUnapproved
@@ -1147,8 +1165,8 @@ fn status_for_should_AddSuffixesInFixedOrder_When_AllApply() {
 fn status_for_should_RenderDetailForms_When_RowIsNaOrPlanned() {
     let na = status_for("go-blank-imports", &state_of_none).render();
     assert!(na.starts_with("Not applicable for Rust (reason: "), "{na}");
-    let planned = status_for("lcom", &state_of_none).render();
-    assert_eq!(planned, "Planned (see #224)");
+    let planned = status_for("go-encapsulate-variable", &state_of_none).render();
+    assert_eq!(planned, "Planned-unapproved (see #218)");
     let un = status_for("feature-envy", &state_of_none).render();
     assert_eq!(un, "Planned-unapproved (see #230)");
 }

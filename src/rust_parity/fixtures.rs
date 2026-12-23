@@ -30,6 +30,7 @@ pub(super) static RUST_FIXTURES: &[(&str, Fixture)] = &[
     ("naming-rules", naming_rules),
     ("list_supertypes", type_edges),
     ("list_subtypes", type_edges),
+    ("hotspots", hotspots),
     ("primitive-obsession-rust", primitive_obsession_rust),
     ("file-complexity-rust", file_complexity_rust),
     ("sentinel-return-rust", sentinel_return_rust),
@@ -38,6 +39,14 @@ pub(super) static RUST_FIXTURES: &[(&str, Fixture)] = &[
     ("split-loop-rust", split_loop_rust),
     ("test-no-assertion-rust", test_no_assertion_rust),
     ("api-compat-rust", api_compat_rust),
+    ("lost-error-cause-rust", lost_error_cause_rust),
+    ("package-size-rust", package_size_rust),
+    ("bulk-fetch-linear-scan-rust", bulk_fetch_rust),
+    ("table-driven-test-candidate-rust", table_driven_rust),
+    ("parameter-object-rust", parameter_object_rust),
+    ("pull-up-method-rust", pull_up_method_rust),
+    ("extract-superclass-rust", extract_superclass_rust),
+    ("god-class", god_class),
 ];
 
 const SUM_BODY: &str = "    let mut total = 0u64;\n    for item in items.iter() {\n        if item.enabled {\n            total += item.weight as u64;\n        }\n    }\n    total\n";
@@ -448,4 +457,115 @@ fn api_compat_rust() -> usize {
         &symbols("pub(crate) fn f() {}\n"),
     )
     .len()
+}
+
+fn lost_error_cause_rust() -> usize {
+    per_file(
+        "lost-error-cause-rust",
+        "fn f() -> Result<(), E> { g().map_err(|_| E::Bad) }\n",
+    )
+}
+
+fn package_size_rust() -> usize {
+    let half = "pub struct S;\n".repeat(1001);
+    let repo = TempRepo::new(
+        "rust-parity-module-size",
+        &[CARGO, ("src/big/a.rs", &half), ("src/big/b.rs", &half)],
+    );
+    run(&repo, "package-size-rust", &ArchitectureConfig::default()).len()
+}
+
+fn bulk_fetch_rust() -> usize {
+    per_file(
+        "bulk-fetch-linear-scan-rust",
+        "fn f(id: u64) { let xs = list_users(); xs.iter().find(|u| u.id == id); }\n",
+    )
+}
+
+fn table_driven_rust() -> usize {
+    let case = |n: &str| format!("#[test]\nfn {n}() {{\n    assert_eq!(parse(\"{n}\"), 1);\n}}\n");
+    per_file(
+        "table-driven-test-candidate-rust",
+        &[case("a"), case("b"), case("c")].concat(),
+    )
+}
+
+/// Ranked files when `a.rs` (complex) outranks `b.rs` on equal churn, else 0.
+fn hotspots() -> usize {
+    let complex = format!("fn a(x: bool) {{\n{}}}\n", "    if x {}\n".repeat(5));
+    let repo = TempRepo::new(
+        "rust-parity-hotspots",
+        &[("src/a.rs", &complex), ("src/b.rs", "fn b() {}\n")],
+    );
+    let git = |args: &[&str]| {
+        let mut command = crate::git_cmd::git_command(repo.root());
+        command
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+            .args(args);
+        let output = crate::git_cmd::bounded_output(command, std::time::Duration::from_secs(30))
+            .expect("git runs");
+        assert!(output.status.success(), "git {args:?}");
+    };
+    git(&["init", "-q"]);
+    git(&["add", "src"]);
+    git(&["commit", "-q", "-m", "init"]);
+    let ranked = crate::hotspots::analyze(repo.root(), 100, 10, false, &[]).expect("analyzes");
+    match ranked.first() {
+        Some(top) if top.file == "src/a.rs" => ranked.len(),
+        _ => 0,
+    }
+}
+
+fn model_check(name: &str, src: &str) -> usize {
+    let repo = TempRepo::new("rust-parity-model", &[CARGO, ("src/lib.rs", src)]);
+    run(&repo, name, &ArchitectureConfig::default()).len()
+}
+
+fn parameter_object_rust() -> usize {
+    model_check(
+        "parameter-object-rust",
+        "fn a(x: u32, y: u32) {}\nfn b(x: u32, y: u32) {}\nfn c(x: u32, y: u32) {}\n",
+    )
+}
+
+fn pull_up_method_rust() -> usize {
+    let imp = |ty: &str| {
+        format!(
+            "pub struct {ty};\nimpl Shape for {ty} {{\n    fn name(&self) -> String {{\n        let base = \"x\";\n        base.to_string()\n    }}\n}}\n"
+        )
+    };
+    let src = format!(
+        "pub trait Shape {{ fn name(&self) -> String; }}\n{}{}",
+        imp("A"),
+        imp("B")
+    );
+    model_check("pull-up-method-rust", &src)
+}
+
+fn extract_superclass_rust() -> usize {
+    let ty = |ty: &str| {
+        let methods: String = [("a", "x"), ("b", "y"), ("c", "x"), ("d", "y")]
+            .iter()
+            .map(|(m, f)| format!("    pub fn {m}(&self) -> u8 {{ self.{f} }}\n"))
+            .collect();
+        format!("pub struct {ty} {{ x: u8, y: u8 }}\nimpl {ty} {{\n{methods}}}\n")
+    };
+    model_check(
+        "extract-superclass-rust",
+        &format!("{}{}", ty("A"), ty("B")),
+    )
+}
+
+fn god_class() -> usize {
+    let branches = "if o.a > 0 {} ".repeat(12);
+    let methods: String = ["a", "b", "c", "d"]
+        .iter()
+        .map(|n| {
+            format!("    pub fn m{n}(&self, o: &Other) -> u8 {{ {branches}self.{n} + o.a + o.b + o.c + o.d + o.e + o.f }}\n")
+        })
+        .collect();
+    let src = format!(
+        "pub struct Other {{ pub a: u8, pub b: u8, pub c: u8, pub d: u8, pub e: u8, pub f: u8 }}\npub struct G {{ a: u8, b: u8, c: u8, d: u8 }}\nimpl G {{\n{methods}}}\n"
+    );
+    model_check("god-class", &src)
 }

@@ -1,5 +1,9 @@
 # test-no-assertion-rust: backtest and known false positives
 
+**Opt-in (off by default)**: enable with `kibitzer check enable test-no-assertion-rust`. It shipped default-on in
+Epic 1 and was demoted on 2026-12-22 under ADR-006 (n >= 30 across >= 2 repos, Wilson 95% upper
+bound <= 40%): 1 false of 24 findings; the sample is under 30.
+
 Advisory, `**/*.rs`. Reuses the `test-no-assertion` checker with the Rust `TestCodeProfile`
 (`src/test_code/rust.rs`): flags a `#[test]` / `#[tokio::test]` fn whose body and same-file
 helpers contain no assertion macro or call. `#[ignore]`, `#[should_panic]` and snapshot macros

@@ -4297,8 +4297,11 @@ mod tests {
                 line_for(&lines, "go-blank-imports")
                     .starts_with("go-blank-imports: Not applicable for Rust (reason: ")
             );
-            let planned = line_for(&lines, "lcom");
-            assert!(planned.starts_with("lcom: Planned (see #"), "{planned}");
+            let planned = line_for(&lines, "go-encapsulate-variable");
+            assert!(
+                planned.starts_with("go-encapsulate-variable: Planned-unapproved (see #"),
+                "{planned}"
+            );
             assert!(line_for(&lines, "feature-envy").contains("Planned-unapproved (see #"));
             assert!(
                 lines

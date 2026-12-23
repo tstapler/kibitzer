@@ -3,15 +3,17 @@
 //! its methods' accessed field *names* (field ids embed the owning type, so ids from two
 //! types never match), compared by Jaccard (`crate::jaccard`).
 //!
-//! Go-only (field-access data is Go-only) and same-package only. Noise guards beyond the
+//! Same-package only. Rust is the opt-in `extract-superclass-rust`: a trait cannot hold
+//! fields, so the Rust advice is a shared struct. Noise guards beyond the
 //! stated threshold: at least [`MIN_SHARED_FIELDS`] shared field names, test/fixture files
 //! and same-named build-tag variants skipped, and at most [`MAX_FINDINGS_PER_PACKAGE`]
 //! findings per package, highest similarity first.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use crate::arch_model::{ArchModel, PackageNode, SymbolKind};
+use crate::arch_model::{ArchModel, PackageNode, SymbolKind, SymbolNode};
 use crate::architecture_checks::{ArchFinding, ArchModelChecker};
+use crate::checkers::rust_errors::{FindingParts, MessageBuilder};
 use crate::config::ArchitectureConfig;
 use crate::hierarchy_checks::{is_ignorable_symbol, methods_of};
 use crate::jaccard::jaccard;
@@ -24,6 +26,9 @@ const MAX_FINDINGS_PER_PACKAGE: usize = 3;
 const MIN_METHODS_WITH_FIELD_ACCESS: usize = 4;
 
 pub struct ExtractSuperclassChecker;
+pub struct ExtractSuperclassRustChecker;
+
+const RUST_NAME: &str = "extract-superclass-rust";
 
 struct TypeFields<'a> {
     name: &'a str,
@@ -53,19 +58,53 @@ impl ArchModelChecker for ExtractSuperclassChecker {
                 ]
             })
             .collect();
-        let mut accesses: AccessIndex = HashMap::new();
-        for a in &model.field_accesses {
-            accesses
-                .entry(a.from.as_str())
-                .or_default()
-                .push(a.to.as_str());
-        }
+        let accesses = access_index(model);
         model
             .packages
             .values()
-            .flat_map(|pkg| findings_for_package(model, pkg, &accesses, &related))
+            .flat_map(|pkg| {
+                let types = type_fields(model, pkg, &accesses);
+                similar_types(&types, &related)
+                    .iter()
+                    .map(|hit| render_finding(&pkg.path, hit))
+                    .collect::<Vec<_>>()
+            })
             .collect()
     }
+}
+
+impl ArchModelChecker for ExtractSuperclassRustChecker {
+    fn name(&self) -> &str {
+        RUST_NAME
+    }
+
+    fn needs_private_symbols(&self) -> bool {
+        true
+    }
+
+    fn check(&self, model: &ArchModel, _config: &ArchitectureConfig) -> Vec<ArchFinding> {
+        let accesses = access_index(model);
+        let mut messages = MessageBuilder::default();
+        let mut findings = Vec::new();
+        for pkg in model.packages.values() {
+            let types = rust_type_fields(model, pkg, &accesses);
+            for hit in similar_types(&types, &HashSet::new()) {
+                findings.push(render_rust_finding(&mut messages, &hit));
+            }
+        }
+        findings
+    }
+}
+
+fn access_index(model: &ArchModel) -> AccessIndex<'_> {
+    let mut accesses = AccessIndex::new();
+    for a in &model.field_accesses {
+        accesses
+            .entry(a.from.as_str())
+            .or_default()
+            .push(a.to.as_str());
+    }
+    accesses
 }
 
 fn type_fields<'a>(
@@ -78,40 +117,75 @@ fn type_fields<'a>(
         .iter()
         .filter(|s| s.kind == SymbolKind::Type && !is_ignorable_symbol(model, s))
         .filter_map(|ty| {
-            let per_method: Vec<&Vec<&str>> = methods_of(model, pkg, &ty.name)
+            let methods = methods_of(model, pkg, &ty.name)
                 .into_iter()
-                .filter(|m| m.file.extension().is_some_and(|e| e == "go"))
-                .filter_map(|m| accesses.get(m.id.as_str()))
-                .collect();
-            if per_method.len() < MIN_METHODS_WITH_FIELD_ACCESS {
-                return None;
-            }
-            let fields = per_method
-                .into_iter()
-                .flatten()
-                .map(|id| id.rsplit_once('.').map_or(*id, |(_, name)| name))
-                .collect();
-            Some(TypeFields {
-                name: &ty.name,
-                id: &ty.id,
-                file: &ty.file,
-                line: ty.line,
-                fields,
-            })
+                .filter(|m| m.file.extension().is_some_and(|e| e == "go"));
+            fields_of_type(ty, methods, accesses)
         })
         .collect();
     out.sort_by(|a, b| a.name.cmp(b.name));
     out
 }
 
-fn findings_for_package(
-    model: &ArchModel,
-    pkg: &PackageNode,
-    accesses: &AccessIndex,
+fn rust_type_fields<'a>(
+    model: &'a ArchModel,
+    pkg: &'a PackageNode,
+    accesses: &AccessIndex<'a>,
+) -> Vec<TypeFields<'a>> {
+    let methods = crate::rust_cohesion::inherent_methods(model, pkg);
+    let mut out: Vec<TypeFields> = pkg
+        .symbols
+        .iter()
+        .filter(|s| s.kind == SymbolKind::Type && s.file.extension().is_some_and(|e| e == "rs"))
+        .filter(|s| !is_ignorable_symbol(model, s))
+        .filter_map(|ty| {
+            let mine = methods.get(ty.name.as_str())?;
+            fields_of_type(ty, mine.iter().copied(), accesses)
+        })
+        .collect();
+    out.sort_by(|a, b| a.name.cmp(b.name));
+    out
+}
+
+/// `None` unless enough of `methods` touch fields for the field set to mean something.
+fn fields_of_type<'a>(
+    ty: &'a SymbolNode,
+    methods: impl Iterator<Item = &'a SymbolNode>,
+    accesses: &AccessIndex<'a>,
+) -> Option<TypeFields<'a>> {
+    let per_method: Vec<&Vec<&str>> = methods
+        .filter_map(|m| accesses.get(m.id.as_str()))
+        .collect();
+    if per_method.len() < MIN_METHODS_WITH_FIELD_ACCESS {
+        return None;
+    }
+    let fields = per_method
+        .into_iter()
+        .flatten()
+        .map(|id| id.rsplit_once('.').map_or(*id, |(_, name)| name))
+        .collect();
+    Some(TypeFields {
+        name: &ty.name,
+        id: &ty.id,
+        file: &ty.file,
+        line: ty.line,
+        fields,
+    })
+}
+
+struct Hit<'t, 'a> {
+    similarity: f64,
+    a: &'t TypeFields<'a>,
+    b: &'t TypeFields<'a>,
+    shared: BTreeSet<&'a str>,
+}
+
+/// The package's most similar unrelated type pairs, best first.
+fn similar_types<'t, 'a>(
+    types: &'t [TypeFields<'a>],
     related: &HashSet<(&str, &str)>,
-) -> Vec<ArchFinding> {
-    let types = type_fields(model, pkg, accesses);
-    let mut hits: Vec<(f64, &TypeFields, &TypeFields, BTreeSet<&str>)> = Vec::new();
+) -> Vec<Hit<'t, 'a>> {
+    let mut hits = Vec::new();
     for (i, a) in types.iter().enumerate() {
         for b in &types[i + 1..] {
             // Same name in one package = build-tag variants of one type, not two types.
@@ -130,29 +204,61 @@ fn findings_for_package(
             if shared.len() < MIN_SHARED_FIELDS {
                 continue;
             }
-            let sim = jaccard(&a.fields, &b.fields);
-            if sim >= EXTRACT_SUPERCLASS_THRESHOLD {
-                hits.push((sim, a, b, shared));
+            let similarity = jaccard(&a.fields, &b.fields);
+            if similarity >= EXTRACT_SUPERCLASS_THRESHOLD {
+                hits.push(Hit {
+                    similarity,
+                    a,
+                    b,
+                    shared,
+                });
             }
         }
     }
     hits.sort_by(|x, y| {
-        y.0.total_cmp(&x.0)
-            .then_with(|| (x.1.name, x.2.name).cmp(&(y.1.name, y.2.name)))
+        y.similarity
+            .total_cmp(&x.similarity)
+            .then_with(|| (x.a.name, x.b.name).cmp(&(y.a.name, y.b.name)))
     });
-    hits.into_iter()
-        .take(MAX_FINDINGS_PER_PACKAGE)
-        .map(|(sim, a, b, shared)| render_finding(&pkg.path, sim, a, b, &shared))
-        .collect()
+    hits.truncate(MAX_FINDINGS_PER_PACKAGE);
+    hits
 }
 
-fn render_finding(
-    pkg_path: &str,
-    sim: f64,
-    a: &TypeFields,
-    b: &TypeFields,
-    shared: &BTreeSet<&str>,
-) -> ArchFinding {
+fn render_rust_finding(messages: &mut MessageBuilder, hit: &Hit) -> ArchFinding {
+    let Hit {
+        similarity,
+        a,
+        b,
+        shared,
+    } = hit;
+    ArchFinding {
+        related_files: Vec::new(),
+        file: Some(a.file.to_path_buf()),
+        line: Some(a.line),
+        message: messages.build(&FindingParts {
+            check: RUST_NAME,
+            symbol: a.name,
+            line: a.line,
+            problem: &format!(
+                "shares {:.0}% of its accessed fields with `{}` ({})",
+                similarity * 100.0,
+                b.name,
+                shared.iter().copied().collect::<Vec<_>>().join(", ")
+            ),
+            fix: "move the shared fields into a struct both types embed",
+        }),
+        severity_override: None,
+        operation: None,
+    }
+}
+
+fn render_finding(pkg_path: &str, hit: &Hit) -> ArchFinding {
+    let Hit {
+        similarity,
+        a,
+        b,
+        shared,
+    } = hit;
     ArchFinding {
         related_files: Vec::new(),
         file: Some(a.file.to_path_buf()),
@@ -163,11 +269,93 @@ fn render_finding(
              common superclass (Fowler, Extract Superclass)",
             a.name,
             b.name,
-            sim * 100.0,
+            similarity * 100.0,
             shared.iter().copied().collect::<Vec<_>>().join(", ")
         ),
         severity_override: None,
         operation: None,
+    }
+}
+
+#[cfg(test)]
+mod rust_tests {
+    use super::*;
+
+    fn run_rust(src: &str) -> Vec<ArchFinding> {
+        let files = [
+            ("Cargo.toml", "[package]\nname = \"app\"\n"),
+            ("src/lib.rs", src),
+        ];
+        let repo = crate::test_support::TempRepo::new("extract-superclass-rust", &files);
+        repo.run_registry_entry(RUST_NAME, &ArchitectureConfig::default())
+            .expect("runs")
+    }
+
+    /// `struct name` with one `head` method per entry of `uses`, reading that field.
+    fn rust_type(name: &str, head: &str, uses: &[&str]) -> String {
+        let methods: String = uses
+            .iter()
+            .enumerate()
+            .map(|(i, f)| format!("    fn m{i}(&self) -> u8 {{ self.{f} }}\n"))
+            .collect();
+        format!("struct {name} {{ x: u8, y: u8, z: u8, w: u8 }}\n{head} {name} {{\n{methods}}}\n")
+    }
+
+    #[test]
+    fn extract_superclass_rust_sees_private_types_and_stays_silent_on_near_misses() {
+        let pair = |a: &[&str], b: &[&str]| {
+            run_rust(&format!(
+                "{}{}",
+                rust_type("A", "impl", a),
+                rust_type("B", "impl", b)
+            ))
+        };
+        let xy = ["x", "y", "x", "y"];
+        assert_eq!(pair(&xy, &xy).len(), 1, "control");
+        assert!(
+            pair(&xy, &["z", "w", "z", "w"]).is_empty(),
+            "disjoint fields"
+        );
+        assert!(pair(&["x"; 4], &["x"; 4]).is_empty(), "one shared field");
+        assert!(pair(&xy[..3], &xy[..3]).is_empty(), "three methods");
+        let traits = |name: &str| {
+            let decl: String = (0..4).map(|i| format!("fn m{i}(&self) -> u8; ")).collect();
+            format!(
+                "trait T{name} {{ {decl}}}\n{}",
+                rust_type(name, &format!("impl T{name} for"), &xy)
+            )
+        };
+        let in_traits = run_rust(&format!("{}{}", traits("A"), traits("B")));
+        assert!(in_traits.is_empty(), "trait-impl methods: {in_traits:?}");
+    }
+
+    #[test]
+    fn extract_superclass_rust_fires_only_under_its_own_name() {
+        let ty = |name: &str| {
+            format!(
+                "pub struct {name} {{ x: u8, y: u8 }}\nimpl {name} {{\n    pub fn a(&self) -> u8 {{ self.x }}\n    pub fn b(&self) -> u8 {{ self.y }}\n    pub fn c(&self) -> u8 {{ self.x }}\n    pub fn d(&self) -> u8 {{ self.y }}\n}}\n"
+            )
+        };
+        let src = format!("{}{}", ty("A"), ty("B"));
+        let repo = crate::test_support::TempRepo::new(
+            "extract-superclass-rust",
+            &[
+                ("Cargo.toml", "[package]\nname = \"app\"\n"),
+                ("src/lib.rs", &src),
+            ],
+        );
+        let config = ArchitectureConfig::default();
+        let found = repo.run_registry_entry(RUST_NAME, &config).expect("runs");
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(
+            found[0]
+                .message
+                .starts_with("extract-superclass-rust: A (line 1)")
+        );
+        let default = repo
+            .run_registry_entry("extract-superclass", &config)
+            .expect("runs");
+        assert!(default.is_empty(), "{default:?}");
     }
 }
 

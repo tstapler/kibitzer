@@ -1,5 +1,9 @@
 # rust-error-context: backtest and known false positives
 
+**Opt-in (off by default)**: enable with `kibitzer check enable rust-error-context`. It shipped default-on in
+Epic 1 and was demoted on 2026-12-22 under ADR-006 (n >= 30 across >= 2 repos, Wilson 95% upper
+bound <= 40%): 0 false of 13 findings; the sample is under 30.
+
 Advisory, `**/*.rs`. Flags a `?` inside an anyhow-returning function when the operand is a
 call to a well-known foreign fallible API (file/IO, parsing, process, network, or a path under `std::`, `serde_json::`, `toml::`,
 `serde_yaml::`, `tokio::fs::`, `tokio::process::`) and the chain does not end in `.context(..)`, `.with_context(..)`,

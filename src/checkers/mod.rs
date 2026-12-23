@@ -1,5 +1,6 @@
 pub mod ai_vocabulary_density;
 pub mod api_compat;
+pub mod bulk_fetch_linear_scan_rust;
 pub mod claude_skill_common;
 pub mod claude_skill_dangling_symlink;
 pub mod claude_skill_frontmatter;
@@ -30,6 +31,7 @@ pub mod java_error_context;
 pub mod java_ignored_error;
 pub mod java_lost_exception_cause;
 pub mod java_swallowed_interrupt;
+pub mod lost_error_cause_rust;
 mod magic_literal_context;
 pub mod markdown_link_integrity;
 pub mod paragraph_breaks;
@@ -51,6 +53,7 @@ pub mod sentinel_return_rust;
 pub mod sentinel_return_typescript;
 pub mod split_loop;
 pub mod split_loop_rust;
+pub mod table_driven_test_rust;
 pub mod test_no_assertion;
 
 /// True for common test-file naming conventions across supported languages. Expects a

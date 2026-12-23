@@ -16,8 +16,30 @@ pub(super) fn strip_await(mut node: Node) -> Node {
 
 /// Last path or method segment of callee text (`a::b::f` / `x.send` / `f::<T>` -> `f`/`send`/`f`).
 pub(super) fn callee_last_segment(callee: &str) -> &str {
-    let last = callee.rsplit(['.', ':']).next().unwrap_or(callee);
+    let path = strip_turbofish(callee);
+    let last = path.rsplit(['.', ':']).next().unwrap_or(path);
     last.split('<').next().unwrap_or(last)
+}
+
+/// Drops a trailing `::<..>`, whose arguments may themselves contain `.`, `:` or `->`.
+fn strip_turbofish(callee: &str) -> &str {
+    if !callee.ends_with('>') {
+        return callee;
+    }
+    let mut depth = 0usize;
+    for (i, c) in callee.char_indices().rev() {
+        match c {
+            '>' if !callee[..i].ends_with('-') => depth += 1,
+            '<' if depth > 0 => {
+                depth -= 1;
+                if depth == 0 {
+                    return callee[..i].trim_end_matches(':');
+                }
+            }
+            _ => {}
+        }
+    }
+    callee
 }
 
 /// Longest quoted snippet of source a finding message embeds.
@@ -130,5 +152,25 @@ pub(super) fn one_line(s: &str, max: usize) -> String {
     match one.char_indices().nth(max) {
         Some((i, _)) => format!("{}…", &one[..i]),
         None => one,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn callee_last_segment_drops_turbofish_arguments() {
+        for (callee, want) in [
+            ("a::b::f", "f"),
+            ("x.send", "send"),
+            ("f::<T>", "f"),
+            ("a.downcast::<T>", "downcast"),
+            ("s.parse::<std::net::IpAddr>", "parse"),
+            ("x.collect::<Vec<fn() -> u8>>", "collect"),
+            ("Vec::<u8>::new", "new"),
+        ] {
+            assert_eq!(callee_last_segment(callee), want, "{callee}");
+        }
     }
 }

@@ -18,7 +18,7 @@ A Rust project gets these checks with no configuration, because their scope incl
 - `comment-quality-rust`: comments that restate code, marketing language, commented-out code.
 - `duplicate-code` and `duplicate-code-cross-file`: repeated function bodies, in one file or across files.
 - `inline-ignore`: malformed or unknown `kibitzer:ignore` directives.
-- `primitive-obsession-rust`, `file-complexity-rust`, `sentinel-return-rust`, `rust-ignored-error`, `rust-error-context`, `split-loop-rust` and `test-no-assertion-rust`: the Rust ports of the Go checks of the same family.
+- `file-complexity-rust` and `rust-ignored-error`: the Rust ports of the Go checks of the same family.
 - `api-compat-rust`: breaking changes to public Rust API between a file's base and edited version.
 
 <a id="opt-in"></a>
@@ -62,6 +62,156 @@ registry and compared with this page by a test, so it cannot drift:
     {
       "name": "duplicate-code-fuzzy",
       "checker": "duplicate-code-fuzzy",
+      "severity": "advisory",
+      "scope": [
+        "**/*.rs"
+      ]
+    }
+  ]
+}
+```
+
+#### `split-loop-rust`
+
+```json
+{
+  "checks": [
+    {
+      "name": "split-loop-rust",
+      "checker": "split-loop-rust",
+      "severity": "advisory",
+      "scope": [
+        "**/*.rs"
+      ]
+    }
+  ]
+}
+```
+
+#### `primitive-obsession-rust`
+
+```json
+{
+  "checks": [
+    {
+      "name": "primitive-obsession-rust",
+      "checker": "primitive-obsession-rust",
+      "severity": "advisory",
+      "scope": [
+        "**/*.rs"
+      ]
+    }
+  ]
+}
+```
+
+#### `sentinel-return-rust`
+
+```json
+{
+  "checks": [
+    {
+      "name": "sentinel-return-rust",
+      "checker": "sentinel-return-rust",
+      "severity": "advisory",
+      "scope": [
+        "**/*.rs"
+      ]
+    }
+  ]
+}
+```
+
+#### `rust-error-context`
+
+```json
+{
+  "checks": [
+    {
+      "name": "rust-error-context",
+      "checker": "rust-error-context",
+      "severity": "advisory",
+      "scope": [
+        "**/*.rs"
+      ]
+    }
+  ]
+}
+```
+
+#### `test-no-assertion-rust`
+
+```json
+{
+  "checks": [
+    {
+      "name": "test-no-assertion-rust",
+      "checker": "test-no-assertion-rust",
+      "severity": "advisory",
+      "scope": [
+        "**/*.rs"
+      ]
+    }
+  ]
+}
+```
+
+#### `lost-error-cause-rust`
+
+```json
+{
+  "checks": [
+    {
+      "name": "lost-error-cause-rust",
+      "checker": "lost-error-cause-rust",
+      "severity": "advisory",
+      "scope": [
+        "**/*.rs"
+      ]
+    }
+  ]
+}
+```
+
+#### `package-size-rust`
+
+```json
+{
+  "checks": [
+    {
+      "name": "package-size-rust",
+      "architecture_checker": "package-size-rust",
+      "severity": "advisory"
+    }
+  ]
+}
+```
+
+#### `table-driven-test-candidate-rust`
+
+```json
+{
+  "checks": [
+    {
+      "name": "table-driven-test-candidate-rust",
+      "checker": "table-driven-test-candidate-rust",
+      "severity": "advisory",
+      "scope": [
+        "**/*.rs"
+      ]
+    }
+  ]
+}
+```
+
+#### `bulk-fetch-linear-scan-rust`
+
+```json
+{
+  "checks": [
+    {
+      "name": "bulk-fetch-linear-scan-rust",
+      "checker": "bulk-fetch-linear-scan-rust",
       "severity": "advisory",
       "scope": [
         "**/*.rs"
@@ -186,6 +336,62 @@ a module may import only later layers. Rust modules match by `::` segment.
 }
 ```
 
+#### `god-class`
+
+```json
+{
+  "checks": [
+    {
+      "name": "god-class",
+      "architecture_checker": "god-class",
+      "severity": "advisory"
+    }
+  ]
+}
+```
+
+#### `extract-superclass-rust`
+
+```json
+{
+  "checks": [
+    {
+      "name": "extract-superclass-rust",
+      "architecture_checker": "extract-superclass-rust",
+      "severity": "advisory"
+    }
+  ]
+}
+```
+
+#### `parameter-object-rust`
+
+```json
+{
+  "checks": [
+    {
+      "name": "parameter-object-rust",
+      "architecture_checker": "parameter-object-rust",
+      "severity": "advisory"
+    }
+  ]
+}
+```
+
+#### `pull-up-method-rust`
+
+```json
+{
+  "checks": [
+    {
+      "name": "pull-up-method-rust",
+      "architecture_checker": "pull-up-method-rust",
+      "severity": "advisory"
+    }
+  ]
+}
+```
+
 ## Where the notes appear
 
 The `note:` and `warning:` lines travel on the same channel as the findings on every path:
@@ -204,11 +410,12 @@ general error at an absolute URL, since a repo-relative path does not resolve fo
 install). For example (one line):
 
 ```text
-note: Rust: 6 checks ran on 1 file (inline-ignore, duplicate-code, ...), 9 findings; 9 opt-in checks (architecture, duplicate-code) available but off (enable: kibitzer check enable <name>); all Rust checks: kibitzer check list --language rust; false positive? ignore one site: kibitzer:ignore <rule> -- <why>; report a general error: https://github.com/tstapler/kibitzer/blob/master/docs/reporting-false-positives.md
+note: Rust: 6 checks ran on 1 file (inline-ignore, duplicate-code, ...), 9 findings; 9 opt-in checks available but off (enable: kibitzer check enable <name>); all Rust checks: kibitzer check list --language rust; false positive? ignore one site: kibitzer:ignore <rule> -- <why>; report a general error: https://github.com/tstapler/kibitzer/blob/master/docs/reporting-false-positives.md
 ```
 
-"N opt-in checks (architecture, duplicate-code) available but off" is a count of checks you
-could turn on, not findings; every opt-in row is an architecture check or `duplicate-code-fuzzy`.
+"N opt-in checks available but off" is a count of checks you
+could turn on, not findings; an opt-in row is an
+architecture check or a per-file check such as `duplicate-code-fuzzy`.
 Once you enable an opt-in check, it is listed as `enabled opt-in: <name> (<outcome>)`, where the
 outcome is `ran, N findings` (it ran and found N), or `did not run: <reason>` (for example
 `no layers declared; declare architecture.layers in .kibitzer/inspect.json, see <url>` for
@@ -246,8 +453,8 @@ was not measured on a large repo.
 ## Notes wording
 
 The `note:` line is checked with fresh readers, each shown one real line and asked what it
-means and what to do next. The wording constants in `src/rust_parity/coverage.rs` are
-PROVISIONAL until the formal gate (Task 1.9f) passes.
+means and what to do next. The owner accepted the wording in `src/rust_parity/coverage.rs`
+as passing the formal gate (Task 1.9f) on 2026-12-22.
 
 - Round 1 (3 readers): P1 and P2 passed, P3 0 of 3, P4 half. Caused: naming the checks that
   ran, spelling out "available but off" so the opt-in count is not read as findings, a
@@ -293,17 +500,16 @@ PROVISIONAL until the formal gate (Task 1.9f) passes.
 - Round 4 (3 fresh readers, wording after the round 3 changes): all three passed P1-P4. This
   is the last round run.
 
-What has been run, and what has not (recorded without declaring the gate passed):
+What has been run:
 
 - Run: rounds 1 to 4, each with fresh agents shown the real formatter output; round 4 passed
   P1-P4 for all three readers. The gate needs four reviewers, three fresh agents and the owner.
-- Not run: the OWNER READ of the current wording. Until the owner has read and answered
-  P1-P4, the formal gate (Task 1.9f) has NOT passed, and the wording constants stay
-  provisional. The literal-string pin tests (`summary_wording_should_MatchPinnedText_When_ConstantsRead`,
-  `doc_legend_should_EqualLabelConstants_When_Rendered`, both in `src/rust_parity/wording_pins.rs`) exist so a wording change edits the
-  constant and its pin together; they do not mean the wording is approved.
+- Owner: accepted the current wording as passing on 2026-12-22. No separate P1-P4 answers were
+  recorded. The literal-string pin tests (`summary_wording_should_MatchPinnedText_When_ConstantsRead`,
+  `doc_legend_should_EqualLabelConstants_When_Rendered`, both in `src/rust_parity/wording_pins.rs`) make a
+  wording change edit the constant and its pin together.
 - Dependencies of the gate script: built are Tasks 1.8b, 1.8c, 1.8e, 1.8f, 1.8g, 1.9c, 1.9e
-  and 1.9g, and the "Walkthrough" section of this page that the gate's end-to-end script follows.
+  and 1.9g, plus the [Walkthrough](#walkthrough) the gate's end-to-end script follows.
 - Reader material is rebuilt from the current binary on demand (ripgrep `crates/core/main.rs`,
   default and layering-enabled config, `kibitzer check list --language rust`, `kibitzer explain rust`);
   keep it complete, since an earlier truncated copy misled readers.
@@ -325,24 +531,38 @@ Which to use: `kibitzer:ignore` when this one site is acceptable; `report_false_
 the check is wrong in general (the report feeds the false-positive docs and does not silence
 anything); `disabled` only when you never want the check.
 
-Model-level checks (`parameter-object`, `pull-up-method`, and the Epic 7 checks `lcom`,
-`god-class`, `extract-superclass`) keep one name for every language, so Rust cannot be
-disabled independently of Go for them by `check disable --rust`. A `scope` entry such as
-`"!**/*.rs"` on the check does skip Rust (findings in excluded files are dropped); a
-`kibitzer:ignore` comment is still reported as an unknown rule for them. Details in
-`docs/suppressing-checks.md`, "Whole-repo model checks and `scope`".
+Whole-repo model checks cannot take `kibitzer:ignore` (a comment is reported as an unknown
+rule). The Rust opt-ins `parameter-object-rust`, `pull-up-method-rust` and
+`extract-superclass-rust` have their own names, so `kibitzer check disable <name>` turns off the
+Rust side alone. `god-class` keeps one name for every language, so Rust cannot be disabled
+independently of Go with `check disable --rust`; a `scope` entry such as `"!**/*.rs"` skips Rust
+(findings in excluded files are dropped). Details in `docs/suppressing-checks.md`, "Whole-repo
+model checks and `scope`".
 
 ## Walkthrough
 
-1. Edit a `.rs` file. The hook prints findings, then one `note: Rust: ...` line saying what ran
-   and what is off.
-2. See every Rust check and its state: `kibitzer check list --language rust`.
-3. Read why a check fired and how to fix it: `kibitzer explain <check>` (or `kibitzer explain rust`
-   for the label overview).
-4. Turn on an opt-in check: `kibitzer check enable <name>`.
-5. Silence one acceptable site with a `kibitzer:ignore <rule> -- <why>` comment above the line.
-   If the check is wrong in general, call `report_false_positive` instead of suppressing it.
-6. Never want a check: add its name to `disabled` in `.kibitzer/inspect.json`.
+One finding, from first sight to a decision. The commands were run on a one-file crate whose
+function nests six `if`s.
+
+1. **Run.** `kibitzer run .` prints the finding, the `note:` line and a `hint:` line:
+
+   ```text
+   [advisory] ./src/lib.rs — syntax-rules-rust: ./src/lib.rs:1: [deep-nesting] body nests 6 levels deep (over 4) — ...
+   note: Rust: 14 checks ran on 1 file (syntax-rules-rust, +13 more ran with no findings), 1 findings; 9 opt-in checks available but off (enable: kibitzer check enable <name>); all Rust checks: kibitzer check list --language rust
+   ```
+
+   Zero findings means the checks that ran found nothing, not that the code is free of design smells.
+
+2. **See what was and was not checked.** `kibitzer check list --language rust` prints a status per
+   check ([Status legend](#status-legend)). `kibitzer explain rust` explains the counts.
+3. **Read about the check.** `kibitzer explain syntax-rules-rust` shows its status and how to suppress it.
+4. **Fix it, or decide.**
+   - This site is acceptable: add `// kibitzer:ignore deep-nesting -- <why>` above the flagged
+     line. The next run reports `1 finding suppressed inline`.
+   - The check is wrong in general: report it (`docs/reporting-false-positives.md`).
+   - This repo never wants it: `kibitzer check disable syntax-rules-rust` (`--dry-run` previews the edit).
+5. **Get more coverage.** `kibitzer check enable <name>` turns on a check listed as
+   `Opt-in (off by default)`, for example `layering`.
 
 ## Status legend
 
@@ -379,6 +599,7 @@ compares this table with the constants in `src/rust_parity/coverage.rs`.
 - [Features](#features)
 - [Mapping table](#mapping-table)
 - [type_edges consumer audit](#type_edges-consumer-audit)
+- [field_accesses consumer audit](#field_accesses-consumer-audit)
 - [What changed](#what-changed)
 
 ## Default checks
@@ -390,38 +611,38 @@ that still needs the owner's approval.
 |---|---|---|---|
 | `inline-ignore` | Supported |  | n/a |
 | `markdown-link-integrity` | Not applicable for Rust | (reason: Checks Markdown documentation rather than source code, so there is no Rust-specific version.) | n/a |
-| `primitive-obsession` | Supported |  | n/a |
+| `primitive-obsession` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `file-complexity` | Supported |  | n/a |
 | `duplicate-code` | Supported |  | n/a |
 | `duplicate-code-cross-file` | Supported |  | n/a |
 | `remove-subclass` | Not applicable for Rust | (reason: Rust has no class inheritance; traits cannot carry fields or constructors, so there is no hierarchy to refactor.) | n/a |
-| `extract-superclass` | Planned | (see #216) | n/a |
+| `extract-superclass` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `collapse-hierarchy` | Not applicable for Rust | (reason: Rust has no class inheritance; traits cannot carry fields or constructors, so there is no hierarchy to refactor.) | n/a |
 | `push-down-method` | Not applicable for Rust | (reason: Trait methods cannot be pushed down into implementors the way class methods move to subclasses.) | n/a |
 | `push-down-field` | Not applicable for Rust | (reason: Rust has no class inheritance; traits cannot carry fields or constructors, so there is no hierarchy to refactor.) | n/a |
-| `pull-up-method` | Planned | (see #217) | n/a |
+| `pull-up-method` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `pull-up-constructor-body` | Not applicable for Rust | (reason: Rust has no class inheritance; traits cannot carry fields or constructors, so there is no hierarchy to refactor.) | n/a |
 | `pull-up-field` | Not applicable for Rust | (reason: Rust has no class inheritance; traits cannot carry fields or constructors, so there is no hierarchy to refactor.) | n/a |
 | `go-blank-imports` | Not applicable for Rust | (reason: Rust has no blank-import pitfall; `use x as _` is the required form for trait-only imports.) | n/a |
 | `go-ignored-error` | Supported |  | n/a |
-| `go-error-context` | Supported |  | n/a |
+| `go-error-context` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `go-type-switch-density` | Not applicable for Rust | (reason: Rust `match` is exhaustive, so the compiler already reports a missing variant instead of a density check.) | n/a |
 | `introduce-special-case` | Not applicable for Rust | (reason: Rust `Option` and `Result` combinators already are the special-case object this check suggests.) | n/a |
 | `go-encapsulate-collection` | Not applicable for Rust | (reason: The borrow checker already stops callers mutating a collection field they only hold by shared reference.) | n/a |
 | `go-encapsulate-variable` | Planned-unapproved | (see #218) | no |
 | `go-type-switch-clustering` | Not applicable for Rust | (reason: Rust `match` is exhaustive, so the compiler already reports a missing variant instead of a clustering check.) | n/a |
-| `go-bulk-fetch-linear-scan` | Planned | (see #219) | n/a |
-| `go-table-driven-test-candidate` | Planned | (see #220) | n/a |
+| `go-bulk-fetch-linear-scan` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
+| `go-table-driven-test-candidate` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `java-ignored-error` | Supported |  | n/a |
-| `java-error-context` | Supported |  | n/a |
+| `java-error-context` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `java-swallowed-interrupt` | Not applicable for Rust | (reason: Rust has no checked thread interruption, so there is no swallowed interrupt to flag.) | n/a |
-| `java-lost-exception-cause` | Planned | (see #221) | n/a |
-| `sentinel-return-java` | Supported |  | n/a |
-| `sentinel-return-kotlin` | Supported |  | n/a |
-| `sentinel-return-javascript` | Supported |  | n/a |
+| `java-lost-exception-cause` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
+| `sentinel-return-java` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
+| `sentinel-return-kotlin` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
+| `sentinel-return-javascript` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `go-file-size` | Not applicable for Rust | (reason: Applies to Go files only; Rust files use `rust-file-size`.) | n/a |
-| `go-package-size` | Planned | (see #222) | n/a |
-| `parameter-object` | Planned | (see #223) | n/a |
+| `go-package-size` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
+| `parameter-object` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `typescript-file-size` | Not applicable for Rust | (reason: Applies to TypeScript files only; Rust files use `rust-file-size`.) | n/a |
 | `tsx-file-size` | Not applicable for Rust | (reason: Applies to TSX files only; Rust files use `rust-file-size`.) | n/a |
 | `javascript-file-size` | Not applicable for Rust | (reason: Applies to JavaScript files only; Rust files use `rust-file-size`.) | n/a |
@@ -461,6 +682,10 @@ Registered checks that no default entry runs.
 | Check | Status | Detail | Owner approval |
 |---|---|---|---|
 | `duplicate-code-fuzzy` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
+| `bulk-fetch-linear-scan-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
+| `table-driven-test-candidate-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
+| `package-size-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
+| `lost-error-cause-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `import-cycles` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `instability` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `layering` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
@@ -469,8 +694,11 @@ Registered checks that no default entry runs.
 | `dip-concrete-coupling` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `content-rules` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `naming-rules` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
-| `lcom` | Planned | (see #224) | n/a |
-| `god-class` | Planned | (see #225) | n/a |
+| `lcom` | Not applicable for Rust | (reason: Shared-field cohesion does not separate responsibilities in Rust data types, newtypes, handles and facade structs: 2 of 26 prototype findings on ripgrep, deno and servo were worth acting on.) | n/a |
+| `god-class` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
+| `extract-superclass-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
+| `parameter-object-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
+| `pull-up-method-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `isp-fat-interface` | Planned-unapproved | (see #226) | no |
 | `single-call-site-delegation` | Planned-unapproved | (see #227) | no |
 | `remove-middle-man` | Planned-unapproved | (see #228) | no |
@@ -478,12 +706,12 @@ Registered checks that no default entry runs.
 | `feature-envy` | Planned-unapproved | (see #230) | no |
 | `unreferenced-private-symbol` | Not applicable for Rust | (reason: The `dead_code` rustc lint already reports unused private items.) | n/a |
 | `go-package-focus` | Not applicable for Rust | (reason: Measures Go package build cost, which has no equivalent in Cargo crates and modules.) | n/a |
-| `split-loop-go` | Supported |  | n/a |
-| `test-no-assertion-go` | Supported |  | n/a |
-| `test-no-assertion-python` | Supported |  | n/a |
-| `test-no-assertion-kotlin` | Supported |  | n/a |
-| `sentinel-return-typescript` | Supported |  | n/a |
-| `sentinel-return-python` | Supported |  | n/a |
+| `split-loop-go` | Not applicable for Rust | (reason: Applies to Go files only; Rust files use `split-loop-rust`.) | n/a |
+| `test-no-assertion-go` | Not applicable for Rust | (reason: Applies to Go files only; Rust files use `test-no-assertion-rust`.) | n/a |
+| `test-no-assertion-python` | Not applicable for Rust | (reason: Applies to Python files only; Rust files use `test-no-assertion-rust`.) | n/a |
+| `test-no-assertion-kotlin` | Not applicable for Rust | (reason: Applies to Kotlin files only; Rust files use `test-no-assertion-rust`.) | n/a |
+| `sentinel-return-typescript` | Not applicable for Rust | (reason: Applies to TypeScript files only; Rust files use `sentinel-return-rust`.) | n/a |
+| `sentinel-return-python` | Not applicable for Rust | (reason: Applies to Python files only; Rust files use `sentinel-return-rust`.) | n/a |
 | `sentence-length-uniformity` | Not applicable for Rust | (reason: Checks Markdown documentation rather than source code, so there is no Rust-specific version.) | n/a |
 | `hollow-qualifier-phrasing` | Not applicable for Rust | (reason: Checks Markdown documentation rather than source code, so there is no Rust-specific version.) | n/a |
 | `filler-phrase-density` | Not applicable for Rust | (reason: Checks Markdown documentation rather than source code, so there is no Rust-specific version.) | n/a |
@@ -501,19 +729,32 @@ count and date here).
 |---|---|---|---|
 | `list_supertypes` | Supported |  | n/a |
 | `list_subtypes` | Supported |  | n/a |
-| `hotspots` | Planned | (see #231) | n/a |
+| `hotspots` | Supported |  | n/a |
 | `list_callers` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `list_callees` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `affected` | Planned-unapproved | (see #232) | no |
 | `split-refactor-ops` | Planned-unapproved | (see #233) | no |
 | `unwrap-expect-context` | Not applicable for Rust | (reason: Unwrap and expect misuse is already covered by the clippy `unwrap_used` and `expect_used` lints.) | n/a |
-| `primitive-obsession-rust` | Supported |  | n/a |
+
+`kibitzer architecture hotspots` scores `.rs` files as revisions x summed cyclomatic complexity.
+`kibitzer hotspots <path>` is shorthand for it with the default flags.
+On a full ripgrep clone (`3e85c6c`, last 1000 non-merge commits, `--top 3 --exclude-tests`):
+
+```text
+score 34080: crates/core/flags/defs.rs (40 revisions x complexity 852)
+score 9520: crates/ignore/src/walk.rs (35 revisions x complexity 272)
+score 5848: crates/globset/src/lib.rs (34 revisions x complexity 172)
+```
+
+`crates/ignore/src/default_types.rs` has the most commits (108) but no functions, so it scores
+nothing. A shallow clone has no churn to rank.
+| `primitive-obsession-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `file-complexity-rust` | Supported |  | n/a |
-| `sentinel-return-rust` | Supported |  | n/a |
+| `sentinel-return-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `rust-ignored-error` | Supported |  | n/a |
-| `rust-error-context` | Supported |  | n/a |
-| `split-loop-rust` | Supported |  | n/a |
-| `test-no-assertion-rust` | Supported |  | n/a |
+| `rust-error-context` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
+| `split-loop-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
+| `test-no-assertion-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `api-compat-rust` | Supported |  | n/a |
 | `api-compat-go` | Not applicable for Rust | (reason: Checks that language's public API; Rust is covered by `api-compat-rust`.) | n/a |
 | `api-compat-python` | Not applicable for Rust | (reason: Checks that language's public API; Rust is covered by `api-compat-rust`.) | n/a |
@@ -530,41 +771,45 @@ check serves every language.
 | Check you know | Rust name | Availability |
 |---|---|---|
 | `inline-ignore` | same name | default |
-| `primitive-obsession` | `primitive-obsession-rust` | default |
+| `primitive-obsession` | `primitive-obsession-rust` | opt-in |
 | `file-complexity` | `file-complexity-rust` | default |
 | `duplicate-code` | same name | default |
 | `duplicate-code-cross-file` | same name | default |
 | `remove-subclass` | (no Rust equivalent) | not yet available |
-| `extract-superclass` | same name | not yet available |
+| `extract-superclass` | `extract-superclass-rust` | opt-in |
 | `collapse-hierarchy` | (no Rust equivalent) | not yet available |
 | `push-down-method` | (no Rust equivalent) | not yet available |
 | `push-down-field` | (no Rust equivalent) | not yet available |
-| `pull-up-method` | same name | not yet available |
+| `pull-up-method` | `pull-up-method-rust` | opt-in |
 | `pull-up-constructor-body` | (no Rust equivalent) | not yet available |
 | `pull-up-field` | (no Rust equivalent) | not yet available |
 | `go-blank-imports` | (no Rust equivalent) | not yet available |
 | `go-ignored-error` | `rust-ignored-error` | default |
-| `go-error-context` | `rust-error-context` | default |
+| `go-error-context` | `rust-error-context` | opt-in |
 | `go-type-switch-density` | (no Rust equivalent) | not yet available |
 | `introduce-special-case` | (no Rust equivalent) | not yet available |
 | `go-encapsulate-collection` | (no Rust equivalent) | not yet available |
 | `go-encapsulate-variable` | same name | not yet available |
 | `go-type-switch-clustering` | (no Rust equivalent) | not yet available |
-| `go-bulk-fetch-linear-scan` | `bulk-fetch-linear-scan-rust` | not yet available |
-| `go-table-driven-test-candidate` | same name | not yet available |
+| `go-bulk-fetch-linear-scan` | `bulk-fetch-linear-scan-rust` | opt-in |
+| `go-table-driven-test-candidate` | `table-driven-test-candidate-rust` | opt-in |
 | `java-ignored-error` | `rust-ignored-error` | default |
-| `java-error-context` | `rust-error-context` | default |
+| `java-error-context` | `rust-error-context` | opt-in |
 | `java-swallowed-interrupt` | (no Rust equivalent) | not yet available |
-| `java-lost-exception-cause` | `lost-error-cause-rust` | not yet available |
-| `sentinel-return-java` | `sentinel-return-rust` | default |
-| `sentinel-return-kotlin` | `sentinel-return-rust` | default |
-| `sentinel-return-javascript` | `sentinel-return-rust` | default |
-| `go-package-size` | `package-size-rust` | not yet available |
-| `parameter-object` | same name | not yet available |
+| `java-lost-exception-cause` | `lost-error-cause-rust` | opt-in |
+| `sentinel-return-java` | `sentinel-return-rust` | opt-in |
+| `sentinel-return-kotlin` | `sentinel-return-rust` | opt-in |
+| `sentinel-return-javascript` | `sentinel-return-rust` | opt-in |
+| `go-package-size` | `package-size-rust` | opt-in |
+| `parameter-object` | `parameter-object-rust` | opt-in |
 | `rust-file-size` | same name | default |
 | `syntax-rules-rust` | same name | default |
 | `comment-quality-rust` | same name | default |
 | `duplicate-code-fuzzy` | same name | opt-in |
+| `bulk-fetch-linear-scan-rust` | same name | opt-in |
+| `table-driven-test-candidate-rust` | same name | opt-in |
+| `package-size-rust` | same name | opt-in |
+| `lost-error-cause-rust` | same name | opt-in |
 | `import-cycles` | same name | opt-in |
 | `instability` | same name | opt-in |
 | `layering` | same name | opt-in |
@@ -573,8 +818,11 @@ check serves every language.
 | `dip-concrete-coupling` | same name | opt-in |
 | `content-rules` | same name | opt-in |
 | `naming-rules` | same name | opt-in |
-| `lcom` | same name | not yet available |
-| `god-class` | same name | not yet available |
+| `lcom` | (no Rust equivalent) | not yet available |
+| `god-class` | same name | opt-in |
+| `extract-superclass-rust` | same name | opt-in |
+| `parameter-object-rust` | same name | opt-in |
+| `pull-up-method-rust` | same name | opt-in |
 | `isp-fat-interface` | same name | not yet available |
 | `single-call-site-delegation` | same name | not yet available |
 | `remove-middle-man` | same name | not yet available |
@@ -582,19 +830,13 @@ check serves every language.
 | `feature-envy` | same name | not yet available |
 | `unreferenced-private-symbol` | (no Rust equivalent) | not yet available |
 | `go-package-focus` | (no Rust equivalent) | not yet available |
-| `split-loop-go` | `split-loop-rust` | default |
-| `test-no-assertion-go` | `test-no-assertion-rust` | default |
-| `test-no-assertion-python` | `test-no-assertion-rust` | default |
-| `test-no-assertion-kotlin` | `test-no-assertion-rust` | default |
-| `sentinel-return-typescript` | `sentinel-return-rust` | default |
-| `sentinel-return-python` | `sentinel-return-rust` | default |
-| `primitive-obsession-rust` | same name | default |
+| `primitive-obsession-rust` | same name | opt-in |
 | `file-complexity-rust` | same name | default |
-| `sentinel-return-rust` | same name | default |
+| `sentinel-return-rust` | same name | opt-in |
 | `rust-ignored-error` | same name | default |
-| `rust-error-context` | same name | default |
-| `split-loop-rust` | same name | default |
-| `test-no-assertion-rust` | same name | default |
+| `rust-error-context` | same name | opt-in |
+| `split-loop-rust` | same name | opt-in |
+| `test-no-assertion-rust` | same name | opt-in |
 | `api-compat-rust` | same name | default |
 
 ## type_edges consumer audit
@@ -614,7 +856,7 @@ model-based check with and without the edges and requires identical findings.
 | `feature_envy.rs` | inert | Reads no edges. |
 | `god_class.rs` | inert | Reads no edges. |
 | `extract_class.rs` | inert | Reads no edges. |
-| `extract_superclass.rs` | inert | Treats related types as non-candidates (suppress-only), and Rust types have no shared-field accesses yet. |
+| `extract_superclass.rs` | inert | Treats related types as non-candidates (suppress-only); the Rust name compares field accesses and reads no edges. |
 | `lsp.rs` | inert | Reads no edges. |
 | `arch_export.rs` | fires | Serializes the model, so Rust exports now include `type_edges`; Go output is unchanged. |
 | `arch_diagram.rs` | inert | Draws package edges, not type edges; Go output is unchanged. |
@@ -633,12 +875,42 @@ unique, so cross-module traits with colliding names stay unresolved. A scoped tr
 as `std::fmt::Debug` is kept as an unresolved edge, and an edge whose type is private may be
 pruned from the default model. The resolved fraction on real code is measured in Task 5.2a.
 
+## field_accesses consumer audit
+
+The model records Rust `self.<field>` reads and writes (`src/rust_fields.rs`), including those
+in macro arguments such as `write!(f, "{}", self.x)`; `#[cfg(test)]` methods and `macro_rules!`
+bodies are skipped, and method calls are not accesses. A struct declared in another module than
+its `impl` is matched when its name is unique.
+
+| Consumer | Rust effect |
+|---|---|
+| `god_class.rs` | Fires, through the Rust arm (opt-in). |
+| `extract_superclass.rs` | Fires only under `extract-superclass-rust`; `extract-superclass` filters to `.go`. |
+| `architecture_checks.rs` (`lcom`) | Inert: filters methods to `.go`. |
+| `feature_envy.rs`, `extract_class.rs`, `encapsulate_variable.rs`, `go_package_focus.rs`, `split_sim/sections.rs` | Inert: each selects Go files or packages first. |
+| `remove_setting_method.rs` | Skips `.rs` explicitly; Rust has no call edges to vet a setter's callers. |
+| `remove_subclass.rs`, `push_down_field.rs` | Inert: they need `Extends` edges between types. |
+| `arch_export.rs` | Fires: Rust exports now include `field_accesses`. |
+
+Hand check of the Story 7.3 gate (2026-12-22, author-read, not independent): 29 `self` methods with
+bodies sampled from ripgrep and servo (30 drawn, one was a bodiless trait declaration). Of 45 fields
+read or written through `self`, 40 were recorded (recall 89%, bar 80%) and nothing extra was
+(precision 40/40, bar 90%). The 5 misses are tuple fields (`self.0`, 3) and fields of a foreign type
+(`impl .. for euclid::Point2D`, 2), neither of which has a named local struct in the model.
+
 <a id="what-changed"></a>
 
 ## What changed
 
 One dated entry per check promoted from opt-in to default, newest first. No promotions have
 happened yet.
+
+Demoted on 2026-12-22, from default to opt-in, for missing ADR-006's bar (at least 30 sampled
+findings across 2 repos, Wilson 95% upper bound of 40% or less): `split-loop-rust`,
+`primitive-obsession-rust`, `sentinel-return-rust`, `rust-error-context` and
+`test-no-assertion-rust`. To keep one, run `kibitzer check enable <check>`.
+On ripgrep `crates/core`, the last four take the default run from 13 checks and 114 findings to 9
+and 109.
 
 Template for an entry:
 
@@ -664,6 +936,10 @@ Conventions:
 
 ## Decisions recorded
 
+- D6 (deferred checks), owner approval 2026-12-22: these 8 rows stay `Planned-unapproved`, with no
+  per-check issue: `go-encapsulate-variable`, `isp-fat-interface`, `single-call-site-delegation`,
+  `remove-middle-man`, `remove-setting-method`, `feature-envy`, `affected` and
+  `split-refactor-ops`. The approval is to leave them unbuilt, not to build them.
 - D1 (umbrella issue `Rust check parity: tracking`): approved; the issue is
   [#184](https://github.com/tstapler/kibitzer/issues/184), now closed. The code constant
   `UMBRELLA_ISSUE` was removed; each `Planned` row carries its own issue.

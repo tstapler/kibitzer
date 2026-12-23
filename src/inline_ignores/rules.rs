@@ -114,6 +114,7 @@ pub(crate) const RULES: &[RuleInfo] = &[
     rule("go-package-focus", OwnerMatch::Unowned),
     rule("go-package-size", OwnerMatch::Unowned),
     rule("go-package-size-hook", OwnerMatch::SameName),
+    rule("package-size-rust", OwnerMatch::Unowned),
     rule("isp-fat-interface", OwnerMatch::Unowned),
     rule("remove-middle-man", OwnerMatch::Unowned),
     rule("encapsulate-variable", OwnerMatch::Unowned),

@@ -70,7 +70,9 @@ mod remove_subclass;
 mod root_cause_clusters;
 mod run;
 mod run_context;
+mod rust_cohesion;
 mod rust_coverage;
+mod rust_fields;
 #[allow(dead_code)] // consumed at runtime from Story 1.8
 mod rust_parity;
 mod rust_syntax;
@@ -100,6 +102,10 @@ use std::process::ExitCode;
 use crate::inline_ignores::sanitize::{display_path, strip_unsafe_with_paths};
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
+
+/// Defaults shared by `hotspots` and `architecture hotspots`.
+const HISTORY_LIMIT: usize = 1000;
+const TOP_HOTSPOTS: usize = 20;
 
 #[derive(Parser)]
 #[command(
@@ -194,6 +200,12 @@ enum Command {
     Tests {
         #[command(subcommand)]
         action: test_effectiveness::cli::TestsCommand,
+    },
+    /// Shorthand for `architecture hotspots <PATH>`.
+    Hotspots {
+        /// Any path inside the repo to analyze.
+        #[arg(default_value = ".")]
+        path: PathBuf,
     },
     /// Query the shared architecture model (packages, symbols, import edges) — export it
     /// as JSON, or render it as a diagram.
@@ -351,22 +363,22 @@ enum ArchitectureAction {
         top: usize,
     },
     /// Batch-only git-churn × complexity hotspot report (see `hotspots.rs`): scores every
-    /// Go file touched in the scanned window by revisions × complexity, the technique
+    /// Go and Rust file touched in the scanned window by revisions × complexity, the technique
     /// behind CodeScene. A "look here" prioritization report — which files are both
     /// complex and frequently changed, i.e. where incidents concentrate — never a
     /// pass/fail check. Never wired into `default_checks()`/hook mode, same convention as
-    /// `change-coupling`/`root-cause-clusters`. v1 is Go-only (see #15).
+    /// `change-coupling`/`root-cause-clusters`.
     Hotspots {
         /// Any path inside the repo to analyze (the repo root or a subdirectory).
         #[arg(long, default_value = ".")]
         path: PathBuf,
         /// How many of the most recent non-merge commits to scan.
-        #[arg(long, default_value_t = 1000)]
+        #[arg(long, default_value_t = HISTORY_LIMIT)]
         limit: usize,
         /// How many top-scoring files to report, same convention as `change-coupling --top`.
-        #[arg(long, default_value_t = 20)]
+        #[arg(long, default_value_t = TOP_HOTSPOTS)]
         top: usize,
-        /// Exclude `_test.go` files from the report.
+        /// Exclude test code from the report: `_test.go` files, and Rust test items and test directories.
         #[arg(long)]
         exclude_tests: bool,
         /// Exclude files whose repo-root-relative path matches this glob (repeatable). Anchored at
@@ -991,6 +1003,7 @@ fn main() -> Result<ExitCode> {
         }
         Command::Status => status::run_status(),
         Command::Install { global, dry_run } => install::run_install(global, dry_run),
+        Command::Hotspots { path } => run_hotspots(&path, HISTORY_LIMIT, TOP_HOTSPOTS, false, &[]),
         Command::Architecture { config, action } => {
             if config.is_some() && !matches!(action, ArchitectureAction::Affected { .. }) {
                 anyhow::bail!(
@@ -1338,7 +1351,7 @@ fn run_hotspots(
         .with_context(|| format!("analyzing hotspots for {}", path.display()))?;
 
     if hotspots.is_empty() {
-        println!("[kibitzer] no Go files with git history found in the scanned window");
+        println!("[kibitzer] no Go or Rust files with git history found in the scanned window");
         return Ok(ExitCode::SUCCESS);
     }
 

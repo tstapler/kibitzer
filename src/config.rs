@@ -450,8 +450,11 @@ fn find_unknown_keys(raw: &serde_json::Value) -> Vec<String> {
 /// `disabled` entry or `checker`/`architecture_checker` would otherwise be a silent no-op.
 /// A `Planned` Rust sibling name is known-but-unbuilt and gets its own wording.
 pub fn unknown_name_warnings(config: &Config) -> Vec<String> {
+    name_warnings(config, &crate::rust_parity::planned_sibling_names())
+}
+
+fn name_warnings(config: &Config, planned: &[&str]) -> Vec<String> {
     let known = known_check_names();
-    let planned = crate::rust_parity::planned_sibling_names();
     let mut named: Vec<&str> = config.disabled.iter().map(String::as_str).collect();
     for c in &config.checks {
         named.extend(c.checker.as_deref());
@@ -1109,13 +1112,8 @@ fn hierarchy_checks() -> Vec<Check> {
 /// Rust-specific and Rust-ported checks (docs/rust-parity.md).
 fn rust_checks() -> Vec<Check> {
     vec![
-        native_check("test-no-assertion-rust", Severity::Advisory, &["**/*.rs"]),
-        native_check("primitive-obsession-rust", Severity::Advisory, &["**/*.rs"]),
         native_check("file-complexity-rust", Severity::Advisory, &["**/*.rs"]),
-        native_check("sentinel-return-rust", Severity::Advisory, &["**/*.rs"]),
         native_check("rust-ignored-error", Severity::Advisory, &["**/*.rs"]),
-        native_check("rust-error-context", Severity::Advisory, &["**/*.rs"]),
-        native_check("split-loop-rust", Severity::Advisory, &["**/*.rs"]),
     ]
 }
 
@@ -1458,10 +1456,12 @@ mod tests {
         );
         let far = unknown_name_warnings(&cfg(r#"{"disabled": ["zzzzzzzz"]}"#));
         assert!(!far[0].contains("did you mean"));
-        let planned =
-            unknown_name_warnings(&cfg(r#"{"disabled": ["bulk-fetch-linear-scan-rust"]}"#));
+        let planned = name_warnings(
+            &cfg(r#"{"disabled": ["not-yet-built-rust"]}"#),
+            &["not-yet-built-rust"],
+        );
         assert!(planned[0].contains("planned for Rust") && !planned[0].contains("unknown"));
-        assert!(planned[0].contains("(see #219)") && !planned[0].contains("#184"));
+        assert!(planned[0].contains("(see the Rust parity docs)") && !planned[0].contains("#184"));
         assert!(
             unknown_name_warnings(&cfg(r#"{"disabled": ["rust-file-size", "lcom"]}"#)).is_empty()
         );
