@@ -1,6 +1,7 @@
 //! `assemble`: turns the per-file [`FileFacts`] into an `ArchModel` (plan Story 2.2.2), and the
 //! single-parse repo build that feeds it. The full build is `assemble(extract_all(files))`; the
-//! incremental path (Epic 3) reuses the same global passes.
+//! incremental path (Epic 3) reuses the same global passes. Every order-dependent pass sees
+//! files in `PathOrder` (ADR-002 decision 5).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -22,6 +23,34 @@ use crate::import_graph::{
 };
 use crate::scip_overlay::Overlay;
 use crate::symbol_extract::{RawCallSite, RawFieldAccessSite, RawTypeRelationSite};
+
+/// `PathOrder`: bytewise order of the repo-relative path string (`/` separators), the git index
+/// order. Not `Path::cmp`, which is component-wise and puts `foo/x.go` before `foo.go`.
+pub(crate) fn path_order_key(repo_root: &Path, path: &Path) -> String {
+    let rel = path.strip_prefix(repo_root).unwrap_or(path);
+    let text = rel.to_string_lossy();
+    if std::path::MAIN_SEPARATOR == '/' {
+        text.into_owned()
+    } else {
+        text.replace(std::path::MAIN_SEPARATOR, "/")
+    }
+}
+
+/// Stable-sorts `items` by `PathOrder` of the path `path_of` yields.
+pub(crate) fn sort_by_path_order<T>(
+    repo_root: &Path,
+    items: &mut [T],
+    path_of: impl Fn(&T) -> &Path,
+) {
+    items.sort_by_cached_key(|item| path_order_key(repo_root, path_of(item)));
+}
+
+/// `paths` in `PathOrder`, the order every order-dependent pass and `import_graph::build` see.
+pub(crate) fn path_ordered(repo_root: &Path, paths: &[PathBuf]) -> Vec<PathBuf> {
+    let mut sorted = paths.to_vec();
+    sort_by_path_order(repo_root, &mut sorted, |p| p.as_path());
+    sorted
+}
 
 /// Everything `assemble` needs besides the facts.
 pub(crate) struct AssembleParams<'a> {
@@ -126,11 +155,12 @@ impl Accum {
 /// The order-independent global passes over all facts (pruning included): the one place
 /// the full build and the incremental path share resolution.
 pub(crate) fn assemble(
-    facts: Vec<FileFacts>,
+    mut facts: Vec<FileFacts>,
     params: AssembleParams<'_>,
     timings: &mut ArchBuildTimings,
 ) -> ArchModel {
     let accumulate_start = Instant::now();
+    sort_by_path_order(params.repo_root, &mut facts, |f| f.path.as_path());
     let keep_all_symbols = params.overlay.is_some();
     let mut acc = Accum::default();
     for fact in facts {
@@ -367,10 +397,11 @@ pub(crate) fn build_repo_model(
     let mut timings = ArchBuildTimings::default();
 
     let read_start = Instant::now();
+    let paths = path_ordered(repo_root, paths);
     let ReadFiles {
         readable,
         unreadable_js,
-    } = read_files(paths)?;
+    } = read_files(&paths)?;
     timings.read = read_start.elapsed();
 
     let overlay_start = Instant::now();
@@ -407,6 +438,7 @@ pub(crate) fn build_repo_model(
             });
         }
     }
+    sort_by_path_order(repo_root, &mut parts, |p| p.file.as_path());
     let graph = graph_from_parts(&parts);
     drop(parts);
     timings.import_graph = graph_start.elapsed();

@@ -364,6 +364,19 @@ pub struct TypeRelationEdge {
     pub line: usize,
 }
 
+/// Serializes the inner alias maps in key order: a `HashMap` iterates randomly, which made two
+/// exports of the same tree differ in bytes (Story 2.2.3).
+fn serialize_sorted_aliases<S: serde::Serializer>(
+    aliases: &BTreeMap<PathBuf, HashMap<String, String>>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    let sorted: BTreeMap<&PathBuf, BTreeMap<&String, &String>> = aliases
+        .iter()
+        .map(|(file, map)| (file, map.iter().collect()))
+        .collect();
+    sorted.serialize(serializer)
+}
+
 /// The shared, repo-scoped architecture model: packages (keyed by path), the import
 /// edges between them, the function/method call edges within them, and the method↔field
 /// access edges within a type. The one model all consumer interfaces (CLI export, MCP
@@ -390,6 +403,7 @@ pub struct ArchModel {
     /// a package this scan actually modeled — same "graph membership guard" convention
     /// `import_graph::build_qualified_name_language` already uses for `ImportEdge`s, so
     /// an external/stdlib import never appears here as a resolvable target.
+    #[serde(serialize_with = "serialize_sorted_aliases")]
     pub file_import_aliases: BTreeMap<PathBuf, HashMap<String, String>>,
     /// `"{package_path}::{type_name}"` -> declared field names (Go structs only today).
     /// Derived: rebuilt by `build_model`, so not serialized into `architecture export`.
@@ -1176,6 +1190,7 @@ pub(crate) fn collect_repo_files_timed(
     let start = Instant::now();
     let all_files = crate::check::walk_and_collect_files(repo_root)
         .with_context(|| format!("walking {}", repo_root.display()))?;
+    let all_files = crate::arch_assemble::path_ordered(repo_root, &all_files);
     timings.walk = start.elapsed();
 
     let start = Instant::now();
@@ -1251,6 +1266,7 @@ pub(crate) fn build_model_from_files_mode(
             .map(|built| built.model)
             .with_context(|| format!("building architecture model for {}", repo_root.display()));
     }
+    let files = &crate::arch_assemble::path_ordered(repo_root, files);
     let graph = crate::import_graph::build(repo_root, files)
         .with_context(|| format!("building import graph for {}", repo_root.display()))?;
     let files_with_content: Vec<(PathBuf, String)> = files

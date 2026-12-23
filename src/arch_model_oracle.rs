@@ -855,33 +855,189 @@ mod tests {
         assert!(crate::rust_syntax::take_skip_notes().is_empty());
     }
 
+    /// Builds `ws` from `paths` in the given order through the production full-build entry,
+    /// on the one-parse path (`legacy` false) or the two-parse path.
+    fn build_in_order(ws: &Workspace, paths: &[PathBuf], legacy: bool) -> ArchModel {
+        crate::arch_model::build_model_from_files_mode(
+            ws.root(),
+            paths,
+            &PruneConfig {
+                include_private: true,
+            },
+            legacy,
+        )
+        .unwrap()
+    }
+
+    /// Every input order a caller can produce: sorted, reversed, rotated, and git's
+    /// "tracked first, untracked trailing" shape with every third file untracked.
+    fn input_orders(ws: &Workspace) -> Vec<Vec<PathBuf>> {
+        let sorted = ws.paths();
+        let mut reversed = sorted.clone();
+        reversed.reverse();
+        let mut rotated = sorted.clone();
+        rotated.rotate_left(sorted.len() / 2);
+        let (mut tracked, untracked): (Vec<_>, Vec<_>) = sorted
+            .iter()
+            .cloned()
+            .enumerate()
+            .partition(|(i, _)| i % 3 != 0);
+        tracked.extend(untracked);
+        let git_like = tracked.into_iter().map(|(_, p)| p).collect();
+        vec![sorted, reversed, rotated, git_like]
+    }
+
+    /// Asserts every input order yields the same canonical model and the same export bytes.
+    fn assert_order_independent(ws: &Workspace) -> ArchModel {
+        let orders = input_orders(ws);
+        let reference = build_in_order(ws, &orders[0], false);
+        let reference_json = serde_json::to_string(&reference).unwrap();
+        let canon = CanonicalModel::new(&reference, None);
+        for legacy in [false, true] {
+            for order in &orders {
+                let model = build_in_order(ws, order, legacy);
+                let diff = canon.diff(&CanonicalModel::new(&model, None));
+                assert!(diff.is_empty(), "legacy={legacy} {order:?}: {diff:?}");
+                assert_eq!(
+                    reference_json,
+                    serde_json::to_string(&model).unwrap(),
+                    "legacy={legacy} export bytes differ for {order:?}"
+                );
+            }
+        }
+        reference
+    }
+
     #[test]
     fn oracle_should_agree_on_path_order_when_inputs_permuted_or_untracked_file_added() {
+        for kind in [
+            OpKind::CfgTwinDifferentFieldTypes,
+            OpKind::CfgTwinTypeVsInterface,
+            OpKind::CfgTwinDifferentEmbeds,
+            OpKind::UntrackedToTracked,
+        ] {
+            let mut ws = Workspace::from_fixture(Dialect::Go);
+            ws.apply(MutationOp { kind, pick: 0 });
+            assert_order_independent(&ws);
+        }
+        for dialect in [Dialect::Ts, Dialect::Rust] {
+            assert_order_independent(&Workspace::from_fixture(dialect));
+        }
+    }
+
+    #[test]
+    fn path_order_should_record_the_windows_field_type_when_cfg_twin_assembled_in_either_order() {
         let mut ws = Workspace::from_fixture(Dialect::Go);
         ws.apply(MutationOp {
             kind: OpKind::CfgTwinDifferentFieldTypes,
             pick: 0,
         });
-        let a = full_build(&ws, true).unwrap();
-        let mut files = read_all(&ws);
-        files.reverse();
-        let b = build_model(
-            ws.root(),
-            &files,
-            &build_import_graph(ws.root(), &ws.paths()).unwrap(),
-            &PruneConfig {
-                include_private: true,
-            },
-        )
-        .unwrap();
-        // Order-dependent passes (cfg twins) are Story 2.2.3's; today only the
-        // order-independent facts are required to agree.
-        let ca = CanonicalModel::new(&a.model, None);
-        let cb = CanonicalModel::new(&b, None);
-        let diff = ca.diff(&cb);
-        assert!(
-            diff.iter().all(|d| d.contains("struct_field_types")),
-            "unexpected order dependence: {diff:?}"
+        let model = assert_order_independent(&ws);
+        let (_, fields) = model
+            .struct_field_types
+            .iter()
+            .find(|(k, _)| k.ends_with("/b::Cfg"))
+            .expect("Cfg recorded");
+        assert_eq!(fields["F"], "string", "b_windows.go is the last writer");
+    }
+
+    #[test]
+    fn path_order_should_take_the_first_short_name_by_sorted_path_when_package_names_differ() {
+        let mut ws = Workspace::from_fixture(Dialect::Go);
+        ws.write("x/a.go", "package alpha\n\nfunc A() {}\n".into());
+        ws.write("x/b.go", "package beta\n\nfunc B() {}\n".into());
+        ws.write(
+            "c/c.go",
+            "package c\n\nimport \"example.com/oracle/x\"\n\nfunc C() { x.A() }\n".into(),
         );
+        let model = assert_order_independent(&ws);
+        let aliases = &model.file_import_aliases[&ws.root().join("c/c.go")];
+        assert_eq!(
+            aliases.get("alpha").map(String::as_str),
+            Some("example.com/oracle/x")
+        );
+        assert!(!aliases.contains_key("beta"), "{aliases:?}");
+    }
+
+    #[test]
+    fn path_order_should_use_the_last_file_kind_for_by_package_when_twin_is_type_and_interface() {
+        let mut ws = Workspace::from_fixture(Dialect::Go);
+        ws.apply(MutationOp {
+            kind: OpKind::CfgTwinTypeVsInterface,
+            pick: 0,
+        });
+        ws.write(
+            "c/c.go",
+            "package c\n\nimport \"example.com/oracle/b\"\n\ntype User struct{ b.Thing }\n".into(),
+        );
+        let model = assert_order_independent(&ws);
+        let edge = model
+            .type_edges
+            .iter()
+            .find(|e| e.from.ends_with("/c::User") && e.resolved)
+            .expect("qualified embed resolved through by_package");
+        assert_eq!(
+            edge.kind,
+            Some(crate::arch_model::TypeRelationKind::Implements)
+        );
+    }
+
+    #[test]
+    fn path_order_should_pick_the_first_parent_by_sorted_path_when_twins_embed_different_types() {
+        let mut ws = Workspace::from_fixture(Dialect::Go);
+        ws.write(
+            "p/base.go",
+            "package p\n\ntype Base struct{ N int }\ntype Derived struct{ N int }\n".into(),
+        );
+        ws.write(
+            "p/a_emb.go",
+            "package p\n\ntype Emb struct{ Base }\n".into(),
+        );
+        ws.write(
+            "p/b_emb.go",
+            "package p\n\ntype Emb struct{ Derived }\n".into(),
+        );
+        ws.write(
+            "p/get.go",
+            "package p\n\nfunc (e *Emb) Get() int { return e.N }\n".into(),
+        );
+        let model = assert_order_independent(&ws);
+        let promoted: Vec<_> = model
+            .promoted_field_accesses
+            .iter()
+            .filter(|e| e.file.ends_with("p/get.go"))
+            .map(|e| e.to.clone())
+            .collect();
+        assert_eq!(promoted.len(), 1, "{promoted:?}");
+        assert!(promoted[0].ends_with("::Base.N"), "{promoted:?}");
+    }
+
+    #[test]
+    fn path_order_should_sort_foo_go_before_foo_slash_x_go_when_compared_bytewise() {
+        let root = Path::new("/r");
+        let mut paths = vec![
+            root.join("foo/x.go"),
+            root.join("foo.go"),
+            root.join("foo-bar.go"),
+        ];
+        assert!(
+            Path::new("foo/x.go") < Path::new("foo.go"),
+            "PathBuf::cmp is component-wise"
+        );
+        paths = crate::arch_assemble::path_ordered(root, &paths);
+        let names: Vec<_> = paths.iter().map(|p| rel(root, p)).collect();
+        assert_eq!(names, ["foo-bar.go", "foo.go", "foo/x.go"]);
+    }
+
+    #[test]
+    fn path_order_should_keep_export_bytes_when_an_untracked_file_becomes_tracked() {
+        let ws = Workspace::from_fixture(Dialect::Go);
+        let sorted = ws.paths();
+        let moved = sorted[1].clone();
+        let mut untracked_last: Vec<_> = sorted.iter().filter(|p| **p != moved).cloned().collect();
+        untracked_last.push(moved);
+        let a = serde_json::to_string(&build_in_order(&ws, &untracked_last, false)).unwrap();
+        let b = serde_json::to_string(&build_in_order(&ws, &sorted, false)).unwrap();
+        assert_eq!(a, b);
     }
 }

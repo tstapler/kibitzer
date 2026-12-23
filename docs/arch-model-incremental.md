@@ -245,6 +245,32 @@ Deviations from plan.md, with reasons:
 
 File sizes (`wc -l`): `src/arch_model.rs` 3,570 -> 3,375 (shorter); `src/architecture_checks.rs` 2,727 -> 2,727 (unchanged).
 
+## Story 2.2.3: `PathOrder` and its before/after backtest (MEASURED 2026-12-22)
+
+**Change.** `arch_assemble::path_order_key` (bytewise repo-relative path string, `/` separators, `str::cmp`) orders the files in: `assemble` (stable sort of the `FileFacts`, so all seven passes see sorted paths), `build_repo_model` (input paths, so `graph_from_parts` pushes `import_edges` in sorted order), and the legacy `build_model_from_files_mode` / `collect_repo_files_timed` (input to `import_graph::build`). Also `ArchModel::file_import_aliases` now serializes its inner `HashMap` in key order (`serialize_sorted_aliases`); the in-memory type is unchanged.
+
+**Byte-determinism (Epic 1 gap 3): fixed.** Cause confirmed as the `file_import_aliases` inner `HashMap`: before, two runs of the pre-change binary differed in bytes on stapler-squad and kubernetes (the backtest verdict "canonical; byte order differs" on both); after, two runs of the head binary are byte-equal on all five repos (ripgrep, stapler-squad, deno, kubernetes, servo; same path form on both runs).
+
+**Premise that did not hold.** The plan says a tracked-only tree is unchanged by the sort because git emits bytewise order. The walker does not emit git order: `check::git_visible_files` ends with `files.sort()` on `PathBuf`, which is component-wise (`foo/x.go` before `foo.go`, and `a-b/x` before `a/x`). So the old order was `PathBuf::cmp` for tracked and untracked files alike (untracked files never trailed), and switching to bytewise changes order on clean checkouts too. Positions where the two orders differ in `git ls-files --cached --others` order: ripgrep 10 of 237, stapler-squad 292 of 6,009, deno 1,435 of 14,836, kubernetes 559 of 31,261, servo 51,242 of 195,565.
+
+**Backtest.** Base = `54892c5` (Story 2.2.2 head), head = this change, `scripts/arch-model-backtest.sh` with `ARCH_BASE_REV=54892c5`, `architecture export --include-private`, one run per side. Case 1: `git clone` of each repo's HEAD (tracked files only). Case 2: a reflink copy of case 1 plus 90 untracked files per repo (45 source files copied twice: `0u_<name>` sorting before the original, with Go `string` fields rewritten to `int` so cfg-twin ties have different values, and `<stem>_u.<ext>` sorting after it; kubernetes 88, two ignored by `.gitignore`). Differences below were classified by `analyze.py` (scratchpad; per top-level section: byte-equal, order-only multiset-equal, or set-different).
+
+| repo | case 1 (clean) | case 2 (+untracked) |
+|---|---|---|
+| ripgrep | byte-identical | byte-identical |
+| stapler-squad | order-only: `call_edges` (pass 5) | order-only: `call_edges` |
+| deno | order-only: `call_edges`, `type_edges` (pass 5), `pruning.files_with_parse_errors` | same |
+| kubernetes | order-only: `call_edges`, `field_accesses`, `type_edges` (pass 5), `import_edges` (pass 7) | same |
+| servo | order-only: `call_edges`, `type_edges` (pass 5), `import_edges` (pass 7), `pruning.files_with_parse_errors` | same |
+
+No section has a set difference in any run: no tie-case value changed (`struct_field_types`, `package_short_names`, `by_package`, promoted-field owner), `PackageNode.files`/`symbols` are order-identical, counters and `pruned_symbol_ids` are equal. The injected twins changed no output (INFERRED reason: `0u_`/`_u` names sort the same under both comparators within one directory, and the old code did not trail untracked files). Verdicts from the script: ripgrep identical; stapler-squad and kubernetes "identical (canonical; byte order differs)" in both cases; servo and deno "DIFFERENT" only because the script's canonical diff compares `pruning.files_with_parse_errors` as an ordered list.
+
+Attribution: every difference is the old `PathBuf` component-wise order versus bytewise `PathOrder` reaching the edge `Vec`s (pass 5, `call_edges`/`field_accesses`/`type_edges`), the `import_edges` `Vec` (pass 7) and `files_with_parse_errors` (an eighth order-dependent `Vec`, not in ADR-002's list of seven; it follows the same file order). Evidence is the inversion counts above (zero set differences, order changes only where the two comparators disagree, ripgrep's output unaffected despite 10 inversions because none of them reorders anything it emits), not a per-edge trace.
+
+Unit coverage: `src/arch_model_oracle.rs` `oracle_should_agree_on_path_order_when_inputs_permuted_or_untracked_file_added` and six `path_order_should_*` tests (cfg twin field types, differing package names, type vs interface by_package kind, differing embeds, `foo.go` vs `foo/x.go`, untracked-to-tracked move). Removing the sort fails 7 of 12 oracle tests.
+
+Timing (single run, gates not enforced here): clean wall ratio 0.90 (ripgrep), 0.98, 0.91 (servo), 1.03 (deno), 0.90 (kubernetes); with untracked 0.94, 1.12 (stapler-squad), 0.92, 1.15 (deno), 1.04. The 1.12 and 1.15 are single-run noise candidates and are not re-measured.
+
 ## Story 5.1.1a: owned `EdgeIndex` parity (MEASURED 2026-12-22)
 
 `EdgeIndex` moved from `src/feature_envy.rs` to `src/edge_index.rs` as an owned index (ids are `String` aliased `SymbolId`, no borrow of `ArchModel`), with incoming edges and a type-to-methods map added and `remove_file` / `add_model_file` for per-file maintenance. `scripts/feature-envy-parity.sh <base-bin> <head-bin> <repo>...` (the `fan-in-out-backtest.sh` pattern) runs the batch `feature-envy` check with the pre-change and post-change binaries and requires byte-identical output. Result: identical on stapler-squad (2 findings), kubernetes (37), ripgrep, deno and servo (0 each; Go-only check), and on the nine other Go repos of the Story 5.0.1 selection corpus (nomad 75, terraform 44, vault 70, istio 17, argo-cd 14, helm 2, grafana 97, cockroach 308; 666 findings in all), compared against the saved pre-change output. Not measured: the per-file maintenance path inside `ModelState` (Story 5.1.1b, gated).
