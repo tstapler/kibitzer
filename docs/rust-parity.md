@@ -750,8 +750,8 @@ score 5848: crates/globset/src/lib.rs (34 revisions x complexity 172)
 nothing. A shallow clone has no churn to rank.
 
 `kibitzer architecture affected --base <ref>` is a command, not a per-file check, so it needs no
-config and is available by default. For Rust it maps changed `.rs` and `Cargo.toml` files to
-Cargo crates, closes over reverse dependencies between workspace crates (read from each
+config and is available by default. For Rust it maps changed files inside a crate directory (`.rs`, `Cargo.toml`, and
+fixtures such as `.json`/`.sql` read by `include_str!`) to Cargo crates, closes over reverse dependencies between workspace crates (read from each
 `Cargo.toml`, including `[dev-dependencies]`, `[build-dependencies]` and `package = "..."`
 renames), and prints one crate name per line, ready for `cargo test -p <crate>`. Go packages
 print as before; a repo with both prints both. It bails out with `__ALL__` when a changed file

@@ -29,14 +29,21 @@ fn is_dependency_table(table: &str) -> bool {
 
 fn quoted_value(rest: &str) -> Option<String> {
     let value = rest.trim_start().strip_prefix('=')?.trim();
-    let value = value.strip_prefix('"')?;
-    Some(value[..value.find('"')?].to_string())
+    let quote = value.chars().next().filter(|q| matches!(q, '"' | '\''))?;
+    let value = &value[1..];
+    Some(value[..value.find(quote)?].to_string())
 }
 
 /// Value of a `package = "x"` rename inside an inline table such as `{ path = "..", package = "x" }`.
 fn inline_package_rename(rest: &str) -> Option<String> {
-    let idx = rest.find("package")?;
-    quoted_value(&rest[idx + "package".len()..])
+    rest.match_indices("package").find_map(|(idx, _)| {
+        // Whole key only: `../packages/core` or `subpackage = ..` must not match.
+        let before = rest[..idx].chars().next_back();
+        if before.is_some_and(|c| !matches!(c, '{' | ',' | ' ' | '\t')) {
+            return None;
+        }
+        quoted_value(&rest[idx + "package".len()..])
+    })
 }
 
 pub(crate) fn parse_manifest(text: &str) -> Manifest {
@@ -160,10 +167,11 @@ fn seed_for(
     path: &Path,
     removed: bool,
 ) -> std::result::Result<Option<String>, BailOutReason> {
-    if !is_rust_relevant(path) {
-        return Ok(None);
-    }
     let owner = nearest_crate(crates, path);
+    if !is_rust_relevant(path) {
+        // Fixtures read via `include_str!`/tests (json, sql, proto) still belong to the crate.
+        return Ok(owner.and_then(|c| c.manifest.package.clone()));
+    }
     let own_manifest =
         owner.filter(|c| is_manifest(path) && c.dir == path.parent().unwrap_or(Path::new("")));
     if own_manifest.is_some_and(|c| c.manifest.has_workspace) {
@@ -229,10 +237,7 @@ pub(crate) fn affected_crates(
     repo_root: &Path,
     changed: &[ChangedFile],
 ) -> Result<std::result::Result<BTreeSet<String>, BailOutReason>> {
-    let touches_rust = changed
-        .iter()
-        .any(|c| touched_paths(c).iter().any(|(p, _)| is_rust_relevant(p)));
-    if !touches_rust {
+    if changed.is_empty() {
         return Ok(Ok(BTreeSet::new()));
     }
     let crates = discover_crates(repo_root)?;
@@ -273,6 +278,34 @@ mod tests {
         assert!(m.has_workspace);
         let deps: Vec<&str> = m.deps.iter().map(String::as_str).collect();
         assert_eq!(deps, ["core", "libc", "real-foo", "serde", "util"]);
+    }
+
+    #[test]
+    fn rename_ignores_package_substring_in_earlier_value() {
+        let m = parse_manifest(
+            "[package]\nname = \"app\"\n[dependencies]\nc = { path = \"../packages/core\", package = \"core-lib\" }\n",
+        );
+        assert!(m.deps.contains("core-lib") && !m.deps.contains("c"));
+    }
+
+    #[test]
+    fn accepts_single_quoted_literal_strings() {
+        let m = parse_manifest(
+            "[package]\nname = 'core-lib'\n[dependencies]\na = { path = '../a', package = 'real-a' }\n[dependencies.b]\npackage = 'real-b'\n",
+        );
+        assert_eq!(m.package.as_deref(), Some("core-lib"));
+        assert!(m.deps.contains("real-a") && m.deps.contains("real-b"));
+    }
+
+    #[test]
+    fn non_rust_file_in_crate_seeds_the_crate() {
+        let crates = vec![CrateDir {
+            dir: PathBuf::from("core"),
+            manifest: parse_manifest("[package]\nname = \"core\"\n"),
+        }];
+        let seed = seed_for(&crates, Path::new("core/tests/data/x.json"), false);
+        assert_eq!(seed, Ok(Some("core".to_string())));
+        assert_eq!(seed_for(&crates, Path::new("docs/x.md"), false), Ok(None));
     }
 
     #[test]
