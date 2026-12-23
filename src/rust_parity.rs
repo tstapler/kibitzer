@@ -2,13 +2,8 @@
 //! as `Supported`, `NotApplicable` or `Planned` for Rust, and tests prove the claims
 //! (reachability by `Reach`, a firing fixture, a registered name, a documented row).
 
-// Umbrella tracking issue approved under owner decision D1.
-pub const UMBRELLA_ISSUE: u32 = 184;
-/// The `Planned` issue reference every not-yet-ported row carries (checked against `UMBRELLA_ISSUE`).
-pub const UMBRELLA_REF: &str = "#184";
-
 /// Bumped on every change to the tables below; `docs/rust-parity.md` must carry the same date.
-pub const TABLE_LAST_VERIFIED: &str = "2026-11-14";
+pub const TABLE_LAST_VERIFIED: &str = "2026-12-22";
 
 /// The closed label set shared by the doc and (from Story 1.8) the tool output.
 pub const STATUS_LABELS: [&str; 8] = [
@@ -87,21 +82,21 @@ const fn not_applicable(name: &'static str, reason: &'static str) -> ParityRow {
     row(name, RustParity::NotApplicable(reason))
 }
 
-const fn planned(name: &'static str) -> ParityRow {
+const fn planned(name: &'static str, issue: &'static str) -> ParityRow {
     row(
         name,
         RustParity::Planned {
-            issue: UMBRELLA_REF,
+            issue,
             needs_approval: false,
         },
     )
 }
 
-const fn unapproved(name: &'static str) -> ParityRow {
+const fn unapproved(name: &'static str, issue: &'static str) -> ParityRow {
     row(
         name,
         RustParity::Planned {
-            issue: UMBRELLA_REF,
+            issue,
             needs_approval: true,
         },
     )
@@ -166,14 +161,14 @@ pub static DEFAULT_PARITY: &[ParityRow] = &[
     supported("duplicate-code", Reach::ScopeGlob),
     supported("duplicate-code-cross-file", Reach::ScopeGlob),
     not_applicable("remove-subclass", NO_INHERITANCE),
-    planned("extract-superclass"),
+    planned("extract-superclass", "#216"),
     not_applicable("collapse-hierarchy", NO_INHERITANCE),
     not_applicable(
         "push-down-method",
         "Trait methods cannot be pushed down into implementors the way class methods move to subclasses.",
     ),
     not_applicable("push-down-field", NO_INHERITANCE),
-    planned("pull-up-method"),
+    planned("pull-up-method", "#217"),
     not_applicable("pull-up-constructor-body", NO_INHERITANCE),
     not_applicable("pull-up-field", NO_INHERITANCE),
     not_applicable(
@@ -194,13 +189,13 @@ pub static DEFAULT_PARITY: &[ParityRow] = &[
         "go-encapsulate-collection",
         "The borrow checker already stops callers mutating a collection field they only hold by shared reference.",
     ),
-    unapproved("go-encapsulate-variable"),
+    unapproved("go-encapsulate-variable", "#218"),
     not_applicable(
         "go-type-switch-clustering",
         "Rust `match` is exhaustive, so the compiler already reports a missing variant instead of a clustering check.",
     ),
-    planned("go-bulk-fetch-linear-scan").rust("bulk-fetch-linear-scan-rust"),
-    planned("go-table-driven-test-candidate"),
+    planned("go-bulk-fetch-linear-scan", "#219").rust("bulk-fetch-linear-scan-rust"),
+    planned("go-table-driven-test-candidate", "#220"),
     supported("java-ignored-error", Reach::Sibling("rust-ignored-error"))
         .rust("rust-ignored-error"),
     supported("java-error-context", Reach::Sibling("rust-error-context"))
@@ -209,7 +204,7 @@ pub static DEFAULT_PARITY: &[ParityRow] = &[
         "java-swallowed-interrupt",
         "Rust has no checked thread interruption, so there is no swallowed interrupt to flag.",
     ),
-    planned("java-lost-exception-cause").rust("lost-error-cause-rust"),
+    planned("java-lost-exception-cause", "#221").rust("lost-error-cause-rust"),
     supported(
         "sentinel-return-java",
         Reach::Sibling("sentinel-return-rust"),
@@ -229,8 +224,8 @@ pub static DEFAULT_PARITY: &[ParityRow] = &[
         "go-file-size",
         "Applies to Go files only; Rust files use `rust-file-size`.",
     ),
-    planned("go-package-size").rust("package-size-rust"),
-    planned("parameter-object"),
+    planned("go-package-size", "#222").rust("package-size-rust"),
+    planned("parameter-object", "#223"),
     other_language(
         "typescript-file-size",
         "Applies to TypeScript files only; Rust files use `rust-file-size`.",
@@ -347,13 +342,13 @@ pub static NON_DEFAULT_PARITY: &[ParityRow] = &[
     ),
     supported("content-rules", Reach::ExtractorEmits("declarations")),
     supported("naming-rules", Reach::ExtractorEmits("declarations")),
-    planned("lcom"),
-    planned("god-class"),
-    unapproved("isp-fat-interface"),
-    unapproved("single-call-site-delegation"),
-    unapproved("remove-middle-man"),
-    unapproved("remove-setting-method"),
-    unapproved("feature-envy"),
+    planned("lcom", "#224"),
+    planned("god-class", "#225"),
+    unapproved("isp-fat-interface", "#226"),
+    unapproved("single-call-site-delegation", "#227"),
+    unapproved("remove-middle-man", "#228"),
+    unapproved("remove-setting-method", "#229"),
+    unapproved("feature-envy", "#230"),
     not_applicable(
         "unreferenced-private-symbol",
         "The `dead_code` rustc lint already reports unused private items.",
@@ -400,17 +395,27 @@ pub static NON_DEFAULT_PARITY: &[ParityRow] = &[
 pub static FEATURE_PARITY: &[ParityRow] = &[
     supported("list_supertypes", Reach::ExtractorEmits("type_edges")).group(Group::Feature),
     supported("list_subtypes", Reach::ExtractorEmits("type_edges")).group(Group::Feature),
-    planned("hotspots").group(Group::Feature),
+    planned("hotspots", "#231").group(Group::Feature),
     supported("list_callers", Reach::ScipArtifact).group(Group::Feature),
     supported("list_callees", Reach::ScipArtifact).group(Group::Feature),
-    unapproved("affected").group(Group::Feature),
-    unapproved("split-refactor-ops").group(Group::Feature),
+    unapproved("affected", "#232").group(Group::Feature),
+    unapproved("split-refactor-ops", "#233").group(Group::Feature),
     not_applicable(
         "unwrap-expect-context",
         "Unwrap and expect misuse is already covered by the clippy `unwrap_used` and `expect_used` lints.",
     )
     .group(Group::Feature),
 ];
+
+/// The open issue a `Planned` row (by check name or Rust sibling name) is tracked in.
+pub fn planned_issue(name: &str) -> Option<&'static str> {
+    all_rows().find_map(|(_, r)| match r.parity {
+        RustParity::Planned { issue, .. } if r.name == name || r.rust_name == Some(name) => {
+            Some(issue)
+        }
+        _ => None,
+    })
+}
 
 /// `Planned` Rust sibling names are legal doc tokens before the sibling is registered.
 pub fn planned_sibling_names() -> Vec<&'static str> {

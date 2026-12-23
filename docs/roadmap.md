@@ -7,7 +7,7 @@ before building it. Items link to the evidence for their status. Nothing here is
 sequencing is by dependency and by the evidence gate each theme needs.
 
 Status words: **Works** (shipped, doc or test cited), **Partial**, **Open** (no way to do it
-today), **In flight** (built on `feat/rust-check-parity`, not yet merged). **VERIFIED** means I ran
+today), **In flight** (built, not yet merged; none at present). **VERIFIED** means I ran
 it or read the cited file; **INFERRED** means reasoned, not run.
 
 ## 1. What Kibitzer is for
@@ -29,7 +29,7 @@ From `kibitzer --help` (VERIFIED):
 | Batch / CI | `kibitzer run` | CI, a reviewer, a maintainer | Whole-repo run, exit code, `--deny-blocking-suppression` |
 | MCP server | `kibitzer mcp` | An agent that asks questions | 22 tools in this session's tool list: checks, architecture queries, refactors, `report_false_positive` |
 | Editor | `kibitzer lsp` | A human in an editor | Findings as diagnostics (`docs/lsp.md`) |
-| Direct | `kibitzer check ...`, `kibitzer architecture ...`, `kibitzer explain ...` (in flight) | A human or a script | `architecture affected` exists and was validated on stapler-squad (`docs/affected-validation.md`) |
+| Direct | `kibitzer check ...`, `kibitzer architecture ...`, `kibitzer explain ...` | A human or a script | `architecture affected` exists and was validated on stapler-squad (`docs/affected-validation.md`) |
 | Telemetry | `kibitzer status`, `kibitzer check backtest` | The maintainer | Hook-log statistics and replay of real transcript edits (`docs/backtesting.md`) |
 
 ## 3. How we steer the LLM (and the human reading over its shoulder)
@@ -38,7 +38,7 @@ Every finding is text an agent will act on, so the text is part of the product. 
 order an agent meets them:
 
 1. **Finding message.** Names the check, symbol and line, states the fix, says how to suppress.
-   The Rust message contract is defined in the parity plan (Task 1.9a; in flight) and applies to
+   The Rust message contract is defined in the parity plan (Task 1.9a; merged) and applies to
    contract-scoped Rust output only.
 2. **Hook context after an edit.** `additionalContext` carries findings plus a pointer for
    reporting a false positive and for suppressing (VERIFIED: this session's hook output).
@@ -47,7 +47,7 @@ order an agent meets them:
 4. **MCP server instructions and tool descriptions.** Tell the agent which tool to call and when
    to call `report_false_positive` instead of noting a miss in the transcript.
 5. **Coverage note and `explain`.** One `note: Rust: ...` line per run says what ran and what is
-   off; `kibitzer explain <check>` / `explain rust` give the legend (in flight; wording still
+   off; `kibitzer explain <check>` / `explain rust` give the legend (merged; wording still
    pending the owner's read, `docs/rust-parity.md`).
 
 ### Steering principles (proposed, from evidence)
@@ -70,20 +70,20 @@ Grouped by who is acting. "Evidence" is where the status was checked.
 | # | Journey | Status | Evidence |
 |---|---|---|---|
 | A1 | Edit a file, see only findings the edit introduced | Works | Diff-aware scoping; hook output this session |
-| A2 | Learn that a finding is wrong and say so without leaving the loop | Works | `report_false_positive` MCP tool; Rust language recorded and echoed (In flight, `c116ca1`) |
+| A2 | Learn that a finding is wrong and say so without leaving the loop | Works | `report_false_positive` MCP tool; Rust language recorded and echoed (`c116ca1`) |
 | A3 | Dismiss one accepted finding with a reason | Works for per-file checks; **Open** for whole-repo checks | `docs/suppressing-checks.md` ("Whole-repo model checks and `scope`") |
 | A4 | Ask who calls a symbol before changing it, in Rust | Works with a SCIP artifact | `docs/scip-overlay.md`; issue #200, J1 |
 | A5 | Ask what a signature change breaks | **Open** (no impact view over MCP) | #200, J2; `architecture affected` is CLI-only |
-| A6 | Know whether a clean result means "clean" or "not checked" | Partial | Coverage note (In flight); partial results in other tools carry no count |
+| A6 | Know whether a clean result means "clean" or "not checked" | Partial | Coverage note (merged); partial results in other tools carry no count |
 
 ### 4.2 A human in an editor or terminal
 
 | # | Journey | Status | Evidence |
 |---|---|---|---|
 | H1 | Get findings as inline diagnostics | Works | `docs/lsp.md` |
-| H2 | Find out what Kibitzer checks for Rust and what is off | In flight | `kibitzer check list --language rust`, `kibitzer explain rust` (`3d6917f`) |
+| H2 | Find out what Kibitzer checks for Rust and what is off | Works | `kibitzer check list --language rust`, `kibitzer explain rust` (`3d6917f`) |
 | H3 | Turn on an opt-in check, or off one that is wrong for Rust | Partial | `check enable`; `check disable --rust` refuses model checks and points at a `scope` entry |
-| H4 | Understand why a finding fired and how to fix it | Partial | `explain <check>` (In flight); per-check false-positive docs |
+| H4 | Understand why a finding fired and how to fix it | Partial | `explain <check>`; per-check false-positive docs |
 
 ### 4.3 CI and reviewers
 
@@ -108,7 +108,7 @@ Grouped by who is acting. "Evidence" is where the status was checked.
 
 | Theme | Why | Gate before default-on |
 |---|---|---|
-| **T1 Rust check parity** (umbrella #184; `project_plans/rust-check-parity/`) | Closes the gap between Go/TS checks and Rust | W2 gate: wording read by the owner, both E1-d PRs merged; one backtest per shared-engine change |
+| **T1 Rust check parity** (umbrella #184, closed; per-check issues listed in `docs/rust-parity.md`; `project_plans/rust-check-parity/`) | Closes the gap between Go/TS checks and Rust | W2 gate: wording read by the owner, both E1-d PRs merged; one backtest per shared-engine change |
 | **T2 Trustworthy call and reference edges** (#200; `project_plans/scip-overlay/design.md`) | Unblocks A4, A5, C4, M3, M4 and the call-graph checks | Spike S0 measures runtime, coverage and disagreement rate; owner decisions D-S1 to D-S3 |
 | **T3 Steering evaluation** | The principles in Section 3 are borrowed; we have not measured whether they change agent behavior on Kibitzer's own output | A small replay study using `check backtest` on session transcripts: does the agent fix, ignore or report a finding, by message wording and note presence |
 | **T4 Output footprint discipline** | Large repos made a check emit 102 MB | Every tool and check states its cap and truncation tail; tests pin the caps |
