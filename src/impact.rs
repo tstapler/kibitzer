@@ -350,6 +350,12 @@ pub fn compute_impact(
             "{parse_errors} file(s) failed to parse and contribute no edges"
         ));
     }
+    let skipped = model.pruning.private_symbols_skipped;
+    if !model.pruning.include_private && skipped > 0 {
+        not_checked.push(format!(
+            "{skipped} private symbols were skipped (include_private: false); callers among them are missing, so the answer is a lower bound; retry with include_private: true"
+        ));
+    }
     let status = if not_checked.is_empty() {
         ImpactStatus::Ok
     } else {

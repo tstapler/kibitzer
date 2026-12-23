@@ -23,7 +23,8 @@ edge counts (`edge_sources.scip` / `.heuristic`, per the edge-source reporting f
 bound: unresolved call sites plausibly call an affected function (a bare name the resolver found
 ambiguous, or `pkg.Name` with `pkg` matching the target's package; `x.Run()`-style sites that
 share only the last name are counted in `possible_unresolved_count` and never downgrade status), the `depth` cap cut the walk, or files
-failed to parse. `unsupported` covers Rust without a SCIP index and any language with no call
+failed to parse, or `include_private: false` pruned private symbols (`private_symbols_skipped > 0`), whose calls are
+missing from the graph, so private callers go unreported. `unsupported` covers Rust without a SCIP index and any language with no call
 edges. For a `file` target, a symbol called by another symbol in the same file is reported as
 affected. `tests` is the subset of affected symbols in test files (`*_test.go`,
 `*.test.*`/`*.spec.*`, or under `test`/`tests`/`__tests__`).

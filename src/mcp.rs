@@ -3283,6 +3283,54 @@ mod tests {
         );
     }
 
+    fn write_private_caller_fixture(dir: &std::path::Path) {
+        write_impact_fixture(dir);
+        std::fs::create_dir_all(dir.join("a")).unwrap();
+        std::fs::create_dir_all(dir.join("b")).unwrap();
+        std::fs::write(
+            dir.join("a/a.go"),
+            "package a\n\nfunc Leaf() {}\n\nfunc Pub() {\n\thelper()\n}\n\nfunc helper() {\n\tLeaf()\n}\n\nfunc Rec() {\n\tRec()\n\tLeaf()\n}\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("b/b.go"),
+            "package b\n\nimport \"fixture/a\"\n\nfunc Use() {\n\ta.Leaf()\n}\n",
+        )
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn get_impact_without_private_symbols_is_partial_for_node_and_file_targets() {
+        let dir = tmp_dir("impact-private");
+        write_private_caller_fixture(&dir);
+        for (node, file) in [(Some("fixture/a::Leaf"), None), (None, Some("a/a.go"))] {
+            let full = impact_json(&KibitzerServer::new(), impact_req(&dir, node, file)).await;
+            let mut req = impact_req(&dir, node, file);
+            req.include_private = false;
+            let pruned = impact_json(&KibitzerServer::new(), req).await;
+            assert!(
+                pruned["affected_symbol_count"].as_u64().unwrap()
+                    < full["affected_symbol_count"].as_u64().unwrap(),
+                "pruned run should miss private callers: {pruned} vs {full}"
+            );
+            assert_eq!(pruned["status"], "partial", "got: {pruned}");
+            let nc = pruned["not_checked"].as_array().unwrap();
+            assert!(
+                nc.iter()
+                    .any(|n| n.as_str().unwrap().contains("private symbols were skipped")),
+                "got: {pruned}"
+            );
+            assert!(
+                !full["not_checked"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|n| n.as_str().unwrap().contains("private symbols")),
+                "got: {full}"
+            );
+        }
+    }
+
     #[tokio::test]
     async fn get_impact_reports_unresolved_callers_as_partial() {
         let dir = tmp_dir("impact-partial");
