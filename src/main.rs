@@ -4,6 +4,8 @@ mod api_compat;
 mod arch_diagram;
 mod arch_export;
 mod arch_model;
+#[cfg(test)]
+mod arch_model_oracle;
 mod architecture_checks;
 mod backtest;
 mod cache;
