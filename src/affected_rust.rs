@@ -89,6 +89,7 @@ pub(crate) fn parse_manifest(text: &str) -> Manifest {
             && let Some((key, rest)) = line.split_once('=')
         {
             let key = key.trim().split('.').next().unwrap_or("").trim();
+            let key = key.trim_matches(['"', '\'']);
             if key.is_empty() {
                 continue;
             }
@@ -179,9 +180,10 @@ fn seed_for(
             path: path.to_path_buf(),
         });
     }
+    // No crates at all (e.g. a Go-only repo): a stray `.rs` file is not a removed package.
     let gone = removed
         && (is_manifest(path) && own_manifest.is_none()
-            || owner.is_none() && has_crate_ancestor(path));
+            || owner.is_none() && !crates.is_empty() && has_crate_ancestor(path));
     if gone {
         return Err(BailOutReason::PackageFullyRemoved {
             path: path.to_path_buf(),
@@ -306,6 +308,26 @@ mod tests {
         let seed = seed_for(&crates, Path::new("core/tests/data/x.json"), false);
         assert_eq!(seed, Ok(Some("core".to_string())));
         assert_eq!(seed_for(&crates, Path::new("docs/x.md"), false), Ok(None));
+    }
+
+    #[test]
+    fn quoted_dependency_keys_lose_their_quotes() {
+        let m = parse_manifest(
+            "[package]\nname = \"app\"\n[dependencies]\n\"core\" = { path = \"../core\" }\n'util' = \"1\"\n\"a.b\".path = \"x\"\n",
+        );
+        assert!(m.deps.contains("core") && m.deps.contains("util"));
+        assert!(m.deps.iter().all(|d| !d.contains(['"', '\''])));
+    }
+
+    #[test]
+    fn removed_rs_file_without_any_crate_is_not_a_removed_package() {
+        let removed = Path::new("examples/x.rs");
+        assert_eq!(seed_for(&[], removed, true), Ok(None));
+        let crates = vec![CrateDir {
+            dir: PathBuf::from("core"),
+            manifest: parse_manifest("[package]\nname = \"core\"\n"),
+        }];
+        assert!(seed_for(&crates, removed, true).is_err());
     }
 
     #[test]
