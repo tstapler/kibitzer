@@ -236,6 +236,7 @@ pub fn default_bail_out_globs() -> Vec<String> {
         "**/rust-toolchain".to_string(),
         "**/rust-toolchain.toml".to_string(),
         "**/.cargo/config.toml".to_string(),
+        "**/.cargo/config".to_string(),
     ]
 }
 
@@ -245,7 +246,7 @@ pub struct AffectedConfig {
     /// Extra glob patterns (matched via `glob::matches_scope`, `**` supported) that
     /// trigger `affected`'s `__ALL__` bail-out sentinel, in addition to the hardcoded
     /// [`default_bail_out_globs`] (`**/go.mod`, `**/go.sum`, `**/*.proto`, plus the Rust `Cargo.lock`, toolchain and
-    /// `.cargo/config.toml` files) — never a
+    /// `.cargo/config.toml` and legacy `.cargo/config` files) — never a
     /// replacement for them. Use this to protect repo-specific codegen inputs or build
     /// config `affected` can't otherwise know are unbounded-blast-radius (e.g.
     /// `"Makefile"`, `".golangci.yml"`). See [`AffectedConfig::effective_bail_out_globs`].
@@ -2450,6 +2451,13 @@ mod tests {
         assert!(crate::glob::matches_scope("go.sum", &globs));
         assert!(crate::glob::matches_scope("tools/scanner/go.mod", &globs));
         assert!(crate::glob::matches_scope("api/v1/service.proto", &globs));
+    }
+
+    #[test]
+    fn default_bail_out_globs_matches_legacy_extensionless_cargo_config() {
+        let globs = default_bail_out_globs();
+        assert!(crate::glob::matches_scope(".cargo/config", &globs));
+        assert!(crate::glob::matches_scope("app/.cargo/config.toml", &globs));
     }
 
     #[test]

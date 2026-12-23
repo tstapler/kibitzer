@@ -349,3 +349,49 @@ fn affected_cli_rust_deleted_crate_bails_out_and_doc_change_does_not() {
     assert_eq!(stdout, "");
     assert!(stderr.contains("AFFECTED: 0 packages"), "got: {stderr}");
 }
+
+#[test]
+fn affected_cli_rust_deleting_stray_example_outside_any_crate_does_not_bail() {
+    let repo = TempRepo::new("rust-stray-example");
+    rust_workspace(&repo);
+    repo.write("docs/examples/x.rs", "fn main() {}\n");
+    repo.commit_all("stray");
+    let base = repo.head_sha();
+    std::fs::remove_file(repo.dir.join("docs/examples/x.rs")).unwrap();
+    let (code, stdout, _) = repo.run_affected(&base);
+    assert_eq!(code, 0);
+    assert_eq!(stdout, "");
+}
+
+#[test]
+fn affected_cli_rust_nested_fixture_crate_seeds_the_enclosing_crate() {
+    let repo = TempRepo::new("rust-fixture");
+    rust_workspace(&repo);
+    repo.write(
+        "crates/core/tests/fx/Cargo.toml",
+        "[package]\nname = \"fx\"\nversion = \"0.1.0\"\n",
+    );
+    repo.write("crates/core/tests/fx/src/lib.rs", "pub fn f() {}\n");
+    repo.commit_all("fixture");
+    let base = repo.head_sha();
+    repo.write(
+        "crates/core/tests/fx/src/lib.rs",
+        "pub fn f() { let _ = 1; }\n",
+    );
+    let (code, stdout, _) = repo.run_affected(&base);
+    assert_eq!(code, 0);
+    assert_eq!(stdout, "app\ncore-lib\n");
+}
+
+#[test]
+fn affected_cli_rust_legacy_cargo_config_bails_out() {
+    let repo = TempRepo::new("rust-cargo-config");
+    rust_workspace(&repo);
+    let base = repo.head_sha();
+    repo.write(
+        ".cargo/config",
+        "[build]\nrustflags = [\"-D\", \"warnings\"]\n",
+    );
+    let (_, stdout, _) = repo.run_affected(&base);
+    assert_eq!(stdout, "__ALL__\n");
+}

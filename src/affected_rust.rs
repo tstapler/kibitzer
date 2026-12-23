@@ -20,6 +20,20 @@ pub(crate) struct Manifest {
     pub has_workspace: bool,
     /// Dependency names (the `package = "..."` rename wins over the table key).
     pub deps: BTreeSet<String>,
+    /// `[workspace] members` / `exclude` entries (globs relative to the manifest dir).
+    pub members: Vec<String>,
+    pub exclude: Vec<String>,
+    /// `path = "..."` dependency targets (relative to the manifest dir); Cargo makes
+    /// path dependencies inside a workspace root automatic members.
+    pub path_deps: Vec<String>,
+}
+
+fn quoted_strings(text: &str) -> Vec<String> {
+    text.split(['"', '\''])
+        .skip(1)
+        .step_by(2)
+        .map(str::to_string)
+        .collect()
 }
 
 fn is_dependency_table(table: &str) -> bool {
@@ -34,15 +48,15 @@ fn quoted_value(rest: &str) -> Option<String> {
     Some(value[..value.find(quote)?].to_string())
 }
 
-/// Value of a `package = "x"` rename inside an inline table such as `{ path = "..", package = "x" }`.
-fn inline_package_rename(rest: &str) -> Option<String> {
-    rest.match_indices("package").find_map(|(idx, _)| {
+/// Value of `key = "x"` inside an inline table such as `{ path = "..", package = "x" }`.
+fn inline_key_value(rest: &str, key: &str) -> Option<String> {
+    rest.match_indices(key).find_map(|(idx, _)| {
         // Whole key only: `../packages/core` or `subpackage = ..` must not match.
         let before = rest[..idx].chars().next_back();
         if before.is_some_and(|c| !matches!(c, '{' | ',' | ' ' | '\t')) {
             return None;
         }
-        quoted_value(&rest[idx + "package".len()..])
+        quoted_value(&rest[idx + key.len()..])
     })
 }
 
@@ -51,8 +65,22 @@ pub(crate) fn parse_manifest(text: &str) -> Manifest {
     let mut table = String::new();
     // `[dependencies.foo]` form: the key comes from the header, a later `package =` renames it.
     let mut header_dep: Option<String> = None;
+    // `members = [` / `exclude = [` array still open across lines.
+    let mut open_array: Option<bool> = None;
     for raw in text.lines() {
         let line = raw.split('#').next().unwrap_or("").trim();
+        if let Some(is_members) = open_array {
+            let target = if is_members {
+                &mut manifest.members
+            } else {
+                &mut manifest.exclude
+            };
+            target.extend(quoted_strings(line));
+            if line.contains(']') {
+                open_array = None;
+            }
+            continue;
+        }
         if let Some(header) = line.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
             let header = header.trim_matches(['[', ']']).trim().to_string();
             header_dep = None;
@@ -76,6 +104,26 @@ pub(crate) fn parse_manifest(text: &str) -> Manifest {
             {
                 manifest.deps.remove(dep);
                 manifest.deps.insert(real);
+            } else if let Some(rest) = line.strip_prefix("path")
+                && let Some(path) = quoted_value(rest)
+            {
+                manifest.path_deps.push(path);
+            }
+            continue;
+        }
+        if table == "workspace"
+            && let Some((key, rest)) = line.split_once('=')
+            && matches!(key.trim(), "members" | "exclude")
+        {
+            let is_members = key.trim() == "members";
+            let target = if is_members {
+                &mut manifest.members
+            } else {
+                &mut manifest.exclude
+            };
+            target.extend(quoted_strings(rest));
+            if rest.contains('[') && !rest.contains(']') {
+                open_array = Some(is_members);
             }
             continue;
         }
@@ -88,12 +136,18 @@ pub(crate) fn parse_manifest(text: &str) -> Manifest {
         } else if is_dependency_table(&table)
             && let Some((key, rest)) = line.split_once('=')
         {
+            let dotted_path = key.trim().ends_with(".path");
             let key = key.trim().split('.').next().unwrap_or("").trim();
             let key = key.trim_matches(['"', '\'']);
             if key.is_empty() {
                 continue;
             }
-            let name = inline_package_rename(rest).unwrap_or_else(|| key.to_string());
+            if dotted_path && let Some(path) = quoted_value(&format!("={rest}")) {
+                manifest.path_deps.push(path);
+            } else if let Some(path) = inline_key_value(rest, "path") {
+                manifest.path_deps.push(path);
+            }
+            let name = inline_key_value(rest, "package").unwrap_or_else(|| key.to_string());
             manifest.deps.insert(name);
         }
     }
@@ -142,7 +196,89 @@ fn discover_crates(repo_root: &Path) -> Result<Vec<CrateDir>> {
             manifest: parse_manifest(&text),
         });
     }
-    Ok(crates)
+    Ok(workspace_members(crates))
+}
+
+/// Lexically resolves `.`/`..` so a `path = "../core"` dependency compares with a crate dir.
+fn join_normalized(base: &Path, rel: &str) -> PathBuf {
+    let mut out: Vec<std::ffi::OsString> = base
+        .components()
+        .map(|c| c.as_os_str().to_owned())
+        .collect();
+    for part in Path::new(rel).components() {
+        match part {
+            std::path::Component::ParentDir => {
+                out.pop();
+            }
+            std::path::Component::Normal(p) => out.push(p.to_owned()),
+            _ => {}
+        }
+    }
+    out.into_iter().collect()
+}
+
+/// Whether workspace root `root` lists `dir` (a descendant) in `members` and not in `exclude`.
+fn lists_member(root: &CrateDir, dir: &Path) -> bool {
+    if !root.manifest.has_workspace || root.manifest.members.is_empty() {
+        return false;
+    }
+    let Ok(rel) = dir.strip_prefix(&root.dir) else {
+        return false;
+    };
+    let rel = rel.to_string_lossy().replace('\\', "/");
+    let rel = rel.as_str();
+    crate::glob::matches_scope(rel, &root.manifest.members)
+        && !root
+            .manifest
+            .exclude
+            .iter()
+            .any(|e| crate::glob::matches_scope(rel, std::slice::from_ref(e)))
+}
+
+fn strict_ancestors<'a>(crates: &'a [CrateDir], dir: &Path) -> impl Iterator<Item = &'a CrateDir> {
+    let dir = dir.to_path_buf();
+    crates
+        .iter()
+        .filter(move |a| a.dir != dir && dir.starts_with(&a.dir))
+}
+
+/// Drops manifests nested inside another crate that no workspace claims (test fixtures such
+/// as `core/tests/fx/Cargo.toml`): they are not buildable with `cargo test -p`, and their
+/// files belong to the enclosing crate. A nested crate stays when an ancestor workspace lists
+/// it in `members` (minus `exclude`) or a kept crate depends on it by `path`.
+fn workspace_members(all: Vec<CrateDir>) -> Vec<CrateDir> {
+    let mut kept = vec![false; all.len()];
+    for (i, c) in all.iter().enumerate() {
+        kept[i] = strict_ancestors(&all, &c.dir).next().is_none()
+            || strict_ancestors(&all, &c.dir).any(|a| lists_member(a, &c.dir));
+    }
+    loop {
+        let path_dirs: BTreeSet<PathBuf> = all
+            .iter()
+            .zip(&kept)
+            .filter(|(_, k)| **k)
+            .flat_map(|(c, _)| {
+                c.manifest
+                    .path_deps
+                    .iter()
+                    .map(|p| join_normalized(&c.dir, p))
+            })
+            .collect();
+        let mut changed = false;
+        for (i, c) in all.iter().enumerate() {
+            if !kept[i] && path_dirs.contains(&c.dir) {
+                kept[i] = true;
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    all.into_iter()
+        .zip(kept)
+        .filter_map(|(c, k)| k.then_some(c))
+        .collect()
 }
 
 fn nearest_crate<'a>(crates: &'a [CrateDir], path: &Path) -> Option<&'a CrateDir> {
@@ -180,10 +316,14 @@ fn seed_for(
             path: path.to_path_buf(),
         });
     }
-    // No crates at all (e.g. a Go-only repo): a stray `.rs` file is not a removed package.
-    let gone = removed
-        && (is_manifest(path) && own_manifest.is_none()
-            || owner.is_none() && !crates.is_empty() && has_crate_ancestor(path));
+    // A removed manifest ends a package unless it sat inside another crate without being a
+    // workspace member (a fixture). A removed `.rs` file never does: its manifest, if gone,
+    // is in the diff itself.
+    let gone = removed && is_manifest(path) && own_manifest.is_none() && {
+        let dir = path.parent().unwrap_or(Path::new(""));
+        strict_ancestors(crates, dir).next().is_none()
+            || strict_ancestors(crates, dir).any(|a| lists_member(a, dir))
+    };
     if gone {
         return Err(BailOutReason::PackageFullyRemoved {
             path: path.to_path_buf(),
@@ -256,17 +396,6 @@ pub(crate) fn affected_crates(
     Ok(Ok(close_over_dependents(&crates, seeds)))
 }
 
-/// A removed path under `src/`, `tests/`, `benches/` or `examples/` belonged to a crate dir
-/// that no longer has a manifest.
-fn has_crate_ancestor(path: &Path) -> bool {
-    path.components().any(|c| {
-        matches!(
-            c.as_os_str().to_str(),
-            Some("src" | "tests" | "benches" | "examples")
-        )
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -320,14 +449,58 @@ mod tests {
     }
 
     #[test]
-    fn removed_rs_file_without_any_crate_is_not_a_removed_package() {
-        let removed = Path::new("examples/x.rs");
+    fn removed_rs_file_outside_any_crate_is_not_a_removed_package() {
+        let removed = Path::new("docs/examples/x.rs");
         assert_eq!(seed_for(&[], removed, true), Ok(None));
         let crates = vec![CrateDir {
             dir: PathBuf::from("core"),
             manifest: parse_manifest("[package]\nname = \"core\"\n"),
         }];
-        assert!(seed_for(&crates, removed, true).is_err());
+        assert_eq!(seed_for(&crates, removed, true), Ok(None));
+        let manifest = Path::new("app/Cargo.toml");
+        assert!(seed_for(&crates, manifest, true).is_err());
+    }
+
+    fn krate(dir: &str, manifest: &str) -> CrateDir {
+        CrateDir {
+            dir: PathBuf::from(dir),
+            manifest: parse_manifest(manifest),
+        }
+    }
+
+    #[test]
+    fn nested_fixture_crate_is_not_a_workspace_member() {
+        let all = vec![
+            krate("core", "[package]\nname = \"core\"\n"),
+            krate("core/tests/fx", "[package]\nname = \"fx\"\n"),
+        ];
+        let kept = workspace_members(all);
+        assert_eq!(kept.len(), 1);
+        let seed = seed_for(&kept, Path::new("core/tests/fx/src/lib.rs"), false);
+        assert_eq!(seed, Ok(Some("core".to_string())));
+        // Deleting a fixture manifest is not a removed package.
+        assert_eq!(
+            seed_for(&kept, Path::new("core/tests/fx/Cargo.toml"), true),
+            Ok(Some("core".to_string()))
+        );
+    }
+
+    #[test]
+    fn nested_crate_listed_or_path_depended_on_stays() {
+        let all = vec![
+            krate(
+                "",
+                "[workspace]\nmembers = [\n  \"crates/*\", # c\n]\nexclude = [\"crates/skip\"]\n[package]\nname = \"root\"\n[dependencies]\nextra = { path = \"vendor/extra\" }\n",
+            ),
+            krate("crates/a", "[package]\nname = \"a\"\n"),
+            krate("crates/skip", "[package]\nname = \"skip\"\n"),
+            krate("vendor/extra", "[package]\nname = \"extra\"\n"),
+        ];
+        let names: Vec<String> = workspace_members(all)
+            .into_iter()
+            .filter_map(|c| c.manifest.package)
+            .collect();
+        assert_eq!(names, ["root", "a", "extra"]);
     }
 
     #[test]
