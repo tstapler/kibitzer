@@ -270,6 +270,7 @@ fn judge_directives(
         ran: ran.to_vec(),
         dropped: dropped.iter().collect(),
         kept: kept.iter().collect(),
+        configured: Vec::new(),
     };
     unowned_verdicts(directives.iter().copied(), &first, rows)
         .into_iter()

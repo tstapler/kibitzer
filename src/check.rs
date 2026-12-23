@@ -1271,6 +1271,24 @@ pub fn run_architecture_check(
     files: &[PathBuf],
     arch_config: &crate::config::ArchitectureConfig,
 ) -> anyhow::Result<CheckResult> {
+    run_architecture_check_with(
+        check,
+        repo_root,
+        files,
+        arch_config,
+        &crate::inline_ignores::InlineIgnoreContext::default(),
+    )
+}
+
+/// [`run_architecture_check`] with the caller's inline-ignore context, so a batch run's
+/// `--no-inline-ignores` and suppression counter apply to whole-repo findings too.
+pub fn run_architecture_check_with(
+    check: &Check,
+    repo_root: &Path,
+    files: &[PathBuf],
+    arch_config: &crate::config::ArchitectureConfig,
+    inline: &crate::inline_ignores::InlineIgnoreContext,
+) -> anyhow::Result<CheckResult> {
     let arch_name = check
         .architecture_checker
         .as_deref()
@@ -1321,6 +1339,13 @@ pub fn run_architecture_check(
             checker.check(&graph, arch_config)
         }
     };
+    let ignore_names = [check.name.as_str(), arch_name];
+    let findings = crate::encapsulate_variable::apply_arch_inline_ignores(
+        findings,
+        &ignore_names,
+        check.severity,
+        inline,
+    );
 
     let passed = findings.is_empty();
     let combined = findings
@@ -1335,7 +1360,13 @@ pub fn run_architecture_check(
 
     let (severity, message) =
         downgrade_if_predates(passed, check.severity, check.message.clone(), || {
-            check_native_against_git_head_repo(arch_name, repo_root, arch_config)
+            check_native_against_git_head_repo(
+                arch_name,
+                repo_root,
+                arch_config,
+                &ignore_names,
+                &inline.without_counter(),
+            )
         });
 
     Ok(
@@ -1361,8 +1392,20 @@ fn check_native_against_git_head_repo(
     arch_name: &str,
     repo_root: &Path,
     arch_config: &crate::config::ArchitectureConfig,
+    ignore_names: &[&str],
+    inline: &InlineIgnoreContext,
 ) -> Option<bool> {
     let any_checker = lookup_any_architecture_checker(arch_name)?;
+    // Same directive handling as the live run, so a suppressed HEAD finding is not "pre-existing".
+    let none_left = |findings: Vec<crate::architecture_checks::ArchFinding>| {
+        crate::encapsulate_variable::apply_arch_inline_ignores(
+            findings,
+            ignore_names,
+            Severity::Advisory,
+            inline,
+        )
+        .is_empty()
+    };
 
     let snapshot = ScratchDir::new("kibitzer-arch-head-snapshot-").ok()?;
     let snapshot_dir = snapshot.path();
@@ -1398,22 +1441,22 @@ fn check_native_against_git_head_repo(
             .and_then(|graph| {
                 let model =
                     model_for_import_checker(checker.as_ref(), snapshot_dir, &files).ok()?;
-                Some(
-                    checker
-                        .check(&graph, arch_config, model.as_ref())
-                        .is_empty(),
-                )
+                Some(none_left(checker.check(
+                    &graph,
+                    arch_config,
+                    model.as_ref(),
+                )))
             }),
         AnyArchitectureChecker::Model(checker) => {
             build_arch_model_for_check(snapshot_dir, &files, checker.needs_private_symbols())
                 .ok()
-                .map(|model| checker.check(&model, arch_config).is_empty())
+                .map(|model| none_left(checker.check(&model, arch_config)))
         }
         AnyArchitectureChecker::Declaration(checker) => {
             let components = arch_config.effective_components();
             crate::declarations::build(snapshot_dir, &files, &components)
                 .ok()
-                .map(|graph| checker.check(&graph, arch_config).is_empty())
+                .map(|graph| none_left(checker.check(&graph, arch_config)))
         }
     })
 }

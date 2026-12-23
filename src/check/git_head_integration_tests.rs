@@ -560,7 +560,7 @@ fn import_kind_checker_head_baseline_downgrade_still_works_through_dual_registry
 
 #[test]
 #[allow(non_snake_case)]
-fn architecture_check_should_NotApplyInlineIgnores_When_WholeRepoCheck() {
+fn architecture_check_should_ApplyInlineIgnores_When_DirectiveCoversAnchor() {
     let repo = TempRepo::new("arch-no-inline");
     repo.write_and_commit("go.mod", "module fixture\ngo 1.21\n", "init");
     repo.write_and_commit(
@@ -582,8 +582,75 @@ fn architecture_check_should_NotApplyInlineIgnores_When_WholeRepoCheck() {
     let result =
         run_architecture_check(&layering_check(), &repo.dir, &files, &arch_config).unwrap();
 
+    assert!(result.passed, "{result:?}");
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn architecture_check_should_StayBlocking_When_OnlySuppressedFindingPredatesHead() {
+    let repo = TempRepo::new("arch-head-suppressed");
+    repo.write_and_commit("go.mod", "module fixture\ngo 1.21\n", "init");
+    repo.write_and_commit(
+        "t.go",
+        crate::test_support::SUPPRESSED_TYPE_SWITCH_SRC,
+        "suppressed cluster",
+    );
+    repo.write_uncommitted("u.go", crate::test_support::UNSUPPRESSED_TYPE_SWITCH_SRC_U);
+    let check = Check {
+        name: "go-type-switch-clustering".to_string(),
+        architecture_checker: Some("go-type-switch-clustering".to_string()),
+        ..layering_check()
+    };
+    let files = walk_and_collect_files(&repo.dir).unwrap();
+
+    let result = run_architecture_check(
+        &check,
+        &repo.dir,
+        &files,
+        &crate::config::ArchitectureConfig::default(),
+    )
+    .unwrap();
+
     assert!(!result.passed, "{result:?}");
-    assert!(result.inline.dropped.is_empty(), "{result:?}");
+    assert_eq!(result.severity, Severity::Blocking, "{result:?}");
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn architecture_check_should_AcceptBothNames_When_CheckIsCustomNamed() {
+    let repo = TempRepo::new("arch-custom-name");
+    repo.write_and_commit("go.mod", "module fixture\ngo 1.21\n", "init");
+    let cycle = |rule: Option<&str>, other: &str| {
+        let directive = rule
+            .map(|r| format!("// kibitzer:ignore {r} -- fixture covers the import\n"))
+            .unwrap_or_default();
+        format!("package x\n\n{directive}import _ \"fixture/{other}\"\n")
+    };
+    let run_with = |rule: Option<&str>| {
+        std::fs::create_dir_all(repo.dir.join("a")).unwrap();
+        std::fs::create_dir_all(repo.dir.join("b")).unwrap();
+        repo.write_uncommitted("a/a.go", &cycle(rule, "b"));
+        repo.write_uncommitted("b/b.go", &cycle(rule, "a"));
+        let check = Check {
+            name: "my-cycles".to_string(),
+            architecture_checker: Some("import-cycles".to_string()),
+            ..layering_check()
+        };
+        let files = walk_and_collect_files(&repo.dir).unwrap();
+        run_architecture_check(
+            &check,
+            &repo.dir,
+            &files,
+            &crate::config::ArchitectureConfig::default(),
+        )
+        .unwrap()
+    };
+    let unsuppressed = run_with(None);
+    assert!(!unsuppressed.passed, "{unsuppressed:?}");
+    for rule in ["import-cycles", "my-cycles"] {
+        let result = run_with(Some(rule));
+        assert!(result.passed, "directive {rule}: {result:?}");
+    }
 }
 
 #[test]

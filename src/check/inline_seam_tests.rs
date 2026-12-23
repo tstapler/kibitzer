@@ -596,3 +596,34 @@ fn inline_ignore_volume_should_SurviveDiffScoping_When_ChangedLinesIsFifthDirect
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Two methods on `T` type-switching on `t.k`; the directive sits directly above the first switch.
+const TYPE_SWITCH_SRC: &str = "package main\n\ntype T struct{ k any }\n\n\
+func (t T) A() {\n\t// kibitzer:ignore go-type-switch-clustering -- wire format pins the type code across handlers\n\tswitch t.k.(type) {\n\tcase int:\n\tcase string:\n\t}\n}\n\n\
+func (t T) B() {\n\tswitch t.k.(type) {\n\tcase int:\n\tcase string:\n\t}\n}\n";
+
+#[test]
+fn run_architecture_check_with_should_HonorDispatcherContext_When_ModelCheckerSelfIgnored() {
+    let dir = tmp_dir("tsc-ctx");
+    let file = dir.join("t.go");
+    std::fs::write(&file, TYPE_SWITCH_SRC).unwrap();
+    let check = Check {
+        architecture_checker: Some("go-type-switch-clustering".to_string()),
+        name: "go-type-switch-clustering".to_string(),
+        ..flag_check(Severity::Blocking)
+    };
+    let cfg = crate::config::ArchitectureConfig::default();
+    let files = vec![file.clone()];
+    let run = |ctx: &InlineIgnoreContext| {
+        run_architecture_check_with(&check, &dir, &files, &cfg, ctx).unwrap()
+    };
+
+    let (counter, run_ctx) = counting_ctx();
+    let first = run(&run_ctx.inline);
+    assert!(first.passed, "{first:?}");
+    assert_eq!(counter.total.load(Ordering::Relaxed), 1);
+    assert_eq!(counter.blocking.load(Ordering::Relaxed), 1);
+
+    assert!(!run(&InlineIgnoreContext::disabled()).passed);
+    let _ = std::fs::remove_dir_all(&dir);
+}

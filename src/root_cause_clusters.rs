@@ -24,6 +24,7 @@ use crate::arch_model::{self, ArchModel, PruneConfig};
 use crate::architecture_checks::{self, ArchFinding};
 use crate::change_coupling::{self, CoupledPair, TaggedCommit};
 use crate::config::ArchitectureConfig;
+use crate::encapsulate_variable::drop_inline_ignored;
 use crate::jaccard::jaccard;
 
 /// Minimum Jaccard overlap of touched files between two bug-fix commits before they're
@@ -124,10 +125,16 @@ fn current_findings(repo_root: &Path) -> Result<(ArchModel, Vec<ArchFinding>)> {
 
     let mut findings: Vec<ArchFinding> = Vec::new();
     for checker in architecture_checks::registry() {
-        findings.extend(checker.check(&graph, &config, Some(&model)));
+        findings.extend(drop_inline_ignored(
+            checker.check(&graph, &config, Some(&model)),
+            checker.name(),
+        ));
     }
     for checker in architecture_checks::model_registry() {
-        findings.extend(checker.check(&model, &config));
+        findings.extend(drop_inline_ignored(
+            checker.check(&model, &config),
+            checker.name(),
+        ));
     }
     Ok((model, findings))
 }
@@ -303,6 +310,24 @@ mod tests {
             body: String::new(),
             files: files.iter().map(|s| s.to_string()).collect(),
         }
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn current_findings_should_HonorInlineIgnore_When_DirectiveCoversAnchor() {
+        let dir = crate::test_dir::TestDir::new("kibitzer-rcc-inline-");
+        std::fs::write(
+            dir.join("t.go"),
+            crate::test_support::SUPPRESSED_TYPE_SWITCH_SRC,
+        )
+        .unwrap();
+        let (_, findings) = current_findings(&dir).unwrap();
+        assert!(
+            findings
+                .iter()
+                .all(|f| !f.message.contains("go-type-switch-clustering")),
+            "{findings:?}"
+        );
     }
 
     #[test]

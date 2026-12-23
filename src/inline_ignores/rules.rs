@@ -154,6 +154,16 @@ static SUGGESTION_NAMES: LazyLock<Vec<String>> = LazyLock::new(|| {
             .iter()
             .map(|c| c.name().to_string()),
     );
+    names.extend(
+        crate::architecture_checks::registry()
+            .iter()
+            .map(|c| c.name().to_string()),
+    );
+    names.extend(
+        crate::architecture_checks::model_registry()
+            .iter()
+            .map(|c| c.name().to_string()),
+    );
     names.sort();
     names.dedup();
     names

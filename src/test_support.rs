@@ -354,6 +354,17 @@ impl TempRepo {
     }
 }
 
+/// Go source whose `go-type-switch-clustering` finding is covered by a `kibitzer:ignore`
+/// directive above the first switch (the anchor line).
+pub(crate) const SUPPRESSED_TYPE_SWITCH_SRC: &str = "package main\n\ntype T struct{ k any }\n\n\
+func (t T) A() {\n\t// kibitzer:ignore go-type-switch-clustering -- wire format pins the type code across handlers\n\tswitch t.k.(type) {\n\tcase int:\n\tcase string:\n\t}\n}\n\n\
+func (t T) B() {\n\tswitch t.k.(type) {\n\tcase int:\n\tcase string:\n\t}\n}\n";
+
+/// Same shape as [`SUPPRESSED_TYPE_SWITCH_SRC`] on type `U`, with no directive.
+pub(crate) const UNSUPPRESSED_TYPE_SWITCH_SRC_U: &str = "package main\n\ntype U struct{ k any }\n\n\
+func (t U) A() {\n\tswitch t.k.(type) {\n\tcase int:\n\tcase string:\n\t}\n}\n\n\
+func (t U) B() {\n\tswitch t.k.(type) {\n\tcase int:\n\tcase string:\n\t}\n}\n";
+
 #[cfg(test)]
 #[allow(non_snake_case)]
 mod tests {

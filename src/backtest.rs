@@ -563,7 +563,10 @@ fn replay_model_checker(
         },
     )
     .with_context(|| format!("building architecture model for {}", file_path.display()))?;
-    Ok(checker.check(&model, &crate::config::ArchitectureConfig::default()))
+    Ok(crate::encapsulate_variable::drop_inline_ignored(
+        checker.check(&model, &crate::config::ArchitectureConfig::default()),
+        checker.name(),
+    ))
 }
 
 /// Replays a single transcript's Read/Write/Edit/MultiEdit tool_use events in order,
@@ -821,6 +824,21 @@ mod tests {
             "type": "user",
             "message": {"content": [{"type": "tool_result", "tool_use_id": id, "content": text}]}
         })
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn replay_model_checker_should_HonorInlineIgnore_When_DirectiveCoversAnchor() {
+        let dir = crate::test_dir::TestDir::new("kibitzer-backtest-inline-");
+        let file = dir.join("t.go");
+        let src = crate::test_support::SUPPRESSED_TYPE_SWITCH_SRC;
+        std::fs::write(&file, src).unwrap();
+        let checker = crate::architecture_checks::model_registry()
+            .into_iter()
+            .find(|c| c.name() == "go-type-switch-clustering")
+            .unwrap();
+        let findings = replay_model_checker(checker.as_ref(), &file, src).unwrap();
+        assert!(findings.is_empty(), "{findings:?}");
     }
 
     #[test]

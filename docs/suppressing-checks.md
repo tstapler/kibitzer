@@ -80,11 +80,21 @@ excludes. The Rust opt-ins `parameter-object-rust`, `pull-up-method-rust` and
 `extract-superclass-rust` are separate names, so disabling one leaves the Go check on. So `"scope": ["!**/*.rs"]` on `god-class` silences Rust findings and keeps Go
 ones. A finding with no file is repo-level and is always kept.
 
-A `kibitzer:ignore parameter-object` comment above the flagged function is still reported as an
-unknown rule (`[unused-ignore]`), and `.kibitzer/accepted/` does not cover whole-repo checks
-(`docs/accepting-findings.md`). The behavior is pinned by
-`model_check_scope_exclusion_should_FilterFindings_When_ScopeExcludesTheFile` in
-`src/rust_parity/tests.rs`.
+A `kibitzer:ignore <rule> -- <why>` comment dismisses a whole-repo finding at its anchor
+`file:line` (the `file:line` the finding prints), with the same grammar and placement as any
+other directive (see [Dismiss one finding inline](#dismiss-one-finding-inline)). No config is
+needed. A finding that spans several files (an import cycle, `related_files`) answers only to
+a directive in its anchor file; one with no file or line cannot be dismissed inline.
+`kibitzer run --no-inline-ignores` shows dismissed findings again, and they count toward the
+run's suppressed total. A missing reason or wrong rule suppresses nothing and is reported as
+`[ignore-syntax]`. `.kibitzer/accepted/` does not cover whole-repo checks
+(`docs/accepting-findings.md`). The behavior is pinned by the
+`model_check_inline_ignore_should_*` tests in `src/rust_parity/tests.rs`, and scope by
+`model_check_scope_exclusion_should_FilterFindings_When_ScopeExcludesTheFile`.
+
+Backtest (`kibitzer run .`, 0.1.32 build vs this change, byte-for-byte same output including
+order): `stapler-squad` 12,412 lines, `kibitzer` 1,180, `ripgrep` 692, all identical, since
+none of them carries a directive that names a whole-repo rule.
 
 ## Dismiss one finding inline
 
@@ -123,10 +133,10 @@ In Markdown the comment is an HTML comment:
 - **`<reason>`** is required: at least two words, at most 300 characters, and not
   just the rule id repeated. Use `--`; an em dash is rejected. An over-long rule id,
   rule list or reason is reported as `[ignore-syntax]` and suppresses nothing.
-- **Native checkers only.** Directives apply to kibitzer's own per-file checkers (the
-  ones `kibitzer check list` shows). A shell `command` check, a plugin, an
-  architecture check (except `encapsulate-variable`, which applies them to its own
-  write-site findings) and a file type with no native checker ignore them, so the hook
+- **Native checkers and whole-repo checks.** Directives apply to kibitzer's own per-file
+  checkers (the ones `kibitzer check list` shows) and, at the anchor line, to whole-repo
+  architecture findings (`kibitzer run`, MCP `architecture_assessment`). A shell `command`
+  check, a plugin, and a file type with no native checker ignore them, so the hook
   and MCP footers offer the syntax only when a failing native finding could use it.
 - **Scope.** A comment on its own line covers its own rows and the row directly
   below. If comment lines follow it with no blank row between (a reason continued on

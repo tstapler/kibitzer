@@ -51,10 +51,7 @@ impl ArchModelChecker for EncapsulateVariableChecker {
 
     fn check(&self, model: &ArchModel, _config: &ArchitectureConfig) -> Vec<ArchFinding> {
         let edges = cross_package_write_edges(model);
-        drop_inline_ignored(
-            findings_for_edges(&edges, &model.repo_root),
-            "encapsulate-variable",
-        )
+        findings_for_edges(&edges, &model.repo_root)
     }
 }
 
@@ -112,30 +109,55 @@ fn findings_for_edges(edges: &[FieldAccessEdge], repo_root: &std::path::Path) ->
     findings
 }
 
-/// Architecture checks bypass the per-file inline-ignore pass, so a checker that supports
-/// `kibitzer:ignore <checker_name>` calls this on its findings (shared by
-/// `encapsulate-variable` and `go-type-switch-clustering`; not a dispatcher change, so other
-/// architecture checks still don't take directives). Always `Advisory` with a default
-/// context — it only matches directives, never changes severity.
+/// Drops whole-repo findings covered by a `kibitzer:ignore <rule> -- <why>` directive at the
+/// finding's anchor `file:line` only, matching any of `names` (a check's configured name and
+/// its registered `architecture_checker` name); a multi-file finding (`related_files`) answers to the
+/// directive in its anchor file. Findings with no file or line are kept.
+pub(crate) fn apply_arch_inline_ignores(
+    findings: Vec<ArchFinding>,
+    names: &[&str],
+    severity: crate::config::Severity,
+    ctx: &crate::inline_ignores::InlineIgnoreContext,
+) -> Vec<ArchFinding> {
+    let mut names = names.to_vec();
+    names.dedup();
+    names.into_iter().fold(findings, |kept, name| {
+        apply_named_arch_inline_ignores(kept, name, severity, ctx)
+    })
+}
+
+/// [`apply_arch_inline_ignores`] for callers that run a checker directly (no `Check` config):
+/// the default context, so directives always apply and nothing is counted.
 pub(crate) fn drop_inline_ignored(
     findings: Vec<ArchFinding>,
     checker_name: &str,
 ) -> Vec<ArchFinding> {
-    use crate::inline_ignores::{IgnoreTarget, InlineIgnoreContext, apply_inline_ignores};
-    use std::collections::BTreeMap;
+    apply_arch_inline_ignores(
+        findings,
+        &[checker_name],
+        crate::config::Severity::Advisory,
+        &crate::inline_ignores::InlineIgnoreContext::default(),
+    )
+}
 
-    let ctx = InlineIgnoreContext::default();
-    let mut by_file: BTreeMap<std::path::PathBuf, Vec<ArchFinding>> = BTreeMap::new();
-    let mut kept = Vec::new();
-    for f in findings {
-        match f.file.clone() {
-            Some(file) if f.line.is_some() => by_file.entry(file).or_default().push(f),
-            _ => kept.push(f),
+fn apply_named_arch_inline_ignores(
+    findings: Vec<ArchFinding>,
+    checker_name: &str,
+    severity: crate::config::Severity,
+    ctx: &crate::inline_ignores::InlineIgnoreContext,
+) -> Vec<ArchFinding> {
+    use crate::inline_ignores::{IgnoreTarget, apply_inline_ignores};
+    use std::collections::{BTreeMap, HashSet};
+
+    let mut by_file: BTreeMap<&std::path::Path, Vec<&ArchFinding>> = BTreeMap::new();
+    for f in &findings {
+        if let (Some(file), Some(_)) = (&f.file, f.line) {
+            by_file.entry(file.as_path()).or_default().push(f);
         }
     }
+    let mut dropped: HashSet<(std::path::PathBuf, usize, String)> = HashSet::new();
     for (file, group) in by_file {
-        let Ok(source) = std::fs::read_to_string(&file) else {
-            kept.extend(group);
+        let Ok(source) = std::fs::read_to_string(file) else {
             continue;
         };
         let raw: Vec<crate::checker::Finding> = group
@@ -148,22 +170,34 @@ pub(crate) fn drop_inline_ignored(
         let applied = apply_inline_ignores(
             raw,
             IgnoreTarget {
-                file: &file,
+                file,
                 source: &source,
                 checker_name,
-                severity: crate::config::Severity::Advisory,
+                severity,
             },
-            &ctx,
+            ctx,
         );
-        kept.extend(group.into_iter().filter(|f| {
-            applied
+        for f in group {
+            let line = f.line.unwrap_or_default();
+            if !applied
                 .kept
                 .iter()
-                .any(|k| Some(k.line) == f.line && k.message == f.message)
-        }));
+                .any(|k| k.line == line && k.message == f.message)
+            {
+                dropped.insert((file.to_path_buf(), line, f.message.clone()));
+            }
+        }
     }
-    kept.sort_by(|a, b| (&a.file, a.line, &a.message).cmp(&(&b.file, b.line, &b.message)));
-    kept
+    if dropped.is_empty() {
+        return findings;
+    }
+    findings
+        .into_iter()
+        .filter(|f| match (&f.file, f.line) {
+            (Some(file), Some(line)) => !dropped.contains(&(file.clone(), line, f.message.clone())),
+            _ => true,
+        })
+        .collect()
 }
 
 /// API-object packages (`k8s.io/api/...`, `pkg/apis/...`) are filled by design.
