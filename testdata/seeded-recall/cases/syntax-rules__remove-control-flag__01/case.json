@@ -1,0 +1,10 @@
+{
+  "checker": "syntax-rules",
+  "mode": "native",
+  "target": "case.go",
+  "smell": "remove-control-flag",
+  "expect": "fire",
+  "rule": "remove-control-flag",
+  "severity": "blatant",
+  "why": "boolean found drives the loop condition and is set in the body"
+}

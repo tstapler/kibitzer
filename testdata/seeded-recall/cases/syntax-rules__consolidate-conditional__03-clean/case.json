@@ -1,0 +1,10 @@
+{
+  "checker": "syntax-rules",
+  "mode": "native",
+  "target": "case.go",
+  "smell": "consolidate-conditional",
+  "expect": "quiet",
+  "rule": "consolidate-conditional",
+  "twin_of": "syntax-rules__consolidate-conditional__03",
+  "why": "clean twin: three ifs with different conditions all end in the same refund denial - refactored"
+}

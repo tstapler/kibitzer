@@ -1,0 +1,10 @@
+{
+  "checker": "syntax-rules-java",
+  "mode": "native",
+  "target": "code.java",
+  "smell": "Replace Nested Conditional with Guard Clauses",
+  "expect": "fire",
+  "rule": "deep-nesting",
+  "severity": "moderate",
+  "why": "A loop whose body nests 4 conditionals (5 levels) before the one statement it guards."
+}

@@ -1,0 +1,9 @@
+{
+  "checker": "duplicate-code",
+  "mode": "native",
+  "target": "code.go",
+  "smell": "Duplicated Code / Extract Function",
+  "expect": "quiet",
+  "twin_of": "duplicate-code__01",
+  "why": "The loop lives once in summarize; the three entry points delegate."
+}

@@ -1,0 +1,9 @@
+{
+  "checker": "unreferenced-private-symbol",
+  "mode": "architecture",
+  "target": ".",
+  "smell": "Dead Code (unreferenced unexported symbol)",
+  "expect": "quiet",
+  "twin_of": "unreferenced-private-symbol__orphaned-formatter__03",
+  "why": "Clean twin after the textbook refactoring: Dead Code (unreferenced unexported symbol)"
+}

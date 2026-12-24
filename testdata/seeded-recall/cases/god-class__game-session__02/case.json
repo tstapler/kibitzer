@@ -1,0 +1,9 @@
+{
+  "checker": "god-class",
+  "mode": "architecture",
+  "target": ".",
+  "smell": "God Class (Large Class / Extract Class)",
+  "expect": "fire",
+  "severity": "blatant",
+  "why": "Session owns input, physics, scoring, audio and network state: 20 fields, 22 methods."
+}

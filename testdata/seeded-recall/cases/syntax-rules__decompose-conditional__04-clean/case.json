@@ -1,0 +1,10 @@
+{
+  "checker": "syntax-rules",
+  "mode": "native",
+  "target": "case.go",
+  "smell": "decompose-conditional",
+  "expect": "quiet",
+  "rule": "decompose-conditional",
+  "twin_of": "syntax-rules__decompose-conditional__04",
+  "why": "clean twin: order handling branches on a compound condition, each arm a block of steps - refactored"
+}

@@ -1,0 +1,10 @@
+{
+  "checker": "syntax-rules",
+  "mode": "native",
+  "target": "case.go",
+  "smell": "replace-magic-literal",
+  "expect": "quiet",
+  "rule": "replace-magic-literal",
+  "twin_of": "syntax-rules__replace-magic-literal__03",
+  "why": "clean twin: discount tiers and tax rate as bare numbers in order total - refactored"
+}

@@ -1,0 +1,9 @@
+{
+  "checker": "comment-quality-python",
+  "mode": "native",
+  "target": "code.py",
+  "smell": "Comments (what-not-why / dead code / marketing)",
+  "expect": "fire",
+  "severity": "blatant",
+  "why": "Marketing comment and a commented-out UK-specific implementation above the live code."
+}

@@ -1,0 +1,9 @@
+{
+  "checker": "sentinel-return-java",
+  "mode": "native",
+  "target": "Lines.java",
+  "smell": "Replace Error Code with Exception",
+  "expect": "quiet",
+  "twin_of": "sentinel-return-java__06",
+  "why": "The bad line is reported by exception rather than a -1 total."
+}

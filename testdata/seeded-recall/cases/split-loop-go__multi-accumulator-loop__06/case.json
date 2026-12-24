@@ -1,0 +1,9 @@
+{
+  "checker": "split-loop-go",
+  "mode": "native",
+  "target": "main.go",
+  "smell": "Split Loop",
+  "expect": "fire",
+  "severity": "subtle",
+  "why": "Word and vowel counts are accumulated together in a per-rune loop though they answer different questions."
+}

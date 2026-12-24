@@ -1,0 +1,10 @@
+{
+  "checker": "syntax-rules",
+  "mode": "native",
+  "target": "code.go",
+  "smell": "Long Function",
+  "expect": "fire",
+  "rule": "long-function",
+  "severity": "blatant",
+  "why": "One 100+ line function does validation, pricing, tax, discounts and rendering for an invoice."
+}

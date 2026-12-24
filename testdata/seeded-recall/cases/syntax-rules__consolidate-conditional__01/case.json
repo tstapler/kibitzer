@@ -1,0 +1,10 @@
+{
+  "checker": "syntax-rules",
+  "mode": "native",
+  "target": "case.go",
+  "smell": "consolidate-conditional",
+  "expect": "fire",
+  "rule": "consolidate-conditional",
+  "severity": "blatant",
+  "why": "six consecutive ifs each return the same zero result"
+}

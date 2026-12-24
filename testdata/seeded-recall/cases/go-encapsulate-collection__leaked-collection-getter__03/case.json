@@ -1,0 +1,9 @@
+{
+  "checker": "go-encapsulate-collection",
+  "mode": "native",
+  "target": "main.go",
+  "smell": "Encapsulate Collection",
+  "expect": "fire",
+  "severity": "moderate",
+  "why": "GetMembers hands out the team's member slice with no defensive copy next to an AddMember mutator."
+}

@@ -1,0 +1,9 @@
+{
+  "checker": "extract-superclass",
+  "mode": "architecture",
+  "target": ".",
+  "smell": "Extract Superclass (shared embedded base)",
+  "expect": "quiet",
+  "twin_of": "extract-superclass__account-types__02",
+  "why": "Clean twin after the textbook refactoring: Extract Superclass (shared embedded base)"
+}

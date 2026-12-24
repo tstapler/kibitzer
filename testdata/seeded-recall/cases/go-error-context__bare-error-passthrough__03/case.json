@@ -1,0 +1,9 @@
+{
+  "checker": "go-error-context",
+  "mode": "native",
+  "target": "main.go",
+  "smell": "Add error context (wrap errors with %w)",
+  "expect": "fire",
+  "severity": "moderate",
+  "why": "File helpers wrap the open error but return Stat and Copy errors bare."
+}

@@ -1,0 +1,9 @@
+{
+  "checker": "split-loop-go",
+  "mode": "native",
+  "target": "main.go",
+  "smell": "Split Loop",
+  "expect": "fire",
+  "severity": "moderate",
+  "why": "Invoice summary builds the list of overdue ids and the balance total in one loop body."
+}

@@ -1,0 +1,9 @@
+{
+  "checker": "duplicate-code",
+  "mode": "native",
+  "target": "code.ts",
+  "smell": "Duplicated Code / Extract Function",
+  "expect": "fire",
+  "severity": "moderate",
+  "why": "A 9-line pagination loop is pasted into two functions that differ only in what they do afterwards."
+}

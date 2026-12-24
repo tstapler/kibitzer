@@ -1,0 +1,10 @@
+{
+  "checker": "syntax-rules",
+  "mode": "native",
+  "target": "code.go",
+  "smell": "Long Function",
+  "expect": "fire",
+  "rule": "long-function",
+  "severity": "moderate",
+  "why": "A ~70 line scheduler tick mixes expiry, retry, dispatch and metrics in one function."
+}

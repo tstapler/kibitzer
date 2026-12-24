@@ -1,0 +1,9 @@
+{
+  "checker": "remove-subclass",
+  "mode": "architecture",
+  "target": ".",
+  "smell": "Replace Subclass with Fields (embedding type differs only by constants)",
+  "expect": "fire",
+  "severity": "moderate",
+  "why": "US and EU embed Region; each only returns a fixed rate and currency."
+}

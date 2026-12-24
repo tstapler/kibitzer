@@ -1,0 +1,9 @@
+{
+  "checker": "extract-superclass",
+  "mode": "architecture",
+  "target": ".",
+  "smell": "Extract Superclass (shared embedded base)",
+  "expect": "quiet",
+  "twin_of": "extract-superclass__door-types__03",
+  "why": "Clean twin after the textbook refactoring: Extract Superclass (shared embedded base)"
+}

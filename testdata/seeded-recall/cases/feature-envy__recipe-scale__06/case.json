@@ -1,0 +1,9 @@
+{
+  "checker": "feature-envy",
+  "mode": "architecture",
+  "target": ".",
+  "smell": "Feature Envy (Move Method)",
+  "expect": "fire",
+  "severity": "subtle",
+  "why": "Planner.Scaled iterates a Recipe's ingredients and yield; uses planner state only for a rounding flag."
+}

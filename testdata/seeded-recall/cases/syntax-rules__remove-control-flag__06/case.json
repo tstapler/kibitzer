@@ -1,0 +1,10 @@
+{
+  "checker": "syntax-rules",
+  "mode": "native",
+  "target": "case.go",
+  "smell": "remove-control-flag",
+  "expect": "fire",
+  "rule": "remove-control-flag",
+  "severity": "subtle",
+  "why": "a bool named retry keeps a for loop alive instead of return/break on success"
+}

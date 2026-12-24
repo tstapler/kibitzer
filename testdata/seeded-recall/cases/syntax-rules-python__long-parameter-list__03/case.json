@@ -1,0 +1,10 @@
+{
+  "checker": "syntax-rules-python",
+  "mode": "native",
+  "target": "code.py",
+  "smell": "Introduce Parameter Object",
+  "expect": "fire",
+  "rule": "long-parameter-list",
+  "severity": "moderate",
+  "why": "schedule_event takes 7 separate scalar parameters that always travel together."
+}

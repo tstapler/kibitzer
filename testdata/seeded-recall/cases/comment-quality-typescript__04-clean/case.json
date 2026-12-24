@@ -1,0 +1,9 @@
+{
+  "checker": "comment-quality-typescript",
+  "mode": "native",
+  "target": "code.ts",
+  "smell": "Comments (what-not-why / dead code / marketing)",
+  "expect": "quiet",
+  "twin_of": "comment-quality-typescript__04",
+  "why": "Same code with the offending comments removed or replaced by one short why-comment."
+}

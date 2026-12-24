@@ -1,0 +1,9 @@
+{
+  "checker": "remove-setting-method",
+  "mode": "architecture",
+  "target": ".",
+  "smell": "Remove Setting Method",
+  "expect": "fire",
+  "severity": "blatant",
+  "why": "SetSerial invoked only from the factory, immediately after construction."
+}

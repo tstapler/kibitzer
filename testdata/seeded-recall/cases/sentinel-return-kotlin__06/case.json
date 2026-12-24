@@ -1,0 +1,9 @@
+{
+  "checker": "sentinel-return-kotlin",
+  "mode": "native",
+  "target": "code.kt",
+  "smell": "Replace Error Code with Exception",
+  "expect": "fire",
+  "severity": "subtle",
+  "why": "A loop aborts with return -1 from inside a catch block when one line fails to parse."
+}

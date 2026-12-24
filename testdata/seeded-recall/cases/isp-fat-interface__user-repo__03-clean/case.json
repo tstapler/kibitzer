@@ -1,0 +1,9 @@
+{
+  "checker": "isp-fat-interface",
+  "mode": "architecture",
+  "target": ".",
+  "smell": "Interface Segregation (fat interface)",
+  "expect": "quiet",
+  "twin_of": "isp-fat-interface__user-repo__03",
+  "why": "Clean twin after the textbook refactoring: Interface Segregation (fat interface)"
+}

@@ -1,0 +1,9 @@
+{
+  "checker": "primitive-obsession",
+  "mode": "native",
+  "target": "main.go",
+  "smell": "Replace Primitive with Object / Introduce Parameter Object",
+  "expect": "fire",
+  "severity": "subtle",
+  "why": "Connect takes host, user and password as three adjacent strings."
+}

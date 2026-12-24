@@ -1,0 +1,9 @@
+{
+  "checker": "split-loop-go",
+  "mode": "native",
+  "target": "main.go",
+  "smell": "Split Loop",
+  "expect": "fire",
+  "severity": "blatant",
+  "why": "A log scanner counts bytes, errors and the longest line in a single pass body; three independent accumulators."
+}

@@ -1,0 +1,10 @@
+{
+  "checker": "syntax-rules",
+  "mode": "native",
+  "target": "case.go",
+  "smell": "replace-magic-literal",
+  "expect": "fire",
+  "rule": "replace-magic-literal",
+  "severity": "blatant",
+  "why": "shipping quote buries weight bands, rates and surcharge percentages as bare numbers"
+}

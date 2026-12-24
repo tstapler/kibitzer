@@ -1,0 +1,10 @@
+{
+  "checker": "syntax-rules",
+  "mode": "native",
+  "target": "case.go",
+  "smell": "decompose-conditional",
+  "expect": "fire",
+  "rule": "decompose-conditional",
+  "severity": "subtle",
+  "why": "a three-part condition guards a short but multi-line block"
+}

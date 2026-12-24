@@ -1,0 +1,9 @@
+{
+  "checker": "primitive-obsession",
+  "mode": "native",
+  "target": "main.go",
+  "smell": "Replace Primitive with Object / Introduce Parameter Object",
+  "expect": "fire",
+  "severity": "blatant",
+  "why": "A drawing helper takes eight bare ints (position, size, RGBA) that are easy to transpose."
+}

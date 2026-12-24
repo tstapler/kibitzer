@@ -1,0 +1,9 @@
+{
+  "checker": "collapse-hierarchy",
+  "mode": "architecture",
+  "target": ".",
+  "smell": "Collapse Hierarchy (embedding type adds nothing to its embedded base)",
+  "expect": "fire",
+  "severity": "blatant",
+  "why": "Employee embeds Person and is otherwise empty; both used identically."
+}

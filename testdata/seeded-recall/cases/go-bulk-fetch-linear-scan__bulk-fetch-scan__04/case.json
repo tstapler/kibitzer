@@ -1,0 +1,9 @@
+{
+  "checker": "go-bulk-fetch-linear-scan",
+  "mode": "native",
+  "target": "main.go",
+  "smell": "Replace Loop with keyed lookup (bulk fetch + linear scan)",
+  "expect": "fire",
+  "severity": "moderate",
+  "why": "Node health lookup lists every cluster node to match one hostname case-insensitively."
+}

@@ -1,0 +1,10 @@
+{
+  "checker": "syntax-rules-java",
+  "mode": "native",
+  "target": "code.java",
+  "smell": "Long Function / Extract Function",
+  "expect": "quiet",
+  "rule": "long-function",
+  "twin_of": "syntax-rules-java__long-function__04",
+  "why": "Same calculation split into 5 short stage functions composed by score_applicant."
+}

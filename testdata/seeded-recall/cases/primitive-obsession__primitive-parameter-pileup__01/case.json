@@ -1,0 +1,9 @@
+{
+  "checker": "primitive-obsession",
+  "mode": "native",
+  "target": "main.go",
+  "smell": "Replace Primitive with Object / Introduce Parameter Object",
+  "expect": "fire",
+  "severity": "blatant",
+  "why": "Six string parameters in a row: first, last, email, phone, street, city are indistinguishable at call sites."
+}

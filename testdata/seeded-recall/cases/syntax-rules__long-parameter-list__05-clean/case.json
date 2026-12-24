@@ -1,0 +1,10 @@
+{
+  "checker": "syntax-rules",
+  "mode": "native",
+  "target": "code.go",
+  "smell": "Introduce Parameter Object",
+  "expect": "quiet",
+  "rule": "long-parameter-list",
+  "twin_of": "syntax-rules__long-parameter-list__05",
+  "why": "Connection struct replaces five positionals."
+}

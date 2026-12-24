@@ -1,0 +1,10 @@
+{
+  "checker": "syntax-rules",
+  "mode": "native",
+  "target": "code.go",
+  "smell": "Remove Dead Code",
+  "expect": "fire",
+  "rule": "unreachable-code",
+  "severity": "subtle",
+  "why": "Code after a switch whose every branch (incl. default) returns."
+}

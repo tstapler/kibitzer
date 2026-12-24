@@ -1,0 +1,10 @@
+{
+  "checker": "syntax-rules-python",
+  "mode": "native",
+  "target": "code.py",
+  "smell": "Long Function / Extract Function",
+  "expect": "fire",
+  "rule": "long-function",
+  "severity": "subtle",
+  "why": "A single 40-step calculation function (score_applicant) with no extracted stages."
+}

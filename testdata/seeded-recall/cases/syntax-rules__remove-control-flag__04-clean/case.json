@@ -1,0 +1,10 @@
+{
+  "checker": "syntax-rules",
+  "mode": "native",
+  "target": "case.go",
+  "smell": "remove-control-flag",
+  "expect": "quiet",
+  "rule": "remove-control-flag",
+  "twin_of": "syntax-rules__remove-control-flag__04",
+  "why": "clean twin: valid flag cleared by checks in a loop and consulted at the end - refactored"
+}

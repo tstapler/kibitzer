@@ -1,0 +1,9 @@
+{
+  "checker": "pull-up-field",
+  "mode": "architecture",
+  "target": ".",
+  "smell": "Pull Up Field (same field declared in sibling embedders)",
+  "expect": "fire",
+  "severity": "subtle",
+  "why": "EmailMsg and PushMsg both redeclare Locale but differ in everything else."
+}

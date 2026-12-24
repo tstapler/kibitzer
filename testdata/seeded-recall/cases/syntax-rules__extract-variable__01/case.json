@@ -1,0 +1,10 @@
+{
+  "checker": "syntax-rules",
+  "mode": "native",
+  "target": "case.go",
+  "smell": "extract-variable",
+  "expect": "fire",
+  "rule": "extract-variable",
+  "severity": "blatant",
+  "why": "one return statement packs a long arithmetic expression with repeated subexpressions"
+}

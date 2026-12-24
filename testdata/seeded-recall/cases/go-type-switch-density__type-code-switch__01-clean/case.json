@@ -1,0 +1,9 @@
+{
+  "checker": "go-type-switch-density",
+  "mode": "native",
+  "target": "main.go",
+  "smell": "Replace Conditional with Polymorphism (type-code switch)",
+  "expect": "quiet",
+  "twin_of": "go-type-switch-density__type-code-switch__01",
+  "why": "Same code after the textbook refactoring."
+}

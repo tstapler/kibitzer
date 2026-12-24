@@ -1,0 +1,9 @@
+{
+  "checker": "split-loop-go",
+  "mode": "native",
+  "target": "main.go",
+  "smell": "Split Loop",
+  "expect": "fire",
+  "severity": "blatant",
+  "why": "One loop both totals salaries and tracks the youngest age; the two results are unrelated."
+}
