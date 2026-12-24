@@ -13,7 +13,7 @@ python3 -I scripts/inject-smells.py run --repos ~/code/github.com/etcd-io/etcd .
 python3 -I scripts/test_inject_smells.py
 ```
 
-Scope: Go, the `syntax-rules` checker (ten rules) plus four per-file `go-*` checkers (below), plus a `noop` control (a trailing
+Scope: Go, the `syntax-rules` checker (ten rules) plus four per-file `go-*` checkers (below), plus controls: `noop` (a trailing
 comment on the function header; it must score 0 hits, and the run exits 2 if it does not). The
 function is chosen at random per (seed, file, rule), so a run on a rule subset picks the same
 functions as a full run. Exit code 2 also covers any checker error and a run that measured nothing.
@@ -44,24 +44,40 @@ byte-identical.
 
 ### Go checkers (`go-*`), same repos, seed 1, 0.1.33 binary
 
-Four per-file Go checkers print no `[rule]`, so a finding counts for the checker's own name. Same
-trial rules as above; `go-blank-imports` is file-level (the import is added after the `package`
-line and the whole file is the span, so a file that already had the finding is `saturated`).
+Each trial runs one checker. Three of the four print `path:line: message` with no `[rule]`
+(`go-type-switch-density` does print one); a finding counts for the checker's own name. A **hit
+must sit on a line the mutation inserted** (every inserted line contains a fixed marker), so a
+finding the mutation merely unmasks elsewhere in the function does not count, and saturation does
+not apply to these rules. `go-blank-imports` is file-level: the import is added after the `package`
+line.
 
-| mutation | hits | 95% Wilson | saturated |
-|---|---|---|---|
-| go-ignored-error (`v, _ := lookup(1)`) | 184/184 | 0.98-1.00 | 4 |
-| go-error-context (two `%w` wraps + `if e != nil { return e }`) | 180/180 | 0.98-1.00 | 8 |
-| go-type-switch-density (5-case `switch x.(type)`) | 187/187 | 0.98-1.00 | 1 |
-| go-blank-imports (`import _ "net/http/pprof"`, no comment) | 188/188 | 0.98-1.00 | 0 |
+| mutation | hits | 95% Wilson |
+|---|---|---|
+| go-ignored-error (`v, _ := lookup(1)`) | 188/188 | 0.98-1.00 |
+| go-error-context (two `%w` wraps + `if e != nil { return e }`) | 188/188 | 0.98-1.00 |
+| go-type-switch-density (5-case `switch x.(type)`) | 188/188 | 0.98-1.00 |
+| go-blank-imports (`import _ "net/http/pprof"`, no comment) | 188/188 | 0.98-1.00 |
+| control: `_, e := lookup(1)` (blank in the first slot) | 0/188 | 0.00-0.02 |
+| control: wrapped return, convention established | 0/188 | 0.00-0.02 |
+| control: 3-case type switch (threshold is 4) | 0/188 | 0.00-0.02 |
+| control: blank import with a trailing comment | 0/188 | 0.00-0.02 |
 
-The noop control stayed 0/188. **Disclosure:** the first `go-error-context` mutation added one `%w`
-wrap and scored 143/180 (79%). All 37 misses were the checker's own gate, not a rule gap: it stays
-silent unless the file has two `%w` sites, or no more bare passthroughs than wraps
-(`wrapping_convention_established`, `src/checkers/go_error_context.rs`). The mutation was changed to
-establish a convention (two wraps, on other names so the passthrough is not seen as already wrapped)
-after seeing that, and the 100% above is for files where the checker is allowed to speak. In a file
-with one existing wrap and several bare returns, an added bare return is not flagged by design.
+The controls are near misses that must score 0 hits; the run exits 2 if any control or `noop` hits.
+`noop` itself only exercises `syntax-rules` (0/188). The 12 skipped per rule are files without a
+single-line function header, including for the file-level `go-blank-imports`, which does not need one.
+
+**What changed during review.** (1) The first judge counted any new finding of the rule inside the
+function. A fresh reviewer showed that a mutation with two `%w` wraps and no bare passthrough still
+scored 15 hits, because opening the checker's gate unmasked passthroughs already in the function.
+Hits are now tied to the inserted line. The first version's 184/180/187/188 matched on the inserted
+line anyway, so the table did not change in substance. (2) The first `go-error-context` mutation added
+one wrap and scored 143/180 (79%): all 37 misses were the checker's own gate, which stays silent
+unless a file has two `%w` sites or no more bare returns than wraps
+(`wrapping_convention_established`, `src/checkers/go_error_context.rs`). The mutation was changed
+after seeing that. The 100% is therefore for passthrough detection **once the gate is open**; it
+says nothing about how often the gate is open, which was 80% of these trials without the change. The
+mutations run in a directory with no `go.mod`, and `go-ignored-error` uses a bare-identifier callee,
+so its callee-resolution suppression is not exercised.
 
 `unreferenced-private-symbol` is not in this slice: it needs the whole-repo model
 (`src/unreferenced_symbols.rs`), not a per-file `check native` run.
@@ -102,6 +118,6 @@ not be quoted.
   are mutated; generics-heavy and multi-line headers are never targeted.
 - **Default config only.** The checker runs on a copy named `code.go` in a temp directory, so a
   repo's `.kibitzer/inspect.json` thresholds and overrides do not apply.
-- **Go and `syntax-rules` only.** Other languages and the architecture checkers are not covered.
+- **Go only, per-file checkers.** `syntax-rules` and four `go-*` checkers are covered; other languages and the architecture (whole-repo) checkers are not.
 - **Blind-authoring is an assertion.** The mutations were written from catalog descriptions, not
   from checker thresholds; nothing in the repository history can show that.

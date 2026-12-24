@@ -7,7 +7,8 @@ file. A *hit* is a finding for the target rule located inside the mutated functi
 that had no such finding before. A function that already carried the rule cannot show a gain, so
 that trial is counted as `saturated` and left out of the recall denominator.
 
-A `noop` mutation (a trailing comment on the header line) is the control: it must show 0 hits or the harness is counting
+The `go-*` mutations are judged differently: a hit must be on a line the mutation inserted (see MARKER).
+Controls (`noop`, and a near miss per go-* rule) must show 0 hits or the harness is counting
 something else.
 
   inject-smells.py run --repos ~/code/github.com/etcd-io/etcd ... [--per-repo 40] [--seed 1]
@@ -146,6 +147,27 @@ def m_go_blank_imports(lines, fn):
     return NL.join(lines[: at + 1] + ["", 'import _ "net/http/pprof"'] + lines[at + 1:]) + NL
 
 
+def m_control_go_ignored_error(lines, fn):
+    """Near miss: the blank is in the first slot, which the rule leaves alone."""
+    return _with_body(lines, fn, "_, injected := injectedLookup(1)\n_ = injected")
+
+
+def m_control_go_error_context(lines, fn):
+    """Near miss: the convention is established and the error is wrapped, not passed through bare."""
+    wraps = "\n".join(f'_ = fmt.Errorf("injected: %w", injectedCause{k})' for k in (1, 2))
+    return _with_body(lines, fn, f'{wraps}\nif injectedErr != nil {{\nreturn fmt.Errorf("injected: %w", injectedErr)\n}}')
+
+
+def m_control_go_type_switch_density(lines, fn):
+    cases = "".join(f"case {t}:\n_ = injected\n" for t in ("int", "string", "bool"))
+    return _with_body(lines, fn, f"switch injected := anything.(type) {{\n{cases}}}")
+
+
+def m_control_go_blank_imports(lines, fn):
+    mutated = m_go_blank_imports(lines, fn)
+    return None if mutated is None else mutated.replace('"net/http/pprof"', '"net/http/pprof" // registers handlers', 1)
+
+
 MUTATIONS = {
     "noop": m_noop,
     "long-parameter-list": m_long_parameter_list,
@@ -162,11 +184,21 @@ MUTATIONS = {
     "go-error-context": m_go_error_context,
     "go-type-switch-density": m_go_type_switch_density,
     "go-blank-imports": m_go_blank_imports,
+    "control-go-ignored-error": m_control_go_ignored_error,
+    "control-go-error-context": m_control_go_error_context,
+    "control-go-type-switch-density": m_control_go_type_switch_density,
+    "control-go-blank-imports": m_control_go_blank_imports,
 }
 # Mutations whose rule belongs to another checker; everything else is a syntax-rules rule.
-CHECKER_FOR = {r: r for r in ("go-ignored-error", "go-error-context", "go-type-switch-density", "go-blank-imports")}
-# Mutations that act on the file, not a function: judged over the whole file.
-FILE_LEVEL = {"go-blank-imports"}
+GO_RULES = ("go-ignored-error", "go-error-context", "go-type-switch-density", "go-blank-imports")
+# A near-miss control is scored against the rule it must NOT trigger; it must show 0 hits.
+TARGET_RULE = {**{r: r for r in GO_RULES}, **{f"control-{r}": r for r in GO_RULES}}
+CHECKER_FOR = dict(TARGET_RULE)
+# Text every injected line of a go-* mutation contains. A hit must be on such a line, so a finding
+# the mutation merely unmasked elsewhere in the function (e.g. by opening a checker's gate) is not one.
+MARKER = {"go-ignored-error": "injected", "go-error-context": "injectedErr",
+          "go-type-switch-density": "injected", "go-blank-imports": "pprof"}
+CONTROLS = ("noop",) + tuple(f"control-{r}" for r in GO_RULES)
 
 
 def gofmt(source):
@@ -227,12 +259,20 @@ def judge(rule, before, after, span_before, span_after):
     return HIT if in_span(after, rule, *span_after) else MISS
 
 
+def on_marked_lines(found, source, marker):
+    """Findings located on a line of `source` that contains `marker`."""
+    text = source.splitlines()
+    return [f for f in found if 0 < f[0] <= len(text) and marker in text[f[0] - 1]]
+
+
 def run_trial(binary, rule, mutate, original, rng, scratch):
     """-> (verdict, detail); verdict is hit/miss/skip/saturated/error."""
+    target = TARGET_RULE.get(rule, rule)
     lines = original.splitlines()
     funcs = top_level_funcs(lines)
     rng.shuffle(funcs)
     checker = CHECKER_FOR.get(rule, SYNTAX_RULES)
+    marker = MARKER.get(target)
     before, err = findings(binary, original, scratch, checker)
     if err:
         return "error", err
@@ -245,8 +285,9 @@ def run_trial(binary, rule, mutate, original, rng, scratch):
         if err:
             return "error", err
         grown = len(formatted.splitlines()) - len(lines)
-        if rule in FILE_LEVEL:
-            return judge(rule, before, after, (1, len(lines)), (1, len(lines) + grown)), ""
+        if marker:
+            marked = on_marked_lines(after, formatted, marker)
+            return (HIT if any(f[1] == target for f in marked) else MISS), ""
         return judge(rule, before, after, (fn[0] + 1, fn[1] + 1), (fn[0] + 1, fn[1] + 1 + grown)), ""
     return SKIP, "no applicable function"
 
@@ -330,7 +371,7 @@ def cmd_run(args):
         print(f"no trials were measured for: {', '.join(unmeasured)} (no usable Go files, every trial "
               "skipped or saturated, or a mutation that never yields valid Go)", file=sys.stderr)
         return 2
-    return 2 if errors or report.get("noop", {}).get("hit", 0) else 0
+    return 2 if errors or any(report.get(c, {}).get("hit", 0) for c in CONTROLS) else 0
 
 
 def main(argv=None):

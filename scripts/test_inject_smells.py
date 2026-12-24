@@ -140,9 +140,35 @@ class TrialTests(unittest.TestCase):
         script = "n=$(grep -n 'pprof' code.go | cut -d: -f1)\n[ -n \"$n\" ] && { echo \"code.go:$n: blank\"; exit 1; }\nexit 0\n"
         self.assertEqual(self.trial(script, rule="go-blank-imports"), "hit")
 
-    def test_a_file_that_already_had_a_blank_import_finding_is_saturated(self):
-        script = "echo 'code.go:1: blank'; exit 1\n"
-        self.assertEqual(self.trial(script, rule="go-blank-imports"), "saturated")
+    def test_a_finding_the_mutation_only_unmasked_elsewhere_is_not_a_hit(self):
+        # Reported on a line that does not carry the injected text: e.g. a gate opened by the mutation.
+        script = "echo 'code.go:1: unmasked'; exit 1\n"
+        for rule in inject.GO_RULES:
+            self.assertEqual(self.trial(script, rule=rule), "miss", rule)
+
+    def test_each_go_rule_runs_its_own_checker(self):
+        for rule in inject.GO_RULES:
+            marker = inject.MARKER[rule]
+            script = (f'[ "$3" = {rule} ] || exit 0\n'
+                      f"n=$(grep -n '{marker}' code.go | head -1 | cut -d: -f1)\n"
+                      '[ -n "$n" ] && { echo "code.go:$n: m"; exit 1; }\nexit 0\n')
+            self.assertEqual(self.trial(script, rule=rule), "hit", rule)
+
+    def test_a_control_scores_a_hit_if_the_checker_fires_on_its_near_miss(self):
+        marker = inject.MARKER["go-ignored-error"]
+        script = f"n=$(grep -n '{marker}' code.go | head -1 | cut -d: -f1)\n" '[ -n "$n" ] && { echo "code.go:$n: m"; exit 1; }\nexit 0\n'
+        self.assertEqual(self.trial(script, rule="control-go-ignored-error"), "hit")
+        self.assertEqual(self.trial("exit 0\n", rule="control-go-ignored-error"), "miss")
+
+    def test_the_controls_are_near_misses_of_their_rule(self):
+        src = GO
+        ctrl = lambda n: inject.MUTATIONS[n](src.splitlines(), inject.top_level_funcs(src.splitlines())[0])
+        self.assertIn("_, injected :=", ctrl("control-go-ignored-error"))
+        self.assertEqual(ctrl("control-go-type-switch-density").count("case "), 3)
+        self.assertIn("// registers handlers", ctrl("control-go-blank-imports"))
+        wrapped = ctrl("control-go-error-context")
+        self.assertIn('return fmt.Errorf("injected: %w", injectedErr)', wrapped)
+        self.assertEqual(wrapped.count("%w"), 3)
 
     def test_a_different_rule_firing_is_a_miss(self):
         self.assertEqual(self.trial(finder("extra7 int", "other-rule")), "miss")
@@ -222,6 +248,11 @@ class RunTests(unittest.TestCase):
 
     def test_a_noop_hit_exits_two(self):
         rc, _, _, _ = self.run_cli(finder("kibitzer-inject-noop", "x"), rules="noop")
+        self.assertEqual(rc, 2)
+
+    def test_a_go_control_hit_exits_two(self):
+        script = "n=$(grep -n 'injected' code.go | head -1 | cut -d: -f1)\n[ -n \"$n\" ] && { echo \"code.go:$n: m\"; exit 1; }\nexit 0\n"
+        rc, _, _, _ = self.run_cli(script, rules="control-go-ignored-error")
         self.assertEqual(rc, 2)
 
     def test_a_rule_that_measured_nothing_exits_two_even_if_others_did(self):
