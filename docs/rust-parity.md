@@ -20,6 +20,7 @@ A Rust project gets these checks with no configuration, because their scope incl
 - `inline-ignore`: malformed or unknown `kibitzer:ignore` directives.
 - `file-complexity-rust` and `rust-ignored-error`: the Rust ports of the Go checks of the same family.
 - `api-compat-rust`: breaking changes to public Rust API between a file's base and edited version.
+- `feature-envy-rust`: a method that reads another struct's fields far more than its own (whole-repo, batch run; see [feature-envy-false-positives](feature-envy-false-positives.md)).
 
 <a id="opt-in"></a>
 
@@ -703,7 +704,7 @@ Registered checks that no default entry runs.
 | `single-call-site-delegation` | Planned-unapproved | (see #227) | no |
 | `remove-middle-man` | Planned-unapproved | (see #228) | no |
 | `remove-setting-method` | Planned-unapproved | (see #229) | no |
-| `feature-envy` | Planned-unapproved | (see #230) | no |
+| `feature-envy` | Supported |  | n/a |
 | `unreferenced-private-symbol` | Not applicable for Rust | (reason: The `dead_code` rustc lint already reports unused private items.) | n/a |
 | `go-package-focus` | Not applicable for Rust | (reason: Measures Go package build cost, which has no equivalent in Cargo crates and modules.) | n/a |
 | `split-loop-go` | Not applicable for Rust | (reason: Applies to Go files only; Rust files use `split-loop-rust`.) | n/a |
@@ -752,6 +753,7 @@ nothing. A shallow clone has no churn to rank.
 | `file-complexity-rust` | Supported |  | n/a |
 | `sentinel-return-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `rust-ignored-error` | Supported |  | n/a |
+| `feature-envy-rust` | Supported |  | n/a |
 | `rust-error-context` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `split-loop-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `test-no-assertion-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
@@ -827,13 +829,14 @@ check serves every language.
 | `single-call-site-delegation` | same name | not yet available |
 | `remove-middle-man` | same name | not yet available |
 | `remove-setting-method` | same name | not yet available |
-| `feature-envy` | same name | not yet available |
+| `feature-envy` | `feature-envy-rust` | default |
 | `unreferenced-private-symbol` | (no Rust equivalent) | not yet available |
 | `go-package-focus` | (no Rust equivalent) | not yet available |
 | `primitive-obsession-rust` | same name | opt-in |
 | `file-complexity-rust` | same name | default |
 | `sentinel-return-rust` | same name | opt-in |
 | `rust-ignored-error` | same name | default |
+| `feature-envy-rust` | same name | default |
 | `rust-error-context` | same name | opt-in |
 | `split-loop-rust` | same name | opt-in |
 | `test-no-assertion-rust` | same name | opt-in |
@@ -902,8 +905,18 @@ read or written through `self`, 40 were recorded (recall 89%, bar 80%) and nothi
 
 ## What changed
 
-One dated entry per check promoted from opt-in to default, newest first. No promotions have
-happened yet.
+One dated entry per check promoted from opt-in to default, newest first.
+
+### 2026-12-23: `feature-envy-rust` is now on by default for Rust (v0.1.34)
+
+- **What changed**: `feature-envy-rust` is new and runs on every Rust run; it never had an opt-in
+  period.
+- **Why**: owner decision of the same date (D6 reversal below). Hand-built positive and negative
+  examples, 0 findings on ripgrep, 39 findings on servo and deno (25 are one repeated shape in
+  deno `cli/lsp/tsc.rs`; the author read 10 of the other 14, not independent), and no demonstrated
+  false-positive problem (not a measured rate): [feature-envy-false-positives](feature-envy-false-positives.md).
+- **Turn it off**: `kibitzer check disable feature-envy-rust`, or a `!glob` in its `scope`.
+- **Promotion commit**: `feat(rust): promote feature-envy-rust to a Rust default`.
 
 Demoted on 2026-12-22, from default to opt-in, for missing ADR-006's bar (at least 30 sampled
 findings across 2 repos, Wilson 95% upper bound of 40% or less): `split-loop-rust`,
@@ -943,6 +956,12 @@ Conventions:
   Reversed for `split-refactor-ops`, owner approval 2026-12-23: it is built (issue #233) and the
   row is `Supported`. It needs no config; see "Rust modules" in
   [refactor-tools.md](refactor-tools.md).
+  Reversed for `feature-envy` (owner approval 2026-12-23, issue #230): it is built as
+  `feature-envy-rust` and on by default, under the owner's promotion rule of the same date:
+  public corpora have been through review, so low counts there do not count against a check, and
+  the ADR-006 30-finding sample is not required. Evidence is hand-built positives and negatives,
+  honestly triaged corpus findings and a false-positive rate that is not shown to be bad
+  ([feature-envy-false-positives](feature-envy-false-positives.md)).
 - D1 (umbrella issue `Rust check parity: tracking`): approved; the issue is
   [#184](https://github.com/tstapler/kibitzer/issues/184), now closed. The code constant
   `UMBRELLA_ISSUE` was removed; each `Planned` row carries its own issue.

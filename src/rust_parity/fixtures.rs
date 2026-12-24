@@ -48,6 +48,7 @@ pub(super) static RUST_FIXTURES: &[(&str, Fixture)] = &[
     ("pull-up-method-rust", pull_up_method_rust),
     ("extract-superclass-rust", extract_superclass_rust),
     ("god-class", god_class),
+    ("feature-envy-rust", feature_envy_rust),
 ];
 
 const SUM_BODY: &str = "    let mut total = 0u64;\n    for item in items.iter() {\n        if item.enabled {\n            total += item.weight as u64;\n        }\n    }\n    total\n";
@@ -593,6 +594,11 @@ fn extract_superclass_rust() -> usize {
         "extract-superclass-rust",
         &format!("{}{}", ty("A"), ty("B")),
     )
+}
+
+fn feature_envy_rust() -> usize {
+    let src = "pub struct Order { pub qty: u32, pub unit: u32, pub tax: u32, pub fee: u32, pub disc: u32 }\nimpl Order { pub fn total(&self) -> u32 { self.qty } }\npub struct Invoice { pub label: u32 }\nimpl Invoice {\n    pub fn price(&self, o: &Order) -> u32 { self.label + o.qty + o.unit + o.tax + o.fee + o.disc }\n}\n";
+    model_check("feature-envy-rust", src)
 }
 
 fn god_class() -> usize {

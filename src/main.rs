@@ -80,6 +80,7 @@ mod run;
 mod run_context;
 mod rust_cohesion;
 mod rust_coverage;
+mod rust_feature_envy;
 mod rust_fields;
 #[allow(dead_code)] // consumed at runtime from Story 1.8
 mod rust_parity;

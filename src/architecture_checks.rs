@@ -939,6 +939,7 @@ pub fn model_registry() -> Vec<Box<dyn ArchModelChecker>> {
         Box::new(crate::encapsulate_variable::EncapsulateVariableChecker),
         Box::new(crate::remove_setting_method::RemoveSettingMethodChecker),
         Box::new(crate::feature_envy::FeatureEnvyChecker),
+        Box::new(crate::rust_feature_envy::FeatureEnvyRustChecker),
         Box::new(crate::remove_subclass::RemoveSubclassChecker),
         Box::new(crate::extract_superclass::ExtractSuperclassChecker),
         Box::new(crate::extract_superclass::ExtractSuperclassRustChecker),

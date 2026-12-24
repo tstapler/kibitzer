@@ -22,6 +22,7 @@ const FALSE_POSITIVE_DOCS: &[&str] = &[
     "duplicate-code",
     "extract-superclass",
     "extract-variable",
+    "feature-envy",
     "file-complexity",
     "file-complexity-rust",
     "go-blank-imports",
@@ -66,6 +67,7 @@ pub(crate) fn false_positive_doc_url(name: &str) -> Option<String> {
     // These Rust opt-ins are documented on the base check's page.
     let name = match name {
         "extract-superclass-rust" => "extract-superclass",
+        "feature-envy-rust" => "feature-envy",
         "parameter-object-rust" => "parameter-object",
         "pull-up-method-rust" => "pull-up-method",
         other => other,

@@ -428,7 +428,7 @@ mod tests {
     fn enable_should_RefuseWithLabel_When_CheckIsPlannedOrNotApplicable() {
         for (name, label) in [
             ("go-encapsulate-variable", Label::PlannedUnapproved),
-            ("feature-envy", Label::PlannedUnapproved),
+            ("isp-fat-interface", Label::PlannedUnapproved),
             ("go-blank-imports", Label::NotApplicable),
         ] {
             let o = plan(Action::Enable, name, false, None);

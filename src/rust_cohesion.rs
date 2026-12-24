@@ -57,10 +57,10 @@ fn accesses_by_method(model: &ArchModel) -> HashMap<&str, HashSet<&str>> {
 
 /// Parsed Rust files, one parse each.
 #[derive(Default)]
-struct Files(HashMap<std::path::PathBuf, Option<(String, Tree)>>);
+pub(crate) struct Files(HashMap<std::path::PathBuf, Option<(String, Tree)>>);
 
 impl Files {
-    fn get(&mut self, file: &std::path::Path) -> Option<&(String, Tree)> {
+    pub(crate) fn get(&mut self, file: &std::path::Path) -> Option<&(String, Tree)> {
         self.0
             .entry(file.to_path_buf())
             .or_insert_with(|| {
@@ -72,7 +72,7 @@ impl Files {
     }
 }
 
-fn function_at(node: Node, line: usize) -> Option<Node> {
+pub(crate) fn function_at(node: Node, line: usize) -> Option<Node> {
     if RustKind::of(node) == RustKind::FunctionItem && node.start_position().row + 1 == line {
         return Some(node);
     }
@@ -99,11 +99,20 @@ fn named_type<'a>(ty: Node, source: &'a str) -> Option<&'a str> {
 }
 
 /// Locals whose type is written out: typed parameters and `let`s, and `let x = T { .. }`.
-fn typed_locals<'a>(node: Node, source: &'a str, out: &mut HashMap<&'a str, &'a str>) {
-    if matches!(
-        RustKind::of(node),
-        RustKind::Parameter | RustKind::LetDeclaration
-    ) && let Some(pattern) = node.child_by_field_name("pattern")
+fn typed_locals<'a>(
+    node: Node,
+    source: &'a str,
+    own_unit_only: bool,
+    out: &mut HashMap<&'a str, &'a str>,
+) {
+    let binds = match RustKind::of(node) {
+        RustKind::Parameter => true,
+        // `own_unit_only` is feature-envy: a value the method built itself is not foreign data.
+        RustKind::LetDeclaration => !own_unit_only,
+        _ => false,
+    };
+    if binds
+        && let Some(pattern) = node.child_by_field_name("pattern")
         && RustKind::of(pattern) == RustKind::Identifier
     {
         let ty = node
@@ -120,7 +129,10 @@ fn typed_locals<'a>(node: Node, source: &'a str, out: &mut HashMap<&'a str, &'a 
     }
     let mut cursor = node.walk();
     for child in node.children(&mut cursor) {
-        typed_locals(child, source, out);
+        if own_unit_only && RustKind::of(child) == RustKind::FunctionItem {
+            continue;
+        }
+        typed_locals(child, source, own_unit_only, out);
     }
 }
 
@@ -130,6 +142,7 @@ struct ForeignScan<'a, 'm> {
     locals: HashMap<&'a str, &'a str>,
     fields_by_type: &'m HashMap<&'m str, &'m BTreeSet<String>>,
     own: &'m str,
+    skip_nested_fns: bool,
     found: BTreeSet<(&'a str, &'a str)>,
 }
 
@@ -150,9 +163,37 @@ impl ForeignScan<'_, '_> {
         }
         let mut cursor = node.walk();
         for child in node.children(&mut cursor) {
+            if self.skip_nested_fns && RustKind::of(child) == RustKind::FunctionItem {
+                continue;
+            }
             self.visit(child);
         }
     }
+}
+
+/// Distinct `(type, field)` pairs `method` reads through typed locals of structs other than
+/// `own`; calls and ambiguous struct names are not counted. Only parameters count as typed
+/// locals, and nested `fn` items are their own units and are skipped.
+pub(crate) fn foreign_field_pairs(
+    method: Node,
+    source: &str,
+    own: &str,
+    fields_by_type: &HashMap<&str, &BTreeSet<String>>,
+) -> BTreeSet<(String, String)> {
+    let mut scan = ForeignScan {
+        source,
+        locals: HashMap::new(),
+        fields_by_type,
+        own,
+        skip_nested_fns: true,
+        found: BTreeSet::new(),
+    };
+    typed_locals(method, source, true, &mut scan.locals);
+    scan.visit(method);
+    scan.found
+        .into_iter()
+        .map(|(t, f)| (t.into(), f.into()))
+        .collect()
 }
 
 fn tight_class_cohesion(methods: &[&SymbolNode], accesses: &HashMap<&str, HashSet<&str>>) -> f64 {
@@ -187,7 +228,7 @@ pub(crate) struct GodClassLimits {
 
 /// Struct name to its fields, for names declared once in the repo: an ambiguous name is
 /// never counted as foreign data.
-fn fields_by_type(model: &ArchModel) -> HashMap<&str, &BTreeSet<String>> {
+pub(crate) fn fields_by_type(model: &ArchModel) -> HashMap<&str, &BTreeSet<String>> {
     let mut named: HashMap<&str, Option<&BTreeSet<String>>> = HashMap::new();
     for (id, fields) in &model.struct_field_names {
         let name = id.rsplit_once("::").map_or(id.as_str(), |(_, n)| n);
@@ -203,7 +244,7 @@ fn fields_by_type(model: &ArchModel) -> HashMap<&str, &BTreeSet<String>> {
 }
 
 /// An associated function (no `self`) is not a method. A file that cannot be re-read keeps it.
-fn takes_self(m: &SymbolNode, files: &mut Files) -> bool {
+pub(crate) fn takes_self(m: &SymbolNode, files: &mut Files) -> bool {
     files.get(&m.file).is_none_or(|(source, tree)| {
         function_at(tree.root_node(), m.line).is_none_or(|f| has_self_parameter(f, source))
     })
@@ -231,9 +272,10 @@ fn wmc_and_atfd(
             locals: HashMap::new(),
             fields_by_type,
             own,
+            skip_nested_fns: false,
             found: BTreeSet::new(),
         };
-        typed_locals(node, source, &mut scan.locals);
+        typed_locals(node, source, false, &mut scan.locals);
         scan.visit(node);
         foreign.extend(scan.found.into_iter().map(|(t, f)| (t.into(), f.into())));
     }
