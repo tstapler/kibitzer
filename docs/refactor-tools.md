@@ -2,8 +2,10 @@
 
 Six MCP tools let an agent go from an architecture finding to a mechanical refactor:
 three read-only tools that are always available, and three write tools that are inert
-unless the repository opts in. Currently one operation is supported: `split_package`
-(Go only; whole files move to new sub-packages and importers are rewritten).
+unless the repository opts in. Currently one operation is supported: `split_package`.
+For Go, whole files move to new sub-packages and importers are rewritten. For Rust, top-level
+items move to new child modules and the old paths are re-exported (see
+[Rust modules](#rust-modules)).
 
 Every tool takes `path` (any path inside the repo). Every response is JSON. Errors have
 the shape `{"error": "<message>", "code": "<code>"}`. Listed collections are capped at
@@ -138,6 +140,58 @@ Re-runs the verification steps of an applied plan. Response: the verification re
 Restores every file the plan touched to its pre-apply content, provided the files are
 still uncommitted and unmodified since apply. Response:
 `{"reverted": true, "files": ["svc/store.go", ...]}`.
+
+## Rust modules
+
+`split_package` works on a Rust module with no configuration. The `package` is the module key
+the architecture model reports (`mycrate::util` for `src/util.rs`); `partition` names child
+modules and the top-level items (`struct`, `enum`, `fn`, `trait`, `const`, `static`, `type`)
+that move into them. `impl` blocks, with their attributes and doc comments, move with the type
+they implement. Items you do not list stay behind.
+
+For `src/util.rs` and a group `counter`, the plan writes `src/util/counter.rs` (for `lib.rs`,
+`main.rs` or `mod.rs` the child sits beside the file) and rewrites `src/util.rs` to declare
+`mod counter;` and re-export the moved items with the visibility they had (`pub use`,
+`pub(crate) use`, or a private `use` when the remainder still calls the item). Importers
+therefore need no edits; `importers_touched` is empty. The child file gets copies of the parent's
+`use` lines (under `#![allow(unused_imports)]`) and `use super::{..}` lines for names it takes
+from the remainder or from another group.
+
+What the plan does to visibility, and reports in `exported_surface_changes`:
+
+- A private item, method or field of a moved item is widened to `pub(super)` only when another
+  part of the module, or a module nested under it (which sees the parent's private items), names it.
+- Tuple-struct fields widen together with the struct's name.
+
+Inside a moved item, a leading `self::` is rewritten to `super::` and a leading `super::` to
+`super::super::` (paths inside nested inline `mod`s are left alone), and names read through
+inline format captures (`println!("{LIMIT}")`, `{:w$}`) count as references.
+
+`simulate_split` is feasible when the partition is valid and no two parts depend on each other.
+References are found by identifier name, not type resolution, so a local variable that shadows a
+moved name can add a spurious dependency; a mutual dependency is reported as
+`violations_introduced` with the symbols involved. `cargo check --all-targets` against the
+nearest `Cargo.toml` is the verification step, so `apply_split_refactor` rolls back a split that
+does not compile.
+
+Refusals specific to Rust (`plan_split_refactor` reports `infeasible` with the reason):
+
+| Cause | Reason text contains |
+|---|---|
+| a listed symbol is not a top-level item | `not a top-level item` |
+| group name is a Rust keyword or not `[a-z_][a-z0-9_]*` | `must match` |
+| group name equals an existing item, `mod` or `use` name | `collides` |
+| moved item carries a `cfg` attribute | `cfg attribute` |
+| moved item is `pub(super)`, `pub(self)` or `pub(in ..)` | `changes meaning in a child module` |
+| two parts reference each other | `new module cycle` |
+| module is not under a crate's `src/`, or is a `src/bin/<name>.rs` root | `only modules under` / `binary root` |
+
+Known gaps: the remainder keeps its old `use` lines, so a split can leave an unused-import
+warning there; `macro_rules!` items, `mod` items and `use` items cannot be moved; `suggest_refactors`
+does not propose Rust splits (it only reads the Go cycle evidence); if the crate does not build
+before the split, verification fails and the split is rolled back.
+
+Backtest numbers are in [backtest-repos.md](backtest-repos.md#rust-module-split-split-refactor-ops).
 
 ## Safety properties
 

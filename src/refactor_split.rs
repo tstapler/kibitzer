@@ -254,6 +254,9 @@ pub fn simulate_split(
     package: &str,
     partition: &[PartitionGroup],
 ) -> SimulationResult {
+    if let Some(file) = crate::refactor_split_rust::module_file(model, package) {
+        return crate::refactor_split_rust::simulate(model, package, &file, partition);
+    }
     let infeasible = |blocker: String| SimulationResult {
         feasible: false,
         blocker,
@@ -613,7 +616,8 @@ pub fn load_plan(repo: &Path, id: &str) -> Result<RefactorPlan, RefactorError> {
     })
 }
 
-/// Builds and persists a `split_package` plan. Never touches the working tree.
+/// Builds and persists a `split_package` plan (Go packages and Rust modules). Never touches the
+/// working tree.
 pub fn plan_split(
     model: &ArchModel,
     repo: &Path,
@@ -624,6 +628,39 @@ pub fn plan_split(
     if !sim.feasible {
         return err("infeasible", sim.blocker);
     }
+    let (edits, surface, verification_steps) =
+        if let Some(file) = crate::refactor_split_rust::module_file(model, package) {
+            let r = crate::refactor_split_rust::plan_edits(model, repo, package, &file, partition)?;
+            (r.edits, r.surface, r.verification_steps)
+        } else {
+            go_plan_edits(model, repo, package, partition)?
+        };
+    let touched_paths = edits.iter().map(|e| e.file.clone()).collect();
+    let plan = RefactorPlan {
+        plan_id: new_plan_id(),
+        staleness_token: head(repo)?,
+        operation: "split_package".into(),
+        package: package.into(),
+        edits,
+        importers_touched: sim.importer_list,
+        exported_surface_changes: surface,
+        verification_steps,
+        touched_paths,
+        status: PlanStatus::Planned,
+    };
+    save_plan(repo, &plan)?;
+    Ok(plan)
+}
+
+type PlanParts = (Vec<PlannedEdit>, Vec<String>, Vec<String>);
+
+/// Edits, exported-surface notes and verification steps for a Go package split.
+fn go_plan_edits(
+    model: &ArchModel,
+    repo: &Path,
+    package: &str,
+    partition: &[PartitionGroup],
+) -> Result<PlanParts, RefactorError> {
     let pkg = &model.packages[package];
     let mut edits = vec![];
     let mut surface = vec![];
@@ -642,21 +679,7 @@ pub fn plan_split(
     } else {
         vec![]
     };
-    let touched_paths = edits.iter().map(|e| e.file.clone()).collect();
-    let plan = RefactorPlan {
-        plan_id: new_plan_id(),
-        staleness_token: head(repo)?,
-        operation: "split_package".into(),
-        package: package.into(),
-        edits,
-        importers_touched: sim.importer_list,
-        exported_surface_changes: surface,
-        verification_steps,
-        touched_paths,
-        status: PlanStatus::Planned,
-    };
-    save_plan(repo, &plan)?;
-    Ok(plan)
+    Ok((edits, surface, verification_steps))
 }
 
 fn repo_rel(repo: &Path, f: &Path) -> String {
