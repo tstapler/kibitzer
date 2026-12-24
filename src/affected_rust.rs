@@ -303,12 +303,27 @@ fn lists_member(root: &CrateDir, dir: &Path) -> bool {
     };
     let rel = rel.to_string_lossy().replace('\\', "/");
     let rel = rel.as_str();
-    crate::glob::matches_scope(rel, &root.manifest.members)
+    let members: Vec<String> = root
+        .manifest
+        .members
+        .iter()
+        .map(|m| normalize_member_pattern(m))
+        .collect();
+    crate::glob::matches_scope(rel, &members)
         && !root
             .manifest
             .exclude
             .iter()
-            .any(|e| crate::glob::matches_scope(rel, std::slice::from_ref(e)))
+            .any(|e| crate::glob::matches_scope(rel, &[normalize_member_pattern(e)]))
+}
+
+/// Cargo accepts `./crates/*` and `tools/x/` in `members`/`exclude`; `rel` never has either.
+fn normalize_member_pattern(pat: &str) -> String {
+    let mut p = pat.replace('\\', "/");
+    while let Some(rest) = p.strip_prefix("./") {
+        p = rest.to_string();
+    }
+    p.trim_end_matches('/').to_string()
 }
 
 fn strict_ancestors<'a>(crates: &'a [CrateDir], dir: &Path) -> impl Iterator<Item = &'a CrateDir> {
@@ -613,6 +628,24 @@ mod tests {
             seed_for(&kept, Path::new("core/tests/fx/Cargo.toml"), true),
             Ok(Some("core".to_string()))
         );
+    }
+
+    #[test]
+    fn members_with_dot_slash_or_trailing_slash_are_listed() {
+        let all = vec![
+            krate(
+                "",
+                "[workspace]\nmembers = [\"./crates/*\", \"tools/x/\"]\nexclude = [\"./crates/skip/\"]\n",
+            ),
+            krate("crates/a", "[package]\nname = \"a\"\n"),
+            krate("crates/skip", "[package]\nname = \"skip\"\n"),
+            krate("tools/x", "[package]\nname = \"x\"\n"),
+        ];
+        let names: Vec<String> = workspace_members(all)
+            .into_iter()
+            .filter_map(|c| c.manifest.package)
+            .collect();
+        assert_eq!(names, ["a", "x"]);
     }
 
     #[test]

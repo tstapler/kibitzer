@@ -625,7 +625,10 @@ pub fn compute_affected_for(
     if lang == AffectedLang::Rust {
         return rust_only_result(&repo_root, &changed);
     }
-    if go_files.is_empty() && !touches_go {
+    // A stray `.go` file (an example, a fixture) without any `go.mod` is not a Go project;
+    // it must not send a Rust-only diff down the Go path, which has no seeds for it.
+    let has_go_project = !go_files.is_empty() && repo_tracks_go_mod(&repo_root);
+    if !has_go_project && !touches_go {
         if lang == AffectedLang::Go {
             return Ok(AffectedResult::Packages(Vec::new()));
         }
@@ -682,6 +685,17 @@ pub fn compute_affected_for(
 }
 
 /// Result for a repo with no Go files: only the Cargo crate graph applies.
+/// Whether any tracked file is named `go.mod`.
+fn repo_tracks_go_mod(repo_root: &Path) -> bool {
+    run_git(repo_root, &["ls-files", "-z"])
+        .map(|o| {
+            o.stdout
+                .split(|b| *b == 0)
+                .any(|f| f == b"go.mod" || f.ends_with(b"/go.mod"))
+        })
+        .unwrap_or(false)
+}
+
 fn rust_only_result(repo_root: &Path, changed: &[ChangedFile]) -> Result<AffectedResult> {
     Ok(
         match crate::affected_rust::affected_crates(repo_root, changed)? {
@@ -1330,5 +1344,22 @@ mod tests {
             vec!["example.com/app/cmd".to_string()],
             "default must stay safe for `go test $(...)`"
         );
+    }
+
+    #[test]
+    fn auto_with_stray_go_file_but_no_go_mod_reports_crates() {
+        let repo = TempGitRepo::new("stray-go");
+        repo.write("examples/a.go", "package a\n");
+        repo.write(
+            "Cargo.toml",
+            "[package]\nname = \"solo\"\nversion = \"0.1.0\"\n",
+        );
+        repo.write("src/lib.rs", "pub fn f() {}\n");
+        repo.commit_all("init");
+        let base = repo.head_sha();
+        repo.write("src/lib.rs", "pub fn f() { let _ = 1; }\n");
+        repo.commit_all("edit rust");
+        let got = packages(compute_affected(&repo.dir, &base, &AffectedConfig::default()).unwrap());
+        assert_eq!(got, vec!["solo".to_string()]);
     }
 }
