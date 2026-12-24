@@ -22,6 +22,7 @@ const FALSE_POSITIVE_DOCS: &[&str] = &[
     "duplicate-code",
     "extract-superclass",
     "extract-variable",
+    "feature-envy",
     "file-complexity",
     "file-complexity-rust",
     "go-blank-imports",
@@ -33,6 +34,7 @@ const FALSE_POSITIVE_DOCS: &[&str] = &[
     "go-primitive-obsession",
     "go-type-switch-clustering",
     "introduce-special-case",
+    "isp-fat-interface",
     "lcom",
     "lost-error-cause-rust",
     "package-size-rust",
@@ -44,7 +46,9 @@ const FALSE_POSITIVE_DOCS: &[&str] = &[
     "pull-up-method",
     "push-down-field",
     "push-down-method",
+    "remove-setting-method",
     "rust-error-context",
+    "remove-middle-man",
     "rust-ignored-error",
     "sentinel-return",
     "sentinel-return-rust",
@@ -66,8 +70,12 @@ pub(crate) fn false_positive_doc_url(name: &str) -> Option<String> {
     // These Rust opt-ins are documented on the base check's page.
     let name = match name {
         "extract-superclass-rust" => "extract-superclass",
+        "isp-fat-interface-rust" => "isp-fat-interface",
+        "feature-envy-rust" => "feature-envy",
         "parameter-object-rust" => "parameter-object",
         "pull-up-method-rust" => "pull-up-method",
+        "remove-setting-method-rust" => "remove-setting-method",
+        "remove-middle-man-rust" => "remove-middle-man",
         "single-call-site-delegation-rust" => "single-call-site-delegation",
         other => other,
     };

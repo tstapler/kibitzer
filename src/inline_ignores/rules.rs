@@ -118,6 +118,7 @@ pub(crate) const RULES: &[RuleInfo] = &[
     rule("package-size-rust", OwnerMatch::Unowned),
     rule("isp-fat-interface", OwnerMatch::Unowned),
     rule("remove-middle-man", OwnerMatch::Unowned),
+    rule("remove-middle-man-rust", OwnerMatch::Unowned),
     rule("encapsulate-variable", OwnerMatch::Unowned),
     rule("remove-subclass", OwnerMatch::Unowned),
     rule("extract-superclass", OwnerMatch::Unowned),

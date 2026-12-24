@@ -1799,7 +1799,7 @@ impl KibitzerServer {
 
     #[tool(
         description = "Plan a refactor without applying it. operation: \"split_package\" with \
-                        args {package, partition:[{name, symbols}]} (Go only; whole files move). \
+                        args {package, partition:[{name, symbols}]} (Go: whole files move to sub-packages; Rust: top-level items move to child modules and are re-exported). \
                         Persists the plan under the worktree's git dir and returns plan_id, \
                         staleness_token (HEAD), edits (capped), importers_touched, \
                         exported_surface_changes, verification_steps and touched_paths."
@@ -4807,12 +4807,8 @@ mod tests {
                 line_for(&lines, "go-blank-imports")
                     .starts_with("go-blank-imports: Not applicable for Rust (reason: ")
             );
-            let planned = line_for(&lines, "go-encapsulate-variable");
-            assert!(
-                planned.starts_with("go-encapsulate-variable: Planned-unapproved (see #"),
-                "{planned}"
-            );
-            assert!(line_for(&lines, "feature-envy").contains("Planned-unapproved (see #"));
+            // No Planned check row remains (`affected` is a feature row, not a listed check).
+            assert!(lines.iter().all(|l| !l.contains("Planned")), "{lines:?}");
             assert!(
                 lines
                     .iter()

@@ -1298,10 +1298,10 @@ mod tests {
     }
 
     #[test]
-    fn listing_should_EndWithPlannedLegend_When_PlannedRowsShown() {
+    fn listing_should_OmitPlannedLegend_When_NoPlannedCheckRowRemains() {
         let config = default_config();
         let all = coverage_section(&config, None);
-        assert_eq!(all.lines().last(), Some(PLANNED_LEGEND), "{all}");
+        assert!(!all.contains(PLANNED_LEGEND), "{all}");
         let supported = coverage_section(&config, Some("supported"));
         assert!(!supported.contains(PLANNED_LEGEND), "{supported}");
     }
@@ -1422,16 +1422,13 @@ mod tests {
     fn summary_should_OmitPlannedAndNotApplicableCounts_When_TheyAreNonZero() {
         let (rec, config) = record(Entry::Batch, &["src/a.rs"], &[("rust-file-size", 2)]);
         let s = summarize(&rec, &config);
-        assert!(s.p > 0 && s.a > 0, "fixture must have both groups non-zero");
+        assert!(s.a > 0, "fixture must have a non-zero group");
         let line = s.line();
         assert!(!line.contains(GROUP_PLANNED), "{line}");
         assert!(!line.contains(GROUP_NOT_APPLICABLE), "{line}");
         // They stay on the per-check surfaces.
         let full = full_note_lines(&config).join("\n");
-        assert!(
-            full.contains("Planned") && full.contains("Not applicable"),
-            "{full}"
-        );
+        assert!(full.contains("Not applicable"), "{full}");
     }
 
     #[test]
@@ -1717,9 +1714,7 @@ mod tests {
                 .iter()
                 .any(|l| l.starts_with(&format!("{NOTE_LINE_PREFIX}{name}: ")))
         };
-        assert!(
-            has("go-blank-imports") && has("lcom") && has("feature-envy") && has("import-cycles")
-        );
+        assert!(has("go-blank-imports") && has("lcom") && has("import-cycles"));
         assert!(!has("rust-file-size"));
         assert!(
             per_check
@@ -1731,20 +1726,15 @@ mod tests {
     #[test]
     fn model_check_should_BeCountedUnsupportedOnlyFromParityRow_When_ResultIsEmpty() {
         let config = default_config();
-        // `go-encapsulate-variable` has a Planned row: P, whether or not it returned anything.
-        assert!(matches!(
-            coverage_for("go-encapsulate-variable"),
-            Coverage::Planned { .. }
-        ));
+        // No Planned check row remains, so nothing is counted P.
         let (rec, _) = record(Entry::Batch, &["src/a.rs"], &[("rust-file-size", 0)]);
         let s = summarize(&rec, &config);
-        let planned_full = full_note_lines(&config);
+        assert_eq!(s.p, 0);
         assert!(
-            planned_full
+            !full_note_lines(&config)
                 .iter()
-                .any(|l| l.contains("go-encapsulate-variable: Planned-unapproved"))
+                .any(|l| l.contains("Planned"))
         );
-        assert!(s.p > 0);
         // A Supported whole-repo check with an empty result is silent and counted in N when run.
         let mut with = config.clone();
         let mut c = check(&config, "go-encapsulate-variable");

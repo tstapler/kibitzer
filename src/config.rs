@@ -1114,6 +1114,10 @@ fn rust_checks() -> Vec<Check> {
     vec![
         native_check("file-complexity-rust", Severity::Advisory, &["**/*.rs"]),
         native_check("rust-ignored-error", Severity::Advisory, &["**/*.rs"]),
+        whole_repo_check("feature-envy-rust", "feature-envy-rust"),
+        whole_repo_check("remove-setting-method-rust", "remove-setting-method-rust"),
+        whole_repo_check("remove-middle-man-rust", "remove-middle-man-rust"),
+        whole_repo_check("isp-fat-interface-rust", "isp-fat-interface-rust"),
         // On by default after the hand-built evidence in
         // docs/single-call-site-delegation-false-positives.md.
         Check {
