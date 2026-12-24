@@ -565,9 +565,10 @@ fn collect_source_refs(repo_root: &Path, crates: &mut [CrateDir]) {
         else {
             continue;
         };
-        let Ok(text) = std::fs::read_to_string(repo_root.join(&rel)) else {
+        let Ok(bytes) = std::fs::read(repo_root.join(&rel)) else {
             continue;
         };
+        let text = String::from_utf8_lossy(&bytes);
         let file_dir = rel.parent().unwrap_or(Path::new("")).to_path_buf();
         for (lit, wide) in escaping_literals(&text) {
             for base in [&file_dir, &crates[idx].dir.clone()] {
@@ -588,11 +589,12 @@ fn rust_files_with_refs(repo_root: &Path) -> Vec<PathBuf> {
         "grep",
         "-l",
         "-z",
-        "-I",
+        // `-a`: a `.gitattributes` `-diff`/`binary` rule must not make grep skip a Rust source.
+        "-a",
         "--untracked",
         "-E",
         "-e",
-        "include(_str|_bytes)?!|path[[:space:]]*=[[:space:]]*\"[^\"]*\\.\\.",
+        "include(_str|_bytes)?[[:space:]]*!|path[[:space:]]*=[[:space:]]*\"[^\"]*\\.\\.",
         "--",
         "*.rs",
     ]);
@@ -635,6 +637,30 @@ fn walk_rs(root: &Path, rel: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
+/// The text of a macro invocation's delimited argument list, from its opening delimiter to the
+/// matching close (nesting counted, strings not parsed). Without a balanced close it is a bounded
+/// window, so an odd macro is still scanned instead of skipped.
+fn macro_args(after_bang: &str) -> &str {
+    const WINDOW: usize = 400;
+    let mut depth = 0usize;
+    for (i, c) in after_bang.char_indices() {
+        match c {
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    return &after_bang[..i];
+                }
+            }
+            _ => {}
+        }
+        if i >= WINDOW {
+            return &after_bang[..i];
+        }
+    }
+    after_bang
+}
+
 /// String literals containing a `..` component that an `include*!` macro or a `path = "..."`
 /// attribute names, with whether the reference is a module root (`path`, dir-wide) or one file.
 fn escaping_literals(text: &str) -> Vec<(String, bool)> {
@@ -647,13 +673,23 @@ fn escaping_literals(text: &str) -> Vec<(String, bool)> {
         if !matches!(
             &tail[..name_end],
             "include" | "include_str" | "include_bytes"
-        ) || !tail[name_end..].starts_with('!')
-        {
+        ) {
             continue;
         }
-        let window: String = tail.chars().take(400).collect();
-        let window = window.split(';').next().unwrap_or("");
-        found.extend(quoted_strings(window).into_iter().map(|l| (l, false)));
+        let Some(args) = tail[name_end..]
+            .trim_start()
+            .strip_prefix('!')
+            .map(str::trim_start)
+        else {
+            continue;
+        };
+        let literals = quoted_strings(macro_args(args));
+        // `concat!(env!("CARGO_MANIFEST_DIR"), "/..", "/shared/x.txt")` only forms the escaping
+        // path once its pieces are joined; keep the pieces too (over-approximates, never drops).
+        if literals.len() > 1 {
+            found.push((literals.concat(), false));
+        }
+        found.extend(literals.into_iter().map(|l| (l, false)));
     }
     for (idx, _) in text.match_indices("path") {
         let before = text[..idx].chars().next_back();
@@ -1797,6 +1833,33 @@ mod tests {
             !got.iter().any(|(l, _)| l == "inner.rs" || l == "../nope"),
             "{got:?}"
         );
+    }
+
+    #[test]
+    fn escaping_literals_see_a_spaced_bang_and_a_dotdot_split_across_concat_pieces() {
+        let spaced = escaping_literals("const D: &str = include_str ! (\"../x.txt\");");
+        assert!(
+            spaced.contains(&("../x.txt".to_string(), false)),
+            "{spaced:?}"
+        );
+        let split = escaping_literals(
+            "const D: &str = include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/..\", \"/shared/x.txt\"));",
+        );
+        assert!(
+            split.contains(&("CARGO_MANIFEST_DIR/../shared/x.txt".to_string(), false)),
+            "{split:?}"
+        );
+        // Literals after the macro's closing paren are not part of it.
+        let after = escaping_literals("include_str!(\"a.txt\"); let p = \"../nope\";");
+        assert!(after.is_empty(), "{after:?}");
+    }
+
+    #[test]
+    fn macro_args_stop_at_the_matching_close_and_tolerate_an_unclosed_call() {
+        assert_eq!(macro_args("(a, (b), c) tail"), "(a, (b), c");
+        assert_eq!(macro_args("(never closed"), "(never closed");
+        let long = format!("({}", "x".repeat(2000));
+        assert!(macro_args(&long).len() < 500);
     }
 
     #[test]

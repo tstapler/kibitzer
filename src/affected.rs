@@ -10,7 +10,6 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use anyhow::{Context, Result, bail};
 
@@ -91,6 +90,17 @@ pub enum BailOutReason {
         status: String,
     },
     ShallowCloneOrNoCommonHistory,
+    /// A `git` call needed after the base resolved failed (e.g. an over-long command line, a
+    /// vanished object): the diff cannot be analyzed, and an empty answer would read as "nothing
+    /// to test".
+    GitFailed {
+        detail: String,
+    },
+    /// A sparse checkout leaves a tracked Go/Rust file out of the working tree: its importers
+    /// and dependents are invisible to the graph, so no subset is provably safe.
+    SparseCheckout {
+        path: PathBuf,
+    },
 }
 
 impl std::fmt::Display for BailOutReason {
@@ -158,6 +168,19 @@ impl std::fmt::Display for BailOutReason {
                     path.display()
                 )
             }
+            BailOutReason::SparseCheckout { path } => {
+                write!(
+                    f,
+                    "{} is tracked but absent from this sparse checkout, so its dependents are unknown",
+                    path.display()
+                )
+            }
+            BailOutReason::GitFailed { detail } => {
+                write!(
+                    f,
+                    "a git call failed, so the diff cannot be analyzed: {detail}"
+                )
+            }
             BailOutReason::ShallowCloneOrNoCommonHistory => {
                 write!(
                     f,
@@ -180,9 +203,8 @@ pub enum AffectedResult {
 /// module has all three shapes), so this stays a thin wrapper rather than baking in one
 /// call site's error-handling policy.
 fn run_git(repo_root: &Path, args: &[&str]) -> Result<std::process::Output> {
-    Command::new("git")
+    crate::git_cmd::git_command(repo_root)
         .args(args)
-        .current_dir(repo_root)
         .output()
         .with_context(|| format!("failed to run git {}", args.join(" ")))
 }
@@ -405,6 +427,31 @@ pub fn diff_changed_files(repo_root: &Path, base_sha: &str) -> Result<Option<Vec
     Ok(Some(merged))
 }
 
+/// A tracked Go/Rust source or manifest that a sparse checkout (`skip-worktree`) leaves out of the
+/// working tree. The model is built from the files on disk, so such a file's edges are missing.
+fn sparse_excluded_source(repo_root: &Path) -> Option<PathBuf> {
+    let configured = run_git(repo_root, &["config", "--type=bool", "core.sparseCheckout"]).ok()?;
+    if String::from_utf8_lossy(&configured.stdout).trim() != "true" {
+        return None;
+    }
+    let listing = run_git(repo_root, &["ls-files", "-v", "-z"]).ok()?;
+    if !listing.status.success() {
+        // Cannot tell: assume the checkout is partial.
+        return Some(PathBuf::from("."));
+    }
+    listing
+        .stdout
+        .split(|b| *b == 0)
+        .filter_map(|entry| entry.strip_prefix(b"S "))
+        .map(path_from_bytes)
+        .find(|p| {
+            matches!(
+                p.extension().and_then(|e| e.to_str()),
+                Some("go" | "rs" | "toml" | "mod" | "work")
+            )
+        })
+}
+
 /// First changed path that is a submodule (gitlink, mode 160000 on either side), a nested
 /// repository git reports as `dir/`, or `.gitmodules`. `git diff --name-status` does not show
 /// modes, so `git diff --raw` supplies them.
@@ -497,6 +544,8 @@ fn run_git_diff_u0(repo_root: &Path, extra_args: &[&str]) -> Result<String> {
     // Explicit prefixes/flags: user config (`diff.noprefix`, `diff.mnemonicPrefix`, an external
     // diff driver, colour) would otherwise change the header `split_diff_by_file` parses.
     let mut args: Vec<&str> = vec![
+        "-c",
+        "core.quotepath=false",
         "diff",
         "-U0",
         "--src-prefix=a/",
@@ -533,13 +582,25 @@ fn detect_package_clause_change(repo_root: &Path, base_sha: &str, path: &Path) -
     Ok(package_clause_changed_in_diff_text(&text))
 }
 
+/// The path of a `diff --git a/<P> b/<P>` header for an in-place modification, where both sides
+/// name the same `P`: found by length, so a path that itself contains ` b/` (`a b/z.go`) is read
+/// whole. `None` for a git-quoted header (a path with a tab, quote or backslash) or any shape that
+/// does not match, which the caller must treat as "unknown file", never as "no change".
+fn header_path(header: &str) -> Option<String> {
+    let rest = header.strip_prefix("diff --git ")?;
+    let n = rest.len().checked_sub("a/ b/".len())? / 2;
+    let path = rest.get(2..2 + n)?;
+    (rest.len() == 2 * n + "a/ b/".len() && rest == format!("a/{path} b/{path}"))
+        .then(|| path.to_string())
+}
+
 /// Splits a multi-file `git diff` payload into `(path, per_file_diff_text)` pairs, one per
 /// `diff --git a/<path> b/<path>` header — recovers per-file hunks from the single batched
 /// invocation [`detect_package_clause_changes`] makes instead of spawning `git diff` once
 /// per file. `path` is read from the header's `b/`-side, present for every rename/modify
 /// git emits here (this batch never sees a pure delete, since `compute_affected` only
 /// passes `Modified` paths).
-fn split_diff_by_file(diff: &str) -> Vec<(String, &str)> {
+fn split_diff_by_file(diff: &str) -> Vec<(Option<String>, &str)> {
     const HEADER: &str = "diff --git ";
     let mut starts: Vec<usize> = Vec::new();
     if diff.starts_with(HEADER) {
@@ -556,12 +617,7 @@ fn split_diff_by_file(diff: &str) -> Vec<(String, &str)> {
         let block = &diff[start..end];
         let header_end = block.find('\n').unwrap_or(block.len());
         let header = &block[..header_end];
-        if let Some(path) = header
-            .rfind(" b/")
-            .map(|idx| header[idx + " b/".len()..].to_string())
-        {
-            result.push((path, block));
-        }
+        result.push((header_path(header), block));
     }
     result
 }
@@ -582,20 +638,51 @@ fn detect_package_clause_changes(
     }
 
     let path_strs: Vec<String> = go_paths.iter().map(|p| git_path_str(p)).collect();
-    let mut extra_args: Vec<&str> = vec![base_sha, "--"];
-    extra_args.extend(path_strs.iter().map(String::as_str));
-    let text = run_git_diff_u0(repo_root, &extra_args)?;
+    let mut changed_paths: BTreeSet<String> = BTreeSet::new();
+    let mut unattributed = false;
+    for chunk in argv_chunks(&path_strs) {
+        let mut extra_args: Vec<&str> = vec![base_sha, "--"];
+        extra_args.extend(chunk.iter().map(String::as_str));
+        let text = run_git_diff_u0(repo_root, &extra_args)?;
+        for (path, block) in split_diff_by_file(&text) {
+            if !package_clause_changed_in_diff_text(block) {
+                continue;
+            }
+            match path {
+                Some(path) => {
+                    changed_paths.insert(path);
+                }
+                None => unattributed = true,
+            }
+        }
+    }
 
-    let changed_paths: BTreeSet<String> = split_diff_by_file(&text)
-        .into_iter()
-        .filter(|(_, block)| package_clause_changed_in_diff_text(block))
-        .map(|(path, _)| path)
-        .collect();
-
+    // A changed clause in a header we could not read still must not pass: name the first path.
     Ok(go_paths
         .into_iter()
-        .find(|p| changed_paths.contains(&git_path_str(p)))
+        .find(|p| unattributed || changed_paths.contains(&git_path_str(p)))
         .cloned())
+}
+
+/// Splits `paths` into slices whose total length stays well under the OS argument limit
+/// (`E2BIG` at ~2 MB on Linux, far less per argument), so a mass change never fails the spawn.
+fn argv_chunks(paths: &[String]) -> impl Iterator<Item = &[String]> {
+    const BUDGET: usize = 64 * 1024;
+    let mut start = 0;
+    std::iter::from_fn(move || {
+        if start >= paths.len() {
+            return None;
+        }
+        let mut end = start;
+        let mut bytes = 0;
+        while end < paths.len() && (end == start || bytes + paths[end].len() < BUDGET) {
+            bytes += paths[end].len() + 1;
+            end += 1;
+        }
+        let chunk = &paths[start..end];
+        start = end;
+        Some(chunk)
+    })
 }
 
 /// Inverts `edges` (`from -> to`) into `to -> {from}` — the reverse adjacency
@@ -769,10 +856,20 @@ pub fn compute_affected_for(
     let repo_root = repo_toplevel(repo_root)?;
     let base_sha = resolve_base_sha(&repo_root, base)?;
 
-    let Some(changed) = diff_changed_files(&repo_root, &base_sha)? else {
-        return Ok(AffectedResult::BailOut(
-            BailOutReason::ShallowCloneOrNoCommonHistory,
-        ));
+    // Past this point a git failure is not "no answer" (the base resolved): print `__ALL__`.
+    let git_failed = |err: anyhow::Error| {
+        AffectedResult::BailOut(BailOutReason::GitFailed {
+            detail: format!("{err:#}"),
+        })
+    };
+    let changed = match diff_changed_files(&repo_root, &base_sha) {
+        Ok(Some(changed)) => changed,
+        Ok(None) => {
+            return Ok(AffectedResult::BailOut(
+                BailOutReason::ShallowCloneOrNoCommonHistory,
+            ));
+        }
+        Err(err) => return Ok(git_failed(err)),
     };
 
     if changed.is_empty() {
@@ -781,10 +878,19 @@ pub fn compute_affected_for(
     if let Some(reason) = unanalyzable_change(&changed) {
         return Ok(AffectedResult::BailOut(reason));
     }
-    if let Some(path) = changed_submodule(&repo_root, &base_sha, &changed)? {
-        return Ok(AffectedResult::BailOut(BailOutReason::SubmoduleChanged {
+    if let Some(path) = sparse_excluded_source(&repo_root) {
+        return Ok(AffectedResult::BailOut(BailOutReason::SparseCheckout {
             path,
         }));
+    }
+    match changed_submodule(&repo_root, &base_sha, &changed) {
+        Ok(Some(path)) => {
+            return Ok(AffectedResult::BailOut(BailOutReason::SubmoduleChanged {
+                path,
+            }));
+        }
+        Ok(None) => {}
+        Err(err) => return Ok(git_failed(err)),
     }
 
     let all_files = crate::check::walk_and_collect_files(&repo_root)
@@ -813,10 +919,14 @@ pub fn compute_affected_for(
             .filter(|entry| scope.owns(&entry.path))
             .map(|entry| entry.path.clone())
             .collect();
-        if let Some(path) = detect_package_clause_changes(&repo_root, &base_sha, &modified_paths)? {
-            return Ok(AffectedResult::BailOut(
-                BailOutReason::PackageClauseChanged { path },
-            ));
+        match detect_package_clause_changes(&repo_root, &base_sha, &modified_paths) {
+            Ok(Some(path)) => {
+                return Ok(AffectedResult::BailOut(
+                    BailOutReason::PackageClauseChanged { path },
+                ));
+            }
+            Ok(None) => {}
+            Err(err) => return Ok(git_failed(err)),
         }
         match go_affected(&repo_root, &changed, scope)? {
             AffectedResult::Packages(pkgs) => affected.extend(pkgs),
@@ -995,6 +1105,24 @@ fn go_affected(
         }));
     }
 
+    // `testdata/` is never a package, but its package's tests read it: re-test that package.
+    for entry in changed {
+        let old = match &entry.status {
+            ChangeStatus::Renamed { old } => Some(old.as_path()),
+            _ => None,
+        };
+        for path in std::iter::once(entry.path.as_path()).chain(old) {
+            if let Some(pkg) = testdata_owner(path).and_then(|dir| {
+                index
+                    .by_dir
+                    .get(repo_root.join(dir).as_path())
+                    .map(|p| p.to_string())
+            }) {
+                seeds.insert(pkg);
+            }
+        }
+    }
+
     for entry in changed {
         let old_path = match &entry.status {
             ChangeStatus::Deleted => Some(entry.path.clone()),
@@ -1019,15 +1147,47 @@ fn go_affected(
         }
     }
 
-    let adjacency = build_reverse_adjacency(&model.import_edges);
+    // `package X_test` files are not in the shared graph, but their imports are test dependencies
+    // of the package in their directory: a change to what they import must re-test it.
+    let mut edges = model.import_edges.clone();
+    edges.extend(external_test_edges(repo_root, scope, &index));
+    let adjacency = build_reverse_adjacency(&edges);
     Ok(AffectedResult::Packages(
         reverse_bfs(&adjacency, &seeds).into_iter().collect(),
     ))
 }
 
+/// Edges from a package to the in-repo packages its external-test (`package X_test`) files import.
+fn external_test_edges(repo_root: &Path, scope: &GoScope, index: &PackageIndex) -> Vec<ImportEdge> {
+    let known: BTreeSet<&str> = index.by_file.values().copied().collect();
+    crate::import_graph::go_external_test_imports(repo_root, &scope.tree.sources)
+        .into_iter()
+        .filter(|(from, to, _, _)| from != to && known.contains(to.as_str()))
+        .map(|(from, to, line, file)| ImportEdge {
+            from,
+            to,
+            file,
+            line,
+        })
+        .collect()
+}
+
+/// The directory holding the first `testdata` component of `path` (`p` for `p/testdata/x.go`).
+fn testdata_owner(path: &Path) -> Option<PathBuf> {
+    let mut owner = PathBuf::new();
+    for component in path.components() {
+        if component.as_os_str() == "testdata" {
+            return Some(owner);
+        }
+        owner.push(component);
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::process::Command;
 
     struct TempGitRepo {
         dir: crate::test_dir::TestDir,
@@ -2731,7 +2891,7 @@ mod tests {
     }
 
     #[test]
-    fn go_files_under_vendor_and_testdata_are_still_not_packages() {
+    fn go_files_under_vendor_and_testdata_are_not_packages_but_testdata_retests_its_owner() {
         let files = [
             GO_MOD_X,
             ("a/a.go", "package a\n"),
@@ -2746,7 +2906,8 @@ mod tests {
                 ("a/testdata/t/t.go", "package t\n// 1\n"),
             ],
         );
-        assert!(packages(run(&repo, &base, AffectedLang::Auto)).is_empty());
+        // `vendor/` stays invisible; the `testdata/` edit names only the package above it.
+        assert_eq!(packages(run(&repo, &base, AffectedLang::Auto)), ["x/a"]);
     }
 
     fn submodule_repo(name: &str) -> (TempGitRepo, TempGitRepo, String) {
@@ -2870,5 +3031,190 @@ mod tests {
             assert_eq!(found, Some(PathBuf::from("a/a.go")), "{cfg:?}");
             TempGitRepo::run(&repo.dir, &["config", "--unset", cfg[0]]);
         }
+    }
+
+    #[test]
+    fn header_path_reads_the_path_by_length_and_refuses_quoted_or_mismatched_headers() {
+        assert_eq!(
+            header_path("diff --git a/a b/z.go b/a b/z.go").as_deref(),
+            Some("a b/z.go")
+        );
+        assert_eq!(
+            header_path("diff --git a/p/x.go b/p/x.go").as_deref(),
+            Some("p/x.go")
+        );
+        assert_eq!(
+            header_path("diff --git \"a/t\\tx.go\" \"b/t\\tx.go\""),
+            None
+        );
+        assert_eq!(header_path("diff --git a/x.go b/y.go"), None);
+        assert_eq!(header_path("diff --git a/x.go"), None);
+    }
+
+    #[test]
+    fn package_clause_change_is_found_in_paths_with_spaces_and_non_ascii_names() {
+        let repo = TempGitRepo::new("clause-odd-paths");
+        go_mod_fixture(&repo);
+        let odd = ["a b/z.go", "\u{fc}n\u{ef}/u.go", "tab dir/q.go"];
+        for rel in odd {
+            repo.write(rel, "package z\n");
+        }
+        repo.commit_all("init");
+        let base = repo.head_sha();
+        for rel in odd {
+            repo.write(rel, "package y\n");
+            let found = detect_package_clause_changes(&repo.dir, &base, &[PathBuf::from(rel)]);
+            assert_eq!(found.unwrap(), Some(PathBuf::from(rel)), "{rel}");
+            repo.write(rel, "package z\n");
+        }
+    }
+
+    #[test]
+    fn a_git_quoted_header_with_a_changed_clause_still_names_a_path() {
+        let repo = TempGitRepo::new("clause-quoted");
+        go_mod_fixture(&repo);
+        repo.write("d/t\tx.go", "package z\n");
+        repo.write("d/other.go", "package z\n");
+        repo.commit_all("init");
+        let base = repo.head_sha();
+        repo.write("d/t\tx.go", "package y\n");
+        let paths = [PathBuf::from("d/other.go"), PathBuf::from("d/t\tx.go")];
+        assert_eq!(
+            detect_package_clause_changes(&repo.dir, &base, &paths).unwrap(),
+            Some(PathBuf::from("d/other.go")),
+            "an unreadable header must over-approximate, not pass"
+        );
+    }
+
+    #[test]
+    fn argv_chunks_cover_every_path_in_order_within_the_byte_budget() {
+        let paths: Vec<String> = (0..500).map(|i| format!("{i:0>400}")).collect();
+        let chunks: Vec<&[String]> = argv_chunks(&paths).collect();
+        assert!(chunks.len() > 1);
+        assert_eq!(chunks.concat(), paths);
+        for chunk in &chunks {
+            let bytes: usize = chunk.iter().map(|p| p.len() + 1).sum();
+            assert!(bytes <= 64 * 1024, "{bytes}");
+        }
+        let huge = vec!["x".repeat(100_000), "y".to_string()];
+        assert_eq!(argv_chunks(&huge).count(), 2);
+        assert_eq!(argv_chunks(&[]).count(), 0);
+    }
+
+    #[test]
+    fn a_mass_change_beyond_the_argv_limit_still_finds_the_clause_change() {
+        let repo = TempGitRepo::new("clause-argv");
+        go_mod_fixture(&repo);
+        repo.write("a/a.go", "package a\n");
+        repo.commit_all("init");
+        let base = repo.head_sha();
+        repo.write("a/a.go", "package b\n");
+        let dir = "d".repeat(200);
+        let mut paths: Vec<PathBuf> = (0..12_000)
+            .map(|i| PathBuf::from(format!("{dir}/{i}.go")))
+            .collect();
+        paths.push(PathBuf::from("a/a.go"));
+        let found = detect_package_clause_changes(&repo.dir, &base, &paths);
+        assert_eq!(found.unwrap(), Some(PathBuf::from("a/a.go")));
+    }
+
+    #[test]
+    fn imports_from_an_external_test_package_make_its_directory_depend_on_them() {
+        let (repo, base) = repo_with_edit(
+            "xtest-edge",
+            &[
+                ("go.mod", GO_MOD_X.1),
+                ("a/a.go", "package a\n\nfunc A() {}\n"),
+                ("b/b.go", "package b\n"),
+                (
+                    "b/b_test.go",
+                    "package b_test\n\nimport \"x/a\"\n\nvar _ = a.A\n",
+                ),
+                ("c/c.go", "package c\n\nimport _ \"x/b\"\n"),
+            ],
+            &[("a/a.go", "package a\n\nfunc A() { _ = 1 }\n")],
+        );
+        let got = packages(run(&repo, &base, AffectedLang::Go));
+        assert_eq!(got, ["x/a", "x/b", "x/c"]);
+    }
+
+    #[test]
+    fn an_external_test_package_import_of_itself_or_a_stranger_adds_no_package() {
+        let (repo, base) = repo_with_edit(
+            "xtest-noise",
+            &[
+                ("go.mod", GO_MOD_X.1),
+                ("a/a.go", "package a\n"),
+                ("b/b.go", "package b\n"),
+                (
+                    "b/b_test.go",
+                    "package b_test\n\nimport (\n\t\"fmt\"\n\t\"x/b\"\n)\n\nvar _ = fmt.Sprint\nvar _ = b.X\n",
+                ),
+            ],
+            &[("a/a.go", "package a\n\nvar V = 1\n")],
+        );
+        assert_eq!(packages(run(&repo, &base, AffectedLang::Go)), ["x/a"]);
+    }
+
+    #[test]
+    fn a_testdata_edit_retests_its_package_and_importers_but_not_a_stranger() {
+        let (repo, base) = repo_with_edit(
+            "testdata-owner",
+            &[
+                ("go.mod", GO_MOD_X.1),
+                ("p/p.go", "package p\n"),
+                ("p/testdata/golden.txt", "1\n"),
+                ("q/q.go", "package q\n\nimport _ \"x/p\"\n"),
+                ("r/r.go", "package r\n"),
+                ("docs/testdata/f.txt", "1\n"),
+            ],
+            &[
+                ("p/testdata/golden.txt", "2\n"),
+                ("p/testdata/src/m/m.go", "package m\n"),
+                ("docs/testdata/f.txt", "2\n"),
+            ],
+        );
+        assert_eq!(
+            packages(run(&repo, &base, AffectedLang::Go)),
+            ["x/p", "x/q"]
+        );
+    }
+
+    #[test]
+    fn testdata_owner_is_the_directory_above_the_first_testdata_component() {
+        assert_eq!(
+            testdata_owner(Path::new("p/testdata/a/testdata/b")),
+            Some(PathBuf::from("p"))
+        );
+        assert_eq!(
+            testdata_owner(Path::new("testdata/x")),
+            Some(PathBuf::new())
+        );
+        assert_eq!(testdata_owner(Path::new("p/x.go")), None);
+        assert_eq!(testdata_owner(Path::new("p/mytestdata/x")), None);
+    }
+
+    #[test]
+    fn a_sparse_checkout_that_drops_a_source_file_bails_out() {
+        let repo = TempGitRepo::new("sparse");
+        go_mod_fixture(&repo);
+        repo.write("a/a.go", "package a\n");
+        repo.write("b/b.go", "package b\n\nimport _ \"x/a\"\n");
+        repo.commit_all("init");
+        let base = repo.head_sha();
+        repo.write("a/a.go", "package a\n\nvar V = 1\n");
+        repo.commit_all("edit");
+        assert!(sparse_excluded_source(&repo.dir).is_none());
+        TempGitRepo::run(&repo.dir, &["sparse-checkout", "init", "--cone"]);
+        TempGitRepo::run(&repo.dir, &["sparse-checkout", "set", "a"]);
+        assert_eq!(
+            sparse_excluded_source(&repo.dir),
+            Some(PathBuf::from("b/b.go"))
+        );
+        let result = run(&repo, &base, AffectedLang::Go);
+        assert!(matches!(
+            result,
+            AffectedResult::BailOut(BailOutReason::SparseCheckout { .. })
+        ));
     }
 }

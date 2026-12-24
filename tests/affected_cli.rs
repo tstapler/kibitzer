@@ -696,3 +696,186 @@ fn affected_cli_whitespace_only_retouch_of_a_go_package_line_does_not_bail() {
     let (_, stdout, _) = repo.run_affected(&base);
     assert_eq!(stdout, "example.com/app/a\n");
 }
+
+impl TempRepo {
+    /// Like [`TempRepo::run_affected`] with extra environment variables set on the process.
+    fn run_affected_env(&self, base: &str, lang: &str, env: &[(&str, &str)]) -> (i32, String) {
+        let output = Command::new(env!("CARGO_BIN_EXE_kibitzer"))
+            .args([
+                "architecture",
+                "affected",
+                "--path",
+                self.dir.to_str().unwrap(),
+                "--base",
+                base,
+                "--lang",
+                lang,
+            ])
+            .envs(env.iter().copied())
+            .output()
+            .unwrap();
+        (
+            output.status.code().unwrap_or(-1),
+            String::from_utf8_lossy(&output.stdout).to_string(),
+        )
+    }
+}
+
+fn go_chain(repo: &TempRepo) {
+    repo.write("go.mod", "module ex.com/m\n\ngo 1.20\n");
+    repo.write("a/a.go", "package a\n\nfunc A() {}\n");
+    repo.write(
+        "b/b.go",
+        "package b\n\nimport \"ex.com/m/a\"\n\nfunc B() { a.A() }\n",
+    );
+    repo.write(
+        "c/c.go",
+        "package c\n\nimport \"ex.com/m/b\"\n\nfunc C() { b.B() }\n",
+    );
+    repo.write(
+        "cmd/x/x.go",
+        "package main\n\nimport \"ex.com/m/c\"\n\nfunc main() { c.C() }\n",
+    );
+}
+
+#[test]
+fn affected_cli_pathspec_mode_env_vars_do_not_narrow_the_go_listing() {
+    let repo = TempRepo::new("pathspec-env");
+    go_chain(&repo);
+    repo.commit_all("init");
+    let base = repo.head_sha();
+    repo.write("a/a.go", "package a\n\nfunc A() { _ = 1 }\n");
+    let want = "ex.com/m/a\nex.com/m/b\nex.com/m/c\nex.com/m/cmd/x\n";
+    for var in [
+        "GIT_LITERAL_PATHSPECS",
+        "GIT_GLOB_PATHSPECS",
+        "GIT_NOGLOB_PATHSPECS",
+        "GIT_ICASE_PATHSPECS",
+    ] {
+        let (code, stdout) = repo.run_affected_env(&base, "go", &[(var, "1")]);
+        assert_eq!((code, stdout.as_str()), (0, want), "{var}");
+    }
+}
+
+#[test]
+fn affected_cli_repo_redirecting_env_vars_do_not_point_it_at_another_repo() {
+    let repo = TempRepo::new("redirect-env");
+    go_chain(&repo);
+    repo.commit_all("init");
+    let base = repo.head_sha();
+    repo.write("a/a.go", "package a\n\nfunc A() { _ = 1 }\n");
+    let decoy = TestDir::new("kibitzer-affected-cli-decoy-");
+    TempRepo::run(&decoy, &["init", "-q", "-b", "main"]);
+    let decoy_git = decoy.join(".git");
+    let (code, stdout) = repo.run_affected_env(
+        &base,
+        "go",
+        &[
+            ("GIT_DIR", decoy_git.to_str().unwrap()),
+            ("GIT_WORK_TREE", decoy.to_str().unwrap()),
+        ],
+    );
+    assert_eq!(code, 0);
+    assert_eq!(
+        stdout,
+        "ex.com/m/a\nex.com/m/b\nex.com/m/c\nex.com/m/cmd/x\n"
+    );
+}
+
+#[test]
+fn affected_cli_a_diff_attribute_on_rust_sources_does_not_hide_an_include_str_reference() {
+    let repo = TempRepo::new("gitattributes-rs");
+    repo.write(
+        "Cargo.toml",
+        "[workspace]\nmembers = [\"a\", \"b\", \"c\"]\n",
+    );
+    repo.write(
+        "a/Cargo.toml",
+        "[package]\nname = \"a\"\nversion = \"0.1.0\"\n",
+    );
+    repo.write(
+        "b/Cargo.toml",
+        "[package]\nname = \"b\"\nversion = \"0.1.0\"\n\n[dependencies]\na = { path = \"../a\" }\n",
+    );
+    repo.write(
+        "c/Cargo.toml",
+        "[package]\nname = \"c\"\nversion = \"0.1.0\"\n\n[dependencies]\nb = { path = \"../b\" }\n",
+    );
+    repo.write("a/src/lib.rs", "pub fn f() {}\n");
+    repo.write("b/src/lib.rs", "pub fn g() {}\n");
+    repo.write("c/src/lib.rs", "pub fn h() {}\n");
+    repo.write(
+        "a/src/deep/inner.rs",
+        "pub const X: &str = include_str!(\"../../../shared/x.txt\");\n",
+    );
+    repo.write("shared/x.txt", "x\n");
+    repo.commit_all("init");
+    let base = repo.head_sha();
+    repo.write("shared/x.txt", "y\n");
+    for attrs in ["*.rs -diff\n", "*.rs binary\n", "*.rs -text -diff\n"] {
+        repo.write(".gitattributes", attrs);
+        let (code, stdout) = repo.run_affected_env(&base, "rust", &[]);
+        assert_eq!((code, stdout.as_str()), (0, "a\nb\nc\n"), "{attrs:?}");
+    }
+}
+
+#[test]
+fn affected_cli_external_test_package_imports_reach_the_directory_it_tests() {
+    let repo = TempRepo::new("xtest");
+    repo.write("go.mod", "module ex.com/r\n\ngo 1.20\n");
+    repo.write("a/a.go", "package a\n\nfunc A() {}\n");
+    repo.write("b/b.go", "package b\n");
+    repo.write(
+        "b/b_test.go",
+        "package b_test\n\nimport \"ex.com/r/a\"\n\nfunc T() { a.A() }\n",
+    );
+    repo.commit_all("init");
+    let base = repo.head_sha();
+    repo.write("a/a.go", "package a\n\nfunc A() { _ = 1 }\n");
+    let (code, stdout) = repo.run_affected_env(&base, "go", &[]);
+    assert_eq!((code, stdout.as_str()), (0, "ex.com/r/a\nex.com/r/b\n"));
+}
+
+#[test]
+fn affected_cli_package_clause_change_in_a_path_with_a_space_or_non_ascii_name_bails_out() {
+    for rel in ["a b/z.go", "\u{fc}n\u{ef}/u.go"] {
+        let repo = TempRepo::new("clause-odd");
+        repo.write("go.mod", "module ex.com/q\n\ngo 1.20\n");
+        repo.write(rel, "package z\n");
+        repo.commit_all("init");
+        let base = repo.head_sha();
+        repo.write(rel, "package y\n");
+        let (code, stdout) = repo.run_affected_env(&base, "go", &[]);
+        assert_eq!((code, stdout.as_str()), (0, "__ALL__\n"), "{rel}");
+    }
+}
+
+#[test]
+fn affected_cli_sparse_checkout_that_drops_importers_bails_out() {
+    let repo = TempRepo::new("sparse");
+    go_chain(&repo);
+    repo.commit_all("init");
+    let base = repo.head_sha();
+    repo.write("a/a.go", "package a\n\nfunc A() { _ = 1 }\n");
+    repo.commit_all("edit");
+    TempRepo::run(&repo.dir, &["sparse-checkout", "init", "--cone"]);
+    TempRepo::run(&repo.dir, &["sparse-checkout", "set", "a"]);
+    let (code, stdout) = repo.run_affected_env(&base, "go", &[]);
+    assert_eq!((code, stdout.as_str()), (0, "__ALL__\n"));
+}
+
+#[test]
+fn affected_cli_testdata_edit_is_never_empty_when_a_package_owns_it() {
+    let repo = TempRepo::new("testdata");
+    go_chain(&repo);
+    repo.write("a/testdata/golden.txt", "1\n");
+    repo.commit_all("init");
+    let base = repo.head_sha();
+    repo.write("a/testdata/golden.txt", "2\n");
+    let (code, stdout) = repo.run_affected_env(&base, "go", &[]);
+    assert_eq!(code, 0);
+    assert_eq!(
+        stdout,
+        "ex.com/m/a\nex.com/m/b\nex.com/m/c\nex.com/m/cmd/x\n"
+    );
+}

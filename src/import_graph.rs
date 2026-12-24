@@ -236,6 +236,50 @@ struct QualifiedImportLangConfig {
     collect_imports: fn(root: Node, src: &[u8], out: &mut Vec<ImportTarget>),
 }
 
+/// Imports of every Go external-test file (`package X_test`) in `files`, as `(X's package key,
+/// import path, line)`. The shared graph leaves these files out (an xtest importing the package
+/// it tests would read as a cycle), but the package's test binary does depend on what they
+/// import, so a consumer that asks "what must be re-tested" (`architecture affected`) needs
+/// them. Unreadable or unparsable files are skipped.
+pub(crate) fn go_external_test_imports(
+    repo_root: &Path,
+    files: &[PathBuf],
+) -> Vec<(String, String, usize, PathBuf)> {
+    let cfg = go_lang_config();
+    let mut parser = tree_sitter::Parser::new();
+    if parser.set_language(&(cfg.language)()).is_err() {
+        return Vec::new();
+    }
+    let mut cache = PackageIdentityCache::new();
+    let mut out = Vec::new();
+    for file in files {
+        if !file.to_string_lossy().ends_with("_test.go") {
+            continue;
+        }
+        let Ok(Some(source)) = read_source(file) else {
+            continue;
+        };
+        let Some(tree) = parser.parse(&source, None) else {
+            continue;
+        };
+        let src = source.as_bytes();
+        if !(cfg.excludes_from_graph)(&tree, src) {
+            continue;
+        }
+        let Some(pkg) = (cfg.package_identity)(repo_root, file, &tree, src, &mut cache) else {
+            continue;
+        };
+        let mut imports = Vec::new();
+        (cfg.collect_imports)(tree.root_node(), src, &mut imports);
+        out.extend(
+            imports
+                .into_iter()
+                .map(|(path, line)| (pkg.clone(), path, line, file.clone())),
+        );
+    }
+    out
+}
+
 /// Dot-to-slash package-identity normalization, shared by Java and Kotlin (whose
 /// dotted `package`/`import` paths need to match Go's already-`/`-separated identities
 /// and this codebase's `/`-segment `Component.paths` globs — see Story 4.2.2's
