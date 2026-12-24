@@ -654,3 +654,27 @@ fn moved_private_trait_stays_in_scope_for_the_remainder() {
         out.verification.output
     );
 }
+
+#[test]
+fn private_associated_const_used_by_remainder_is_widened() {
+    if Command::new("cargo").arg("--version").output().is_err() {
+        return;
+    }
+    let child = split_s_compiles(
+        "pub struct S;\n\nimpl S {\n    const MAX: usize = 3;\n}\n\npub fn user() -> usize {\n    S::MAX\n}\n",
+    );
+    assert!(child.contains("pub(super) const MAX"), "{child}");
+}
+
+#[test]
+fn remainder_glob_use_of_moved_enum_counts_as_a_dependency() {
+    if Command::new("cargo").arg("--version").output().is_err() {
+        return;
+    }
+    let util = "use Shape::*;\n\nenum Shape {\n    Sq,\n    Ci,\n}\n\npub fn f(s: u8) -> u8 {\n    let v = if s == 0 { Sq } else { Ci };\n    match v {\n        Sq => 1,\n        Ci => 2,\n    }\n}\n";
+    split_compiles(
+        util,
+        "mod util;\n\nfn main() {\n    let _ = util::f(0);\n}\n",
+        "Shape",
+    );
+}

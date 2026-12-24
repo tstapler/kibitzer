@@ -345,7 +345,7 @@ fn widenable(node: Node, src: &str, out: &mut Vec<(usize, String, String)>) {
     let mut c = node.walk();
     for child in node.children(&mut c) {
         match RustKind::of(child) {
-            RustKind::FunctionItem | RustKind::FieldDeclaration => {
+            RustKind::FunctionItem | RustKind::ConstItem | RustKind::FieldDeclaration => {
                 let mut cc = child.walk();
                 let has_vis = child
                     .children(&mut cc)
@@ -474,6 +474,8 @@ fn parse(source: String) -> Result<Parsed, RefactorError> {
                         attrs,
                         text: rebase_use(arg, src),
                     });
+                    // A remainder `use Moved::*;` depends on `Moved` like any other reference.
+                    collect_idents(arg, src, &mut loose_idents);
                 }
                 continue;
             }
