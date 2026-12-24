@@ -58,7 +58,7 @@ const ORCHESTRATOR_SUFFIXES: [&str; 23] = [
 
 /// Matches `OrderService`, `Store[K, V]` and a bare lowercase `reconciler`, but not `Restore`,
 /// `Servicer` or `ServiceLocator`. Only CamelCase and bare names match: `userservice` does not.
-fn is_orchestrator_receiver(type_name: &str) -> bool {
+pub(crate) fn is_orchestrator_receiver(type_name: &str) -> bool {
     let base = type_name.split('[').next().unwrap_or(type_name);
     ORCHESTRATOR_SUFFIXES
         .iter()

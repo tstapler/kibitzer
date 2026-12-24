@@ -6,7 +6,7 @@ Fowler's Remove Setting Method (`src/remove_setting_method.rs`,
 
 ## Mechanism
 
-Go only (field-write edges exist only for Go). A setter is a method named `Set*`/`set*`
+Go only; Rust is the separate `remove-setting-method-rust` (below). A setter is a method named `Set*`/`set*`
 (uppercase after the prefix) that writes exactly one receiver field, reads no field, and makes
 no calls. It is flagged when no call site names it (callee's last segment, resolved or not), or
 every call site is a same-directory `New*`/`new*` function whose name contains the setter's
@@ -45,3 +45,11 @@ Not established: the "only called from constructors" branch fired on none of the
 is covered by unit tests only. The sample (3 findings, one pattern) is too small to claim a
 false-positive rate. `cli/cli`, `go-chi/chi` and `caddy` are not in `docs/backtest-repos.md`;
 they were added as extra Go repos.
+
+## Rust
+
+`remove-setting-method-rust` is on by default for Rust. It reads `.rs` sources directly because
+Rust has no call edges, and reports only a non-`pub` `set_<field>(&mut self, v)` that does nothing
+but `self.<field> = v` and is called only by its own type's constructors. A setter nothing calls is
+left to rustc's `dead_code` lint. Gates, examples, corpus numbers and known gaps:
+[remove-setting-method-false-positives.md](remove-setting-method-false-positives.md).

@@ -1,6 +1,6 @@
 //! Fowler's **Encapsulate Variable**: an exported struct field written directly from a
 //! package other than the one declaring it bypasses any invariant that package might later
-//! want to enforce. Go only (`symbol_extract::field_access_supports`).
+//! want to enforce. Go, plus a Rust arm (`encapsulate_variable_rust.rs`) for `pub` fields.
 //!
 //! `ArchModel::field_accesses` only records a method's accesses on its *own* receiver, so
 //! it can never hold a cross-package write; the checker derives those edges itself from
@@ -51,8 +51,55 @@ impl ArchModelChecker for EncapsulateVariableChecker {
 
     fn check(&self, model: &ArchModel, _config: &ArchitectureConfig) -> Vec<ArchFinding> {
         let edges = cross_package_write_edges(model);
-        findings_for_edges(&edges, &model.repo_root)
+        let mut findings = findings_for_edges(&edges, &model.repo_root);
+        findings.extend(rust_findings(model));
+        findings
     }
+}
+
+/// Rust arm: cross-module writes to plain-`pub` fields (`src/encapsulate_variable_rust.rs`),
+/// one finding per (file, function, type) at its first write, naming every field written.
+fn rust_findings(model: &ArchModel) -> Vec<ArchFinding> {
+    use crate::encapsulate_variable_rust::{CrossModuleWrite, cross_module_writes, display};
+    use std::collections::BTreeMap;
+    let mut groups: BTreeMap<(std::path::PathBuf, String, String), Vec<CrossModuleWrite>> =
+        BTreeMap::new();
+    for w in cross_module_writes(model)
+        .into_iter()
+        .filter(|w| !DTO_SUFFIXES.iter().any(|s| w.type_name.ends_with(s)))
+    {
+        groups
+            .entry((w.file.clone(), w.caller.clone(), w.type_name.clone()))
+            .or_default()
+            .push(w);
+    }
+    let mut findings: Vec<ArchFinding> = groups
+        .into_values()
+        .map(|mut writes| {
+            writes.sort_by_key(|w| w.line);
+            let mut fields: Vec<&str> = writes.iter().map(|w| w.field.as_str()).collect();
+            fields.dedup();
+            let w = &writes[0];
+            ArchFinding {
+                related_files: Vec::new(),
+                message: format!(
+                    "[encapsulate-variable] {}::{} writes {}.{} (declared in {}) from outside its \
+                     module — consider adding a setter.",
+                    display(&w.file, &model.repo_root),
+                    w.caller,
+                    w.type_name,
+                    fields.join("/"),
+                    display(&w.declared_in, &model.repo_root),
+                ),
+                file: Some(w.file.clone()),
+                line: Some(w.line),
+                severity_override: None,
+                operation: None,
+            }
+        })
+        .collect();
+    findings.sort_by(|a, b| (&a.file, a.line, &a.message).cmp(&(&b.file, b.line, &b.message)));
+    findings
 }
 
 fn cross_package_write_edges(model: &ArchModel) -> Vec<FieldAccessEdge> {

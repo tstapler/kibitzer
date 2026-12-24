@@ -1718,7 +1718,10 @@ mod tests {
                 .any(|l| l.starts_with(&format!("{NOTE_LINE_PREFIX}{name}: ")))
         };
         assert!(
-            has("go-blank-imports") && has("lcom") && has("feature-envy") && has("import-cycles")
+            has("go-blank-imports")
+                && has("lcom")
+                && has("single-call-site-delegation")
+                && has("import-cycles")
         );
         assert!(!has("rust-file-size"));
         assert!(
@@ -1731,9 +1734,9 @@ mod tests {
     #[test]
     fn model_check_should_BeCountedUnsupportedOnlyFromParityRow_When_ResultIsEmpty() {
         let config = default_config();
-        // `go-encapsulate-variable` has a Planned row: P, whether or not it returned anything.
+        // `single-call-site-delegation` has a Planned row: P, whether or not it returned anything.
         assert!(matches!(
-            coverage_for("go-encapsulate-variable"),
+            coverage_for("single-call-site-delegation"),
             Coverage::Planned { .. }
         ));
         let (rec, _) = record(Entry::Batch, &["src/a.rs"], &[("rust-file-size", 0)]);
@@ -1742,7 +1745,7 @@ mod tests {
         assert!(
             planned_full
                 .iter()
-                .any(|l| l.contains("go-encapsulate-variable: Planned-unapproved"))
+                .any(|l| l.contains("single-call-site-delegation: Planned-unapproved"))
         );
         assert!(s.p > 0);
         // A Supported whole-repo check with an empty result is silent and counted in N when run.

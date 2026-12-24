@@ -25,6 +25,7 @@ mod declarations;
 mod dedup;
 mod edge_index;
 mod encapsulate_variable;
+mod encapsulate_variable_rust;
 mod explain;
 mod extract_class;
 mod extract_superclass;
@@ -81,6 +82,7 @@ mod run;
 mod run_context;
 mod rust_cohesion;
 mod rust_coverage;
+mod rust_feature_envy;
 mod rust_fields;
 #[allow(dead_code)] // consumed at runtime from Story 1.8
 mod rust_parity;

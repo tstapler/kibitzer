@@ -137,6 +137,8 @@ pub static DEFAULT_PARITY: &[ParityRow] = &[
     supported("file-complexity-rust", Reach::ScopeGlob),
     supported("rust-ignored-error", Reach::ScopeGlob),
     supported("isp-fat-interface-rust", Reach::ScopeGlob),
+    supported("feature-envy-rust", Reach::ScopeGlob),
+    supported("remove-middle-man-rust", Reach::ScopeGlob),
     supported("api-compat-rust", Reach::ScopeGlob),
     other_language("api-compat-go", API_COMPAT_OTHER),
     other_language("api-compat-python", API_COMPAT_OTHER),
@@ -191,7 +193,10 @@ pub static DEFAULT_PARITY: &[ParityRow] = &[
         "go-encapsulate-collection",
         "The borrow checker already stops callers mutating a collection field they only hold by shared reference.",
     ),
-    unapproved("go-encapsulate-variable", "#218"),
+    supported(
+        "go-encapsulate-variable",
+        Reach::ExtractorEmits("cross_module_writes"),
+    ),
     not_applicable(
         "go-type-switch-clustering",
         "Rust `match` is exhaustive, so the compiler already reports a missing variant instead of a clustering check.",
@@ -262,6 +267,7 @@ pub static DEFAULT_PARITY: &[ParityRow] = &[
         "Applies to Kotlin files only; Rust files use `rust-file-size`.",
     ),
     supported("rust-file-size", Reach::ScopeGlob),
+    supported("remove-setting-method-rust", Reach::ScopeGlob),
     other_language(
         "bash-file-size",
         "Applies to shell scripts only; Rust files use `rust-file-size`.",
@@ -379,9 +385,17 @@ pub static NON_DEFAULT_PARITY: &[ParityRow] = &[
     )
     .rust("isp-fat-interface-rust"),
     unapproved("single-call-site-delegation", "#227"),
-    unapproved("remove-middle-man", "#228"),
-    unapproved("remove-setting-method", "#229"),
-    unapproved("feature-envy", "#230"),
+    supported(
+        "remove-middle-man",
+        Reach::Sibling("remove-middle-man-rust"),
+    )
+    .rust("remove-middle-man-rust"),
+    supported(
+        "remove-setting-method",
+        Reach::Sibling("remove-setting-method-rust"),
+    )
+    .rust("remove-setting-method-rust"),
+    supported("feature-envy", Reach::Sibling("feature-envy-rust")).rust("feature-envy-rust"),
     not_applicable(
         "unreferenced-private-symbol",
         "The `dead_code` rustc lint already reports unused private items.",

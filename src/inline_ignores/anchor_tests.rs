@@ -170,8 +170,16 @@ const ANCHOR_EXEMPT: &[(&str, &str)] = &[
          end-to-end suppression is covered in tests/encapsulate_variable_cli.rs",
     ),
     (
+        "remove-setting-method-rust",
+        "whole-repo architecture check over a repo's sources, not a single-file fixture",
+    ),
+    (
         "remove-subclass",
         "whole-repo architecture check needing a type-hierarchy model, not a single-file fixture",
+    ),
+    (
+        "remove-middle-man-rust",
+        "whole-repo architecture check needing a multi-method model, not a single-file fixture",
     ),
     (
         "extract-superclass",
@@ -200,6 +208,10 @@ const ANCHOR_EXEMPT: &[(&str, &str)] = &[
     (
         "pull-up-field",
         "whole-repo architecture check needing a type-hierarchy model, not a single-file fixture",
+    ),
+    (
+        "feature-envy-rust",
+        "whole-repo architecture check needing a field-access model, not a single-file fixture",
     ),
     (
         "go-type-switch-clustering",

@@ -225,6 +225,16 @@ fn extractor_output_len(extractor: &str, repo: &TempRepo) -> Result<usize, Strin
         "type_edges" => Ok(model()?.type_edges.len()),
         "rust_split_plan" => split_plan_edits(repo),
         "field_accesses" => Ok(model()?.field_accesses.len()),
+        "cross_module_writes" => {
+            let repo = super::fixtures::encapsulate_variable_repo();
+            let model = crate::arch_model::build_model_from_files(
+                repo.root(),
+                repo.files(),
+                &crate::arch_model::PruneConfig::default(),
+            )
+            .map_err(|e| format!("model build failed: {e:#}"))?;
+            Ok(crate::encapsulate_variable_rust::cross_module_writes(&model).len())
+        }
         other => Err(format!("no extractor named `{other}` exists yet")),
     }
 }
@@ -566,14 +576,7 @@ fn hierarchy_rows_should_HaveNotApplicableReason_When_NoRustAnalogue() {
 
 #[test]
 fn deferred_rows_should_BeFlaggedUnapproved_When_OwnerHasNotApprovedThem() {
-    for name in [
-        "go-encapsulate-variable",
-        "feature-envy",
-        "single-call-site-delegation",
-        "remove-middle-man",
-        "remove-setting-method",
-        "affected",
-    ] {
+    for name in ["single-call-site-delegation", "affected"] {
         let (_, r) = all_rows().find(|(_, r)| r.name == name).expect(name);
         assert!(
             matches!(
@@ -1166,11 +1169,7 @@ fn label_for_should_FollowPrecedence_When_StatesCombine() {
         Label::NotApplicable
     );
     assert_eq!(
-        label_for("go-encapsulate-variable", &disabled),
-        Label::PlannedUnapproved
-    );
-    assert_eq!(
-        label_for("feature-envy", &disabled),
+        label_for("single-call-site-delegation", &disabled),
         Label::PlannedUnapproved
     );
     // A Supported check disabled by config is Disabled; opt-in too.
@@ -1212,10 +1211,8 @@ fn status_for_should_AddSuffixesInFixedOrder_When_AllApply() {
 fn status_for_should_RenderDetailForms_When_RowIsNaOrPlanned() {
     let na = status_for("go-blank-imports", &state_of_none).render();
     assert!(na.starts_with("Not applicable for Rust (reason: "), "{na}");
-    let planned = status_for("go-encapsulate-variable", &state_of_none).render();
-    assert_eq!(planned, "Planned-unapproved (see #218)");
-    let un = status_for("feature-envy", &state_of_none).render();
-    assert_eq!(un, "Planned-unapproved (see #230)");
+    let un = status_for("single-call-site-delegation", &state_of_none).render();
+    assert_eq!(un, "Planned-unapproved (see #227)");
 }
 
 #[test]
@@ -1565,6 +1562,10 @@ fn promoted_in_should_MatchADocEntry_When_CheckHasBeenPromoted() {
             "{name} has no What-changed entry for {tag}"
         );
     }
+}
+
+#[test]
+fn promoted_in_should_BeNone_When_CheckWasNeverPromoted() {
     assert_eq!(promoted_in("rust-file-size"), None);
 }
 

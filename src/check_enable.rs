@@ -427,8 +427,7 @@ mod tests {
     #[test]
     fn enable_should_RefuseWithLabel_When_CheckIsPlannedOrNotApplicable() {
         for (name, label) in [
-            ("go-encapsulate-variable", Label::PlannedUnapproved),
-            ("feature-envy", Label::PlannedUnapproved),
+            ("single-call-site-delegation", Label::PlannedUnapproved),
             ("go-blank-imports", Label::NotApplicable),
         ] {
             let o = plan(Action::Enable, name, false, None);
@@ -542,9 +541,9 @@ mod tests {
 
     #[test]
     fn enable_should_ResolveAliasBeforeUnknownAndNoOp_When_GoNameGiven() {
-        // `go-encapsulate-variable` is Planned with no Rust sibling: the resolver returns the
+        // `single-call-site-delegation` is Planned with no Rust sibling: the resolver returns the
         // name unchanged and the Planned refusal applies, never "unknown" or "already enabled".
-        let o = plan(Action::Enable, "go-encapsulate-variable", false, None);
+        let o = plan(Action::Enable, "single-call-site-delegation", false, None);
         assert_eq!(o.code, EXIT_REFUSED);
         assert!(!o.lines[0].contains("already enabled"), "{:?}", o.lines);
     }
