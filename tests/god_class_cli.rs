@@ -2,8 +2,12 @@
 //! Go type of the same shape in a mixed repo (the default entry is Rust-only), an explicit
 //! `god-class` entry still reaches Go, and a `kibitzer:ignore god-class` comment suppresses it.
 
-use std::path::{Path, PathBuf};
+#[path = "../src/test_dir.rs"]
+mod test_dir;
+
+use std::path::Path;
 use std::process::Command;
+use test_dir::TestDir;
 
 fn rust_god(own_struct: &str) -> String {
     let branches = "if o.a > 0 {} ".repeat(12);
@@ -35,12 +39,10 @@ fn go_god() -> String {
     )
 }
 
-fn repo(label: &str, files: &[(&str, String)]) -> PathBuf {
+fn repo(label: &str, files: &[(&str, String)]) -> TestDir {
     // Outside the checkout: config discovery walks up, and the checkout's own
     // `.kibitzer/inspect.json` has an explicit unscoped `god-class` entry that reaches Go.
-    let dir =
-        std::env::temp_dir().join(format!("kibitzer-god-class-{}-{label}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    let dir = TestDir::new(&format!("kibitzer-god-class-{label}-"));
     for (rel, body) in files {
         let path = dir.join(rel);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
