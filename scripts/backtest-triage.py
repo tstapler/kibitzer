@@ -175,6 +175,20 @@ def corpus_files(repo_dir: Path, glob: str) -> list[str]:
     return sorted(files)
 
 
+CHECKER_MISSING_RE = re.compile(r"no (?:architecture )?checker named")
+
+
+def _require_runnable(result: subprocess.CompletedProcess, checker: str, whole_repo: bool) -> None:
+    """A mistyped checker or a crashed binary must not read as '0 findings, everything fixed'."""
+    output = result.stdout + result.stderr
+    if CHECKER_MISSING_RE.search(output):
+        sys.exit(f"checker {checker!r} is not registered: {output.strip()[:200]}")
+    if whole_repo and result.returncode not in (0, 1):
+        sys.exit(f"checker {checker!r} failed (exit {result.returncode}): {output.strip()[:200]}")
+    if whole_repo and result.returncode == 1 and not FINDING_RE.search(result.stdout):
+        sys.exit(f"checker {checker!r} exited 1 without findings: {output.strip()[:200]}")
+
+
 def run_native_outputs(repo_dir: Path, checker: str, glob: str, kibitzer_bin: str) -> list[str]:
     files = corpus_files(repo_dir, glob)
 
@@ -185,6 +199,7 @@ def run_native_outputs(repo_dir: Path, checker: str, glob: str, kibitzer_bin: st
             capture_output=True,
             text=True,
         )
+        _require_runnable(result, checker, whole_repo=False)
         return result.stdout
 
     with ThreadPoolExecutor(max_workers=os.cpu_count() or 4) as pool:
@@ -203,6 +218,7 @@ def run_checker(
             capture_output=True,
             text=True,
         )
+        _require_runnable(result, checker, whole_repo=True)
         outputs = [result.stdout]
     else:
         outputs = run_native_outputs(repo_dir, checker, glob, kibitzer_bin)
@@ -393,6 +409,9 @@ def gate_counts(slugs: list[str], rule: str | None, borderline: str) -> tuple[in
 
 
 def cmd_gate(args: argparse.Namespace) -> None:
+    args.repo_slug = list(dict.fromkeys(args.repo_slug))
+    if args.min_n < 0 or not 0 < args.alpha < 1:
+        sys.exit("--min-n must be >= 0 and --alpha in (0, 1)")
     fp, n, borderline_n = gate_counts(args.repo_slug, args.rule, args.borderline)
     scope = ", ".join(args.repo_slug) + (f" [{args.rule}]" if args.rule else "")
     print(f"=== gate: {scope} ===")
