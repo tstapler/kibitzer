@@ -498,6 +498,18 @@ func sysctlsV1Dot27(podMetadata *ObjectMeta, podSpec *PodSpec) CheckResult {
     // Negatives: idiomatic shapes that must stay silent.
 
     #[test]
+    fn rust_ignores_a_zero_arg_call_that_takes_nothing_from_the_method() {
+        // Dispatch handler stubs (teleport rdpdr/scard.rs): the call forwards no parameter.
+        let src = "pub struct S;\nimpl S {\n\
+                   fn handle_begin(&self) -> Resp { Resp::success() }\n\
+                   fn handle_end(&self, _id: u32) -> Resp { make_ok() }\n\
+                   pub fn dispatch(&self, c: u8) -> Resp {\n\
+                   match c { 0 => self.handle_begin(), _ => self.handle_end(1) }\n}\n}\n\
+                   fn make_ok() -> Resp { Resp }\n";
+        assert!(rust_names(src).is_empty(), "{:?}", rust_names(src));
+    }
+
+    #[test]
     fn rust_std_method_or_path_call_is_not_a_site_of_a_same_named_free_fn() {
         let head = "fn helper(x: u8) -> u8 { x }\nfn parse(x: u8) -> u8 { helper(x) }\n";
         for call in [

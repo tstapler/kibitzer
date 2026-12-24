@@ -309,7 +309,7 @@ fn is_comment(node: Node) -> bool {
 
 /// The single call a plain private fn forwards to (`f(x)`, `return f(x);` or `f(x);` as its only
 /// statement) with nothing added: every argument and the method receiver must be a parameter,
-/// `self` or a field of one, so a call that supplies a constant, builds a value or chains off
+/// `self` or a field of one (and at least one is passed when the fn has parameters), so a call that supplies a constant, builds a value or chains off
 /// another call (`s.lines().next()`) is a transformation, not a forward. `None` for shapes this
 /// check must not claim: generics, `impl Trait` parameters, `unsafe`/`extern`/`async` fns, any
 /// visibility modifier, attributes that register the fn elsewhere, closures, `?`/`.await` tails
@@ -357,8 +357,29 @@ pub(crate) fn delegating_call<'t>(function: Node<'t>, source: &str) -> Option<No
     (is_call(&call)
         && callee_text(call, source).is_some()
         && forwards_only(call, &params, source)
+        && (!has_parameters(function) || forwards_a_parameter(call, &params, source))
         && !forwards_to_own_field(function, call, source))
     .then_some(call)
+}
+
+fn has_parameters(function: Node) -> bool {
+    function
+        .child_by_field_name("parameters")
+        .is_some_and(|list| list.named_child_count() > 0)
+}
+
+/// True when the call takes at least one argument or its receiver from the method's parameters.
+/// A method that has parameters but passes none of them on (`fn h(&self) { T::ok() }`) builds a
+/// value rather than forwarding, so inlining it would be wrong (dispatch handler stubs).
+fn forwards_a_parameter(call: Node, params: &HashSet<String>, source: &str) -> bool {
+    let receiver = callee_function(call)
+        .filter(|f| RustKind::of(*f) == RustKind::FieldExpression)
+        .and_then(|f| f.child_by_field_name("value"))
+        .is_some_and(|v| is_param_path(v, params, source));
+    receiver
+        || call
+            .child_by_field_name("arguments")
+            .is_some_and(|args| args.named_child_count() > 0)
 }
 
 fn parameter_names(function: Node, source: &str) -> HashSet<String> {

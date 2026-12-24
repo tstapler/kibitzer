@@ -79,12 +79,19 @@ from `scripts/clone-backtest-repos.sh`: ripgrep `3fce3b5` (110 `.rs` files, 1 s)
 | Repo | First cut (receiver and argument rules absent) | Final |
 |---|---|---|
 | ripgrep | 2 | 0 |
-| deno | 54 | 3 |
+| deno | 54 | 4 |
 | servo | 69 | 2 |
 
 Re-run after the PR #255 review fixes (value uses in const/static/match-arm/block-tail/closure
-bodies, `use .. as` aliases, `<S>::f` qualifiers all now suppress): same commits, counts unchanged
-(ripgrep 0, deno 3, servo 2).
+bodies, `use .. as` aliases, `<S>::f` qualifiers all now suppress): same commits. A later fix (std method
+calls no longer resolve to same-named free fns) moved deno from 3 to 4 (new: `ext/process/lib.rs`
+`is_empty`); re-measured on the PR head (ripgrep 0, deno 4, servo 2). The zero-argument rule below
+changed none of these counts.
+
+**Handler stubs.** A fn with parameters whose single call takes none of them (`fn h(&self) {
+Resp::success() }`, found on gravitational/teleport `rdpdr/scard.rs`, outside the corpus) used to pass
+the "every argument is a parameter" rule vacuously. Such a call builds a value rather than forwarding,
+so it is no longer flagged; a parameterless fn calling `Self::build()` still is.
 
 The first cut accepted any one-call body. Reading its output showed the dominant misfires, and each
 became a rule: iterator and builder chains (`s.lines().next().unwrap_or_default()`), wrappers that
@@ -101,13 +108,14 @@ Final findings, all read in the clone:
 | [`deno cli/lsp/analysis.rs:164`](https://github.com/denoland/deno/blob/60e01b1dabc1fce03ccd819a01796b52496671a4/cli/lsp/analysis.rs#L164) `as_lsp_range_from_lint_diagnostic` | true positive | forwards two fields of its parameter to `as_lsp_range`; one caller at line 201 |
 | [`deno cli/tools/bundle/html.rs:110`](https://github.com/denoland/deno/blob/60e01b1dabc1fce03ccd819a01796b52496671a4/cli/tools/bundle/html.rs#L110) `is_ascii_alpha` | true positive | renames `u8::is_ascii_alphabetic`; one caller at line 166 |
 | [`deno cli/type_checker.rs:1593`](https://github.com/denoland/deno/blob/60e01b1dabc1fce03ccd819a01796b52496671a4/cli/type_checker.rs#L1593) `is_untagged_jsdoc_dynamic_import_range` | true positive | forwards `range.range.start`; one caller at line 1250 |
+| [`deno ext/process/lib.rs:1572`](https://github.com/denoland/deno/blob/60e01b1dabc1fce03ccd819a01796b52496671a4/ext/process/lib.rs#L1572) `is_empty` | true positive | nested fn renaming `OsString::is_empty`; one caller at line 1581 |
 | [`servo components/script/dom/globalscope/globalscope.rs:624`](https://github.com/servo/servo/blob/7821ec2dd43aeeefb1b65c4530732e6a1877f7f5/components/script/dom/globalscope/globalscope.rs#L624) `stream_handle_eof` | true positive | forwards to `controller_close_native`; one caller at line 688 |
 | [`servo components/script/dom/fetch/headers.rs:497`](https://github.com/servo/servo/blob/7821ec2dd43aeeefb1b65c4530732e6a1877f7f5/components/script/dom/fetch/headers.rs#L497) `is_field_name` | false positive (needs discussion) | `is_token(name)` under the WHATWG term "field name"; the name carries spec meaning |
 
-Four of five are true positives (80%); n is 5, so the Wilson 95% interval for the false-positive
-rate is 4% to 62%. That is a small sample and does not reach ADR-006's bar; it is also not a
+Five of six are true positives (83%); n is 6, so the Wilson 95% interval for the false-positive
+rate is 3% to 56%. That is a small sample and does not reach ADR-006's bar; it is also not a
 demonstrated-bad rate like the Go check's 31 of 32. The rate on code outside these three repos is
-unmeasured. Findings are rare (5 across 2,812 files).
+unmeasured. Findings are rare (6 across 2,812 files).
 
 **Transcript replay.** `kibitzer check backtest single-call-site-delegation-rust`, 2026-12-23: 1,869
 transcripts, 1,155 reconstructed snapshots, 409 edits unreconstructable, 0 findings. A whole-repo
