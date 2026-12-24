@@ -41,7 +41,7 @@ for dir in "$@"; do
     echo "ERROR  $tag: binary could not run (exit base=$rc_base head=$rc_head)" >&2; exit 2
   fi
   # An unregistered checker exits 1 like "findings found"; reject it by its message.
-  if grep -qE 'no (architecture )?checker named' "$OUT/$tag.before.txt" "$OUT/$tag.after.txt"; then
+  if grep -qE '^(Error: )?no (architecture )?checker named' "$OUT/$tag.before.txt" "$OUT/$tag.after.txt"; then
     echo "ERROR  $tag: checker '$CHECKER' is not registered in one of the binaries" >&2; exit 2
   fi
   # Exit 0 = clean, 1 = findings; anything else (usage error, crash) is not a comparable result.

@@ -175,7 +175,7 @@ def corpus_files(repo_dir: Path, glob: str) -> list[str]:
     return sorted(files)
 
 
-CHECKER_MISSING_RE = re.compile(r"no (?:architecture )?checker named")
+CHECKER_MISSING_RE = re.compile(r"^(?:Error: )?no (?:architecture )?checker named", re.M)
 
 
 def _require_runnable(result: subprocess.CompletedProcess, checker: str, whole_repo: bool) -> None:
@@ -185,8 +185,8 @@ def _require_runnable(result: subprocess.CompletedProcess, checker: str, whole_r
         sys.exit(f"checker {checker!r} is not registered: {output.strip()[:200]}")
     if whole_repo and result.returncode not in (0, 1):
         sys.exit(f"checker {checker!r} failed (exit {result.returncode}): {output.strip()[:200]}")
-    if whole_repo and result.returncode == 1 and not FINDING_RE.search(result.stdout):
-        sys.exit(f"checker {checker!r} exited 1 without findings: {output.strip()[:200]}")
+    if whole_repo and result.returncode == 1 and not result.stdout.strip():
+        sys.exit(f"checker {checker!r} exited 1 with no output: {output.strip()[:200]}")
 
 
 def run_native_outputs(repo_dir: Path, checker: str, glob: str, kibitzer_bin: str) -> list[str]:

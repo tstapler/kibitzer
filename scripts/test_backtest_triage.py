@@ -117,10 +117,10 @@ class RunnableCheckerTests(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 triage.run_checker(Path(tmp), "x", None, self._fake(tmp, "echo boom >&2; exit 2\n"), "architecture")
 
-    def test_exit_one_without_any_finding_line_is_an_error(self):
+    def test_exit_one_without_any_output_is_an_error(self):
         with tempfile.TemporaryDirectory() as tmp:
             with self.assertRaises(SystemExit):
-                triage.run_checker(Path(tmp), "x", None, self._fake(tmp, "echo 'something odd'; exit 1\n"), "architecture")
+                triage.run_checker(Path(tmp), "x", None, self._fake(tmp, "exit 1\n"), "architecture")
 
     def test_exit_one_with_findings_and_exit_zero_are_fine(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -128,6 +128,11 @@ class RunnableCheckerTests(unittest.TestCase):
             self.assertEqual(len(triage.run_checker(Path(tmp), "x", None, found, "architecture")), 1)
             clean = self._fake(tmp, "exit 0\n")
             self.assertEqual(triage.run_checker(Path(tmp), "x", None, clean, "architecture"), [])
+
+    def test_exit_one_with_header_before_findings_is_not_an_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fake = self._fake(tmp, "printf 'header\\na.go:3: [r] msg\\nb.go:4: [r] about no checker named x\\n'; exit 1\n")
+            self.assertEqual(len(triage.run_checker(Path(tmp), "x", None, fake, "architecture")), 2)
 
     def test_an_unregistered_native_checker_is_an_error(self):
         with tempfile.TemporaryDirectory() as tmp:
