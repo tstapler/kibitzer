@@ -55,7 +55,7 @@ impl Checker for LostErrorCauseRustChecker {
                         symbol: &symbol,
                         line,
                         problem: "`.map_err` discards the source error",
-                        fix: "keep it as the new error's `source` (or use `?` with a `From` impl)",
+                        fix: "keep the cause: make it the new error's `source` (or use `?` with a `From` impl), or add `.context(..)`/`wrap_err(..)` with anyhow/eyre; if the callee's error is unit, opaque or message-only there is no cause, so add `kibitzer:ignore lost-error-cause-rust -- <why>`",
                     }),
                 });
             }
@@ -88,15 +88,26 @@ fn dropped_cause(call: Node, source: &str) -> Option<(usize, String)> {
         return None;
     }
     let receiver = strip_await(func.child_by_field_name("value")?);
-    // A `()` error type is a declared decision to carry nothing.
-    let unit = arg
-        .child_by_field_name("body")
-        .is_some_and(|b| b.kind() == "unit_expression");
-    if unit || carries_no_cause(receiver, source) {
+    if declares_no_cause(arg, source) || carries_no_cause(receiver, arg, call, source) {
         return None;
     }
     let symbol = format!("`.map_err({})`", one_line(text(arg, source), SNIPPET_MAX));
     Some((field.start_position().row + 1, symbol))
+}
+
+/// A closure that returns `()`/`{}` or `unreachable!()` is a declared decision to carry nothing.
+fn declares_no_cause(closure: Node, source: &str) -> bool {
+    let Some(body) = closure.child_by_field_name("body") else {
+        return false;
+    };
+    match body.kind() {
+        "unit_expression" => true,
+        "block" => body.named_child_count() == 0,
+        "macro_invocation" => body
+            .child_by_field_name("macro")
+            .is_some_and(|m| text(m, source) == "unreachable"),
+        _ => false,
+    }
 }
 
 fn ignores_parameter(closure: Node, source: &str) -> bool {
@@ -123,7 +134,11 @@ fn mentions(body: &str, name: &str) -> bool {
         .any(|word| word == name)
 }
 
-/// Callees whose error says nothing beyond "it failed", so dropping it loses nothing.
+/// Callees whose error type cannot be a useful `source`: a unit struct or `()`, an opaque
+/// message-only type (`signature::Error`, `ring`'s `Unspecified`, `glib::BoolError`,
+/// `http::header::ToStrError`, `elliptic_curve::Error`), a variant-only enum
+/// (`TryRecvError`, `RecvTimeoutError`), or a poison guard. The check has no type information, so
+/// each name is matched by its last path segment and is a judgement about the common callee.
 const NO_CAUSE_CALLEES: &[&str] = &[
     "try_from",
     "try_into",
@@ -132,13 +147,16 @@ const NO_CAUSE_CALLEES: &[&str] = &[
     "send",
     "try_send",
     "recv",
+    "try_recv",
+    "recv_timeout",
     "lock",
     "read",
     "write",
     "try_lock",
-    "join",
     "timeout",
     "downcast",
+    // `Mutex::into_inner` is a poison guard. `BufWriter::into_inner`'s `IntoInnerError` does
+    // carry an `io::Error`; that case is missed (known false negative).
     "into_inner",
     "into_string",
     "var",
@@ -150,7 +168,8 @@ const NO_CAUSE_CALLEES: &[&str] = &[
     "encrypt_padded_mut",
     "encrypt_padded_vec_mut",
     "encrypt_padded_b2b_mut",
-    // AEAD, signature and `ring` failures are opaque (`aead::Error`, `signature::Error`, `Unspecified`).
+    // AEAD, signature, KEM, RNG and `ring` failures are opaque (`aead::Error`,
+    // `signature::Error`, `Unspecified`, `StreamCipherError`, `InvalidLength`).
     "encrypt_in_place",
     "decrypt_in_place",
     "encrypt_in_place_detached",
@@ -158,16 +177,82 @@ const NO_CAUSE_CALLEES: &[&str] = &[
     "open_in_place",
     "seal_in_place_append_tag",
     "seal_in_place_separate_tag",
-    "try_sign",
-    "sign_prehash_with_rng",
-    "sign_ctx",
+    "try_apply_keystream",
+    "try_assume_unique_for_key",
+    "expand",
+    "encapsulate",
+    "decapsulate",
+    "decapsulate_slice",
+    "fill",
     "from_sec1_bytes",
-    // `Url::from_*_path` fail with `()`.
+    "validate_public_key",
+    // `Url` accessors that fail with `()`, and `Url::from_*_path` / `to_file_path`.
     "from_file_path",
     "from_directory_path",
+    "to_file_path",
+    "set_username",
+    "set_password",
+    "set_ip_host",
+    "set_port",
+    "set_scheme",
+    "path_segments_mut",
+    // `http::header::ToStrError` is a message-only unit-like struct.
+    "to_str",
+    // GStreamer reports `BoolError` (message only) and `StateChangeError` (unit-like).
+    "pull_sample",
+    "pull_preroll",
+    "link_many",
+    "sync_state_with_parent",
+    "set_state",
+    "into_mapped_buffer_readable",
+    // Servo's canvas path methods fail with the unit `IndexSizeError`, and the SpiderMonkey
+    // bindings it wraps return `Result<_, ()>`.
+    "arc",
+    "arc_to",
+    "ellipse",
+    "get_typed_array",
+    "create_buffer_source",
+    "define_dictionary_property",
+    "has_own_property",
+    "from_jsval",
+    // `tokio_util`/`deno_core` cancellation fails with a unit `Canceled`.
+    "or_cancel",
 ];
 
-fn carries_no_cause(receiver: Node, source: &str) -> bool {
+/// Callees whose error is opaque only for some receivers; they are exempt unless the receiver
+/// text hints at a type that wraps a real cause (`rsa::Error` inside `signature::Error`, the OS
+/// error inside `OsRng`).
+const OPAQUE_UNLESS_WRAPPING: &[(&str, &[&str])] = &[
+    ("try_sign", &["rsa", "pss", "pkcs1"]),
+    ("sign_prehash", &["rsa", "pss", "pkcs1"]),
+    ("sign_prehash_with_rng", &["rsa", "pss", "pkcs1"]),
+    ("sign_ctx", &["rsa", "pss", "pkcs1"]),
+    ("try_fill_bytes", &["osrng", "getrandom"]),
+];
+
+/// `Type::from_bytes`/`from_slice` whose `Type` is an elliptic-curve or signature key type with an
+/// opaque error (`elliptic_curve::Error`, `signature::Error`, `sec1::Error::PointEncoding`).
+/// `postcard::from_bytes`, `serde_json::from_slice` and `BitString::from_bytes` are not in it.
+const OPAQUE_KEY_TYPES: &[&str] = &[
+    "EncodedPoint",
+    "SecretKey",
+    "PublicKey",
+    "SigningKey",
+    "VerifyingKey",
+    "Signature",
+];
+
+/// `ResourceTable` lookups fail with a variant-only `ResourceError`.
+const RESOURCE_TABLE_CALLEES: &[&str] = &["get", "take", "take_any", "close"];
+
+/// Callees whose error is a plain `ParseIntError`/`Utf8Error`-style type that names no more than
+/// the input; when the replacement already interpolates that input nothing is lost.
+const INPUT_ECHO_CALLEES: &[&str] = &["parse", "from_utf8"];
+
+/// `AddrParseError` is a message-only struct.
+const ADDR_TYPES: &[&str] = &["Ipv4Addr", "Ipv6Addr", "IpAddr", "SocketAddr"];
+
+fn carries_no_cause(receiver: Node, closure: Node, call: Node, source: &str) -> bool {
     // `.map(..)` transforms only the Ok value, so the error is the inner call's.
     let receiver = peel_ok_map(receiver, source);
     // An awaited `oneshot::Receiver` (conventionally `..rx`) fails only with a unit error.
@@ -182,16 +267,154 @@ fn carries_no_cause(receiver: Node, source: &str) -> bool {
     let Some(func) = receiver.child_by_field_name("function") else {
         return false;
     };
-    let name = callee_last_segment(text(func, source));
-    // `read`/`write` are lock acquisitions only without arguments; with them they are I/O.
-    if matches!(name, "read" | "write" | "set")
-        && receiver
-            .child_by_field_name("arguments")
-            .is_some_and(|a| a.named_child_count() > 0)
-    {
+    let ftext = text(func, source);
+    let name = callee_last_segment(ftext);
+    let args = receiver.child_by_field_name("arguments");
+    let arg_count = args.map_or(0, |a| a.named_child_count());
+    let value = method_value(func).map_or("", |v| text(v, source));
+    // `read`/`write`/`join` are a lock, a pipe or a thread only without arguments; with them
+    // they are I/O or `Url::join`, whose `ParseError` is real. `JoinHandle::join`'s `Err` is a
+    // panic payload (`Box<dyn Any + Send>`), which is not an `Error` and cannot be a `source`.
+    if matches!(name, "read" | "write" | "join" | "set") && arg_count > 0 {
         return name == "set";
     }
+    if name == "join" {
+        return true;
+    }
+    if let Some((_, wrapping)) = OPAQUE_UNLESS_WRAPPING.iter().find(|(n, _)| *n == name) {
+        let value = value.to_ascii_lowercase();
+        return !wrapping.iter().any(|w| value.contains(w));
+    }
+    if matches!(name, "from_bytes" | "from_slice") {
+        return type_segment(ftext).is_some_and(|t| OPAQUE_KEY_TYPES.contains(&t));
+    }
+    if RESOURCE_TABLE_CALLEES.contains(&name) {
+        return value.contains("resource_table");
+    }
+    if name == "parse" && parses_address(func, call, source) {
+        return true;
+    }
+    // `hickory`'s `Name::from_utf8` and similar are not `str::from_utf8`.
+    let plain = name != "from_utf8" || matches!(type_segment(ftext), Some("str" | "String"));
+    if plain && INPUT_ECHO_CALLEES.contains(&name) && echoes_input(receiver, closure, source) {
+        return true;
+    }
     NO_CAUSE_CALLEES.contains(&name)
+}
+
+/// The receiver of a method call, looking through a turbofish.
+fn method_value(func: Node) -> Option<Node> {
+    let func = if func.kind() == "generic_function" {
+        func.child_by_field_name("function")?
+    } else {
+        func
+    };
+    func.child_by_field_name("value")
+}
+
+/// The path segment before the callee name: `EncodedPoint` in `p256::EncodedPoint::from_bytes`,
+/// ignoring generic arguments.
+fn type_segment(callee: &str) -> Option<&str> {
+    let mut depth = 0usize;
+    let mut segments = Vec::new();
+    let mut start = 0;
+    for (i, c) in callee.char_indices() {
+        match c {
+            '<' => depth += 1,
+            '>' => depth = depth.saturating_sub(1),
+            ':' if depth == 0 && callee[i..].starts_with("::") => {
+                segments.push(&callee[start..i]);
+                start = i + 2;
+            }
+            _ => {}
+        }
+    }
+    // `Type::<G>::name` leaves the generic arguments as their own segment.
+    segments
+        .into_iter()
+        .rev()
+        .find(|s| !s.starts_with('<'))
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+}
+
+/// `.parse::<Ipv4Addr>()` or `let a: IpAddr = s.parse()?`: the error is `AddrParseError`.
+fn parses_address(func: Node, call: Node, source: &str) -> bool {
+    let names_addr = |t: &str| ADDR_TYPES.iter().any(|a| mentions(t, a));
+    if func.kind() == "generic_function"
+        && func
+            .child_by_field_name("type_arguments")
+            .is_some_and(|t| names_addr(text(t, source)))
+    {
+        return true;
+    }
+    let mut node = call;
+    for _ in 0..4 {
+        let Some(parent) = node.parent() else {
+            return false;
+        };
+        if parent.kind() == "let_declaration" {
+            return parent
+                .child_by_field_name("type")
+                .is_some_and(|t| names_addr(text(t, source)));
+        }
+        if matches!(parent.kind(), "block" | "expression_statement") {
+            return false;
+        }
+        node = parent;
+    }
+    false
+}
+
+/// True when the closure body names a variable that was passed to `parse`/`from_utf8`, so the
+/// replacement error already carries the input the plain parse error would have described.
+fn echoes_input(receiver: Node, closure: Node, source: &str) -> bool {
+    let Some(body) = closure.child_by_field_name("body") else {
+        return false;
+    };
+    let body = text(body, source);
+    let mut inputs = Vec::new();
+    if let Some(func) = receiver.child_by_field_name("function")
+        && let Some(v) = method_value(func)
+    {
+        inputs.push(text(v, source));
+    }
+    if let Some(args) = receiver.child_by_field_name("arguments") {
+        inputs.push(text(args, source));
+    }
+    inputs
+        .iter()
+        .flat_map(|t| variables(t))
+        .any(|v| mentions(body, v))
+}
+
+/// Identifiers in `expr` that are plain variables: not method or function names, macro names or
+/// keywords.
+fn variables(expr: &str) -> Vec<&str> {
+    const KEYWORDS: &[&str] = &[
+        "self", "mut", "as", "ref", "crate", "super", "true", "false",
+    ];
+    let bytes = expr.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i].is_ascii_alphabetic() || bytes[i] == b'_' {
+            let start = i;
+            while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+                i += 1;
+            }
+            let word = &expr[start..i];
+            let after = expr[i..].chars().next();
+            let before = expr[..start].chars().next_back();
+            let is_name = matches!(after, Some('(' | '!' | ':')) || before == Some('.');
+            if !is_name && !KEYWORDS.contains(&word) {
+                out.push(word);
+            }
+        } else {
+            i += 1;
+        }
+    }
+    out
 }
 
 fn peel_ok_map<'a>(mut node: Node<'a>, source: &str) -> Node<'a> {
@@ -250,6 +473,14 @@ mod tests {
         }
     }
 
+    fn silent(src: &str) {
+        assert!(run(src).is_empty(), "{src}");
+    }
+
+    fn flagged(src: &str) {
+        assert_eq!(run(src).len(), 1, "{src}");
+    }
+
     #[test]
     fn lost_error_cause_is_silent_on_errors_with_no_cause() {
         for src in [
@@ -259,22 +490,155 @@ mod tests {
             "fn f() { m.lock().map_err(|_| E::Poisoned); }",
             "fn f() { cell.set(v).map_err(|_| E::Twice); }",
             "fn f() { g().map_err(|_| ()); }",
+            "fn f() { g().map_err(|_| {}); }",
+            "fn f() { g().map_err(|_| unreachable!()); }",
             "fn f() { std::env::var(\"X\").map_err(|_| E::Unset); }",
             "fn f() { Rc::try_unwrap(x).map_err(|_| E::InUse); }",
             "async fn f() { resp_rx.await.map_err(|_| E::Closed); }",
-            "fn f() { key.open_in_place(n, a, &mut b).map_err(|_| E::Failed); }",
             "fn f() { m.lock().map(|g| *g).map_err(|_| E::Poisoned); }",
             "fn f() { h.join().map_err(|_| E::Panicked); }",
-            "fn f() { sk.try_sign(m).map_err(|_| E::Sign); }",
-            "fn f() { Url::from_file_path(p).map_err(|_| E::Path); }",
-            "fn f() { P256VerifyingKey::from_sec1_bytes(b).map_err(|_| E::Key); }",
+            "fn f() { rx.try_recv().map_err(|_| E::Empty); }",
+            "fn f() { rx.recv_timeout(d).map_err(|_| E::Slow); }",
         ] {
-            assert!(run(src).is_empty(), "{src}");
+            silent(src);
         }
-        assert_eq!(
-            run("fn f() { file.read(&mut b).map_err(|_| E::Io); }").len(),
-            1
-        );
+        flagged("fn f() { file.read(&mut b).map_err(|_| E::Io); }");
+    }
+
+    #[test]
+    fn lost_error_cause_is_silent_on_every_opaque_callee() {
+        for callee in [
+            "key.open_in_place(n, a, &mut b)",
+            "c.encrypt_padded_mut::<P>(&mut b, n)",
+            "c.encrypt_padded_vec_mut::<P>(m)",
+            "c.encrypt_padded_b2b_mut::<P>(m, &mut b)",
+            "c.decrypt_padded_mut::<P>(&mut b)",
+            "c.decrypt_padded_vec_mut::<P>(m)",
+            "c.decrypt_padded_b2b_mut::<P>(m, &mut b)",
+            "a.encrypt_in_place(n, ad, &mut b)",
+            "a.decrypt_in_place(n, ad, &mut b)",
+            "a.encrypt_in_place_detached(n, ad, &mut b)",
+            "a.decrypt_in_place_detached(n, ad, &mut b, t)",
+            "k.seal_in_place_append_tag(n, ad, &mut b)",
+            "k.seal_in_place_separate_tag(n, ad, &mut b)",
+            "sk.try_sign(m)",
+            "sk.sign_prehash(d)",
+            "sk.sign_prehash_with_rng(r, d)",
+            "sk.sign_ctx(m, c)",
+            "Url::from_file_path(p)",
+            "Url::from_directory_path(p)",
+            "u.to_file_path()",
+            "P256VerifyingKey::from_sec1_bytes(b)",
+            "C::validate_public_key(k, p)",
+            "p256::EncodedPoint::from_bytes(&d)",
+            "elliptic_curve::SecretKey::<k256::Secp256k1>::from_slice(&d)",
+            "ed25519_dalek::VerifyingKey::from_bytes(&d)",
+            "p521::ecdsa::SigningKey::from_bytes(&d)",
+            "Hkdf::expand(i, &mut o)",
+            "c.try_apply_keystream(&mut b)",
+            "AwsNonce::try_assume_unique_for_key(n)",
+            "rng.fill(&mut key)",
+            "rng.try_fill_bytes(&mut b)",
+            "ek.encapsulate()",
+            "dk.decapsulate(ct)",
+            "dk.decapsulate_slice(ct)",
+            "u.set_username(n)",
+            "u.set_password(n)",
+            "u.set_ip_host(a)",
+            "u.set_port(p)",
+            "u.set_scheme(s)",
+            "u.path_segments_mut()",
+            "h.to_str()",
+            "s.pull_sample()",
+            "s.pull_preroll()",
+            "gst::Element::link_many(&e)",
+            "e.sync_state_with_parent()",
+            "p.set_state(St::Playing)",
+            "b.into_mapped_buffer_readable()",
+            "fut.or_cancel(&token)",
+            "state.resource_table.get::<R>(rid)",
+            "state.resource_table.take::<R>(rid)",
+            "state.resource_table.take_any(rid)",
+            "s.parse::<Ipv4Addr>()",
+            "s.parse::<std::net::IpAddr>()",
+            "m.into_inner()",
+            "p.arc(x, y, r, a, b, c)",
+            "p.arc_to(x1, y1, x2, y2, r)",
+            "p.ellipse(x, y, rx, ry, rot, a, b, c)",
+            "a.get_typed_array()",
+            "create_buffer_source::<T>(cx, &b, d)",
+            "define_dictionary_property(cx, o, p, v)",
+            "has_own_property(cx, o, p)",
+            "Vec::<T>::from_jsval(cx, v, ())",
+        ] {
+            silent(&format!("fn f() {{ {callee}.map_err(|_| E::X); }}"));
+        }
+        silent("fn f() { let a: Ipv6Addr = s.parse().map_err(|_| E::X)?; }");
+    }
+
+    #[test]
+    fn lost_error_cause_still_flags_errors_that_carry_a_cause() {
+        for callee in [
+            "pkcs8::PrivateKeyInfo::from_der(b)",
+            "SecretKey::from_pkcs8_der(b)",
+            "serde_json::from_slice(b)",
+            "serde_json::from_str(s)",
+            "postcard::from_bytes(b)",
+            "BitString::from_bytes(b)",
+            "syn::parse_str::<syn::Path>(s)",
+            "std::fs::read_to_string(p)",
+            "fs::read(p)",
+            "base64.decode(k)",
+            "argon2.hash_password_into(p, s, &mut o)",
+            "h.send_request(r)",
+            "s.parse::<u16>()",
+            "rsa_key.try_sign(m)",
+            "rsa_key.sign_prehash(d)",
+            "OsRng.try_fill_bytes(&mut b)",
+            "state.table.get::<R>(rid)",
+        ] {
+            flagged(&format!("fn f() {{ {callee}.map_err(|_| E::X); }}"));
+        }
+    }
+
+    #[test]
+    fn lost_error_cause_url_join_has_a_parse_error_and_is_flagged() {
+        flagged("fn f(base: &Url) -> Result<Url, E> { base.join(\"x\").map_err(|_| E::BadUrl) }");
+        flagged("fn f() { Url::join(&base, \"x\").map_err(|_| E::BadUrl); }");
+        silent("fn f() { handle.join().map_err(|_| E::Panicked); }");
+    }
+
+    #[test]
+    fn lost_error_cause_is_silent_when_the_replacement_echoes_the_parsed_input() {
+        for src in [
+            "fn f(s: &str) { s.parse::<u16>().map_err(|_| E::Port(s.to_string())); }",
+            "fn f(s: &str) { s.parse::<u16>().map_err(|_| format!(\"bad port {s}\")); }",
+            "fn f(b: &[u8]) { std::str::from_utf8(b).map_err(|_| E::Utf8(b.to_vec())); }",
+            "fn f(v: Vec<u8>) { String::from_utf8(v.clone()).map_err(|_| E::Utf8(v)); }",
+        ] {
+            silent(src);
+        }
+        flagged("fn f(q: &str) { Name::from_utf8(q).map_err(|_| E::Dns(q.to_string())); }");
+        flagged("fn f(s: &str) { s.parse::<u16>().map_err(|_| E::Port); }");
+        flagged("fn f(b: &[u8]) { std::str::from_utf8(b).map_err(|_| E::Utf8(len)); }");
+        // The method name alone is not an input.
+        flagged("fn f(s: &str) { s.parse::<u16>().map_err(|_| E::parse()); }");
+        // Only the plain-parse callees get the echo exemption.
+        flagged("fn f(k: &[u8]) { PrivateKeyInfo::from_der(k).map_err(|_| E::Key(k.len())); }");
+    }
+
+    #[test]
+    fn lost_error_cause_message_names_the_actionable_options() {
+        let f = run("fn f() { g().map_err(|_| E::Bad); }");
+        let msg = &f[0].message;
+        for want in [
+            "source",
+            ".context(",
+            "wrap_err(",
+            "kibitzer:ignore lost-error-cause-rust",
+        ] {
+            assert!(msg.contains(want), "{want} in {msg}");
+        }
     }
 
     #[test]

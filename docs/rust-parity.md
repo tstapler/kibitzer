@@ -1,6 +1,6 @@
 # Rust check parity
 
-Last verified: 2026-12-23
+Last verified: 2026-12-24
 
 Which kibitzer checks serve a Rust project, which do not apply to Rust and why, and which are
 planned. The tables are generated from `src/rust_parity.rs`, and `cargo test rust_parity` fails
@@ -921,17 +921,22 @@ files it covers.
 
 One dated entry per check turned on by default for Rust, newest first.
 
-### 2026-12-24: `lost-error-cause-rust` is now on by default for Rust (v0.1.34)
+### 2026-12-24: `lost-error-cause-rust` is now on by default for Rust (v0.1.35)
 
 - **What changed**: `lost-error-cause-rust` was opt-in and now runs on every Rust run, advisory,
   scoped to `**/*.rs`. It flags `.map_err(|_| E)` (or a named parameter the closure never reads)
-  where the dropped error type carries a cause. This release also exempts opaque error sources
-  (AEAD, signature and `ring` failures, `Url::from_*_path`, thread `join`, and `.map(..)` chains
-  over an already exempt call).
+  where the dropped error type carries a cause. It exempts callees whose error is unit, opaque,
+  message-only or a panic payload (AEAD, signature, ring, aws-lc and elliptic-curve failures,
+  `Url` setters and `*_file_path`, GStreamer `BoolError`, SpiderMonkey `Result<_, ()>`,
+  `ResourceTable` lookups, address parses, zero-argument `join`), a plain `parse`/`from_utf8`
+  whose replacement already names the input, and `.map(..)` chains over an exempt call. The
+  message now points to `source`/`From`, `.context(..)`/`wrap_err(..)` and `kibitzer:ignore`.
 - **Why**: owner decision 2026-12-24 (the ADR-006 30-finding bar is waived because public corpora
-  have had their defects removed in review). The evidence is hand-built positive and negative
-  examples, corpus triage and a false-positive rate that is borderline but not demonstrated
-  bad; see [lost-error-cause-rust-false-positives.md](lost-error-cause-rust-false-positives.md).
+  have had their defects removed in review). After review the corpus counts fell from 368 to 283
+  (deno) and 230 to 171 (servo); a seeded sample of 100 findings labeled by the check's author gives
+  12% false positives (Wilson 95% interval 7% to 20%) when variant-only error enums count as true
+  and 37% (28% to 47%) when they count as false, so the upper bound is above the 40% bar on the
+  strict reading. See [lost-error-cause-rust-false-positives.md](lost-error-cause-rust-false-positives.md).
 - **Turn it off**: `kibitzer check disable lost-error-cause-rust`, or a `!glob` in its `scope`.
 - **Promotion commit**: `feat(rust): promote lost-error-cause-rust to a Rust default`.
 
