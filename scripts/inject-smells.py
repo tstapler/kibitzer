@@ -124,19 +124,19 @@ def m_extract_variable(lines, fn):
 
 
 def m_go_ignored_error(lines, fn):
-    return _with_body(lines, fn, "injected, _ := injectedLookup(1)\n_ = injected")
+    return _with_body(lines, fn, "kibitzerInjected, _ := kibitzerInjectedLookup(1)\n_ = kibitzerInjected")
 
 
 def m_go_error_context(lines, fn):
     """The checker stays silent unless the file shows a wrapping convention (two %w sites), so add two,
     on other names so the passthrough is not treated as already wrapped."""
-    wraps = "\n".join(f'_ = fmt.Errorf("injected: %w", injectedCause{k})' for k in (1, 2))
-    return _with_body(lines, fn, f"{wraps}\nif injectedErr != nil {{\nreturn injectedErr\n}}")
+    wraps = "\n".join(f'_ = fmt.Errorf("kibitzerInjected: %w", kibitzerInjectedCause{k})' for k in (1, 2))
+    return _with_body(lines, fn, f"{wraps}\nif kibitzerInjectedErr != nil {{\nreturn kibitzerInjectedErr\n}}")
 
 
 def m_go_type_switch_density(lines, fn):
-    cases = "".join(f"case {t}:\n_ = injected\n" for t in ("int", "string", "bool", "float64", "[]byte"))
-    return _with_body(lines, fn, f"switch injected := anything.(type) {{\n{cases}}}")
+    cases = "".join(f"case {t}:\n_ = kibitzerInjected\n" for t in ("int", "string", "bool", "float64", "[]byte"))
+    return _with_body(lines, fn, f"switch kibitzerInjected := anything.(type) {{\n{cases}}}")
 
 
 def m_go_blank_imports(lines, fn):
@@ -144,28 +144,28 @@ def m_go_blank_imports(lines, fn):
     at = next((k for k, line in enumerate(lines) if line.startswith("package ")), None)
     if at is None:
         return None
-    return NL.join(lines[: at + 1] + ["", 'import _ "net/http/pprof"'] + lines[at + 1:]) + NL
+    return NL.join(lines[: at + 1] + ["", 'import _ "example.invalid/kibitzerInjected"'] + lines[at + 1:]) + NL
 
 
 def m_control_go_ignored_error(lines, fn):
     """Near miss: the blank is in the first slot, which the rule leaves alone."""
-    return _with_body(lines, fn, "_, injected := injectedLookup(1)\n_ = injected")
+    return _with_body(lines, fn, "_, kibitzerInjected := kibitzerInjectedLookup(1)\n_ = kibitzerInjected")
 
 
 def m_control_go_error_context(lines, fn):
     """Near miss: the convention is established and the error is wrapped, not passed through bare."""
-    wraps = "\n".join(f'_ = fmt.Errorf("injected: %w", injectedCause{k})' for k in (1, 2))
-    return _with_body(lines, fn, f'{wraps}\nif injectedErr != nil {{\nreturn fmt.Errorf("injected: %w", injectedErr)\n}}')
+    wraps = "\n".join(f'_ = fmt.Errorf("kibitzerInjected: %w", kibitzerInjectedCause{k})' for k in (1, 2))
+    return _with_body(lines, fn, f'{wraps}\nif kibitzerInjectedErr != nil {{\nreturn fmt.Errorf("kibitzerInjected: %w", kibitzerInjectedErr)\n}}')
 
 
 def m_control_go_type_switch_density(lines, fn):
-    cases = "".join(f"case {t}:\n_ = injected\n" for t in ("int", "string", "bool"))
-    return _with_body(lines, fn, f"switch injected := anything.(type) {{\n{cases}}}")
+    cases = "".join(f"case {t}:\n_ = kibitzerInjected\n" for t in ("int", "string", "bool"))
+    return _with_body(lines, fn, f"switch kibitzerInjected := anything.(type) {{\n{cases}}}")
 
 
 def m_control_go_blank_imports(lines, fn):
     mutated = m_go_blank_imports(lines, fn)
-    return None if mutated is None else mutated.replace('"net/http/pprof"', '"net/http/pprof" // registers handlers', 1)
+    return None if mutated is None else mutated.replace('"example.invalid/kibitzerInjected"', '"example.invalid/kibitzerInjected" // registers handlers', 1)
 
 
 MUTATIONS = {
@@ -194,10 +194,10 @@ GO_RULES = ("go-ignored-error", "go-error-context", "go-type-switch-density", "g
 # A near-miss control is scored against the rule it must NOT trigger; it must show 0 hits.
 TARGET_RULE = {**{r: r for r in GO_RULES}, **{f"control-{r}": r for r in GO_RULES}}
 CHECKER_FOR = dict(TARGET_RULE)
-# Text every injected line of a go-* mutation contains. A hit must be on such a line, so a finding
-# the mutation merely unmasked elsewhere in the function (e.g. by opening a checker's gate) is not one.
-MARKER = {"go-ignored-error": "injected", "go-error-context": "injectedErr",
-          "go-type-switch-density": "injected", "go-blank-imports": "pprof"}
+# Token that appears on the lines of a go-* mutation that matter and nowhere in the corpus source
+# (run_trial skips a file that contains it). A hit must be on such a line, so a finding the mutation
+# merely unmasked elsewhere in the function (e.g. by opening a checker's gate) is not one.
+MARKER = dict.fromkeys(GO_RULES, "kibitzerInjected")
 CONTROLS = ("noop",) + tuple(f"control-{r}" for r in GO_RULES)
 
 
@@ -273,6 +273,8 @@ def run_trial(binary, rule, mutate, original, rng, scratch):
     rng.shuffle(funcs)
     checker = CHECKER_FOR.get(rule, SYNTAX_RULES)
     marker = MARKER.get(target)
+    if marker and marker in original:
+        return SKIP, "file already contains the injection marker"
     before, err = findings(binary, original, scratch, checker)
     if err:
         return "error", err

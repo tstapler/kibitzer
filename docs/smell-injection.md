@@ -46,9 +46,10 @@ byte-identical.
 
 Each trial runs one checker. Three of the four print `path:line: message` with no `[rule]`
 (`go-type-switch-density` does print one); a finding counts for the checker's own name. A **hit
-must sit on a line the mutation inserted** (every inserted line contains a fixed marker), so a
-finding the mutation merely unmasks elsewhere in the function does not count, and saturation does
-not apply to these rules. `go-blank-imports` is file-level: the import is added after the `package`
+must sit on a line that carries the token `kibitzerInjected`**: the line that defines the smell
+(not every inserted line, e.g. a closing `}` has none). A file that already contains the token is
+skipped. A finding the mutation merely unmasks elsewhere in the function does not count, and
+saturation does not apply to these rules. `go-blank-imports` is file-level: the import is added after the `package`
 line.
 
 | mutation | hits | 95% Wilson |
@@ -121,3 +122,12 @@ not be quoted.
 - **Go only, per-file checkers.** `syntax-rules` and four `go-*` checkers are covered; other languages and the architecture (whole-repo) checkers are not.
 - **Blind-authoring is an assertion.** The mutations were written from catalog descriptions, not
   from checker thresholds; nothing in the repository history can show that.
+
+### Near misses pinned against the real binary
+
+The run above only uses one near miss per checker. `RealBinaryTests` in `scripts/test_inject_smells.py`
+(skipped without a kibitzer binary; set `KIBITZER_BIN`) also checks, on a small file, that each
+mutation hits and each control misses, and that these stay silent: `v, _ := m[k]` (comma-ok),
+a type switch with three cases plus `default:`, an error reassigned with `%w` before the bare
+return, and a single `%w` wrap beside several bare returns. Not covered: a callee that resolves to a
+non-error return, and a blank import justified by a block comment above it.
