@@ -62,6 +62,7 @@ def load_cases(root, only_checker=None):
         if only_checker and spec["checker"] != only_checker:
             continue
         spec["id"] = meta.parent.name
+        spec["excluded"] = spec.get("excluded")
         spec["dir"] = meta.parent
         cases.append(spec)
     return cases
@@ -126,6 +127,8 @@ def cmd_run(args):
         print("no cases found", file=sys.stderr)
         return 2
     results, errors = [], []
+    excluded = [spec for spec in cases if spec["excluded"]]
+    cases = [spec for spec in cases if not spec["excluded"]]
     for spec in cases:
         rules, error = run_case(args.bin, spec)
         if error:
@@ -153,6 +156,8 @@ def cmd_run(args):
             print(f"    fired on clean twin: {', '.join(bucket['noisy'])}")
         if args.min_recall is not None and n and low < args.min_recall:
             failed_bar = True
+    if excluded:
+        print(f"excluded from the statistics: {len(excluded)} cases (see RETIRED.md)")
     if args.json:
         Path(args.json).write_text(json.dumps(
             {c: {"fire": b["fire"], "quiet": b["quiet"], "misses": b["misses"], "noisy": b["noisy"],

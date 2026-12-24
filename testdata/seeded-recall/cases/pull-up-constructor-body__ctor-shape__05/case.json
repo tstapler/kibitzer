@@ -5,5 +5,6 @@
   "smell": "Pull Up Constructor Body (duplicated base initialisation in sibling constructors)",
   "expect": "fire",
   "severity": "subtle",
-  "why": "Two constructors repeat a three-line default-style setup on the embedded Style."
+  "why": "Two constructors repeat a three-line default-style setup on the embedded Style.",
+  "excluded": "checker cannot fire on Go by documented design (no constructor keyword; docs/pull-up-constructor-body-false-positives.md)"
 }

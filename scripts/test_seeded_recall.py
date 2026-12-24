@@ -99,6 +99,16 @@ class RunTests(unittest.TestCase):
             binary = fake_binary(tmp, "echo \"Error: no checker named 'c' registered\" >&2; exit 1\n")
             self.assertEqual(recall.main(["run", "--bin", binary, "--cases", str(cases)]), 2)
 
+    def test_excluded_cases_do_not_count(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cases = Path(tmp) / "cases"
+            add_case(cases, "c__x__01")
+            add_case(cases, "c__x__02", excluded="not a valid instance")
+            out = Path(tmp) / "out.json"
+            binary = fake_binary(tmp, 'case "$PWD" in *02) exit 0;; esac\necho "a.go:1: [r] m"; exit 1\n')
+            self.assertEqual(recall.main(["run", "--bin", binary, "--cases", str(cases), "--json", str(out)]), 0)
+            self.assertEqual(json.loads(out.read_text())["c"]["fire"], [1, 1])
+
     def test_a_missing_binary_is_a_clean_error(self):
         with tempfile.TemporaryDirectory() as tmp:
             cases = Path(tmp) / "cases"

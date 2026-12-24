@@ -5,5 +5,6 @@
   "smell": "Collapse Hierarchy (embedding type adds nothing to its embedded base)",
   "expect": "quiet",
   "twin_of": "collapse-hierarchy__sensor-temp__06",
-  "why": "Clean twin after the textbook refactoring: Collapse Hierarchy (embedding type adds nothing to its embedded base)"
+  "why": "Clean twin after the textbook refactoring: Collapse Hierarchy (embedding type adds nothing to its embedded base)",
+  "excluded": "twin of excluded case collapse-hierarchy__sensor-temp__06"
 }

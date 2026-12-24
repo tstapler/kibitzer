@@ -6,5 +6,6 @@
   "expect": "quiet",
   "rule": "consolidate-conditional",
   "twin_of": "syntax-rules__consolidate-conditional__06",
-  "why": "clean twin: nested ifs with no else that together form one AND condition around a single action - refactored"
+  "why": "clean twin: nested ifs with no else that together form one AND condition around a single action - refactored",
+  "excluded": "twin of excluded case syntax-rules__consolidate-conditional__06"
 }

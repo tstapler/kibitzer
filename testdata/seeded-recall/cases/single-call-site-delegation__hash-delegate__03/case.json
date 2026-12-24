@@ -5,5 +5,6 @@
   "smell": "Inline Function (single-call-site delegating wrapper)",
   "expect": "fire",
   "severity": "moderate",
-  "why": "digest delegates to sha256.Sum256 and converts; called once from Sign."
+  "why": "digest delegates to sha256.Sum256 and converts; called once from Sign.",
+  "excluded": "the delegate has two statements, so it is not a pure delegation"
 }

@@ -6,5 +6,6 @@
   "expect": "fire",
   "rule": "consolidate-conditional",
   "severity": "subtle",
-  "why": "nested ifs with no else that together form one AND condition around a single action"
+  "why": "nested ifs with no else that together form one AND condition around a single action",
+  "excluded": "nested-if merge is a different catalog entry (Collapse Nested Conditional), not Consolidate Conditional Expression"
 }
