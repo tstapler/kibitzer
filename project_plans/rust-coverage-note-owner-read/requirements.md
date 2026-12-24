@@ -67,7 +67,7 @@ output in the backlog item's activity log. AC1-AC4 stay unmet until answered; a 
 *(All five unresolved after Phase 2 research.)*
 
 Resolution (2026-12-24 14:20 UTC): the owner answered request `e9a8c4f1` with "close: waive AC1-4".
-OQ1-OQ4 were not answered; OQ5 is accepted as is (no wording change requested).
+OQ1-OQ4 were not answered. No wording change was requested (OQ5).
 
 ## Constraints
 
