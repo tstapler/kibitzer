@@ -180,6 +180,11 @@ class TrialTests(unittest.TestCase):
                   '[ -n "$n" ] && { echo "code.go:$((n-1)): m"; exit 1; }\nexit 0\n')
         self.assertEqual(self.trial(script, rule="go-error-context"), "miss")
 
+    def test_a_marked_line_finding_from_another_rule_is_a_miss(self):
+        script = ("n=$(grep -n 'kibitzerInjected' code.go | head -1 | cut -d: -f1)\n"
+                  '[ -n "$n" ] && { echo "code.go:$n: [other-rule] m"; exit 1; }\nexit 0\n')
+        self.assertEqual(self.trial(script, rule="go-type-switch-density"), "miss")
+
     def test_a_file_that_already_contains_the_marker_is_skipped(self):
         src = GO + "\n// kibitzerInjected\n"
         self.assertEqual(self.trial("exit 0\n", rule="go-ignored-error", source=src), "skip")
@@ -225,6 +230,9 @@ class TrialTests(unittest.TestCase):
         self.assertNotEqual(a, inject.trial_rng(2, "x.go", "deep-nesting").random())
 
 
+if os.environ.get("KIBITZER_BIN") and not Path(os.environ["KIBITZER_BIN"]).exists():
+    raise SystemExit(f"KIBITZER_BIN does not exist: {os.environ['KIBITZER_BIN']}")
+# KIBITZER_BIN, else a kibitzer on PATH (any version), else this checkout's debug build.
 REAL = next((c for c in (os.environ.get("KIBITZER_BIN"), shutil.which("kibitzer"),
                          str(Path(__file__).resolve().parents[1] / "target/debug/kibitzer")) if c and Path(c).exists()), None)
 

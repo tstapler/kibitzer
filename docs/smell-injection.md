@@ -126,7 +126,7 @@ not be quoted.
 ### Near misses pinned against the real binary
 
 The run above only uses one near miss per checker. `RealBinaryTests` in `scripts/test_inject_smells.py`
-(skipped without a kibitzer binary; set `KIBITZER_BIN`) also checks, on a small file, that each
+(skipped without a kibitzer binary; uses `KIBITZER_BIN`, else `kibitzer` on PATH of any version, else `target/debug/kibitzer`; a `KIBITZER_BIN` that does not exist is an error) also checks, on a small file, that each
 mutation hits and each control misses, and that these stay silent: `v, _ := m[k]` (comma-ok),
 a type switch with three cases plus `default:`, an error reassigned with `%w` before the bare
 return, and a single `%w` wrap beside several bare returns. Not covered: a callee that resolves to a
