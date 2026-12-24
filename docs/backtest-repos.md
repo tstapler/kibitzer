@@ -127,6 +127,34 @@ reverse-dependency closure from `cargo metadata --no-deps`: 21 identical, 3 diff
 and the oracle cannot see. Each run took 0.03 to 0.22s. Ripgrep has been through code review, so a
 low count of unexpected results says little about the check; the oracle comparison is the evidence.
 
+### `affected` language detection (2026-12-24)
+
+Change: `--lang auto` now detects every language from manifests (`go.mod`/`go.work`, `Cargo.toml`) and
+merges each analyzer's result, instead of picking Go or Rust by heuristics. Before = the branch before
+the change (`2113221`), after = `4b4caa6`, same corpus, debug builds. Method: for each of the last N
+non-merge commits `c`, check out `c` and run `kibitzer architecture affected --base c~1` with both
+binaries, then `cmp` stdout.
+
+| Repo (HEAD) | Languages | Commits | Identical | Differing | `__ALL__` |
+|---|---|---|---|---|---|
+| kibitzer (`e6c14a1`) | Rust | 40 | 40 | 0 | 3 |
+| `BurntSushi/ripgrep` (`3fce3b5`) | Rust | 60 | 60 | 0 | 22 |
+| `denoland/deno` (`60e01b1d`, deepened 25) | Rust | 20 | 20 | 0 | 1 |
+| `kubernetes/kubernetes` (`0ba07e08`, deepened 25) | Go | 1 | 1 | 0 | 0 |
+| `goreleaser/goreleaser` (Go; `Cargo.toml` only under `testdata/`) | Go | 8 | 8 | 0 | 3 |
+| `tailscale/tailscale` (`e3c3ef1`; root module plus `tool/goexe` crate) | Go + Rust | 6 | 6 | 0 | 1 |
+
+`goreleaser` and `tailscale` are not in the fixed corpus; they were used because they hold both manifest kinds.
+
+No differences: none of these histories has a commit that the old heuristics misclassified, and the
+ripgrep line (22 bail-outs of 60) reproduces the earlier run above. The mixed case shows only on a
+diff that touches both: in a `tailscale` worktree with one line appended to `util/set/set.go` and
+`tool/goexe/src/main.rs`, before printed Go packages only; after printed the same Go packages plus the
+crate `go`. Kubernetes took 1 commit only (about 210s per run in a debug build), so its row is a smoke
+test, not a measurement. The corpus gap is real: no corpus repo has a mixed Go and Rust history, so the
+mixed-language behaviour rests on the hand-built fixtures in `src/affected.rs` and
+`tests/affected_cli.rs`.
+
 ## Rust module split (`split-refactor-ops`)
 
 Measured 2026-12-23 on `BurntSushi/ripgrep` at `3fce3b5` (a copy without `.git`/`target`),
