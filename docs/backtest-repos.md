@@ -126,3 +126,58 @@ reverse-dependency closure from `cargo metadata --no-deps`: 21 identical, 3 diff
 `fuzz` crate (not a workspace member, depends on `globset` by path), which kibitzer includes
 and the oracle cannot see. Each run took 0.03 to 0.22s. Ripgrep has been through code review, so a
 low count of unexpected results says little about the check; the oracle comparison is the evidence.
+
+## Rust module split (`split-refactor-ops`)
+
+Measured 2026-12-23 on `BurntSushi/ripgrep` at `3fce3b5` (a copy without `.git`/`target`),
+whole tree, no file cap. The harness is the ignored test `backtest_rust_split_on_repo` in
+`src/refactor_split_rust_tests.rs`:
+
+```sh
+KIBITZER_RUST_SPLIT_REPO=/path/to/ripgrep KIBITZER_RUST_SPLIT_SAMPLE=30 \
+  cargo test --bin kibitzer backtest_rust_split -- --include-ignored --nocapture
+```
+
+It tries moving each capitalised top-level item (and its `impl` blocks) out of each of the 69
+single-file modules into one new child module, then compiles an evenly spaced sample of the
+planned splits (the plan's own `cargo check --all-targets` step, with the split written to disk
+and restored afterwards).
+
+| Outcome | Count |
+|---|---|
+| Candidates (module, item) | 228 |
+| Planned (feasible, plan built) | 90 |
+| Blocked: the two parts reference each other | 126 |
+| Refused: module outside `src/` (benches, examples) | 9 |
+| Refused: `cfg` attribute on the item | 2 |
+| Refused: `pub(super)` visibility | 1 |
+
+Compile check of 30 planned splits: 27 compile, 0 fail, 3 are in `globset`, which does not
+build on stable Rust before the split either (`#![feature]`), so they prove nothing. The two
+earlier harness runs found real bugs, both fixed before these numbers: a first run (12 sampled)
+compiled 10 and failed on benches/examples modules (now refused), and a second (30 sampled)
+compiled 20 and failed 10, from trait-only `use` imports the child did not copy, private items
+that sibling-file children reach through `crate::`/`super::`, and tuple-struct fields.
+
+Re-run after review fixes (cfg-gated `use` kept gated in the child; names from inline `mod`s and
+macro bodies such as `thread_local!` imported): identical counts, 27 compile, 0 fail. Both fixes are
+covered by end-to-end `cargo check` tests in `src/refactor_split_rust_tests.rs`.
+
+Re-run after rebasing `self::`/`super::` paths in moved bodies and counting format-string captures as references: identical counts (228/90/126), 27 compile, 0 fail, so neither bug fired on ripgrep; both are covered by end-to-end tests.
+
+Re-run after PR #253 review fixes (`self::x` between moved items now imports `x` instead of rewriting to `super::x`; relative `use` of a sibling `mod` goes via `super::`; calling a trait's method from another part now counts as mentioning the trait, so it is re-exported/imported): 228 candidates, 89 planned, 127 blocked by cycle (was 90/126; one split now correctly sees a trait-method dependency), 26 of 30 sampled compile, 0 fail, 4 unbuildable before the split (sample membership shifted with the plan count). Trait-method matching is by method name, so a shared name such as `new` can add a spurious dependency.
+
+Re-run after rebasing bare relative `use Item::*;` into children and refusing scoped member visibility: identical to the previous run (228/89/127, 26 of 30 compile, 0 fail, 4 unbuildable before the split); neither fix fired on ripgrep.
+
+Re-run after PR #260 review fixes (an inherent method's `fn` name and the tail of a foreign-qualified path such as `fmt::Result` no longer count as mentions of a same-named free item). Baseline at the PR head, same corpus and sample: 228 candidates, 82 planned, 115 blocked by cycle, 27 of 30 compile, 0 fail, 3 unbuildable before the split. After the fix: 88 planned, 109 blocked by cycle, 27 of 30 compile, 0 fail, 3 unbuildable. Six splits that were falsely refused are now planned.
+
+Re-run at head (ripgrep 3fce3b5) after trait mentions were excluded from cycle detection, cfg-gate refusals were added, and `self::name` paths are refused when the item binds a local of the same name: 228 candidates, 82 planned, 125 blocked by cycle, 8 `plan_err_unsupported_module`, 9 blocked outside `src/`, 4 other blocked (2 cfg attribute, 1 `pub(super)`, 1 shadowed `self::Literal` in `Extractor`, which is a real hazard: `Literal(..)` is also a match-arm pattern there). Compile check: 27 compile, 0 fail, 3 unbuildable before the split. Earlier "89 planned / 127 blocked / 26 of 30" figures above are superseded.
+
+Low counts of "planned" are expected from a clean, reviewed corpus (ripgrep modules are small and
+tightly coupled, so most single-type moves are mutually dependent); they say little about
+the feature. The hand-built round trip is in the same test file: `simulate_split`, then
+`plan_split_refactor`, `apply_split_refactor` (real `cargo check`), `verify_refactor`, then
+`revert_refactor`, and a split sabotaged to fail to compile rolls back. The same sequence run
+through `kibitzer mcp` over stdio on a hand-built crate returned `feasible: true`, a plan
+touching `src/util/counter.rs` and `src/util.rs`, `applied: true` with `verification.passed`
+true, and a revert that left `git status` clean.

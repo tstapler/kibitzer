@@ -72,5 +72,155 @@ class CorpusFilesTests(unittest.TestCase):
             self.assertEqual(triage.corpus_files(root, "*.go"), [])
 
 
+class RegressionTests(unittest.TestCase):
+    def _run(self, produced, verdict, fail_on_known_fp):
+        with tempfile.TemporaryDirectory() as temporary, patch.object(triage, "TRIAGE_DIR", Path(temporary)):
+            triage.save_shard("s", "r", {("f.go", 1, "r"): {
+                "file": "f.go", "line": 1, "rule": "r", "verdict": verdict, "note": ""}})
+            args = triage.argparse.Namespace(
+                mode="architecture", glob=None, repo_dir=temporary, checker="c", kibitzer_bin="k",
+                rule="r", repo_slug="s", show_known=False, fail_on_known_fp=fail_on_known_fp)
+            with patch.object(triage, "run_checker", return_value=produced), \
+                    patch("sys.stdout", new_callable=__import__("io").StringIO):
+                try:
+                    triage.cmd_run(args)
+                except SystemExit as e:
+                    return e.code
+                return 0
+
+    def test_known_false_positive_still_firing_fails_only_when_asked(self):
+        still = [{"file": "f.go", "line": 1, "rule": "r", "message": "m"}]
+        self.assertEqual(self._run(still, "false_positive", True), 1)
+        self.assertEqual(self._run(still, "false_positive", False), 0)
+
+    def test_fixed_false_positive_and_true_positives_pass(self):
+        still = [{"file": "f.go", "line": 1, "rule": "r", "message": "m"}]
+        self.assertEqual(self._run([], "false_positive", True), 0)
+        self.assertEqual(self._run(still, "true_positive", True), 0)
+
+
+class GateTests(unittest.TestCase):
+    def test_clopper_pearson_matches_the_documented_bar(self):
+        # docs/arch-model-incremental.md: at n=32, 4 FP clears a 30% bar and 5 does not.
+        self.assertLessEqual(triage.clopper_pearson_upper(4, 32), 0.30)
+        self.assertGreater(triage.clopper_pearson_upper(5, 32), 0.30)
+        self.assertLessEqual(triage.clopper_pearson_upper(6, 40), 0.30)
+        self.assertGreater(triage.clopper_pearson_upper(7, 40), 0.30)
+
+    def test_clopper_pearson_edges(self):
+        self.assertAlmostEqual(triage.clopper_pearson_upper(0, 1), 0.95, places=6)
+        self.assertEqual(triage.clopper_pearson_upper(5, 5), 1.0)
+        with self.assertRaises(ValueError):
+            triage.clopper_pearson_upper(0, 0)
+
+    def test_wilson_upper_matches_the_documented_one_liner(self):
+        # README one-liner: k=7, n=40 -> upper end of the Wilson 95% interval.
+        self.assertAlmostEqual(triage.wilson_upper(7, 40), 0.31950, places=4)
+        self.assertLess(triage.wilson_upper(0, 30), 0.12)
+        with self.assertRaises(ValueError):
+            triage.wilson_upper(0, 0)
+
+    def test_slugs_and_rules_cannot_escape_the_store(self):
+        for bad in ["../x", "a/b", "", ".hidden/../x", "..", "a..b"]:
+            with self.subTest(bad=bad), self.assertRaises(SystemExit):
+                triage.shard_path("ok", bad)
+            with self.subTest(bad=bad), self.assertRaises(SystemExit):
+                triage.repo_store_dir(bad)
+        self.assertEqual(triage.shard_path("a-b_c.d", "flag-argument").name, "flag-argument.jsonl")
+
+    def _store(self, root, slug, verdicts):
+        for i, verdict in enumerate(verdicts):
+            triage.save_shard(slug, "r", {**triage.load_shard(slug, "r"), ("f.go", i + 1, "r"): {
+                "file": "f.go", "line": i + 1, "rule": "r", "verdict": verdict, "note": ""}})
+
+    def test_gate_counts_pool_repos_and_treat_borderline_as_configured(self):
+        with tempfile.TemporaryDirectory() as temporary, patch.object(triage, "TRIAGE_DIR", Path(temporary)):
+            self._store(temporary, "a", ["true_positive", "false_positive", "needs_discussion"])
+            self._store(temporary, "b", ["false_positive", "true_positive"])
+            self.assertEqual(triage.gate_counts(["a", "b"], "r", "fp"), (3, 5, 1))
+            self.assertEqual(triage.gate_counts(["a", "b"], "r", "tp"), (2, 5, 1))
+            self.assertEqual(triage.gate_counts(["a", "b"], "r", "exclude"), (2, 4, 1))
+            self.assertEqual(triage.gate_counts(["a"], None, "fp"), (2, 3, 1))
+
+    def _gate(self, verdicts, **overrides):
+        with tempfile.TemporaryDirectory() as temporary, patch.object(triage, "TRIAGE_DIR", Path(temporary)):
+            self._store(temporary, "g", verdicts)
+            opts = dict(repo_slug=["g"], rule="r", method="clopper-pearson", max_fp=0.30,
+                        min_n=32, alpha=0.05, borderline="fp")
+            opts.update(overrides)
+            with patch("sys.stdout", new_callable=__import__("io").StringIO), \
+                    patch("sys.stderr", new_callable=__import__("io").StringIO):
+                try:
+                    triage.cmd_gate(triage.argparse.Namespace(**opts))
+                except SystemExit as e:
+                    return e.code
+                return 0
+
+    def test_gate_passes_at_four_of_thirty_two_and_fails_at_five(self):
+        def verdicts(fp):
+            return ["false_positive"] * fp + ["true_positive"] * (32 - fp)
+        self.assertEqual(self._gate(verdicts(4)), 0)
+        self.assertEqual(self._gate(verdicts(5)), 1)
+
+    def test_gate_fails_below_min_n_even_with_no_false_positives(self):
+        self.assertEqual(self._gate(["true_positive"] * 31), 1)
+        self.assertEqual(self._gate(["true_positive"] * 31, min_n=30), 0)
+
+    def test_gate_borderline_mode_changes_the_decision(self):
+        base = ["true_positive"] * 27 + ["needs_discussion"] * 6
+        self.assertEqual(self._gate(base, borderline="fp"), 1)
+        self.assertEqual(self._gate(base, borderline="tp"), 0)
+
+    def test_gate_wilson_uses_the_adr_006_bar(self):
+        # 10/40: Wilson upper ~0.40 -> fails 0.40 at n=40 only when above; 7/40 passes (0.3195).
+        seven = ["false_positive"] * 7 + ["true_positive"] * 33
+        self.assertEqual(self._gate(seven, method="wilson", max_fp=0.40, min_n=30), 0)
+        fifteen = ["false_positive"] * 15 + ["true_positive"] * 25
+        self.assertEqual(self._gate(fifteen, method="wilson", max_fp=0.40, min_n=30), 1)
+
+    def test_gate_exits_2_when_nothing_is_triaged_and_rejects_unknown_verdicts(self):
+        self.assertEqual(self._gate([]), 2)
+        with tempfile.TemporaryDirectory() as temporary, patch.object(triage, "TRIAGE_DIR", Path(temporary)):
+            self._store(temporary, "g", ["flase_positive"])
+            with self.assertRaises(SystemExit):
+                triage.gate_counts(["g"], "r", "fp")
+
+    def test_clopper_pearson_is_stable_for_large_n_and_validates_inputs(self):
+        self.assertAlmostEqual(triage.clopper_pearson_upper(1000, 2000), 0.5186, places=3)
+        self.assertAlmostEqual(triage.clopper_pearson_upper(100, 100000), 0.0012, places=4)
+        for k, n, alpha in [(-1, 5, 0.05), (6, 5, 0.05), (0, 5, 0.0), (0, 5, 1.5)]:
+            with self.subTest(k=k, n=n, alpha=alpha), self.assertRaises(ValueError):
+                triage.clopper_pearson_upper(k, n, alpha)
+
+    def test_sample_handles_fewer_findings_than_n_and_orders_output(self):
+        findings = [{"file": f"f{i}.go", "line": i, "rule": "r", "message": "m"} for i in (3, 1, 2)]
+        with tempfile.TemporaryDirectory() as temporary, patch.object(triage, "TRIAGE_DIR", Path(temporary)):
+            args = triage.argparse.Namespace(
+                mode="architecture", glob=None, repo_dir=temporary, checker="c", kibitzer_bin="k",
+                rule="r", repo_slug="s", n=10, seed=1)
+            with patch.object(triage, "run_checker", return_value=findings), \
+                    patch("sys.stdout", new_callable=__import__("io").StringIO) as out, \
+                    patch("sys.stderr", new_callable=__import__("io").StringIO):
+                triage.cmd_sample(args)
+            lines = [__import__("json").loads(line)["line"] for line in out.getvalue().splitlines()]
+            self.assertEqual(lines, [1, 2, 3])
+
+    def test_sample_is_seeded_and_independent_of_checker_output_order(self):
+        findings = [{"file": f"f{i}.go", "line": i, "rule": "r", "message": "m"} for i in range(1, 21)]
+        def draw(found, seed):
+            with tempfile.TemporaryDirectory() as temporary, patch.object(triage, "TRIAGE_DIR", Path(temporary)):
+                args = triage.argparse.Namespace(
+                    mode="architecture", glob=None, repo_dir=temporary, checker="c", kibitzer_bin="k",
+                    rule="r", repo_slug="s", n=5, seed=seed)
+                with patch.object(triage, "run_checker", return_value=found), \
+                        patch("sys.stdout", new_callable=__import__("io").StringIO) as out:
+                    triage.cmd_sample(args)
+                return out.getvalue()
+        first = draw(findings, 7)
+        self.assertEqual(first, draw(list(reversed(findings)), 7))
+        self.assertEqual(len(first.strip().splitlines()), 5)
+        self.assertNotEqual(first, draw(findings, 8))
+
+
 if __name__ == "__main__":
     unittest.main()

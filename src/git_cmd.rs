@@ -287,8 +287,11 @@ mod tests {
     /// Source files that may still run `git` unbounded: explicit CLI subcommands (`kibitzer
     /// hotspots|coupling|root-causes|affected`), never reached from a hook, daemon, MCP or LSP
     /// request. Anything else must go through `git_command` + `bounded_output`.
-    const CLI_ONLY_GIT_FILES: [&str; 4] = [
+    /// `history_index.rs` is a cold-build `git log`: a hook/daemon consumer must read its
+    /// on-disk cache without refreshing it (enforced by a test in that file).
+    const CLI_ONLY_GIT_FILES: [&str; 5] = [
         "affected.rs",
+        "history_index.rs",
         "hotspots.rs",
         "change_coupling.rs",
         "root_cause_clusters.rs",

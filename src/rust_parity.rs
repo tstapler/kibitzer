@@ -3,7 +3,7 @@
 //! (reachability by `Reach`, a firing fixture, a registered name, a documented row).
 
 /// Bumped on every change to the tables below; `docs/rust-parity.md` must carry the same date.
-pub const TABLE_LAST_VERIFIED: &str = "2026-12-22";
+pub const TABLE_LAST_VERIFIED: &str = "2026-12-23";
 
 /// The closed label set shared by the doc and (from Story 1.8) the tool output.
 pub const STATUS_LABELS: [&str; 8] = [
@@ -136,6 +136,10 @@ const LCOM_NOISE: &str = "Shared-field cohesion does not separate responsibiliti
 pub static DEFAULT_PARITY: &[ParityRow] = &[
     supported("file-complexity-rust", Reach::ScopeGlob),
     supported("rust-ignored-error", Reach::ScopeGlob),
+    supported("isp-fat-interface-rust", Reach::ScopeGlob),
+    supported("feature-envy-rust", Reach::ScopeGlob),
+    supported("remove-middle-man-rust", Reach::ScopeGlob),
+    supported("single-call-site-delegation-rust", Reach::ScopeGlob),
     supported("api-compat-rust", Reach::ScopeGlob),
     other_language("api-compat-go", API_COMPAT_OTHER),
     other_language("api-compat-python", API_COMPAT_OTHER),
@@ -190,7 +194,10 @@ pub static DEFAULT_PARITY: &[ParityRow] = &[
         "go-encapsulate-collection",
         "The borrow checker already stops callers mutating a collection field they only hold by shared reference.",
     ),
-    unapproved("go-encapsulate-variable", "#218"),
+    supported(
+        "go-encapsulate-variable",
+        Reach::ExtractorEmits("cross_module_writes"),
+    ),
     not_applicable(
         "go-type-switch-clustering",
         "Rust `match` is exhaustive, so the compiler already reports a missing variant instead of a clustering check.",
@@ -261,6 +268,7 @@ pub static DEFAULT_PARITY: &[ParityRow] = &[
         "Applies to Kotlin files only; Rust files use `rust-file-size`.",
     ),
     supported("rust-file-size", Reach::ScopeGlob),
+    supported("remove-setting-method-rust", Reach::ScopeGlob),
     other_language(
         "bash-file-size",
         "Applies to shell scripts only; Rust files use `rust-file-size`.",
@@ -372,11 +380,27 @@ pub static NON_DEFAULT_PARITY: &[ParityRow] = &[
         Reach::OptIn("parameter-object-rust"),
     ),
     supported("pull-up-method-rust", Reach::OptIn("pull-up-method-rust")),
-    unapproved("isp-fat-interface", "#226"),
-    unapproved("single-call-site-delegation", "#227"),
-    unapproved("remove-middle-man", "#228"),
-    unapproved("remove-setting-method", "#229"),
-    unapproved("feature-envy", "#230"),
+    supported(
+        "isp-fat-interface",
+        Reach::Sibling("isp-fat-interface-rust"),
+    )
+    .rust("isp-fat-interface-rust"),
+    supported(
+        "single-call-site-delegation",
+        Reach::Sibling("single-call-site-delegation-rust"),
+    )
+    .rust("single-call-site-delegation-rust"),
+    supported(
+        "remove-middle-man",
+        Reach::Sibling("remove-middle-man-rust"),
+    )
+    .rust("remove-middle-man-rust"),
+    supported(
+        "remove-setting-method",
+        Reach::Sibling("remove-setting-method-rust"),
+    )
+    .rust("remove-setting-method-rust"),
+    supported("feature-envy", Reach::Sibling("feature-envy-rust")).rust("feature-envy-rust"),
     not_applicable(
         "unreferenced-private-symbol",
         "The `dead_code` rustc lint already reports unused private items.",
@@ -425,7 +449,7 @@ pub static FEATURE_PARITY: &[ParityRow] = &[
     supported("list_callers", Reach::ScipArtifact).group(Group::Feature),
     supported("list_callees", Reach::ScipArtifact).group(Group::Feature),
     supported("affected", Reach::ExtractorEmits("cargo_manifest")).group(Group::Feature),
-    unapproved("split-refactor-ops", "#233").group(Group::Feature),
+    supported("split-refactor-ops", Reach::ExtractorEmits("rust_split_plan")).group(Group::Feature),
     not_applicable(
         "unwrap-expect-context",
         "Unwrap and expect misuse is already covered by the clippy `unwrap_used` and `expect_used` lints.",

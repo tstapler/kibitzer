@@ -100,6 +100,33 @@ Paste this under `## Backtest record` in `docs/<name>-false-positives.md`:
 The Wilson 95% interval for `k` false positives in `n`:
 `python3 -I -c "from math import sqrt; k,n=7,40; p=k/n; z=1.96; d=1+z*z/n; c=p+z*z/(2*n); h=z*sqrt(p*(1-p)/n+z*z/(4*n*n)); print((c-h)/d,(c+h)/d)"`.
 
+### Gate, sample and regression subcommands
+
+`scripts/backtest-triage.py` also covers the steps around the judge:
+
+- `sample --repo-slug S --repo-dir D --checker C --mode architecture --rule R --n 32 --seed 1`
+  prints a seeded sample of untriaged findings as JSON lines for the judge. The draw depends
+  only on the seed and the finding set, not on checker output order.
+- `gate --repo-slug S1 S2 ... --rule R [--method clopper-pearson|wilson] [--max-fp F] [--min-n N]
+  [--borderline fp|tp|exclude]` pools the stored verdicts and prints the FP rate with an upper
+  bound; exit 1 unless `n >= --min-n` and the bound is at most `--max-fp`. Two bars exist:
+  the default (`clopper-pearson`, `--max-fp 0.30 --min-n 32`) is the write-time go/no-go in
+  `docs/arch-model-incremental.md` (one-sided exact 95% bound; at n=32, 4 false positives pass
+  and 5 fail); `--method wilson --max-fp 0.40 --min-n 30` is the ADR-006 ship rule above
+  (two-sided Wilson 95%; ADR-006 also needs findings in at least 2 repos, which `gate` does not
+  check). `needs_discussion` counts as a false positive by default (a borderline finding counts
+  against the check). Example on the stored 5.0.1 triage: `unreferenced-private-symbol` 25/32,
+  upper bound 89.3%, FAIL.
+- `run ... --fail-on-known-fp` is the regression check: exit 1 if a finding already triaged
+  `false_positive` is still produced. A fixed false positive shows up as STALE; so does one whose line merely shifted (as NEW plus
+  STALE), so re-triage after the repo moves before trusting a failure.
+
+`scripts/checker-parity.sh [--diff] <checker> <base-bin> <head-bin> <repo>...` compares any
+architecture checker's output between two binaries (byte-identical, or `--diff` to just report
+removed/added counts for a change that is meant to alter findings). `scripts/mine-go-moves.py`
+mines real "function moved between files" commits from history (see its docstring for the rules
+and the caveat that these are refactors people did, not proof the old placement was wrong).
+
 ### Independent-judge protocol (DoD-P step 8)
 
 1. The author writes the rubric first (what counts as a true positive for this check, what is a

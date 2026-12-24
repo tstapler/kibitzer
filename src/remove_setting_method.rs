@@ -2,6 +2,10 @@
 //! field, makes no calls, and is never called or only called from constructors. Callers match
 //! by callee name alone (over-counts, so fewer findings). Skips exported setters outside
 //! `internal/`, test files, and types with an `implements` edge. See docs/remove-setting-method.md.
+//! Rust is the separate `remove-setting-method-rust` (`rust.rs`): Rust has no call edges.
+
+mod rust;
+pub use rust::RemoveSettingMethodRustChecker;
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -106,7 +110,7 @@ fn is_candidate(
     implementers: &HashSet<&str>,
 ) -> bool {
     sym.kind == SymbolKind::Method
-        // Rust field accesses exist in the model, but Rust has no call edges to vet callers.
+        // Rust has no call edges to vet callers; `remove-setting-method-rust` covers it.
         && sym.file.extension().is_none_or(|e| e != "rs")
         && is_setter_name(&sym.name)
         && (!sym.exported || is_internal_package(pkg_path))

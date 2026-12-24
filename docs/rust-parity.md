@@ -1,6 +1,6 @@
 # Rust check parity
 
-Last verified: 2026-12-22
+Last verified: 2026-12-23
 
 Which kibitzer checks serve a Rust project, which do not apply to Rust and why, and which are
 planned. The tables are generated from `src/rust_parity.rs`, and `cargo test rust_parity` fails
@@ -19,7 +19,14 @@ A Rust project gets these checks with no configuration, because their scope incl
 - `duplicate-code` and `duplicate-code-cross-file`: repeated function bodies, in one file or across files.
 - `inline-ignore`: malformed or unknown `kibitzer:ignore` directives.
 - `file-complexity-rust` and `rust-ignored-error`: the Rust ports of the Go checks of the same family.
+- `isp-fat-interface-rust`: a trait with many required methods whose callers each use only a few ([why it is default](isp-fat-interface-false-positives.md)).
+- `go-encapsulate-variable`: a plain-`pub` field assigned from another file (module) through a parameter, for a struct that has its own inherent (non-trait) `&mut self` methods; `Drop`/`Iterator` impls do not count.
+- `single-call-site-delegation-rust`: a private function or method whose whole body forwards to one call and that has exactly one call site (`docs/single-call-site-delegation-false-positives.md`).
 - `api-compat-rust`: breaking changes to public Rust API between a file's base and edited version.
+- `feature-envy-rust`: a method that reads another struct's fields far more than its own (whole-repo, batch run; see [feature-envy-false-positives](feature-envy-false-positives.md)).
+- `remove-middle-man-rust`: a type whose inherent methods nearly all forward to one field
+  (`docs/remove-middle-man-false-positives.md`). It is a whole-repo check, so it runs in batch
+  mode, not per edit; turn it off with `kibitzer check disable remove-middle-man-rust`.
 
 <a id="opt-in"></a>
 
@@ -629,7 +636,7 @@ that still needs the owner's approval.
 | `go-type-switch-density` | Not applicable for Rust | (reason: Rust `match` is exhaustive, so the compiler already reports a missing variant instead of a density check.) | n/a |
 | `introduce-special-case` | Not applicable for Rust | (reason: Rust `Option` and `Result` combinators already are the special-case object this check suggests.) | n/a |
 | `go-encapsulate-collection` | Not applicable for Rust | (reason: The borrow checker already stops callers mutating a collection field they only hold by shared reference.) | n/a |
-| `go-encapsulate-variable` | Planned-unapproved | (see #218) | no |
+| `go-encapsulate-variable` | Supported |  | n/a |
 | `go-type-switch-clustering` | Not applicable for Rust | (reason: Rust `match` is exhaustive, so the compiler already reports a missing variant instead of a clustering check.) | n/a |
 | `go-bulk-fetch-linear-scan` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `go-table-driven-test-candidate` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
@@ -650,6 +657,7 @@ that still needs the owner's approval.
 | `java-file-size` | Not applicable for Rust | (reason: Applies to Java files only; Rust files use `rust-file-size`.) | n/a |
 | `kotlin-file-size` | Not applicable for Rust | (reason: Applies to Kotlin files only; Rust files use `rust-file-size`.) | n/a |
 | `rust-file-size` | Supported |  | n/a |
+| `remove-setting-method-rust` | Supported |  | n/a |
 | `bash-file-size` | Not applicable for Rust | (reason: Applies to shell scripts only; Rust files use `rust-file-size`.) | n/a |
 | `syntax-rules-go` | Not applicable for Rust | (reason: Applies to Go files only; Rust files use `syntax-rules-rust`.) | n/a |
 | `syntax-rules-typescript` | Not applicable for Rust | (reason: Applies to TypeScript files only; Rust files use `syntax-rules-rust`.) | n/a |
@@ -699,11 +707,11 @@ Registered checks that no default entry runs.
 | `extract-superclass-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `parameter-object-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `pull-up-method-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
-| `isp-fat-interface` | Planned-unapproved | (see #226) | no |
-| `single-call-site-delegation` | Planned-unapproved | (see #227) | no |
-| `remove-middle-man` | Planned-unapproved | (see #228) | no |
-| `remove-setting-method` | Planned-unapproved | (see #229) | no |
-| `feature-envy` | Planned-unapproved | (see #230) | no |
+| `isp-fat-interface` | Supported |  | n/a |
+| `single-call-site-delegation` | Supported |  | n/a |
+| `remove-middle-man` | Supported |  | n/a |
+| `remove-setting-method` | Supported |  | n/a |
+| `feature-envy` | Supported |  | n/a |
 | `unreferenced-private-symbol` | Not applicable for Rust | (reason: The `dead_code` rustc lint already reports unused private items.) | n/a |
 | `go-package-focus` | Not applicable for Rust | (reason: Measures Go package build cost, which has no equivalent in Cargo crates and modules.) | n/a |
 | `split-loop-go` | Not applicable for Rust | (reason: Applies to Go files only; Rust files use `split-loop-rust`.) | n/a |
@@ -733,12 +741,16 @@ count and date here).
 | `list_callers` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `list_callees` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `affected` | Supported |  | n/a |
-| `split-refactor-ops` | Planned-unapproved | (see #233) | no |
+| `split-refactor-ops` | Supported |  | n/a |
 | `unwrap-expect-context` | Not applicable for Rust | (reason: Unwrap and expect misuse is already covered by the clippy `unwrap_used` and `expect_used` lints.) | n/a |
 | `primitive-obsession-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `file-complexity-rust` | Supported |  | n/a |
 | `sentinel-return-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `rust-ignored-error` | Supported |  | n/a |
+| `feature-envy-rust` | Supported |  | n/a |
+| `remove-middle-man-rust` | Supported |  | n/a |
+| `isp-fat-interface-rust` | Supported |  | n/a |
+| `single-call-site-delegation-rust` | Supported |  | n/a |
 | `rust-error-context` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `split-loop-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `test-no-assertion-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
@@ -807,7 +819,7 @@ check serves every language.
 | `go-type-switch-density` | (no Rust equivalent) | not yet available |
 | `introduce-special-case` | (no Rust equivalent) | not yet available |
 | `go-encapsulate-collection` | (no Rust equivalent) | not yet available |
-| `go-encapsulate-variable` | same name | not yet available |
+| `go-encapsulate-variable` | same name | default |
 | `go-type-switch-clustering` | (no Rust equivalent) | not yet available |
 | `go-bulk-fetch-linear-scan` | `bulk-fetch-linear-scan-rust` | opt-in |
 | `go-table-driven-test-candidate` | `table-driven-test-candidate-rust` | opt-in |
@@ -821,6 +833,7 @@ check serves every language.
 | `go-package-size` | `package-size-rust` | opt-in |
 | `parameter-object` | `parameter-object-rust` | opt-in |
 | `rust-file-size` | same name | default |
+| `remove-setting-method-rust` | same name | default |
 | `syntax-rules-rust` | same name | default |
 | `comment-quality-rust` | same name | default |
 | `duplicate-code-fuzzy` | same name | opt-in |
@@ -841,17 +854,21 @@ check serves every language.
 | `extract-superclass-rust` | same name | opt-in |
 | `parameter-object-rust` | same name | opt-in |
 | `pull-up-method-rust` | same name | opt-in |
-| `isp-fat-interface` | same name | not yet available |
-| `single-call-site-delegation` | same name | not yet available |
-| `remove-middle-man` | same name | not yet available |
-| `remove-setting-method` | same name | not yet available |
-| `feature-envy` | same name | not yet available |
+| `isp-fat-interface` | `isp-fat-interface-rust` | default |
+| `single-call-site-delegation` | `single-call-site-delegation-rust` | default |
+| `remove-middle-man` | `remove-middle-man-rust` | default |
+| `remove-setting-method` | `remove-setting-method-rust` | default |
+| `feature-envy` | `feature-envy-rust` | default |
 | `unreferenced-private-symbol` | (no Rust equivalent) | not yet available |
 | `go-package-focus` | (no Rust equivalent) | not yet available |
 | `primitive-obsession-rust` | same name | opt-in |
 | `file-complexity-rust` | same name | default |
 | `sentinel-return-rust` | same name | opt-in |
 | `rust-ignored-error` | same name | default |
+| `feature-envy-rust` | same name | default |
+| `remove-middle-man-rust` | same name | default |
+| `isp-fat-interface-rust` | same name | default |
+| `single-call-site-delegation-rust` | same name | default |
 | `rust-error-context` | same name | opt-in |
 | `split-loop-rust` | same name | opt-in |
 | `test-no-assertion-rust` | same name | opt-in |
@@ -906,7 +923,7 @@ its `impl` is matched when its name is unique.
 | `extract_superclass.rs` | Fires only under `extract-superclass-rust`; `extract-superclass` filters to `.go`. |
 | `architecture_checks.rs` (`lcom`) | Inert: filters methods to `.go`. |
 | `feature_envy.rs`, `extract_class.rs`, `encapsulate_variable.rs`, `go_package_focus.rs`, `split_sim/sections.rs` | Inert: each selects Go files or packages first. |
-| `remove_setting_method.rs` | Skips `.rs` explicitly; Rust has no call edges to vet a setter's callers. |
+| `remove_setting_method.rs` | The Go checker skips `.rs`: Rust has no call edges to vet a setter's callers. `remove-setting-method-rust` (`remove_setting_method/rust.rs`) reads the `.rs` sources itself, not `field_accesses`, and is on by default. |
 | `remove_subclass.rs`, `push_down_field.rs` | Inert: they need `Extends` edges between types. |
 | `arch_export.rs` | Fires: Rust exports now include `field_accesses`. |
 
@@ -916,12 +933,93 @@ read or written through `self`, 40 were recorded (recall 89%, bar 80%) and nothi
 (precision 40/40, bar 90%). The 5 misses are tuple fields (`self.0`, 3) and fields of a foreign type
 (`impl .. for euclid::Point2D`, 2), neither of which has a named local struct in the model.
 
+### Rust call edges
+
+The model records Rust call sites (`src/rust_calls.rs`) so `single-call-site-delegation-rust` can
+count callers: `f(x)`, `Type::f(x)`, `recv.f(x)`, and `name(` shapes inside macro arguments, `static`
+and `const` initializers. Resolution is by name only, the same heuristic Go and TypeScript use
+(`EdgeSource::Heuristic`), and a covered `architecture.scip` replaces the heuristic edges of the
+files it covers.
+
+| Consumer | Rust effect |
+|---|---|
+| `single_call_site_delegation.rs` | Fires as `single-call-site-delegation-rust`; the Go/TS check skips `.rs`. |
+| `unreferenced_symbols.rs`, `middle_man.rs` | Inert: they gate on `call_graph_supports`, which still excludes Rust. |
+| `feature_envy.rs`, `remove_setting_method.rs`, `go_package_focus.rs` | Inert: each selects Go files or skips `.rs`. |
+| `push_down_method.rs` | Inert: it needs `Extends` edges, which Rust does not have. |
+| `impact.rs`, `list_callers`, `list_callees` | Rust can now return heuristic edges without a SCIP artifact; they are name-resolved, not type-resolved. |
+
 <a id="what-changed"></a>
 
 ## What changed
 
-One dated entry per check promoted from opt-in to default, newest first. No promotions have
-happened yet.
+One dated entry per check turned on by default for Rust, newest first.
+
+### 2026-12-23: `single-call-site-delegation-rust` is now on by default for Rust (v0.1.34)
+
+- **What changed**: new check, on from its first release. It flags a private function or method
+  whose entire body forwards to one call and that has exactly one call site in the repo.
+- **Why**: owner decision 2026-12-23 (D6 reversal) with a hand-built positive and negative example
+  set and a corpus run; the numbers and the reasoning are in
+  [the false-positive doc](single-call-site-delegation-false-positives.md#rust).
+- **Turn it off**: `kibitzer check disable single-call-site-delegation-rust`, or a `!glob` in its `scope`.
+- **Promotion commit**: `feat(rust): add single-call-site-delegation-rust as a Rust default`.
+
+### 2026-12-23: `isp-fat-interface-rust` is now on by default for Rust (v0.1.34)
+
+- **What changed**: `isp-fat-interface-rust` is new and runs on every Rust run. It flags a trait with
+  at least 5 required methods that at least 3 functions take (as `&dyn Trait`, `Box<dyn Trait>`,
+  `impl Trait` or a bounded generic), where no caller uses more than half of them.
+- **Why**: owner decision of 2026-12-23: public corpora have been through code review, so zero
+  findings there is not evidence of a bad check. The case is hand-built examples (fires on the
+  defect shape, silent on idiomatic traits), 0 corpus findings after a forwarding guard that
+  removed 5 raw ones, and no demonstrated false-positive rate. Details and the limits of that
+  evidence: [isp-fat-interface-false-positives.md](isp-fat-interface-false-positives.md).
+- **Turn it off**: `kibitzer check disable isp-fat-interface-rust`, or a `!glob` in its `scope`.
+- **Promotion commit**: `feat(rust): add isp-fat-interface-rust and promote it to a Rust default`.
+
+### 2026-12-23: `feature-envy-rust` is now on by default for Rust (v0.1.34)
+
+- **What changed**: `feature-envy-rust` is new and runs on every Rust run; it never had an opt-in
+  period.
+- **Why**: owner decision of the same date (D6 reversal below). Hand-built positive and negative
+  examples, 0 findings on ripgrep, 39 findings on servo and deno (25 are one repeated shape in
+  deno `cli/lsp/tsc.rs`; the author read 10 of the other 14, not independent), and no demonstrated
+  false-positive problem (not a measured rate): [feature-envy-false-positives](feature-envy-false-positives.md).
+- **Turn it off**: `kibitzer check disable feature-envy-rust`, or a `!glob` in its `scope`.
+- **Promotion commit**: `feat(rust): promote feature-envy-rust to a Rust default`.
+
+### 2026-12-23: `remove-setting-method-rust` is now on by default for Rust (v0.1.34)
+
+- **What changed**: new check, on from its first release (it was never opt-in). It reports a
+  crate-private `set_<field>(&mut self, v)` whose whole body is `self.<field> = v` and whose only
+  callers are the type's constructors (`new`, `new_*`, `with_*`, `from_*`, `default`).
+- **Why**: owner decision 2026-12-23 that a public-corpus count is not the bar for a check whose
+  true positives are rare; the hand-built positive and negative examples, the corpus run
+  (0 findings on ripgrep, deno and servo, 7 candidate setters all correctly silent) and the
+  absence of any demonstrated false positive are recorded in
+  [remove-setting-method-false-positives.md](remove-setting-method-false-positives.md).
+  ADR-006's 30-finding sample was not applied.
+- **Turn it off**: `kibitzer check disable remove-setting-method-rust`, or a `!glob` in its `scope`.
+- **Promotion commit**: `feat(rust): add remove-setting-method-rust, on by default`.
+
+### 2026-12-23: `remove-middle-man-rust` is now on by default for Rust (v0.1.34)
+
+- **What changed**: `remove-middle-man-rust` is new and runs on every Rust run (it was never opt-in
+  first). Go and TS/JS `remove-middle-man` stays opt-in and unchanged.
+- **Why**: owner decision 2026-12-23 that public corpora have been through review, so low counts
+  there do not argue against a check. The evidence is hand-built positive and negative examples,
+  corpus triage and a false-positive rate that is not demonstrated bad; see
+  [remove-middle-man-false-positives.md](remove-middle-man-false-positives.md).
+- **Turn it off**: `kibitzer check disable remove-middle-man-rust`, or a `!glob` in its `scope`.
+- **Promotion commit**: `feat(rust): add remove-middle-man-rust as a Rust default`.
+
+### 2026-12-23: `go-encapsulate-variable` is now on by default for Rust (v0.1.34)
+
+- **What changed**: the check was `Planned-unapproved` for Rust; its Rust arm is new and runs on every Rust run.
+- **Why**: hand-built positive and negative examples, 11 corpus findings on ripgrep, servo and deno (7 plausible true, 4 false, none on ripgrep), and no demonstrated false-positive problem. Evidence and the owner's evidence rule are in [docs/go-encapsulate-variable-false-positives.md](go-encapsulate-variable-false-positives.md).
+- **Turn it off**: `kibitzer check disable go-encapsulate-variable`, or `// kibitzer:ignore encapsulate-variable -- <why>` at one write.
+- **Promotion commit**: `feat(rust): port go-encapsulate-variable and make it a Rust default`.
 
 Demoted on 2026-12-22, from default to opt-in, for missing ADR-006's bar (at least 30 sampled
 findings across 2 repos, Wilson 95% upper bound of 40% or less): `split-loop-rust`,
@@ -954,10 +1052,37 @@ Conventions:
 
 ## Decisions recorded
 
-- D6 (deferred checks), owner approval 2026-12-22: these 8 rows stay `Planned-unapproved`, with no
-  per-check issue: `go-encapsulate-variable`, `isp-fat-interface`, `single-call-site-delegation`,
+- D6 (deferred checks), owner approval 2026-12-22, reversed for `remove-middle-man` by owner
+  approval 2026-12-23 (built as `remove-middle-man-rust`, default-on, #228): these 8 rows stayed
+  `Planned-unapproved`, with no per-check issue: `go-encapsulate-variable`, `isp-fat-interface`, `single-call-site-delegation`,
   `remove-middle-man`, `remove-setting-method`, `feature-envy`, `affected` and
   `split-refactor-ops`. The approval is to leave them unbuilt, not to build them.
+  **Reversed 2026-12-23 (owner approval)** for the rows that have an open issue: build them, and
+  make each default-on where hand-built examples, honestly triaged corpus findings and a
+  not-demonstrably-bad false-positive rate support it. Public corpora have been through review,
+  so ADR-006's 30-finding sample is not required for these. `isp-fat-interface` is built
+  (#226) and is Supported via `isp-fat-interface-rust`.
+  `split-refactor-ops` is built (#233) and `Supported`; it needs no config, see "Rust modules" in
+  [refactor-tools.md](refactor-tools.md).
+  Reversed for `feature-envy` (owner approval 2026-12-23, issue #230): it is built as
+  `feature-envy-rust` and on by default, under the owner's promotion rule of the same date:
+  public corpora have been through review, so low counts there do not count against a check, and
+  the ADR-006 30-finding sample is not required. Evidence is hand-built positives and negatives,
+  honestly triaged corpus findings and a false-positive rate that is not shown to be bad
+  ([feature-envy-false-positives](feature-envy-false-positives.md)).
+  Reversed for `remove-setting-method` (owner approval 2026-12-23, issue #229): it is built as
+  `remove-setting-method-rust` and on by default; the other 7 rows are unchanged.
+  Reversed for `remove-middle-man` (owner approval 2026-12-23, issue #228): it is built as
+  `remove-middle-man-rust` and on by default; Go and TS/JS `remove-middle-man` stay opt-in.
+  **Reversed 2026-12-23 (owner approval):** build them, and make each default-on where the evidence
+  supports it. Public corpora such as ripgrep, servo and deno have been through code review, so a low
+  finding count there is not evidence of a bad check and ADR-006's 30-finding sample is not required.
+  The case is hand-built positive and negative examples, honestly triaged corpus findings, and a
+  false-positive rate that is not demonstrated bad. `go-encapsulate-variable` (#218) is built and now
+  `Supported`.
+  Reversed 2026-12-23 (owner approval): build them, on by default where the evidence supports it.
+  `single-call-site-delegation` is now `Supported` as `single-call-site-delegation-rust`, on by
+  default (see [What changed](#what-changed)).
   Reversed 2026-12-23 (owner approval): the deferred rows are to be built. `affected` is now
   `Supported` ([#232](https://github.com/tstapler/kibitzer/issues/232)).
 - D1 (umbrella issue `Rust check parity: tracking`): approved; the issue is

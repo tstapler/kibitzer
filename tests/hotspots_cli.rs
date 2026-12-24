@@ -27,6 +27,8 @@ fn top_level_hotspots_ranks_rust_files_like_architecture_hotspots() {
         let out = Command::new(env!("CARGO_BIN_EXE_kibitzer"))
             .args(args)
             .arg(repo.path())
+            // Keep the test out of the real `~/.cache/kibitzer/history`.
+            .env("KIBITZER_HISTORY_INDEX", "0")
             .output()
             .unwrap();
         assert!(out.status.success());

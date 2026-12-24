@@ -70,8 +70,8 @@ pub fn analyze(
     exclude_globs: &[String],
 ) -> Result<Vec<Hotspot>> {
     let toplevel = git_toplevel(path)?;
-    let commits = crate::change_coupling::git_log_commits(path, limit.min(MAX_LIMIT))?;
-    let revisions = crate::change_coupling::file_revisions(&commits);
+    let revisions =
+        crate::history_index::HistoryIndex::open(path)?.file_revisions(limit.min(MAX_LIMIT));
 
     // Scope to files under `path`, resolved (not just joined) so a tracked symlink or a
     // `..`-containing tracked path can't escape it — see `score_file`'s doc comment.

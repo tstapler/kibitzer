@@ -161,13 +161,30 @@ const ANCHOR_EXEMPT: &[(&str, &str)] = &[
         "whole-repo architecture check, reports a cluster of functions at its first member",
     ),
     (
+        "isp-fat-interface-rust",
+        "whole-repo architecture check, reports a trait at its declaration line",
+    ),
+    (
+        "single-call-site-delegation-rust",
+        "whole-repo architecture check needing a cross-function model, not a single-file fixture; \
+         end-to-end suppression is covered in tests/single_call_site_delegation_rust_cli.rs",
+    ),
+    (
         "go-encapsulate-variable",
         "whole-repo architecture check needing a two-package model, not a single-file fixture; \
          end-to-end suppression is covered in tests/encapsulate_variable_cli.rs",
     ),
     (
+        "remove-setting-method-rust",
+        "whole-repo architecture check over a repo's sources, not a single-file fixture",
+    ),
+    (
         "remove-subclass",
         "whole-repo architecture check needing a type-hierarchy model, not a single-file fixture",
+    ),
+    (
+        "remove-middle-man-rust",
+        "whole-repo architecture check needing a multi-method model, not a single-file fixture",
     ),
     (
         "extract-superclass",
@@ -196,6 +213,10 @@ const ANCHOR_EXEMPT: &[(&str, &str)] = &[
     (
         "pull-up-field",
         "whole-repo architecture check needing a type-hierarchy model, not a single-file fixture",
+    ),
+    (
+        "feature-envy-rust",
+        "whole-repo architecture check needing a field-access model, not a single-file fixture",
     ),
     (
         "go-type-switch-clustering",

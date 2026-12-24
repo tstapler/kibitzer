@@ -223,6 +223,7 @@ fn extractor_output_len(extractor: &str, repo: &TempRepo) -> Result<usize, Strin
             .map(|g| g.declarations.len())
             .map_err(|e| format!("{e:#}")),
         "type_edges" => Ok(model()?.type_edges.len()),
+        "rust_split_plan" => split_plan_edits(repo),
         "field_accesses" => Ok(model()?.field_accesses.len()),
         "cargo_manifest" => std::fs::read_to_string(repo.root().join("Cargo.toml"))
             .map(|text| {
@@ -231,8 +232,43 @@ fn extractor_output_len(extractor: &str, repo: &TempRepo) -> Result<usize, Strin
                     .map_or(0, |n| n.len())
             })
             .map_err(|e| format!("{e:#}")),
+        "cross_module_writes" => {
+            let repo = super::fixtures::encapsulate_variable_repo();
+            let model = crate::arch_model::build_model_from_files(
+                repo.root(),
+                repo.files(),
+                &crate::arch_model::PruneConfig::default(),
+            )
+            .map_err(|e| format!("model build failed: {e:#}"))?;
+            Ok(crate::encapsulate_variable_rust::cross_module_writes(&model).len())
+        }
         other => Err(format!("no extractor named `{other}` exists yet")),
     }
+}
+
+/// Edits the Rust `split_package` plan makes on the extractor repo (moves `A` out of `a.rs`).
+fn split_plan_edits(repo: &TempRepo) -> Result<usize, String> {
+    let model = crate::arch_model::build_model_from_files(
+        repo.root(),
+        repo.files(),
+        &crate::arch_model::PruneConfig::default(),
+    )
+    .map_err(|e| format!("model build failed: {e:#}"))?;
+    let package = model
+        .packages
+        .keys()
+        .find(|k| k.ends_with("::a"))
+        .ok_or("no module `a` in the Rust fixture model")?
+        .clone();
+    let file = crate::refactor_split_rust::module_file(&model, &package)
+        .ok_or("module `a` is not a single Rust file")?;
+    let partition = [crate::refactor_split::PartitionGroup {
+        name: "moved".into(),
+        symbols: vec!["A".into()],
+    }];
+    crate::refactor_split_rust::plan_edits(&model, repo.root(), &package, &file, &partition)
+        .map(|r| r.edits.len())
+        .map_err(|e| e.message)
 }
 
 fn check_reach(name: &str, table: Table, via: Reach, repo: &TempRepo) -> Result<(), String> {
@@ -546,36 +582,26 @@ fn hierarchy_rows_should_HaveNotApplicableReason_When_NoRustAnalogue() {
 }
 
 #[test]
-fn deferred_rows_should_BeFlaggedUnapproved_When_OwnerHasNotApprovedThem() {
-    for name in [
-        "go-encapsulate-variable",
-        "feature-envy",
-        "isp-fat-interface",
-        "single-call-site-delegation",
-        "remove-middle-man",
-        "remove-setting-method",
-        "split-refactor-ops",
-    ] {
-        let (_, r) = all_rows().find(|(_, r)| r.name == name).expect(name);
-        assert!(
-            matches!(
-                r.parity,
-                RustParity::Planned {
-                    needs_approval: true,
-                    ..
-                }
-            ),
-            "{name}"
-        );
-    }
-}
-
-#[test]
-fn rust_parity_rows_should_BePlanned_When_BehaviorLandsInLaterStories() {
-    let name = "split-refactor-ops";
-    let r = FEATURE_PARITY.iter().find(|r| r.name == name).expect(name);
-    assert!(matches!(r.parity, RustParity::Planned { .. }), "{name}");
-    assert!(DEFAULT_PARITY.iter().all(|d| d.name != name));
+fn split_refactor_ops_should_BeSupportedByDefault_When_RustPlansLand() {
+    let r = FEATURE_PARITY
+        .iter()
+        .find(|r| r.name == "split-refactor-ops")
+        .expect("row");
+    assert!(
+        matches!(
+            r.parity,
+            RustParity::Supported {
+                via: Reach::ExtractorEmits("rust_split_plan")
+            }
+        ),
+        "{:?}",
+        r.parity
+    );
+    assert!(
+        RUST_FIXTURES
+            .iter()
+            .any(|(n, _)| *n == "split-refactor-ops")
+    );
 }
 
 #[test]
@@ -1124,14 +1150,6 @@ fn label_for_should_FollowPrecedence_When_StatesCombine() {
         label_for("go-blank-imports", &disabled),
         Label::NotApplicable
     );
-    assert_eq!(
-        label_for("go-encapsulate-variable", &disabled),
-        Label::PlannedUnapproved
-    );
-    assert_eq!(
-        label_for("feature-envy", &disabled),
-        Label::PlannedUnapproved
-    );
     // A Supported check disabled by config is Disabled; opt-in too.
     assert_eq!(label_for("rust-file-size", &disabled), Label::Disabled);
     assert_eq!(label_for("import-cycles", &disabled), Label::Disabled);
@@ -1171,10 +1189,12 @@ fn status_for_should_AddSuffixesInFixedOrder_When_AllApply() {
 fn status_for_should_RenderDetailForms_When_RowIsNaOrPlanned() {
     let na = status_for("go-blank-imports", &state_of_none).render();
     assert!(na.starts_with("Not applicable for Rust (reason: "), "{na}");
-    let planned = status_for("go-encapsulate-variable", &state_of_none).render();
-    assert_eq!(planned, "Planned-unapproved (see #218)");
-    let un = status_for("feature-envy", &state_of_none).render();
-    assert_eq!(un, "Planned-unapproved (see #230)");
+    // No Planned check row remains, so the Planned detail form is checked on a literal row.
+    let planned = RustParity::Planned {
+        issue: "#232",
+        needs_approval: true,
+    };
+    assert_eq!(status_detail(Table::NonDefault, &planned), "(see #232)");
 }
 
 #[test]
@@ -1517,8 +1537,17 @@ fn promoted_tag_should_ReturnNone_When_CheckNotPromotedOrVersionMalformed() {
 }
 
 #[test]
-fn promoted_in_should_BeEmpty_When_NoCheckHasBeenPromoted() {
-    assert!(PROMOTED_IN.is_empty());
+fn promoted_in_should_MatchADocEntry_When_CheckHasBeenPromoted() {
+    for (name, tag) in PROMOTED_IN {
+        assert!(
+            DOC.contains(&format!("`{name}` is now on by default for Rust ({tag})")),
+            "{name} has no What-changed entry for {tag}"
+        );
+    }
+}
+
+#[test]
+fn promoted_in_should_BeNone_When_CheckWasNeverPromoted() {
     assert_eq!(promoted_in("rust-file-size"), None);
 }
 

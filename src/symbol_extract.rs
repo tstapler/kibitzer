@@ -617,10 +617,11 @@ fn classify_node(
 
     let id = build_id(package_path, parent.as_deref(), &name);
 
-    let delegating = if matches!(symbol_kind, SymbolKind::Function | SymbolKind::Method)
-        && call_graph_supports(language)
-    {
+    let is_fn = matches!(symbol_kind, SymbolKind::Function | SymbolKind::Method);
+    let delegating = if is_fn && call_graph_supports(language) {
         node.child_by_field_name("body").and_then(delegating_call)
+    } else if is_fn && language == Language::Rust {
+        crate::rust_calls::delegating_call(node, source)
     } else {
         None
     };
@@ -630,9 +631,15 @@ fn classify_node(
         && node
             .child_by_field_name("body")
             .is_some_and(is_single_literal_return);
-    let delegation_field = delegating
-        .filter(|_| symbol_kind == SymbolKind::Method)
-        .and_then(|call| delegation_field_from_call(node, call, language, source));
+    let delegation_field = if language == Language::Rust {
+        (symbol_kind == SymbolKind::Method)
+            .then(|| rust_delegation_field(node, source))
+            .flatten()
+    } else {
+        delegating
+            .filter(|_| symbol_kind == SymbolKind::Method)
+            .and_then(|call| delegation_field_from_call(node, call, language, source))
+    };
 
     let params = if matches!(symbol_kind, SymbolKind::Function | SymbolKind::Method) {
         extract_params(node, language, source)
@@ -1026,6 +1033,199 @@ fn delegation_field_from_call(
     Some(node_text(field, source).to_string())
 }
 
+/// The named `self` field a Rust method forwards its whole body to: `self.inner.foo(a, b)` in
+/// `fn foo(&self, a, b)` gives `Some("inner")`, also through `return`, a trailing `?` and
+/// `.await`. A pure forward only: the callee has the method's own name and receives exactly the
+/// method's own parameters, in order (optionally as `&x`, `&mut x` or `*x`). `None` for a deeper
+/// chain, a call chained off a call, a closure, extra or reordered arguments (`self.root.join("x")`,
+/// `self.api.bind(self.id, name)`), several statements, or a tuple field: a tuple newtype is the
+/// idiomatic way to hide or re-trait a type (Rust API guidelines C-NEWTYPE), not a middle man.
+fn rust_delegation_field(method: Node, source: &str) -> Option<String> {
+    let body = method.child_by_field_name("body")?;
+    let mut cursor = body.walk();
+    let mut stmts = body.named_children(&mut cursor).filter(|c| {
+        !matches!(
+            RustKind::of(*c),
+            RustKind::LineComment | RustKind::BlockComment
+        )
+    });
+    let mut expr = stmts.next()?;
+    if stmts.next().is_some() || contains_anonymous_function(expr) {
+        return None;
+    }
+    while matches!(
+        expr.kind(),
+        "expression_statement" | "return_expression" | "try_expression" | "await_expression"
+    ) {
+        expr = expr.named_child(0)?;
+    }
+    if RustKind::of(expr) != RustKind::CallExpression {
+        return None;
+    }
+    let callee = expr.child_by_field_name("function")?;
+    if RustKind::of(callee) != RustKind::FieldExpression {
+        return None;
+    }
+    let method_name = node_text(method.child_by_field_name("name")?, source);
+    if node_text(callee.child_by_field_name("field")?, source) != method_name {
+        return None;
+    }
+    let owner = callee.child_by_field_name("value")?;
+    if RustKind::of(owner) != RustKind::FieldExpression
+        || RustKind::of(owner.child_by_field_name("value")?) != RustKind::SelfValue
+    {
+        return None;
+    }
+    let field = node_text(owner.child_by_field_name("field")?, source);
+    if field.starts_with(|c: char| c.is_ascii_digit())
+        || !rust_args_forward_params(method, expr, source)
+        || rust_field_is_std_container(method, field, source)
+    {
+        return None;
+    }
+    Some(field.to_string())
+}
+
+/// Std containers a wrapper hides on purpose (`struct Stack { items: Vec<u8> }`): exposing the
+/// field to callers would break encapsulation, so forwarding to one is not a middle man.
+const STD_CONTAINER_TYPES: [&str; 10] = [
+    "Vec",
+    "VecDeque",
+    "HashMap",
+    "HashSet",
+    "BTreeMap",
+    "BTreeSet",
+    "BinaryHeap",
+    "String",
+    "PathBuf",
+    "OsString",
+];
+
+/// True when `field` of the struct that `method`'s impl block targets is declared (in the same
+/// file) with a std container type. An undeclared or cross-file struct is not exempted.
+fn rust_field_is_std_container(method: Node, field: &str, source: &str) -> bool {
+    let mut impl_node = method.parent();
+    while let Some(n) = impl_node {
+        if RustKind::of(n) == RustKind::ImplItem {
+            break;
+        }
+        impl_node = n.parent();
+    }
+    let Some(impl_node) = impl_node else {
+        return false;
+    };
+    let Some(target) = impl_node.child_by_field_name("type") else {
+        return false;
+    };
+    let target = rust_type_head(target, source);
+    RUST_STRUCT_FIELD_CONTAINERS.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        let map = cache.get_or_insert_with(|| {
+            let mut root = impl_node;
+            while let Some(p) = root.parent() {
+                root = p;
+            }
+            rust_struct_field_containers(root, source)
+        });
+        map.get(&(target.to_string(), field.to_string()))
+            .copied()
+            .unwrap_or(false)
+    })
+}
+
+thread_local! {
+    /// Per-file `(struct, field) -> is std container` map, built once on first use so each
+    /// forwarding method is an O(1) lookup instead of a whole-file AST walk. Reset by
+    /// `extract_symbols_for_file` before every file.
+    static RUST_STRUCT_FIELD_CONTAINERS: std::cell::RefCell<Option<std::collections::HashMap<(String, String), bool>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// One DFS over the file recording every named struct field's container-ness. The first
+/// declaration of a `(struct, field)` pair wins when a name repeats across modules.
+fn rust_struct_field_containers(
+    root: Node,
+    source: &str,
+) -> std::collections::HashMap<(String, String), bool> {
+    let mut map = std::collections::HashMap::new();
+    let mut stack = vec![root];
+    while let Some(n) = stack.pop() {
+        if RustKind::of(n) == RustKind::StructItem
+            && let Some(name) = n.child_by_field_name("name")
+            && let Some(body) = n.child_by_field_name("body")
+        {
+            let name = node_text(name, source);
+            let mut cursor = body.walk();
+            for decl in body.named_children(&mut cursor) {
+                if RustKind::of(decl) == RustKind::FieldDeclaration
+                    && let Some(fname) = decl.child_by_field_name("name")
+                    && let Some(ty) = decl.child_by_field_name("type")
+                {
+                    map.entry((name.to_string(), node_text(fname, source).to_string()))
+                        .or_insert_with(|| {
+                            STD_CONTAINER_TYPES.contains(&rust_type_head(ty, source))
+                        });
+                }
+            }
+        }
+        let mut cursor = n.walk();
+        stack.extend(n.named_children(&mut cursor));
+    }
+    map
+}
+
+/// Last path segment of a type, without generic arguments (`std::vec::Vec<u8>` gives `Vec`).
+fn rust_type_head<'a>(ty: Node, source: &'a str) -> &'a str {
+    match RustKind::of(ty) {
+        RustKind::GenericType => ty
+            .child_by_field_name("type")
+            .map_or("", |t| rust_type_head(t, source)),
+        RustKind::ScopedTypeIdentifier => ty
+            .child_by_field_name("name")
+            .map_or("", |t| node_text(t, source)),
+        _ => node_text(ty, source),
+    }
+}
+
+/// True when `call`'s arguments are exactly `method`'s non-`self` parameters, in order.
+fn rust_args_forward_params(method: Node, call: Node, source: &str) -> bool {
+    let mut params = Vec::new();
+    if let Some(list) = method.child_by_field_name("parameters") {
+        let mut cursor = list.walk();
+        for param in list.named_children(&mut cursor) {
+            if RustKind::of(param) != RustKind::Parameter {
+                continue;
+            }
+            let Some(pattern) = param.child_by_field_name("pattern") else {
+                return false;
+            };
+            params.push(node_text(pattern, source).trim_start_matches("mut ").trim());
+        }
+    }
+    let Some(args) = call.child_by_field_name("arguments") else {
+        return false;
+    };
+    let mut cursor = args.walk();
+    let forwarded: Vec<&str> = args
+        .named_children(&mut cursor)
+        .filter(|a| {
+            !matches!(
+                RustKind::of(*a),
+                RustKind::LineComment | RustKind::BlockComment
+            )
+        })
+        .map(|a| {
+            let text = node_text(a, source).trim();
+            let text = text
+                .strip_prefix("&mut ")
+                .or(text.strip_prefix('&'))
+                .unwrap_or(text);
+            text.strip_prefix('*').unwrap_or(text).trim()
+        })
+        .collect();
+    forwarded == params
+}
+
 /// Name of a Go method's receiver parameter (`s` in `func (s *S) Foo()`); `None` when the
 /// receiver is unnamed or blank (`_`).
 fn go_receiver_name<'s>(method: Node, source: &'s str) -> Option<&'s str> {
@@ -1075,6 +1275,7 @@ pub fn extract_symbols_for_file(
 ) -> Vec<SymbolNode> {
     let cfg = lang_symbol_config(language);
     let mut symbols = Vec::new();
+    RUST_STRUCT_FIELD_CONTAINERS.with(|c| *c.borrow_mut() = None);
     let prod = (language == Language::Rust)
         .then(|| RustProdContext::new(tree.root_node(), source.as_bytes()));
     walk(
@@ -1145,6 +1346,9 @@ pub(crate) fn function_value_names(
         }
     }
     let mut names = std::collections::HashSet::new();
+    if language == Language::Rust {
+        return crate::rust_calls::value_names(tree.root_node(), source);
+    }
     if call_graph_supports(language) {
         visit(tree.root_node(), source, &mut names);
     }
@@ -1179,6 +1383,14 @@ pub(crate) fn call_graph_supports(language: Language) -> bool {
     )
 }
 
+/// Languages whose call sites are extracted into `ArchModel::call_edges`: `call_graph_supports`
+/// plus Rust, whose edges only `single-call-site-delegation-rust` reads. Rust stays out of
+/// `call_graph_supports` so `unreferenced-private-symbol` and the `middle-man` family, which
+/// gate on it, keep skipping Rust.
+pub(crate) fn call_edges_supported(language: Language) -> bool {
+    call_graph_supports(language) || language == Language::Rust
+}
+
 /// Reads a `call_expression`'s target text: the bare identifier for `Foo()`, or the full
 /// qualified text for `pkg.Foo()`/`recv.Method()` — kept qualified (not trimmed to the
 /// last segment here) so `arch_model::resolve_call_edges` can itself tell a bare call
@@ -1187,7 +1399,10 @@ pub(crate) fn call_graph_supports(language: Language) -> bool {
 // this match arm unions Go's `selector_expression` and JS/TS's `member_expression`
 // vocabularies in one arm, which no single `<Lang>Kind` enum can express without a shared
 // trait; deliberately excluded per ADR-001's Option C — see ADR-001.
-fn callee_text_for(call: Node, source: &str) -> Option<String> {
+fn callee_text_for(language: Language, call: Node, source: &str) -> Option<String> {
+    if language == Language::Rust {
+        return crate::rust_calls::callee_text(call, source);
+    }
     let function = call.child_by_field_name("function")?;
     match function.kind() {
         "identifier" | "selector_expression" | "member_expression" => {
@@ -1231,6 +1446,10 @@ const ANONYMOUS_FUNCTION_KINDS: &[&str] = &[
     "function_expression",
     "function",
     "generator_function",
+    // Rust: a call in a `static`/`const` initializer or a module-level closure.
+    "closure_expression",
+    "const_item",
+    "static_item",
 ];
 
 /// Synthetic caller name prefix for a call in a module-level anonymous callback; the full id is
@@ -1281,7 +1500,7 @@ fn walk_calls(
         && let Some(caller_id) = current_caller
             .clone()
             .or_else(|| callback.map(module_level_caller))
-        && let Some(callee_text) = callee_text_for(node, ctx.source)
+        && let Some(callee_text) = callee_text_for(ctx.language, node, ctx.source)
     {
         out.push(RawCallSite {
             caller_id,
@@ -1290,6 +1509,28 @@ fn walk_calls(
             line: node.start_position().row + 1,
             name_at: callee_name_at(node, ctx.source),
         });
+    }
+
+    // A module-level item macro (`thread_local!`, `lazy_static!`) or `macro_rules!` body has no
+    // enclosing function or closure, so it gets its own synthetic caller.
+    if ctx.language == Language::Rust
+        && let Some(caller_id) = current_caller
+            .clone()
+            .or_else(|| callback.map(module_level_caller))
+            .or_else(|| {
+                matches!(node.kind(), "macro_invocation" | "macro_definition")
+                    .then(|| module_level_caller(node.start_byte()))
+            })
+    {
+        for (callee_text, line, column) in crate::rust_calls::macro_call_sites(node, ctx.source) {
+            out.push(RawCallSite {
+                caller_id: caller_id.clone(),
+                callee_text,
+                file: PathBuf::new(),
+                line,
+                name_at: (line, column),
+            });
+        }
     }
 
     let mut cursor = node.walk();
@@ -1309,7 +1550,7 @@ pub fn extract_call_sites_for_file(
     tree: &Tree,
     package_path: &str,
 ) -> Vec<RawCallSite> {
-    if !call_graph_supports(language) {
+    if !call_edges_supported(language) {
         return Vec::new();
     }
     let cfg = lang_symbol_config(language);
@@ -4221,11 +4462,67 @@ func f(int, string) {}
     }
 
     #[test]
-    fn is_pure_delegation_false_for_rust_even_with_a_single_call_body() {
-        // Rust isn't in `call_graph_supports` — `is_pure_delegation` must stay false
-        // regardless of body shape, since there's no call-graph signal to pair it with.
-        let symbols = extract(Language::Rust, "fn thin() {\n\thelper();\n}\n", "pkg");
-        assert!(!find_by_name(&symbols, "thin").is_pure_delegation);
+    fn is_pure_delegation_true_for_a_private_rust_fn_with_a_single_call_body() {
+        let symbols = extract(Language::Rust, "fn thin() {\n    helper();\n}\n", "pkg");
+        assert!(find_by_name(&symbols, "thin").is_pure_delegation);
+    }
+
+    #[test]
+    fn is_pure_delegation_false_for_rust_shapes_that_are_not_a_plain_forward() {
+        for src in [
+            "pub fn thin() { helper(); }",
+            "pub(crate) fn thin() { helper(); }",
+            "fn thin<T: Copy>(x: T) { helper(x); }",
+            "fn thin(x: impl Copy) { helper(x); }",
+            "unsafe fn thin() { helper(); }",
+            "fn thin() { helper(); other(); }",
+            "fn thin() -> Option<u8> { Some(1) }",
+            "fn thin() -> Result<u8, ()> { helper()?; Ok(1) }",
+            "fn thin() { v.iter().for_each(|x| helper(x)); }",
+            "#[no_mangle]\nfn thin() { helper(); }",
+            "#[test]\nfn thin() { helper(); }",
+            "fn main() { helper(); }",
+            "fn thin(s: &str) -> Option<&str> { s.lines().next() }",
+            "fn thin(x: u8) -> u8 { helper(x, 1) }",
+            "fn thin(x: u8) -> u8 { helper(make(x)) }",
+            "fn thin(x: u8) -> u8 { helper(LIMIT) }",
+            "fn thin(x: u8) -> u8 { helper(y) }",
+            "fn thin(&self) -> u8 { self.inner.helper() }",
+            "fn thin(x: u8) -> u8 { helper::<4>(x, 1) }",
+            "fn thin(&self) -> u8 { helper(&self.state) }",
+            "fn thin(x: u8) -> u8 { helper::<4>(x) }",
+            "fn thin(#[smi] x: u8) -> u8 { helper(x) }",
+            "#[op2]\nimpl S { fn thin(&self) -> u8 { helper() } }",
+        ] {
+            let wrapped = if src.contains("self") && !src.contains("impl S") {
+                format!("struct S;\nimpl S {{ {src} }}\n")
+            } else {
+                src.to_string()
+            };
+            let symbols = extract(Language::Rust, &wrapped, "pkg");
+            let name = if src.contains("fn main") {
+                "main"
+            } else {
+                "thin"
+            };
+            assert!(!find_by_name(&symbols, name).is_pure_delegation, "{src}");
+        }
+    }
+
+    #[test]
+    fn is_pure_delegation_true_for_rust_forms_a_reviewer_would_inline() {
+        for src in [
+            "fn thin() -> u8 { helper() }",
+            "fn thin() -> u8 { return helper(); }",
+            "fn thin(&self) -> u8 { self.other() }",
+            "#[inline]\nfn thin() -> u8 { Self::helper() }",
+            "fn thin() -> u8 { module::helper() }",
+            "fn thin(x: &u8, y: &mut u8) -> u8 { helper(x, &mut *y, *x) }",
+        ] {
+            let src = format!("struct S;\nimpl S {{ {src} }}\n");
+            let symbols = extract(Language::Rust, &src, "pkg");
+            assert!(find_by_name(&symbols, "thin").is_pure_delegation, "{src}");
+        }
     }
 
     // --- `delegation_field` (remove-middle-man checker's input) ---
@@ -4373,12 +4670,27 @@ func f(int, string) {}
     }
 
     #[test]
-    fn delegation_field_none_for_rust_even_with_a_field_call() {
+    fn delegation_field_set_for_a_rust_field_call_and_not_for_other_shapes() {
         let symbols = extract(
             Language::Rust,
-            "struct S { inner: T }\nimpl S {\n    fn foo(&self) { self.inner.foo(); }\n}\n",
+            "struct S { inner: T }\nimpl S {\n    fn foo(&self) { self.inner.foo(); }\n    fn deep(&self) { self.inner.x.deep() }\n    fn two(&self) { self.inner.a(); self.inner.b() }\n    fn bare(&self) { helper() }\n    fn fwd(&self, a: u8, mut b: &str) -> u8 { self.inner.fwd(a, &b) }\n    fn renamed(&self) { self.inner.other() }\n    fn extra(&self, a: u8) { self.inner.extra(a, 1) }\n    fn swapped(&self, a: u8, b: u8) { self.inner.swapped(b, a) }\n}\nstruct N(T);\nimpl N {\n    fn foo(&self) { self.0.foo() }\n}\n",
             "pkg",
         );
-        assert_eq!(find_by_name(&symbols, "foo").delegation_field, None);
+        assert_eq!(
+            find_by_name(&symbols, "fwd").delegation_field.as_deref(),
+            Some("inner")
+        );
+        assert_eq!(
+            find_by_name(&symbols, "foo").delegation_field.as_deref(),
+            Some("inner")
+        );
+        for name in ["deep", "two", "bare", "renamed", "extra", "swapped"] {
+            assert_eq!(
+                find_by_name(&symbols, name).delegation_field,
+                None,
+                "{name}"
+            );
+        }
+        assert!(!find_by_name(&symbols, "foo").is_pure_delegation);
     }
 }
