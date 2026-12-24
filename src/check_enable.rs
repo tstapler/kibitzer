@@ -23,6 +23,8 @@ pub const EXIT_WRITE_FAILED: u8 = 4;
 
 const ALL_LANGUAGES_NOTE: &str =
     "this check is not Rust-specific: it also applies to other languages in this repo";
+const GOD_CLASS: &str = "god-class";
+const GOD_CLASS_GO_ENTRY: &str = r#"{"name":"god-class","architecture_checker":"god-class","severity":"advisory","triggers":["batch"]}"#;
 const MODEL_DISABLE_ROUTE: &str = "one name serves every language, so `check disable --rust` cannot do it; to turn it off for Rust alone add a scope entry such as \"!**/*.rs\" to the check in .kibitzer/inspect.json (a kibitzer:ignore comment does not apply to whole-repo checks), or run `kibitzer check disable <name>` (without --rust) to turn it off for every language (see docs/suppressing-checks.md)";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,6 +55,39 @@ impl Outcome {
             new_text: None,
             lines: vec![line],
             code,
+        }
+    }
+}
+
+/// Which languages a repo has source files for; only `god-class` (default entry scoped to
+/// `**/*.rs`, Go arm opt-in) needs it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RepoLangs {
+    pub go: bool,
+    pub rust: bool,
+}
+
+impl Default for RepoLangs {
+    /// Unknown repo: behave as the Rust-default case (no Go files known).
+    fn default() -> Self {
+        RepoLangs {
+            go: false,
+            rust: true,
+        }
+    }
+}
+
+impl RepoLangs {
+    fn detect(root: &Path) -> Self {
+        let files = crate::check::walk_and_collect_files(root).unwrap_or_default();
+        let has = |ext: &str| {
+            files
+                .iter()
+                .any(|f| f.extension().is_some_and(|e| e == ext))
+        };
+        RepoLangs {
+            go: has("go"),
+            rust: has("rs"),
         }
     }
 }
@@ -163,7 +198,19 @@ fn refusal(name: &str) -> Option<Outcome> {
 }
 
 /// Pure core of `enable`/`disable`: `text` is the current file content (`None` when absent).
+#[cfg(test)]
 pub fn plan(action: Action, name: &str, rust: bool, text: Option<&str>) -> Outcome {
+    plan_in(action, name, rust, text, RepoLangs::default())
+}
+
+/// [`plan`] with the repo's languages, which decide what `god-class` enable/disable writes.
+pub fn plan_in(
+    action: Action,
+    name: &str,
+    rust: bool,
+    text: Option<&str>,
+    langs: RepoLangs,
+) -> Outcome {
     let mut lines = Vec::new();
     let resolved = match resolve(name, action, rust, &mut lines) {
         Ok(r) => r,
@@ -184,8 +231,8 @@ pub fn plan(action: Action, name: &str, rust: bool, text: Option<&str>) -> Outco
         return out;
     }
     let outcome = match action {
-        Action::Enable => enable(&resolved, &mut map, &mut lines),
-        Action::Disable => disable(name, &resolved, rust, &mut map, &mut lines),
+        Action::Enable => enable(&resolved, &mut map, &mut lines, langs),
+        Action::Disable => disable(name, &resolved, rust, &mut map, &mut lines, langs),
     };
     match outcome {
         Step::Refuse(out) => out,
@@ -200,7 +247,15 @@ enum Step {
     Refuse(Outcome),
 }
 
-fn enable(name: &str, map: &mut Map<String, Value>, lines: &mut Vec<String>) -> Step {
+fn enable(
+    name: &str,
+    map: &mut Map<String, Value>,
+    lines: &mut Vec<String>,
+    langs: RepoLangs,
+) -> Step {
+    if name == GOD_CLASS {
+        return enable_god_class(map, lines, langs);
+    }
     let shared = is_shared_model_check(name);
     let disabled = names_in(map, "disabled");
     match coverage_for(name) {
@@ -239,18 +294,155 @@ fn enable(name: &str, map: &mut Map<String, Value>, lines: &mut Vec<String>) -> 
     Step::Write
 }
 
+/// `god-class` is on by default for Rust only; the Go arm is opt-in via an unscoped entry (an
+/// entry replaces the scoped default by name, so it keeps Rust on too).
+fn enable_god_class(
+    map: &mut Map<String, Value>,
+    lines: &mut Vec<String>,
+    langs: RepoLangs,
+) -> Step {
+    let was_disabled = remove_name(map, "disabled", GOD_CLASS);
+    let prefix = if was_disabled {
+        "god-class: enabled (removed from \"disabled\")"
+    } else {
+        "god-class"
+    };
+    if has_check(map, GOD_CLASS) {
+        if god_class_entry_is_inert(map) {
+            lines.push(format!(
+                "{prefix}: the explicit \"god-class\" entry has no \"architecture_checker\" (or \"command\"), so it is inert and reports nothing; add \"architecture_checker\": \"god-class\" to it"
+            ));
+        } else {
+            lines.push(format!(
+                "{prefix}: an explicit \"checks\" entry decides which languages report (Rust and Go when it has no scope)"
+            ));
+        }
+        return if was_disabled {
+            Step::Write
+        } else {
+            Step::NoOp
+        };
+    }
+    if langs.go {
+        let entry = serde_json::from_str(GOD_CLASS_GO_ENTRY).unwrap_or(Value::Null);
+        let Some(arr) = map
+            .entry("checks")
+            .or_insert_with(|| json!([]))
+            .as_array_mut()
+        else {
+            return Step::Refuse(Outcome::fail(
+                EXIT_UNREADABLE,
+                "\"checks\" is not an array".to_string(),
+            ));
+        };
+        arr.push(entry);
+        lines.push(format!(
+            "{prefix}: the Rust arm is on by default; this repo has .go files, so added an unscoped \"checks\" entry to opt the Go arm in too"
+        ));
+        return Step::Write;
+    }
+    lines.push(format!(
+        "{prefix}: the Rust arm is on by default; the Go arm is opt-in and this repo has no .go files, so nothing to add (to opt in anyway, add to \"checks\": {GOD_CLASS_GO_ENTRY})"
+    ));
+    if was_disabled {
+        Step::Write
+    } else {
+        Step::NoOp
+    }
+}
+
+/// True when every `god-class` entry has neither `architecture_checker` nor `command`, so the
+/// entry replaces the default by name yet runs nothing.
+fn god_class_entry_is_inert(map: &Map<String, Value>) -> bool {
+    map.get("checks")
+        .and_then(Value::as_array)
+        .is_some_and(|a| {
+            a.iter()
+                .filter(|c| c["name"] == GOD_CLASS)
+                .all(|c| c.get("architecture_checker").is_none() && c.get("command").is_none())
+        })
+}
+
+/// Removes every `name` from the string array `key`; true when something was removed.
+fn remove_name(map: &mut Map<String, Value>, key: &str, name: &str) -> bool {
+    let Some(arr) = map.get_mut(key).and_then(Value::as_array_mut) else {
+        return false;
+    };
+    let before = arr.len();
+    arr.retain(|d| d != name);
+    arr.len() != before
+}
+
+/// A local `god-class` entry survives `disabled` (entries overlay after defaults are dropped),
+/// so disabling must remove it too; on a Go-only repo the Rust default has no files, so writing
+/// `disabled` would be a silent no-op.
+fn disable_god_class(
+    map: &mut Map<String, Value>,
+    lines: &mut Vec<String>,
+    langs: RepoLangs,
+) -> Step {
+    let removed_entry = map
+        .get_mut("checks")
+        .and_then(Value::as_array_mut)
+        .is_some_and(|arr| {
+            let before = arr.len();
+            arr.retain(|c| c["name"] != GOD_CLASS);
+            arr.len() != before
+        });
+    if langs.go && !langs.rust {
+        if removed_entry {
+            lines.push("god-class: disabled (removed the explicit \"checks\" entry; the default entry is Rust-only and this repo has no .rs files)".to_string());
+            return Step::Write;
+        }
+        lines.push("god-class: already off here: the default entry is Rust-only, this repo has no .rs files, and the Go arm is opt-in with no entry".to_string());
+        return Step::NoOp;
+    }
+    let Some(disabled) = map
+        .entry("disabled")
+        .or_insert_with(|| json!([]))
+        .as_array_mut()
+    else {
+        return Step::Refuse(Outcome::fail(
+            EXIT_UNREADABLE,
+            "\"disabled\" is not an array".to_string(),
+        ));
+    };
+    let newly = !disabled.iter().any(|d| d == GOD_CLASS);
+    if newly {
+        disabled.push(Value::String(GOD_CLASS.to_string()));
+    }
+    match (newly, removed_entry) {
+        (false, false) => {
+            lines.push("god-class: already disabled".to_string());
+            Step::NoOp
+        }
+        (true, false) => {
+            lines.push("god-class: disabled (added to \"disabled\")".to_string());
+            Step::Write
+        }
+        (_, true) => {
+            lines.push("god-class: disabled (added to \"disabled\" and removed the explicit \"checks\" entry, which would otherwise keep it on)".to_string());
+            Step::Write
+        }
+    }
+}
+
 fn disable(
     typed: &str,
     name: &str,
     rust: bool,
     map: &mut Map<String, Value>,
     lines: &mut Vec<String>,
+    langs: RepoLangs,
 ) -> Step {
     if rust && is_shared_model_check(name) {
         return Step::Refuse(Outcome::fail(
             EXIT_REFUSED,
             format!("{name}: {MODEL_DISABLE_ROUTE}"),
         ));
+    }
+    if name == GOD_CLASS {
+        return disable_god_class(map, lines, langs);
     }
     if coverage_for(name) == Coverage::OptIn
         && !crate::config::default_checks()
@@ -297,6 +489,19 @@ pub fn target_path(cwd: &Path) -> PathBuf {
     crate::config::locate_config_path(cwd)
 }
 
+/// The repo directory a config file at `path` governs: the parent of its `.kibitzer`/`.claude`
+/// directory, or `cwd` when the path has no such parent.
+fn repo_root_of(path: &Path, cwd: &Path) -> PathBuf {
+    path.parent()
+        .filter(|d| {
+            d.file_name()
+                .is_some_and(|n| n == ".kibitzer" || n == ".claude")
+        })
+        .and_then(Path::parent)
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| cwd.to_path_buf())
+}
+
 /// Writes `text` over `path` via a same-directory temp file and `rename`, keeping the mode.
 pub fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
     use std::io::Write;
@@ -330,7 +535,12 @@ pub fn run(action: Action, name: &str, rust: bool, dry_run: bool, cwd: &Path) ->
             return EXIT_UNREADABLE;
         }
     };
-    let outcome = plan(action, name, rust, text.as_deref());
+    let langs = if name == GOD_CLASS || rust_sibling(name) == Some(GOD_CLASS) {
+        RepoLangs::detect(&repo_root_of(&path, cwd))
+    } else {
+        RepoLangs::default()
+    };
+    let outcome = plan_in(action, name, rust, text.as_deref(), langs);
     for line in &outcome.lines {
         println!("{line}");
     }
@@ -577,5 +787,198 @@ mod tests {
         assert!(write_atomic(&blocked, "x").is_err());
         assert!(blocked.join("sub").is_dir());
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    const GO: RepoLangs = RepoLangs {
+        go: true,
+        rust: false,
+    };
+    const RUST: RepoLangs = RepoLangs {
+        go: false,
+        rust: true,
+    };
+    const MIXED: RepoLangs = RepoLangs {
+        go: true,
+        rust: true,
+    };
+
+    fn effective(text: Option<&str>) -> crate::config::Config {
+        let local: crate::config::Config = text
+            .map(|t| serde_json::from_str(t).unwrap())
+            .unwrap_or_default();
+        crate::config::overlay_defaults_for_test(local)
+    }
+
+    fn god_scope(cfg: &crate::config::Config) -> Option<Vec<String>> {
+        cfg.checks
+            .iter()
+            .find(|c| c.name == "god-class")
+            .map(|c| c.scope.clone())
+    }
+
+    #[test]
+    fn enable_god_class_should_TellTheTruthAndWriteNothing_When_RepoIsRustOnly() {
+        let o = plan_in(Action::Enable, "god-class", false, None, RUST);
+        assert_eq!((o.code, o.new_text.is_none()), (EXIT_OK, true));
+        let said = o.lines.join("\n");
+        assert!(
+            said.contains("Rust arm is on by default") && said.contains("Go arm is opt-in"),
+            "{said}"
+        );
+        assert!(!said.contains("applies to other languages"), "{said}");
+    }
+
+    #[test]
+    fn enable_god_class_should_WriteGoOptIn_When_RepoIsGoOnly() {
+        let o = plan_in(Action::Enable, "god-class", false, None, GO);
+        let text = text_of(&o);
+        assert_eq!(god_scope(&effective(Some(text))), Some(vec![]));
+        let v: Value = serde_json::from_str(text).unwrap();
+        assert_eq!(v["checks"][0]["architecture_checker"], "god-class");
+        assert_eq!(v["checks"][0]["triggers"], json!(["batch"]));
+    }
+
+    #[test]
+    fn enable_god_class_should_KeepRustOn_When_RepoIsMixed() {
+        let o = plan_in(Action::Enable, "god-class", false, None, MIXED);
+        let cfg = effective(Some(text_of(&o)));
+        let scope = god_scope(&cfg).expect("entry");
+        assert!(
+            scope.is_empty(),
+            "an unscoped entry reaches .rs and .go: {scope:?}"
+        );
+    }
+
+    #[test]
+    fn enable_god_class_should_BeIdempotentAndKeepOtherEntries_When_RunTwice() {
+        let src = "{\"checks\": [{\"name\": \"mine\", \"command\": \"true\"}]}";
+        let first = plan_in(Action::Enable, "god-class", false, Some(src), GO);
+        let again = plan_in(
+            Action::Enable,
+            "god-class",
+            false,
+            Some(text_of(&first)),
+            GO,
+        );
+        assert_eq!((again.code, again.new_text.is_none()), (EXIT_OK, true));
+        let v: Value = serde_json::from_str(text_of(&first)).unwrap();
+        let names: Vec<&str> = v["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(names, ["mine", "god-class"]);
+    }
+
+    #[test]
+    fn enable_god_class_should_ReenableAndOptInGo_When_RunAfterDisable() {
+        let off = plan_in(Action::Disable, "god-class", false, None, MIXED);
+        assert!(text_of(&off).contains("\"disabled\""));
+        let on = plan_in(
+            Action::Enable,
+            "god-class",
+            false,
+            Some(text_of(&off)),
+            MIXED,
+        );
+        let cfg = effective(Some(text_of(&on)));
+        assert!(cfg.disabled.is_empty(), "{:?}", cfg.disabled);
+        assert_eq!(god_scope(&cfg), Some(vec![]));
+        let rust_back = plan_in(
+            Action::Enable,
+            "god-class",
+            false,
+            Some(text_of(&off)),
+            RUST,
+        );
+        let cfg = effective(Some(text_of(&rust_back)));
+        assert!(cfg.disabled.is_empty());
+        assert_eq!(god_scope(&cfg), Some(vec!["**/*.rs".to_string()]));
+    }
+
+    #[test]
+    fn disable_god_class_should_NotWriteANoOpDisabled_When_RepoIsGoOnly() {
+        let o = plan_in(Action::Disable, "god-class", false, None, GO);
+        assert_eq!((o.code, o.new_text.is_none()), (EXIT_OK, true));
+        assert!(o.lines.join("\n").contains("already off"), "{:?}", o.lines);
+    }
+
+    #[test]
+    fn disable_god_class_should_RemoveTheGoOptInEntry_When_RepoIsGoOnly() {
+        let on = plan_in(Action::Enable, "god-class", false, None, GO);
+        let off = plan_in(Action::Disable, "god-class", false, Some(text_of(&on)), GO);
+        let cfg = effective(Some(text_of(&off)));
+        assert_eq!(god_scope(&cfg), Some(vec!["**/*.rs".to_string()]));
+        assert!(!text_of(&off).contains("\"disabled\""), "{}", text_of(&off));
+    }
+
+    #[test]
+    fn disable_god_class_should_TurnItOffEverywhere_When_MixedRepoHasGoOptIn() {
+        let on = plan_in(Action::Enable, "god-class", false, None, MIXED);
+        let off = plan_in(
+            Action::Disable,
+            "god-class",
+            false,
+            Some(text_of(&on)),
+            MIXED,
+        );
+        assert_eq!(god_scope(&effective(Some(text_of(&off)))), None);
+    }
+
+    #[test]
+    fn disable_god_class_should_Disable_When_RepoIsRustOnly() {
+        let o = plan_in(Action::Disable, "god-class", false, None, RUST);
+        assert_eq!(god_scope(&effective(Some(text_of(&o)))), None);
+        let again = plan_in(Action::Disable, "god-class", false, Some(text_of(&o)), RUST);
+        assert_eq!(again.new_text, None);
+    }
+
+    #[test]
+    fn enable_god_class_should_RefuseAndWriteNothing_When_ChecksIsNotAnArray() {
+        let src = "{\"checks\":{\"a\":1}}";
+        let o = plan_in(Action::Enable, "god-class", false, Some(src), GO);
+        assert_eq!((o.code, o.new_text.is_none()), (EXIT_UNREADABLE, true));
+        assert!(o.lines.join("\n").contains("\"checks\" is not an array"));
+    }
+
+    #[test]
+    fn enable_god_class_should_SayInert_When_EntryLacksArchitectureChecker() {
+        let src = "{\"checks\":[{\"name\":\"god-class\",\"severity\":\"advisory\"}]}";
+        let o = plan_in(Action::Enable, "god-class", false, Some(src), RUST);
+        assert_eq!((o.code, o.new_text.is_none()), (EXIT_OK, true));
+        let said = o.lines.join("\n");
+        assert!(
+            said.contains("inert") && said.contains("\"architecture_checker\": \"god-class\""),
+            "{said}"
+        );
+        let ok = "{\"checks\":[{\"name\":\"god-class\",\"architecture_checker\":\"god-class\"}]}";
+        let o = plan_in(Action::Enable, "god-class", false, Some(ok), RUST);
+        assert!(!o.lines.join("\n").contains("inert"));
+    }
+
+    #[test]
+    fn enable_god_class_should_KeepEntryAndDropDisabled_When_BothPresent() {
+        let src = "{\"disabled\":[\"god-class\"],\"checks\":[{\"name\":\"god-class\",\"architecture_checker\":\"god-class\"}]}";
+        let o = plan_in(Action::Enable, "god-class", false, Some(src), GO);
+        let said = o.lines.join("\n");
+        assert!(
+            said.contains("removed from \"disabled\"")
+                && said.contains("explicit \"checks\" entry decides"),
+            "{said}"
+        );
+        let v: Value = serde_json::from_str(text_of(&o)).unwrap();
+        assert_eq!(v["disabled"], json!([]));
+        assert_eq!(v["checks"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn repo_root_of_should_UnderstandBothConfigDirs_When_PathHasOne() {
+        let cwd = Path::new("/cwd");
+        for dir in [".kibitzer", ".claude"] {
+            let p = PathBuf::from(format!("/r/{dir}/inspect.json"));
+            assert_eq!(repo_root_of(&p, cwd), PathBuf::from("/r"), "{dir}");
+        }
+        assert_eq!(repo_root_of(Path::new("/r/other/inspect.json"), cwd), cwd);
     }
 }
