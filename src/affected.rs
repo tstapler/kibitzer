@@ -696,7 +696,7 @@ fn repo_tracks_go_mod(repo_root: &Path, go_files: &[PathBuf]) -> bool {
     let encloses_cargo = |dir: &Path| {
         dir.ancestors()
             .take_while(|a| a.starts_with(repo_root))
-            .any(|a| a.join("Cargo.toml").is_file())
+            .any(|a| is_crate_dir(repo_root, a))
     };
     go_files.iter().any(|f| {
         let mut dir = f.parent();
@@ -708,6 +708,15 @@ fn repo_tracks_go_mod(repo_root: &Path, go_files: &[PathBuf]) -> bool {
         }
         false
     })
+}
+
+/// A dir holding a crate. A virtual-workspace root (`[workspace]` without `[package]`) is not a
+/// crate, so Go modules under it are real, not fixtures.
+fn is_crate_dir(repo_root: &Path, dir: &Path) -> bool {
+    let Ok(text) = std::fs::read_to_string(dir.join("Cargo.toml")) else {
+        return false;
+    };
+    dir != repo_root || text.contains("[package]")
 }
 
 /// Result for a repo with no Go project: only the Cargo crate graph applies.
@@ -1395,6 +1404,25 @@ mod tests {
         repo.commit_all("edit both");
         let got = packages(compute_affected(&repo.dir, &base, &AffectedConfig::default()).unwrap());
         assert_eq!(got, vec!["solo".to_string()]);
+    }
+
+    #[test]
+    fn auto_with_go_service_under_virtual_workspace_root_reports_go_packages() {
+        let repo = TempGitRepo::new("ws-root-go");
+        repo.write("Cargo.toml", "[workspace]\nmembers = [\"core\"]\n");
+        repo.write(
+            "core/Cargo.toml",
+            "[package]\nname = \"core\"\nversion = \"0.1.0\"\n",
+        );
+        repo.write("core/src/lib.rs", "pub fn f() {}\n");
+        repo.write("server/go.mod", "module example.com/srv\n\ngo 1.21\n");
+        repo.write("server/main.go", "package main\n");
+        repo.commit_all("init");
+        let base = repo.head_sha();
+        repo.write("server/main.go", "package main\n\nvar X = 1\n");
+        repo.commit_all("edit go");
+        let got = packages(compute_affected(&repo.dir, &base, &AffectedConfig::default()).unwrap());
+        assert_eq!(got, vec!["example.com/srv".to_string()]);
     }
 
     #[test]
