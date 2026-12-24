@@ -778,7 +778,8 @@ files: 22 bailed out (all on `Cargo.lock` or the workspace manifest), and the ot
 `cargo metadata` reverse-dependency oracle, with `fuzz` (outside the workspace, depends on
 `globset` by path) as the only difference, in 3 commits where kibitzer is the more complete.
 Gaps: module granularity inside a crate, `#[cfg]`/feature-gated dependencies (counted as
-always on), and `[workspace.dependencies]` renames are not modelled.
+always on), and path dependencies the lexical path normalisation cannot resolve (for example
+through a symlink). `[workspace.dependencies]` renames are modelled.
 
 ## Mapping table
 

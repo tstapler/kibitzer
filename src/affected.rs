@@ -696,7 +696,9 @@ fn repo_tracks_go_mod(repo_root: &Path, go_files: &[PathBuf]) -> bool {
     let encloses_cargo = |dir: &Path| {
         dir.ancestors()
             .take_while(|a| a.starts_with(repo_root))
-            .any(|a| is_crate_dir(repo_root, a))
+            .any(|a| {
+                is_crate_dir(repo_root, a) && (a != repo_root || under_fixture_dir(repo_root, dir))
+            })
     };
     go_files.iter().any(|f| {
         let mut dir = f.parent();
@@ -707,6 +709,18 @@ fn repo_tracks_go_mod(repo_root: &Path, go_files: &[PathBuf]) -> bool {
             dir = d.parent();
         }
         false
+    })
+}
+
+/// Whether `dir` sits under a conventional fixture directory. A root-package crate encloses every
+/// subdir, so only these names mark a nested Go module there as a fixture rather than a real one.
+fn under_fixture_dir(repo_root: &Path, dir: &Path) -> bool {
+    const FIXTURE_DIRS: [&str; 6] = [
+        "tests", "examples", "benches", "testdata", "fixtures", "fuzz",
+    ];
+    dir.strip_prefix(repo_root).is_ok_and(|rel| {
+        rel.components()
+            .any(|c| FIXTURE_DIRS.iter().any(|f| c.as_os_str() == *f))
     })
 }
 
@@ -1445,5 +1459,23 @@ mod tests {
             got.is_empty(),
             "go test $(...) must not get crate names: {got:?}"
         );
+    }
+
+    #[test]
+    fn auto_with_go_service_under_root_package_crate_reports_go_packages() {
+        let repo = TempGitRepo::new("root-pkg-go");
+        repo.write(
+            "Cargo.toml",
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+        );
+        repo.write("src/lib.rs", "pub fn f() {}\n");
+        repo.write("server/go.mod", "module example.com/srv\n\ngo 1.21\n");
+        repo.write("server/main.go", "package main\n");
+        repo.commit_all("init");
+        let base = repo.head_sha();
+        repo.write("server/main.go", "package main\n\nvar X = 1\n");
+        repo.commit_all("edit go");
+        let got = packages(compute_affected(&repo.dir, &base, &AffectedConfig::default()).unwrap());
+        assert_eq!(got, vec!["example.com/srv".to_string()]);
     }
 }
