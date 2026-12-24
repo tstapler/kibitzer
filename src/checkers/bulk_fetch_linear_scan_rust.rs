@@ -1,4 +1,4 @@
-//! `bulk-fetch-linear-scan-rust` (opt-in): Rust sibling of `go-bulk-fetch-linear-scan`. A
+//! `bulk-fetch-linear-scan-rust`: Rust sibling of `go-bulk-fetch-linear-scan`. A
 //! `list*`/`get_all*`/`find_all*`/`fetch_all*`/`load_all*` result searched for one element that
 //! matches a function parameter. Backtest: docs/bulk-fetch-linear-scan-rust-false-positives.md.
 
