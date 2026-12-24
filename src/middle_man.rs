@@ -540,6 +540,32 @@ mod rust_tests {
     }
 
     #[test]
+    fn many_forwarding_structs_in_one_file_cost_no_more_than_non_forwarding_ones() {
+        let file = |tail: &str| {
+            let mut src = String::from("pub struct Inner;\n");
+            for i in 0..600 {
+                src.push_str(&format!(
+                    "pub struct S{i} {{ inner: Inner }}\nimpl S{i} {{\n    pub fn a(&self) -> u8 {{ self.inner.a(){tail} }}\n    pub fn b(&self) -> u8 {{ self.inner.b(){tail} }}\n    pub fn c(&self) -> u8 {{ self.inner.c(){tail} }}\n}}\n"
+                ));
+            }
+            src
+        };
+        let timed = |src: &str| {
+            let start = std::time::Instant::now();
+            let found = run(src);
+            (found.len(), start.elapsed())
+        };
+        let (_, baseline) = timed(&file(" + 1"));
+        let (flagged, forwarding) = timed(&file(""));
+        assert_eq!(flagged, 600);
+        // A per-method whole-file AST walk made this 10x+ slower than the baseline.
+        assert!(
+            forwarding < baseline * 3 + std::time::Duration::from_millis(500),
+            "forwarding {forwarding:?} vs baseline {baseline:?}"
+        );
+    }
+
+    #[test]
     fn fires_through_return_try_and_await_forms() {
         let methods = "    pub fn a(&self) -> u8 { return self.inner.a(); }\n    pub fn b(&self) -> Result<u8, E> { self.inner.b()? }\n    pub async fn c(&self) -> u8 { self.inner.c().await }\n    pub fn d(&self, x: u8, y: u8) -> u8 { self.inner.d(x, y) }\n";
         assert_eq!(run(&facade("Facade", methods)).len(), 1);

@@ -1112,33 +1112,60 @@ fn rust_field_is_std_container(method: Node, field: &str, source: &str) -> bool 
         return false;
     };
     let target = rust_type_head(target, source);
-    let mut root = impl_node;
-    while let Some(p) = root.parent() {
-        root = p;
-    }
+    RUST_STRUCT_FIELD_CONTAINERS.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        let map = cache.get_or_insert_with(|| {
+            let mut root = impl_node;
+            while let Some(p) = root.parent() {
+                root = p;
+            }
+            rust_struct_field_containers(root, source)
+        });
+        map.get(&(target.to_string(), field.to_string()))
+            .copied()
+            .unwrap_or(false)
+    })
+}
+
+thread_local! {
+    /// Per-file `(struct, field) -> is std container` map, built once on first use so each
+    /// forwarding method is an O(1) lookup instead of a whole-file AST walk. Reset by
+    /// `extract_symbols_for_file` before every file.
+    static RUST_STRUCT_FIELD_CONTAINERS: std::cell::RefCell<Option<std::collections::HashMap<(String, String), bool>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// One DFS over the file recording every named struct field's container-ness. The first
+/// declaration of a `(struct, field)` pair wins when a name repeats across modules.
+fn rust_struct_field_containers(
+    root: Node,
+    source: &str,
+) -> std::collections::HashMap<(String, String), bool> {
+    let mut map = std::collections::HashMap::new();
     let mut stack = vec![root];
     while let Some(n) = stack.pop() {
         if n.kind() == "struct_item"
-            && n.child_by_field_name("name")
-                .is_some_and(|name| node_text(name, source) == target)
+            && let Some(name) = n.child_by_field_name("name")
             && let Some(body) = n.child_by_field_name("body")
         {
+            let name = node_text(name, source);
             let mut cursor = body.walk();
             for decl in body.named_children(&mut cursor) {
                 if decl.kind() == "field_declaration"
-                    && decl
-                        .child_by_field_name("name")
-                        .is_some_and(|name| node_text(name, source) == field)
+                    && let Some(fname) = decl.child_by_field_name("name")
                     && let Some(ty) = decl.child_by_field_name("type")
                 {
-                    return STD_CONTAINER_TYPES.contains(&rust_type_head(ty, source));
+                    map.entry((name.to_string(), node_text(fname, source).to_string()))
+                        .or_insert_with(|| {
+                            STD_CONTAINER_TYPES.contains(&rust_type_head(ty, source))
+                        });
                 }
             }
         }
         let mut cursor = n.walk();
         stack.extend(n.named_children(&mut cursor));
     }
-    false
+    map
 }
 
 /// Last path segment of a type, without generic arguments (`std::vec::Vec<u8>` gives `Vec`).
@@ -1237,6 +1264,7 @@ pub fn extract_symbols_for_file(
 ) -> Vec<SymbolNode> {
     let cfg = lang_symbol_config(language);
     let mut symbols = Vec::new();
+    RUST_STRUCT_FIELD_CONTAINERS.with(|c| *c.borrow_mut() = None);
     let prod = (language == Language::Rust)
         .then(|| RustProdContext::new(tree.root_node(), source.as_bytes()));
     walk(
