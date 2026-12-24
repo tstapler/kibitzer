@@ -1,0 +1,10 @@
+{
+  "checker": "syntax-rules-python",
+  "mode": "native",
+  "target": "code.py",
+  "smell": "Introduce Parameter Object",
+  "expect": "quiet",
+  "rule": "long-parameter-list",
+  "twin_of": "syntax-rules-python__long-parameter-list__04",
+  "why": "The 6 parameters are grouped into a single AccountForm object."
+}

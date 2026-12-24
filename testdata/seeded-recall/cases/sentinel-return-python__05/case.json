@@ -1,0 +1,9 @@
+{
+  "checker": "sentinel-return-python",
+  "mode": "native",
+  "target": "code.py",
+  "smell": "Replace Error Code with Exception",
+  "expect": "fire",
+  "severity": "subtle",
+  "why": "A narrow catch returns null for an expected failure while other errors propagate."
+}

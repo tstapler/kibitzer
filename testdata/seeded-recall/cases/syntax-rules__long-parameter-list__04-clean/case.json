@@ -1,0 +1,10 @@
+{
+  "checker": "syntax-rules",
+  "mode": "native",
+  "target": "code.go",
+  "smell": "Introduce Parameter Object",
+  "expect": "quiet",
+  "rule": "long-parameter-list",
+  "twin_of": "syntax-rules__long-parameter-list__04",
+  "why": "Series and Style objects group the data and presentation parameters."
+}

@@ -1,0 +1,10 @@
+{
+  "checker": "syntax-rules",
+  "mode": "native",
+  "target": "case.go",
+  "smell": "extract-variable",
+  "expect": "fire",
+  "rule": "extract-variable",
+  "severity": "blatant",
+  "why": "deeply nested call and field expression used inline several times in a condition and body"
+}

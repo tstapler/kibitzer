@@ -1,0 +1,9 @@
+{
+  "checker": "go-type-switch-density",
+  "mode": "native",
+  "target": "main.go",
+  "smell": "Replace Conditional with Polymorphism (type-code switch)",
+  "expect": "fire",
+  "severity": "blatant",
+  "why": "A 12-case type switch over expression node types is the classic growing type-code branch."
+}

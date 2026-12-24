@@ -1,0 +1,9 @@
+{
+  "checker": "extract-superclass",
+  "mode": "architecture",
+  "target": ".",
+  "smell": "Extract Superclass (shared embedded base)",
+  "expect": "fire",
+  "severity": "moderate",
+  "why": "CSVImport and XMLImport repeat status/progress fields and Start/Progress/Done."
+}

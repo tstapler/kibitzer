@@ -1,0 +1,9 @@
+{
+  "checker": "primitive-obsession",
+  "mode": "native",
+  "target": "main.go",
+  "smell": "Replace Primitive with Object / Introduce Parameter Object",
+  "expect": "fire",
+  "severity": "moderate",
+  "why": "Distance takes four adjacent float64 coordinates; latitude and longitude can be transposed without a compile error."
+}

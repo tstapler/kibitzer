@@ -1,0 +1,9 @@
+{
+  "checker": "push-down-field",
+  "mode": "architecture",
+  "target": ".",
+  "smell": "Push Down Field (base field used by only one embedder)",
+  "expect": "fire",
+  "severity": "subtle",
+  "why": "Product.ISBN used only by Book; Gadget and Shirt leave it empty."
+}

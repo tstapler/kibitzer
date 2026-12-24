@@ -1,0 +1,9 @@
+{
+  "checker": "sentinel-return-kotlin",
+  "mode": "native",
+  "target": "code.kt",
+  "smell": "Replace Error Code with Exception",
+  "expect": "fire",
+  "severity": "blatant",
+  "why": "A cell parser returns -1 on any parse error and the caller has to skip negatives."
+}

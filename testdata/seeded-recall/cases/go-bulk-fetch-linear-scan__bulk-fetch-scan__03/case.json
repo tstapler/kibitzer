@@ -1,0 +1,9 @@
+{
+  "checker": "go-bulk-fetch-linear-scan",
+  "mode": "native",
+  "target": "main.go",
+  "smell": "Replace Loop with keyed lookup (bulk fetch + linear scan)",
+  "expect": "fire",
+  "severity": "moderate",
+  "why": "Product price check loads FindAllProducts and scans for one SKU with a break."
+}

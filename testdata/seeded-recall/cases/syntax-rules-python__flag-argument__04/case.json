@@ -1,0 +1,10 @@
+{
+  "checker": "syntax-rules-python",
+  "mode": "native",
+  "target": "code.py",
+  "smell": "Remove Flag Argument",
+  "expect": "fire",
+  "rule": "flag-argument",
+  "severity": "subtle",
+  "why": "compute_payout takes a boolean `instant` that selects between two behaviours."
+}

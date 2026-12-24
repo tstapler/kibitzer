@@ -1,0 +1,9 @@
+{
+  "checker": "pull-up-field",
+  "mode": "architecture",
+  "target": ".",
+  "smell": "Pull Up Field (same field declared in sibling embedders)",
+  "expect": "quiet",
+  "twin_of": "pull-up-field__name-in-subtypes__01",
+  "why": "Clean twin after the textbook refactoring: Pull Up Field (same field declared in sibling embedders)"
+}

@@ -1,0 +1,9 @@
+{
+  "checker": "pull-up-field",
+  "mode": "architecture",
+  "target": ".",
+  "smell": "Pull Up Field (same field declared in sibling embedders)",
+  "expect": "fire",
+  "severity": "blatant",
+  "why": "Post, Comment and Reaction each declare CreatedAt and Author despite embedding Entry."
+}

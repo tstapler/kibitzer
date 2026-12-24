@@ -1,0 +1,9 @@
+{
+  "checker": "parameter-object",
+  "mode": "architecture",
+  "target": ".",
+  "smell": "Introduce Parameter Object (Data Clumps)",
+  "expect": "quiet",
+  "twin_of": "parameter-object__date-range-clump__01",
+  "why": "Clean twin after the textbook refactoring: Introduce Parameter Object (Data Clumps)"
+}

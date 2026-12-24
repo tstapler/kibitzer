@@ -1,0 +1,10 @@
+{
+  "checker": "syntax-rules",
+  "mode": "native",
+  "target": "case.go",
+  "smell": "replace-magic-literal",
+  "expect": "quiet",
+  "rule": "replace-magic-literal",
+  "twin_of": "syntax-rules__replace-magic-literal__01",
+  "why": "clean twin: shipping quote buries weight bands, rates and surcharge percentages as bare numbers - refactored"
+}

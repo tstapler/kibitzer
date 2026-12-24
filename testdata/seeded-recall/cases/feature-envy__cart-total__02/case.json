@@ -1,0 +1,9 @@
+{
+  "checker": "feature-envy",
+  "mode": "architecture",
+  "target": ".",
+  "smell": "Feature Envy (Move Method)",
+  "expect": "fire",
+  "severity": "blatant",
+  "why": "OrderPrinter computes totals purely from Cart's items, discount and tax fields."
+}

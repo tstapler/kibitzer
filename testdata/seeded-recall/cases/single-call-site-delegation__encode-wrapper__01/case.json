@@ -1,0 +1,9 @@
+{
+  "checker": "single-call-site-delegation",
+  "mode": "architecture",
+  "target": ".",
+  "smell": "Inline Function (single-call-site delegating wrapper)",
+  "expect": "fire",
+  "severity": "blatant",
+  "why": "encodeBody only forwards to json.Marshal and has exactly one caller."
+}

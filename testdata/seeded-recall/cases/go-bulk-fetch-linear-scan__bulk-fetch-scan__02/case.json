@@ -1,0 +1,9 @@
+{
+  "checker": "go-bulk-fetch-linear-scan",
+  "mode": "native",
+  "target": "main.go",
+  "smell": "Replace Loop with keyed lookup (bulk fetch + linear scan)",
+  "expect": "fire",
+  "severity": "blatant",
+  "why": "Order lookup loads GetAllOrders and walks it to find one order number."
+}

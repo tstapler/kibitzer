@@ -1,0 +1,10 @@
+{
+  "checker": "syntax-rules-java",
+  "mode": "native",
+  "target": "code.java",
+  "smell": "Remove Flag Argument",
+  "expect": "fire",
+  "rule": "flag-argument",
+  "severity": "moderate",
+  "why": "schedule_job takes a boolean `dry_run` that selects between two behaviours."
+}

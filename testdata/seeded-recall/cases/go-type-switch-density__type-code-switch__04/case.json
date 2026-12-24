@@ -1,0 +1,9 @@
+{
+  "checker": "go-type-switch-density",
+  "mode": "native",
+  "target": "main.go",
+  "smell": "Replace Conditional with Polymorphism (type-code switch)",
+  "expect": "fire",
+  "severity": "moderate",
+  "why": "Payment fee calculation switches over eight payment method types."
+}

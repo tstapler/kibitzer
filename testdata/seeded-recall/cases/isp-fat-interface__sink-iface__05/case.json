@@ -1,0 +1,9 @@
+{
+  "checker": "isp-fat-interface",
+  "mode": "architecture",
+  "target": ".",
+  "smell": "Interface Segregation (fat interface)",
+  "expect": "fire",
+  "severity": "subtle",
+  "why": "Exporter interface has 6 methods, but Run uses only Emit; mild bloat."
+}

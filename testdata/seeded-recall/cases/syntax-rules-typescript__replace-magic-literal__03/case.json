@@ -1,0 +1,10 @@
+{
+  "checker": "syntax-rules-typescript",
+  "mode": "native",
+  "target": "code.ts",
+  "smell": "Replace Magic Literal",
+  "expect": "fire",
+  "rule": "replace-magic-literal",
+  "severity": "moderate",
+  "why": "estimate_cloud_bill embeds 4 unexplained numeric literal(s) directly in arithmetic."
+}

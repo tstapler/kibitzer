@@ -1,0 +1,9 @@
+{
+  "checker": "single-call-site-delegation",
+  "mode": "architecture",
+  "target": ".",
+  "smell": "Inline Function (single-call-site delegating wrapper)",
+  "expect": "fire",
+  "severity": "subtle",
+  "why": "sendNotice calls mailer.Deliver with the same arguments; the only caller is Alert."
+}

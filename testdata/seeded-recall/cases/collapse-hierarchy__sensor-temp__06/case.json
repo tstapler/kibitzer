@@ -1,0 +1,10 @@
+{
+  "checker": "collapse-hierarchy",
+  "mode": "architecture",
+  "target": ".",
+  "smell": "Collapse Hierarchy (embedding type adds nothing to its embedded base)",
+  "expect": "fire",
+  "severity": "subtle",
+  "why": "TempSensor embeds Sensor and adds a single method that just calls the base.",
+  "excluded": "the subtype adds a unique method, so the hierarchy is not collapsible"
+}

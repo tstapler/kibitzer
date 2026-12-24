@@ -1,0 +1,9 @@
+{
+  "checker": "comment-quality-python",
+  "mode": "native",
+  "target": "code.py",
+  "smell": "Comments (what-not-why / dead code / marketing)",
+  "expect": "fire",
+  "severity": "moderate",
+  "why": "Every statement of a small loop is paraphrased by an adjacent comment."
+}

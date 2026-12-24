@@ -1,0 +1,9 @@
+{
+  "checker": "go-encapsulate-collection",
+  "mode": "native",
+  "target": "main.go",
+  "smell": "Encapsulate Collection",
+  "expect": "fire",
+  "severity": "blatant",
+  "why": "A map field is handed out directly by its getter with a separate Set method that is meant to be the only writer."
+}

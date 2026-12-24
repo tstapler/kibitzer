@@ -1,0 +1,9 @@
+{
+  "checker": "go-bulk-fetch-linear-scan",
+  "mode": "native",
+  "target": "main.go",
+  "smell": "Replace Loop with keyed lookup (bulk fetch + linear scan)",
+  "expect": "fire",
+  "severity": "subtle",
+  "why": "The scan uses a continue-style filter after a logging line, matching one email from a full account listing."
+}

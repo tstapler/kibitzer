@@ -1,0 +1,9 @@
+{
+  "checker": "go-bulk-fetch-linear-scan",
+  "mode": "native",
+  "target": "main.go",
+  "smell": "Replace Loop with keyed lookup (bulk fetch + linear scan)",
+  "expect": "fire",
+  "severity": "blatant",
+  "why": "FindUser fetches every user and scans for one ID instead of asking the store for that ID."
+}

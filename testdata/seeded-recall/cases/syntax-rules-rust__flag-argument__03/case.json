@@ -1,0 +1,10 @@
+{
+  "checker": "syntax-rules-rust",
+  "mode": "native",
+  "target": "code.rs",
+  "smell": "Remove Flag Argument",
+  "expect": "fire",
+  "rule": "flag-argument",
+  "severity": "moderate",
+  "why": "schedule_job takes a boolean `dry_run` that selects between two behaviours."
+}

@@ -1,0 +1,10 @@
+{
+  "checker": "sentinel-return-java",
+  "mode": "native",
+  "target": "Snapshots.java",
+  "smell": "Replace Error Code with Exception",
+  "expect": "fire",
+  "severity": "subtle",
+  "why": "A narrow catch returns null for an expected failure while other errors propagate.",
+  "excluded": "null return from `read` is an expected absence, not a swallowed error"
+}

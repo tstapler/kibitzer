@@ -1,0 +1,9 @@
+{
+  "checker": "remove-subclass",
+  "mode": "architecture",
+  "target": ".",
+  "smell": "Replace Subclass with Fields (embedding type differs only by constants)",
+  "expect": "fire",
+  "severity": "blatant",
+  "why": "Square, Rect and Tri each embed Shape and only supply a constant Kind and Sides."
+}

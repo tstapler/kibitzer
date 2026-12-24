@@ -1,0 +1,9 @@
+{
+  "checker": "go-encapsulate-collection",
+  "mode": "native",
+  "target": "main.go",
+  "smell": "Encapsulate Collection",
+  "expect": "fire",
+  "severity": "moderate",
+  "why": "A thread-safe registry returns its guarded map after unlocking, leaking the live map past the mutex."
+}

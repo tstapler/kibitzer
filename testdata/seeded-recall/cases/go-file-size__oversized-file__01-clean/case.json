@@ -1,0 +1,9 @@
+{
+  "checker": "go-file-size",
+  "mode": "native",
+  "target": "main.go",
+  "smell": "Extract Class / split oversized module",
+  "expect": "quiet",
+  "twin_of": "go-file-size__oversized-file__01",
+  "why": "Same kind of content kept to a small file."
+}

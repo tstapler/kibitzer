@@ -1,0 +1,9 @@
+{
+  "checker": "go-table-driven-test-candidate",
+  "mode": "native",
+  "target": "calc_test.go",
+  "smell": "Parameterize Test (table-driven)",
+  "expect": "fire",
+  "severity": "subtle",
+  "why": "Three rectangle tests construct a struct and run two assertions each; only the literals differ."
+}

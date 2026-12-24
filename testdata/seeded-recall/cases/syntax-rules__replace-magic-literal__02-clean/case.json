@@ -1,0 +1,10 @@
+{
+  "checker": "syntax-rules",
+  "mode": "native",
+  "target": "case.go",
+  "smell": "replace-magic-literal",
+  "expect": "quiet",
+  "rule": "replace-magic-literal",
+  "twin_of": "syntax-rules__replace-magic-literal__02",
+  "why": "clean twin: retry loop with unexplained attempt counts, delays and status codes - refactored"
+}

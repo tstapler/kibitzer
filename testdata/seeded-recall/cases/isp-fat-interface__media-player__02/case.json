@@ -1,0 +1,9 @@
+{
+  "checker": "isp-fat-interface",
+  "mode": "architecture",
+  "target": ".",
+  "smell": "Interface Segregation (fat interface)",
+  "expect": "fire",
+  "severity": "blatant",
+  "why": "Device interface bundles playback, recording, display and network methods; the speaker only plays."
+}

@@ -99,6 +99,49 @@ class RegressionTests(unittest.TestCase):
         self.assertEqual(self._run(still, "true_positive", True), 0)
 
 
+class RunnableCheckerTests(unittest.TestCase):
+    def _fake(self, directory, script):
+        path = Path(directory) / "fake-kibitzer"
+        path.write_text("#!/bin/sh\n" + script)
+        path.chmod(0o755)
+        return str(path)
+
+    def test_an_unregistered_checker_is_an_error_not_zero_findings(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fake = self._fake(tmp, "echo \"no architecture checker named 'x' registered\"; exit 1\n")
+            with self.assertRaises(SystemExit):
+                triage.run_checker(Path(tmp), "x", None, fake, "architecture")
+
+    def test_a_crashing_checker_is_an_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(SystemExit):
+                triage.run_checker(Path(tmp), "x", None, self._fake(tmp, "echo boom >&2; exit 2\n"), "architecture")
+
+    def test_exit_one_without_any_output_is_an_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(SystemExit):
+                triage.run_checker(Path(tmp), "x", None, self._fake(tmp, "exit 1\n"), "architecture")
+
+    def test_exit_one_with_findings_and_exit_zero_are_fine(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            found = self._fake(tmp, "echo 'a.go:3: [r] msg'; exit 1\n")
+            self.assertEqual(len(triage.run_checker(Path(tmp), "x", None, found, "architecture")), 1)
+            clean = self._fake(tmp, "exit 0\n")
+            self.assertEqual(triage.run_checker(Path(tmp), "x", None, clean, "architecture"), [])
+
+    def test_exit_one_with_header_before_findings_is_not_an_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fake = self._fake(tmp, "printf 'header\\na.go:3: [r] msg\\nb.go:4: [r] about no checker named x\\n'; exit 1\n")
+            self.assertEqual(len(triage.run_checker(Path(tmp), "x", None, fake, "architecture")), 2)
+
+    def test_an_unregistered_native_checker_is_an_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "a.go").write_text("package a\n")
+            fake = self._fake(tmp, "echo \"Error: no checker named 'x' registered\" >&2; exit 1\n")
+            with self.assertRaises(SystemExit):
+                triage.run_checker(Path(tmp), "x", "**/*.go", fake, "native")
+
+
 class GateTests(unittest.TestCase):
     def test_clopper_pearson_matches_the_documented_bar(self):
         # docs/arch-model-incremental.md: at n=32, 4 FP clears a 30% bar and 5 does not.

@@ -1,0 +1,10 @@
+{
+  "checker": "syntax-rules",
+  "mode": "native",
+  "target": "code.go",
+  "smell": "Remove Dead Code",
+  "expect": "fire",
+  "rule": "unreachable-code",
+  "severity": "moderate",
+  "why": "Statements after continue and break inside a loop body."
+}

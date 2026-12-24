@@ -1,0 +1,10 @@
+{
+  "checker": "syntax-rules-rust",
+  "mode": "native",
+  "target": "code.rs",
+  "smell": "Replace Magic Literal",
+  "expect": "quiet",
+  "rule": "replace-magic-literal",
+  "twin_of": "syntax-rules-rust__replace-magic-literal__04",
+  "why": "Every literal is a named constant whose name states its meaning."
+}

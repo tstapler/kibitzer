@@ -1,0 +1,9 @@
+{
+  "checker": "sentinel-return-java",
+  "mode": "native",
+  "target": "Ports.java",
+  "smell": "Replace Error Code with Exception",
+  "expect": "quiet",
+  "twin_of": "sentinel-return-java__01",
+  "why": "Failures raise a dedicated exception; callers no longer test a magic value."
+}

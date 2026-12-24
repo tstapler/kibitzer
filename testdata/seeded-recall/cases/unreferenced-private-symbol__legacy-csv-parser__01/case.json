@@ -1,0 +1,9 @@
+{
+  "checker": "unreferenced-private-symbol",
+  "mode": "architecture",
+  "target": ".",
+  "smell": "Dead Code (unreferenced unexported symbol)",
+  "expect": "fire",
+  "severity": "blatant",
+  "why": "A 20-line unexported parseLegacyCSV helper is never called anywhere in the module."
+}

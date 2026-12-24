@@ -1,0 +1,10 @@
+{
+  "checker": "syntax-rules-typescript",
+  "mode": "native",
+  "target": "code.ts",
+  "smell": "Remove Flag Argument",
+  "expect": "quiet",
+  "rule": "flag-argument",
+  "twin_of": "syntax-rules-typescript__flag-argument__04",
+  "why": "The boolean is gone; callers pick compute_payout_instant or compute_payout_standard."
+}

@@ -1,0 +1,9 @@
+{
+  "checker": "go-file-size",
+  "mode": "native",
+  "target": "main.go",
+  "smell": "Extract Class / split oversized module",
+  "expect": "fire",
+  "severity": "blatant",
+  "why": "A single file of about 1550 lines holding record types, validators and helpers for dozens of unrelated entities."
+}

@@ -1,0 +1,10 @@
+{
+  "checker": "syntax-rules-rust",
+  "mode": "native",
+  "target": "code.rs",
+  "smell": "Introduce Parameter Object",
+  "expect": "fire",
+  "rule": "long-parameter-list",
+  "severity": "moderate",
+  "why": "create_invoice takes 8 separate scalar parameters that always travel together."
+}

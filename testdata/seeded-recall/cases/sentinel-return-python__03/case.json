@@ -1,0 +1,9 @@
+{
+  "checker": "sentinel-return-python",
+  "mode": "native",
+  "target": "code.py",
+  "smell": "Replace Error Code with Exception",
+  "expect": "fire",
+  "severity": "moderate",
+  "why": "A settings loader logs the failure then returns null, pushing a null check onto every caller."
+}

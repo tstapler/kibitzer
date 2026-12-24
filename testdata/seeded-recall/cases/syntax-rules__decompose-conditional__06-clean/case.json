@@ -1,0 +1,10 @@
+{
+  "checker": "syntax-rules",
+  "mode": "native",
+  "target": "case.go",
+  "smell": "decompose-conditional",
+  "expect": "quiet",
+  "rule": "decompose-conditional",
+  "twin_of": "syntax-rules__decompose-conditional__06",
+  "why": "clean twin: if/else whose arms compute a fee two different ways with several statements each - refactored"
+}

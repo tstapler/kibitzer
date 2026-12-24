@@ -1,0 +1,10 @@
+{
+  "checker": "syntax-rules",
+  "mode": "native",
+  "target": "case.go",
+  "smell": "consolidate-conditional",
+  "expect": "fire",
+  "rule": "consolidate-conditional",
+  "severity": "blatant",
+  "why": "successive checks all skip the same file with the same continue"
+}

@@ -1,0 +1,10 @@
+{
+  "checker": "pull-up-constructor-body",
+  "mode": "architecture",
+  "target": ".",
+  "smell": "Pull Up Constructor Body (duplicated base initialisation in sibling constructors)",
+  "expect": "quiet",
+  "twin_of": "pull-up-constructor-body__ctor-event__06",
+  "why": "Clean twin after the textbook refactoring: Pull Up Constructor Body (duplicated base initialisation in sibling constructors)",
+  "excluded": "checker cannot fire on Go by documented design (no constructor keyword; docs/pull-up-constructor-body-false-positives.md)"
+}

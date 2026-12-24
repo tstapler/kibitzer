@@ -1,0 +1,9 @@
+{
+  "checker": "pull-up-method",
+  "mode": "architecture",
+  "target": ".",
+  "smell": "Pull Up Method (identical method in sibling embedders)",
+  "expect": "fire",
+  "severity": "blatant",
+  "why": "PDFReport and HTMLReport each define identical Title() and Footer() while embedding Report."
+}

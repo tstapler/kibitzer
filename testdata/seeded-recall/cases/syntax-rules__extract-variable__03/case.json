@@ -1,0 +1,10 @@
+{
+  "checker": "syntax-rules",
+  "mode": "native",
+  "target": "case.go",
+  "smell": "extract-variable",
+  "expect": "fire",
+  "rule": "extract-variable",
+  "severity": "moderate",
+  "why": "long boolean expression in an if mixes several comparisons without naming any part"
+}

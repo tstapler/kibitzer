@@ -1,0 +1,9 @@
+{
+  "checker": "sentinel-return-java",
+  "mode": "native",
+  "target": "Users.java",
+  "smell": "Replace Error Code with Exception",
+  "expect": "fire",
+  "severity": "moderate",
+  "why": "A user lookup logs a database error and returns null as if the user were simply absent."
+}

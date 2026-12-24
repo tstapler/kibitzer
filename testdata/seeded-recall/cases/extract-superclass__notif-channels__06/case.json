@@ -1,0 +1,9 @@
+{
+  "checker": "extract-superclass",
+  "mode": "architecture",
+  "target": ".",
+  "smell": "Extract Superclass (shared embedded base)",
+  "expect": "fire",
+  "severity": "subtle",
+  "why": "EmailChan and SMSChan share a retry counter, Enabled flag and Attempt(); sending differs."
+}

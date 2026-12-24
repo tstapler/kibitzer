@@ -1,0 +1,10 @@
+{
+  "checker": "syntax-rules",
+  "mode": "native",
+  "target": "case.go",
+  "smell": "extract-variable",
+  "expect": "quiet",
+  "rule": "extract-variable",
+  "twin_of": "syntax-rules__extract-variable__02",
+  "why": "clean twin: deeply nested call and field expression used inline several times in a condition and body - refactored"
+}

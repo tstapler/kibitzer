@@ -1,0 +1,10 @@
+{
+  "checker": "syntax-rules-rust",
+  "mode": "native",
+  "target": "code.rs",
+  "smell": "Introduce Parameter Object",
+  "expect": "fire",
+  "rule": "long-parameter-list",
+  "severity": "blatant",
+  "why": "book_shipment takes 11 separate scalar parameters that always travel together."
+}
