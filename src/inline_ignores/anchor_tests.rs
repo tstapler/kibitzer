@@ -179,6 +179,10 @@ const ANCHOR_EXEMPT: &[(&str, &str)] = &[
          end-to-end suppression is covered in tests/encapsulate_variable_cli.rs",
     ),
     (
+        "god-class",
+        "whole-repo architecture check over a repo's sources, reports a type at its declaration, not a single-file fixture",
+    ),
+    (
         "remove-setting-method-rust",
         "whole-repo architecture check over a repo's sources, not a single-file fixture",
     ),

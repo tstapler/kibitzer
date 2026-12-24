@@ -131,6 +131,11 @@ class RunCaseTests(unittest.TestCase):
         case_dir.mkdir(exist_ok=True)
         return {"checker": "c", "mode": "native", "target": "a.go", "dir": case_dir, "expect": "fire", **fields}
 
+    def test_output_on_exit_zero_is_not_a_finding(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            rules, error = recall.run_case(fake_binary(tmp, "echo 'a note'; exit 0\n"), self._spec(tmp))
+        self.assertEqual((rules, error), ([], None))
+
     def test_a_crash_code_is_an_error_not_a_miss(self):
         with tempfile.TemporaryDirectory() as tmp:
             for code in (2, 101, 139):

@@ -1,0 +1,313 @@
+#!/usr/bin/env python3
+"""Inject known smells into real corpus code and measure checker recall (docs/smell-injection.md).
+
+Complements scripts/seeded-recall.py: those cases are one author's idea of a smell, these start from
+code that real reviewers accepted. A mutation inserts one smell into one function of a gofmt'd Go
+file. A *hit* is a finding for the target rule located inside the mutated function, in a function
+that had no such finding before. A function that already carried the rule cannot show a gain, so
+that trial is counted as `saturated` and left out of the recall denominator.
+
+A `noop` mutation (a trailing comment on the header line) is the control: it must show 0 hits or the harness is counting
+something else.
+
+  inject-smells.py run --repos ~/code/github.com/etcd-io/etcd ... [--per-repo 40] [--seed 1]
+                       [--bin B] [--rules a,b] [--json OUT]
+"""
+import argparse
+import importlib.util
+import json
+import os
+import random
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from collections import defaultdict
+from pathlib import Path
+
+_spec = importlib.util.spec_from_file_location(
+    "seeded_recall", Path(__file__).with_name("seeded-recall.py"))
+recall = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(recall)
+
+CHECKER = "syntax-rules"
+# Params may not contain parentheses: a func-typed parameter would be cut at its first `)`.
+FUNC_RE = re.compile(r"^func (?:\([^)]*\) )?\w+\(([^()]*)\)([^{\n]*)\{$")
+FINDING_LINE_RE = re.compile(r"^.+?:(\d+): \[([^\]]+)\]")
+MIN_LINES, MAX_LINES = 30, 600
+GENERATED_RE = re.compile(r"^// Code generated .* DO NOT EDIT\.?$", re.M)
+SKIP_DIRS = {".git", "vendor", "testdata", "node_modules", "third_party"}
+HIT, MISS, SKIP, SATURATED = "hit", "miss", "skip", "saturated"
+NL = "\n"
+
+
+def top_level_funcs(lines):
+    """(header_idx, end_idx, params, tail) for single-line-header funcs ending at a column-0 `}`."""
+    out = []
+    for i, line in enumerate(lines):
+        m = FUNC_RE.match(line)
+        if not m or "..." in m.group(1):
+            continue
+        for j in range(i + 1, len(lines)):
+            if lines[j] == "}":
+                out.append((i, j, m.group(1), m.group(2).strip()))
+                break
+            if lines[j].startswith("func "):
+                break
+    return out
+
+
+def _with_body(lines, fn, prefix, suffix=""):
+    i, j, _, _ = fn
+    return NL.join(lines[: i + 1] + prefix.splitlines() + lines[i + 1: j] + suffix.splitlines() + lines[j:]) + NL
+
+
+def _add_params(lines, fn, extra):
+    i, _, params, _ = fn
+    sep = ", " if params.strip() else ""
+    header = lines[i].replace(f"({params})", f"({params}{sep}{extra})", 1)
+    return lines[:i] + [header] + lines[i + 1:]
+
+
+def _void_only(mutate):
+    """Return/branch mutations need a function with no results, or the inserted `return` is invalid."""
+    return lambda lines, fn: None if fn[3] else mutate(lines, fn)
+
+
+def m_noop(lines, fn):
+    """Trailing comment on the header: changes the bytes but not any line count, which length rules read."""
+    return NL.join(lines[: fn[0]] + [lines[fn[0]] + " // kibitzer-inject-noop"] + lines[fn[0] + 1:]) + NL
+
+
+def m_long_parameter_list(lines, fn):
+    return NL.join(_add_params(lines, fn, ", ".join(f"extra{k} int" for k in range(1, 8)))) + NL
+
+
+def m_flag_argument(lines, fn):
+    return _with_body(_add_params(lines, fn, "verbose bool"), fn, "if verbose {\n_ = 1\n} else {\n_ = 2\n}")
+
+
+def m_deep_nesting(lines, fn):
+    return _with_body(lines, fn, "if true {\n" * 6, "}\n" * 6)
+
+
+def m_long_function(lines, fn):
+    return _with_body(lines, fn, NL.join(f"_ = {k}" for k in range(1, 121)))
+
+
+def m_unreachable_code(lines, fn):
+    return _with_body(lines, fn, "return\n_ = 0")
+
+
+def m_replace_magic_literal(lines, fn):
+    return _with_body(lines, fn, "_ = 31536000\n_ = 31536000\n_ = 31536000")
+
+
+def m_consolidate_conditional(lines, fn):
+    return _with_body(lines, fn, "if 1 > 2 {\nreturn\n}\nif 3 > 4 {\nreturn\n}\nif 5 > 6 {\nreturn\n}")
+
+
+def m_decompose_conditional(lines, fn):
+    return _with_body(lines, fn, "if 1 < 2 && 3 < 4 || 5 < 6 && 7 < 8 || 9 < 10 && 11 < 12 {\n_ = 1\n}")
+
+
+def m_remove_control_flag(lines, fn):
+    return _with_body(lines, fn, "done := false\nfor !done {\ndone = true\n}")
+
+
+def m_extract_variable(lines, fn):
+    return _with_body(lines, fn, "if a(b(c(d(e(f(1)))))) > 0 {\n_ = 1\n}")
+
+
+MUTATIONS = {
+    "noop": m_noop,
+    "long-parameter-list": m_long_parameter_list,
+    "flag-argument": m_flag_argument,
+    "deep-nesting": m_deep_nesting,
+    "long-function": m_long_function,
+    "unreachable-code": _void_only(m_unreachable_code),
+    "replace-magic-literal": m_replace_magic_literal,
+    "consolidate-conditional": _void_only(m_consolidate_conditional),
+    "decompose-conditional": m_decompose_conditional,
+    "remove-control-flag": m_remove_control_flag,
+    "extract-variable": m_extract_variable,
+}
+
+
+def gofmt(source):
+    """Formatted source, or None if it does not parse."""
+    done = subprocess.run(["gofmt", "-e"], input=source, capture_output=True, text=True)
+    return done.stdout if done.returncode == 0 else None
+
+
+def findings(binary, source, scratch):
+    """([(line, rule)], None) for `source`, or (None, error)."""
+    target = Path(scratch) / "code.go"
+    target.write_text(source)
+    spec = {"checker": CHECKER, "mode": "native", "target": "code.go", "dir": str(scratch)}
+    stdout, err = recall.run_case_output(binary, spec)
+    if err:
+        return None, err
+    found = []
+    for line in stdout.splitlines():
+        m = FINDING_LINE_RE.match(line)
+        if m:
+            found.append((int(m.group(1)), m.group(2)))
+    return found, None
+
+
+def in_span(found, rule, lo, hi):
+    return [f for f in found if lo <= f[0] <= hi and (rule is None or f[1] == rule)]
+
+
+def candidate_files(repo, rng, count):
+    files = []
+    for root, dirs, names in os.walk(repo):
+        dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS)
+        files += [os.path.join(root, n) for n in sorted(names) if n.endswith(".go") and not n.endswith("_test.go")]
+    rng.shuffle(files)
+    picked = []
+    for path in files:
+        try:
+            text = Path(path).read_text(errors="replace")
+        except OSError:
+            continue
+        # The checker skips generated files for several rules, so they would only add false misses.
+        if GENERATED_RE.search(text) or not MIN_LINES <= len(text.splitlines()) <= MAX_LINES:
+            continue
+        picked.append(path)
+        if len(picked) == count:
+            break
+    return picked
+
+
+def judge(rule, before, after, span_before, span_after):
+    """Verdict for one mutated function given findings before and after."""
+    if rule == "noop":
+        return HIT if len(in_span(after, None, *span_after)) > len(in_span(before, None, *span_before)) else MISS
+    if in_span(before, rule, *span_before):
+        return SATURATED
+    return HIT if in_span(after, rule, *span_after) else MISS
+
+
+def run_trial(binary, rule, mutate, original, rng, scratch):
+    """-> (verdict, detail); verdict is hit/miss/skip/saturated/error."""
+    lines = original.splitlines()
+    funcs = top_level_funcs(lines)
+    rng.shuffle(funcs)
+    before, err = findings(binary, original, scratch)
+    if err:
+        return "error", err
+    for fn in funcs:
+        mutated = mutate(lines, fn)
+        formatted = gofmt(mutated) if mutated is not None else None
+        if formatted is None:
+            continue
+        after, err = findings(binary, formatted, scratch)
+        if err:
+            return "error", err
+        grown = len(formatted.splitlines()) - len(lines)
+        return judge(rule, before, after, (fn[0] + 1, fn[1] + 1), (fn[0] + 1, fn[1] + 1 + grown)), ""
+    return SKIP, "no applicable function"
+
+
+def trial_rng(seed, path, rule):
+    """Per (file, rule) stream so a run on a rule subset picks the same functions as a full run."""
+    return random.Random(f"{seed}:{path}:{rule}")
+
+
+def collect(binary, repos, rules, per_repo, seed):
+    stats = defaultdict(lambda: defaultdict(lambda: defaultdict(int)))
+    errors = []
+    with tempfile.TemporaryDirectory() as scratch:
+        for repo in repos:
+            for path in candidate_files(repo, random.Random(f"{seed}:{repo}"), per_repo):
+                formatted = gofmt(Path(path).read_text(errors="replace"))
+                if formatted is None:
+                    stats["_unparseable"][repo.name]["n"] += 1
+                    continue
+                for rule in rules:
+                    verdict, detail = run_trial(binary, rule, MUTATIONS[rule], formatted,
+                                                trial_rng(seed, path, rule), scratch)
+                    if verdict == "error":
+                        errors.append({"file": path, "rule": rule, "error": detail})
+                    else:
+                        stats[rule][repo.name][verdict] += 1
+    return stats, errors
+
+
+def summarise(stats, rules):
+    report = {}
+    for rule in rules:
+        total = defaultdict(int)
+        for counts in stats[rule].values():
+            for key, n in counts.items():
+                total[key] += n
+        hit, miss = total[HIT], total[MISS]
+        lo, hi = recall.wilson(hit, hit + miss) if hit + miss else (0.0, 1.0)
+        report[rule] = {"hit": hit, "miss": miss, "skip": total[SKIP], "saturated": total[SATURATED],
+                        "wilson_lo": lo, "wilson_hi": hi,
+                        "by_repo": {r: dict(c) for r, c in stats[rule].items()}}
+    return report
+
+
+def print_report(report):
+    for rule, r in report.items():
+        n = r["hit"] + r["miss"]
+        print(f"{rule:26} {r['hit']:4}/{n:<4} ({(r['hit'] / n if n else 0):4.0%})  "
+              f"95% {r['wilson_lo']:.2f}-{r['wilson_hi']:.2f}  skipped {r['skip']}  saturated {r['saturated']}")
+
+
+def resolve_inputs(args):
+    binary = shutil.which(args.bin) or args.bin
+    if not Path(binary).exists() or shutil.which("gofmt") is None:
+        sys.exit("need a kibitzer binary and gofmt on PATH")
+    repos = [Path(r).expanduser() for r in args.repos]
+    missing = [str(r) for r in repos if not r.is_dir()]
+    if missing:
+        sys.exit(f"repo path not found: {', '.join(missing)}")
+    rules = list(dict.fromkeys(args.rules.split(","))) if args.rules else list(MUTATIONS)
+    unknown = [r for r in rules if r not in MUTATIONS]
+    if unknown:
+        sys.exit(f"unknown mutation(s): {', '.join(unknown)}")
+    return str(Path(binary).resolve()), repos, rules
+
+
+def cmd_run(args):
+    binary, repos, rules = resolve_inputs(args)
+    stats, errors = collect(binary, repos, rules, args.per_repo, args.seed)
+    report = summarise(stats, rules)
+    print_report(report)
+    unparseable = sum(c["n"] for c in stats["_unparseable"].values())
+    if unparseable:
+        print(f"{unparseable} sampled file(s) were not valid Go for gofmt and were not measured")
+    for e in errors[:10]:
+        print(f"ERROR {e['rule']} {e['file']}: {e['error']}", file=sys.stderr)
+    if args.json:
+        Path(args.json).write_text(json.dumps({"errors": errors, "unparseable_files": unparseable, "rules": report}, indent=2))
+    unmeasured = [rule for rule, r in report.items() if not r["hit"] + r["miss"]]
+    if unmeasured:
+        print(f"no trials were measured for: {', '.join(unmeasured)} (no usable Go files, every trial "
+              "skipped or saturated, or a mutation that never yields valid Go)", file=sys.stderr)
+        return 2
+    return 2 if errors or report.get("noop", {}).get("hit", 0) else 0
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    run = sub.add_parser("run")
+    run.add_argument("--repos", nargs="+", required=True)
+    run.add_argument("--per-repo", type=int, default=40)
+    run.add_argument("--seed", type=int, default=1)
+    run.add_argument("--bin", default="kibitzer")
+    run.add_argument("--rules", help="comma-separated subset (default: all, including noop)")
+    run.add_argument("--json")
+    run.set_defaults(func=cmd_run)
+    args = ap.parse_args(argv)
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

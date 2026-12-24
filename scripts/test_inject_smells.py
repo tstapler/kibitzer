@@ -1,0 +1,277 @@
+#!/usr/bin/env python3
+"""Tests for scripts/inject-smells.py. Run: python3 -I scripts/test_inject_smells.py"""
+import contextlib
+import importlib.util
+import io
+import json
+import os
+import random
+import shutil
+import tempfile
+import unittest
+from pathlib import Path
+
+spec = importlib.util.spec_from_file_location("inject", Path(__file__).with_name("inject-smells.py"))
+inject = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(inject)
+
+GO = """package p
+
+func Add(a int, b int) int {
+\treturn a + b
+}
+
+func Log(msg string) {
+\tprintln(msg)
+}
+"""
+BIG = "package p\n\n" + "".join(f"func F{k}(a int) {{\n\tprintln(a)\n}}\n\n" for k in range(10))
+
+# Fake checker: reports `rule` at the line of the first line containing MARKER in code.go.
+FIND = ("n=$(grep -n '{marker}' code.go | head -1 | cut -d: -f1)\n"
+        "[ -n \"$n\" ] && {{ echo \"code.go:$n: [{rule}] m\"; exit 1; }}\nexit 0\n")
+
+
+def finder(marker, rule):
+    return FIND.format(marker=marker, rule=rule)
+
+
+def fake_binary(directory, script):
+    path = Path(directory) / "fake-kibitzer"
+    path.write_text("#!/bin/sh\n" + script)
+    path.chmod(0o755)
+    return str(path)
+
+
+def make_repo(root, name="repo"):
+    repo = Path(root) / name
+    repo.mkdir()
+    (repo / "a.go").write_text(BIG)
+    return repo
+
+
+def run_main(*argv):
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        try:
+            rc = inject.main(list(argv))
+        except SystemExit as exit_:
+            rc = exit_.code
+    return rc, out.getvalue(), err.getvalue()
+
+
+@unittest.skipIf(shutil.which("gofmt") is None, "gofmt not installed")
+class MutationTests(unittest.TestCase):
+    def funcs(self, source=GO):
+        return inject.top_level_funcs(source.splitlines())
+
+    def apply(self, name, fn_index=0, source=GO):
+        return inject.MUTATIONS[name](source.splitlines(), self.funcs(source)[fn_index])
+
+    def test_finds_top_level_functions_and_results(self):
+        self.assertEqual([(f[2], f[3]) for f in self.funcs()], [("a int, b int", "int"), ("msg string", "")])
+
+    def test_func_typed_and_variadic_parameters_are_not_targeted(self):
+        src = "package p\n\nfunc A(f func(int) error, n int) {\n}\n\nfunc B(a ...int) {\n}\n\nfunc C(x int) {\n}\n"
+        self.assertEqual([f[2] for f in self.funcs(src)], ["x int"])
+
+    def test_every_mutation_produces_parseable_go_or_declines(self):
+        for name in inject.MUTATIONS:
+            for idx in range(2):
+                out = self.apply(name, idx)
+                if out is not None:
+                    self.assertIsNotNone(inject.gofmt(out), f"{name} produced unparseable Go")
+
+    def test_noop_adds_only_a_comment(self):
+        out = self.apply("noop")
+        self.assertEqual(out.replace(" // kibitzer-inject-noop", ""), GO)
+        self.assertEqual(len(out.splitlines()), len(GO.splitlines()))
+
+    def test_mutation_strengths_are_pinned(self):
+        self.assertIn("extra7 int", self.apply("long-parameter-list"))
+        self.assertIn("verbose bool", self.apply("flag-argument"))
+        self.assertEqual(self.apply("deep-nesting").count("if true {"), 6)
+        self.assertGreaterEqual(self.apply("long-function").count("_ = "), 120)
+        self.assertEqual(self.apply("replace-magic-literal").count("_ = 31536000"), 3)
+        self.assertIn("for !done {", self.apply("remove-control-flag"))
+        self.assertIn("a(b(c(d(e(f(1))))))", self.apply("extract-variable"))
+
+    def test_return_mutations_decline_functions_with_results(self):
+        for name in ("unreachable-code", "consolidate-conditional"):
+            self.assertIsNone(self.apply(name, 0), name)
+            self.assertIsNotNone(self.apply(name, 1), name)
+
+
+@unittest.skipIf(shutil.which("gofmt") is None, "gofmt not installed")
+class TrialTests(unittest.TestCase):
+    def trial(self, script, rule="long-parameter-list", source=GO, seed=1):
+        with tempfile.TemporaryDirectory() as tmp:
+            binary = fake_binary(tmp, script)
+            return inject.run_trial(binary, rule, inject.MUTATIONS[rule], source, random.Random(seed), tmp)[0]
+
+    def test_new_finding_inside_the_mutated_function_is_a_hit(self):
+        self.assertEqual(self.trial(finder("extra7 int", "long-parameter-list")), "hit")
+
+    def test_a_function_that_already_had_the_rule_is_saturated_not_a_miss(self):
+        script = ("echo 'code.go:3: [long-parameter-list] m'; echo 'code.go:7: [long-parameter-list] m'; exit 1\n")
+        self.assertEqual(self.trial(script), "saturated")
+
+    def test_a_finding_in_a_different_function_is_a_miss(self):
+        script = "echo 'code.go:99: [long-parameter-list] m'; exit 1\n"
+        self.assertEqual(self.trial(script), "miss")
+
+    def test_a_different_rule_firing_is_a_miss(self):
+        self.assertEqual(self.trial(finder("extra7 int", "other-rule")), "miss")
+
+    def test_a_crash_on_the_original_is_an_error(self):
+        self.assertEqual(self.trial("echo boom >&2; exit 2\n"), "error")
+
+    def test_a_crash_on_the_mutated_file_is_an_error_not_a_miss(self):
+        script = "grep -q 'extra7 int' code.go && { echo boom >&2; exit 2; }\nexit 0\n"
+        self.assertEqual(self.trial(script), "error")
+
+    def test_noop_control_is_a_miss_for_a_deterministic_checker(self):
+        self.assertEqual(self.trial("echo 'code.go:3: [x] m'; exit 1\n", "noop"), "miss")
+
+    def test_noop_control_hits_when_the_comment_changes_the_findings(self):
+        self.assertEqual(self.trial(finder("kibitzer-inject-noop", "x"), "noop"), "hit")
+
+    def test_a_finding_in_the_adjacent_function_is_a_miss(self):
+        two = "package p\n\nfunc A(a int) {\n\tprintln(a)\n}\n\nfunc B(b int) {\n\tprintln(b)\n}\n"
+        script = "echo 'code.go:6: [long-parameter-list] m'; exit 1\n"
+        for seed in range(6):
+            self.assertEqual(self.trial(script, source=two, seed=seed), "miss")
+
+    def test_saturation_looks_at_the_function_before_it_grew(self):
+        before = [(40, "long-function")]
+        after = [(40, "long-function"), (10, "long-function")]
+        self.assertEqual(inject.judge("long-function", before, after, (3, 5), (3, 125)), "hit")
+        self.assertEqual(inject.judge("long-function", [(4, "long-function")], after, (3, 5), (3, 125)), "saturated")
+
+    def test_gofmt_rejects_unparseable_source(self):
+        self.assertIsNone(inject.gofmt("package p\nfunc {"))
+
+    def test_no_applicable_function_is_a_skip(self):
+        self.assertEqual(self.trial("exit 0\n", "flag-argument", "package p\n\nvar X = 1\n"), "skip")
+
+    def test_the_function_choice_depends_only_on_seed_file_and_rule(self):
+        a = inject.trial_rng(1, "x.go", "deep-nesting").random()
+        self.assertEqual(a, inject.trial_rng(1, "x.go", "deep-nesting").random())
+        self.assertNotEqual(a, inject.trial_rng(1, "x.go", "long-function").random())
+        self.assertNotEqual(a, inject.trial_rng(2, "x.go", "deep-nesting").random())
+
+
+@unittest.skipIf(shutil.which("gofmt") is None, "gofmt not installed")
+class RunTests(unittest.TestCase):
+    def run_cli(self, script, *extra, rules="long-parameter-list"):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = make_repo(tmp)
+            binary = fake_binary(tmp, script)
+            out_json = Path(tmp) / "out.json"
+            rc, out, err = run_main("run", "--repos", str(repo), "--bin", binary, "--per-repo", "5",
+                                    "--rules", rules, "--json", str(out_json), *extra)
+            data = json.loads(out_json.read_text()) if out_json.exists() else None
+            return rc, out, err, data
+
+    def test_a_healthy_run_exits_zero_and_writes_json(self):
+        rc, out, _, data = self.run_cli(finder("extra7 int", "long-parameter-list"))
+        self.assertEqual(rc, 0)
+        self.assertEqual(data["rules"]["long-parameter-list"]["hit"], 1)
+        self.assertIn("long-parameter-list", out)
+
+    def test_a_checker_error_exits_two(self):
+        rc, _, err, data = self.run_cli("echo boom >&2; exit 2\n")
+        self.assertEqual(rc, 2)
+        self.assertEqual(len(data["errors"]), 1)
+        self.assertIn("ERROR", err)
+
+    def test_an_error_alongside_measured_trials_still_exits_two(self):
+        script = "grep -q 'verbose bool' code.go && { echo boom >&2; exit 2; }\n" + finder("extra7 int", "long-parameter-list")
+        rc, _, _, data = self.run_cli(script, rules="long-parameter-list,flag-argument")
+        self.assertEqual(data["rules"]["long-parameter-list"]["hit"], 1)
+        self.assertEqual(len(data["errors"]), 1)
+        self.assertEqual(rc, 2)
+
+    def test_a_finding_on_a_line_the_mutation_added_counts_as_inside_the_function(self):
+        rc, _, _, data = self.run_cli(finder("_ = 120", "long-function"), rules="long-function")
+        self.assertEqual((rc, data["rules"]["long-function"]["hit"]), (0, 1))
+
+    def test_a_noop_hit_exits_two(self):
+        rc, _, _, _ = self.run_cli(finder("kibitzer-inject-noop", "x"), rules="noop")
+        self.assertEqual(rc, 2)
+
+    def test_a_rule_that_measured_nothing_exits_two_even_if_others_did(self):
+        original = inject.MUTATIONS["deep-nesting"]
+        inject.MUTATIONS["deep-nesting"] = lambda lines, fn: "package p\nfunc {\n"  # never valid Go
+        try:
+            rc, _, err, data = self.run_cli(finder("extra7 int", "long-parameter-list"),
+                                            rules="long-parameter-list,deep-nesting")
+        finally:
+            inject.MUTATIONS["deep-nesting"] = original
+        self.assertEqual(data["rules"]["long-parameter-list"]["hit"], 1)
+        self.assertEqual(rc, 2)
+        self.assertIn("deep-nesting", err)
+
+    def test_a_run_that_measures_nothing_exits_two(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "empty"
+            repo.mkdir()
+            rc, _, err = run_main("run", "--repos", str(repo), "--bin", fake_binary(tmp, "exit 0\n"))
+        self.assertEqual(rc, 2)
+        self.assertIn("no trials were measured", err)
+
+    def test_a_missing_repo_path_is_an_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            rc, _, _ = run_main("run", "--repos", f"{tmp}/nope", "--bin", fake_binary(tmp, "exit 0\n"))
+        self.assertIn("repo path not found", str(rc))
+
+    def test_a_relative_bin_path_works(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = make_repo(tmp)
+            fake_binary(tmp, finder("extra7 int", "long-parameter-list"))
+            cwd = os.getcwd()
+            os.chdir(tmp)
+            try:
+                rc, _, err = run_main("run", "--repos", str(repo), "--bin", "./fake-kibitzer",
+                                      "--per-repo", "5", "--rules", "long-parameter-list")
+            finally:
+                os.chdir(cwd)
+        self.assertEqual(rc, 0, err)
+
+    def test_a_repeated_rule_is_measured_once(self):
+        rc, _, _, data = self.run_cli(finder("extra7 int", "long-parameter-list"),
+                                      rules="long-parameter-list,long-parameter-list")
+        self.assertEqual((rc, data["rules"]["long-parameter-list"]["hit"]), (0, 1))
+
+    def test_unparseable_files_are_reported(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = make_repo(tmp)
+            (repo / "bad.go").write_text("package p\n" + "func {\n" * 40)
+            out_json = Path(tmp) / "o.json"
+            rc, out, _ = run_main("run", "--repos", str(repo), "--bin", fake_binary(tmp, "exit 0\n"),
+                                  "--per-repo", "5", "--rules", "long-parameter-list", "--json", str(out_json))
+            self.assertEqual(json.loads(out_json.read_text())["unparseable_files"], 1)
+            self.assertIn("not valid Go", out)
+
+    def test_unknown_mutation_is_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            rc, _, _ = run_main("run", "--repos", tmp, "--bin", fake_binary(tmp, "exit 0\n"), "--rules", "nope")
+        self.assertNotIn(rc, (0, None))
+
+    def test_candidate_files_filter_and_limit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "vendor").mkdir()
+            body = "package p\n" + "var X = 1\n" * 40
+            for rel in ("a.go", "b.go", "a_test.go", "vendor/v.go"):
+                (root / rel).write_text(body)
+            (root / "tiny.go").write_text("package p\n")
+            (root / "huge.go").write_text("package p\n" + "var X = 1\n" * (inject.MAX_LINES + 5))
+            (root / "gen.go").write_text("// Code generated by protoc. DO NOT EDIT.\n" + body)
+            self.assertEqual(sorted(Path(p).name for p in inject.candidate_files(root, random.Random(1), 10)),
+                             ["a.go", "b.go"])
+            self.assertEqual(len(inject.candidate_files(root, random.Random(1), 1)), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

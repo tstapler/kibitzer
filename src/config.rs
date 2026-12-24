@@ -1123,6 +1123,13 @@ fn rust_checks() -> Vec<Check> {
         whole_repo_check("remove-setting-method-rust", "remove-setting-method-rust"),
         whole_repo_check("remove-middle-man-rust", "remove-middle-man-rust"),
         whole_repo_check("isp-fat-interface-rust", "isp-fat-interface-rust"),
+        // Rust only: the scope drops the Go arm of the shared `god-class` name (its findings are
+        // anchored to `.go` files), which stays opt-in. Evidence:
+        // docs/god-class-false-positives.md.
+        Check {
+            scope: vec!["**/*.rs".to_string()],
+            ..whole_repo_check("god-class", "god-class")
+        },
         // On by default after the hand-built evidence in
         // docs/single-call-site-delegation-false-positives.md.
         Check {
@@ -1392,6 +1399,12 @@ fn overlay_local(defaults: Vec<Check>, local: Config) -> Config {
         unknown_keys: local.unknown_keys,
         source_path: local.source_path,
     }
+}
+
+/// The built-in defaults overlaid with `local`, as tests of config-editing commands need it.
+#[cfg(test)]
+pub(crate) fn overlay_defaults_for_test(local: Config) -> Config {
+    overlay_local(default_checks(), local)
 }
 
 /// Like `find_config`, but never returns "nothing to do": when no `.kibitzer/inspect.json`

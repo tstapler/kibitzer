@@ -424,7 +424,7 @@ fn non_default_parity_should_PassOnHead_When_TablesMatchRegistries() {
 #[test]
 fn non_default_parity_should_Pass_When_RowIsModelCheckOnlyInLookupModel() {
     let registered = non_default_registry();
-    for name in ["god-class", "lcom", "content-rules"] {
+    for name in ["dip-concrete-coupling", "lcom", "content-rules"] {
         assert!(
             registered.contains(name),
             "{name} must resolve via the registry union"

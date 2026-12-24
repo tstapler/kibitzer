@@ -24,6 +24,9 @@ A Rust project gets these checks with no configuration, because their scope incl
 - `single-call-site-delegation-rust`: a private function or method whose whole body forwards to one call and that has exactly one call site (`docs/single-call-site-delegation-false-positives.md`).
 - `api-compat-rust`: breaking changes to public Rust API between a file's base and edited version.
 - `feature-envy-rust`: a method that reads another struct's fields far more than its own (whole-repo, batch run; see [feature-envy-false-positives](feature-envy-false-positives.md)).
+- `god-class`: a struct whose inherent methods together exceed WMC 47, ATFD 5 and TCC 0.33
+  (`docs/god-class-false-positives.md`). Whole-repo, batch run; the default is scoped to `**/*.rs`,
+  so the Go arm of the same name (anchored to `.go` files) stays opt-in.
 - `bulk-fetch-linear-scan-rust`: a `list*`/`get_all*`/`fetch_all*` result searched with `.find`/`.position` (or a returning `for` loop) for one parameter match ([false-positive record](bulk-fetch-linear-scan-rust-false-positives.md)).
 - `remove-middle-man-rust`: a type whose inherent methods nearly all forward to one field
   (`docs/remove-middle-man-false-positives.md`). It is a whole-repo check, so it runs in batch
@@ -327,20 +330,6 @@ a module may import only later layers. Rust modules match by `::` segment.
 }
 ```
 
-#### `god-class`
-
-```json
-{
-  "checks": [
-    {
-      "name": "god-class",
-      "architecture_checker": "god-class",
-      "severity": "advisory"
-    }
-  ]
-}
-```
-
 #### `extract-superclass-rust`
 
 ```json
@@ -525,9 +514,9 @@ anything); `disabled` only when you never want the check.
 Whole-repo model checks cannot take `kibitzer:ignore` (a comment is reported as an unknown
 rule). The Rust opt-ins `parameter-object-rust`, `pull-up-method-rust` and
 `extract-superclass-rust` have their own names, so `kibitzer check disable <name>` turns off the
-Rust side alone. `god-class` keeps one name for every language, so Rust cannot be disabled
-independently of Go with `check disable --rust`; a `scope` entry such as `"!**/*.rs"` skips Rust
-(findings in excluded files are dropped). Details in `docs/suppressing-checks.md`, "Whole-repo
+Rust side alone. `god-class` keeps one name for every language and is on by default only for
+Rust: `kibitzer check disable god-class` turns it off, and a `scope` entry such as `"!**/*.rs"`
+skips Rust (findings in excluded files are dropped). Details in `docs/suppressing-checks.md`, "Whole-repo
 model checks and `scope`".
 
 ## Walkthrough
@@ -687,7 +676,6 @@ Registered checks that no default entry runs.
 | `content-rules` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `naming-rules` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `lcom` | Not applicable for Rust | (reason: Shared-field cohesion does not separate responsibilities in Rust data types, newtypes, handles and facade structs: 2 of 26 prototype findings on ripgrep, deno and servo were worth acting on.) | n/a |
-| `god-class` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `extract-superclass-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `parameter-object-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `pull-up-method-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
@@ -748,6 +736,7 @@ nothing. A shallow clone has no churn to rank.
 | `remove-middle-man-rust` | Supported |  | n/a |
 | `isp-fat-interface-rust` | Supported |  | n/a |
 | `single-call-site-delegation-rust` | Supported |  | n/a |
+| `god-class` | Supported |  | n/a |
 | `rust-error-context` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `split-loop-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `test-no-assertion-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
@@ -816,7 +805,6 @@ check serves every language.
 | `content-rules` | same name | opt-in |
 | `naming-rules` | same name | opt-in |
 | `lcom` | (no Rust equivalent) | not yet available |
-| `god-class` | same name | opt-in |
 | `extract-superclass-rust` | same name | opt-in |
 | `parameter-object-rust` | same name | opt-in |
 | `pull-up-method-rust` | same name | opt-in |
@@ -835,6 +823,7 @@ check serves every language.
 | `remove-middle-man-rust` | same name | default |
 | `isp-fat-interface-rust` | same name | default |
 | `single-call-site-delegation-rust` | same name | default |
+| `god-class` | same name | default |
 | `rust-error-context` | same name | opt-in |
 | `split-loop-rust` | same name | opt-in |
 | `test-no-assertion-rust` | same name | opt-in |
@@ -885,7 +874,7 @@ its `impl` is matched when its name is unique.
 
 | Consumer | Rust effect |
 |---|---|
-| `god_class.rs` | Fires, through the Rust arm (opt-in). |
+| `god_class.rs` | Fires, through the Rust arm (on by default, scoped to `**/*.rs`). |
 | `extract_superclass.rs` | Fires only under `extract-superclass-rust`; `extract-superclass` filters to `.go`. |
 | `architecture_checks.rs` (`lcom`) | Inert: filters methods to `.go`. |
 | `feature_envy.rs`, `extract_class.rs`, `encapsulate_variable.rs`, `go_package_focus.rs`, `split_sim/sections.rs` | Inert: each selects Go files or packages first. |
@@ -920,6 +909,20 @@ files it covers.
 ## What changed
 
 One dated entry per check turned on by default for Rust, newest first.
+
+### 2026-12-24: `god-class` is now on by default for Rust (v0.1.35)
+
+- **What changed**: `god-class` runs on every Rust run, scoped to `**/*.rs`. It flags a struct whose
+  inherent methods exceed WMC 47, ATFD 5 and TCC 0.33 together. The Go arm of the same name stays
+  opt-in (its findings are anchored to `.go` files, which the default's `**/*.rs` scope drops, also
+  in a mixed repo). Enums and fieldless structs are not judged (TCC is 0 by construction for
+  them); tuple structs are. It finds types that read many fields of other structs plus a few huge
+  state objects, not god classes in general: ATFD silences about 88% of large, low-cohesion types,
+  and private or `pub(crate)` methods are invisible.
+- **Why**: owner approval 2026-12-24 (the 30-finding bar is waived: open-source corpora have had
+  their defects removed in review). Hand-built examples, the corpus triage and the limits of that
+  evidence: [god-class-false-positives.md](god-class-false-positives.md#rust).
+- **Turn it off**: `kibitzer check disable god-class`, or a `!glob` in its `scope`.
 
 ### 2026-12-24: `bulk-fetch-linear-scan-rust` is now on by default for Rust (v0.1.35)
 
