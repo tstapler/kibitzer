@@ -31,10 +31,12 @@ _spec = importlib.util.spec_from_file_location(
 recall = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(recall)
 
-CHECKER = "syntax-rules"
+SYNTAX_RULES = "syntax-rules"
 # Params may not contain parentheses: a func-typed parameter would be cut at its first `)`.
 FUNC_RE = re.compile(r"^func (?:\([^)]*\) )?\w+\(([^()]*)\)([^{\n]*)\{$")
 FINDING_LINE_RE = re.compile(r"^.+?:(\d+): \[([^\]]+)\]")
+# The go-* checkers print `path:line: message` with no `[rule]`; their rule is the checker name.
+PLAIN_FINDING_RE = re.compile(r"^.+?:(\d+): \S")
 MIN_LINES, MAX_LINES = 30, 600
 GENERATED_RE = re.compile(r"^// Code generated .* DO NOT EDIT\.?$", re.M)
 SKIP_DIRS = {".git", "vendor", "testdata", "node_modules", "third_party"}
@@ -120,6 +122,30 @@ def m_extract_variable(lines, fn):
     return _with_body(lines, fn, "if a(b(c(d(e(f(1)))))) > 0 {\n_ = 1\n}")
 
 
+def m_go_ignored_error(lines, fn):
+    return _with_body(lines, fn, "injected, _ := injectedLookup(1)\n_ = injected")
+
+
+def m_go_error_context(lines, fn):
+    """The checker stays silent unless the file shows a wrapping convention (two %w sites), so add two,
+    on other names so the passthrough is not treated as already wrapped."""
+    wraps = "\n".join(f'_ = fmt.Errorf("injected: %w", injectedCause{k})' for k in (1, 2))
+    return _with_body(lines, fn, f"{wraps}\nif injectedErr != nil {{\nreturn injectedErr\n}}")
+
+
+def m_go_type_switch_density(lines, fn):
+    cases = "".join(f"case {t}:\n_ = injected\n" for t in ("int", "string", "bool", "float64", "[]byte"))
+    return _with_body(lines, fn, f"switch injected := anything.(type) {{\n{cases}}}")
+
+
+def m_go_blank_imports(lines, fn):
+    """File-level: a blank import with no comment, right after the package clause."""
+    at = next((k for k, line in enumerate(lines) if line.startswith("package ")), None)
+    if at is None:
+        return None
+    return NL.join(lines[: at + 1] + ["", 'import _ "net/http/pprof"'] + lines[at + 1:]) + NL
+
+
 MUTATIONS = {
     "noop": m_noop,
     "long-parameter-list": m_long_parameter_list,
@@ -132,7 +158,15 @@ MUTATIONS = {
     "decompose-conditional": m_decompose_conditional,
     "remove-control-flag": m_remove_control_flag,
     "extract-variable": m_extract_variable,
+    "go-ignored-error": m_go_ignored_error,
+    "go-error-context": m_go_error_context,
+    "go-type-switch-density": m_go_type_switch_density,
+    "go-blank-imports": m_go_blank_imports,
 }
+# Mutations whose rule belongs to another checker; everything else is a syntax-rules rule.
+CHECKER_FOR = {r: r for r in ("go-ignored-error", "go-error-context", "go-type-switch-density", "go-blank-imports")}
+# Mutations that act on the file, not a function: judged over the whole file.
+FILE_LEVEL = {"go-blank-imports"}
 
 
 def gofmt(source):
@@ -141,11 +175,11 @@ def gofmt(source):
     return done.stdout if done.returncode == 0 else None
 
 
-def findings(binary, source, scratch):
+def findings(binary, source, scratch, checker=SYNTAX_RULES):
     """([(line, rule)], None) for `source`, or (None, error)."""
     target = Path(scratch) / "code.go"
     target.write_text(source)
-    spec = {"checker": CHECKER, "mode": "native", "target": "code.go", "dir": str(scratch)}
+    spec = {"checker": checker, "mode": "native", "target": "code.go", "dir": str(scratch)}
     stdout, err = recall.run_case_output(binary, spec)
     if err:
         return None, err
@@ -154,6 +188,8 @@ def findings(binary, source, scratch):
         m = FINDING_LINE_RE.match(line)
         if m:
             found.append((int(m.group(1)), m.group(2)))
+        elif checker != SYNTAX_RULES and (m := PLAIN_FINDING_RE.match(line)):
+            found.append((int(m.group(1)), checker))
     return found, None
 
 
@@ -196,7 +232,8 @@ def run_trial(binary, rule, mutate, original, rng, scratch):
     lines = original.splitlines()
     funcs = top_level_funcs(lines)
     rng.shuffle(funcs)
-    before, err = findings(binary, original, scratch)
+    checker = CHECKER_FOR.get(rule, SYNTAX_RULES)
+    before, err = findings(binary, original, scratch, checker)
     if err:
         return "error", err
     for fn in funcs:
@@ -204,10 +241,12 @@ def run_trial(binary, rule, mutate, original, rng, scratch):
         formatted = gofmt(mutated) if mutated is not None else None
         if formatted is None:
             continue
-        after, err = findings(binary, formatted, scratch)
+        after, err = findings(binary, formatted, scratch, checker)
         if err:
             return "error", err
         grown = len(formatted.splitlines()) - len(lines)
+        if rule in FILE_LEVEL:
+            return judge(rule, before, after, (1, len(lines)), (1, len(lines) + grown)), ""
         return judge(rule, before, after, (fn[0] + 1, fn[1] + 1), (fn[0] + 1, fn[1] + 1 + grown)), ""
     return SKIP, "no applicable function"
 

@@ -96,6 +96,17 @@ class MutationTests(unittest.TestCase):
         self.assertIn("for !done {", self.apply("remove-control-flag"))
         self.assertIn("a(b(c(d(e(f(1))))))", self.apply("extract-variable"))
 
+    def test_go_checker_mutation_strengths_are_pinned(self):
+        self.assertIn("injected, _ := ", self.apply("go-ignored-error"))
+        ctx = self.apply("go-error-context")
+        self.assertEqual(ctx.count("%w"), 2)
+        self.assertIn("return injectedErr", ctx)
+        self.assertEqual(self.apply("go-type-switch-density").count("case "), 5)
+        self.assertIn('import _ "net/http/pprof"', self.apply("go-blank-imports"))
+
+    def test_blank_import_mutation_declines_a_file_without_a_package_clause(self):
+        self.assertIsNone(inject.m_go_blank_imports(["func A() {", "}"], (0, 1, "", "")))
+
     def test_return_mutations_decline_functions_with_results(self):
         for name in ("unreachable-code", "consolidate-conditional"):
             self.assertIsNone(self.apply(name, 0), name)
@@ -119,6 +130,19 @@ class TrialTests(unittest.TestCase):
     def test_a_finding_in_a_different_function_is_a_miss(self):
         script = "echo 'code.go:99: [long-parameter-list] m'; exit 1\n"
         self.assertEqual(self.trial(script), "miss")
+
+    def test_plain_findings_are_attributed_to_the_checker_named_by_the_rule(self):
+        script = ("n=$(grep -n 'injected, _' code.go | head -1 | cut -d: -f1)\n"
+                  "[ \"$3\" = go-ignored-error ] && [ -n \"$n\" ] && { echo \"code.go:$n: discards it\"; exit 1; }\nexit 0\n")
+        self.assertEqual(self.trial(script, rule="go-ignored-error"), "hit")
+
+    def test_a_file_level_finding_outside_any_function_is_a_hit(self):
+        script = "n=$(grep -n 'pprof' code.go | cut -d: -f1)\n[ -n \"$n\" ] && { echo \"code.go:$n: blank\"; exit 1; }\nexit 0\n"
+        self.assertEqual(self.trial(script, rule="go-blank-imports"), "hit")
+
+    def test_a_file_that_already_had_a_blank_import_finding_is_saturated(self):
+        script = "echo 'code.go:1: blank'; exit 1\n"
+        self.assertEqual(self.trial(script, rule="go-blank-imports"), "saturated")
 
     def test_a_different_rule_firing_is_a_miss(self):
         self.assertEqual(self.trial(finder("extra7 int", "other-rule")), "miss")
