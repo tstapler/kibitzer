@@ -146,9 +146,6 @@ const NO_CAUSE_CALLEES: &[&str] = &[
     "set",
     "send",
     "try_send",
-    "recv",
-    "try_recv",
-    "recv_timeout",
     "lock",
     "read",
     "write",
@@ -183,7 +180,6 @@ const NO_CAUSE_CALLEES: &[&str] = &[
     "encapsulate",
     "decapsulate",
     "decapsulate_slice",
-    "fill",
     "from_sec1_bytes",
     "validate_public_key",
     // `Url` accessors that fail with `()`, and `Url::from_*_path` / `to_file_path`.
@@ -220,14 +216,17 @@ const NO_CAUSE_CALLEES: &[&str] = &[
 ];
 
 /// Callees whose error is opaque only for some receivers; they are exempt unless the receiver
-/// text hints at a type that wraps a real cause (`rsa::Error` inside `signature::Error`, the OS
-/// error inside `OsRng`).
+/// text (lowercased, underscores dropped, so `os_rng` and `OsRng` agree) hints at a type that
+/// wraps a real cause (`rsa::Error` inside `signature::Error`, the OS error inside `OsRng`).
+/// `fill` is also exempt only on a method call whose receiver looks like an RNG, so
+/// `getrandom::fill(..)` and `reader.fill(..)` fire like `getrandom::getrandom(..)`.
 const OPAQUE_UNLESS_WRAPPING: &[(&str, &[&str])] = &[
     ("try_sign", &["rsa", "pss", "pkcs1"]),
     ("sign_prehash", &["rsa", "pss", "pkcs1"]),
     ("sign_prehash_with_rng", &["rsa", "pss", "pkcs1"]),
     ("sign_ctx", &["rsa", "pss", "pkcs1"]),
     ("try_fill_bytes", &["osrng", "getrandom"]),
+    ("fill", &["osrng", "getrandom"]),
 ];
 
 /// `Type::from_bytes`/`from_slice` whose `Type` is an elliptic-curve or signature key type with an
@@ -250,11 +249,20 @@ const RESOURCE_TABLE_CALLEES: &[&str] = &["get", "take", "take_any", "close"];
 const INPUT_ECHO_CALLEES: &[&str] = &["parse", "from_utf8"];
 
 /// `AddrParseError` is a message-only struct.
-const ADDR_TYPES: &[&str] = &["Ipv4Addr", "Ipv6Addr", "IpAddr", "SocketAddr"];
+const ADDR_TYPES: &[&str] = &[
+    "Ipv4Addr",
+    "Ipv6Addr",
+    "IpAddr",
+    "SocketAddr",
+    "SocketAddrV4",
+    "SocketAddrV6",
+];
 
 fn carries_no_cause(receiver: Node, closure: Node, call: Node, source: &str) -> bool {
     // `.map(..)` transforms only the Ok value, so the error is the inner call's.
-    let receiver = peel_ok_map(receiver, source);
+    let peeled = peel_ok_map(receiver, source);
+    let direct_receiver_is_call = peeled.id() == receiver.id();
+    let receiver = peeled;
     // An awaited `oneshot::Receiver` (conventionally `..rx`) fails only with a unit error.
     if matches!(receiver.kind(), "identifier" | "field_expression")
         && text(receiver, source).ends_with("rx")
@@ -281,8 +289,22 @@ fn carries_no_cause(receiver: Node, closure: Node, call: Node, source: &str) -> 
     if name == "join" {
         return true;
     }
+    // Channel and socket receives: `recv()`/`try_recv()` and a channel's `recv_timeout(d)` carry
+    // only a variant-only error; `sock.try_recv(&mut buf)` is I/O.
+    match name {
+        "recv" | "try_recv" => return arg_count == 0,
+        "recv_timeout" => return arg_count <= 1,
+        _ => {}
+    }
     if let Some((_, wrapping)) = OPAQUE_UNLESS_WRAPPING.iter().find(|(n, _)| *n == name) {
-        let value = value.to_ascii_lowercase();
+        let value: String = value
+            .chars()
+            .filter(|c| *c != '_')
+            .map(|c| c.to_ascii_lowercase())
+            .collect();
+        if name == "fill" && !value.contains("rng") {
+            return false;
+        }
         return !wrapping.iter().any(|w| value.contains(w));
     }
     if matches!(name, "from_bytes" | "from_slice") {
@@ -291,11 +313,17 @@ fn carries_no_cause(receiver: Node, closure: Node, call: Node, source: &str) -> 
     if RESOURCE_TABLE_CALLEES.contains(&name) {
         return value.contains("resource_table");
     }
-    if name == "parse" && parses_address(func, call, source) {
+    if matches!(name, "parse" | "from_str")
+        && parses_address(func, call, source, direct_receiver_is_call)
+    {
         return true;
     }
     // `hickory`'s `Name::from_utf8` and similar are not `str::from_utf8`.
-    let plain = name != "from_utf8" || matches!(type_segment(ftext), Some("str" | "String"));
+    let plain = match name {
+        "from_utf8" => matches!(type_segment(ftext), Some("str" | "String")),
+        "parse" => parses_std_primitive(func, receiver, call, direct_receiver_is_call, source),
+        _ => true,
+    };
     if plain && INPUT_ECHO_CALLEES.contains(&name) && echoes_input(receiver, closure, source) {
         return true;
     }
@@ -338,80 +366,242 @@ fn type_segment(callee: &str) -> Option<&str> {
         .filter(|s| !s.is_empty())
 }
 
-/// `.parse::<Ipv4Addr>()` or `let a: IpAddr = s.parse()?`: the error is `AddrParseError`.
-fn parses_address(func: Node, call: Node, source: &str) -> bool {
-    let names_addr = |t: &str| ADDR_TYPES.iter().any(|a| mentions(t, a));
-    if func.kind() == "generic_function"
-        && func
-            .child_by_field_name("type_arguments")
-            .is_some_and(|t| names_addr(text(t, source)))
-    {
-        return true;
+/// The top-level type of `ty` without references, or `None` when it has generic arguments
+/// (`Config<IpAddr>`), so only a bare path such as `std::net::IpAddr` remains.
+fn bare_type(ty: &str) -> Option<&str> {
+    let ty = ty.trim().trim_start_matches('&').trim();
+    let ty = ty.strip_prefix("mut ").unwrap_or(ty).trim();
+    if ty.is_empty() || ty.contains(['<', '(', '[', ',']) {
+        return None;
     }
-    let mut node = call;
-    for _ in 0..4 {
-        let Some(parent) = node.parent() else {
-            return false;
-        };
-        if parent.kind() == "let_declaration" {
-            return parent
-                .child_by_field_name("type")
-                .is_some_and(|t| names_addr(text(t, source)));
-        }
-        if matches!(parent.kind(), "block" | "expression_statement") {
-            return false;
-        }
-        node = parent;
-    }
-    false
+    ty.rsplit("::").next()
 }
 
-/// True when the closure body names a variable that was passed to `parse`/`from_utf8`, so the
-/// replacement error already carries the input the plain parse error would have described.
+fn turbofish_type<'a>(func: Node, source: &'a str) -> Option<&'a str> {
+    if func.kind() != "generic_function" {
+        return None;
+    }
+    let args = text(func.child_by_field_name("type_arguments")?, source);
+    Some(args.trim().trim_start_matches('<').trim_end_matches('>'))
+}
+
+/// The annotated type of the `let` this expression initializes directly, looking only through
+/// `?`, parentheses and `.await`, so a nested call or a `.into()` chain does not count.
+fn direct_let_type<'a>(call: Node<'a>) -> Option<Node<'a>> {
+    let mut node = call;
+    loop {
+        let parent = node.parent()?;
+        match parent.kind() {
+            "try_expression" | "parenthesized_expression" | "await_expression" => node = parent,
+            "let_declaration" => {
+                let value = parent.child_by_field_name("value")?;
+                return (value.id() == node.id())
+                    .then(|| parent.child_by_field_name("type"))
+                    .flatten();
+            }
+            _ => return None,
+        }
+    }
+}
+
+/// `.parse::<Ipv4Addr>()`, `IpAddr::from_str(s)` or `let a: IpAddr = s.parse()?`: the error is
+/// `AddrParseError`. The address type must be the whole target type of this very call.
+fn parses_address(func: Node, call: Node, source: &str, direct: bool) -> bool {
+    let is_addr = |t: &str| bare_type(t).is_some_and(|t| ADDR_TYPES.contains(&t));
+    if let Some(t) = turbofish_type(func, source) {
+        return is_addr(t);
+    }
+    if func.kind() == "scoped_identifier" {
+        return type_segment(text(func, source)).is_some_and(|t| ADDR_TYPES.contains(&t));
+    }
+    direct && direct_let_type(call).is_some_and(|t| is_addr(text(t, source)))
+}
+
+const PRIMITIVE_PARSE_TARGETS: &[&str] = &[
+    "u8",
+    "u16",
+    "u32",
+    "u64",
+    "u128",
+    "usize",
+    "i8",
+    "i16",
+    "i32",
+    "i64",
+    "i128",
+    "isize",
+    "f32",
+    "f64",
+    "bool",
+    "char",
+    "NonZeroU8",
+    "NonZeroU16",
+    "NonZeroU32",
+    "NonZeroU64",
+    "NonZeroU128",
+    "NonZeroUsize",
+    "NonZeroI8",
+    "NonZeroI16",
+    "NonZeroI32",
+    "NonZeroI64",
+    "NonZeroI128",
+    "NonZeroIsize",
+];
+
+/// True for the zero-argument `str::parse` method into a primitive (`ParseIntError`-style): not
+/// `parser.parse(input)`, `DateTime::parse(s)` or `s.parse::<Uuid>()`.
+fn parses_std_primitive(
+    func: Node,
+    receiver: Node,
+    call: Node,
+    direct: bool,
+    source: &str,
+) -> bool {
+    let method = if func.kind() == "generic_function" {
+        func.child_by_field_name("function")
+    } else {
+        Some(func)
+    };
+    if method.is_none_or(|m| m.kind() != "field_expression") {
+        return false;
+    }
+    if receiver
+        .child_by_field_name("arguments")
+        .is_some_and(|a| a.named_child_count() > 0)
+    {
+        return false;
+    }
+    let is_primitive = |t: &str| PRIMITIVE_PARSE_TARGETS.contains(&t.trim());
+    match turbofish_type(func, source) {
+        Some(t) => is_primitive(t),
+        None => direct
+            .then(|| direct_let_type(call))
+            .flatten()
+            .is_none_or(|t| bare_type(text(t, source)).is_some_and(is_primitive)),
+    }
+}
+
+/// True when the replacement value (the closure's tail expression, not statements before it)
+/// names a variable that was passed to `parse`/`from_utf8`, so the replacement error already
+/// carries the input the plain parse error would have described.
 fn echoes_input(receiver: Node, closure: Node, source: &str) -> bool {
     let Some(body) = closure.child_by_field_name("body") else {
         return false;
     };
-    let body = text(body, source);
+    let value = match body.kind() {
+        "block" => match body.named_child((body.named_child_count() as u32).saturating_sub(1)) {
+            Some(tail)
+                if tail.kind() != "expression_statement"
+                    || !text(tail, source).trim_end().ends_with(';') =>
+            {
+                text(tail, source)
+            }
+            _ => return false,
+        },
+        _ => text(body, source),
+    };
+    let echoed = variables(value, true);
     let mut inputs = Vec::new();
     if let Some(func) = receiver.child_by_field_name("function")
         && let Some(v) = method_value(func)
     {
-        inputs.push(text(v, source));
+        inputs.push(without_index_brackets(text(v, source)));
     }
     if let Some(args) = receiver.child_by_field_name("arguments") {
-        inputs.push(text(args, source));
+        inputs.push(without_index_brackets(text(args, source)));
     }
     inputs
         .iter()
-        .flat_map(|t| variables(t))
-        .any(|v| mentions(body, v))
+        .flat_map(|t| variables(t, false))
+        .any(|v| echoed.contains(&v))
 }
 
-/// Identifiers in `expr` that are plain variables: not method or function names, macro names or
-/// keywords.
-fn variables(expr: &str) -> Vec<&str> {
+/// `buf[..n]` becomes `buf[]`: the bounds are not the input.
+fn without_index_brackets(expr: &str) -> String {
+    let mut depth = 0usize;
+    let mut out = String::new();
+    for c in expr.chars() {
+        match c {
+            '[' => {
+                depth += 1;
+                out.push(c);
+            }
+            ']' => {
+                depth = depth.saturating_sub(1);
+                out.push(c);
+            }
+            _ if depth == 0 => out.push(c),
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Identifiers in `expr` that are plain variables: not method or field names (`.x`, but `..x` is a
+/// range bound), function or path names, macro names, keywords, `.len()`-style size projections
+/// (which do not echo the value) or string-literal text. With `captures`, inline format captures
+/// (`"{s}"`) inside string literals count.
+fn variables(expr: &str, captures: bool) -> Vec<String> {
     const KEYWORDS: &[&str] = &[
         "self", "mut", "as", "ref", "crate", "super", "true", "false",
     ];
+    const SIZE_PROJECTIONS: &[&str] = &[".len(", ".is_empty(", ".capacity("];
     let bytes = expr.as_bytes();
     let mut out = Vec::new();
     let mut i = 0;
     while i < bytes.len() {
-        if bytes[i].is_ascii_alphabetic() || bytes[i] == b'_' {
+        if bytes[i] == b'"' {
+            let start = i + 1;
+            i += 1;
+            while i < bytes.len() && bytes[i] != b'"' {
+                i += if bytes[i] == b'\\' { 2 } else { 1 };
+            }
+            if captures {
+                let lit = &expr[start.min(expr.len())..i.min(expr.len())];
+                out.extend(format_captures(lit));
+            }
+            i += 1;
+        } else if bytes[i].is_ascii_alphabetic() || bytes[i] == b'_' {
             let start = i;
             while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
                 i += 1;
             }
             let word = &expr[start..i];
-            let after = expr[i..].chars().next();
-            let before = expr[..start].chars().next_back();
-            let is_name = matches!(after, Some('(' | '!' | ':')) || before == Some('.');
-            if !is_name && !KEYWORDS.contains(&word) {
-                out.push(word);
+            let rest = &expr[i..];
+            let before = &expr[..start];
+            let is_member = before.ends_with('.') && !before.ends_with("..");
+            let is_name = rest.starts_with(['(', '!', ':']) || is_member;
+            let projected = SIZE_PROJECTIONS.iter().any(|p| rest.starts_with(p));
+            if !is_name && !projected && !KEYWORDS.contains(&word) {
+                out.push(word.to_string());
             }
         } else {
             i += 1;
+        }
+    }
+    out
+}
+
+/// Names captured inline by a format string: `{s}` and `{s:?}`, not `{{` or `{0}`.
+fn format_captures(lit: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut rest = lit;
+    while let Some(open) = rest.find('{') {
+        rest = &rest[open + 1..];
+        if let Some(stripped) = rest.strip_prefix('{') {
+            rest = stripped;
+            continue;
+        }
+        let name: String = rest
+            .chars()
+            .take_while(|c| c.is_alphanumeric() || *c == '_')
+            .collect();
+        if name
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_alphabetic() || c == '_')
+        {
+            out.push(name);
         }
     }
     out
@@ -660,5 +850,101 @@ mod tests {
         assert!(run("#[cfg(test)]\nmod t { fn h() { g().map_err(|_| E); } }").is_empty());
         assert!(run("#[test]\nfn t() { g().map_err(|_| E); }").is_empty());
         assert!(run("// @generated\nfn f() { g().map_err(|_| E); }").is_empty());
+    }
+
+    #[test]
+    fn lost_error_cause_address_exemption_needs_the_address_to_be_the_parsed_type() {
+        for src in [
+            "fn f() { let a: IpAddr = s.parse().map_err(|_| E::X)?; }",
+            "fn f() { let a: &SocketAddr = s.parse().map_err(|_| E::X)?; }",
+            "fn f() { let a: SocketAddrV4 = s.parse().map_err(|_| E::X)?; }",
+            "fn f() { let a = s.parse::<SocketAddrV6>().map_err(|_| E::X); }",
+            "fn f() { let a = Ipv4Addr::from_str(s).map_err(|_| E::X); }",
+        ] {
+            silent(src);
+        }
+        for src in [
+            // h01: a different parse followed by a conversion into the annotated type
+            "fn f() { let a: SocketAddr = s.parse::<u16>().map_err(|_| E::X)?.into(); }",
+            // h02/h03: the parse is a nested argument
+            "fn f() { let a: IpAddr = make(s.parse::<u16>().map_err(|_| E::X)?); }",
+            "fn f() { let a: Ipv4Addr = Ipv4Addr::new(s.parse::<u8>().map_err(|_| E::X)?, 0, 0, 0); }",
+            // h04 and g11: the address is only a generic argument
+            "fn f() { let a: Config<IpAddr> = toml::from_str(s).map_err(|_| E::X)?; }",
+            "fn f() { let a: Wrapper<IpAddr> = s.parse().map_err(|_| E::X)?; }",
+            "fn f() { let a = s.parse::<Wrapper<IpAddr>>().map_err(|_| E::X); }",
+            // an Ok-value transform makes the annotation describe something else
+            "fn f() { let a: IpAddr = s.parse().map(conv).map_err(|_| E::X)?; }",
+            // h05
+            "fn f() { let a = s.parse::<u16>().map_err(|_| E::X); }",
+        ] {
+            flagged(src);
+        }
+    }
+
+    #[test]
+    fn lost_error_cause_recv_family_is_exempt_only_for_channel_forms() {
+        silent("fn f() { rx.recv().map_err(|_| E::X); }");
+        silent("fn f() { rx.try_recv().map_err(|_| E::X); }");
+        silent("fn f() { rx.recv_timeout(d).map_err(|_| E::X); }");
+        flagged("fn f() { sock.try_recv(&mut buf).map_err(|_| E::X); }");
+        flagged("fn f() { sock.recv(&mut buf).map_err(|_| E::X); }");
+        flagged("fn f() { sock.recv_timeout(d, &mut buf).map_err(|_| E::X); }");
+    }
+
+    #[test]
+    fn lost_error_cause_rng_hints_decide_consistently() {
+        silent("fn f() { rng.fill(&mut b).map_err(|_| E::Rng); }");
+        silent("fn f() { thread_rng.try_fill_bytes(&mut b).map_err(|_| E::Rng); }");
+        flagged("fn f() { getrandom::fill(&mut b).map_err(|_| E::Rng); }");
+        flagged("fn f() { getrandom::getrandom(&mut b).map_err(|_| E::Rng); }");
+        flagged("fn f() { reader.fill(&mut b).map_err(|_| E::Rng); }");
+        flagged("fn f() { os_rng.try_fill_bytes(&mut b).map_err(|_| E::Rng); }");
+        flagged("fn f() { rand::rngs::OsRng.try_fill_bytes(&mut b).map_err(|_| E::Rng); }");
+        flagged("fn f() { OsRng.fill(&mut b).map_err(|_| E::Rng); }");
+    }
+
+    #[test]
+    fn lost_error_cause_rsa_hints_keep_signing_findings() {
+        for recv in ["pss_key", "pkcs1_key", "rsa_key"] {
+            flagged(&format!(
+                "fn f() {{ {recv}.try_sign(m).map_err(|_| E::X); }}"
+            ));
+        }
+        silent("fn f() { ecdsa_key.try_sign(m).map_err(|_| E::X); }");
+    }
+
+    #[test]
+    fn lost_error_cause_input_echo_needs_the_input_in_the_replacement_value() {
+        silent("fn f(s: &str) { s.parse::<u16>().map_err(|_| E::P(s.to_string())); }");
+        silent("fn f(s: &str) { s.parse().map_err(|_| E::P(s)); }");
+        silent("fn f(s: &str) { let a: u8 = s.parse().map_err(|_| format!(\"bad {s:?}\"))?; }");
+        // fx21: the input appears only in a statement before the tail value
+        flagged(
+            "fn f(s: &str) { s.parse::<u16>().map_err(|_| { log::error!(\"bad {s}\"); E::X }); }",
+        );
+        // string-literal text is not a variable
+        flagged("fn f(s: &str) { s.parse::<u16>().map_err(|_| E::Bad(\"s\")); }");
+        // g09, g10, fx20: not a std parse (arguments, or a literal input)
+        flagged("fn f() { \"abc\".parse::<u8>().map_err(|_| E::Bad(\"abc\")); }");
+        flagged("fn f() { parser.parse(&mut ctx, input).map_err(|_| E::Bad(ctx)); }");
+        flagged("fn f() { parser.parse(input).map_err(|_| E::S(input.to_string())); }");
+        // fx22/g28/g30/fx24: user and library targets keep a real cause
+        flagged("fn f() { s.parse::<Config>().map_err(|_| E::Cfg(s.to_string())); }");
+        flagged("fn f() { s.parse::<Uuid>().map_err(|_| E::X(s)); }");
+        flagged("fn f() { DateTime::parse(s).map_err(|_| E::X(s)); }");
+        flagged("fn f() { let c: Config = s.parse().map_err(|_| E::Cfg(s.to_string()))?; }");
+        // fx25/fx23: only the length of the input is not an echo
+        flagged("fn f() { std::str::from_utf8(b).map_err(|_| E::Utf8(b.len())); }");
+        // an `if`/`match` tail (no semicolon) is the value; a trailing `;` statement is not
+        silent(
+            "fn f(p: &str) { p.parse::<u16>().map_err(|_| { if p.contains(':') { E::A } else { E::B(p.to_string()) } }); }",
+        );
+        silent("fn f(s: &str) { s.parse::<NonZeroUsize>().map_err(|_| E::J(s.to_string())); }");
+        flagged("fn f(p: &str) { p.parse::<u16>().map_err(|_| { E::B(p.to_string()); }); }");
+        // g08: a slice bound is not the input; `..n` is a variable, not a method `.n`
+        flagged("fn f() { std::str::from_utf8(&buf[..n]).map_err(|_| E::Utf8(n)); }");
+        silent("fn f() { std::str::from_utf8(&buf[..n]).map_err(|_| E::Utf8(buf.to_vec())); }");
+        assert_eq!(variables("&buf[..n]", false), ["buf", "n"]);
     }
 }

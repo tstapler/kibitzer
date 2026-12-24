@@ -6,16 +6,18 @@ is a judgement about the common callee with that name. Skipped: test code, `test
 generated files, a `()`, `{}` or `unreachable!()` replacement, and receivers whose error cannot be
 a useful `source`:
 
-- channels, locks and cells: `try_from`, `try_into`, `try_unwrap`, `set`, `send`, `try_send`, `recv`,
-  `try_recv`, `recv_timeout`, `lock`, `try_lock`, `timeout`, `downcast`, `into_inner`, `into_string`,
-  `env::var`, an awaited `..rx` oneshot receiver; argument-less `read`/`write`/`join` (with arguments
+- channels, locks and cells: `try_from`, `try_into`, `try_unwrap`, `set`, `send`, `try_send`, `lock`, `try_lock`, `timeout`, `downcast`, `into_inner`, `into_string`,
+  `env::var`, an awaited `..rx` oneshot receiver; argument-less `recv`/`try_recv` and `recv_timeout(d)`
+  (one argument; `sock.try_recv(&mut buf)` is I/O and fires); argument-less `read`/`write`/`join` (with arguments
   they are I/O or `Url::join`, whose `ParseError` is real, so they fire). `JoinHandle::join`'s `Err` is
   a panic payload (`Box<dyn Any + Send>`), which is not an `Error` and cannot be a `source`.
 - opaque crypto errors: RustCrypto `new_from_slice(s)`, `*_padded_*`, `*_in_place*`, `try_apply_keystream`,
   `expand` (`InvalidLength`); `ring`/`aws-lc` `open_in_place`, `seal_in_place_*`,
-  `try_assume_unique_for_key`, `fill`, `encapsulate`/`decapsulate(_slice)`; `try_sign`, `sign_prehash`,
-  `sign_prehash_with_rng`, `sign_ctx` and `try_fill_bytes`, unless the receiver text mentions `rsa`,
-  `pss`, `pkcs1` or `OsRng`/`getrandom` (those wrap a real `rsa::Error` / OS error);
+  `try_assume_unique_for_key`, `encapsulate`/`decapsulate(_slice)`; `try_sign`, `sign_prehash`,
+  `sign_prehash_with_rng`, `sign_ctx`, `try_fill_bytes` and a method-call `fill` on an RNG-named receiver, unless the receiver
+  text (case and underscores ignored: `os_rng` = `OsRng`) mentions `rsa`, `pss`, `pkcs1`, `osrng` or
+  `getrandom` (those wrap a real `rsa::Error` / OS error); a path call `getrandom::fill(..)` and
+  `reader.fill(..)` fire, like `getrandom::getrandom(..)`;
   `validate_public_key`, `from_sec1_bytes`, and `from_bytes`/`from_slice` only on an
   `EncodedPoint`/`SecretKey`/`PublicKey`/`SigningKey`/`VerifyingKey`/`Signature` path
   (`postcard::from_bytes`, `serde_json::from_slice` and `BitString::from_bytes` still fire).
@@ -27,11 +29,17 @@ a useful `source`:
   `define_dictionary_property`/`has_own_property`/`from_jsval` (`Result<_, ()>`); `or_cancel` (unit
   `Canceled`); `ResourceTable` `get`/`take`/`take_any`/`close` when the receiver text contains
   `resource_table` (variant-only `ResourceError`).
-- `.parse::<Ipv4Addr|Ipv6Addr|IpAddr|SocketAddr>()` (also via a `let x: IpAddr =` annotation):
-  `AddrParseError` is message-only.
-- `.parse()` and `str::from_utf8`/`String::from_utf8` when the replacement error already names a
-  variable passed in (`.map_err(|_| E::Port(s.to_string()))`): the plain parse error adds nothing the
-  input does not already show.
+- `.parse::<Ipv4Addr|Ipv6Addr|IpAddr|SocketAddr|SocketAddrV4|SocketAddrV6>()`, `IpAddr::from_str(s)`,
+  or `let x: IpAddr = s.parse()?` where the annotation's top-level type is the address and this
+  `parse` is what the `let` initializes (through `?`/`.await` only). A nested argument
+  (`make(s.parse::<u16>()?)`), a `.into()` chain and `Config<IpAddr>` fire. `AddrParseError` is
+  message-only.
+- zero-argument `str::parse` into a primitive (`u16`, `f64`, `bool`, ..; or no turbofish and no
+  non-primitive `let` annotation) and `str::from_utf8`/`String::from_utf8`, when the replacement
+  value (the closure's tail expression, not an earlier statement) names the input variable
+  (`.map_err(|_| E::Port(s.to_string()))`, `"{s}"` in a format string). `.len()`, string-literal text,
+  slice bounds (`buf[..n]`) and unrelated variables do not count; `parser.parse(input)`,
+  `DateTime::parse(s)`, `parse::<Uuid>()` and `parse::<UserType>()` fire.
 - `.map(..)` chains are peeled to the real callee.
 
 ## Turn off
@@ -83,6 +91,9 @@ error" as intentional should treat those as false too: 16 of 30.
   `io::Error`: a known false negative.
 - `reqwest`'s `.send().await.map_err(|_| ..)` is missed because `send` is exempt for channels.
 - A closure that uses the error only inside a `tracing` call counts as keeping it.
+- Exemptions match the callee by name only, so a user type whose method collides (a custom
+  `set`, `send`, `get`/`take` on a `resource_table`-named field, `expand`, `lock`) is silenced even
+  when its error carries a cause; not fixed.
 - ripgrep produced no findings, so the pooled sample covers two repos.
 
 ## Transcript replay
@@ -163,3 +174,30 @@ intentional would label many true sites false. A second independent labeling of 
 `parse_jsr_dep_value`. Inferred from the crates' public API without opening them: `der`, `pkcs8`,
 `spki`, `pkcs1`, `rsa`, `sec1`, `x509_parser`, `base64`, `base64ct`, `aes_kw`, `dsa`, `aws-lc-rs`,
 `gstreamer`, `mime`, `postcard`, `argon2`, `time`, `h2`, `faster_hex`.
+
+**4. Round-2 fixes (exemption precision).** The echo, address, `recv`/`fill` and RNG exemptions were
+narrowed (see the exemption list above; each leak has a unit test). Same corpus commits, release
+builds of the PR head before the fixes and after, union of two runs per build (a single run drops 0-2
+findings under machine load); nushell and bevy are new rows.
+
+| Build | deno | servo | nushell | bevy | kibitzer |
+|---|---|---|---|---|---|
+| PR head (before round 2) | 283 | 171 | 97 | 51 | 2 |
+| round 2 | 288 | 171 | 103 | 51 | 2 |
+
+11 findings newly appear (deno 5, nushell 6) and none disappear: the echo exemption no longer
+fires on a string literal that merely contains the variable's name, on `.len()`, on a slice bound,
+on non-primitive targets (`HeaderValue`, `Uri`, `Url`, winnow's `.parse(s)`) or on a log statement
+inside the closure. Under the owner ruling that a fieldless enum that distinguishes the failure
+(`url::ParseError`, `ParseIntError`, `argon2::Error`, `getrandom::Error`) is a real cause, 8 of the 11
+are true (2 `ParseIntError`, `url::ParseError` x2, `Utf8Error`, 3 winnow `ParseError`s) and 3 false
+(`InvalidHeaderValue`, `InvalidUri`, `chrono_tz` parse with the input already in the message).
+
+Fresh sample, seed 20261225, 40 findings from the round-2 output pooled over deno, servo, nushell,
+bevy, each site opened (callee error types mostly inferred from the crates' public API, not opened):
+**11 of 40 false (27.5%, Wilson 95% interval 16.1% to 42.8%)** under that ruling. False: GStreamer
+`BoolError`, `Err(Box<dyn Reflect>)` rejected values (not an `Error`), `signature::Error`
+(`p384` `from_der`), `StripPrefixError`, cases where the replacement already carries
+the same detail (`ShellError` to `ShellError`), `fmt::Error` as the replacement (no room for a
+source), and one unverified `Result<(), ()>` guess. The independent reviewer's equivalent was 23%
+(15.8% to 32.2%).
