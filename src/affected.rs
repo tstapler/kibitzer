@@ -627,12 +627,14 @@ pub fn compute_affected_for(
     }
     // A stray `.go` file (an example, a fixture) without a root `go.mod` is not a Go project;
     // it must not send a Rust-only diff down the Go path, which has no seeds for it.
-    let has_go_project = !go_files.is_empty() && repo_tracks_go_mod(&repo_root, &go_files);
-    if !has_go_project && !touches_go {
-        if lang == AffectedLang::Go {
+    let has_go_project = repo_tracks_go_mod(&repo_root, &go_files);
+    if !has_go_project {
+        if lang != AffectedLang::Go {
+            return rust_only_result(&repo_root, &changed);
+        }
+        if !touches_go {
             return Ok(AffectedResult::Packages(Vec::new()));
         }
-        return rust_only_result(&repo_root, &changed);
     }
     let model = arch_model::build_model_from_files(
         &repo_root,
@@ -1373,6 +1375,24 @@ mod tests {
         let base = repo.head_sha();
         repo.write("src/lib.rs", "pub fn f() { let _ = 1; }\n");
         repo.commit_all("edit rust");
+        let got = packages(compute_affected(&repo.dir, &base, &AffectedConfig::default()).unwrap());
+        assert_eq!(got, vec!["solo".to_string()]);
+    }
+
+    #[test]
+    fn auto_with_stray_go_file_in_diff_and_no_go_mod_still_reports_crates() {
+        let repo = TempGitRepo::new("stray-go-touched");
+        repo.write("examples/a.go", "package a\n");
+        repo.write(
+            "Cargo.toml",
+            "[package]\nname = \"solo\"\nversion = \"0.1.0\"\n",
+        );
+        repo.write("src/lib.rs", "pub fn f() {}\n");
+        repo.commit_all("init");
+        let base = repo.head_sha();
+        repo.write("src/lib.rs", "pub fn f() { let _ = 1; }\n");
+        repo.write("examples/a.go", "package a\n\nvar X = 1\n");
+        repo.commit_all("edit both");
         let got = packages(compute_affected(&repo.dir, &base, &AffectedConfig::default()).unwrap());
         assert_eq!(got, vec!["solo".to_string()]);
     }
