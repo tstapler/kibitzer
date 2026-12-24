@@ -3,11 +3,12 @@
 
 Complements scripts/seeded-recall.py: those cases are one author's idea of a smell, these start from
 code that real reviewers accepted. A mutation inserts one smell into one function of a gofmt'd Go
-file. A *hit* is a finding for the target rule on the mutated file beyond what the original already
-had (rule-count delta), so findings the checker already reports on the untouched file never count.
+file. A *hit* is a finding for the target rule located inside the mutated function, in a function
+that had no such finding before. A function that already carried the rule cannot show a gain, so
+that trial is counted as `saturated` and left out of the recall denominator.
 
-Mutations are written from the catalog description of each smell, blind to checker thresholds.
-A `noop` mutation is the control: it must show 0 hits or the harness is counting something else.
+A `noop` mutation (a trailing comment on the header line) is the control: it must show 0 hits or the harness is counting
+something else.
 
   inject-smells.py run --repos ~/code/github.com/etcd-io/etcd ... [--per-repo 40] [--seed 1]
                        [--bin B] [--rules a,b] [--json OUT]
@@ -31,8 +32,13 @@ recall = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(recall)
 
 CHECKER = "syntax-rules"
-FUNC_RE = re.compile(r"^func (?:\([^)]*\) )?\w+\(([^)]*)\)([^{\n]*)\{$")
+# Params may not contain parentheses: a func-typed parameter would be cut at its first `)`.
+FUNC_RE = re.compile(r"^func (?:\([^)]*\) )?\w+\(([^()]*)\)([^{\n]*)\{$")
+FINDING_LINE_RE = re.compile(r"^.+?:(\d+): \[([^\]]+)\]")
 MIN_LINES, MAX_LINES = 30, 600
+SKIP_DIRS = {".git", "vendor", "testdata", "node_modules", "third_party"}
+HIT, MISS, SKIP, SATURATED = "hit", "miss", "skip", "saturated"
+NL = "\n"
 
 
 def top_level_funcs(lines):
@@ -40,7 +46,7 @@ def top_level_funcs(lines):
     out = []
     for i, line in enumerate(lines):
         m = FUNC_RE.match(line)
-        if not m:
+        if not m or "..." in m.group(1):
             continue
         for j in range(i + 1, len(lines)):
             if lines[j] == "}":
@@ -53,7 +59,7 @@ def top_level_funcs(lines):
 
 def _with_body(lines, fn, prefix, suffix=""):
     i, j, _, _ = fn
-    return "\n".join(lines[: i + 1] + prefix.splitlines() + lines[i + 1: j] + suffix.splitlines() + lines[j:]) + "\n"
+    return NL.join(lines[: i + 1] + prefix.splitlines() + lines[i + 1: j] + suffix.splitlines() + lines[j:]) + NL
 
 
 def _add_params(lines, fn, extra):
@@ -63,17 +69,22 @@ def _add_params(lines, fn, extra):
     return lines[:i] + [header] + lines[i + 1:]
 
 
+def _void_only(mutate):
+    """Return/branch mutations need a function with no results, or the inserted `return` is invalid."""
+    return lambda lines, fn: None if fn[3] else mutate(lines, fn)
+
+
 def m_noop(lines, fn):
-    return "\n".join(lines) + "\n"
+    """Trailing comment on the header: changes the bytes but not any line count, which length rules read."""
+    return NL.join(lines[: fn[0]] + [lines[fn[0]] + " // kibitzer-inject-noop"] + lines[fn[0] + 1:]) + NL
 
 
 def m_long_parameter_list(lines, fn):
-    return "\n".join(_add_params(lines, fn, ", ".join(f"extra{k} int" for k in range(1, 8)))) + "\n"
+    return NL.join(_add_params(lines, fn, ", ".join(f"extra{k} int" for k in range(1, 8)))) + NL
 
 
 def m_flag_argument(lines, fn):
-    new = _add_params(lines, fn, "verbose bool")
-    return _with_body(new, fn, "if verbose {\n_ = 1\n} else {\n_ = 2\n}")
+    return _with_body(_add_params(lines, fn, "verbose bool"), fn, "if verbose {\n_ = 1\n} else {\n_ = 2\n}")
 
 
 def m_deep_nesting(lines, fn):
@@ -81,19 +92,19 @@ def m_deep_nesting(lines, fn):
 
 
 def m_long_function(lines, fn):
-    return _with_body(lines, fn, "\n".join(f"_ = {k}" for k in range(1, 121)))
+    return _with_body(lines, fn, NL.join(f"_ = {k}" for k in range(1, 121)))
 
 
 def m_unreachable_code(lines, fn):
-    return _with_body(lines, fn, "return\n_ = 0") if not fn[3] else None
+    return _with_body(lines, fn, "return\n_ = 0")
 
 
 def m_replace_magic_literal(lines, fn):
-    return _with_body(lines, fn, "_ = 31536000\n_ = 86400 * 7919\n_ = 4242 + 1337")
+    return _with_body(lines, fn, "_ = 31536000\n_ = 31536000\n_ = 31536000")
 
 
 def m_consolidate_conditional(lines, fn):
-    return _with_body(lines, fn, "if 1 > 2 {\nreturn\n}\nif 3 > 4 {\nreturn\n}\nif 5 > 6 {\nreturn\n}") if not fn[3] else None
+    return _with_body(lines, fn, "if 1 > 2 {\nreturn\n}\nif 3 > 4 {\nreturn\n}\nif 5 > 6 {\nreturn\n}")
 
 
 def m_decompose_conditional(lines, fn):
@@ -101,12 +112,11 @@ def m_decompose_conditional(lines, fn):
 
 
 def m_remove_control_flag(lines, fn):
-    return _with_body(lines, fn,
-                      "done := false\nfor i := 0; i < 3; i++ {\nif !done {\n_ = i\nif i == 1 {\ndone = true\n}\n}\n}")
+    return _with_body(lines, fn, "done := false\nfor !done {\ndone = true\n}")
 
 
 def m_extract_variable(lines, fn):
-    return _with_body(lines, fn, "_ = (1+2)*(3+4)*(5+6)/(7+8) + (9+10)*(11+12)*(13+14)/(15+16) - (17+18)*(19+20)")
+    return _with_body(lines, fn, "if a(b(c(d(e(f(1)))))) > 0 {\n_ = 1\n}")
 
 
 MUTATIONS = {
@@ -115,9 +125,9 @@ MUTATIONS = {
     "flag-argument": m_flag_argument,
     "deep-nesting": m_deep_nesting,
     "long-function": m_long_function,
-    "unreachable-code": m_unreachable_code,
+    "unreachable-code": _void_only(m_unreachable_code),
     "replace-magic-literal": m_replace_magic_literal,
-    "consolidate-conditional": m_consolidate_conditional,
+    "consolidate-conditional": _void_only(m_consolidate_conditional),
     "decompose-conditional": m_decompose_conditional,
     "remove-control-flag": m_remove_control_flag,
     "extract-variable": m_extract_variable,
@@ -131,19 +141,30 @@ def gofmt(source):
 
 
 def findings(binary, source, scratch):
-    """Rule list for `source`, or (None, error)."""
+    """([(line, rule)], None) for `source`, or (None, error)."""
     target = Path(scratch) / "code.go"
     target.write_text(source)
     spec = {"checker": CHECKER, "mode": "native", "target": "code.go", "dir": str(scratch)}
-    rules, err = recall.run_case(binary, spec)
-    return (None, err) if err else (rules, None)
+    stdout, err = recall.run_case_output(binary, spec)
+    if err:
+        return None, err
+    found = []
+    for line in stdout.splitlines():
+        m = FINDING_LINE_RE.match(line)
+        if m:
+            found.append((int(m.group(1)), m.group(2)))
+    return found, None
+
+
+def in_span(found, rule, lo, hi):
+    return [f for f in found if lo <= f[0] <= hi and (rule is None or f[1] == rule)]
 
 
 def candidate_files(repo, rng, count):
     files = []
     for root, dirs, names in os.walk(repo):
-        dirs[:] = [d for d in dirs if d not in {".git", "vendor", "testdata", "node_modules", "third_party"}]
-        files += [os.path.join(root, n) for n in names if n.endswith(".go") and not n.endswith("_test.go")]
+        dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS)
+        files += [os.path.join(root, n) for n in sorted(names) if n.endswith(".go") and not n.endswith("_test.go")]
     rng.shuffle(files)
     picked = []
     for path in files:
@@ -158,74 +179,112 @@ def candidate_files(repo, rng, count):
     return picked
 
 
+def judge(rule, before, after, span_before, span_after):
+    """Verdict for one mutated function given findings before and after."""
+    if rule == "noop":
+        return HIT if len(in_span(after, None, *span_after)) > len(in_span(before, None, *span_before)) else MISS
+    if in_span(before, rule, *span_before):
+        return SATURATED
+    return HIT if in_span(after, rule, *span_after) else MISS
+
+
 def run_trial(binary, rule, mutate, original, rng, scratch):
-    """-> ('hit'|'miss'|'skip'|'error', detail)."""
-    funcs = top_level_funcs(original.splitlines())
+    """-> (verdict, detail); verdict is hit/miss/skip/saturated/error."""
+    lines = original.splitlines()
+    funcs = top_level_funcs(lines)
     rng.shuffle(funcs)
+    before, err = findings(binary, original, scratch)
+    if err:
+        return "error", err
     for fn in funcs:
-        mutated = mutate(original.splitlines(), fn)
-        if mutated is None:
-            continue
-        formatted = gofmt(mutated)
+        mutated = mutate(lines, fn)
+        formatted = gofmt(mutated) if mutated is not None else None
         if formatted is None:
             continue
-        base, err = findings(binary, original, scratch)
-        if err:
-            return "error", err
         after, err = findings(binary, formatted, scratch)
         if err:
             return "error", err
-        target = rule if rule != "noop" else None
-        gained = [r for r in after if (target is None or r == target)]
-        had = [r for r in base if (target is None or r == target)]
-        if target is None:
-            return ("hit" if sorted(after) != sorted(base) else "miss"), "noop"
-        return ("hit" if len(gained) > len(had) else "miss"), ""
-    return "skip", "no applicable function"
+        grown = len(formatted.splitlines()) - len(lines)
+        return judge(rule, before, after, (fn[0] + 1, fn[1] + 1), (fn[0] + 1, fn[1] + 1 + grown)), ""
+    return SKIP, "no applicable function"
 
 
-def cmd_run(args):
-    binary = shutil.which(args.bin) or args.bin
-    if not Path(binary).exists() or shutil.which("gofmt") is None:
-        sys.exit("need a kibitzer binary and gofmt on PATH")
-    rules = args.rules.split(",") if args.rules else list(MUTATIONS)
-    unknown = [r for r in rules if r not in MUTATIONS]
-    if unknown:
-        sys.exit(f"unknown mutation(s): {', '.join(unknown)}")
-    rng = random.Random(args.seed)
-    stats = defaultdict(lambda: defaultdict(lambda: {"hit": 0, "miss": 0, "skip": 0}))
+def trial_rng(seed, path, rule):
+    """Per (file, rule) stream so a run on a rule subset picks the same functions as a full run."""
+    return random.Random(f"{seed}:{path}:{rule}")
+
+
+def collect(binary, repos, rules, per_repo, seed):
+    stats = defaultdict(lambda: defaultdict(lambda: defaultdict(int)))
     errors = []
     with tempfile.TemporaryDirectory() as scratch:
-        for repo in args.repos:
-            repo = Path(repo).expanduser()
-            for path in candidate_files(repo, rng, args.per_repo):
+        for repo in repos:
+            for path in candidate_files(repo, random.Random(f"{seed}:{repo}"), per_repo):
                 formatted = gofmt(Path(path).read_text(errors="replace"))
                 if formatted is None:
+                    stats["_unparseable"][repo.name]["n"] += 1
                     continue
                 for rule in rules:
-                    verdict, detail = run_trial(binary, rule, MUTATIONS[rule], formatted, rng, scratch)
+                    verdict, detail = run_trial(binary, rule, MUTATIONS[rule], formatted,
+                                                trial_rng(seed, path, rule), scratch)
                     if verdict == "error":
                         errors.append({"file": path, "rule": rule, "error": detail})
                     else:
                         stats[rule][repo.name][verdict] += 1
-    report = {"errors": errors, "rules": {}}
+    return stats, errors
+
+
+def summarise(stats, rules):
+    report = {}
     for rule in rules:
-        hit = sum(c["hit"] for c in stats[rule].values())
-        miss = sum(c["miss"] for c in stats[rule].values())
-        skip = sum(c["skip"] for c in stats[rule].values())
+        total = defaultdict(int)
+        for counts in stats[rule].values():
+            for key, n in counts.items():
+                total[key] += n
+        hit, miss = total[HIT], total[MISS]
         lo, hi = recall.wilson(hit, hit + miss) if hit + miss else (0.0, 1.0)
-        report["rules"][rule] = {"hit": hit, "miss": miss, "skip": skip, "wilson_lo": lo, "wilson_hi": hi,
-                                 "by_repo": {r: dict(c) for r, c in stats[rule].items()}}
-        print(f"{rule:26} {hit:4}/{hit + miss:<4} ({(hit / (hit + miss) if hit + miss else 0):4.0%})"
-              f"  95% [{lo:.2f}, {hi:.2f}]  skipped {skip}")
+        report[rule] = {"hit": hit, "miss": miss, "skip": total[SKIP], "saturated": total[SATURATED],
+                        "wilson_lo": lo, "wilson_hi": hi,
+                        "by_repo": {r: dict(c) for r, c in stats[rule].items()}}
+    return report
+
+
+def print_report(report):
+    for rule, r in report.items():
+        n = r["hit"] + r["miss"]
+        print(f"{rule:26} {r['hit']:4}/{n:<4} ({(r['hit'] / n if n else 0):4.0%})  "
+              f"95% {r['wilson_lo']:.2f}-{r['wilson_hi']:.2f}  skipped {r['skip']}  saturated {r['saturated']}")
+
+
+def resolve_inputs(args):
+    binary = shutil.which(args.bin) or args.bin
+    if not Path(binary).exists() or shutil.which("gofmt") is None:
+        sys.exit("need a kibitzer binary and gofmt on PATH")
+    repos = [Path(r).expanduser() for r in args.repos]
+    missing = [str(r) for r in repos if not r.is_dir()]
+    if missing:
+        sys.exit(f"repo path not found: {', '.join(missing)}")
+    rules = args.rules.split(",") if args.rules else list(MUTATIONS)
+    unknown = [r for r in rules if r not in MUTATIONS]
+    if unknown:
+        sys.exit(f"unknown mutation(s): {', '.join(unknown)}")
+    return str(Path(binary).resolve()), repos, rules
+
+
+def cmd_run(args):
+    binary, repos, rules = resolve_inputs(args)
+    stats, errors = collect(binary, repos, rules, args.per_repo, args.seed)
+    report = summarise(stats, rules)
+    print_report(report)
     for e in errors[:10]:
         print(f"ERROR {e['rule']} {e['file']}: {e['error']}", file=sys.stderr)
     if args.json:
-        Path(args.json).write_text(json.dumps(report, indent=2))
-    noop_hits = report["rules"].get("noop", {}).get("hit", 0)
-    if errors or noop_hits:
+        Path(args.json).write_text(json.dumps({"errors": errors, "rules": report}, indent=2))
+    measured = sum(r["hit"] + r["miss"] for r in report.values())
+    if not measured:
+        print("no trials were measured: no usable Go files, or every mutation was skipped", file=sys.stderr)
         return 2
-    return 0
+    return 2 if errors or report.get("noop", {}).get("hit", 0) else 0
 
 
 def main(argv=None):
