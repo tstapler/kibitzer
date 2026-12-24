@@ -1118,6 +1118,12 @@ fn rust_checks() -> Vec<Check> {
         whole_repo_check("remove-setting-method-rust", "remove-setting-method-rust"),
         whole_repo_check("remove-middle-man-rust", "remove-middle-man-rust"),
         whole_repo_check("isp-fat-interface-rust", "isp-fat-interface-rust"),
+        // Rust only: the scope keeps the Go arm of the shared `god-class` name opt-in. Evidence:
+        // docs/god-class-false-positives.md.
+        Check {
+            scope: vec!["**/*.rs".to_string()],
+            ..whole_repo_check("god-class", "god-class")
+        },
         // On by default after the hand-built evidence in
         // docs/single-call-site-delegation-false-positives.md.
         Check {

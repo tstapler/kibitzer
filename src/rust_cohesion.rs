@@ -282,14 +282,29 @@ fn wmc_and_atfd(
     (wmc, foreign.len())
 }
 
+/// Names of types declared with at least one field. An enum or unit struct has no state for
+/// TCC to measure (it is 0.00 by construction), so it must not reach the cohesion gate.
+fn stateful_type_names(model: &ArchModel) -> HashSet<&str> {
+    model
+        .struct_field_names
+        .iter()
+        .filter(|(_, fields)| !fields.is_empty())
+        .map(|(id, _)| id.rsplit_once("::").map_or(id.as_str(), |(_, n)| n))
+        .collect()
+}
+
 pub(crate) fn god_class(model: &ArchModel, limits: &GodClassLimits) -> Vec<ArchFinding> {
     let fields_by_type = fields_by_type(model);
     let accesses = accesses_by_method(model);
+    let stateful = stateful_type_names(model);
     let mut files = Files::default();
     let mut messages = MessageBuilder::default();
     let mut findings = Vec::new();
     for pkg in model.packages.values() {
         for (type_name, mut methods) in inherent_methods(model, pkg) {
+            if !stateful.contains(type_name) {
+                continue;
+            }
             methods.sort_by_key(|m| (&m.file, m.line));
             methods.dedup_by(|a, b| a.id == b.id);
             if methods.len() < limits.min_methods {
@@ -370,6 +385,27 @@ mod tests {
             found[0].message
         );
         assert!(found[0].message.contains("ATFD 6 > 5"));
+    }
+
+    #[test]
+    fn god_class_rust_is_silent_for_an_enum_with_the_same_methods() {
+        // TCC is 0 by construction for a type with no fields (deno's `TsServer` facade).
+        let as_enum = god_source().replace(
+            "pub struct G { a: u8, b: u8, c: u8, d: u8 }",
+            "pub enum G { A }",
+        );
+        assert!(as_enum.contains("pub enum G"));
+        assert!(
+            run(
+                "god-class",
+                &as_enum
+                    .replace("self.a +", "0 +")
+                    .replace("self.b +", "0 +")
+                    .replace("self.c +", "0 +")
+                    .replace("self.d +", "0 +")
+            )
+            .is_empty()
+        );
     }
 
     #[test]

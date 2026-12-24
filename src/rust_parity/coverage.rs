@@ -403,6 +403,7 @@ pub const GROUP_NEW_DEFAULT_OPEN: &str = "new default in ";
 pub const PROMOTED_IN: &[(&str, &str)] = &[
     ("feature-envy-rust", "v0.1.34"),
     ("go-encapsulate-variable", "v0.1.34"),
+    ("god-class", "v0.1.34"),
     ("isp-fat-interface-rust", "v0.1.34"),
     ("remove-middle-man-rust", "v0.1.34"),
     ("remove-setting-method-rust", "v0.1.34"),

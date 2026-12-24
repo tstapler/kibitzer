@@ -140,6 +140,7 @@ pub static DEFAULT_PARITY: &[ParityRow] = &[
     supported("feature-envy-rust", Reach::ScopeGlob),
     supported("remove-middle-man-rust", Reach::ScopeGlob),
     supported("single-call-site-delegation-rust", Reach::ScopeGlob),
+    supported("god-class", Reach::ScopeGlob),
     supported("api-compat-rust", Reach::ScopeGlob),
     other_language("api-compat-go", API_COMPAT_OTHER),
     other_language("api-compat-python", API_COMPAT_OTHER),
@@ -370,7 +371,6 @@ pub static NON_DEFAULT_PARITY: &[ParityRow] = &[
     supported("content-rules", Reach::ExtractorEmits("declarations")),
     supported("naming-rules", Reach::ExtractorEmits("declarations")),
     not_applicable("lcom", LCOM_NOISE),
-    supported("god-class", Reach::OptIn("god-class")),
     supported(
         "extract-superclass-rust",
         Reach::OptIn("extract-superclass-rust"),
