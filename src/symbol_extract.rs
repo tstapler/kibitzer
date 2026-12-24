@@ -1042,9 +1042,12 @@ fn delegation_field_from_call(
 fn rust_delegation_field(method: Node, source: &str) -> Option<String> {
     let body = method.child_by_field_name("body")?;
     let mut cursor = body.walk();
-    let mut stmts = body
-        .named_children(&mut cursor)
-        .filter(|c| c.kind() != "line_comment" && c.kind() != "block_comment");
+    let mut stmts = body.named_children(&mut cursor).filter(|c| {
+        !matches!(
+            RustKind::of(*c),
+            RustKind::LineComment | RustKind::BlockComment
+        )
+    });
     let mut expr = stmts.next()?;
     if stmts.next().is_some() || contains_anonymous_function(expr) {
         return None;
@@ -1055,11 +1058,11 @@ fn rust_delegation_field(method: Node, source: &str) -> Option<String> {
     ) {
         expr = expr.named_child(0)?;
     }
-    if expr.kind() != CALL_EXPRESSION_KIND {
+    if RustKind::of(expr) != RustKind::CallExpression {
         return None;
     }
     let callee = expr.child_by_field_name("function")?;
-    if callee.kind() != "field_expression" {
+    if RustKind::of(callee) != RustKind::FieldExpression {
         return None;
     }
     let method_name = node_text(method.child_by_field_name("name")?, source);
@@ -1067,7 +1070,9 @@ fn rust_delegation_field(method: Node, source: &str) -> Option<String> {
         return None;
     }
     let owner = callee.child_by_field_name("value")?;
-    if owner.kind() != "field_expression" || owner.child_by_field_name("value")?.kind() != "self" {
+    if RustKind::of(owner) != RustKind::FieldExpression
+        || RustKind::of(owner.child_by_field_name("value")?) != RustKind::SelfValue
+    {
         return None;
     }
     let field = node_text(owner.child_by_field_name("field")?, source);
@@ -1100,7 +1105,7 @@ const STD_CONTAINER_TYPES: [&str; 10] = [
 fn rust_field_is_std_container(method: Node, field: &str, source: &str) -> bool {
     let mut impl_node = method.parent();
     while let Some(n) = impl_node {
-        if n.kind() == "impl_item" {
+        if RustKind::of(n) == RustKind::ImplItem {
             break;
         }
         impl_node = n.parent();
@@ -1144,14 +1149,14 @@ fn rust_struct_field_containers(
     let mut map = std::collections::HashMap::new();
     let mut stack = vec![root];
     while let Some(n) = stack.pop() {
-        if n.kind() == "struct_item"
+        if RustKind::of(n) == RustKind::StructItem
             && let Some(name) = n.child_by_field_name("name")
             && let Some(body) = n.child_by_field_name("body")
         {
             let name = node_text(name, source);
             let mut cursor = body.walk();
             for decl in body.named_children(&mut cursor) {
-                if decl.kind() == "field_declaration"
+                if RustKind::of(decl) == RustKind::FieldDeclaration
                     && let Some(fname) = decl.child_by_field_name("name")
                     && let Some(ty) = decl.child_by_field_name("type")
                 {
@@ -1170,11 +1175,11 @@ fn rust_struct_field_containers(
 
 /// Last path segment of a type, without generic arguments (`std::vec::Vec<u8>` gives `Vec`).
 fn rust_type_head<'a>(ty: Node, source: &'a str) -> &'a str {
-    match ty.kind() {
-        "generic_type" => ty
+    match RustKind::of(ty) {
+        RustKind::GenericType => ty
             .child_by_field_name("type")
             .map_or("", |t| rust_type_head(t, source)),
-        "scoped_type_identifier" => ty
+        RustKind::ScopedTypeIdentifier => ty
             .child_by_field_name("name")
             .map_or("", |t| node_text(t, source)),
         _ => node_text(ty, source),
@@ -1187,7 +1192,7 @@ fn rust_args_forward_params(method: Node, call: Node, source: &str) -> bool {
     if let Some(list) = method.child_by_field_name("parameters") {
         let mut cursor = list.walk();
         for param in list.named_children(&mut cursor) {
-            if param.kind() != "parameter" {
+            if RustKind::of(param) != RustKind::Parameter {
                 continue;
             }
             let Some(pattern) = param.child_by_field_name("pattern") else {
@@ -1202,7 +1207,12 @@ fn rust_args_forward_params(method: Node, call: Node, source: &str) -> bool {
     let mut cursor = args.walk();
     let forwarded: Vec<&str> = args
         .named_children(&mut cursor)
-        .filter(|a| a.kind() != "line_comment" && a.kind() != "block_comment")
+        .filter(|a| {
+            !matches!(
+                RustKind::of(*a),
+                RustKind::LineComment | RustKind::BlockComment
+            )
+        })
         .map(|a| {
             let text = node_text(a, source).trim();
             let text = text
