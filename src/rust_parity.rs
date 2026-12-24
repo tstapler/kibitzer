@@ -137,6 +137,7 @@ pub static DEFAULT_PARITY: &[ParityRow] = &[
     supported("file-complexity-rust", Reach::ScopeGlob),
     supported("rust-ignored-error", Reach::ScopeGlob),
     supported("feature-envy-rust", Reach::ScopeGlob),
+    supported("remove-middle-man-rust", Reach::ScopeGlob),
     supported("api-compat-rust", Reach::ScopeGlob),
     other_language("api-compat-go", API_COMPAT_OTHER),
     other_language("api-compat-python", API_COMPAT_OTHER),
@@ -376,7 +377,11 @@ pub static NON_DEFAULT_PARITY: &[ParityRow] = &[
     supported("pull-up-method-rust", Reach::OptIn("pull-up-method-rust")),
     unapproved("isp-fat-interface", "#226"),
     unapproved("single-call-site-delegation", "#227"),
-    unapproved("remove-middle-man", "#228"),
+    supported(
+        "remove-middle-man",
+        Reach::Sibling("remove-middle-man-rust"),
+    )
+    .rust("remove-middle-man-rust"),
     supported(
         "remove-setting-method",
         Reach::Sibling("remove-setting-method-rust"),

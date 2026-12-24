@@ -47,6 +47,7 @@ const FALSE_POSITIVE_DOCS: &[&str] = &[
     "push-down-method",
     "remove-setting-method",
     "rust-error-context",
+    "remove-middle-man",
     "rust-ignored-error",
     "sentinel-return",
     "sentinel-return-rust",
@@ -72,6 +73,7 @@ pub(crate) fn false_positive_doc_url(name: &str) -> Option<String> {
         "parameter-object-rust" => "parameter-object",
         "pull-up-method-rust" => "pull-up-method",
         "remove-setting-method-rust" => "remove-setting-method",
+        "remove-middle-man-rust" => "remove-middle-man",
         other => other,
     };
     FALSE_POSITIVE_DOCS.contains(&name).then(|| docs_url(name))

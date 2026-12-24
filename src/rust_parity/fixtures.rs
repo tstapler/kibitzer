@@ -49,6 +49,7 @@ pub(super) static RUST_FIXTURES: &[(&str, Fixture)] = &[
     ("extract-superclass-rust", extract_superclass_rust),
     ("god-class", god_class),
     ("feature-envy-rust", feature_envy_rust),
+    ("remove-middle-man-rust", remove_middle_man_rust),
     ("remove-setting-method-rust", remove_setting_method_rust),
 ];
 
@@ -621,4 +622,9 @@ fn remove_setting_method_rust() -> usize {
         "remove-setting-method-rust",
         "pub struct C { n: String }\nimpl C {\n    fn set_n(&mut self, v: String) { self.n = v; }\n    pub fn new(n: String) -> Self {\n        let mut c = C { n: String::new() };\n        c.set_n(n);\n        c\n    }\n}\n",
     )
+}
+
+fn remove_middle_man_rust() -> usize {
+    let src = "pub struct Inner;\npub struct Facade { inner: Inner }\nimpl Facade {\n    pub fn a(&self) -> u8 { self.inner.a() }\n    pub fn b(&self) -> u8 { self.inner.b() }\n    pub fn c(&self) -> u8 { self.inner.c() }\n}\n";
+    model_check("remove-middle-man-rust", src)
 }
