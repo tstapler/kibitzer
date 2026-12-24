@@ -255,6 +255,14 @@ pub(crate) fn find_rust_trait_candidates(model: &ArchModel) -> Vec<ArchFinding> 
         }
     }
     let mut rust_facts = RustFacts::default();
+    let mut universe = TraitUniverse::default();
+    for (_, s) in symbols
+        .values()
+        .filter(|(_, s)| s.kind == SymbolKind::Interface)
+    {
+        universe.names.insert(s.name.clone());
+        universe.files.insert(s.file.clone());
+    }
     let mut messages = MessageBuilder::default();
     let mut findings = Vec::new();
     for (trait_id, mut subs) in implementors {
@@ -264,14 +272,19 @@ pub(crate) fn find_rust_trait_candidates(model: &ArchModel) -> Vec<ArchFinding> 
             continue;
         }
         let (trait_pkg, tr) = symbols[trait_id];
-        let (assoc_types, trait_module) = match rust_facts
-            .file(model, &tr.file)
-            .and_then(|f| f.traits.get(&tr.name))
-        {
-            Some(t) => (
-                t.associated_types.clone(),
-                (tr.file.clone(), t.module.clone()),
-            ),
+        let (assoc_types, trait_module) = match rust_facts.file(model, &tr.file) {
+            Some(f) => match f.traits.get(&tr.name) {
+                Some(t) => (
+                    t.associated_types.clone(),
+                    TraitHome {
+                        file: tr.file.clone(),
+                        module: t.module.clone(),
+                        imports: f.imports.get(&t.module).cloned().unwrap_or_default(),
+                        name: tr.name.clone(),
+                    },
+                ),
+                None => continue,
+            },
             None => continue,
         };
         let has_default = |name: &str| {
@@ -326,7 +339,7 @@ pub(crate) fn find_rust_trait_candidates(model: &ArchModel) -> Vec<ArchFinding> 
                     });
             }
         }
-        for ((name, _, _, _), members) in groups {
+        for ((name, _, _, _), mut members) in groups {
             let mut owners: Vec<&str> = members.iter().map(|m| m.owner).collect();
             owners.dedup();
             let mut names: Vec<&str> = owners.iter().map(|o| symbols[o].1.name.as_str()).collect();
@@ -337,7 +350,16 @@ pub(crate) fn find_rust_trait_candidates(model: &ArchModel) -> Vec<ArchFinding> 
             if owners.len() < 2 || names.len() != owners.len() || owners.len() * 2 <= subs.len() {
                 continue;
             }
-            if !group_is_pullable(&members, &trait_module) {
+            for m in &mut members {
+                let inherited = ancestor_cfgs(&mut rust_facts, model, &m.sym.file);
+                m.facts.cfgs = join_cfgs(&m.facts.cfgs, &inherited);
+            }
+            let owner_names: Vec<&str> =
+                owners.iter().map(|o| symbols[o].1.name.as_str()).collect();
+            if may_need_import(&members[0].facts) {
+                universe.load_methods(&mut rust_facts, model);
+            }
+            if !group_is_pullable(&members, &trait_module, &owner_names, &universe) {
                 continue;
             }
             let first = members[0].sym;
@@ -373,11 +395,133 @@ fn mentions_any(
     names.iter().any(|n| mentions.contains(n))
 }
 
-/// Cross-impl guards: cfg-exclusive impls exist one per build, and a name a body uses
-/// resolves in the impl's module but would resolve in the trait's after the move.
+/// Where the trait lives: its file, inline-module path, and the trait-looking `use` paths of
+/// that module.
+struct TraitHome {
+    file: std::path::PathBuf,
+    module: Vec<String>,
+    imports: std::collections::BTreeSet<String>,
+    name: String,
+}
+
+/// Traits declared in the repo, for deciding whether a `use` could bring a called method into
+/// scope. `methods` is filled lazily (it parses every trait-declaring file).
+#[derive(Default)]
+struct TraitUniverse {
+    names: std::collections::HashSet<String>,
+    files: std::collections::BTreeSet<std::path::PathBuf>,
+    methods: Option<std::collections::HashSet<String>>,
+}
+
+impl TraitUniverse {
+    fn load_methods(&mut self, rust_facts: &mut RustFacts, model: &ArchModel) {
+        if self.methods.is_some() {
+            return;
+        }
+        let mut all = std::collections::HashSet::new();
+        for f in &self.files {
+            if let Some(facts) = rust_facts.file(model, f) {
+                all.extend(facts.trait_methods.iter().cloned());
+            }
+        }
+        self.methods = Some(all);
+    }
+
+    fn may_provide_methods(&self, import: &str) -> bool {
+        self.names
+            .contains(crate::pull_up_rust::import_leaf(import))
+            || crate::pull_up_rust::is_known_trait_import(import)
+    }
+}
+
+fn may_need_import(f: &crate::pull_up_rust::MethodFacts) -> bool {
+    f.uses_write_macro || !f.called_methods.is_empty()
+}
+
+/// The body may resolve a name only through a trait import: `write!`, a method some repo trait
+/// declares or a non-prelude std trait provides, or any non-std method when the module has an
+/// import (`as _`, `*Ext`) that hides which trait it brings in.
+fn needs_trait_import(m: &RustMember, universe: &TraitUniverse) -> bool {
+    use crate::pull_up_rust::{is_opaque_trait_import, std_trait_method};
+    let f = &m.facts;
+    let local = universe.methods.as_ref();
+    f.uses_write_macro
+        || f.called_methods
+            .iter()
+            .any(|c| std_trait_method(c) || local.is_some_and(|l| l.contains(c)))
+        || (!f.called_methods.is_empty()
+            && f.module_imports.iter().any(|i| is_opaque_trait_import(i)))
+}
+
+fn join_cfgs(a: &str, b: &str) -> String {
+    let mut all: Vec<&str> = a
+        .split(',')
+        .chain(b.split(','))
+        .filter(|c| !c.is_empty())
+        .collect();
+    all.sort_unstable();
+    all.join(",")
+}
+
+/// The files that could declare `file` as an out-of-line module, nearest convention first:
+/// `dir/x.rs` is declared in `dir/mod.rs`, `dir.rs`, `lib.rs` or `main.rs`; `dir/mod.rs` one
+/// level up.
+fn parent_candidates(file: &std::path::Path) -> (String, Vec<std::path::PathBuf>) {
+    let stem = file.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+    let dir = file.parent().unwrap_or_else(|| std::path::Path::new(""));
+    let (name, home) = if stem == "mod" {
+        let name = dir.file_name().and_then(|s| s.to_str()).unwrap_or("");
+        (name.to_string(), dir.parent().unwrap_or(dir))
+    } else {
+        (stem.to_string(), dir)
+    };
+    let mut c = vec![
+        home.join("mod.rs"),
+        home.join("lib.rs"),
+        home.join("main.rs"),
+    ];
+    if let (Some(grand), Some(dn)) = (home.parent(), home.file_name().and_then(|s| s.to_str())) {
+        c.push(grand.join(format!("{dn}.rs")));
+    }
+    c.retain(|p| p != file);
+    (name, c)
+}
+
+/// `#[cfg(..)]` on the `mod x;` declarations that lead from the crate root to `file`. A
+/// declaration this cannot find (a `#[path]` module, an unusual layout) contributes nothing.
+fn ancestor_cfgs(rust_facts: &mut RustFacts, model: &ArchModel, file: &std::path::Path) -> String {
+    let mut collected = Vec::new();
+    let mut cur = file.to_path_buf();
+    for _ in 0..16 {
+        let (name, candidates) = parent_candidates(&cur);
+        let Some((parent, cfgs)) = candidates.into_iter().find_map(|p| {
+            let cfgs = rust_facts.file(model, &p)?.mod_decls.get(&name)?.clone();
+            Some((p, cfgs))
+        }) else {
+            break;
+        };
+        let exclusive: Vec<&str> = cfgs
+            .split(',')
+            .filter(|c| !c.is_empty() && !crate::pull_up_rust::is_plain_feature_cfg(c))
+            .collect();
+        if !exclusive.is_empty() {
+            collected.push(exclusive.join(","));
+        }
+        cur = parent;
+    }
+    collected.join(",")
+}
+
+/// Cross-impl guards: cfg-exclusive impls exist one per build; a name a body uses resolves in
+/// the impl's module but would resolve in the trait's after the move; and a method that may
+/// come from an imported trait needs the trait's module to import the same trait. The import
+/// rule is a heuristic: it compares `use` path text (not resolved paths) and treats any method
+/// outside a std allowlist as possibly trait-provided.
 fn group_is_pullable(
     members: &[RustMember],
-    trait_module: &(std::path::PathBuf, Vec<String>),
+    trait_home: &TraitHome,
+    owner_names: &[&str],
+    universe: &TraitUniverse,
 ) -> bool {
     let first = &members[0];
     if members.iter().any(|m| m.facts.cfgs != first.facts.cfgs) {
@@ -390,8 +534,23 @@ fn group_is_pullable(
     if first.facts.names_free_item {
         let same_module = members
             .iter()
-            .all(|m| m.sym.file == trait_module.0 && m.facts.module == trait_module.1);
+            .all(|m| m.sym.file == trait_home.file && m.facts.module == trait_home.module);
         if !same_module {
+            return false;
+        }
+    }
+    if needs_trait_import(first, universe) {
+        let unmatched = |m: &RustMember| {
+            m.facts.module_imports.iter().any(|imp| {
+                let leaf = crate::pull_up_rust::import_leaf(imp);
+                universe.may_provide_methods(imp)
+                    && leaf != trait_home.name
+                    && !owner_names.contains(&leaf)
+                    && !m.facts.mentions.contains(leaf)
+                    && !trait_home.imports.contains(imp)
+            })
+        };
+        if members.iter().any(unmatched) {
             return false;
         }
     }

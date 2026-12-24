@@ -1,7 +1,8 @@
 //! End-to-end: `kibitzer run` over a Rust crate with no `.kibitzer/inspect.json` reports a
 //! duplicated trait-impl body (the check is on by default), a `kibitzer:ignore` comment above
-//! the flagged method suppresses it, `disabled` turns it off, and a repo with no `.rs` files
-//! pays nothing for it.
+//! the flagged method suppresses it, and `disabled` turns it off. (The no-Rust-files skip is
+//! the `scope = ["**/*.rs"]` short-circuit, covered by `config::tests::default_pull_up_method_rust_is_scoped_to_rust_files` and
+//! `check::tests::no_file_in_scope_only_when_scoped_and_nothing_matches`.)
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

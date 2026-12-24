@@ -74,10 +74,19 @@ would not compile or would change behavior.
 | Trait has type arguments (`Conv<u8>`) | The body may fit one instantiation only. |
 | Body names an all-caps identifier, now including single capitals (`K`) | Each module may define or import a different constant. |
 | Body names a free function, macro, type or path that is not std/prelude, and an impl is not in the trait's own module | A moved body resolves in the trait's module: a private `helper` in `mod imp` gives E0425; cranelift-codegen-0.117.2 `src/isa/{aarch64,riscv64,s390x}/abi.rs` `gen_extend` names `Inst::Extend { .. }` where `Inst` is a different per-arch type (3 of 3 flagged before). Same-module impls still fire. |
-| Impls with differing `#[cfg(..)]` (impl or method), or under platform directories/files (`windows`, `unix`, `macos`, `linux`, `wasm`, ...) | Only one copy exists per build. |
+| Body uses `write!`/`writeln!`, or calls a method that a trait declared in the repo or a non-prelude std trait provides (`write_all`, `hash`, `fmt`, ...), and an impl's module imports a trait the trait's own module does not | The method may resolve only through that `use`: an extension trait `Joiner` imported by `a.rs` and `b.rs` gives E0599 in the trait's file; `write!` to a `String` needs `use std::fmt::Write`. "Imports a trait" means a glob, `as _`, a repo trait, a std trait name, or an `*Ext` name; type imports are ignored, as are imports naming the trait, an implementing type, or something the method itself mentions. Limits: `use` paths are compared as text (`super::x::T` in two modules is "equal" though it can mean two items); the method check is by name (an inherent method sharing a repo trait's method name skips, an extension trait from an external crate whose name is not `*Ext` or a few popular ones is invisible); a `use` inside a function body travels with the body and is not counted. |
+| A bare lowercase identifier in value position (`.map(helper)`, `vec![helper, v]`) that is not a local, parameter, nested item or prelude item | A function passed as a value is a free item just like a call: per-module `helper` gives E0425 when pulled up. Same module as the trait still fires. |
+| Impls with differing `#[cfg(..)]` (impl, method, enclosing inline `mod`, or the `mod x;` declaration in the parent file; a module gated only by `feature = "x"` is not exclusive, since Cargo features are additive: wasmtime's `gc-null`/`gc-copying` heaps), or under platform directories/files (`windows`, `unix`, `macos`, `linux`, `wasm`, ...) | Only one copy exists per build. The parent declaration is found by the usual layout (`mod.rs`, `lib.rs`, `main.rs`, `dir.rs`); a `#[path]` module or unusual layout contributes no cfg. |
 | Files with an `@generated` / `Code generated` header or under a `generated/` directory | fearless_simd `src/generated/*.rs` made 51 of the 55 registry hits. |
 
-Known gaps: two traits with the same name in one tree (wasmtime's `winch` and `cranelift`
+Known gaps (recall, not noise): a `where (): Trait` predicate (or any construct tree-sitter-rust cannot parse) anywhere in a file drops
+the whole file from the model, because `file_facts.rs` returns `ModelSkip::ParseError` on any error node
+(`src/file_facts.rs:294`); moxcms `Vector3fCmykLerp::interpolate` (2 of 3 identical marker-type impls) is missed this
+way. Narrowing it means a partial-parse model shared by every architecture check, so it is not done here. Impls of
+`Trait<A>` and `Trait<B>` (generic-trait arguments) are never grouped, and two traits with the same
+name in one tree make the impl edge ambiguous (below).
+
+Same-name-trait ambiguity: two traits with the same name in one tree (wasmtime's `winch` and `cranelift`
 `TargetIsa`) leave the impl edge ambiguous, so cranelift's `page_size_align_log2` is silent when the
 whole wasmtime tree is scanned and fires when `cranelift/` or the crate is scanned alone. A
 `impl Trait for X` whose body is a single statement (servo `GenericDrawTarget::draw_surface_with_shadow`,

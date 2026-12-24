@@ -3,7 +3,7 @@
 //! body, and the supertype doesn't declare it. Body text is sliced from source via
 //! `SymbolNode::line..=end_line`; see `pull_up_common` for the shared engine and skips.
 //!
-//! Rust is the opt-in `pull-up-method-rust`: siblings are the `impl Trait for X` blocks of one
+//! Rust is the default-on `pull-up-method-rust`: siblings are the `impl Trait for X` blocks of one
 //! trait, and the pull-up target is a default method on the trait.
 
 use crate::arch_model::ArchModel;
@@ -470,6 +470,202 @@ mod rust_tests {
             ("src/meta/mod.rs", meta),
         ]);
         assert_eq!(found.len(), 1, "{found:?}");
+    }
+
+    /// `impl Shape for {ty}` with `body` as `fn name`, behind `header` (imports, attributes).
+    fn shape_file(header: &str, ty: &str, body: &str) -> String {
+        format!(
+            "{header}use crate::Shape;\npub struct {ty};\nimpl Shape for {ty} {{\n    fn name(&self) -> String {{\n{body}    }}\n}}\n"
+        )
+    }
+
+    /// `src/lib.rs` plus `a.rs` and `b.rs` holding one impl each.
+    fn two_files(lib: &str, header: &str, body: &str) -> Vec<ArchFinding> {
+        let (a, b) = (shape_file(header, "A", body), shape_file(header, "B", body));
+        run_files(&[("src/lib.rs", lib), ("src/a.rs", &a), ("src/b.rs", &b)])
+    }
+
+    #[test]
+    fn pull_up_method_rust_is_silent_when_a_method_needs_an_imported_extension_trait() {
+        let ext = "pub mod ext {\n    pub trait Joiner { fn jn(&self) -> String; }\n    impl Joiner for Vec<String> { fn jn(&self) -> String { self.concat() } }\n}\n";
+        let body = "        let w = vec![String::new()];\n        w.jn()\n";
+        let imp = "use crate::ext::Joiner;\n";
+        let lib = format!("mod a;\nmod b;\n{SHAPE}{ext}");
+        let found = two_files(&lib, imp, body);
+        assert!(found.is_empty(), "{found:?}");
+        let lib = format!("mod a;\nmod b;\n{imp}{SHAPE}{ext}");
+        assert_eq!(two_files(&lib, imp, body).len(), 1, "trait file imports it");
+        let inherent = "        let w = vec![String::new()];\n        w.unchecked()\n";
+        let cfg = "pub struct Cfg;\n";
+        let lib = format!("mod a;\nmod b;\n{SHAPE}{ext}{cfg}");
+        let found = two_files(&lib, "use crate::Cfg;\nuse crate::ext::Joiner;\n", inherent);
+        assert_eq!(
+            found.len(),
+            1,
+            "inherent method beside unrelated imports: {found:?}"
+        );
+        let std_only = "        let w = vec![String::new()];\n        w.concat()\n";
+        let lib = format!("mod a;\nmod b;\n{SHAPE}{ext}");
+        assert_eq!(two_files(&lib, imp, std_only).len(), 1, "std method");
+    }
+
+    #[test]
+    fn pull_up_method_rust_is_silent_for_write_macros_needing_an_imported_trait() {
+        let body = "        let mut s = String::new();\n        write!(s, \"x{}\", 1).unwrap();\n        s\n";
+        let imp = "use std::fmt::Write;\n";
+        let lib = format!("mod a;\nmod b;\n{SHAPE}");
+        let found = two_files(&lib, imp, body);
+        assert!(found.is_empty(), "{found:?}");
+        let lib = format!("mod a;\nmod b;\n{imp}{SHAPE}");
+        assert_eq!(two_files(&lib, imp, body).len(), 1, "trait file imports it");
+    }
+
+    #[test]
+    fn pull_up_method_rust_is_silent_for_a_per_module_function_passed_as_a_value() {
+        let body = "        let v = [1, 2];\n        v.iter().map(helper).count().to_string()\n";
+        let imp = |ty: &str| {
+            format!("impl Shape for {ty} {{\n    fn name(&self) -> String {{\n{body}    }}\n}}\n")
+        };
+        let helper = |n: u8| format!("fn helper(x: &i32) -> i32 {{ *x + {n} }}\n");
+        let split = format!(
+            "{SHAPE}pub struct A;\npub struct B;\nmod a {{\nuse super::*;\n{}{}}}\nmod b {{\nuse super::*;\n{}{}}}\n",
+            helper(1),
+            imp("A"),
+            helper(2),
+            imp("B")
+        );
+        assert!(run(&split).is_empty(), "per-module helper");
+        let same = format!(
+            "{SHAPE}pub struct A;\npub struct B;\n{}{}{}",
+            helper(1),
+            imp("A"),
+            imp("B")
+        );
+        assert_eq!(run(&same).len(), 1, "same module resolves the same helper");
+        let local = "        let v = [1, 2];\n        let f = |x: &i32| *x + 1;\n        v.iter().map(f).count().to_string()\n";
+        assert_eq!(run(&two_impls(SHAPE, local)).len(), 1, "local closure");
+    }
+
+    #[test]
+    fn pull_up_method_rust_is_silent_for_free_calls_and_values_inside_macro_arguments() {
+        let call = "        let v = 1;\n        format!(\"{:?}\", vec![helper(), v])\n";
+        let value = "        let v = 1;\n        format!(\"{:?}\", vec![helper, v].len())\n";
+        for body in [call, value] {
+            let imp = |ty: &str| {
+                format!(
+                    "impl Shape for {ty} {{\n    fn name(&self) -> String {{\n{body}    }}\n}}\n"
+                )
+            };
+            let split = format!(
+                "{SHAPE}pub struct A;\npub struct B;\nmod a {{\nuse super::*;\nfn helper() -> u32 {{ 1 }}\n{}}}\nmod b {{\nuse super::*;\nfn helper() -> u32 {{ 2 }}\n{}}}\n",
+                imp("A"),
+                imp("B")
+            );
+            assert!(run(&split).is_empty(), "{body}");
+        }
+    }
+
+    #[test]
+    fn pull_up_method_rust_is_silent_for_per_module_macros() {
+        let body =
+            "        let v = 1;\n        let s = mine!();\n        format!(\"{}{}\", s, v)\n";
+        let imp = |ty: &str| {
+            format!("impl Shape for {ty} {{\n    fn name(&self) -> String {{\n{body}    }}\n}}\n")
+        };
+        let mac = |s: &str| format!("macro_rules! mine {{ () => {{ \"{s}\".to_string() }} }}\n");
+        let split = format!(
+            "{SHAPE}pub struct A;\npub struct B;\nmod a {{\nuse super::*;\n{}{}}}\nmod b {{\nuse super::*;\n{}{}}}\n",
+            mac("a"),
+            imp("A"),
+            mac("b"),
+            imp("B")
+        );
+        assert!(run(&split).is_empty());
+        let same = format!(
+            "{SHAPE}pub struct A;\npub struct B;\n{}{}{}",
+            mac("a"),
+            imp("A"),
+            imp("B")
+        );
+        assert_eq!(run(&same).len(), 1, "one macro in one module");
+    }
+
+    #[test]
+    fn pull_up_method_rust_is_silent_when_the_body_names_an_impl_lifetime() {
+        let body =
+            "        let s: &'a str = \"xy\";\n        let n = s.len();\n        n.to_string()\n";
+        let imp = |ty: &str, lt: &str| {
+            format!(
+                "pub struct {ty}<'a>(&'a str);\nimpl{lt} Shape for {ty}{lt} {{\n    fn name(&self) -> String {{\n{body}    }}\n}}\n"
+            )
+        };
+        let src = format!("{SHAPE}{}{}", imp("A", "<'a>"), imp("B", "<'a>"));
+        assert!(run(&src).is_empty(), "{src}");
+    }
+
+    #[test]
+    fn pull_up_method_rust_groups_bodies_that_differ_only_in_comments() {
+        let one_line = "        let base = \"x\"; /* c */ base.to_string()\n";
+        let spread = "        // different comment\n        let base =\n            \"x\";\n        base.to_string()\n";
+        let src = format!(
+            "{SHAPE}{}{}",
+            imp("Shape", "A", one_line),
+            imp("Shape", "B", spread)
+        );
+        assert_eq!(run(&src).len(), 1, "{src}");
+    }
+
+    #[test]
+    fn pull_up_method_rust_is_silent_for_impls_in_cfg_exclusive_modules() {
+        let body = "        let base = \"x\";\n        base.to_string()\n";
+        let imp = |ty: &str| {
+            format!("impl Shape for {ty} {{\n    fn name(&self) -> String {{\n{body}    }}\n}}\n")
+        };
+        let src = format!(
+            "{SHAPE}pub struct A;\npub struct B;\n#[cfg(unix)]\nmod u {{\nuse super::*;\n{}}}\n#[cfg(windows)]\nmod w {{\nuse super::*;\n{}}}\n",
+            imp("A"),
+            imp("B")
+        );
+        assert!(run(&src).is_empty(), "inline modules");
+        let plain = src
+            .replace("#[cfg(unix)]\n", "")
+            .replace("#[cfg(windows)]\n", "");
+        assert_eq!(run(&plain).len(), 1, "control without cfg");
+    }
+
+    #[test]
+    fn pull_up_method_rust_is_silent_for_impls_in_cfg_gated_module_files() {
+        let body = "        let base = \"x\";\n        base.to_string()\n";
+        let (a, b) = (shape_file("", "A", body), shape_file("", "B", body));
+        let files = |lib: &str| {
+            run_files(&[
+                ("src/lib.rs", lib),
+                ("src/imp_one.rs", &a),
+                ("src/imp_two.rs", &b),
+            ])
+        };
+        let gated = format!("{SHAPE}#[cfg(unix)]\nmod imp_one;\n#[cfg(windows)]\nmod imp_two;\n");
+        assert!(files(&gated).is_empty(), "cfg on the `mod x;` declarations");
+        let plain = format!("{SHAPE}mod imp_one;\nmod imp_two;\n");
+        assert_eq!(files(&plain).len(), 1, "control without cfg");
+        let feat = format!(
+            "{SHAPE}#[cfg(feature = \"one\")]\nmod imp_one;\n#[cfg(feature = \"two\")]\nmod imp_two;\n"
+        );
+        assert_eq!(
+            files(&feat).len(),
+            1,
+            "features are additive, not exclusive"
+        );
+        let nested = format!("{SHAPE}#[cfg(unix)]\nmod outer;\nmod imp_two;\n");
+        let outer = "mod imp_one;\n";
+        let (c, d) = (shape_file("", "A", body), shape_file("", "B", body));
+        let found = run_files(&[
+            ("src/lib.rs", &nested),
+            ("src/outer/mod.rs", outer),
+            ("src/outer/imp_one.rs", &c),
+            ("src/imp_two.rs", &d),
+        ]);
+        assert!(found.is_empty(), "{found:?}");
     }
 }
 
