@@ -2,7 +2,7 @@
 
 Snapshot of `master` at [`074038d`](https://github.com/tstapler/kibitzer/commit/074038d69e28992090d28028d3a05018343b4123).
 [`roadmap.md`](roadmap.md) holds the user journeys; this page says what to do next and how to prove it worked.
-No issue, PR or code was changed to produce it.
+No PR or code was changed to produce it.
 [#268](https://github.com/tstapler/kibitzer/pull/268) (smell injection) merged as `4464081` while this was being written.
 
 **VERIFIED** means the cited file, issue, PR or log was opened, or the command run, for this page.
@@ -10,15 +10,16 @@ It does not mean the underlying measurement was re-run. **INFERRED** means reaso
 
 ## 1. Open issues
 
-Six are open (`gh issue list --state open`). I found no two that duplicate each other.
+Six were open (`gh issue list --state open`), with no duplicates. The actions below were taken on 2026-12-24
+with the owner's approval.
 
 | Issue | State on `master` | Proposed action |
 |---|---|---|
-| [#102](https://github.com/tstapler/kibitzer/issues/102) duplicate-code flags import blocks | Fixed by `e6f612d` (#127); [recorded as fixed](duplicate-code-cross-file-false-positives.md). VERIFIED (log and doc) | Close |
-| [#122](https://github.com/tstapler/kibitzer/issues/122) Go checks flag stdlib idioms | Fixed by `20f26ed` (#126): skips stdlib callbacks, slog keys, and all `primitive-obsession` findings in `_test.go`. VERIFIED (commit message) | Close |
-| [#117](https://github.com/tstapler/kibitzer/issues/117) delegation vs interface methods | Explicit `implements` is handled; Go structural satisfaction is not ([module docs](https://github.com/tstapler/kibitzer/blob/074038d/src/single_call_site_delegation.rs#L10-L16)). VERIFIED | Retitle to the Go gap |
-| [#138](https://github.com/tstapler/kibitzer/issues/138) Go package focus | Checker (opt-in) and `kibitzer go build-cost` shipped. Two samples are adjudicated, not owner-reviewed, with most decided findings false, so it stays out of the defaults ([doc](go-package-focus.md)). VERIFIED | Narrow to owner review of the adjudication and to tracking return and field types |
-| [#213](https://github.com/tstapler/kibitzer/issues/213) Rust coverage-note wording | Waits on the owner reading it | Owner decision |
+| [#102](https://github.com/tstapler/kibitzer/issues/102) duplicate-code flags import blocks | Fixed by `e6f612d` (#127). VERIFIED | Closed |
+| [#122](https://github.com/tstapler/kibitzer/issues/122) Go checks flag stdlib idioms | Fixed by `20f26ed` (#126). VERIFIED (commit message) | Closed |
+| [#117](https://github.com/tstapler/kibitzer/issues/117) delegation vs interface methods | Explicit `implements` is handled; Go structural satisfaction is not ([module docs](https://github.com/tstapler/kibitzer/blob/074038d/src/single_call_site_delegation.rs#L10-L16)). VERIFIED | Retitled to the Go gap |
+| [#138](https://github.com/tstapler/kibitzer/issues/138) Go package focus | Checker (opt-in) and `kibitzer go build-cost` shipped; most adjudicated findings were false ([doc](go-package-focus.md)). VERIFIED | Narrowed to adjudication review and return/field types |
+| [#213](https://github.com/tstapler/kibitzer/issues/213) Rust coverage-note wording | Owner accepted the wording | Closed |
 | [#232](https://github.com/tstapler/kibitzer/issues/232) port `affected` to Rust | Draft [#248](https://github.com/tstapler/kibitzer/pull/248) | Finish the PR (Section 2) |
 
 ## 2. Open PRs
@@ -40,18 +41,17 @@ The owner's 2026-12-23 rule drops ADR-006's 30-finding sample for Rust promotion
 #266 three; #265 sampled 27.5% and 32.5% false. Track `report_false_positive` entries, shipped checks first
 (INFERRED recommendation).
 
-## 3. Decisions that block work
+## 3. Owner decisions (answered 2026-12-24)
 
-| Decision | Blocks | Evidence (VERIFIED) |
+| Question | Answer | What follows |
 |---|---|---|
-| **ADR-004 D-1(a):** stop after Epic 2, or build the resident model with no hook check | Epics 3-4 | [ADR-004](../project_plans/arch-model-incremental/decisions/ADR-004-first-hook-check-chosen-by-early-go-no-go.md) recommends stopping |
-| **PathOrder acceptance:** the merged change reorders export output | Closing SM-4 | [#241 body](https://github.com/tstapler/kibitzer/pull/241), "Needs the owner"; [backtest](arch-model-incremental.md) found order-only differences |
-| **SLO and abort deadline** (300 ms end to end, 200 ms daemon, 500 ms) | Nothing until D-1(a) picks Epics 3-4 | [Numeric gates](arch-model-incremental.md#numeric-gates-story-131): WORKING values, end-to-end latency unmeasured |
-| **G1:** promote the strict `test-no-assertion-go` tier | Test-effectiveness default-on, which also needs checker work to emit only that tier | [Draft](../project_plans/test-effectiveness-critique/decisions/G1-decision.DRAFT.md): 65 of 772 findings strict; preconditions missing |
-| **D-S1, D-S2, D-S3:** SCIP spike timing, decoder dependency, opt-in Rust call rows | Confirming the S1-S5 code, which already follows the recommendations | [Decision file](../project_plans/scip-overlay/decisions.md): all three pending as of 2026-12-22 |
+| [ADR-004](../project_plans/arch-model-incremental/decisions/ADR-004-first-hook-check-chosen-by-early-go-no-go.md) D-1(a) | Build the resident model, default off, no hook check | Epics 3-4 unblocked. First consumer: MCP queries. Set an adoption target; the latency values (300 ms, 200 ms, 500 ms) are still working values |
+| PathOrder output order ([#241](https://github.com/tstapler/kibitzer/pull/241)) | Accepted | SM-4 deviation closed |
+| [G1](../project_plans/test-effectiveness-critique/decisions/G1-decision.DRAFT.md): `test-no-assertion-go` | Build a strict-only mode, then evaluate | New work; the G1 preconditions are still missing |
+| SCIP [D-S1 to D-S3](../project_plans/scip-overlay/decisions.md) | All recommendations accepted | No rework |
+| #213 Rust coverage-note wording | Good as is | Issue closed |
 
-D-1(a) is the one to answer first: it also settles whether the SLO values matter.
-[`roadmap.md`](roadmap.md) also leaves O3 (size of the MCP tool set) and O6 (process) open.
+[`roadmap.md`](roadmap.md) still leaves O3 (size of the MCP tool set) and O6 (process) open.
 
 ## 4. Themes
 
@@ -61,7 +61,7 @@ D-1(a) is the one to answer first: it also settles whether the SLO values matter
 | Precision | `duplicate-code-cross-file` fragments, #117 |
 | Recall | Class-C gaps from the seeded suite |
 | Rust parity | #232/#248 and the promotion PRs. #232 is the only per-check parity issue still open |
-| Architecture and packages | D-1(a), #138 |
+| Architecture and packages | Epics 3-4 for MCP, #138 |
 | Stale docs | [`roadmap.md`](roadmap.md) predates #247 (whole-repo inline ignores: A3, O4, Section 3), shows `affected` as unapproved (C4) and a finished triage as in progress (M2) |
 
 ## 5. What past outcomes say
