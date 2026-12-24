@@ -905,3 +905,30 @@ fn impl_for_another_modules_same_named_type_stays_put() {
     let p = plan_with(util, "A");
     assert!(p.is_ok(), "{:?}", p.err().map(|e| e.message));
 }
+
+#[test]
+fn self_path_shadowed_by_local_binding_is_refused() {
+    let dir = fixture();
+    std::fs::write(
+        dir.join("src/util.rs"),
+        "fn helper() -> i32 {\n    1\n}\n\npub fn f() -> i32 {\n    let helper = || 5;\n    helper() + self::helper()\n}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("src/main.rs"),
+        "mod util;\n\nfn main() {\n    let _ = util::f();\n}\n",
+    )
+    .unwrap();
+    run_git(&dir, &["commit", "-qam", "custom"]);
+    let m = model(&dir);
+    let group = vec![PartitionGroup {
+        name: "grp".into(),
+        symbols: vec!["f".into()],
+    }];
+    let err = plan_split(&m, &dir, &package_key(&m), &group).unwrap_err();
+    assert!(
+        err.message.contains("binds a local named `helper`"),
+        "{}",
+        err.message
+    );
+}

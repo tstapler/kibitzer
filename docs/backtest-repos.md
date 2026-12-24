@@ -159,6 +159,8 @@ Re-run after PR #253 review fixes (`self::x` between moved items now imports `x`
 
 Re-run after rebasing bare relative `use Item::*;` into children and refusing scoped member visibility: identical to the previous run (228/89/127, 26 of 30 compile, 0 fail, 4 unbuildable before the split); neither fix fired on ripgrep.
 
+Re-run at head (ripgrep 3fce3b5) after trait mentions were excluded from cycle detection, cfg-gate refusals were added, and `self::name` paths are refused when the item binds a local of the same name: 228 candidates, 82 planned, 125 blocked by cycle, 8 `plan_err_unsupported_module`, 9 blocked outside `src/`, 4 other blocked (2 cfg attribute, 1 `pub(super)`, 1 shadowed `self::Literal` in `Extractor`, which is a real hazard: `Literal(..)` is also a match-arm pattern there). Compile check: 27 compile, 0 fail, 3 unbuildable before the split. Earlier "89 planned / 127 blocked / 26 of 30" figures above are superseded.
+
 Low counts of "planned" are expected from a clean, reviewed corpus (ripgrep modules are small and
 tightly coupled, so most single-type moves are mutually dependent); they say little about
 the feature. The hand-built round trip is in the same test file: `simulate_split`, then

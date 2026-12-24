@@ -175,6 +175,8 @@ struct Item {
     idents: Idents,
     /// `self::`/`super::` path rewrites needed once the item lives one module deeper.
     rebase: Vec<(usize, usize, String)>,
+    /// A local that shares its name with a `self::name` path in the item.
+    shadowed_self: Option<String>,
     /// Offset of the item keyword itself (after attributes and doc comments).
     node_start: usize,
     /// Set when the item's visibility (`pub(super)`, `pub(in ..)`) cannot move to a child module.
@@ -342,7 +344,12 @@ fn format_captures(lit: &str, out: &mut BTreeSet<String>) {
 
 /// Edits (offset, bytes deleted, replacement) that make `self::`/`super::` paths inside a moved
 /// item read correctly one module deeper. Nested inline `mod`s keep their own meaning.
-fn collect_rebases(node: Node, src: &str, out: &mut Vec<(usize, usize, String)>) {
+fn collect_rebases(
+    node: Node,
+    src: &str,
+    out: &mut Vec<(usize, usize, String)>,
+    shadowed: &mut Option<String>,
+) {
     if node.kind() == "mod_item" {
         return;
     }
@@ -359,6 +366,13 @@ fn collect_rebases(node: Node, src: &str, out: &mut Vec<(usize, usize, String)>)
                 // so this also holds when `b` moves into the same or another group.
                 let colons = src.len() - after.len() + 2;
                 let name_at = colons + (src[colons..].len() - src[colons..].trim_start().len());
+                let name: String = src[name_at..]
+                    .chars()
+                    .take_while(|c| c.is_alphanumeric() || *c == '_')
+                    .collect();
+                if shadowed.is_none() && binds_name(item_root(node), src, &name) {
+                    *shadowed = Some(name);
+                }
                 out.push((
                     node.start_byte(),
                     name_at - node.start_byte(),
@@ -374,8 +388,42 @@ fn collect_rebases(node: Node, src: &str, out: &mut Vec<(usize, usize, String)>)
     }
     let mut c = node.walk();
     for child in node.children(&mut c) {
-        collect_rebases(child, src, out);
+        collect_rebases(child, src, out, shadowed);
     }
+}
+
+fn item_root(node: Node) -> Node {
+    let mut cur = node;
+    while let Some(p) = cur.parent() {
+        if p.parent().is_none() {
+            break;
+        }
+        cur = p;
+    }
+    cur
+}
+
+/// True when `name` is bound as a local (let, parameter, closure parameter, match arm, ...)
+/// inside `root`; a bare `name` there would then stop meaning the module item.
+fn binds_name(root: Node, src: &str, name: &str) -> bool {
+    if RustKind::of(root) == RustKind::Identifier && text(root, src) == name {
+        let mut cur = root;
+        while let Some(p) = cur.parent() {
+            if p.child_by_field_name("pattern") == Some(cur) || p.kind() == "closure_parameters" {
+                return true;
+            }
+            if p.kind() == "parameter" && p.child_by_field_name("pattern").is_none() {
+                return true;
+            }
+            if !(p.kind().ends_with("_pattern") || p.kind() == "match_pattern") {
+                return false;
+            }
+            cur = p;
+        }
+        return false;
+    }
+    let mut c = root.walk();
+    root.children(&mut c).any(|ch| binds_name(ch, src, name))
 }
 
 /// Leaf names a `use` brings into scope (`use a::{b, c as d}` gives `b`, `d`).
@@ -698,7 +746,8 @@ fn parse(source: String) -> Result<Parsed, RefactorError> {
             collect_attr_strings(*attr, src, &mut idents.items);
         }
         let mut rebase = vec![];
-        collect_rebases(node, src, &mut rebase);
+        let mut shadowed_self = None;
+        collect_rebases(node, src, &mut rebase, &mut shadowed_self);
         let start = lead.first().map_or(node.start_byte(), |n| n.start_byte());
         if let Some(n) = &name {
             taken_names.insert(n.clone());
@@ -713,6 +762,7 @@ fn parse(source: String) -> Result<Parsed, RefactorError> {
             widen,
             idents,
             rebase,
+            shadowed_self,
             node_start: node.start_byte(),
             bad_vis,
             trait_members: if kind == RustKind::TraitItem {
@@ -872,6 +922,15 @@ fn analyze(parsed: &Parsed, partition: &[PartitionGroup]) -> Result<Plan, Refact
                     "unsupported_item",
                     format!(
                         "'{}' carries a cfg attribute; moving it would need the re-export gated the same way",
+                        it.owner
+                    ),
+                );
+            }
+            if let Some(name) = &it.shadowed_self {
+                return fail(
+                    "unsupported_item",
+                    format!(
+                        "'{}' binds a local named `{name}` and also calls `self::{name}`; rebasing the path to a bare `{name}` would change which one it means",
                         it.owner
                     ),
                 );
