@@ -88,7 +88,7 @@ directive, same `DTO_SUFFIXES`. Module = file. Mechanism, all syntactic:
 - The parameter's type is written as a bare name or a `crate::`/`self::`/`super::` path. A foreign
   path (`ext::Account`) or a `use .. as Account` alias is not matched to the in-repo struct, and a
   parameter name re-bound in the body (including struct-pattern shorthand `let W { a } = s`) is dropped.
-  Known gap: a plain `use other_crate::Account;` of a same-named foreign type is not detected (no module resolution).
+  A name imported by a `use` whose first segment is not `crate`/`self`/`super` or a repo file/directory stem (`use ext::Account;`) is also dropped.
 - A function **parameter** typed `T`, `&T` or `&mut T` is assigned to (`x.f = v`, `x.f += v`,
   `x.f[i] = v`, `x.f.g = v`) from a different file than the one declaring `T`, outside `T`'s own `impl`.
 - One finding per (file, function, type), at the first write, naming every field written.

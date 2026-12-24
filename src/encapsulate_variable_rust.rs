@@ -87,11 +87,12 @@ pub fn cross_module_writes(model: &ArchModel) -> Vec<CrossModuleWrite> {
         .filter_map(|(n, d)| d.map(|d| (n, d)))
         .filter(|(n, _)| mutators.contains(n))
         .collect();
+    let repo_modules = repo_module_names(&files);
     let mut out = Vec::new();
     for f in &files {
         let prod = RustProdContext::new(f.tree.root_node(), f.source.as_bytes());
         let mut aliases = HashSet::new();
-        collect_aliases(f.tree.root_node(), &f.source, &mut aliases);
+        collect_aliases(f.tree.root_node(), &f.source, &repo_modules, &mut aliases);
         collect_writes(f, f.tree.root_node(), &prod, &decls, &aliases, &mut out);
     }
     out
@@ -206,16 +207,47 @@ fn is_in_crate_path(scoped: Node, source: &str) -> bool {
     matches!(first, "crate" | "self" | "super")
 }
 
-/// Local names introduced by `use path as Name` (including inside `use` groups).
-fn collect_aliases(node: Node, source: &str, out: &mut HashSet<String>) {
+/// File and directory stems of the scanned files: the first segment of an in-repo `use` path.
+fn repo_module_names(files: &[ParsedFile]) -> HashSet<String> {
+    let mut names = HashSet::new();
+    for f in files {
+        names.extend(f.path.file_stem().map(|s| s.to_string_lossy().into_owned()));
+        for dir in f.path.parent().into_iter().flat_map(|p| p.components()) {
+            names.insert(dir.as_os_str().to_string_lossy().into_owned());
+        }
+    }
+    names
+}
+
+/// Local names that may not be the in-repo type: `use path as Name` aliases, and every name
+/// imported by a `use` whose path starts outside the crate (`use ext::Account`).
+fn collect_aliases(
+    node: Node,
+    source: &str,
+    repo_modules: &HashSet<String>,
+    out: &mut HashSet<String>,
+) {
     if node.kind() == "use_as_clause"
         && let Some(alias) = node.child_by_field_name("alias")
     {
         out.insert(text(alias, source).to_string());
     }
+    if node.kind() == "use_declaration"
+        && let Some(arg) = node.child_by_field_name("argument")
+    {
+        let first = text(arg, source)
+            .trim_start_matches("::")
+            .split("::")
+            .next()
+            .unwrap_or("")
+            .trim();
+        if !matches!(first, "crate" | "self" | "super") && !repo_modules.contains(first) {
+            collect_identifiers(arg, source, out);
+        }
+    }
     let mut cursor = node.walk();
     for child in node.children(&mut cursor) {
-        collect_aliases(child, source, out);
+        collect_aliases(child, source, repo_modules, out);
     }
 }
 
@@ -526,6 +558,25 @@ mod tests {
                    pub fn c(x: &mut Account) { x.balance = 5; }\n";
         let found = writes(ACCOUNT, src);
         assert!(found.is_empty(), "{found:?}");
+    }
+
+    #[test]
+    fn silent_for_plain_foreign_import_sharing_the_name() {
+        for imp in [
+            "use ext::Account;",
+            "use ext::{Other, Account};",
+            "use ::ext::Account;",
+        ] {
+            let src = format!("{imp}\npub fn a(x: &mut Account) {{ x.balance = 1; }}\n");
+            let found = writes(ACCOUNT, &src);
+            assert!(found.is_empty(), "{imp}: {found:?}");
+        }
+    }
+
+    #[test]
+    fn fires_for_in_repo_module_import() {
+        let src = "use account::Account;\npub fn a(x: &mut Account) { x.balance = 1; }\n";
+        assert_eq!(writes(ACCOUNT, src).len(), 1);
     }
 
     #[test]
