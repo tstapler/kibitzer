@@ -65,6 +65,10 @@ const ANCHOR_FIXTURES: &[(&str, &str, Source)] = &[
     ("lost-error-cause-rust", "x.rs", || {
         "fn f() -> Result<(), E> {\n    g()\n        .map_err(|_| E::Bad)\n}\n".into()
     }),
+    ("bulk-fetch-linear-scan-rust", "x.rs", || {
+        "fn f(id: u64) {\n    let xs = list_users();\n    xs.iter().find(|u| u.id == id);\n}\n"
+            .into()
+    }),
     ("bash-file-size", "x.sh", || long_file("#")),
     ("syntax-rules-go", "x.go", || {
         "package main\n\nfunc f() {\n\ta := 86400\n\tb := 86400\n\tc := 86400\n}\n".into()
