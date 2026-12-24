@@ -625,7 +625,7 @@ pub fn compute_affected_for(
     if lang == AffectedLang::Rust {
         return rust_only_result(&repo_root, &changed);
     }
-    // A stray `.go` file (an example, a fixture) without any `go.mod` is not a Go project;
+    // A stray `.go` file (an example, a fixture) without a root `go.mod` is not a Go project;
     // it must not send a Rust-only diff down the Go path, which has no seeds for it.
     let has_go_project = !go_files.is_empty() && repo_tracks_go_mod(&repo_root);
     if !has_go_project && !touches_go {
@@ -685,15 +685,10 @@ pub fn compute_affected_for(
 }
 
 /// Result for a repo with no Go files: only the Cargo crate graph applies.
-/// Whether any tracked file is named `go.mod`.
+/// Whether the repo root is a Go project (`go.mod`/`go.work`). Nested fixture modules
+/// (e.g. `examples/*/go.mod`) don't count; `--lang go` forces the Go path for Go-in-subdir repos.
 fn repo_tracks_go_mod(repo_root: &Path) -> bool {
-    run_git(repo_root, &["ls-files", "-z"])
-        .map(|o| {
-            o.stdout
-                .split(|b| *b == 0)
-                .any(|f| f == b"go.mod" || f.ends_with(b"/go.mod"))
-        })
-        .unwrap_or(false)
+    repo_root.join("go.mod").is_file() || repo_root.join("go.work").is_file()
 }
 
 fn rust_only_result(repo_root: &Path, changed: &[ChangedFile]) -> Result<AffectedResult> {
@@ -1347,9 +1342,10 @@ mod tests {
     }
 
     #[test]
-    fn auto_with_stray_go_file_but_no_go_mod_reports_crates() {
+    fn auto_with_stray_go_file_and_nested_go_mod_but_no_root_go_mod_reports_crates() {
         let repo = TempGitRepo::new("stray-go");
         repo.write("examples/a.go", "package a\n");
+        repo.write("examples/go.mod", "module example.com/ex\n\ngo 1.21\n");
         repo.write(
             "Cargo.toml",
             "[package]\nname = \"solo\"\nversion = \"0.1.0\"\n",
