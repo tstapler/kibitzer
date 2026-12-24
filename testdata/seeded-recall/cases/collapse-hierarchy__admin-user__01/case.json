@@ -1,0 +1,9 @@
+{
+  "checker": "collapse-hierarchy",
+  "mode": "architecture",
+  "target": ".",
+  "smell": "Collapse Hierarchy (embedding type adds nothing to its embedded base)",
+  "expect": "fire",
+  "severity": "blatant",
+  "why": "Admin embeds User and declares no fields or methods of its own."
+}

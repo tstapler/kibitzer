@@ -1,0 +1,9 @@
+{
+  "checker": "god-class",
+  "mode": "architecture",
+  "target": ".",
+  "smell": "God Class (Large Class / Extract Class)",
+  "expect": "fire",
+  "severity": "blatant",
+  "why": "One Hotel type owns rooms, guests, billing, housekeeping and staff with 24 fields and 28 methods."
+}

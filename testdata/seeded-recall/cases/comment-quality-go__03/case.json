@@ -1,0 +1,9 @@
+{
+  "checker": "comment-quality-go",
+  "mode": "native",
+  "target": "code.go",
+  "smell": "Comments (what-not-why / dead code / marketing)",
+  "expect": "fire",
+  "severity": "moderate",
+  "why": "Every line of a six-line function is narrated by a comment that restates it."
+}

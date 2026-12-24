@@ -1,0 +1,10 @@
+{
+  "checker": "syntax-rules",
+  "mode": "native",
+  "target": "code.go",
+  "smell": "Long Parameter List",
+  "expect": "fire",
+  "rule": "long-parameter-list",
+  "severity": "subtle",
+  "why": "Five related string parameters for a DB DSN builder."
+}

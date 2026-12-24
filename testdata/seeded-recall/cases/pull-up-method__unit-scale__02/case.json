@@ -1,0 +1,9 @@
+{
+  "checker": "pull-up-method",
+  "mode": "architecture",
+  "target": ".",
+  "smell": "Pull Up Method (identical method in sibling embedders)",
+  "expect": "fire",
+  "severity": "blatant",
+  "why": "Meter and Foot both embed Unit and duplicate Convert and Round."
+}

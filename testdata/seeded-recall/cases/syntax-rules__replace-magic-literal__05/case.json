@@ -1,0 +1,10 @@
+{
+  "checker": "syntax-rules",
+  "mode": "native",
+  "target": "case.go",
+  "smell": "replace-magic-literal",
+  "expect": "fire",
+  "rule": "replace-magic-literal",
+  "severity": "subtle",
+  "why": "a single 604800 seconds literal decides token expiry"
+}

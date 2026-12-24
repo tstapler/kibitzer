@@ -1,0 +1,9 @@
+{
+  "checker": "comment-quality-go",
+  "mode": "native",
+  "target": "code.go",
+  "smell": "Comments (what-not-why / dead code / marketing)",
+  "expect": "fire",
+  "severity": "moderate",
+  "why": "A seven-line prose comment over a four-line function that only restates its body."
+}

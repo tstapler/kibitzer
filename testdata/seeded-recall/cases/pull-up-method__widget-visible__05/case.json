@@ -1,0 +1,9 @@
+{
+  "checker": "pull-up-method",
+  "mode": "architecture",
+  "target": ".",
+  "smell": "Pull Up Method (identical method in sibling embedders)",
+  "expect": "fire",
+  "severity": "subtle",
+  "why": "Label and Image duplicate a two-line Show method over the embedded Widget's field."
+}

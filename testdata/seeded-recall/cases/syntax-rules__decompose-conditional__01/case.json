@@ -1,0 +1,10 @@
+{
+  "checker": "syntax-rules",
+  "mode": "native",
+  "target": "case.go",
+  "smell": "decompose-conditional",
+  "expect": "fire",
+  "rule": "decompose-conditional",
+  "severity": "blatant",
+  "why": "compound seasonal condition with two long computation branches inline"
+}

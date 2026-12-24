@@ -1,0 +1,10 @@
+{
+  "checker": "syntax-rules",
+  "mode": "native",
+  "target": "case.go",
+  "smell": "extract-variable",
+  "expect": "quiet",
+  "rule": "extract-variable",
+  "twin_of": "syntax-rules__extract-variable__05",
+  "why": "clean twin: index arithmetic for a page window is inlined in the slice expression - refactored"
+}

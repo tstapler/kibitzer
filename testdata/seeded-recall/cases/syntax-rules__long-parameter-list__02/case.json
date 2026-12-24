@@ -1,0 +1,10 @@
+{
+  "checker": "syntax-rules",
+  "mode": "native",
+  "target": "code.go",
+  "smell": "Long Parameter List",
+  "expect": "fire",
+  "rule": "long-parameter-list",
+  "severity": "blatant",
+  "why": "Nine parameters in an HTTP server starter."
+}

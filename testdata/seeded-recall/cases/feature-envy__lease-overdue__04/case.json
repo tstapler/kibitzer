@@ -1,0 +1,9 @@
+{
+  "checker": "feature-envy",
+  "mode": "architecture",
+  "target": ".",
+  "smell": "Feature Envy (Move Method)",
+  "expect": "fire",
+  "severity": "moderate",
+  "why": "Notifier.Overdue works out lateness from Lease's dates and rent only."
+}

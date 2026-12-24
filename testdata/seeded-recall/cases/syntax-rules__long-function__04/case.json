@@ -1,0 +1,10 @@
+{
+  "checker": "syntax-rules",
+  "mode": "native",
+  "target": "code.go",
+  "smell": "Long Function",
+  "expect": "fire",
+  "rule": "long-function",
+  "severity": "moderate",
+  "why": "A ~65 line CLI handler parses flags, loads files, filters and prints in one function."
+}

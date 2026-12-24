@@ -1,0 +1,9 @@
+{
+  "checker": "go-ignored-error",
+  "mode": "native",
+  "target": "main.go",
+  "smell": "Replace Error Code with Exception (swallowed errors)",
+  "expect": "fire",
+  "severity": "blatant",
+  "why": "Config loader discards the error from ReadFile, Unmarshal and Atoi, so a missing file silently yields zero settings."
+}

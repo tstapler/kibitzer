@@ -1,0 +1,10 @@
+{
+  "checker": "syntax-rules-typescript",
+  "mode": "native",
+  "target": "code.ts",
+  "smell": "Long Function / Extract Function",
+  "expect": "quiet",
+  "rule": "long-function",
+  "twin_of": "syntax-rules-typescript__long-function__04",
+  "why": "Same calculation split into 5 short stage functions composed by score_applicant."
+}

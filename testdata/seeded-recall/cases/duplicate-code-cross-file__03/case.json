@@ -1,0 +1,9 @@
+{
+  "checker": "duplicate-code-cross-file",
+  "mode": "native",
+  "target": "code.ts",
+  "smell": "Duplicated Code / Extract Function",
+  "expect": "fire",
+  "severity": "moderate",
+  "why": "A 9-line pagination loop is pasted into code.ts and other.ts."
+}

@@ -1,0 +1,9 @@
+{
+  "checker": "feature-envy",
+  "mode": "architecture",
+  "target": ".",
+  "smell": "Feature Envy (Move Method)",
+  "expect": "fire",
+  "severity": "blatant",
+  "why": "Label.Render reads six fields of Address and none of its own."
+}

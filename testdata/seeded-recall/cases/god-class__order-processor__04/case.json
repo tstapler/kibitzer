@@ -1,0 +1,9 @@
+{
+  "checker": "god-class",
+  "mode": "architecture",
+  "target": ".",
+  "smell": "God Class (Large Class / Extract Class)",
+  "expect": "fire",
+  "severity": "moderate",
+  "why": "OrderProcessor handles validation, pricing, inventory, shipping and email in 10 fields and 14 methods."
+}

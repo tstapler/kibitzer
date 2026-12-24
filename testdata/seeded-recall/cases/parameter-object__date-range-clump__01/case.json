@@ -1,0 +1,9 @@
+{
+  "checker": "parameter-object",
+  "mode": "architecture",
+  "target": ".",
+  "smell": "Introduce Parameter Object (Data Clumps)",
+  "expect": "fire",
+  "severity": "blatant",
+  "why": "Four functions all take the same (from, to, tz, inclusive) clump of four parameters."
+}

@@ -1,0 +1,10 @@
+{
+  "checker": "syntax-rules-rust",
+  "mode": "native",
+  "target": "code.rs",
+  "smell": "Replace Nested Conditional with Guard Clauses",
+  "expect": "quiet",
+  "rule": "deep-nesting",
+  "twin_of": "syntax-rules-rust__deep-nesting__04",
+  "why": "Conditions combined into a named predicate and applied as a single guard-continue; nesting is two levels."
+}

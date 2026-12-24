@@ -1,0 +1,9 @@
+{
+  "checker": "go-package-focus",
+  "mode": "architecture",
+  "target": ".",
+  "smell": "Package with mixed unrelated responsibilities (split package)",
+  "expect": "fire",
+  "severity": "blatant",
+  "why": "common package holds user models, SQL migrations, PDF rendering and a metrics emitter."
+}

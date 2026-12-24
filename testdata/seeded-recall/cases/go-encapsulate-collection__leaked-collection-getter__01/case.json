@@ -1,0 +1,9 @@
+{
+  "checker": "go-encapsulate-collection",
+  "mode": "native",
+  "target": "main.go",
+  "smell": "Encapsulate Collection",
+  "expect": "fire",
+  "severity": "blatant",
+  "why": "Cart.Items returns the internal slice, so callers can append to or overwrite the cart behind its back."
+}

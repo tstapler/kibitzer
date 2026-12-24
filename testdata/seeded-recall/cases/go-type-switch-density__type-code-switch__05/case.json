@@ -1,0 +1,9 @@
+{
+  "checker": "go-type-switch-density",
+  "mode": "native",
+  "target": "main.go",
+  "smell": "Replace Conditional with Polymorphism (type-code switch)",
+  "expect": "fire",
+  "severity": "subtle",
+  "why": "A five-way type switch on notification channel types; small but each new channel adds a case."
+}

@@ -1,0 +1,9 @@
+{
+  "checker": "unreferenced-private-symbol",
+  "mode": "architecture",
+  "target": ".",
+  "smell": "Dead Code (unreferenced unexported symbol)",
+  "expect": "fire",
+  "severity": "blatant",
+  "why": "An unexported retryPolicy type and its constructor are never used."
+}

@@ -1,0 +1,10 @@
+{
+  "checker": "syntax-rules",
+  "mode": "native",
+  "target": "code.go",
+  "smell": "Replace Nested Conditional with Guard Clauses",
+  "expect": "fire",
+  "rule": "deep-nesting",
+  "severity": "blatant",
+  "why": "Seven levels of nested if/for/switch in a refund handler."
+}

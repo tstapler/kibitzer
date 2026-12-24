@@ -1,0 +1,10 @@
+{
+  "checker": "syntax-rules",
+  "mode": "native",
+  "target": "case.go",
+  "smell": "decompose-conditional",
+  "expect": "quiet",
+  "rule": "decompose-conditional",
+  "twin_of": "syntax-rules__decompose-conditional__01",
+  "why": "clean twin: compound seasonal condition with two long computation branches inline - refactored"
+}

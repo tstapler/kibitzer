@@ -30,6 +30,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 from collections import Counter
 
 MINE_SINCE = "2025-01-01"
@@ -49,17 +50,20 @@ def _git_cmd(repo, args):
 def git_lines(repo, *args):
     """Stream a git command's stdout line by line (a `log -p` of a big repo is not buffered)."""
     env = {**os.environ, "GIT_CONFIG_NOSYSTEM": "1"}
-    proc = subprocess.Popen(_git_cmd(repo, args), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                            text=True, errors="replace", env=env)
-    try:
-        yield from (line.rstrip("\n") for line in proc.stdout)
-        err = proc.stderr.read()
-        if proc.wait():
-            raise RuntimeError(f"git {args}: {err[:300]}")
-    finally:
-        if proc.poll() is None:
-            proc.kill()
-            proc.wait()
+    # stderr goes to a temp file, not a pipe: an unread full pipe would block git.
+    with tempfile.TemporaryFile("w+", errors="replace") as err_file:
+        proc = subprocess.Popen(_git_cmd(repo, args), stdout=subprocess.PIPE, stderr=err_file,
+                                text=True, errors="replace", env=env)
+        try:
+            yield from (line.rstrip("\n") for line in proc.stdout)
+            if proc.wait():
+                err_file.seek(0)
+                raise RuntimeError(f"git {args}: {err_file.read(300)}")
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+            proc.stdout.close()
 
 
 def git(repo, *args, check=True):
@@ -123,7 +127,7 @@ def numstat_table(repo, since):
 
 
 def mine_moves(repo, tbl, subj, stats, since=MINE_SINCE):
-    out = git_lines(repo, "log", "--no-merges", f"--since={since}", "-p", "-M", "-U0",
+    out = git_lines(repo, "log", "--no-merges", f"--since={since}", "-p", "-M", "-U0", "--no-textconv", "--no-ext-diff",
                     "--format=@@C@@%H %P", "--", "*.go")
     commits = []  # (hash, parent, files{path:{removed,added,new,deleted}})
     cur = None

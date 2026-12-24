@@ -1,0 +1,10 @@
+{
+  "checker": "syntax-rules",
+  "mode": "native",
+  "target": "case.go",
+  "smell": "decompose-conditional",
+  "expect": "quiet",
+  "rule": "decompose-conditional",
+  "twin_of": "syntax-rules__decompose-conditional__03",
+  "why": "clean twin: if condition combines roles, flags and time windows; branches each do several steps - refactored"
+}

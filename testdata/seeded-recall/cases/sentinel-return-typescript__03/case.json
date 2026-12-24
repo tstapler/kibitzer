@@ -1,0 +1,9 @@
+{
+  "checker": "sentinel-return-typescript",
+  "mode": "native",
+  "target": "code.ts",
+  "smell": "Replace Error Code with Exception",
+  "expect": "fire",
+  "severity": "moderate",
+  "why": "A settings loader logs the failure then returns null, pushing a null check onto every caller."
+}

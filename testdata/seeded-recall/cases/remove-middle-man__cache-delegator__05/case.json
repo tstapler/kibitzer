@@ -1,0 +1,9 @@
+{
+  "checker": "remove-middle-man",
+  "mode": "architecture",
+  "target": ".",
+  "smell": "Remove Middle Man",
+  "expect": "fire",
+  "severity": "subtle",
+  "why": "Service has three pass-through methods to Cache plus two with logic; majority delegates."
+}

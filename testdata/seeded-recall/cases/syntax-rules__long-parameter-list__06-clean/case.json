@@ -1,0 +1,10 @@
+{
+  "checker": "syntax-rules",
+  "mode": "native",
+  "target": "code.go",
+  "smell": "Preserve Whole Object / Introduce Parameter Object",
+  "expect": "quiet",
+  "rule": "long-parameter-list",
+  "twin_of": "syntax-rules__long-parameter-list__06",
+  "why": "A MonthRange type replaces the repeated year/month pairs."
+}

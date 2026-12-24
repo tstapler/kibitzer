@@ -1,0 +1,10 @@
+{
+  "checker": "syntax-rules",
+  "mode": "native",
+  "target": "code.go",
+  "smell": "Long Function",
+  "expect": "quiet",
+  "rule": "long-function",
+  "twin_of": "syntax-rules__long-function__02",
+  "why": "Extract Function: section header, key/value, value typing and semantic checks are separate functions."
+}

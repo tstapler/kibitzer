@@ -1,0 +1,10 @@
+{
+  "checker": "syntax-rules",
+  "mode": "native",
+  "target": "case.go",
+  "smell": "replace-magic-literal",
+  "expect": "fire",
+  "rule": "replace-magic-literal",
+  "severity": "blatant",
+  "why": "retry loop with unexplained attempt counts, delays and status codes"
+}

@@ -1,0 +1,9 @@
+{
+  "checker": "comment-quality-go",
+  "mode": "native",
+  "target": "code.go",
+  "smell": "Comments (what-not-why / dead code / marketing)",
+  "expect": "fire",
+  "severity": "blatant",
+  "why": "Marketing adjectives on the type and method docs plus a commented-out debug block."
+}

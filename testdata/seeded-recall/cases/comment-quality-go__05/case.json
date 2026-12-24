@@ -1,0 +1,9 @@
+{
+  "checker": "comment-quality-go",
+  "mode": "native",
+  "target": "code.go",
+  "smell": "Comments (what-not-why / dead code / marketing)",
+  "expect": "fire",
+  "severity": "subtle",
+  "why": "A single commented-out debug statement left in an otherwise clean function."
+}

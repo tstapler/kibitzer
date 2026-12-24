@@ -1,0 +1,9 @@
+{
+  "checker": "go-encapsulate-collection",
+  "mode": "native",
+  "target": "main.go",
+  "smell": "Encapsulate Collection",
+  "expect": "fire",
+  "severity": "subtle",
+  "why": "A getter returns a re-slice of the backing array, which still aliases the internal storage."
+}

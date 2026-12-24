@@ -1,0 +1,10 @@
+{
+  "checker": "sentinel-return-java",
+  "mode": "native",
+  "target": "Snapshots.java",
+  "smell": "Replace Error Code with Exception",
+  "expect": "quiet",
+  "twin_of": "sentinel-return-java__05",
+  "why": "The expected failure is a typed exception the caller can handle.",
+  "excluded": "twin of excluded case sentinel-return-java__05"
+}

@@ -1,0 +1,9 @@
+{
+  "checker": "push-down-field",
+  "mode": "architecture",
+  "target": ".",
+  "smell": "Push Down Field (base field used by only one embedder)",
+  "expect": "fire",
+  "severity": "blatant",
+  "why": "Device.Voltage is accessed only by Charger; Lamp and Fan never touch it."
+}

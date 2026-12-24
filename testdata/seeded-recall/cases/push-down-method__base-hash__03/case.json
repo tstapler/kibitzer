@@ -1,0 +1,9 @@
+{
+  "checker": "push-down-method",
+  "mode": "architecture",
+  "target": ".",
+  "smell": "Push Down Method (base method used by only one embedder)",
+  "expect": "fire",
+  "severity": "moderate",
+  "why": "Entity.Checksum is used only by Blob; User and Session never call it."
+}

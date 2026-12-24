@@ -1,0 +1,10 @@
+{
+  "checker": "syntax-rules-python",
+  "mode": "native",
+  "target": "code.py",
+  "smell": "Remove Flag Argument",
+  "expect": "quiet",
+  "rule": "flag-argument",
+  "twin_of": "syntax-rules-python__flag-argument__03",
+  "why": "The boolean is gone; callers pick schedule_job_simulated or schedule_job_committed."
+}

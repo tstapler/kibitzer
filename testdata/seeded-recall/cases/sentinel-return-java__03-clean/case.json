@@ -1,0 +1,9 @@
+{
+  "checker": "sentinel-return-java",
+  "mode": "native",
+  "target": "Settings.java",
+  "smell": "Replace Error Code with Exception",
+  "expect": "quiet",
+  "twin_of": "sentinel-return-java__03",
+  "why": "The loader raises with the cause chained; the null check is gone."
+}

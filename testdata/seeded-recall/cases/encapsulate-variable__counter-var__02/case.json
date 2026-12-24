@@ -1,0 +1,9 @@
+{
+  "checker": "encapsulate-variable",
+  "mode": "architecture",
+  "target": ".",
+  "smell": "Encapsulate Variable",
+  "expect": "fire",
+  "severity": "blatant",
+  "why": "Exported counter var Hits is incremented from two packages with no accessor."
+}

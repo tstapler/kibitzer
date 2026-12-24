@@ -1,0 +1,9 @@
+{
+  "checker": "push-down-field",
+  "mode": "architecture",
+  "target": ".",
+  "smell": "Push Down Field (base field used by only one embedder)",
+  "expect": "fire",
+  "severity": "moderate",
+  "why": "Item.Tags is only used by Article; Photo and Video never read or write it."
+}

@@ -1,0 +1,9 @@
+{
+  "checker": "extract-superclass",
+  "mode": "architecture",
+  "target": ".",
+  "smell": "Extract Superclass (shared embedded base)",
+  "expect": "fire",
+  "severity": "blatant",
+  "why": "Cat and Dog duplicate three fields and four methods with no shared base."
+}

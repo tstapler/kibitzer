@@ -1,0 +1,10 @@
+{
+  "checker": "parameter-object",
+  "mode": "architecture",
+  "target": ".",
+  "smell": "Introduce Parameter Object (Data Clumps)",
+  "expect": "quiet",
+  "twin_of": "parameter-object__page-clump__05",
+  "why": "Clean twin after the textbook refactoring: Introduce Parameter Object (Data Clumps)",
+  "excluded": "the 'refactored' twin still repeats an (org, page) parameter group in three functions: a real residual clump"
+}
