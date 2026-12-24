@@ -26,8 +26,9 @@ use crate::node_kind::RustKind;
 
 const CHECK: &str = "isp-fat-interface-rust";
 
-/// Smart-pointer wrappers a parameter can hide a trait object behind.
-const POINTER_WRAPPERS: &[&str] = &["Box", "Arc", "Rc"];
+/// Pointer and container wrappers (matched on the last path segment) a parameter can hide a
+/// trait object behind; a consumer reaching it through one is a consumer all the same.
+const POINTER_WRAPPERS: &[&str] = &["Box", "Arc", "Rc", "Option", "Vec", "Pin"];
 
 pub struct IspFatInterfaceRustChecker;
 
@@ -201,8 +202,13 @@ fn collect_usage<'t>(
             };
             // One consumer per (function, trait): union the methods across its parameters.
             let mut per_fn: HashMap<&str, HashSet<String>> = HashMap::new();
-            for (param, trait_names) in trait_typed_params(*func, &source) {
-                let calls = calls_on_param(body, &source, &param);
+            for TypedParam {
+                name: param,
+                traits: trait_names,
+                generic_names,
+            } in trait_typed_params(*func, &source)
+            {
+                let calls = calls_on_param(body, &source, &param, &generic_names);
                 for tn in trait_names {
                     let Some(bare) = local_trait_name(&tn, &external, &local_segments) else {
                         continue;
@@ -231,12 +237,23 @@ fn methods_reached(calls: &ParamCalls, t: &TraitCandidate) -> Option<HashSet<Str
         .methods
         .iter()
         .any(|m| !t.required.contains(m) && !t.provided.contains(m));
-    if calls.forwarded || hands_on || calls.methods.iter().any(|m| t.provided.contains(m)) {
+    let path_calls: HashSet<&String> = calls
+        .path_methods
+        .iter()
+        .filter(|m| t.required.contains(*m) || t.provided.contains(*m))
+        .collect();
+    let calls_provided = calls
+        .methods
+        .iter()
+        .chain(path_calls.iter().copied())
+        .any(|m| t.provided.contains(m));
+    if calls.forwarded || hands_on || calls_provided {
         return Some(t.required.clone());
     }
     let used: HashSet<String> = calls
         .methods
         .iter()
+        .chain(path_calls.iter().copied())
         .filter(|m| t.required.contains(*m))
         .cloned()
         .collect();
@@ -549,7 +566,7 @@ fn type_traits(
         RustKind::GenericType => {
             let wrapper = node
                 .child_by_field_name("type")
-                .map(|t| text(t, source))
+                .map(|t| last_segment(text(t, source)))
                 .unwrap_or_default();
             if POINTER_WRAPPERS.contains(&wrapper)
                 && let Some(args) = node.child_by_field_name("type_arguments")
@@ -560,12 +577,34 @@ fn type_traits(
                 }
             }
         }
+        _ if node.kind() == "array_type" => {
+            if let Some(t) = node.child_by_field_name("element") {
+                type_traits(t, source, generics, out);
+            }
+        }
         _ => {}
     }
 }
 
-/// `(parameter name, trait names)` for every parameter that resolves to at least one trait.
-fn trait_typed_params(func: Node, source: &str) -> Vec<(String, Vec<String>)> {
+fn last_segment(path: &str) -> &str {
+    path.rsplit("::").next().unwrap_or(path).trim()
+}
+
+struct TypedParam {
+    name: String,
+    traits: Vec<String>,
+    /// Generic parameters named in the type; `T::f()` on one reaches the bounding trait.
+    generic_names: Vec<String>,
+}
+
+fn mentions_word(haystack: &str, word: &str) -> bool {
+    haystack
+        .split(|c: char| !(c.is_alphanumeric() || c == '_'))
+        .any(|w| w == word)
+}
+
+/// Every parameter that resolves to at least one trait.
+fn trait_typed_params(func: Node, source: &str) -> Vec<TypedParam> {
     let Some(params) = func.child_by_field_name("parameters") else {
         return Vec::new();
     };
@@ -590,7 +629,16 @@ fn trait_typed_params(func: Node, source: &str) -> Vec<(String, Vec<String>)> {
         names.sort_unstable();
         names.dedup();
         if !names.is_empty() {
-            out.push((text(pat, source).to_string(), names));
+            let generic_names = generics
+                .keys()
+                .filter(|g| mentions_word(text(ty, source), g))
+                .cloned()
+                .collect();
+            out.push(TypedParam {
+                name: text(pat, source).to_string(),
+                traits: names,
+                generic_names,
+            });
         }
     }
     out
@@ -598,19 +646,23 @@ fn trait_typed_params(func: Node, source: &str) -> Vec<(String, Vec<String>)> {
 
 struct ParamCalls {
     methods: HashSet<String>,
+    /// Associated functions called through a generic name (`T::name()`, `<T as Tr>::f()`).
+    path_methods: HashSet<String>,
     /// The parameter is used other than as a method-call receiver.
     forwarded: bool,
 }
 
 /// Method names called on `param` in `body`. A `let` that rebinds `param` counts as forwarding it:
 /// the rebound name may carry any of the trait's methods, so the consumer is kept, not dropped.
-fn calls_on_param(body: Node, source: &str, param: &str) -> ParamCalls {
+fn calls_on_param(body: Node, source: &str, param: &str, generics: &[String]) -> ParamCalls {
     let mut calls = ParamCalls {
         methods: HashSet::new(),
+        path_methods: HashSet::new(),
         forwarded: false,
     };
     let mut shadowed = false;
     scan_param(body, source, param, &mut calls, &mut shadowed);
+    scan_generic_path_calls(body, source, generics, &mut calls);
     calls.forwarded |= shadowed;
     calls
 }
@@ -624,6 +676,36 @@ fn binds_name(pattern: Node, source: &str, name: &str) -> bool {
     pattern
         .children(&mut cursor)
         .any(|c| binds_name(c, source, name))
+}
+
+/// Records `T::f(..)` and `<T as Tr>::f(..)` calls for each generic `T` the parameter is typed by.
+fn scan_generic_path_calls(root: Node, source: &str, generics: &[String], calls: &mut ParamCalls) {
+    if generics.is_empty() {
+        return;
+    }
+    let mut stack = vec![root];
+    while let Some(node) = stack.pop() {
+        if RustKind::of(node) == RustKind::CallExpression
+            && let Some(f) = node.child_by_field_name("function")
+            && f.kind() == "scoped_identifier"
+            && let (Some(path), Some(name)) =
+                (f.child_by_field_name("path"), f.child_by_field_name("name"))
+        {
+            let written = text(path, source);
+            let head = written
+                .trim_start_matches('<')
+                .split(" as ")
+                .next()
+                .unwrap_or(written)
+                .trim_end_matches('>')
+                .trim();
+            if generics.iter().any(|g| g == head) {
+                calls.path_methods.insert(text(name, source).to_string());
+            }
+        }
+        let mut cursor = node.walk();
+        stack.extend(node.children(&mut cursor));
+    }
 }
 
 fn scan_param(node: Node, source: &str, param: &str, calls: &mut ParamCalls, shadowed: &mut bool) {
@@ -892,6 +974,37 @@ mod tests {
             "{FAT}pub fn a(s: &dyn Store) {{ s.get(); }}\npub fn b(s: &dyn Store) {{ s.put(1); }}\npub fn c(s: &dyn Store) {{ s.flush(); }}\npub fn d(s: &dyn Store) {{ let status = 1; let _ = status; s.get(); s.put(1); s.delete(); s.list(); s.flush(); }}\n"
         );
         assert!(run(&src).is_empty());
+    }
+
+    #[test]
+    fn check_should_StaySilent_When_ConsumerCallsAssociatedFnsThroughTheGenericName() {
+        let src = "pub trait Codec {\n    fn new() -> Self where Self: Sized;\n    fn name() -> &'static str where Self: Sized;\n    fn id() -> u32 where Self: Sized;\n    fn enc(&self);\n    fn dec(&self);\n    fn len(&self);\n}\npub fn one<T: Codec>(x: &T) { x.enc(); x.dec(); x.len(); let _ = (T::name(), T::id()); }\npub fn two<T: Codec>(x: &T) { x.enc(); }\npub fn three<T: Codec>(x: &T) { x.dec(); }\n";
+        assert!(run(src).is_empty(), "{:?}", run(src));
+        let qualified = src.replace(
+            "T::name(), T::id()",
+            "<T as Codec>::name(), <T as Codec>::id()",
+        );
+        assert!(run(&qualified).is_empty(), "{:?}", run(&qualified));
+    }
+
+    #[test]
+    fn check_should_CountConsumer_When_TraitObjectIsWrappedInOptionVecSliceOrQualifiedPath() {
+        let narrow = "pub fn a(s: &dyn Store) { s.get(); }\npub fn b(s: &dyn Store) { s.put(1); }\npub fn c(s: &dyn Store) { s.flush(); }\n";
+        for ty in [
+            "Option<&dyn Store>",
+            "&[Box<dyn Store>]",
+            "Vec<Box<dyn Store>>",
+            "std::sync::Arc<dyn Store>",
+            "Pin<Box<dyn Store>>",
+        ] {
+            let heavy = format!("pub fn heavy(s: {ty}) {{ for y in s {{ y.get(); }} }}\n");
+            let src = format!("{FAT}{narrow}{heavy}");
+            assert!(run(&src).is_empty(), "{ty}: {:?}", run(&src));
+        }
+        let src = format!(
+            "{FAT}pub fn a(s: &dyn Store) {{ s.get(); }}\npub fn b(s: &dyn Store) {{ s.put(1); }}\npub fn c(s: std::sync::Arc<dyn Store>) {{ s.flush(); }}\n"
+        );
+        assert_eq!(run(&src).len(), 1, "qualified Arc is a consumer");
     }
 
     #[test]

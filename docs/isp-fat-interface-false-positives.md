@@ -13,7 +13,7 @@ own.
 | Trait has at least 5 *required* methods (no default body) | A provided method costs an implementor nothing, so an `Iterator`-style trait with one required method is not fat. |
 | At least 3 functions take the trait | One or two callers is a data point, not a pattern. |
 | The heaviest caller uses at most half of the required methods | If one caller already needs most of it, splitting decouples nothing. |
-| A caller is a parameter typed `&dyn T`, `&mut dyn T`, `Box`/`Arc`/`Rc<dyn T>`, `impl T`, or a generic `T` bounded by it (inline, `where`, or on the enclosing `impl`) | The syntactic shapes where the trait is visible in a signature. |
+| A caller is a parameter typed `&dyn T`, `&mut dyn T`, `Box`/`Arc`/`Rc`/`Option`/`Vec`/`Pin` of one (wrapper matched on its last path segment, so `std::sync::Arc<dyn T>` counts; `[Box<dyn T>]` slices too), `impl T`, or a generic `T` bounded by it (inline, `where`, or on the enclosing `impl`) | The syntactic shapes where the trait is visible in a signature. |
 | A caller that passes the parameter to anything other than a method call, or calls a provided method, counts as using every required method | It may reach any method that way. Without this rule the first corpus run reported 5 findings that were plumbing, not narrow use (below). |
 | A caller that never touches the parameter is not counted | An unused or merely stored handle says nothing about need. |
 | `#[cfg(test)]` code, and a parameter shadowed by `let`, are skipped | Test doubles and rebinding are not consumers. |
@@ -73,6 +73,8 @@ After the two rules, 0 findings. That is 2 of 5 raw findings false, 2 arguable, 
 too small to give a rate, and a rate from reviewed code would be uninformative anyway.
 
 Re-run after review fixes (`dyn Trait + Send`/lifetime bounds recognised, exact-name shadow detection, one tree walk per file instead of per symbol; release build): still 0 findings on all three repos, in 2 s (ripgrep), 25 s (deno) and 92 s (servo), whole-run times including model build.
+
+Review fix (PR #252, round 2): `T::f()` and `<T as Tr>::f()` calls on a generic bounding the parameter now count as that consumer calling `f` (receiver-less required fns were invisible, so a consumer using 5 of 6 looked like 3 of 6). A parameter wrapped in `Option`/`Vec`/`Pin`/slice, or `std::sync::Arc<..>`, is now a consumer; such a heavy consumer typically iterates or unwraps the handle, which counts as whole-trait use. Corpus re-run (release build): still 0 findings on ripgrep, deno and servo (servo about 46 s).
 
 Review fix (PR #252): consumers were matched to a trait by bare name, so an external
 (`tower::Handler`, `use tower::Handler`) or same-named small local trait was counted against an
