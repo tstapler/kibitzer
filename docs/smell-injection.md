@@ -76,6 +76,8 @@ not be quoted.
   injected this way.
 - **Header coverage.** Only single-line function headers without func-typed or variadic parameters
   are mutated; generics-heavy and multi-line headers are never targeted.
+- **Default config only.** The checker runs on a copy named `code.go` in a temp directory, so a
+  repo's `.kibitzer/inspect.json` thresholds and overrides do not apply.
 - **Go and `syntax-rules` only.** Other languages and the architecture checkers are not covered.
 - **Blind-authoring is an assertion.** The mutations were written from catalog descriptions, not
   from checker thresholds; nothing in the repository history can show that.

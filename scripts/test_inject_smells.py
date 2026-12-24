@@ -238,6 +238,21 @@ class RunTests(unittest.TestCase):
                 os.chdir(cwd)
         self.assertEqual(rc, 0, err)
 
+    def test_a_repeated_rule_is_measured_once(self):
+        rc, _, _, data = self.run_cli(finder("extra7 int", "long-parameter-list"),
+                                      rules="long-parameter-list,long-parameter-list")
+        self.assertEqual((rc, data["rules"]["long-parameter-list"]["hit"]), (0, 1))
+
+    def test_unparseable_files_are_reported(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = make_repo(tmp)
+            (repo / "bad.go").write_text("package p\n" + "func {\n" * 40)
+            out_json = Path(tmp) / "o.json"
+            rc, out, _ = run_main("run", "--repos", str(repo), "--bin", fake_binary(tmp, "exit 0\n"),
+                                  "--per-repo", "5", "--rules", "long-parameter-list", "--json", str(out_json))
+            self.assertEqual(json.loads(out_json.read_text())["unparseable_files"], 1)
+            self.assertIn("not valid Go", out)
+
     def test_unknown_mutation_is_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
             rc, _, _ = run_main("run", "--repos", tmp, "--bin", fake_binary(tmp, "exit 0\n"), "--rules", "nope")

@@ -267,7 +267,7 @@ def resolve_inputs(args):
     missing = [str(r) for r in repos if not r.is_dir()]
     if missing:
         sys.exit(f"repo path not found: {', '.join(missing)}")
-    rules = args.rules.split(",") if args.rules else list(MUTATIONS)
+    rules = list(dict.fromkeys(args.rules.split(","))) if args.rules else list(MUTATIONS)
     unknown = [r for r in rules if r not in MUTATIONS]
     if unknown:
         sys.exit(f"unknown mutation(s): {', '.join(unknown)}")
@@ -279,10 +279,13 @@ def cmd_run(args):
     stats, errors = collect(binary, repos, rules, args.per_repo, args.seed)
     report = summarise(stats, rules)
     print_report(report)
+    unparseable = sum(c["n"] for c in stats["_unparseable"].values())
+    if unparseable:
+        print(f"{unparseable} sampled file(s) were not valid Go for gofmt and were not measured")
     for e in errors[:10]:
         print(f"ERROR {e['rule']} {e['file']}: {e['error']}", file=sys.stderr)
     if args.json:
-        Path(args.json).write_text(json.dumps({"errors": errors, "rules": report}, indent=2))
+        Path(args.json).write_text(json.dumps({"errors": errors, "unparseable_files": unparseable, "rules": report}, indent=2))
     unmeasured = [rule for rule, r in report.items() if not r["hit"] + r["miss"]]
     if unmeasured:
         print(f"no trials were measured for: {', '.join(unmeasured)} (no usable Go files, every trial "
