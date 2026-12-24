@@ -4,6 +4,12 @@
 
 Supersedes `../validation.md`. Complexity 1: one check per requirement. No new tests are written.
 
+## Waiver (2026-12-24)
+
+The owner closed request `e9a8c4f1` with "close: waive AC1-4". V0-V4 (criteria 0-4, zero-based)
+are **WAIVED**: no owner read of P1-P4 was done, and none of them is met. This overrides the
+BLOCKED status in the table below. V5 (OQ5): no wording change was requested.
+
 ## Happy Path Scenario
 
 Given #205 merged with no recorded P1-P4 answers and the owner holding real `kibitzer run` output,

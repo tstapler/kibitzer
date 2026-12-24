@@ -69,6 +69,10 @@ output in the backlog item's activity log. AC1-AC4 stay unmet until answered; a 
 Resolution (2026-12-24 14:20 UTC): the owner answered request `e9a8c4f1` with "close: waive AC1-4".
 OQ1-OQ4 were not answered. No wording change was requested (OQ5).
 
+Confirmed 2026-12-24 by a follow-up user message: criteria 0-4 (zero-based, as `/backlog/status`
+indexes them: the answer block and P1-P4) are all waived by the owner. They are waived, not met;
+no owner read was done.
+
 ## Constraints
 
 - Do not modify source code except `wording_pins.rs` module comment and (if wording
