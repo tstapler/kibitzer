@@ -138,6 +138,7 @@ pub static DEFAULT_PARITY: &[ParityRow] = &[
     supported("rust-ignored-error", Reach::ScopeGlob),
     supported("isp-fat-interface-rust", Reach::ScopeGlob),
     supported("feature-envy-rust", Reach::ScopeGlob),
+    supported("bulk-fetch-linear-scan-rust", Reach::ScopeGlob),
     supported("remove-middle-man-rust", Reach::ScopeGlob),
     supported("single-call-site-delegation-rust", Reach::ScopeGlob),
     supported("god-class", Reach::ScopeGlob),
@@ -205,7 +206,7 @@ pub static DEFAULT_PARITY: &[ParityRow] = &[
     ),
     supported(
         "go-bulk-fetch-linear-scan",
-        Reach::OptIn("bulk-fetch-linear-scan-rust"),
+        Reach::Sibling("bulk-fetch-linear-scan-rust"),
     )
     .rust("bulk-fetch-linear-scan-rust"),
     supported(
@@ -356,7 +357,6 @@ pub static NON_DEFAULT_PARITY: &[ParityRow] = &[
     supported("rust-error-context", Reach::ScopeGlob),
     supported("test-no-assertion-rust", Reach::ScopeGlob),
     supported("lost-error-cause-rust", Reach::ScopeGlob),
-    supported("bulk-fetch-linear-scan-rust", Reach::ScopeGlob),
     supported("table-driven-test-candidate-rust", Reach::ScopeGlob),
     supported("import-cycles", Reach::ExtractorEmits("import_graph")),
     supported("package-size-rust", Reach::ExtractorEmits("import_graph")),

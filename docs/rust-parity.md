@@ -27,6 +27,7 @@ A Rust project gets these checks with no configuration, because their scope incl
 - `god-class`: a struct whose inherent methods together exceed WMC 47, ATFD 5 and TCC 0.33
   (`docs/god-class-false-positives.md`). Whole-repo, batch run; the default is scoped to `**/*.rs`,
   so the Go arm of the same name (anchored to `.go` files) stays opt-in.
+- `bulk-fetch-linear-scan-rust`: a `list*`/`get_all*`/`fetch_all*` result searched with `.find`/`.position` (or a returning `for` loop) for one parameter match ([false-positive record](bulk-fetch-linear-scan-rust-false-positives.md)).
 - `remove-middle-man-rust`: a type whose inherent methods nearly all forward to one field
   (`docs/remove-middle-man-false-positives.md`). It is a whole-repo check, so it runs in batch
   mode, not per edit; turn it off with `kibitzer check disable remove-middle-man-rust`.
@@ -205,23 +206,6 @@ registry and compared with this page by a test, so it cannot drift:
     {
       "name": "table-driven-test-candidate-rust",
       "checker": "table-driven-test-candidate-rust",
-      "severity": "advisory",
-      "scope": [
-        "**/*.rs"
-      ]
-    }
-  ]
-}
-```
-
-#### `bulk-fetch-linear-scan-rust`
-
-```json
-{
-  "checks": [
-    {
-      "name": "bulk-fetch-linear-scan-rust",
-      "checker": "bulk-fetch-linear-scan-rust",
       "severity": "advisory",
       "scope": [
         "**/*.rs"
@@ -627,7 +611,7 @@ that still needs the owner's approval.
 | `go-encapsulate-collection` | Not applicable for Rust | (reason: The borrow checker already stops callers mutating a collection field they only hold by shared reference.) | n/a |
 | `go-encapsulate-variable` | Supported |  | n/a |
 | `go-type-switch-clustering` | Not applicable for Rust | (reason: Rust `match` is exhaustive, so the compiler already reports a missing variant instead of a clustering check.) | n/a |
-| `go-bulk-fetch-linear-scan` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
+| `go-bulk-fetch-linear-scan` | Supported |  | n/a |
 | `go-table-driven-test-candidate` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `java-ignored-error` | Supported |  | n/a |
 | `java-error-context` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
@@ -679,7 +663,7 @@ Registered checks that no default entry runs.
 | Check | Status | Detail | Owner approval |
 |---|---|---|---|
 | `duplicate-code-fuzzy` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
-| `bulk-fetch-linear-scan-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
+| `bulk-fetch-linear-scan-rust` | Supported |  | n/a |
 | `table-driven-test-candidate-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `package-size-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `lost-error-cause-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
@@ -792,7 +776,7 @@ check serves every language.
 | `go-encapsulate-collection` | (no Rust equivalent) | not yet available |
 | `go-encapsulate-variable` | same name | default |
 | `go-type-switch-clustering` | (no Rust equivalent) | not yet available |
-| `go-bulk-fetch-linear-scan` | `bulk-fetch-linear-scan-rust` | opt-in |
+| `go-bulk-fetch-linear-scan` | `bulk-fetch-linear-scan-rust` | default |
 | `go-table-driven-test-candidate` | `table-driven-test-candidate-rust` | opt-in |
 | `java-ignored-error` | `rust-ignored-error` | default |
 | `java-error-context` | `rust-error-context` | opt-in |
@@ -808,7 +792,7 @@ check serves every language.
 | `syntax-rules-rust` | same name | default |
 | `comment-quality-rust` | same name | default |
 | `duplicate-code-fuzzy` | same name | opt-in |
-| `bulk-fetch-linear-scan-rust` | same name | opt-in |
+| `bulk-fetch-linear-scan-rust` | same name | default |
 | `table-driven-test-candidate-rust` | same name | opt-in |
 | `package-size-rust` | same name | opt-in |
 | `lost-error-cause-rust` | same name | opt-in |
@@ -939,6 +923,18 @@ One dated entry per check turned on by default for Rust, newest first.
   their defects removed in review). Hand-built examples, the corpus triage and the limits of that
   evidence: [god-class-false-positives.md](god-class-false-positives.md#rust).
 - **Turn it off**: `kibitzer check disable god-class`, or a `!glob` in its `scope`.
+
+### 2026-12-24: `bulk-fetch-linear-scan-rust` is now on by default for Rust (v0.1.35)
+
+- **What changed**: the Rust port of `go-bulk-fetch-linear-scan` moves from opt-in to default.
+  It flags a `list*`/`get_all*`/`find_all*`/`fetch_all*`/`load_all*` result searched with
+  `.find`/`.position`, or a `for` loop that returns or breaks, on `element.key == parameter`.
+- **Why**: owner decision 2026-12-24 (30-finding bar waived for public corpora). 4 positive and 6
+  negative hand-built examples behave as intended, 1 triaged corpus finding in 4,160 Rust files, and
+  no demonstrated false-positive problem:
+  [the false-positive doc](bulk-fetch-linear-scan-rust-false-positives.md).
+- **Turn it off**: `kibitzer check disable bulk-fetch-linear-scan-rust`, or a `!glob` in its `scope`.
+- **Promotion commit**: `feat(rust): promote bulk-fetch-linear-scan-rust to a Rust default`.
 
 ### 2026-12-23: `single-call-site-delegation-rust` is now on by default for Rust (v0.1.34)
 
