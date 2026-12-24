@@ -975,3 +975,46 @@ fn self_path_shadowed_by_local_binding_is_refused() {
         err.message
     );
 }
+
+#[test]
+fn self_path_shadowed_by_nested_item_is_refused() {
+    let dir = fixture();
+    std::fs::write(
+        dir.join("src/util.rs"),
+        "fn helper() -> i32 {\n    1\n}\n\npub fn f() -> i32 {\n    fn helper() -> i32 {\n        2\n    }\n    self::helper() + helper()\n}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("src/main.rs"),
+        "mod util;\n\nfn main() {\n    let _ = util::f();\n}\n",
+    )
+    .unwrap();
+    run_git(&dir, &["commit", "-qam", "custom"]);
+    let m = model(&dir);
+    let group = vec![PartitionGroup {
+        name: "grp".into(),
+        symbols: vec!["f".into()],
+    }];
+    let err = plan_split(&m, &dir, &package_key(&m), &group).unwrap_err();
+    assert!(err.message.contains("`helper`"), "{}", err.message);
+}
+
+#[test]
+fn simulate_refuses_a_cfg_gated_module_like_plan() {
+    let dir = fixture();
+    std::fs::write(dir.join("src/util.rs"), "pub struct S;\n").unwrap();
+    std::fs::write(
+        dir.join("src/main.rs"),
+        "#[cfg(feature = \"nope\")]\nmod util;\n\nfn main() {}\n",
+    )
+    .unwrap();
+    run_git(&dir, &["commit", "-qam", "gated"]);
+    let m = model(&dir);
+    let group = vec![PartitionGroup {
+        name: "grp".into(),
+        symbols: vec!["S".into()],
+    }];
+    let sim = simulate_split(&m, &package_key(&m), &group);
+    assert!(!sim.feasible, "{sim:?}");
+    assert!(sim.blocker.contains("cfg-gated"), "{}", sim.blocker);
+}

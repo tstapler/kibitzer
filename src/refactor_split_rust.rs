@@ -468,9 +468,18 @@ fn item_root(node: Node) -> Node {
     cur
 }
 
-/// True when `name` is bound as a local (let, parameter, closure parameter, match arm, ...)
-/// inside `root`; a bare `name` there would then stop meaning the module item.
+/// True when `name` is bound as a local (let, parameter, closure parameter, match arm, ...) or
+/// declared as an item inside a block within `root`; a bare `name` there would then stop meaning
+/// the module item.
 fn binds_name(root: Node, src: &str, name: &str) -> bool {
+    if root.kind().ends_with("_item")
+        && root.parent().is_some_and(|p| p.kind() == "block")
+        && root
+            .child_by_field_name("name")
+            .is_some_and(|n| text(n, src) == name)
+    {
+        return true;
+    }
     if RustKind::of(root) == RustKind::Identifier && text(root, src) == name {
         let mut cur = root;
         while let Some(p) = cur.parent() {
@@ -1159,6 +1168,12 @@ pub fn simulate(
     };
     if let Some(why) = layout_error(file.strip_prefix(&model.repo_root).unwrap_or(file)) {
         return infeasible(why.to_string());
+    }
+    if let Some(why) = cfg_gate_error(
+        &model.repo_root,
+        file.strip_prefix(&model.repo_root).unwrap_or(file),
+    ) {
+        return infeasible(why);
     }
     let analyzed = read_module(&model.repo_root, file)
         .and_then(|p| analyze(&p, partition).map(|plan| (p, plan)));
