@@ -1,0 +1,9 @@
+{
+  "checker": "isp-fat-interface",
+  "mode": "architecture",
+  "target": ".",
+  "smell": "Interface Segregation (fat interface)",
+  "expect": "fire",
+  "severity": "moderate",
+  "why": "UserRepo interface with 9 methods; handlers each depend on a different small subset."
+}

@@ -1,0 +1,9 @@
+{
+  "checker": "push-down-method",
+  "mode": "architecture",
+  "target": ".",
+  "smell": "Push Down Method (base method used by only one embedder)",
+  "expect": "quiet",
+  "twin_of": "push-down-method__base-hash__03",
+  "why": "Clean twin after the textbook refactoring: Push Down Method (base method used by only one embedder)"
+}

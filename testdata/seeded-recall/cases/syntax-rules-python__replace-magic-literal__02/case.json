@@ -1,0 +1,10 @@
+{
+  "checker": "syntax-rules-python",
+  "mode": "native",
+  "target": "code.py",
+  "smell": "Replace Magic Literal",
+  "expect": "fire",
+  "rule": "replace-magic-literal",
+  "severity": "moderate",
+  "why": "quote_shipping embeds 4 unexplained numeric literal(s) directly in arithmetic."
+}

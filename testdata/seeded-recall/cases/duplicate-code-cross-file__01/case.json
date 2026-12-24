@@ -1,0 +1,9 @@
+{
+  "checker": "duplicate-code-cross-file",
+  "mode": "native",
+  "target": "code.go",
+  "smell": "Duplicated Code / Extract Function",
+  "expect": "fire",
+  "severity": "blatant",
+  "why": "The same 15-line aggregation function body exists verbatim in code.go and other.go."
+}

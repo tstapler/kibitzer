@@ -1,0 +1,9 @@
+{
+  "checker": "go-blank-imports",
+  "mode": "native",
+  "target": "main.go",
+  "smell": "Remove unjustified blank import (undocumented side-effect dependency)",
+  "expect": "fire",
+  "severity": "moderate",
+  "why": "tzdata is embedded through a blank import hidden inside a normal import group with no comment."
+}

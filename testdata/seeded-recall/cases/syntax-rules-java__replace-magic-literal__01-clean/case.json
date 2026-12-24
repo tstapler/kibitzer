@@ -1,0 +1,10 @@
+{
+  "checker": "syntax-rules-java",
+  "mode": "native",
+  "target": "code.java",
+  "smell": "Replace Magic Literal",
+  "expect": "quiet",
+  "rule": "replace-magic-literal",
+  "twin_of": "syntax-rules-java__replace-magic-literal__01",
+  "why": "Every literal is a named constant whose name states its meaning."
+}

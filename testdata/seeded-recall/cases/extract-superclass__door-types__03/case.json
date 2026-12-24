@@ -1,0 +1,9 @@
+{
+  "checker": "extract-superclass",
+  "mode": "architecture",
+  "target": ".",
+  "smell": "Extract Superclass (shared embedded base)",
+  "expect": "fire",
+  "severity": "moderate",
+  "why": "Door and Window share lock state and Lock/Unlock/IsLocked; different otherwise."
+}

@@ -1,0 +1,9 @@
+{
+  "checker": "comment-quality-go",
+  "mode": "native",
+  "target": "code.go",
+  "smell": "Comments (what-not-why / dead code / marketing)",
+  "expect": "quiet",
+  "twin_of": "comment-quality-go__05",
+  "why": "Same code with the offending comments removed or replaced by one short why-comment."
+}

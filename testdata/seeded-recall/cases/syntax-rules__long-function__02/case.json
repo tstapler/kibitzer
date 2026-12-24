@@ -1,0 +1,10 @@
+{
+  "checker": "syntax-rules",
+  "mode": "native",
+  "target": "code.go",
+  "smell": "Long Function",
+  "expect": "fire",
+  "rule": "long-function",
+  "severity": "blatant",
+  "why": "A single 100-line function tokenizes, parses, evaluates and formats a config file."
+}

@@ -1,0 +1,9 @@
+{
+  "checker": "remove-setting-method",
+  "mode": "architecture",
+  "target": ".",
+  "smell": "Remove Setting Method",
+  "expect": "fire",
+  "severity": "subtle",
+  "why": "SetQueue called once during wiring in main; later code only reads Queue()."
+}

@@ -1,0 +1,9 @@
+{
+  "checker": "sentinel-return-typescript",
+  "mode": "native",
+  "target": "code.ts",
+  "smell": "Replace Error Code with Exception",
+  "expect": "quiet",
+  "twin_of": "sentinel-return-typescript__06",
+  "why": "The bad line is reported by exception rather than a -1 total."
+}

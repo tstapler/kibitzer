@@ -1,0 +1,9 @@
+{
+  "checker": "pull-up-method",
+  "mode": "architecture",
+  "target": ".",
+  "smell": "Pull Up Method (identical method in sibling embedders)",
+  "expect": "fire",
+  "severity": "moderate",
+  "why": "LRU and LFU embed Stats and each declare the same HitRate method."
+}

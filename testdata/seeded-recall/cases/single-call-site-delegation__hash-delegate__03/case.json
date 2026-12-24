@@ -1,0 +1,9 @@
+{
+  "checker": "single-call-site-delegation",
+  "mode": "architecture",
+  "target": ".",
+  "smell": "Inline Function (single-call-site delegating wrapper)",
+  "expect": "fire",
+  "severity": "moderate",
+  "why": "digest delegates to sha256.Sum256 and converts; called once from Sign."
+}

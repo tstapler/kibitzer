@@ -1,0 +1,10 @@
+{
+  "checker": "syntax-rules",
+  "mode": "native",
+  "target": "case.go",
+  "smell": "remove-control-flag",
+  "expect": "quiet",
+  "rule": "remove-control-flag",
+  "twin_of": "syntax-rules__remove-control-flag__03",
+  "why": "clean twin: flag set inside a nested loop and checked after each loop to stop the search - refactored"
+}

@@ -1,0 +1,9 @@
+{
+  "checker": "go-error-context",
+  "mode": "native",
+  "target": "main.go",
+  "smell": "Add error context (wrap errors with %w)",
+  "expect": "fire",
+  "severity": "blatant",
+  "why": "Pipeline runner returns err bare at five call sites while one other site wraps with %w, so failures lose their stage."
+}

@@ -1,0 +1,10 @@
+{
+  "checker": "syntax-rules",
+  "mode": "native",
+  "target": "case.go",
+  "smell": "consolidate-conditional",
+  "expect": "quiet",
+  "rule": "consolidate-conditional",
+  "twin_of": "syntax-rules__consolidate-conditional__06",
+  "why": "clean twin: nested ifs with no else that together form one AND condition around a single action - refactored"
+}

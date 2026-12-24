@@ -1,0 +1,9 @@
+{
+  "checker": "collapse-hierarchy",
+  "mode": "architecture",
+  "target": ".",
+  "smell": "Collapse Hierarchy (embedding type adds nothing to its embedded base)",
+  "expect": "fire",
+  "severity": "subtle",
+  "why": "FancyButton embeds Button and only redefines a constructor; no new state or behaviour."
+}

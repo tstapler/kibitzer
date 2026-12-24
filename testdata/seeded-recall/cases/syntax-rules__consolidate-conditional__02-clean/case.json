@@ -1,0 +1,10 @@
+{
+  "checker": "syntax-rules",
+  "mode": "native",
+  "target": "case.go",
+  "smell": "consolidate-conditional",
+  "expect": "quiet",
+  "rule": "consolidate-conditional",
+  "twin_of": "syntax-rules__consolidate-conditional__02",
+  "why": "clean twin: successive checks all skip the same file with the same continue - refactored"
+}

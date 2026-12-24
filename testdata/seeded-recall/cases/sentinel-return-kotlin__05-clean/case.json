@@ -1,0 +1,9 @@
+{
+  "checker": "sentinel-return-kotlin",
+  "mode": "native",
+  "target": "code.kt",
+  "smell": "Replace Error Code with Exception",
+  "expect": "quiet",
+  "twin_of": "sentinel-return-kotlin__05",
+  "why": "The expected failure is a typed exception the caller can handle."
+}

@@ -1,0 +1,9 @@
+{
+  "checker": "single-call-site-delegation",
+  "mode": "architecture",
+  "target": ".",
+  "smell": "Inline Function (single-call-site delegating wrapper)",
+  "expect": "quiet",
+  "twin_of": "single-call-site-delegation__hash-delegate__03",
+  "why": "Clean twin after the textbook refactoring: Inline Function (single-call-site delegating wrapper)"
+}

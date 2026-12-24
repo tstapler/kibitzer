@@ -1,0 +1,9 @@
+{
+  "checker": "duplicate-code",
+  "mode": "native",
+  "target": "code.go",
+  "smell": "Duplicated Code / Extract Function",
+  "expect": "fire",
+  "severity": "blatant",
+  "why": "Three functions carry the same 15-line aggregation loop verbatim."
+}

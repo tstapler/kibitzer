@@ -1,0 +1,10 @@
+{
+  "checker": "syntax-rules",
+  "mode": "native",
+  "target": "code.go",
+  "smell": "Remove Dead Code",
+  "expect": "quiet",
+  "rule": "unreachable-code",
+  "twin_of": "syntax-rules__unreachable-code__05",
+  "why": "Trailing dead code removed."
+}

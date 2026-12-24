@@ -1,0 +1,10 @@
+{
+  "checker": "syntax-rules",
+  "mode": "native",
+  "target": "case.go",
+  "smell": "extract-variable",
+  "expect": "fire",
+  "rule": "extract-variable",
+  "severity": "moderate",
+  "why": "score formula computed in one expression of weighted terms and clamps"
+}

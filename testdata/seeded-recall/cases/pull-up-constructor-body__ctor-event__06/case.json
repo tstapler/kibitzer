@@ -1,0 +1,9 @@
+{
+  "checker": "pull-up-constructor-body",
+  "mode": "architecture",
+  "target": ".",
+  "smell": "Pull Up Constructor Body (duplicated base initialisation in sibling constructors)",
+  "expect": "fire",
+  "severity": "subtle",
+  "why": "NewLogin and NewLogout both set the Event base's timestamp and source after construction."
+}

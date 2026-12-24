@@ -1,0 +1,9 @@
+{
+  "checker": "encapsulate-variable",
+  "mode": "architecture",
+  "target": ".",
+  "smell": "Encapsulate Variable",
+  "expect": "fire",
+  "severity": "subtle",
+  "why": "Exported MaxRPS is a plain int var assigned by a test-helper package; one reader, one writer."
+}

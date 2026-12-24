@@ -1,0 +1,9 @@
+{
+  "checker": "isp-fat-interface",
+  "mode": "architecture",
+  "target": ".",
+  "smell": "Interface Segregation (fat interface)",
+  "expect": "fire",
+  "severity": "blatant",
+  "why": "12-method Storage interface; each consumer uses one or two methods."
+}

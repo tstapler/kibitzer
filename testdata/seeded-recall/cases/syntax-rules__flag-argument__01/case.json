@@ -1,0 +1,10 @@
+{
+  "checker": "syntax-rules",
+  "mode": "native",
+  "target": "code.go",
+  "smell": "Remove Flag Argument",
+  "expect": "fire",
+  "rule": "flag-argument",
+  "severity": "blatant",
+  "why": "A bool parameter selects between two unrelated behaviours: ship vs. cancel."
+}

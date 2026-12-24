@@ -1,0 +1,9 @@
+{
+  "checker": "sentinel-return-kotlin",
+  "mode": "native",
+  "target": "code.kt",
+  "smell": "Replace Error Code with Exception",
+  "expect": "quiet",
+  "twin_of": "sentinel-return-kotlin__04",
+  "why": "A lookup failure raises instead of masquerading as a missing user."
+}

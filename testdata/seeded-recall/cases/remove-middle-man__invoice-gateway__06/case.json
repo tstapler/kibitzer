@@ -1,0 +1,9 @@
+{
+  "checker": "remove-middle-man",
+  "mode": "architecture",
+  "target": ".",
+  "smell": "Remove Middle Man",
+  "expect": "fire",
+  "severity": "subtle",
+  "why": "Billing struct forwards three calls to PaymentClient and adds a retry wrapper on the fourth."
+}

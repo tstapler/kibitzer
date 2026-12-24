@@ -1,0 +1,9 @@
+{
+  "checker": "feature-envy",
+  "mode": "architecture",
+  "target": ".",
+  "smell": "Feature Envy (Move Method)",
+  "expect": "quiet",
+  "twin_of": "feature-envy__cart-total__02",
+  "why": "Clean twin after the textbook refactoring: Feature Envy (Move Method)"
+}

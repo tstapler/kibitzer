@@ -1,0 +1,9 @@
+{
+  "checker": "sentinel-return-typescript",
+  "mode": "native",
+  "target": "code.ts",
+  "smell": "Replace Error Code with Exception",
+  "expect": "fire",
+  "severity": "subtle",
+  "why": "A narrow catch returns null for an expected failure while other errors propagate."
+}

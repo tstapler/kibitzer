@@ -1,0 +1,9 @@
+{
+  "checker": "duplicate-code",
+  "mode": "native",
+  "target": "code.ts",
+  "smell": "Duplicated Code / Extract Function",
+  "expect": "fire",
+  "severity": "subtle",
+  "why": "A 7-line pricing loop is repeated with only local variable names changed."
+}

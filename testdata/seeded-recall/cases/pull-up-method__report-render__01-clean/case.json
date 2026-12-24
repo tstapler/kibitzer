@@ -1,0 +1,9 @@
+{
+  "checker": "pull-up-method",
+  "mode": "architecture",
+  "target": ".",
+  "smell": "Pull Up Method (identical method in sibling embedders)",
+  "expect": "quiet",
+  "twin_of": "pull-up-method__report-render__01",
+  "why": "Clean twin after the textbook refactoring: Pull Up Method (identical method in sibling embedders)"
+}

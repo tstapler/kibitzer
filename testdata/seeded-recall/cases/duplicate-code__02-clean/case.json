@@ -1,0 +1,9 @@
+{
+  "checker": "duplicate-code",
+  "mode": "native",
+  "target": "code.py",
+  "smell": "Duplicated Code / Extract Function",
+  "expect": "quiet",
+  "twin_of": "duplicate-code__02",
+  "why": "Cleaning is extracted into _normalize and reused."
+}

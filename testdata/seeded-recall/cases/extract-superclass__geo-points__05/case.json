@@ -1,0 +1,9 @@
+{
+  "checker": "extract-superclass",
+  "mode": "architecture",
+  "target": ".",
+  "smell": "Extract Superclass (shared embedded base)",
+  "expect": "fire",
+  "severity": "subtle",
+  "why": "Circle and Square share X, Y and Move but little else."
+}

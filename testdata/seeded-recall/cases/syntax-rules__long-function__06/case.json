@@ -1,0 +1,10 @@
+{
+  "checker": "syntax-rules",
+  "mode": "native",
+  "target": "code.go",
+  "smell": "Long Function",
+  "expect": "fire",
+  "rule": "long-function",
+  "severity": "subtle",
+  "why": "A ~40 line function that interleaves parsing a duration string, range checks and humanising."
+}

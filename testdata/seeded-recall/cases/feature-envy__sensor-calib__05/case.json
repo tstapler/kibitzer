@@ -1,0 +1,9 @@
+{
+  "checker": "feature-envy",
+  "mode": "architecture",
+  "target": ".",
+  "smell": "Feature Envy (Move Method)",
+  "expect": "fire",
+  "severity": "subtle",
+  "why": "Calibrator.Apply mixes its own offset with three Sensor fields; envy is partial."
+}

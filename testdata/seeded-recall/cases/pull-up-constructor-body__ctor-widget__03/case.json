@@ -1,0 +1,9 @@
+{
+  "checker": "pull-up-constructor-body",
+  "mode": "architecture",
+  "target": ".",
+  "smell": "Pull Up Constructor Body (duplicated base initialisation in sibling constructors)",
+  "expect": "fire",
+  "severity": "moderate",
+  "why": "Button and Checkbox constructors both set Widget's id, visible, enabled."
+}

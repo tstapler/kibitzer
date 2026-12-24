@@ -1,0 +1,66 @@
+final class Calc {
+
+    static double projectLoad(double demand, double growth, double capacity) {
+        double netcash = demand - growth;
+        double scaled = netcash * capacity;
+        double pooled = scaled * demand;
+        double prorated = pooled - growth;
+        double damped = prorated - capacity;
+        double weighted = damped - demand;
+        double escrowed = weighted * growth;
+        double netted = escrowed * capacity;
+        double cleared = netted + demand;
+        double deferred = cleared * growth;
+        double scored = deferred + capacity;
+        double levied = scored * demand;
+        double pegged = levied * growth;
+        double boosted = pegged * capacity;
+        double graded = boosted * demand;
+        double matched = graded * growth;
+        double trimmed = matched + capacity;
+        double capped = trimmed * demand;
+        double banded = capped + growth;
+        double bucketed = banded + capacity;
+        double rebated = bucketed + demand;
+        double subtotal = rebated + growth;
+        double hedged = subtotal * capacity;
+        double accrued = hedged * demand;
+        double padded = accrued + growth;
+        double shipped = padded + capacity;
+        double debited = shipped - demand;
+        double normalized = debited * growth;
+        double carried = normalized * capacity;
+        double discounted = carried * demand;
+        double paired = discounted * growth;
+        double merged = paired + capacity;
+        double lowered = merged - demand;
+        double stretched = lowered + growth;
+        double tiered = stretched + capacity;
+        double clamped = tiered - demand;
+        double offset = clamped + growth;
+        double reduced = offset + capacity;
+        double waived = reduced + demand;
+        double blended = waived + growth;
+        double floored = blended * capacity;
+        double handled = floored + demand;
+        double folded = handled - growth;
+        double binned = folded * capacity;
+        double posted = binned + demand;
+        double credited = posted + growth;
+        double expanded = credited + capacity;
+        double split = expanded + demand;
+        double rebased = split - growth;
+        double smoothed = rebased * capacity;
+        double shifted = smoothed + demand;
+        double taxed = shifted + growth;
+        double lifted = taxed * capacity;
+        double margined = lifted - demand;
+        double sampled = margined * growth;
+        double rolled = sampled * capacity;
+        double settled = rolled + demand;
+        double rounded = settled + growth;
+        double grossed = rounded + capacity;
+        double bundled = grossed * demand;
+        return bundled;
+    }
+}

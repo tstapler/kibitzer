@@ -1,0 +1,10 @@
+{
+  "checker": "syntax-rules",
+  "mode": "native",
+  "target": "case.go",
+  "smell": "decompose-conditional",
+  "expect": "quiet",
+  "rule": "decompose-conditional",
+  "twin_of": "syntax-rules__decompose-conditional__05",
+  "why": "clean twin: a three-part condition guards a short but multi-line block - refactored"
+}

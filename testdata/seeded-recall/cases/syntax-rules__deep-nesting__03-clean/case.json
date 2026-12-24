@@ -1,0 +1,10 @@
+{
+  "checker": "syntax-rules",
+  "mode": "native",
+  "target": "code.go",
+  "smell": "Replace Nested Conditional with Guard Clauses",
+  "expect": "quiet",
+  "rule": "deep-nesting",
+  "twin_of": "syntax-rules__deep-nesting__03",
+  "why": "Guard clauses replace the nested conditional."
+}

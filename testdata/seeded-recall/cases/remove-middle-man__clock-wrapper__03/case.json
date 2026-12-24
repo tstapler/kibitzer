@@ -1,0 +1,9 @@
+{
+  "checker": "remove-middle-man",
+  "mode": "architecture",
+  "target": ".",
+  "smell": "Remove Middle Man",
+  "expect": "fire",
+  "severity": "moderate",
+  "why": "Scheduler delegates 4 of 5 methods to Clock; one real method."
+}

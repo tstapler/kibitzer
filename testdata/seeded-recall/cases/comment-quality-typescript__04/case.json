@@ -1,0 +1,9 @@
+{
+  "checker": "comment-quality-typescript",
+  "mode": "native",
+  "target": "code.ts",
+  "smell": "Comments (what-not-why / dead code / marketing)",
+  "expect": "fire",
+  "severity": "moderate",
+  "why": "A five-line prose comment over a one-line predicate."
+}

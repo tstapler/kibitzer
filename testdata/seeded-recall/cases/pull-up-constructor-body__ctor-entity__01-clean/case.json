@@ -1,0 +1,9 @@
+{
+  "checker": "pull-up-constructor-body",
+  "mode": "architecture",
+  "target": ".",
+  "smell": "Pull Up Constructor Body (duplicated base initialisation in sibling constructors)",
+  "expect": "quiet",
+  "twin_of": "pull-up-constructor-body__ctor-entity__01",
+  "why": "Clean twin after the textbook refactoring: Pull Up Constructor Body (duplicated base initialisation in sibling constructors)"
+}
