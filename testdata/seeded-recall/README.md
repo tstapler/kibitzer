@@ -41,8 +41,9 @@ Every `fire` case should have a `quiet` twin: the same code after the textbook r
    a reasonable human, not to confirm the checker agrees with itself.
 2. **Do not run the checker on your cases**, and never change a case's smell after seeing
    a result. A case that is wrong as code (does not compile, does not parse) is fixed with
-   `go build`/`gofmt -e`/`python3 -m py_compile` etc. A case whose smell is wrong is deleted
-   and recorded in `RETIRED.md` with the reason, not edited to pass.
+   `go build`/`gofmt -e`/`python3 -m py_compile` etc. A case whose smell is wrong is kept on disk
+   with an `excluded` reason in `case.json`, listed in `RETIRED.md`, and left out of the
+   statistics; it is not edited to pass.
 3. **Original code only.** Reconstruct examples from the catalog's description of each smell
    (name, symptom, motivation). Do not copy the book's code listings (copyrighted).
 4. **Spread severity** across each checker's cases: roughly a third `blatant` (any reviewer

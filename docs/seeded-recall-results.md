@@ -7,6 +7,9 @@ smell, written blind to the checkers, not a population rate.
 
 **Totals.** With the 25 exclusions in `RETIRED.md` left out: 189 of 350 seeded smells fired (54%) and 349
 of 349 clean twins stayed quiet. **Without any exclusion: 189 of 362 (52%) and 361 of 362 twins quiet.**
+"Quiet" means no finding for the case's own rule: a twin can still trip a different rule. A review
+re-ran the 139 non-excluded `syntax-rules*` twins with no rule filter and 9 emitted another finding
+(for example `flag-argument` on `syntax-rules__deep-nesting__01-clean`).
 Show both: the exclusions were decided after seeing results, only misses and the one noisy twin were reviewed
 (the hits were not audited for validity), and every exclusion moved a number in the checkers' favour.
 By severity (with exclusions): blatant 72/112 (64%), moderate 68/131 (52%), subtle 49/107 (46%).
