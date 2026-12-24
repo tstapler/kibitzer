@@ -22,9 +22,11 @@ A Rust project gets these checks with no configuration, because their scope incl
 - `isp-fat-interface-rust`: a trait with many required methods whose callers each use only a few ([why it is default](isp-fat-interface-false-positives.md)).
 - `go-encapsulate-variable`: a plain-`pub` field assigned from another file (module) through a parameter, for a struct that has its own inherent (non-trait) `&mut self` methods; `Drop`/`Iterator` impls do not count.
 - `single-call-site-delegation-rust`: a private function or method whose whole body forwards to one call and that has exactly one call site (`docs/single-call-site-delegation-false-positives.md`).
-- `lost-error-cause-rust`: `.map_err(|_| E)` that drops the source error ([why it is default](lost-error-cause-rust-false-positives.md)); turn it off with `kibitzer check disable lost-error-cause-rust`.
 - `api-compat-rust`: breaking changes to public Rust API between a file's base and edited version.
 - `feature-envy-rust`: a method that reads another struct's fields far more than its own (whole-repo, batch run; see [feature-envy-false-positives](feature-envy-false-positives.md)).
+- `god-class`: a struct whose inherent methods together exceed WMC 47, ATFD 5 and TCC 0.33
+  (`docs/god-class-false-positives.md`). Whole-repo, batch run; the default is scoped to `**/*.rs`,
+  so the Go arm of the same name (anchored to `.go` files) stays opt-in.
 - `bulk-fetch-linear-scan-rust`: a `list*`/`get_all*`/`fetch_all*` result searched with `.find`/`.position` (or a returning `for` loop) for one parameter match ([false-positive record](bulk-fetch-linear-scan-rust-false-positives.md)).
 - `remove-middle-man-rust`: a type whose inherent methods nearly all forward to one field
   (`docs/remove-middle-man-false-positives.md`). It is a whole-repo check, so it runs in batch
@@ -156,6 +158,23 @@ registry and compared with this page by a test, so it cannot drift:
     {
       "name": "test-no-assertion-rust",
       "checker": "test-no-assertion-rust",
+      "severity": "advisory",
+      "scope": [
+        "**/*.rs"
+      ]
+    }
+  ]
+}
+```
+
+#### `lost-error-cause-rust`
+
+```json
+{
+  "checks": [
+    {
+      "name": "lost-error-cause-rust",
+      "checker": "lost-error-cause-rust",
       "severity": "advisory",
       "scope": [
         "**/*.rs"
@@ -305,20 +324,6 @@ a module may import only later layers. Rust modules match by `::` segment.
     {
       "name": "naming-rules",
       "architecture_checker": "naming-rules",
-      "severity": "advisory"
-    }
-  ]
-}
-```
-
-#### `god-class`
-
-```json
-{
-  "checks": [
-    {
-      "name": "god-class",
-      "architecture_checker": "god-class",
       "severity": "advisory"
     }
   ]
@@ -509,9 +514,9 @@ anything); `disabled` only when you never want the check.
 Whole-repo model checks cannot take `kibitzer:ignore` (a comment is reported as an unknown
 rule). The Rust opt-ins `parameter-object-rust`, `pull-up-method-rust` and
 `extract-superclass-rust` have their own names, so `kibitzer check disable <name>` turns off the
-Rust side alone. `god-class` keeps one name for every language, so Rust cannot be disabled
-independently of Go with `check disable --rust`; a `scope` entry such as `"!**/*.rs"` skips Rust
-(findings in excluded files are dropped). Details in `docs/suppressing-checks.md`, "Whole-repo
+Rust side alone. `god-class` keeps one name for every language and is on by default only for
+Rust: `kibitzer check disable god-class` turns it off, and a `scope` entry such as `"!**/*.rs"`
+skips Rust (findings in excluded files are dropped). Details in `docs/suppressing-checks.md`, "Whole-repo
 model checks and `scope`".
 
 ## Walkthrough
@@ -611,7 +616,7 @@ that still needs the owner's approval.
 | `java-ignored-error` | Supported |  | n/a |
 | `java-error-context` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `java-swallowed-interrupt` | Not applicable for Rust | (reason: Rust has no checked thread interruption, so there is no swallowed interrupt to flag.) | n/a |
-| `java-lost-exception-cause` | Supported |  | n/a |
+| `java-lost-exception-cause` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `sentinel-return-java` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `sentinel-return-kotlin` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `sentinel-return-javascript` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
@@ -661,6 +666,7 @@ Registered checks that no default entry runs.
 | `bulk-fetch-linear-scan-rust` | Supported |  | n/a |
 | `table-driven-test-candidate-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `package-size-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
+| `lost-error-cause-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `import-cycles` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `instability` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `layering` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
@@ -670,7 +676,6 @@ Registered checks that no default entry runs.
 | `content-rules` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `naming-rules` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `lcom` | Not applicable for Rust | (reason: Shared-field cohesion does not separate responsibilities in Rust data types, newtypes, handles and facade structs: 2 of 26 prototype findings on ripgrep, deno and servo were worth acting on.) | n/a |
-| `god-class` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `extract-superclass-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `parameter-object-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `pull-up-method-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
@@ -731,7 +736,7 @@ nothing. A shallow clone has no churn to rank.
 | `remove-middle-man-rust` | Supported |  | n/a |
 | `isp-fat-interface-rust` | Supported |  | n/a |
 | `single-call-site-delegation-rust` | Supported |  | n/a |
-| `lost-error-cause-rust` | Supported |  | n/a |
+| `god-class` | Supported |  | n/a |
 | `rust-error-context` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `split-loop-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `test-no-assertion-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
@@ -776,7 +781,7 @@ check serves every language.
 | `java-ignored-error` | `rust-ignored-error` | default |
 | `java-error-context` | `rust-error-context` | opt-in |
 | `java-swallowed-interrupt` | (no Rust equivalent) | not yet available |
-| `java-lost-exception-cause` | `lost-error-cause-rust` | default |
+| `java-lost-exception-cause` | `lost-error-cause-rust` | opt-in |
 | `sentinel-return-java` | `sentinel-return-rust` | opt-in |
 | `sentinel-return-kotlin` | `sentinel-return-rust` | opt-in |
 | `sentinel-return-javascript` | `sentinel-return-rust` | opt-in |
@@ -790,7 +795,7 @@ check serves every language.
 | `bulk-fetch-linear-scan-rust` | same name | default |
 | `table-driven-test-candidate-rust` | same name | opt-in |
 | `package-size-rust` | same name | opt-in |
-| `lost-error-cause-rust` | same name | default |
+| `lost-error-cause-rust` | same name | opt-in |
 | `import-cycles` | same name | opt-in |
 | `instability` | same name | opt-in |
 | `layering` | same name | opt-in |
@@ -800,7 +805,6 @@ check serves every language.
 | `content-rules` | same name | opt-in |
 | `naming-rules` | same name | opt-in |
 | `lcom` | (no Rust equivalent) | not yet available |
-| `god-class` | same name | opt-in |
 | `extract-superclass-rust` | same name | opt-in |
 | `parameter-object-rust` | same name | opt-in |
 | `pull-up-method-rust` | same name | opt-in |
@@ -819,6 +823,7 @@ check serves every language.
 | `remove-middle-man-rust` | same name | default |
 | `isp-fat-interface-rust` | same name | default |
 | `single-call-site-delegation-rust` | same name | default |
+| `god-class` | same name | default |
 | `rust-error-context` | same name | opt-in |
 | `split-loop-rust` | same name | opt-in |
 | `test-no-assertion-rust` | same name | opt-in |
@@ -869,7 +874,7 @@ its `impl` is matched when its name is unique.
 
 | Consumer | Rust effect |
 |---|---|
-| `god_class.rs` | Fires, through the Rust arm (opt-in). |
+| `god_class.rs` | Fires, through the Rust arm (on by default, scoped to `**/*.rs`). |
 | `extract_superclass.rs` | Fires only under `extract-superclass-rust`; `extract-superclass` filters to `.go`. |
 | `architecture_checks.rs` (`lcom`) | Inert: filters methods to `.go`. |
 | `feature_envy.rs`, `extract_class.rs`, `encapsulate_variable.rs`, `go_package_focus.rs`, `split_sim/sections.rs` | Inert: each selects Go files or packages first. |
@@ -905,6 +910,20 @@ files it covers.
 
 One dated entry per check turned on by default for Rust, newest first.
 
+### 2026-12-24: `god-class` is now on by default for Rust (v0.1.35)
+
+- **What changed**: `god-class` runs on every Rust run, scoped to `**/*.rs`. It flags a struct whose
+  inherent methods exceed WMC 47, ATFD 5 and TCC 0.33 together. The Go arm of the same name stays
+  opt-in (its findings are anchored to `.go` files, which the default's `**/*.rs` scope drops, also
+  in a mixed repo). Enums and fieldless structs are not judged (TCC is 0 by construction for
+  them); tuple structs are. It finds types that read many fields of other structs plus a few huge
+  state objects, not god classes in general: ATFD silences about 88% of large, low-cohesion types,
+  and private or `pub(crate)` methods are invisible.
+- **Why**: owner approval 2026-12-24 (the 30-finding bar is waived: open-source corpora have had
+  their defects removed in review). Hand-built examples, the corpus triage and the limits of that
+  evidence: [god-class-false-positives.md](god-class-false-positives.md#rust).
+- **Turn it off**: `kibitzer check disable god-class`, or a `!glob` in its `scope`.
+
 ### 2026-12-24: `bulk-fetch-linear-scan-rust` is now on by default for Rust (v0.1.35)
 
 - **What changed**: the Rust port of `go-bulk-fetch-linear-scan` moves from opt-in to default.
@@ -916,25 +935,6 @@ One dated entry per check turned on by default for Rust, newest first.
   [the false-positive doc](bulk-fetch-linear-scan-rust-false-positives.md).
 - **Turn it off**: `kibitzer check disable bulk-fetch-linear-scan-rust`, or a `!glob` in its `scope`.
 - **Promotion commit**: `feat(rust): promote bulk-fetch-linear-scan-rust to a Rust default`.
-
-### 2026-12-24: `lost-error-cause-rust` is now on by default for Rust (v0.1.35)
-
-- **What changed**: `lost-error-cause-rust` was opt-in and now runs on every Rust run, advisory,
-  scoped to `**/*.rs`. It flags `.map_err(|_| E)` (or a named parameter the closure never reads)
-  where the dropped error type carries a cause. It exempts callees whose error is unit, opaque,
-  message-only or a panic payload (AEAD, signature, ring, aws-lc and elliptic-curve failures,
-  `Url` setters and `*_file_path`, GStreamer `BoolError`, SpiderMonkey `Result<_, ()>`,
-  `ResourceTable` lookups, address parses, zero-argument `join`), a plain `parse`/`from_utf8`
-  whose replacement already names the input, and `.map(..)` chains over an exempt call. The
-  message now points to `source`/`From`, `.context(..)`/`wrap_err(..)` and `kibitzer:ignore`.
-- **Why**: owner decision 2026-12-24 (the ADR-006 30-finding bar is waived because public corpora
-  have had their defects removed in review). After review the corpus counts fell from 368 to 283
-  (deno) and 230 to 171 (servo); a seeded sample of 100 findings labeled by the check's author gives
-  12% false positives (Wilson 95% interval 7% to 20%) when variant-only error enums count as true
-  and 37% (28% to 47%) when they count as false, so the upper bound is above the 40% bar on the
-  strict reading. See [lost-error-cause-rust-false-positives.md](lost-error-cause-rust-false-positives.md).
-- **Turn it off**: `kibitzer check disable lost-error-cause-rust`, or a `!glob` in its `scope`.
-- **Promotion commit**: `feat(rust): promote lost-error-cause-rust to a Rust default`.
 
 ### 2026-12-23: `single-call-site-delegation-rust` is now on by default for Rust (v0.1.34)
 

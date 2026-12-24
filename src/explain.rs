@@ -148,11 +148,13 @@ fn check_page(name: &str, config: &Config) -> Vec<String> {
         Some(url) => format!("false-positive doc: {url}"),
         None => "false-positive doc: none yet".to_string(),
     });
-    out.push(if crate::check_enable::is_model_level(name) {
-        REPORT_VS_DISABLE.to_string()
-    } else {
-        REPORT_VS_IGNORE.replace("<check>", name)
-    });
+    out.push(
+        if crate::check_enable::is_model_level(name) && !takes_site_ignore(name) {
+            REPORT_VS_DISABLE.to_string()
+        } else {
+            REPORT_VS_IGNORE.replace("<check>", name)
+        },
+    );
     out
 }
 
@@ -169,6 +171,12 @@ fn rust_name_line(name: &str) -> Option<String> {
     }
 }
 
+/// Whole-repo checks whose findings a `kibitzer:ignore` comment is documented and tested to
+/// dismiss (`tests/god_class_cli.rs`); the other model checks keep the generic advice.
+fn takes_site_ignore(name: &str) -> bool {
+    name == "god-class"
+}
+
 fn default_lines(name: &str) -> Vec<String> {
     match coverage_for(name) {
         Coverage::OptIn => {
@@ -182,6 +190,10 @@ fn default_lines(name: &str) -> Vec<String> {
             }
             out
         }
+        Coverage::Supported if name == "god-class" => vec![
+            "Default: on for Rust only (the default entry is scoped to **/*.rs)".into(),
+            "Go arm: opt-in; `kibitzer check enable god-class` adds an unscoped entry when the repo has .go files".into(),
+        ],
         Coverage::Supported => vec!["Default: on".into()],
         Coverage::Unmapped => {
             vec!["Default: not classified for Rust (plugin or `command` check)".into()]
@@ -194,7 +206,14 @@ fn default_lines(name: &str) -> Vec<String> {
 
 fn suppress_lines(name: &str) -> Vec<String> {
     let mut out = vec!["Suppress:".to_string()];
-    if crate::check_enable::is_model_level(name) {
+    if takes_site_ignore(name) {
+        out.push(
+            "  one site: add `kibitzer:ignore god-class -- <why>` above the flagged type".into(),
+        );
+        out.push(
+            "  whole check: kibitzer check disable god-class (also removes a Go opt-in entry); or add \"!**/*.rs\" to a god-class entry's scope to skip Rust only".into(),
+        );
+    } else if crate::check_enable::is_model_level(name) {
         out.push("  one site: not available for whole-repo checks yet".into());
         let reach = if crate::check_enable::is_shared_model_check(name) {
             " (turns it off for every language)"
@@ -239,7 +258,7 @@ fn rust_overview() -> Vec<String> {
         "See every check and its status: kibitzer check list --language rust".into(),
         "Enable an opt-in check: kibitzer check enable <name> (add --dry-run to preview)".into(),
         "Explain one check: kibitzer explain <check>".into(),
-        "Suppress: `kibitzer:ignore <check> -- <why>` for one site, `kibitzer check disable <name>` for a whole check. Whole-repo model checks (god-class and the Go checks) take a `scope` entry such as \"!**/*.rs\" to skip Rust, but not a kibitzer:ignore comment; see docs/suppressing-checks.md.".into(),
+        "Suppress: `kibitzer:ignore <check> -- <why>` for one site, `kibitzer check disable <name>` for a whole check. Whole-repo model checks (the Go checks) take a `scope` entry such as \"!**/*.rs\" to skip Rust, but not a kibitzer:ignore comment; see docs/suppressing-checks.md.".into(),
         "Wrong finding? A check that is wrong in general: report_false_positive (docs/reporting-false-positives.md). One site that is fine: kibitzer:ignore.".into(),
     ]);
     out
@@ -277,7 +296,7 @@ mod tests {
             assert!(lines.last().unwrap().contains("report_false_positive"));
             assert_eq!(
                 lines.last().unwrap().contains("kibitzer:ignore"),
-                !crate::check_enable::is_model_level(name),
+                !crate::check_enable::is_model_level(name) || takes_site_ignore(name),
                 "{name}"
             );
         }
@@ -415,10 +434,19 @@ mod tests {
             !page.contains("every language") && !page.contains("kibitzer:ignore"),
             "{page}"
         );
-        let shared = explain("god-class", &Config::default()).1.join("\n");
+        let shared = explain("lcom", &Config::default()).1.join("\n");
         assert!(
             shared.contains("every language") && !shared.contains("kibitzer:ignore"),
             "{shared}"
+        );
+        let god = explain("god-class", &Config::default()).1.join("\n");
+        assert!(
+            god.contains("kibitzer:ignore god-class") && !god.contains("cannot be ignored"),
+            "{god}"
+        );
+        assert!(
+            god.contains("Rust only") && god.contains("check enable god-class"),
+            "{god}"
         );
     }
 }
