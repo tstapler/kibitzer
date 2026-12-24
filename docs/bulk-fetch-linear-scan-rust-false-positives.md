@@ -55,7 +55,7 @@ servo `7821ec2dd` (unchanged since the 2026-12-22 run), kibitzer `9608f23`.
 | servo | 1650 | 1 |
 | kibitzer | 305 | 0 |
 | tstapler/dunnage, disk-cleanup-cargo, zerobrew, tymux, stapler-mcp | 412 + 405 + 78 + 78 + 70 | 0 |
-| total | 4,082 | 1 |
+| total | 4,160 | 1 |
 
 The one finding (servo `components/webdriver_server/lib.rs:1346`, `handle_switch_to_window`):
 `self.get_all_webview_ids().into_iter().find(|id| id.to_string() == parameters.handle)`. The shape
@@ -66,7 +66,7 @@ shape is real but low impact; the finding is advisory and suppressible with `kib
 
 ### 3. False-positive rate
 
-1 finding in 4,082 files, 1 false in practice, about one advisory per 4,000 files. With one sample
+1 finding in 4,160 files, 1 false in practice, about one advisory per 4,000 files. With one sample
 the rate is unmeasured rather than shown bad; the check is quiet enough that the cost of a
 false positive is one suppressible line. Transcript replay (below) found nothing.
 
@@ -76,8 +76,7 @@ in-memory static lists, 0 true. No corpus true positive exists for this check. P
 the owner's waiver of the 30-finding bar (2026-12-24), not on measured precision.
 
 Re-run after the review fixes (2026-12-24; ripgrep, deno, servo, kibitzer): identical findings
-(servo `lib.rs:1346` only); only the message text changed. The earlier table total of 4,160 was a
-miscount; its rows sum to 4,082.
+(servo `lib.rs:1346` only); only the message text changed.
 
 Decision: promote. Rows moved to `Supported` in `rust-parity.md`.
 

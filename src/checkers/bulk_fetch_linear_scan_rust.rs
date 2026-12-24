@@ -229,13 +229,23 @@ fn scan_function<'a>(func: Node, source: &'a str) -> Option<(usize, &'a str)> {
         match n.kind() {
             "function_item" => return false,
             "let_declaration" => {
-                if let (Some(pattern), Some(value)) = (
-                    n.child_by_field_name("pattern"),
-                    n.child_by_field_name("value"),
-                ) && pattern.kind() == "identifier"
-                    && let Some(fetch) = bulk_source(value, source, &[])
-                {
-                    scan.bulk_vars.push((text(pattern, source), fetch));
+                // A rebind shadows the earlier fetch unless it is a pure adapter of it.
+                let rebound = n
+                    .child_by_field_name("value")
+                    .and_then(|v| bulk_source(v, source, &scan.bulk_vars));
+                if let Some(pattern) = n.child_by_field_name("pattern") {
+                    walk_preorder(pattern, &mut |p| {
+                        if p.kind() == "identifier" {
+                            let name = text(p, source);
+                            scan.bulk_vars.retain(|(v, _)| *v != name);
+                        }
+                        true
+                    });
+                    if pattern.kind() == "identifier"
+                        && let Some(fetch) = rebound
+                    {
+                        scan.bulk_vars.push((text(pattern, source), fetch));
+                    }
                 }
             }
             "call_expression" => found = found.or_else(|| scan.find_call(n)),
@@ -263,6 +273,24 @@ mod tests {
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].line, 3);
         assert!(found[0].message.contains("`list_users`"));
+    }
+
+    #[test]
+    fn bulk_fetch_rust_respects_shadowing() {
+        for src in [
+            "fn f(id: u64) { let x = list_users(); let x = other(); x.iter().find(|u| u.id == id); }",
+            "fn f(id: u64) { let x = list_users(); let x = x.len_things(); x.iter().find(|u| u.id == id); }",
+            "fn f(id: u64) { let x = list_users(); let (x, y) = pair(); x.iter().find(|u| u.id == id); }",
+        ] {
+            assert!(run(src).is_empty(), "{src}");
+        }
+        for src in [
+            "fn f(id: u64) { let x = list_users(); let x = x.unwrap(); x.iter().find(|u| u.id == id); }",
+            "fn f(id: u64) { let x = list_users(); let x = x.into_iter(); x.find(|u| u.id == id); }",
+            "fn f(id: u64) { let (a, b) = pair(); let x = list_users(); x.iter().find(|u| u.id == id); }",
+        ] {
+            assert_eq!(run(src).len(), 1, "{src}");
+        }
     }
 
     #[test]

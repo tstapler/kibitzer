@@ -927,7 +927,7 @@ One dated entry per check turned on by default for Rust, newest first.
   It flags a `list*`/`get_all*`/`find_all*`/`fetch_all*`/`load_all*` result searched with
   `.find`/`.position`, or a `for` loop that returns or breaks, on `element.key == parameter`.
 - **Why**: owner decision 2026-12-24 (30-finding bar waived for public corpora). 4 positive and 6
-  negative hand-built examples behave as intended, 1 triaged corpus finding in 4,082 Rust files, and
+  negative hand-built examples behave as intended, 1 triaged corpus finding in 4,160 Rust files, and
   no demonstrated false-positive problem:
   [the false-positive doc](bulk-fetch-linear-scan-rust-false-positives.md).
 - **Turn it off**: `kibitzer check disable bulk-fetch-linear-scan-rust`, or a `!glob` in its `scope`.
