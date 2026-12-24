@@ -1,8 +1,7 @@
 //! Language detection for `kibitzer architecture affected`: which languages a repo has, from
-//! their manifests (`go.mod`/`go.work`, `Cargo.toml`) at any depth, never from stray source
-//! files. The same file walk as every other batch scan supplies the manifests, so
-//! `.gitignore`d paths and `SKIP_DIRS` (`vendor/`, `node_modules/`, `target/`, ...) are
-//! invisible, and `testdata/` (which the Go toolchain also ignores) holds fixtures, not projects.
+//! their manifests (`go.mod`/`go.work`, `Cargo.toml`) at any depth. `.gitignore`d paths are
+//! invisible, and `testdata/`/`vendor/` (which the Go toolchain also ignores) hold fixtures, not
+//! projects; Go packages under `build/`, `dist/`, ... are real (see [`GoTree`]).
 
 use std::path::{Path, PathBuf};
 
@@ -20,32 +19,120 @@ pub(crate) fn in_ignored_dir(rel: &Path) -> bool {
     })
 }
 
-/// Repo-relative directories holding a file named one of `names`, in walk order, skipping
-/// ignored directories. `files` is the absolute-path listing from `walk_and_collect_files`.
-pub(crate) fn manifest_dirs(repo_root: &Path, files: &[PathBuf], names: &[&str]) -> Vec<PathBuf> {
-    files
-        .iter()
-        .filter(|f| {
-            f.file_name()
-                .and_then(|n| n.to_str())
-                .is_some_and(|n| names.contains(&n))
-        })
-        .filter_map(|f| f.strip_prefix(repo_root).ok())
-        .filter(|rel| !in_ignored_dir(rel))
-        .map(|rel| rel.parent().unwrap_or(Path::new("")).to_path_buf())
-        .collect()
+/// Directory names under which no Go package is ever the repo's own (the Go toolchain skips
+/// `testdata`/`vendor`; the others are VCS or dependency trees).
+const GO_HARD_IGNORED: &[&str] = &[".git", "node_modules", "vendor", "testdata"];
+
+fn has_component(rel: &Path, names: &[&str]) -> bool {
+    rel.components()
+        .any(|c| c.as_os_str().to_str().is_some_and(|n| names.contains(&n)))
 }
 
-/// Go module/workspace roots (repo-relative dirs), empty when the repo has no Go project.
-pub(crate) fn go_roots(repo_root: &Path, files: &[PathBuf]) -> Vec<PathBuf> {
-    manifest_dirs(repo_root, files, &["go.mod", "go.work"])
+/// Whether `rel` is under a directory whose manifests/globs are fixtures: Go's hard-ignored
+/// dirs plus `target`. Narrower than [`in_ignored_dir`]: `build/`, `dist/`, `venv/` hold real Go
+/// modules and packages, so a `go.mod` edit there must still hit the manifest bail-out globs.
+pub(crate) fn is_fixture_path(rel: &Path) -> bool {
+    rel.parent()
+        .is_some_and(|p| has_component(p, GO_HARD_IGNORED) || has_component(p, &["target"]))
 }
 
-/// Whether `rel` is a `.go` file the Go analyzer owns: outside ignored dirs. A file in a
-/// `testdata/`/`vendor/` module is always under such a dir, and a file with no module at all
-/// (GOPATH-style) is still a Go package, so no module lookup is needed.
-pub(crate) fn is_go_source(rel: &Path) -> bool {
-    rel.extension().and_then(|e| e.to_str()) == Some("go") && !in_ignored_dir(rel)
+/// Every `.go` file and Go manifest git knows (tracked or untracked, not ignored), including
+/// under `build/`, `dist/`, `target/`-style names the shared walk skips: Go packages live there
+/// too. A directory is ignored only when it is `testdata`/`vendor`/VCS/dependency storage, or
+/// is a `SKIP_DIRS` name no `go.mod` tree claims.
+pub(crate) struct GoTree {
+    /// Absolute paths of the `.go` files the analyzer models.
+    pub sources: Vec<PathBuf>,
+    manifest_dirs: Vec<PathBuf>,
+}
+
+impl GoTree {
+    /// `walked` is the shared walk's listing, the fallback when git cannot list files.
+    pub fn load(repo_root: &Path, walked: &[PathBuf]) -> Self {
+        let mut cmd = crate::git_cmd::git_command(repo_root);
+        cmd.args([
+            "ls-files",
+            "-z",
+            "--cached",
+            "--others",
+            "--exclude-standard",
+            "--",
+            "*.go",
+            "go.mod",
+            "go.work",
+            ":(glob)**/go.mod",
+            ":(glob)**/go.work",
+        ]);
+        let listed = crate::git_cmd::bounded_output(cmd, crate::git_cmd::ARCHIVE_TIMEOUT)
+            .filter(|o| o.status.success());
+        let from_git = listed.is_some();
+        let mut rels: Vec<PathBuf> = match listed {
+            Some(o) => o
+                .stdout
+                .split(|b| *b == 0)
+                .filter(|s| !s.is_empty())
+                .map(crate::affected::path_from_bytes)
+                .collect(),
+            None => walked
+                .iter()
+                .filter_map(|f| f.strip_prefix(repo_root).ok())
+                .filter(|r| {
+                    r.extension().is_some_and(|e| e == "go")
+                        || matches!(
+                            r.file_name().and_then(|n| n.to_str()),
+                            Some("go.mod" | "go.work")
+                        )
+                })
+                .map(Path::to_path_buf)
+                .collect(),
+        };
+        rels.sort();
+        rels.dedup();
+        // `--cached` still lists files deleted in the working tree.
+        rels.retain(|r| {
+            !has_component(r, GO_HARD_IGNORED) && (!from_git || repo_root.join(r).is_file())
+        });
+        let is_manifest = |r: &PathBuf| {
+            matches!(
+                r.file_name().and_then(|n| n.to_str()),
+                Some("go.mod" | "go.work")
+            )
+        };
+        let manifest_dirs: Vec<PathBuf> = rels
+            .iter()
+            .filter(|r| is_manifest(r))
+            .map(|r| r.parent().unwrap_or(Path::new("")).to_path_buf())
+            .collect();
+        let tree = Self {
+            sources: Vec::new(),
+            manifest_dirs,
+        };
+        let sources = rels
+            .iter()
+            .filter(|r| !is_manifest(r) && tree.owns(r))
+            .map(|r| repo_root.join(r))
+            .collect();
+        Self { sources, ..tree }
+    }
+
+    /// Whether repo-relative `rel` is a `.go` file the Go analyzer owns. A file with no module at
+    /// all (GOPATH-style) is still a Go package.
+    pub fn owns(&self, rel: &Path) -> bool {
+        if rel.extension().and_then(|e| e.to_str()) != Some("go") {
+            return false;
+        }
+        let dir = rel.parent().unwrap_or(Path::new(""));
+        if has_component(dir, GO_HARD_IGNORED) {
+            return false;
+        }
+        !has_component(dir, crate::check::SKIP_DIRS)
+            || self.manifest_dirs.iter().any(|m| dir.starts_with(m))
+    }
+
+    /// Whether any `go.mod`/`go.work` exists outside hard-ignored dirs.
+    pub fn has_manifest(&self) -> bool {
+        !self.manifest_dirs.is_empty()
+    }
 }
 
 #[cfg(test)]
@@ -61,40 +148,38 @@ mod tests {
         assert!(!in_ignored_dir(Path::new("build")));
     }
 
-    #[test]
-    fn manifest_dirs_skips_ignored_and_returns_repo_relative_dirs() {
-        let root = Path::new("/r");
-        let files: Vec<PathBuf> = ["go.mod", "svc/go.mod", "testdata/f/go.mod", "svc/main.go"]
-            .iter()
-            .map(|p| root.join(p))
-            .collect();
-        assert_eq!(
-            manifest_dirs(root, &files, &["go.mod"]),
-            vec![PathBuf::from(""), PathBuf::from("svc")]
-        );
+    fn tree(manifests: &[&str]) -> GoTree {
+        GoTree {
+            sources: Vec::new(),
+            manifest_dirs: manifests.iter().map(PathBuf::from).collect(),
+        }
     }
 
     #[test]
-    fn go_roots_find_go_work_and_go_mod_but_not_other_manifests() {
-        let root = Path::new("/r");
-        let files: Vec<PathBuf> = ["go.work", "svc/go.mod", "Cargo.toml", "x/vendor.mod"]
-            .iter()
-            .map(|p| root.join(p))
-            .collect();
-        assert_eq!(
-            go_roots(root, &files),
-            vec![PathBuf::from(""), PathBuf::from("svc")]
-        );
-        let only_work = vec![root.join("go.work")];
-        assert!(!go_roots(root, &only_work).is_empty());
+    fn go_source_ignores_fixture_dirs_but_not_build_like_dirs_inside_a_module() {
+        let t = tree(&[""]);
+        assert!(t.owns(Path::new("svc/a.go")));
+        assert!(t.owns(Path::new("build/z.go")));
+        assert!(t.owns(Path::new("cmd/dist/z.go")));
+        assert!(t.owns(Path::new("internal/build/z.go")));
+        assert!(!t.owns(Path::new("svc/testdata/m/b.go")));
+        assert!(!t.owns(Path::new("vendor/x/b.go")));
+        assert!(!t.owns(Path::new("svc/a.rs")));
     }
 
     #[test]
-    fn go_source_excludes_ignored_dirs_but_not_moduleless_files() {
-        assert!(is_go_source(Path::new("svc/a.go")));
-        assert!(is_go_source(Path::new("stray/c.go")));
-        assert!(!is_go_source(Path::new("svc/testdata/m/b.go")));
-        assert!(!is_go_source(Path::new("vendor/x/b.go")));
-        assert!(!is_go_source(Path::new("svc/a.rs")));
+    fn go_source_in_a_skip_dir_needs_a_claiming_module() {
+        assert!(!tree(&[]).owns(Path::new("venv/lib/z.go")));
+        assert!(tree(&[]).owns(Path::new("stray/c.go")));
+        assert!(tree(&["svc"]).owns(Path::new("svc/build/z.go")));
+        assert!(!tree(&["svc"]).owns(Path::new("other/build/z.go")));
+    }
+
+    #[test]
+    fn fixture_paths_are_narrower_than_ignored_dirs() {
+        assert!(is_fixture_path(Path::new("testdata/go.mod")));
+        assert!(is_fixture_path(Path::new("a/vendor/go.mod")));
+        assert!(!is_fixture_path(Path::new("build/go.mod")));
+        assert!(!is_fixture_path(Path::new("go.mod")));
     }
 }

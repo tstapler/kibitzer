@@ -55,7 +55,7 @@
       "type": "object",
       "properties": {
         "extra_bail_out_globs": {
-          "description": "Extra glob patterns (matched via `glob::matches_scope`, `**` supported) that trigger `affected`'s `__ALL__` bail-out sentinel, in addition to the hardcoded defaults (`**/*.proto`; `**/go.mod`/`**/go.sum` when Go is in scope; the Rust `Cargo.lock`, toolchain and `.cargo/config*` files when Rust is) — never a replacement for them. Use this to protect repo-specific codegen inputs or build config `affected` can't otherwise know are unbounded-blast-radius (e.g. `\"Makefile\"`, `\".golangci.yml\"`). See [`AffectedConfig::bail_out_globs_for`].",
+          "description": "Extra glob patterns (matched via `glob::matches_scope`, `**` supported) that trigger `affected`'s `__ALL__` bail-out sentinel, in addition to the hardcoded defaults (`**/*.proto`; `**/go.mod`/`**/go.sum`/`**/go.work`/`**/go.work.sum` and `**/vendor.mod`/`**/vendor.sum` when Go is in scope; the Rust `Cargo.lock`, toolchain and `.cargo/config*` files when Rust is) — never a replacement for them. Use this to protect repo-specific codegen inputs or build config `affected` can't otherwise know are unbounded-blast-radius (e.g. `\"Makefile\"`, `\".golangci.yml\"`). See [`AffectedConfig::bail_out_globs_for`].",
           "default": [],
           "type": "array",
           "items": {

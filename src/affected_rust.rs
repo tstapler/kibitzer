@@ -35,6 +35,13 @@ pub(crate) struct Manifest {
     /// The path doubles as a claim (see `path_deps`); the name adds a reverse edge from every
     /// crate depending on that name to the crate at the path.
     pub patches: Vec<(Option<String>, String)>,
+    /// `[lib]`/`[[bin]]`/`[[test]]`/`[[example]]`/`[[bench]]` `path` (`true`: the whole directory
+    /// of that root file is owned, for its `mod` children) and `build =` script (`false`), relative
+    /// to the manifest dir. The crate owns these files even when they sit outside its directory.
+    pub target_paths: Vec<(String, bool)>,
+    /// Repo-relative files this crate's sources pull in from outside its directory (`#[path]`,
+    /// `include!`, `include_str!`, ...), with the same dir-wide flag; filled by `load_crates`.
+    pub source_refs: Vec<(PathBuf, bool)>,
 }
 
 impl Manifest {
@@ -73,11 +80,120 @@ fn is_workspace_true(rest: &str, dotted_or_header: bool) -> bool {
     })
 }
 
+/// The string value after `=`. `None` for anything not safely readable: an unterminated string,
+/// a basic string with escapes, or a multi-line string spanning several lines. Callers treat
+/// `None` as "unparsable", which over-approximates.
 fn quoted_value(rest: &str) -> Option<String> {
     let value = rest.trim_start().strip_prefix('=')?.trim();
+    for triple in ["\"\"\"", "'''"] {
+        if let Some(body) = value.strip_prefix(triple) {
+            let inner = &body[..body.find(triple)?];
+            let inner = inner.strip_prefix('\n').unwrap_or(inner);
+            let escaped = triple.starts_with('"') && inner.contains('\\');
+            return (!escaped && !inner.contains('\n')).then(|| inner.to_string());
+        }
+    }
     let quote = value.chars().next().filter(|q| matches!(q, '"' | '\''))?;
-    let value = &value[1..];
-    Some(value[..value.find(quote)?].to_string())
+    let body = &value[1..];
+    let inner = &body[..body.find(quote)?];
+    // A basic string's closing quote may be escaped, and its escapes change the value.
+    (!(quote == '"' && inner.contains('\\'))).then(|| inner.to_string())
+}
+
+/// Splits manifest text into logical lines: comments dropped, and physical lines joined while a
+/// `[`/`{` opened by a value (a multi-line array or inline table) or a multi-line string is
+/// still open, so one `key = value` is always one entry.
+fn logical_lines(text: &str) -> Vec<String> {
+    #[derive(PartialEq)]
+    enum Mode {
+        Bare,
+        Basic,
+        Literal,
+        MlBasic,
+        MlLiteral,
+    }
+    let chars: Vec<char> = text.chars().collect();
+    let triple = |i: usize, q: char| chars.get(i + 1) == Some(&q) && chars.get(i + 2) == Some(&q);
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut depth = 0i32;
+    let mut mode = Mode::Bare;
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        match mode {
+            Mode::Bare => match c {
+                '#' => {
+                    while i + 1 < chars.len() && chars[i + 1] != '\n' {
+                        i += 1;
+                    }
+                }
+                '"' | '\'' if triple(i, c) => {
+                    mode = if c == '"' {
+                        Mode::MlBasic
+                    } else {
+                        Mode::MlLiteral
+                    };
+                    cur.extend([c, c, c]);
+                    i += 2;
+                }
+                '"' => {
+                    mode = Mode::Basic;
+                    cur.push(c);
+                }
+                '\'' => {
+                    mode = Mode::Literal;
+                    cur.push(c);
+                }
+                '[' | '{' => {
+                    depth += 1;
+                    cur.push(c);
+                }
+                ']' | '}' => {
+                    depth -= 1;
+                    cur.push(c);
+                }
+                '\n' if depth <= 0 => {
+                    depth = 0;
+                    out.push(std::mem::take(&mut cur));
+                }
+                '\n' => cur.push(' '),
+                _ => cur.push(c),
+            },
+            Mode::Basic | Mode::Literal => {
+                if c == '\n' {
+                    mode = Mode::Bare;
+                    depth = 0;
+                    out.push(std::mem::take(&mut cur));
+                } else {
+                    cur.push(c);
+                    if c == '\\' && mode == Mode::Basic && i + 1 < chars.len() {
+                        i += 1;
+                        cur.push(chars[i]);
+                    } else if (c == '"' && mode == Mode::Basic)
+                        || (c == '\'' && mode == Mode::Literal)
+                    {
+                        mode = Mode::Bare;
+                    }
+                }
+            }
+            Mode::MlBasic | Mode::MlLiteral => {
+                let q = if mode == Mode::MlBasic { '"' } else { '\'' };
+                cur.push(c);
+                if c == '\\' && mode == Mode::MlBasic && i + 1 < chars.len() {
+                    i += 1;
+                    cur.push(chars[i]);
+                } else if c == q && triple(i, q) {
+                    cur.extend([q, q]);
+                    i += 2;
+                    mode = Mode::Bare;
+                }
+            }
+        }
+        i += 1;
+    }
+    out.push(cur);
+    out
 }
 
 /// Value of `key = "x"` inside an inline table such as `{ path = "..", package = "x" }`.
@@ -161,25 +277,11 @@ pub(crate) fn parse_manifest(text: &str) -> Manifest {
     let mut ws_header_dep: Option<String> = None;
     // `foo.package = "real"` dotted renames, applied once the whole table is read.
     let mut dotted_renames: Vec<(String, String)> = Vec::new();
-    // `members = [` / `exclude = [` array still open across lines.
-    let mut open_array: Option<bool> = None;
     // `[patch.<registry>.<name>]` / `[replace."<name>:<ver>"]` header form: the patched name
     // (when the header shows it); `path = "..."` lines inside are claims.
     let mut patch_header: Option<Option<String>> = None;
-    for raw in text.lines() {
-        let line = raw.split('#').next().unwrap_or("").trim();
-        if let Some(is_members) = open_array {
-            let target = if is_members {
-                &mut manifest.members
-            } else {
-                &mut manifest.exclude
-            };
-            target.extend(quoted_strings(line));
-            if line.contains(']') {
-                open_array = None;
-            }
-            continue;
-        }
+    for logical in logical_lines(text) {
+        let line = logical.trim();
         if let Some(header) = line.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
             let header = header.trim_matches(['[', ']']).trim().to_string();
             header_dep = None;
@@ -246,9 +348,6 @@ pub(crate) fn parse_manifest(text: &str) -> Manifest {
                 &mut manifest.exclude
             };
             target.extend(quoted_strings(rest));
-            if rest.contains('[') && !rest.contains(']') {
-                open_array = Some(is_members);
-            }
             continue;
         }
         if table == "workspace.dependencies"
@@ -282,12 +381,25 @@ pub(crate) fn parse_manifest(text: &str) -> Manifest {
         }
         if is_patch_table(&table) {
             record_patch_line(&mut manifest, &patch_header, line);
-        } else if table == "package" {
+        } else if matches!(table.as_str(), "lib" | "bin" | "test" | "example" | "bench") {
             if let Some((key, rest)) = line.split_once('=')
-                && key.trim().trim_matches(['"', '\'']) == "name"
-                && let Some(name) = quoted_value(&format!("={rest}"))
+                && key.trim() == "path"
+                && let Some(path) = quoted_value(&format!("={rest}"))
             {
-                manifest.package = Some(name);
+                manifest.target_paths.push((path, true));
+            }
+        } else if table == "package" {
+            if let Some((key, rest)) = line.split_once('=') {
+                let key = key.trim().trim_matches(['"', '\'']);
+                if key == "name"
+                    && let Some(name) = quoted_value(&format!("={rest}")).filter(|n| !n.is_empty())
+                {
+                    manifest.package = Some(name);
+                } else if key == "build"
+                    && let Some(path) = quoted_value(&format!("={rest}"))
+                {
+                    manifest.target_paths.push((path, false));
+                }
             }
         } else if table.is_empty() {
             // `package.name = "x"` / `package = { name = "x" }` before any table header.
@@ -298,11 +410,11 @@ pub(crate) fn parse_manifest(text: &str) -> Manifest {
                     manifest.package_declared = true;
                 }
                 if key == "package.name"
-                    && let Some(name) = quoted_value(&format!("={rest}"))
+                    && let Some(name) = quoted_value(&format!("={rest}")).filter(|n| !n.is_empty())
                 {
                     manifest.package = Some(name);
                 } else if key == "package"
-                    && let Some(name) = inline_key_value(rest, "name")
+                    && let Some(name) = inline_key_value(rest, "name").filter(|n| !n.is_empty())
                 {
                     manifest.package = Some(name);
                 }
@@ -433,7 +545,130 @@ pub(crate) fn load_crates(repo_root: &Path) -> Vec<CrateDir> {
         };
         crates.push(CrateDir { dir, manifest });
     }
-    workspace_members(crates)
+    let mut crates = workspace_members(crates);
+    collect_source_refs(repo_root, &mut crates);
+    crates
+}
+
+/// Records, on each crate, the files outside its directory that its `.rs` sources pull in with
+/// `#[path = "../x.rs"]`, `include!`, `include_str!` or `include_bytes!` (resolved against both
+/// the referencing file's and the crate's directory, since `CARGO_MANIFEST_DIR` concatenations
+/// are crate-relative). A change to such a file must re-test the referencing crate too.
+fn collect_source_refs(repo_root: &Path, crates: &mut [CrateDir]) {
+    if crates.is_empty() {
+        return;
+    }
+    for rel in rust_files_with_refs(repo_root) {
+        let Some(idx) = (0..crates.len())
+            .filter(|&i| rel.starts_with(&crates[i].dir))
+            .max_by_key(|&i| crates[i].dir.components().count())
+        else {
+            continue;
+        };
+        let Ok(text) = std::fs::read_to_string(repo_root.join(&rel)) else {
+            continue;
+        };
+        let file_dir = rel.parent().unwrap_or(Path::new("")).to_path_buf();
+        for (lit, wide) in escaping_literals(&text) {
+            for base in [&file_dir, &crates[idx].dir.clone()] {
+                let target = join_normalized(base, lit.trim_start_matches('/'));
+                if !target.starts_with(&crates[idx].dir) {
+                    crates[idx].manifest.source_refs.push((target, wide));
+                }
+            }
+        }
+    }
+}
+
+/// `.rs` files that may reference another file by path: a `git grep` prefilter, falling back to
+/// every `.rs` file when git cannot answer.
+fn rust_files_with_refs(repo_root: &Path) -> Vec<PathBuf> {
+    let mut cmd = crate::git_cmd::git_command(repo_root);
+    cmd.args([
+        "grep",
+        "-l",
+        "-z",
+        "-I",
+        "--untracked",
+        "-E",
+        "-e",
+        "include(_str|_bytes)?!|path[[:space:]]*=[[:space:]]*\"[^\"]*\\.\\.",
+        "--",
+        "*.rs",
+    ]);
+    let out = crate::git_cmd::bounded_output(cmd, crate::git_cmd::ARCHIVE_TIMEOUT)
+        .filter(|o| o.status.success() || (o.status.code() == Some(1) && o.stdout.is_empty()));
+    match out {
+        Some(o) => o
+            .stdout
+            .split(|b| *b == 0)
+            .filter(|s| !s.is_empty())
+            .map(crate::affected::path_from_bytes)
+            .collect(),
+        None => {
+            let mut all = Vec::new();
+            walk_rs(repo_root, Path::new(""), &mut all);
+            all
+        }
+    }
+}
+
+fn walk_rs(root: &Path, rel: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(root.join(rel)) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let child = rel.join(entry.file_name());
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        if kind.is_dir() {
+            if !matches!(
+                entry.file_name().to_str(),
+                Some(".git" | "target" | "node_modules")
+            ) {
+                walk_rs(root, &child, out);
+            }
+        } else if is_rust_source(&child) {
+            out.push(child);
+        }
+    }
+}
+
+/// String literals containing a `..` component that an `include*!` macro or a `path = "..."`
+/// attribute names, with whether the reference is a module root (`path`, dir-wide) or one file.
+fn escaping_literals(text: &str) -> Vec<(String, bool)> {
+    let mut found = Vec::new();
+    for (idx, _) in text.match_indices("include") {
+        let tail = &text[idx..];
+        let name_end = tail
+            .find(|c: char| !(c.is_alphanumeric() || c == '_'))
+            .unwrap_or(tail.len());
+        if !matches!(
+            &tail[..name_end],
+            "include" | "include_str" | "include_bytes"
+        ) || !tail[name_end..].starts_with('!')
+        {
+            continue;
+        }
+        let window: String = tail.chars().take(400).collect();
+        let window = window.split(';').next().unwrap_or("");
+        found.extend(quoted_strings(window).into_iter().map(|l| (l, false)));
+    }
+    for (idx, _) in text.match_indices("path") {
+        let before = text[..idx].chars().next_back();
+        if before.is_some_and(|c| c.is_alphanumeric() || c == '_') {
+            continue;
+        }
+        let tail = text[idx + 4..].trim_start();
+        if let Some(rest) = tail.strip_prefix('=')
+            && let Some(lit) = quoted_value(&format!("={}", rest.trim_start()))
+        {
+            found.push((lit, true));
+        }
+    }
+    found.retain(|(lit, _)| Path::new(lit).components().any(|c| c.as_os_str() == ".."));
+    found
 }
 
 /// Lexically resolves `.`/`..` so a `path = "../core"` dependency compares with a crate dir.
@@ -580,6 +815,39 @@ fn workspace_members(all: Vec<CrateDir>) -> Vec<CrateDir> {
     all.into_iter()
         .zip(kept)
         .filter_map(|(c, k)| k.then_some(c))
+        .collect()
+}
+
+/// Whether `path` is a child module file of the module root `root`: anything beside a
+/// `lib.rs`/`main.rs`/`mod.rs` root, or under `<stem>/` for any other root file.
+fn owns_module_tree(root: &Path, path: &Path) -> bool {
+    let Some(dir) = root.parent() else {
+        return false;
+    };
+    let stem = root.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+    if matches!(stem, "lib" | "main" | "mod") {
+        path.starts_with(dir)
+    } else {
+        path.starts_with(dir.join(stem))
+    }
+}
+
+/// Crates that own `path` without it sitting in their directory: through a `[lib]`/`[[bin]]`
+/// `path`, a `build =` script, or a `#[path]`/`include*!` reference out of the crate dir.
+fn extra_owners<'a>(crates: &'a [CrateDir], path: &Path) -> Vec<&'a CrateDir> {
+    crates
+        .iter()
+        .filter(|c| {
+            let declared = c
+                .manifest
+                .target_paths
+                .iter()
+                .map(|(p, wide)| (join_normalized(&c.dir, p), *wide));
+            declared
+                .chain(c.manifest.source_refs.iter().cloned())
+                .filter(|(target, _)| !target.starts_with(&c.dir))
+                .any(|(target, wide)| path == target || (wide && owns_module_tree(&target, path)))
+        })
         .collect()
 }
 
@@ -770,8 +1038,27 @@ pub(crate) fn affected_in(
 ) -> std::result::Result<BTreeSet<String>, BailOutReason> {
     let mut seeds = BTreeSet::new();
     for (path, removed) in changed.iter().flat_map(touched_paths) {
-        if let Some(name) = seed_for(crates, path, removed, base_manifests)? {
-            seeds.insert(name);
+        let extra = extra_owners(crates, path);
+        match seed_for(crates, path, removed, base_manifests) {
+            Ok(Some(name)) => {
+                seeds.insert(name);
+            }
+            Ok(None) => {}
+            // A source file no crate directory holds is still owned by the crate referencing it.
+            Err(BailOutReason::UnattributableRustPath { .. }) if !extra.is_empty() => {}
+            Err(reason) => return Err(reason),
+        }
+        for owner in extra {
+            match &owner.manifest.package {
+                Some(name) => {
+                    seeds.insert(name.clone());
+                }
+                None => {
+                    return Err(BailOutReason::UnparsableManifest {
+                        path: owner.dir.join("Cargo.toml"),
+                    });
+                }
+            }
         }
     }
     // An unnamed crate cannot appear in the output, yet may depend on any seed.
@@ -1377,5 +1664,233 @@ mod tests {
         let mut found = Vec::new();
         walk_manifests(&dir, Path::new(""), &mut found);
         assert_eq!(found, vec![PathBuf::from("a/Cargo.toml")]);
+    }
+
+    #[test]
+    fn multi_line_inline_table_package_rename_is_read() {
+        let m = parse_manifest(
+            "[package]\nname = \"app\"\n[dependencies]\nc = { path = \"../corex\", features = [\n  \"a\", # why\n  \"b\",\n], package = \"corex\" }\nd = \"1\"\n",
+        );
+        assert!(m.deps.contains("corex") && m.deps.contains("d") && !m.deps.contains("c"));
+        assert_eq!(m.path_deps, vec!["../corex".to_string()]);
+    }
+
+    #[test]
+    fn multi_line_members_array_and_comment_hash_inside_string() {
+        let m = parse_manifest(
+            "[workspace]\nmembers = [\n  \"a\", # c\n  \"b#1\",\n]\nexclude = [\"x\"]\n",
+        );
+        assert_eq!(m.members, vec!["a".to_string(), "b#1".to_string()]);
+        assert_eq!(m.exclude, vec!["x".to_string()]);
+    }
+
+    #[test]
+    fn multi_line_string_name_is_parsed_or_left_unnamed_never_blank() {
+        let ok = parse_manifest("[package]\nname = \"\"\"kname\"\"\"\n");
+        assert_eq!(ok.package.as_deref(), Some("kname"));
+        let literal = parse_manifest("[package]\nname = '''kname'''\n");
+        assert_eq!(literal.package.as_deref(), Some("kname"));
+        for text in [
+            "[package]\nname = \"\"\"\nk\nname\"\"\"\n",
+            "[package]\nname = \"k\\u0061\"\n",
+            "[package]\nname = \"\"\n",
+        ] {
+            let m = parse_manifest(text);
+            assert_eq!(m.package, None, "{text:?}");
+            assert!(m.unnamed(), "{text:?}");
+        }
+    }
+
+    #[test]
+    fn lib_bin_and_build_paths_outside_the_crate_dir_make_the_crate_an_owner() {
+        let m = parse_manifest(
+            "[package]\nname = \"c\"\nbuild = \"../a/build.rs\"\n[lib]\npath = \"../a/src/shared.rs\"\n[[bin]]\nname = \"x\"\npath = \"../a/src/bin/x.rs\"\n",
+        );
+        assert_eq!(
+            m.target_paths,
+            vec![
+                ("../a/build.rs".to_string(), false),
+                ("../a/src/shared.rs".to_string(), true),
+                ("../a/src/bin/x.rs".to_string(), true),
+            ]
+        );
+        let crates = vec![
+            krate("a", "[package]\nname = \"a\"\n"),
+            krate(
+                "c",
+                "[package]\nname = \"c\"\n[lib]\npath = \"../a/src/shared.rs\"\n",
+            ),
+            krate("d", "[package]\nname = \"d\"\nbuild = \"../a/build.rs\"\n"),
+        ];
+        let got = |p: &str| {
+            affected_in(
+                &crates,
+                &[change(p, ChangeStatus::Modified)],
+                &BTreeMap::new(),
+            )
+        };
+        assert_eq!(
+            got("a/src/shared.rs")
+                .unwrap()
+                .into_iter()
+                .collect::<Vec<_>>(),
+            ["a", "c"]
+        );
+        assert_eq!(
+            got("a/src/shared/child.rs")
+                .unwrap()
+                .into_iter()
+                .collect::<Vec<_>>(),
+            ["a", "c"]
+        );
+        assert_eq!(
+            got("a/build.rs").unwrap().into_iter().collect::<Vec<_>>(),
+            ["a", "d"]
+        );
+        assert_eq!(
+            got("a/src/other.rs")
+                .unwrap()
+                .into_iter()
+                .collect::<Vec<_>>(),
+            ["a"]
+        );
+    }
+
+    #[test]
+    fn a_source_file_owned_only_through_a_lib_path_is_not_unattributable() {
+        let crates = vec![krate(
+            "c",
+            "[package]\nname = \"c\"\n[lib]\npath = \"../shared/lib.rs\"\n",
+        )];
+        let got = affected_in(
+            &crates,
+            &[change("shared/lib.rs", ChangeStatus::Modified)],
+            &BTreeMap::new(),
+        );
+        assert_eq!(got.unwrap().into_iter().collect::<Vec<_>>(), ["c"]);
+        // Without the reference the same file stays unattributable.
+        let none = vec![krate("c", "[package]\nname = \"c\"\n")];
+        assert!(matches!(
+            affected_in(
+                &none,
+                &[change("shared/lib.rs", ChangeStatus::Modified)],
+                &BTreeMap::new()
+            ),
+            Err(BailOutReason::UnattributableRustPath { .. })
+        ));
+    }
+
+    #[test]
+    fn escaping_literals_find_path_and_include_references_with_dotdot() {
+        let src = "#[path = \"../../a/src/shared.rs\"]\nmod shared;\nconst D: &str = include_str!(\"../../a/data.txt\");\nconst E: &[u8] = include_bytes!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/../a/b.bin\"));\ninclude!(\"inner.rs\");\nlet file_path = \"../nope\";\n";
+        let got = escaping_literals(src);
+        assert!(
+            got.contains(&("../../a/src/shared.rs".to_string(), true)),
+            "{got:?}"
+        );
+        assert!(
+            got.contains(&("../../a/data.txt".to_string(), false)),
+            "{got:?}"
+        );
+        assert!(got.contains(&("/../a/b.bin".to_string(), false)), "{got:?}");
+        assert!(
+            !got.iter().any(|(l, _)| l == "inner.rs" || l == "../nope"),
+            "{got:?}"
+        );
+    }
+
+    #[test]
+    fn crates_referencing_another_crates_files_by_path_or_include_are_owners() {
+        let dir = crate::test_dir::TestDir::new("kibitzer-affected-refs-");
+        for (rel, text) in [
+            (
+                "Cargo.toml",
+                "[workspace]\nmembers = [\"a\", \"b\", \"c\"]\n",
+            ),
+            ("a/Cargo.toml", "[package]\nname = \"a\"\n"),
+            ("a/src/lib.rs", "pub fn f() {}\n"),
+            ("a/src/shared.rs", "pub fn s() {}\n"),
+            ("a/data.txt", "d\n"),
+            ("b/Cargo.toml", "[package]\nname = \"b\"\n"),
+            (
+                "b/src/lib.rs",
+                "#[path = \"../../a/src/shared.rs\"]\nmod shared;\n",
+            ),
+            ("c/Cargo.toml", "[package]\nname = \"c\"\n"),
+            (
+                "c/src/lib.rs",
+                "pub const D: &str = include_str!(\"../../a/data.txt\");\n",
+            ),
+        ] {
+            let path = dir.join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+        let got = |p: &str| {
+            affected_crates(&dir, &[change(p, ChangeStatus::Modified)])
+                .unwrap()
+                .unwrap()
+                .into_iter()
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(got("a/src/shared.rs"), ["a", "b"]);
+        assert_eq!(got("a/data.txt"), ["a", "c"]);
+        assert_eq!(got("a/src/lib.rs"), ["a"]);
+    }
+
+    #[test]
+    fn workspace_dependencies_header_form_path_is_a_claim() {
+        let m = parse_manifest("[workspace]\n[workspace.dependencies.foo]\npath = \"../foo\"\n");
+        assert_eq!(m.path_deps, vec!["../foo".to_string()]);
+    }
+
+    #[test]
+    fn replace_header_with_a_version_suffix_patches_the_bare_package_name() {
+        let crates = vec![
+            krate(
+                "",
+                "[workspace]\nmembers = [\"app\", \"fork\"]\n[replace.\"foo:0.1.0\"]\npath = \"fork\"\n",
+            ),
+            krate(
+                "app",
+                "[package]\nname = \"app\"\n[dependencies]\nfoo = \"0.1\"\n",
+            ),
+            krate("fork", "[package]\nname = \"fork\"\n"),
+        ];
+        let out = close_over_dependents(&crates, BTreeSet::from(["fork".to_string()]));
+        assert!(out.contains("app"), "{out:?}");
+    }
+
+    #[test]
+    fn a_manifest_with_workspace_and_an_unparsable_package_name_bails() {
+        let text = "[workspace]\nmembers = []\n[package]\nname = \"\"\"a\nb\"\"\"\n";
+        let m = parse_manifest(text);
+        assert!(m.has_workspace && m.package_declared && m.unnamed());
+        let crates = vec![krate("", text), krate("x", "[package]\nname = \"x\"\n")];
+        assert!(matches!(
+            affected_in(
+                &crates,
+                &[change("x/src/lib.rs", ChangeStatus::Modified)],
+                &BTreeMap::new()
+            ),
+            Err(BailOutReason::UnparsableManifest { .. })
+        ));
+    }
+
+    #[test]
+    fn removed_standalone_workspace_manifest_is_a_package_only_with_its_base_text() {
+        // Under an ignored dir with no claimant, only the base text can show it was a package.
+        let dir = Path::new("vendor/x");
+        assert!(removed_manifest_was_a_package(
+            &[],
+            dir,
+            Some("[workspace]\n")
+        ));
+        assert!(!removed_manifest_was_a_package(
+            &[],
+            dir,
+            Some("[package]\nname = \"x\"\n")
+        ));
+        assert!(!removed_manifest_was_a_package(&[], dir, None));
     }
 }

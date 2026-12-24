@@ -415,6 +415,13 @@ fn go_package_identity(
     go_package_import_path(&module_path, &module_dir, file)
 }
 
+/// The import path of the Go package in `dir` (module path plus `dir` relative to its nearest
+/// `go.mod`), without parsing any file in it. `None` with no `go.mod` up to `repo_root`.
+pub(crate) fn go_import_path_for_dir(repo_root: &Path, dir: &Path) -> Option<String> {
+    let (module_path, module_dir) = find_go_mod_upward(dir, repo_root)?;
+    go_package_import_path(&module_path, &module_dir, &dir.join("_"))
+}
+
 /// True for a file declaring `package X_test` (an external test package): a separate
 /// compilation unit that may legally import packages importing `X`, so it is kept out of
 /// the graph rather than fabricating `X -> helper -> X` cycles.

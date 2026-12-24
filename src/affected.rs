@@ -65,6 +65,17 @@ pub enum BailOutReason {
     UnparsableManifest {
         path: PathBuf,
     },
+    /// A submodule pointer moved (or its checkout is dirty, or `.gitmodules` changed): the
+    /// submodule's own crates/packages are not part of this repo's graph, so anything may depend
+    /// on them.
+    SubmoduleChanged {
+        path: PathBuf,
+    },
+    /// A changed `.go` file the model could not parse or attribute, with no sibling file and no
+    /// `go.mod` to name its package by.
+    UnmappableGoFile {
+        path: PathBuf,
+    },
     /// A changed Rust source or tool-config file that no crate owns (reached through
     /// `#[path]`/`[[bin]] path`, or a repo-wide `clippy.toml`): its dependents are unknowable.
     UnattributableRustPath {
@@ -120,6 +131,20 @@ impl std::fmt::Display for BailOutReason {
                 write!(
                     f,
                     "{} is a Rust source or lint/format config no single crate owns",
+                    path.display()
+                )
+            }
+            BailOutReason::SubmoduleChanged { path } => {
+                write!(
+                    f,
+                    "{} is a submodule (or .gitmodules) that changed; its contents are not analyzed",
+                    path.display()
+                )
+            }
+            BailOutReason::UnmappableGoFile { path } => {
+                write!(
+                    f,
+                    "{} could not be parsed and its Go package cannot be named",
                     path.display()
                 )
             }
@@ -211,7 +236,7 @@ pub fn resolve_base_sha(repo_root: &Path, base: &str) -> Result<String> {
 
 /// A path from a `-z` token, byte-exact: no lossy conversion, so a non-UTF-8 name survives
 /// intact (and is rejected explicitly by [`unanalyzable_change`], never silently mangled).
-fn path_from_bytes(bytes: &[u8]) -> PathBuf {
+pub(crate) fn path_from_bytes(bytes: &[u8]) -> PathBuf {
     #[cfg(unix)]
     {
         use std::os::unix::ffi::OsStrExt;
@@ -296,6 +321,7 @@ fn diff_base_head(repo_root: &Path, base_sha: &str) -> Result<Option<Vec<Changed
             "--name-status",
             "-z",
             "-M",
+            "--ignore-submodules=none",
             &format!("{base_sha}...HEAD"),
         ],
     )?;
@@ -313,7 +339,16 @@ fn diff_base_head(repo_root: &Path, base_sha: &str) -> Result<Option<Vec<Changed
 /// (`git ls-files --others --exclude-standard`, all `Added`) — matching
 /// `test-affected.py`'s working-tree-inclusive scope.
 fn diff_working_tree(repo_root: &Path) -> Result<Vec<ChangedFile>> {
-    let tracked = run_git(repo_root, &["diff", "--name-status", "-z", "HEAD"])?;
+    let tracked = run_git(
+        repo_root,
+        &[
+            "diff",
+            "--name-status",
+            "-z",
+            "--ignore-submodules=none",
+            "HEAD",
+        ],
+    )?;
     if !tracked.status.success() {
         bail!(
             "git diff --name-status HEAD exited with {}: {}",
@@ -370,6 +405,49 @@ pub fn diff_changed_files(repo_root: &Path, base_sha: &str) -> Result<Option<Vec
     Ok(Some(merged))
 }
 
+/// First changed path that is a submodule (gitlink, mode 160000 on either side), a nested
+/// repository git reports as `dir/`, or `.gitmodules`. `git diff --name-status` does not show
+/// modes, so `git diff --raw` supplies them.
+fn changed_submodule(
+    repo_root: &Path,
+    base_sha: &str,
+    changed: &[ChangedFile],
+) -> Result<Option<PathBuf>> {
+    if let Some(entry) = changed.iter().find(|e| {
+        e.path.as_os_str().as_encoded_bytes().ends_with(b"/")
+            || e.path.file_name().is_some_and(|n| n == ".gitmodules")
+    }) {
+        return Ok(Some(entry.path.clone()));
+    }
+    let range = format!("{base_sha}...HEAD");
+    for rev in [range.as_str(), "HEAD"] {
+        let output = run_git(
+            repo_root,
+            &[
+                "diff",
+                "--raw",
+                "-z",
+                "--no-renames",
+                "--ignore-submodules=none",
+                rev,
+            ],
+        )?;
+        if !output.status.success() {
+            continue;
+        }
+        let mut tokens = output.stdout.split(|b| *b == 0);
+        while let Some(meta) = tokens.next() {
+            let Some(path) = tokens.next() else { break };
+            let meta = String::from_utf8_lossy(meta);
+            let mut modes = meta.trim_start_matches(':').split(' ');
+            if modes.next() == Some("160000") || modes.next() == Some("160000") {
+                return Ok(Some(path_from_bytes(path)));
+            }
+        }
+    }
+    Ok(None)
+}
+
 /// A bail-out for a diff entry the analysis cannot model: a status letter git reported that we
 /// have no semantics for, or a path (either side of a rename) that is not valid UTF-8.
 fn unanalyzable_change(changed: &[ChangedFile]) -> Option<BailOutReason> {
@@ -416,7 +494,16 @@ fn package_clause_changed_in_diff_text(text: &str) -> bool {
 /// [`detect_package_clause_changes`] (a batch of paths), factored out so the two don't
 /// duplicate the same error-handling block.
 fn run_git_diff_u0(repo_root: &Path, extra_args: &[&str]) -> Result<String> {
-    let mut args: Vec<&str> = vec!["diff", "-U0"];
+    // Explicit prefixes/flags: user config (`diff.noprefix`, `diff.mnemonicPrefix`, an external
+    // diff driver, colour) would otherwise change the header `split_diff_by_file` parses.
+    let mut args: Vec<&str> = vec![
+        "diff",
+        "-U0",
+        "--src-prefix=a/",
+        "--dst-prefix=b/",
+        "--no-ext-diff",
+        "--no-color",
+    ];
     args.extend_from_slice(extra_args);
     let output = run_git(repo_root, &args)?;
     if !output.status.success() {
@@ -626,7 +713,7 @@ fn matches_any_bail_out_glob(
 ) -> Option<(String, PathBuf)> {
     for entry in changed {
         let path_str = git_path_str(&entry.path);
-        let fixture = crate::affected_lang::in_ignored_dir(&entry.path);
+        let fixture = crate::affected_lang::is_fixture_path(&entry.path);
         for glob in globs {
             if fixture && manifest_globs.contains(&glob.as_str()) {
                 continue;
@@ -694,6 +781,11 @@ pub fn compute_affected_for(
     if let Some(reason) = unanalyzable_change(&changed) {
         return Ok(AffectedResult::BailOut(reason));
     }
+    if let Some(path) = changed_submodule(&repo_root, &base_sha, &changed)? {
+        return Ok(AffectedResult::BailOut(BailOutReason::SubmoduleChanged {
+            path,
+        }));
+    }
 
     let all_files = crate::check::walk_and_collect_files(&repo_root)
         .with_context(|| format!("walking {}", repo_root.display()))?;
@@ -718,7 +810,7 @@ pub fn compute_affected_for(
         let modified_paths: Vec<PathBuf> = changed
             .iter()
             .filter(|entry| entry.status == ChangeStatus::Modified)
-            .filter(|entry| GoScope::owns(&entry.path))
+            .filter(|entry| scope.owns(&entry.path))
             .map(|entry| entry.path.clone())
             .collect();
         if let Some(path) = detect_package_clause_changes(&repo_root, &base_sha, &modified_paths)? {
@@ -768,13 +860,13 @@ fn base_manifest_texts(
 
 /// The Go analyzer's input: the `.go` files it models.
 struct GoScope {
-    files: Vec<PathBuf>,
+    tree: crate::affected_lang::GoTree,
 }
 
 impl GoScope {
     /// Whether repo-relative `rel` is a `.go` file the analyzer owns (testdata/vendor never).
-    fn owns(rel: &Path) -> bool {
-        crate::affected_lang::is_go_source(rel)
+    fn owns(&self, rel: &Path) -> bool {
+        self.tree.owns(rel)
     }
 }
 
@@ -788,41 +880,27 @@ fn go_scope(
     lang: AffectedLang,
     rust_present: bool,
 ) -> Option<GoScope> {
-    let go_files: Vec<PathBuf> =
-        crate::import_graph::files_for(all_files, crate::checker::Language::Go)
-            .into_iter()
-            .cloned()
-            .collect();
-    let in_source_dirs = |files: Vec<PathBuf>| -> Vec<PathBuf> {
-        files
-            .into_iter()
-            .filter(|f| {
-                f.strip_prefix(repo_root)
-                    .is_ok_and(crate::affected_lang::is_go_source)
-            })
-            .collect()
-    };
-    match lang {
-        AffectedLang::Rust => None,
-        AffectedLang::Go => Some(GoScope { files: go_files }),
-        AffectedLang::Auto => {
-            let has_manifest = !crate::affected_lang::go_roots(repo_root, all_files).is_empty()
-                || removes_go_manifest(changed);
-            let files = in_source_dirs(go_files);
-            // A `.go` file in the diff keeps the GOPATH-style Go model on even beside a crate:
-            // dropping it would attribute a real Go change to the enclosing crate or to nothing.
-            let go_in_diff = touches_go_source(changed);
-            (has_manifest || go_in_diff || (!rust_present && !files.is_empty()))
-                .then_some(GoScope { files })
-        }
+    if lang == AffectedLang::Rust {
+        return None;
     }
+    let tree = crate::affected_lang::GoTree::load(repo_root, all_files);
+    let scope = GoScope { tree };
+    if lang == AffectedLang::Go {
+        return Some(scope);
+    }
+    let has_manifest = scope.tree.has_manifest() || removes_go_manifest(changed);
+    // A `.go` file in the diff keeps the GOPATH-style Go model on even beside a crate:
+    // dropping it would attribute a real Go change to the enclosing crate or to nothing.
+    let go_in_diff = touches_go_source(changed, &scope);
+    (has_manifest || go_in_diff || (!rust_present && !scope.tree.sources.is_empty()))
+        .then_some(scope)
 }
 
 /// Whether the diff touches (either side of a rename) a `.go` file the Go analyzer owns.
-fn touches_go_source(changed: &[ChangedFile]) -> bool {
+fn touches_go_source(changed: &[ChangedFile], scope: &GoScope) -> bool {
     changed.iter().any(|entry| {
-        GoScope::owns(&entry.path)
-            || matches!(&entry.status, ChangeStatus::Renamed { old } if GoScope::owns(old))
+        scope.owns(&entry.path)
+            || matches!(&entry.status, ChangeStatus::Renamed { old } if scope.owns(old))
     })
 }
 
@@ -839,7 +917,7 @@ fn removes_go_manifest(changed: &[ChangedFile]) -> bool {
             matches!(
                 p.file_name().and_then(|n| n.to_str()),
                 Some("go.mod" | "go.work")
-            ) && !crate::affected_lang::in_ignored_dir(p)
+            ) && !crate::affected_lang::is_fixture_path(p)
         })
     })
 }
@@ -859,6 +937,41 @@ fn rust_scope(
     (lang == AffectedLang::Rust || present).then_some(crates)
 }
 
+/// A changed `.go` file the model dropped (parse error, merge-conflict markers, `Code generated`
+/// header, `_test` package, ...) still belongs to its directory's package: seeds it from a
+/// sibling file's package, else from the module-relative import path. Returns the first path
+/// whose package cannot be derived (no sibling, no `go.mod`), for the caller to bail out on.
+fn seed_unmodelled_go_files(
+    repo_root: &Path,
+    changed: &[ChangedFile],
+    scope: &GoScope,
+    index: &PackageIndex,
+    seeds: &mut BTreeSet<String>,
+) -> Option<PathBuf> {
+    for entry in changed {
+        let abs = repo_root.join(&entry.path);
+        if matches!(entry.status, ChangeStatus::Deleted)
+            || !scope.owns(&entry.path)
+            || index.by_file.contains_key(abs.as_path())
+        {
+            continue;
+        }
+        let dir = abs.parent()?;
+        let key = index
+            .by_dir
+            .get(dir)
+            .map(|k| (*k).to_string())
+            .or_else(|| crate::import_graph::go_import_path_for_dir(repo_root, dir));
+        match key {
+            Some(key) => {
+                seeds.insert(key);
+            }
+            None => return Some(entry.path.clone()),
+        }
+    }
+    None
+}
+
 /// Go packages affected by `changed` within `scope`: reverse import closure of the changed
 /// packages, or a bail-out for a fully removed package.
 fn go_affected(
@@ -868,7 +981,7 @@ fn go_affected(
 ) -> Result<AffectedResult> {
     let model = arch_model::build_model_from_files(
         repo_root,
-        &scope.files,
+        &scope.tree.sources,
         &PruneConfig {
             include_private: true,
         },
@@ -876,6 +989,11 @@ fn go_affected(
 
     let index = PackageIndex::build(&model);
     let mut seeds = resolve_changed_packages(changed, repo_root, &index);
+    if let Some(path) = seed_unmodelled_go_files(repo_root, changed, scope, &index, &mut seeds) {
+        return Ok(AffectedResult::BailOut(BailOutReason::UnmappableGoFile {
+            path,
+        }));
+    }
 
     for entry in changed {
         let old_path = match &entry.status {
@@ -886,7 +1004,7 @@ fn go_affected(
         // A deleted/renamed-away file that was never part of a Go package (a doc, a fixture, a
         // `.go` file in a `testdata/` module) must not read as a removed package: that would
         // turn an everyday edit into an unnecessary `__ALL__`.
-        let old_path = old_path.filter(|p| GoScope::owns(p));
+        let old_path = old_path.filter(|p| scope.owns(p));
         if let Some(old_path) = old_path {
             match resolve_removed_path(repo_root, &old_path, &index) {
                 Some(key) => {
@@ -921,6 +1039,8 @@ mod tests {
             Self::run(&dir, &["init", "-q", "-b", "main"]);
             Self::run(&dir, &["config", "user.email", "test@example.com"]);
             Self::run(&dir, &["config", "user.name", "test"]);
+            // A user-global ignore file (`target`, `venv`, ...) must not hide fixture files.
+            Self::run(&dir, &["config", "core.excludesFile", "/dev/null"]);
             Self { dir }
         }
 
@@ -2359,7 +2479,8 @@ mod tests {
         assert!(pkgs.contains(&"example.com/app/b".to_string()), "{pkgs:?}");
     }
 
-    #[cfg(unix)]
+    // macOS APFS rejects non-UTF-8 file names, so the on-disk part only runs on Linux.
+    #[cfg(target_os = "linux")]
     #[test]
     fn non_utf8_paths_are_kept_byte_exact_and_bail_out() {
         use std::os::unix::ffi::OsStrExt;
@@ -2514,5 +2635,240 @@ mod tests {
             texts.get(Path::new("y/Cargo.toml")).map(String::as_str),
             Some("[package]\nname = \"y\"\n")
         );
+    }
+
+    const GO_MOD_X: (&str, &str) = ("go.mod", "module x\n\ngo 1.21\n");
+
+    /// a <- b <- c import chain in module `x`, plus `a_src` as a/a.go.
+    fn chain(a_src: &str) -> Vec<(&'static str, String)> {
+        vec![
+            ("go.mod", GO_MOD_X.1.to_string()),
+            ("a/a.go", a_src.to_string()),
+            ("b/b.go", "package b\n\nimport _ \"x/a\"\n".to_string()),
+            ("c/c.go", "package c\n\nimport _ \"x/b\"\n".to_string()),
+        ]
+    }
+
+    fn run_chain(name: &str, before: &str, after: &str) -> AffectedResult {
+        let owned = chain(before);
+        let files: Vec<(&str, &str)> = owned.iter().map(|(p, t)| (*p, t.as_str())).collect();
+        let (repo, base) = repo_with_edit(name, &files, &[("a/a.go", after)]);
+        run(&repo, &base, AffectedLang::Auto)
+    }
+
+    const XABC: [&str; 3] = ["x/a", "x/b", "x/c"];
+
+    #[test]
+    fn go_file_with_a_parse_error_still_affects_its_package_and_importers() {
+        let good = "package a\n\nfunc F() {}\n";
+        for (label, broken) in [
+            ("syntax", "package a\n\nfunc F( {\n"),
+            (
+                "conflict",
+                "package a\n\n<<<<<<< HEAD\nfunc F() {}\n=======\nfunc G() {}\n>>>>>>> x\n",
+            ),
+            ("nul", "package a\n\x00\x00\x00 junk\n"),
+        ] {
+            let got = packages(run_chain(&format!("go-broken-{label}"), good, broken));
+            assert_eq!(got, XABC, "{label}");
+        }
+    }
+
+    #[test]
+    fn generated_go_file_affects_its_package_with_or_without_siblings() {
+        let generated = "// Code generated by protoc. DO NOT EDIT.\n\npackage a\n\nfunc G() {}\n";
+        let edited = format!("{generated}// 1\n");
+        let got = packages(run_chain("go-gen-only", generated, &edited));
+        assert_eq!(got, XABC);
+
+        let owned = chain("package a\n\nfunc F() {}\n");
+        let mut files: Vec<(&str, &str)> = owned.iter().map(|(p, t)| (*p, t.as_str())).collect();
+        files.push(("a/gen.pb.go", generated));
+        let (repo, base) = repo_with_edit("go-gen-sibling", &files, &[("a/gen.pb.go", &edited)]);
+        assert_eq!(packages(run(&repo, &base, AffectedLang::Auto)), XABC);
+    }
+
+    #[test]
+    fn unparsable_go_file_with_no_module_and_no_sibling_bails_out() {
+        let (repo, base) = repo_with_edit(
+            "go-broken-gopath",
+            &[("a/a.go", "package a\n\nfunc F() {}\n")],
+            &[("a/a.go", "package a\n\nfunc F( {\n")],
+        );
+        assert!(matches!(
+            run(&repo, &base, AffectedLang::Auto),
+            AffectedResult::BailOut(BailOutReason::UnmappableGoFile { .. })
+        ));
+    }
+
+    #[test]
+    fn go_packages_under_build_like_directories_inside_a_module_are_analyzed() {
+        for dir in [
+            "build",
+            "dist",
+            "target",
+            "venv",
+            "internal/build",
+            "cmd/dist",
+        ] {
+            let importer = format!("package b\n\nimport _ \"x/{dir}\"\n");
+            let z = format!("{dir}/z.go");
+            let files = [
+                GO_MOD_X,
+                ("a/a.go", "package a\n"),
+                ("b/b.go", importer.as_str()),
+                (z.as_str(), "package z\n"),
+            ];
+            let (repo, base) =
+                repo_with_edit("go-skipdir", &files, &[(z.as_str(), "package z\n// 1\n")]);
+            for lang in [AffectedLang::Auto, AffectedLang::Go] {
+                let got = packages(run(&repo, &base, lang));
+                let mut want = [format!("x/{dir}"), "x/b".to_string()];
+                want.sort();
+                assert_eq!(got, want, "{dir} {lang:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn go_files_under_vendor_and_testdata_are_still_not_packages() {
+        let files = [
+            GO_MOD_X,
+            ("a/a.go", "package a\n"),
+            ("vendor/v/v.go", "package v\n"),
+            ("a/testdata/t/t.go", "package t\n"),
+        ];
+        let (repo, base) = repo_with_edit(
+            "go-ignored",
+            &files,
+            &[
+                ("vendor/v/v.go", "package v\n// 1\n"),
+                ("a/testdata/t/t.go", "package t\n// 1\n"),
+            ],
+        );
+        assert!(packages(run(&repo, &base, AffectedLang::Auto)).is_empty());
+    }
+
+    fn submodule_repo(name: &str) -> (TempGitRepo, TempGitRepo, String) {
+        let sub = TempGitRepo::new(&format!("{name}-sub"));
+        sub.write("s.go", "package s\n");
+        sub.commit_all("init");
+        let repo = TempGitRepo::new(name);
+        for (p, t) in [GO_MOD_X, ("a/a.go", "package a\n")] {
+            repo.write(p, t);
+        }
+        repo.commit_all("init");
+        let url = sub.dir.to_string_lossy().to_string();
+        TempGitRepo::run(
+            &repo.dir,
+            &[
+                "-c",
+                "protocol.file.allow=always",
+                "submodule",
+                "add",
+                "-q",
+                &url,
+                "deps/sub",
+            ],
+        );
+        repo.commit_all("add submodule");
+        let base = repo.head_sha();
+        (repo, sub, base)
+    }
+
+    #[test]
+    fn a_submodule_pointer_bump_or_dirty_checkout_bails_out() {
+        let (repo, _sub, base) = submodule_repo("submodule");
+        assert!(packages(run(&repo, &base, AffectedLang::Auto)).is_empty());
+        // Dirty checkout.
+        std::fs::write(repo.dir.join("deps/sub/s.go"), "package s\n// 1\n").unwrap();
+        assert!(matches!(
+            run(&repo, &base, AffectedLang::Auto),
+            AffectedResult::BailOut(BailOutReason::SubmoduleChanged { .. })
+        ));
+        // Committed pointer bump.
+        TempGitRepo::run(&repo.dir.join("deps/sub"), &["commit", "-qam", "bump"]);
+        repo.commit_all("bump pointer");
+        assert!(matches!(
+            run(&repo, &base, AffectedLang::Auto),
+            AffectedResult::BailOut(BailOutReason::SubmoduleChanged { .. })
+        ));
+    }
+
+    #[test]
+    fn testdata_exempts_only_manifest_globs_not_user_globs_or_protos() {
+        let manifest_globs = ["**/go.mod"];
+        let globs = vec!["**/go.mod".to_string(), "**/*.proto".to_string()];
+        let hit = |p: &str| {
+            matches_any_bail_out_glob(
+                &[change(p, ChangeStatus::Modified)],
+                &globs,
+                &manifest_globs,
+            )
+            .map(|(g, _)| g)
+        };
+        assert_eq!(hit("testdata/x.proto").as_deref(), Some("**/*.proto"));
+        assert_eq!(hit("a/vendor/go.mod"), None);
+        assert_eq!(hit("build/go.mod").as_deref(), Some("**/go.mod"));
+        let user = vec!["testdata/gen/**".to_string()];
+        assert!(
+            matches_any_bail_out_glob(
+                &[change("testdata/gen/x.txt", ChangeStatus::Added)],
+                &user,
+                &manifest_globs
+            )
+            .is_some()
+        );
+    }
+
+    #[test]
+    fn non_utf8_old_side_of_a_rename_bails_out() {
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStrExt;
+            let old = PathBuf::from(std::ffi::OsStr::from_bytes(b"a/\xff.go"));
+            let entry = ChangedFile {
+                path: PathBuf::from("a/b.go"),
+                status: ChangeStatus::Renamed { old },
+            };
+            assert!(matches!(
+                unanalyzable_change(&[entry]),
+                Some(BailOutReason::NonUtf8Path { .. })
+            ));
+        }
+    }
+
+    #[test]
+    fn stray_go_files_beside_crates_are_left_out_unless_touched() {
+        let repo = TempGitRepo::new("stray-go");
+        repo.write("Cargo.toml", "[package]\nname = \"solo\"\n");
+        repo.write("src/lib.rs", "pub fn f() {}\n");
+        repo.write("tools/gen.go", "package main\n");
+        repo.commit_all("init");
+        let all = crate::check::walk_and_collect_files(&repo.dir).unwrap();
+        let none: [ChangedFile; 0] = [];
+        let rust_edit = [change("src/lib.rs", ChangeStatus::Modified)];
+        let go_edit = [change("tools/gen.go", ChangeStatus::Modified)];
+        assert!(go_scope(&repo.dir, &all, &rust_edit, AffectedLang::Auto, true).is_none());
+        assert!(go_scope(&repo.dir, &all, &none, AffectedLang::Auto, true).is_none());
+        assert!(go_scope(&repo.dir, &all, &go_edit, AffectedLang::Auto, true).is_some());
+        assert!(go_scope(&repo.dir, &all, &rust_edit, AffectedLang::Auto, false).is_some());
+    }
+
+    #[test]
+    fn diff_prefix_config_does_not_hide_a_package_clause_change() {
+        let repo = TempGitRepo::new("noprefix");
+        go_mod_fixture(&repo);
+        repo.write("a/a.go", "package a\n\nvar X = 1\n");
+        repo.commit_all("init");
+        let base = repo.head_sha();
+        for cfg in [["diff.noprefix", "true"], ["diff.mnemonicPrefix", "true"]] {
+            TempGitRepo::run(&repo.dir, &["config", cfg[0], cfg[1]]);
+            repo.write("a/a.go", "package b\n\nvar X = 1\n");
+            let found = detect_package_clause_changes(&repo.dir, &base, &[PathBuf::from("a/a.go")])
+                .unwrap();
+            assert_eq!(found, Some(PathBuf::from("a/a.go")), "{cfg:?}");
+            TempGitRepo::run(&repo.dir, &["config", "--unset", cfg[0]]);
+        }
     }
 }

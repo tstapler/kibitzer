@@ -223,8 +223,14 @@ pub struct ArchitectureConfig {
 }
 
 /// Bail-out globs that apply only when Go is in scope (`affected`'s `--lang`/detection).
-pub const GO_BAIL_OUT_GLOBS: &[&str] =
-    &["**/go.mod", "**/go.sum", "**/vendor.mod", "**/vendor.sum"];
+pub const GO_BAIL_OUT_GLOBS: &[&str] = &[
+    "**/go.mod",
+    "**/go.sum",
+    "**/go.work",
+    "**/go.work.sum",
+    "**/vendor.mod",
+    "**/vendor.sum",
+];
 
 /// Bail-out globs that apply only when Rust is in scope.
 pub const RUST_BAIL_OUT_GLOBS: &[&str] = &[
@@ -259,7 +265,8 @@ pub fn default_bail_out_globs() -> Vec<String> {
 pub struct AffectedConfig {
     /// Extra glob patterns (matched via `glob::matches_scope`, `**` supported) that
     /// trigger `affected`'s `__ALL__` bail-out sentinel, in addition to the hardcoded
-    /// defaults (`**/*.proto`; `**/go.mod`/`**/go.sum` when Go is in scope; the Rust
+    /// defaults (`**/*.proto`; `**/go.mod`/`**/go.sum`/`**/go.work`/`**/go.work.sum` and
+    /// `**/vendor.mod`/`**/vendor.sum` when Go is in scope; the Rust
     /// `Cargo.lock`, toolchain and `.cargo/config*` files when Rust is) — never a
     /// replacement for them. Use this to protect repo-specific codegen inputs or build
     /// config `affected` can't otherwise know are unbounded-blast-radius (e.g.

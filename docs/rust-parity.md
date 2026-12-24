@@ -783,15 +783,16 @@ renames), and prints one crate name per line, ready for `cargo test -p <crate>`.
 Language selection is manifest-based, never guessed from stray source files. `--lang auto` (the
 default) detects every language present (Go: a `go.mod` or `go.work`; Rust: a `Cargo.toml` crate,
 at any depth), runs each one's analyzer over its own roots (a nested module or crate is a root), and
-prints the union, sorted and deduplicated. Go manifests under `.gitignore`d paths, `vendor/`,
-`node_modules/`, `target/` and the other batch-scan skip dirs, or under `testdata/`, never count. Cargo
+prints the union, sorted and deduplicated. Go modules and packages come from git's file listing: `.gitignore`d paths, `vendor/`,
+`node_modules/` and `testdata/` never count, while `build/`, `dist/`, `target/`, `venv/` and the
+other batch-scan skip names do when a `go.mod` tree contains them. Cargo
 is stricter about names: a crate under a directory called `build/`, `vendor/`, `out/`, `dist/` or
 `testdata/` is a real crate when a workspace lists it in `members` or a kept crate depends on it by
 `path`; only unclaimed ones are ignored, and `target/`, `node_modules/` and `.gitignore`d paths never
 count. If either analyzer bails out, the merged result is `__ALL__`. The bail-out globs are
 per language: `Cargo.lock`, `rust-toolchain(.toml)` and `.cargo/config(.toml)` fire only when Rust is
-in scope, `go.mod`, `go.sum`, `vendor.mod` and `vendor.sum` only when Go is in scope, and a `go.mod` or `Cargo.lock` under a
-fixture directory never fires (`*.proto` fires for both). A `package` clause change bails out only
+in scope, `go.mod`, `go.sum`, `go.work`, `go.work.sum`, `vendor.mod` and `vendor.sum` only when Go is in scope, and a `go.mod` or `Cargo.lock` under a
+fixture directory (`testdata/`, `vendor/`, `target/`) never fires (`*.proto` fires for both). A `package` clause change bails out only
 for a `.go` file the Go analyzer owns, and `--lang rust` never runs the Go analyzer. With no manifest
 of either language, loose `.go` files are modelled anyway (GOPATH-style repos), also beside a Rust
 crate when the diff touches a `.go` file (a real Go change must not read as the enclosing crate or as
@@ -800,7 +801,7 @@ prints Go import paths and crate names in one sorted list, so in a repo with bot
 manifests an unguarded `go test $(kibitzer architecture affected --base ...)` receives crate names
 too: pass `--lang go` for `go test`, `--lang rust` for `cargo test -p`. It bails out with `__ALL__` when a changed file
 is a `Cargo.lock`, `rust-toolchain(.toml)`, `.cargo/config(.toml)`, or a manifest declaring
-`[workspace]`, and when a workspace crate's manifest was deleted. A `Cargo.toml` nested inside another crate that no workspace lists in `members` (or reaches by `path` dependency) is treated as a test fixture: its files belong to the enclosing crate, and deleting it is not a removed package. The exceptions are standalone crates, which are reported by name rather than dropped: one named in an ancestor workspace's `exclude`, or one with its own `[workspace]` (such as `fuzz/`); deleting one bails out to `__ALL__`. This over-approximates: such a crate is not in the root workspace, so `cargo test -p <name>` from the root cannot build it, and a nested fixture that declares its own `[workspace]` is reported like a real crate. Other over-approximations: a Go-only edit also reports a root Rust crate when the diff touches a non-Rust file under that crate's directory, and a stray `.go` file next to a `go.work`-only root reports the package `.`. A non-Rust file read with `include_str!("../../x")` from outside its crate directory seeds nothing (the file is not under any crate). A non-Rust file under a crate directory (including a nested Go module under a root-package crate) also seeds that crate. `affected.extra_bail_out_globs` extends
+`[workspace]`, and when a workspace crate's manifest was deleted. A `Cargo.toml` nested inside another crate that no workspace lists in `members` (or reaches by `path` dependency) is treated as a test fixture: its files belong to the enclosing crate, and deleting it is not a removed package. The exceptions are standalone crates, which are reported by name rather than dropped: one named in an ancestor workspace's `exclude`, or one with its own `[workspace]` (such as `fuzz/`); deleting one bails out to `__ALL__`. This over-approximates: such a crate is not in the root workspace, so `cargo test -p <name>` from the root cannot build it, and a nested fixture that declares its own `[workspace]` is reported like a real crate. Other over-approximations: a Go-only edit also reports a root Rust crate when the diff touches a non-Rust file under that crate's directory, and a stray `.go` file next to a `go.work`-only root reports the package `.`. A file a crate pulls in from outside its directory with `#[path]`, `include!`, `include_str!` or `include_bytes!` (found by a `git grep` prefilter and a literal scan), or names in `[lib]`/`[[bin]]`/`[[test]]`/`[[example]]`/`[[bench]]` `path` or `build =`, seeds that crate as well as its own directory's crate. A non-Rust file under a crate directory (including a nested Go module under a root-package crate) also seeds that crate. `affected.extra_bail_out_globs` extends
 the list. On the last 60 non-merge ripgrep commits (`3fce3b5`), 46 touched Rust or Cargo
 files: 22 bailed out (all on `Cargo.lock` or the workspace manifest), and the other 24 matched a
 `cargo metadata` reverse-dependency oracle, with `fuzz` (excluded from the workspace, depends on
@@ -816,8 +817,16 @@ letter, or any changed path that is not valid UTF-8, prints `__ALL__`; `[patch.*
 `path` values claim their crates and add dependency edges to every crate depending on the patched
 name; a crate whose `[package] name` cannot be parsed (or whose manifest cannot be read) prints
 `__ALL__` when it is touched or when anything else seeds a crate it might depend on; a `.rs` file
-that no crate owns (reached through `#[path]` or `[[bin]] path`) and a `clippy.toml`/`rustfmt.toml`
-at a workspace root (or outside every crate) print `__ALL__`.
+that no crate owns (reached through `#[path]` or `[[bin]] path`) and a `clippy.toml`/`.clippy.toml`/`rustfmt.toml`/`.rustfmt.toml`
+at a workspace root (or outside every crate) print `__ALL__`. A moved or dirty submodule (a gitlink in
+`git diff --raw`, a nested repository, or a `.gitmodules` change) prints `__ALL__` because its crates and packages are
+not part of this repo's graph. A changed `.go` file the model cannot attribute (parse error, merge-conflict
+markers, `Code generated` header) still seeds its directory's package, from a sibling file or the `go.mod`
+import path; with neither, it prints `__ALL__`. `Cargo.toml` is read by a line scan that first joins
+multi-line arrays, inline tables and strings, so a multi-line `package` rename is seen; a `name` it cannot read
+(escapes, a multi-line string) leaves the crate unnamed and prints `__ALL__`, never a blank line. The `git diff`
+that looks for `package` clause changes pins `--src-prefix=a/ --dst-prefix=b/ --no-ext-diff`, so `diff.noprefix`,
+`diff.mnemonicPrefix` and external diff drivers do not hide a change.
 Gaps: module granularity inside a crate, `#[cfg]`/feature-gated dependencies (counted as
 always on), and path dependencies the lexical path normalisation cannot resolve (for example
 through a symlink). `[workspace.dependencies]` renames are modelled.
