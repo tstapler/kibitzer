@@ -340,6 +340,44 @@ fn visibility(node: Node, src: &str) -> Result<Vis, String> {
     }
 }
 
+/// First member visibility (`pub(super)`, `pub(in ..)`, `pub(self)`) whose meaning changes one
+/// module deeper. Only impl and field lists are searched; function bodies keep relative paths.
+fn member_bad_visibility(node: Node, src: &str) -> Option<String> {
+    let scoped = |n: Node| {
+        let t = text(n, src).split_whitespace().collect::<String>();
+        (t != "pub" && t != "pub(crate)").then_some(t)
+    };
+    let mut c = node.walk();
+    for list in node.children(&mut c).filter(|n| {
+        matches!(
+            RustKind::of(*n),
+            RustKind::DeclarationList
+                | RustKind::FieldDeclarationList
+                | RustKind::OrderedFieldDeclarationList
+        )
+    }) {
+        let mut lc = list.walk();
+        for member in list.children(&mut lc) {
+            if RustKind::of(member) == RustKind::VisibilityModifier {
+                if let Some(t) = scoped(member) {
+                    return Some(t);
+                }
+                continue;
+            }
+            let mut mc = member.walk();
+            for v in member
+                .children(&mut mc)
+                .filter(|n| RustKind::of(*n) == RustKind::VisibilityModifier)
+            {
+                if let Some(t) = scoped(v) {
+                    return Some(t);
+                }
+            }
+        }
+    }
+    None
+}
+
 /// Private members of an inherent impl or struct that other parts reference.
 fn widenable(node: Node, src: &str, out: &mut Vec<(usize, String, String)>) {
     let mut c = node.walk();
@@ -488,7 +526,10 @@ fn parse(source: String) -> Result<Parsed, RefactorError> {
             }
         };
         let (vis, bad_vis) = match visibility(node, src) {
-            Ok(v) => (v, None),
+            Ok(v) => (
+                v,
+                member_bad_visibility(node, src).map(|t| format!("{t} on a member")),
+            ),
             Err(t) => (Vis::Private, Some(t)),
         };
         let cfg_gated = lead
@@ -1010,8 +1051,27 @@ pub fn plan_edits(
         }
         // Every parent `use` is copied: a trait imported only for its methods (`.context()`)
         // leaves no identifier to match, so unused ones are silenced instead of pruned.
+        // A bare 2018-relative `use Item::*;` names a parent item; one level down it needs `super::`
+        // unless this child defines the item itself.
+        let own: BTreeSet<&str> = plan.members[gi]
+            .iter()
+            .filter_map(|&i| parsed.items[i].name.as_deref())
+            .collect();
+        let top_items: BTreeSet<&str> = parsed
+            .items
+            .iter()
+            .filter_map(|it| it.name.as_deref())
+            .collect();
         for u in &parsed.uses {
-            header.push_str(&format!("{}use {};\n", u.attrs, u.text));
+            let relative_item = u.first.as_deref().is_some_and(|f| {
+                top_items.contains(f) && !own.contains(f) && !parsed.loose_defined.contains(f)
+            });
+            let text = if relative_item {
+                format!("super::{}", u.text)
+            } else {
+                u.text.clone()
+            };
+            header.push_str(&format!("{}use {text};\n", u.attrs));
         }
         if !parsed.uses.is_empty() {
             header.insert_str(0, "#![allow(unused_imports)]\n");

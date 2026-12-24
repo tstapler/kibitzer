@@ -157,6 +157,8 @@ Re-run after rebasing `self::`/`super::` paths in moved bodies and counting form
 
 Re-run after PR #253 review fixes (`self::x` between moved items now imports `x` instead of rewriting to `super::x`; relative `use` of a sibling `mod` goes via `super::`; calling a trait's method from another part now counts as mentioning the trait, so it is re-exported/imported): 228 candidates, 89 planned, 127 blocked by cycle (was 90/126; one split now correctly sees a trait-method dependency), 26 of 30 sampled compile, 0 fail, 4 unbuildable before the split (sample membership shifted with the plan count). Trait-method matching is by method name, so a shared name such as `new` can add a spurious dependency.
 
+Re-run after rebasing bare relative `use Item::*;` into children and refusing scoped member visibility: identical to the previous run (228/89/127, 26 of 30 compile, 0 fail, 4 unbuildable before the split); neither fix fired on ripgrep.
+
 Low counts of "planned" are expected from a clean, reviewed corpus (ripgrep modules are small and
 tightly coupled, so most single-type moves are mutually dependent); they say little about
 the feature. The hand-built round trip is in the same test file: `simulate_split`, then

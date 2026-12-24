@@ -678,3 +678,104 @@ fn remainder_glob_use_of_moved_enum_counts_as_a_dependency() {
         "Shape",
     );
 }
+
+#[test]
+fn bare_use_of_a_remainder_item_is_rebased_into_the_child() {
+    if Command::new("cargo").arg("--version").output().is_err() {
+        return;
+    }
+    let util = "pub enum Kind {\n    A,\n    B,\n}\n\nuse Kind::*;\n\npub fn h() -> u8 {\n    3\n}\n\npub fn g(k: Kind) -> u8 {\n    match k {\n        A => 1,\n        B => 2,\n    }\n}\n";
+    let child = split_compiles(
+        util,
+        "mod util;\n\nfn main() {\n    let _ = (util::h(), util::g(util::Kind::A));\n}\n",
+        "h",
+    );
+    assert!(child.contains("use super::Kind::*;"), "{child}");
+}
+
+#[test]
+fn bare_use_of_an_item_moved_into_a_sibling_group_is_rebased() {
+    if Command::new("cargo").arg("--version").output().is_err() {
+        return;
+    }
+    let dir = fixture();
+    let util = "pub enum Kind {\n    A,\n    B,\n}\n\nuse Kind::*;\n\npub fn h() -> u8 {\n    3\n}\n\npub fn g(k: Kind) -> u8 {\n    match k {\n        A => 1,\n        B => 2,\n    }\n}\n";
+    std::fs::write(dir.join("src/util.rs"), util).unwrap();
+    std::fs::write(
+        dir.join("src/main.rs"),
+        "mod util;\n\nfn main() {\n    let _ = (util::h(), util::g(util::Kind::A));\n}\n",
+    )
+    .unwrap();
+    run_git(&dir, &["commit", "-qam", "custom"]);
+    let m = model(&dir);
+    let groups = vec![
+        PartitionGroup {
+            name: "kinds".into(),
+            symbols: vec!["Kind".into()],
+        },
+        PartitionGroup {
+            name: "hh".into(),
+            symbols: vec!["h".into()],
+        },
+    ];
+    let p = plan_split(&m, &dir, &package_key(&m), &groups).unwrap();
+    let out = apply(&dir, &p.plan_id).unwrap();
+    assert!(
+        out.applied && !out.rolled_back,
+        "{}",
+        out.verification.output
+    );
+}
+
+#[test]
+fn moved_item_with_scoped_member_visibility_is_refused() {
+    let dir = fixture();
+    let util = "pub struct S;\n\nimpl S {\n    pub(super) fn f() -> u8 {\n        1\n    }\n}\n\npub struct T {\n    pub(super) x: u8,\n}\n\npub fn g() {}\n";
+    std::fs::write(dir.join("src/util.rs"), util).unwrap();
+    let m = model(&dir);
+    let pkg = package_key(&m);
+    for sym in ["S", "T"] {
+        let group = vec![PartitionGroup {
+            name: "grp".into(),
+            symbols: vec![sym.into()],
+        }];
+        let sim = simulate_split(&m, &pkg, &group);
+        assert!(!sim.feasible, "{sym}: {}", sim.blocker);
+        let err = plan_split(&m, &dir, &pkg, &group).unwrap_err();
+        assert!(err.message.contains("pub(super)"), "{}", err.message);
+    }
+    let group = vec![PartitionGroup {
+        name: "grp".into(),
+        symbols: vec!["g".into()],
+    }];
+    assert!(simulate_split(&m, &pkg, &group).feasible);
+}
+
+#[test]
+fn plan_lists_importers_but_edits_only_the_module_files() {
+    let dir = fixture();
+    std::fs::write(
+        dir.join("src/other.rs"),
+        "use crate::util::Counter;\n\npub fn n() -> usize {\n    Counter::new().total\n}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("src/main.rs"),
+        "mod other;\nmod util;\n\nfn main() {\n    let _ = other::n();\n}\n",
+    )
+    .unwrap();
+    run_git(&dir, &["add", "-A"]);
+    run_git(&dir, &["commit", "-qm", "other"]);
+    let m = model(&dir);
+    let p = plan_split(&m, &dir, &package_key(&m), &counter_group()).unwrap();
+    assert!(
+        p.importers_touched.iter().any(|i| i.ends_with("other")),
+        "{:?}",
+        p.importers_touched
+    );
+    assert!(
+        p.edits.iter().all(|e| !e.file.ends_with("other.rs")),
+        "{:?}",
+        p.edits.iter().map(|e| &e.file).collect::<Vec<_>>()
+    );
+}

@@ -153,9 +153,15 @@ For `src/util.rs` and a group `counter`, the plan writes `src/util/counter.rs` (
 `main.rs` or `mod.rs` the child sits beside the file) and rewrites `src/util.rs` to declare
 `mod counter;` and re-export the moved items with the visibility they had (`pub use`,
 `pub(crate) use`, or a private `use` when the remainder still calls the item). Importers
-therefore need no edits; `importers_touched` is empty. The child file gets copies of the parent's
-`use` lines (under `#![allow(unused_imports)]`) and `use super::{..}` lines for names it takes
+therefore need no edits: `importers_touched` still lists the module's importers, but no plan
+edit touches them. The child file gets copies of the parent's `use` lines (under
+`#![allow(unused_imports)]`; a bare relative `use Item::*;` naming a parent item becomes
+`use super::Item::*;`) and `use super::{..}` lines for names it takes
 from the remainder or from another group.
+
+A moved item whose own visibility, or whose method or field visibility, is `pub(super)`,
+`pub(in ..)` or `pub(self)` is refused (`unsupported_visibility`): those paths mean something
+else one module deeper.
 
 What the plan does to visibility, and reports in `exported_surface_changes`:
 
