@@ -527,9 +527,8 @@ enabled opt-in names first (`DETAIL_LEVELS` in `src/rust_coverage.rs`), so these
 count with no check name or outcome: `enabled opt-in: 1` with `rust-error-context` enabled (319
 characters), and `enabled but idle: 1` with `layering` enabled and no layers (225; only the
 `hint:` line names `layering`, and the ran-check and new-default names were dropped too). A default
-run printed 300 characters, not 246. The named forms under
-[Where the notes appear](#where-the-notes-appear) and [Status legend](#status-legend) apply only
-when the line fits.
+run printed 300 characters, not 246. The named forms in [Status legend](#status-legend) apply only
+when the line fits; [Where the notes appear](#where-the-notes-appear) predates the current wording.
 
 ## How to suppress
 
