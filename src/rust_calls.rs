@@ -55,14 +55,25 @@ fn strip_generic_args(path: &str) -> std::borrow::Cow<'_, str> {
         .into()
 }
 
+const EXTERNAL_ROOTS: &[&str] = &[
+    "std", "core", "alloc", "str", "u8", "u16", "u32", "u64", "u128", "usize", "i8", "i16", "i32",
+    "i64", "i128", "isize", "f32", "f64", "bool", "char",
+];
+
 /// `Type.method` for `Type::method`/`Self::method` and a bare `name` for `module::name`, so the
 /// shared resolver (which splits on `.`) looks a type-qualified call up among methods first.
-fn scoped_callee(path: Node, name: &str, source: &str) -> String {
+fn scoped_callee(path: Node, name: &str, source: &str) -> Option<String> {
+    let path_text = text(path, source);
+    let root = path_text.split("::").next().unwrap_or_default().trim();
+    // `str::parse` / `std::mem::swap` name std items, never a same-named local free fn.
+    if EXTERNAL_ROOTS.contains(&root) {
+        return None;
+    }
     let qualifier = qualifier_type(text(path, source));
     if starts_upper(&qualifier) {
-        format!("{qualifier}.{name}")
+        Some(format!("{qualifier}.{name}"))
     } else {
-        name.to_string()
+        Some(name.to_string())
     }
 }
 
@@ -88,7 +99,10 @@ pub(crate) fn callee_text(call: Node, source: &str) -> Option<String> {
         RustKind::ScopedIdentifier => {
             let name = text(function.child_by_field_name("name")?, source);
             let path = function.child_by_field_name("path")?;
-            (!starts_upper(name)).then(|| scoped_callee(path, name, source))
+            if starts_upper(name) {
+                return None;
+            }
+            scoped_callee(path, name, source)
         }
         RustKind::FieldExpression => {
             let name = text(function.child_by_field_name("field")?, source);

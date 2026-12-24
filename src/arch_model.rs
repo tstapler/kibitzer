@@ -629,6 +629,7 @@ fn build_call_target_indexes(
 fn resolve_one_call_edge(
     functions_by_name: &SymbolIndex,
     methods_by_name: &SymbolIndex,
+    rust: bool,
     site: RawCallSite,
 ) -> CallEdge {
     let caller_pkg = caller_package(&site.caller_id);
@@ -643,7 +644,9 @@ fn resolve_one_call_edge(
         functions_by_name
     };
     let resolved = resolve_in(primary, caller_pkg, target_name).or_else(|| {
-        qualified
+        // A Rust `recv.name()` is a method call; a same-named free fn is never its target
+        // (`s.parse()` is `str::parse`). Rust free-fn paths arrive bare, not qualified.
+        (qualified && !rust)
             .then(|| resolve_in(functions_by_name, caller_pkg, target_name))
             .flatten()
     });
@@ -689,7 +692,7 @@ pub(crate) fn resolve_call_edges(
             } else {
                 &other
             };
-            resolve_one_call_edge(functions, methods, site)
+            resolve_one_call_edge(functions, methods, is_rust_file(&site.file), site)
         })
         .collect()
 }

@@ -498,6 +498,19 @@ func sysctlsV1Dot27(podMetadata *ObjectMeta, podSpec *PodSpec) CheckResult {
     // Negatives: idiomatic shapes that must stay silent.
 
     #[test]
+    fn rust_std_method_or_path_call_is_not_a_site_of_a_same_named_free_fn() {
+        let head = "fn helper(x: u8) -> u8 { x }\nfn parse(x: u8) -> u8 { helper(x) }\n";
+        for call in [
+            "pub fn go(s: &str) -> u32 { s.parse::<u32>().unwrap() }\n",
+            "pub fn go(s: &str) -> u32 { str::parse::<u32>(s).unwrap() }\n",
+            "pub fn go(s: &str) -> u32 { std::str::FromStr::from_str(s).unwrap() }\n",
+        ] {
+            let src = format!("{head}{call}");
+            assert!(rust_names(&src).is_empty(), "{src}");
+        }
+    }
+
+    #[test]
     fn rust_ignores_a_forwarder_with_two_call_sites() {
         let src = "fn t() -> u8 { base() }\nfn base() -> u8 { 1 + 1 }\n\
                    pub fn a() -> u8 { t() }\npub fn b() -> u8 { t() }\n";
