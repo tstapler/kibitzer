@@ -1720,7 +1720,7 @@ mod tests {
         assert!(
             has("go-blank-imports")
                 && has("lcom")
-                && has("isp-fat-interface")
+                && has("single-call-site-delegation")
                 && has("import-cycles")
         );
         assert!(!has("rust-file-size"));
@@ -1734,9 +1734,9 @@ mod tests {
     #[test]
     fn model_check_should_BeCountedUnsupportedOnlyFromParityRow_When_ResultIsEmpty() {
         let config = default_config();
-        // `isp-fat-interface` has a Planned row: P, whether or not it returned anything.
+        // `single-call-site-delegation` has a Planned row: P, whether or not it returned anything.
         assert!(matches!(
-            coverage_for("isp-fat-interface"),
+            coverage_for("single-call-site-delegation"),
             Coverage::Planned { .. }
         ));
         let (rec, _) = record(Entry::Batch, &["src/a.rs"], &[("rust-file-size", 0)]);
@@ -1745,7 +1745,7 @@ mod tests {
         assert!(
             planned_full
                 .iter()
-                .any(|l| l.contains("isp-fat-interface: Planned-unapproved"))
+                .any(|l| l.contains("single-call-site-delegation: Planned-unapproved"))
         );
         assert!(s.p > 0);
         // A Supported whole-repo check with an empty result is silent and counted in N when run.

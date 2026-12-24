@@ -19,6 +19,7 @@ A Rust project gets these checks with no configuration, because their scope incl
 - `duplicate-code` and `duplicate-code-cross-file`: repeated function bodies, in one file or across files.
 - `inline-ignore`: malformed or unknown `kibitzer:ignore` directives.
 - `file-complexity-rust` and `rust-ignored-error`: the Rust ports of the Go checks of the same family.
+- `isp-fat-interface-rust`: a trait with many required methods whose callers each use only a few ([why it is default](isp-fat-interface-false-positives.md)).
 - `go-encapsulate-variable`: a plain-`pub` field assigned from another file (module) through a parameter, for a struct that has its own inherent (non-trait) `&mut self` methods; `Drop`/`Iterator` impls do not count.
 - `api-compat-rust`: breaking changes to public Rust API between a file's base and edited version.
 - `feature-envy-rust`: a method that reads another struct's fields far more than its own (whole-repo, batch run; see [feature-envy-false-positives](feature-envy-false-positives.md)).
@@ -705,7 +706,7 @@ Registered checks that no default entry runs.
 | `extract-superclass-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `parameter-object-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `pull-up-method-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
-| `isp-fat-interface` | Planned-unapproved | (see #226) | no |
+| `isp-fat-interface` | Supported |  | n/a |
 | `single-call-site-delegation` | Planned-unapproved | (see #227) | no |
 | `remove-middle-man` | Supported |  | n/a |
 | `remove-setting-method` | Supported |  | n/a |
@@ -760,6 +761,7 @@ nothing. A shallow clone has no churn to rank.
 | `rust-ignored-error` | Supported |  | n/a |
 | `feature-envy-rust` | Supported |  | n/a |
 | `remove-middle-man-rust` | Supported |  | n/a |
+| `isp-fat-interface-rust` | Supported |  | n/a |
 | `rust-error-context` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `split-loop-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `test-no-assertion-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
@@ -832,7 +834,7 @@ check serves every language.
 | `extract-superclass-rust` | same name | opt-in |
 | `parameter-object-rust` | same name | opt-in |
 | `pull-up-method-rust` | same name | opt-in |
-| `isp-fat-interface` | same name | not yet available |
+| `isp-fat-interface` | `isp-fat-interface-rust` | default |
 | `single-call-site-delegation` | same name | not yet available |
 | `remove-middle-man` | `remove-middle-man-rust` | default |
 | `remove-setting-method` | `remove-setting-method-rust` | default |
@@ -845,6 +847,7 @@ check serves every language.
 | `rust-ignored-error` | same name | default |
 | `feature-envy-rust` | same name | default |
 | `remove-middle-man-rust` | same name | default |
+| `isp-fat-interface-rust` | same name | default |
 | `rust-error-context` | same name | opt-in |
 | `split-loop-rust` | same name | opt-in |
 | `test-no-assertion-rust` | same name | opt-in |
@@ -915,6 +918,19 @@ read or written through `self`, 40 were recorded (recall 89%, bar 80%) and nothi
 
 One dated entry per check turned on by default for Rust, newest first.
 
+### 2026-12-23: `isp-fat-interface-rust` is now on by default for Rust (v0.1.34)
+
+- **What changed**: `isp-fat-interface-rust` is new and runs on every Rust run. It flags a trait with
+  at least 5 required methods that at least 3 functions take (as `&dyn Trait`, `Box<dyn Trait>`,
+  `impl Trait` or a bounded generic), where no caller uses more than half of them.
+- **Why**: owner decision of 2026-12-23: public corpora have been through code review, so zero
+  findings there is not evidence of a bad check. The case is hand-built examples (fires on the
+  defect shape, silent on idiomatic traits), 0 corpus findings after a forwarding guard that
+  removed 5 raw ones, and no demonstrated false-positive rate. Details and the limits of that
+  evidence: [isp-fat-interface-false-positives.md](isp-fat-interface-false-positives.md).
+- **Turn it off**: `kibitzer check disable isp-fat-interface-rust`, or a `!glob` in its `scope`.
+- **Promotion commit**: `feat(rust): add isp-fat-interface-rust and promote it to a Rust default`.
+
 ### 2026-12-23: `feature-envy-rust` is now on by default for Rust (v0.1.34)
 
 - **What changed**: `feature-envy-rust` is new and runs on every Rust run; it never had an opt-in
@@ -940,7 +956,7 @@ One dated entry per check turned on by default for Rust, newest first.
 - **Turn it off**: `kibitzer check disable remove-setting-method-rust`, or a `!glob` in its `scope`.
 - **Promotion commit**: `feat(rust): add remove-setting-method-rust, on by default`.
 
-### 2026-12-23: `remove-middle-man-rust` is on by default for Rust (v0.1.34)
+### 2026-12-23: `remove-middle-man-rust` is now on by default for Rust (v0.1.34)
 
 - **What changed**: `remove-middle-man-rust` is new and runs on every Rust run (it was never opt-in
   first). Go and TS/JS `remove-middle-man` stays opt-in and unchanged.
@@ -994,8 +1010,12 @@ Conventions:
   `Planned-unapproved`, with no per-check issue: `go-encapsulate-variable`, `isp-fat-interface`, `single-call-site-delegation`,
   `remove-middle-man`, `remove-setting-method`, `feature-envy`, `affected` and
   `split-refactor-ops`. The approval is to leave them unbuilt, not to build them.
-  Reversed for `split-refactor-ops`, owner approval 2026-12-23: it is built (issue #233) and the
-  row is `Supported`. It needs no config; see "Rust modules" in
+  **Reversed 2026-12-23 (owner approval)** for the rows that have an open issue: build them, and
+  make each default-on where hand-built examples, honestly triaged corpus findings and a
+  not-demonstrably-bad false-positive rate support it. Public corpora have been through review,
+  so ADR-006's 30-finding sample is not required for these. `isp-fat-interface` is built
+  (#226) and is Supported via `isp-fat-interface-rust`.
+  `split-refactor-ops` is built (#233) and `Supported`; it needs no config, see "Rust modules" in
   [refactor-tools.md](refactor-tools.md).
   Reversed for `feature-envy` (owner approval 2026-12-23, issue #230): it is built as
   `feature-envy-rust` and on by default, under the owner's promotion rule of the same date:

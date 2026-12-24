@@ -161,6 +161,10 @@ const ANCHOR_EXEMPT: &[(&str, &str)] = &[
         "whole-repo architecture check, reports a cluster of functions at its first member",
     ),
     (
+        "isp-fat-interface-rust",
+        "whole-repo architecture check, reports a trait at its declaration line",
+    ),
+    (
         "go-encapsulate-variable",
         "whole-repo architecture check needing a two-package model, not a single-file fixture; \
          end-to-end suppression is covered in tests/encapsulate_variable_cli.rs",

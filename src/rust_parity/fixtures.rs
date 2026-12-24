@@ -48,6 +48,7 @@ pub(super) static RUST_FIXTURES: &[(&str, Fixture)] = &[
     ("pull-up-method-rust", pull_up_method_rust),
     ("extract-superclass-rust", extract_superclass_rust),
     ("god-class", god_class),
+    ("isp-fat-interface-rust", isp_fat_interface_rust),
     ("feature-envy-rust", feature_envy_rust),
     ("remove-middle-man-rust", remove_middle_man_rust),
     ("remove-setting-method-rust", remove_setting_method_rust),
@@ -596,6 +597,21 @@ fn extract_superclass_rust() -> usize {
     model_check(
         "extract-superclass-rust",
         &format!("{}{}", ty("A"), ty("B")),
+    )
+}
+
+fn isp_fat_interface_rust() -> usize {
+    let methods: String = ["a", "b", "c", "d", "e", "f"]
+        .iter()
+        .map(|m| format!("    fn {m}(&self);\n"))
+        .collect();
+    let consumers: String = [("one", "a"), ("two", "b"), ("three", "c")]
+        .iter()
+        .map(|(f, m)| format!("pub fn {f}(s: &dyn Wide) {{ s.{m}(); }}\n"))
+        .collect();
+    model_check(
+        "isp-fat-interface-rust",
+        &format!("pub trait Wide {{\n{methods}}}\n{consumers}"),
     )
 }
 

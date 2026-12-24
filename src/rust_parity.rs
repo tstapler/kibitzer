@@ -136,6 +136,7 @@ const LCOM_NOISE: &str = "Shared-field cohesion does not separate responsibiliti
 pub static DEFAULT_PARITY: &[ParityRow] = &[
     supported("file-complexity-rust", Reach::ScopeGlob),
     supported("rust-ignored-error", Reach::ScopeGlob),
+    supported("isp-fat-interface-rust", Reach::ScopeGlob),
     supported("feature-envy-rust", Reach::ScopeGlob),
     supported("remove-middle-man-rust", Reach::ScopeGlob),
     supported("api-compat-rust", Reach::ScopeGlob),
@@ -378,7 +379,11 @@ pub static NON_DEFAULT_PARITY: &[ParityRow] = &[
         Reach::OptIn("parameter-object-rust"),
     ),
     supported("pull-up-method-rust", Reach::OptIn("pull-up-method-rust")),
-    unapproved("isp-fat-interface", "#226"),
+    supported(
+        "isp-fat-interface",
+        Reach::Sibling("isp-fat-interface-rust"),
+    )
+    .rust("isp-fat-interface-rust"),
     unapproved("single-call-site-delegation", "#227"),
     supported(
         "remove-middle-man",

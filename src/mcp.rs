@@ -4807,9 +4807,9 @@ mod tests {
                 line_for(&lines, "go-blank-imports")
                     .starts_with("go-blank-imports: Not applicable for Rust (reason: ")
             );
-            let planned = line_for(&lines, "isp-fat-interface");
+            let planned = line_for(&lines, "single-call-site-delegation");
             assert!(
-                planned.starts_with("isp-fat-interface: Planned-unapproved (see #"),
+                planned.starts_with("single-call-site-delegation: Planned-unapproved (see #"),
                 "{planned}"
             );
             assert!(

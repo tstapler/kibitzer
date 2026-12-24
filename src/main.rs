@@ -53,6 +53,7 @@ mod inline_ignores;
 mod inline_post_pass;
 mod install;
 mod isp_fat_interface;
+mod isp_fat_interface_rust;
 mod jaccard;
 mod lsp;
 mod markdown_text;

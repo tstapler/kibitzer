@@ -576,11 +576,7 @@ fn hierarchy_rows_should_HaveNotApplicableReason_When_NoRustAnalogue() {
 
 #[test]
 fn deferred_rows_should_BeFlaggedUnapproved_When_OwnerHasNotApprovedThem() {
-    for name in [
-        "isp-fat-interface",
-        "single-call-site-delegation",
-        "affected",
-    ] {
+    for name in ["single-call-site-delegation", "affected"] {
         let (_, r) = all_rows().find(|(_, r)| r.name == name).expect(name);
         assert!(
             matches!(
@@ -1173,7 +1169,7 @@ fn label_for_should_FollowPrecedence_When_StatesCombine() {
         Label::NotApplicable
     );
     assert_eq!(
-        label_for("isp-fat-interface", &disabled),
+        label_for("single-call-site-delegation", &disabled),
         Label::PlannedUnapproved
     );
     // A Supported check disabled by config is Disabled; opt-in too.
@@ -1215,8 +1211,8 @@ fn status_for_should_AddSuffixesInFixedOrder_When_AllApply() {
 fn status_for_should_RenderDetailForms_When_RowIsNaOrPlanned() {
     let na = status_for("go-blank-imports", &state_of_none).render();
     assert!(na.starts_with("Not applicable for Rust (reason: "), "{na}");
-    let un = status_for("isp-fat-interface", &state_of_none).render();
-    assert_eq!(un, "Planned-unapproved (see #226)");
+    let un = status_for("single-call-site-delegation", &state_of_none).render();
+    assert_eq!(un, "Planned-unapproved (see #227)");
 }
 
 #[test]
@@ -1556,6 +1552,16 @@ fn promoted_tag_should_ReturnNone_When_CheckNotPromotedOrVersionMalformed() {
     let table = [("import-cycles", "v0.2.0")];
     assert_eq!(promoted_tag(&table, "0.2.0", "layering"), None);
     assert_eq!(promoted_tag(&table, "garbage", "import-cycles"), None);
+}
+
+#[test]
+fn promoted_in_should_MatchADocEntry_When_CheckHasBeenPromoted() {
+    for (name, tag) in PROMOTED_IN {
+        assert!(
+            DOC.contains(&format!("`{name}` is now on by default for Rust ({tag})")),
+            "{name} has no What-changed entry for {tag}"
+        );
+    }
 }
 
 #[test]
