@@ -1,0 +1,10 @@
+{
+  "checker": "syntax-rules-python",
+  "mode": "native",
+  "target": "code.py",
+  "smell": "Replace Magic Literal",
+  "expect": "fire",
+  "rule": "replace-magic-literal",
+  "severity": "subtle",
+  "why": "quote_loan_fee embeds 1 unexplained numeric literal(s) directly in arithmetic."
+}

@@ -1,0 +1,10 @@
+{
+  "checker": "syntax-rules-rust",
+  "mode": "native",
+  "target": "code.rs",
+  "smell": "Long Function / Extract Function",
+  "expect": "quiet",
+  "rule": "long-function",
+  "twin_of": "syntax-rules-rust__long-function__01",
+  "why": "Same calculation split into 12 short stage functions composed by price_order."
+}

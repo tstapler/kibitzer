@@ -1,0 +1,9 @@
+{
+  "checker": "pull-up-field",
+  "mode": "architecture",
+  "target": ".",
+  "smell": "Pull Up Field (same field declared in sibling embedders)",
+  "expect": "fire",
+  "severity": "moderate",
+  "why": "City and Landmark redeclare Lat and Lon while embedding Place."
+}

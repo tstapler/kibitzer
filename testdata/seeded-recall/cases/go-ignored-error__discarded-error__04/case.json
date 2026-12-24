@@ -1,0 +1,9 @@
+{
+  "checker": "go-ignored-error",
+  "mode": "native",
+  "target": "main.go",
+  "smell": "Replace Error Code with Exception (swallowed errors)",
+  "expect": "fire",
+  "severity": "moderate",
+  "why": "db.Query's error is discarded so a failed query yields a nil *Rows that panics on iteration."
+}

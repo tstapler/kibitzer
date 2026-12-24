@@ -1,0 +1,10 @@
+{
+  "checker": "syntax-rules",
+  "mode": "native",
+  "target": "case.go",
+  "smell": "remove-control-flag",
+  "expect": "quiet",
+  "rule": "remove-control-flag",
+  "twin_of": "syntax-rules__remove-control-flag__01",
+  "why": "clean twin: boolean found drives the loop condition and is set in the body - refactored"
+}

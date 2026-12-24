@@ -1,0 +1,9 @@
+{
+  "checker": "duplicate-code-cross-file",
+  "mode": "native",
+  "target": "code.py",
+  "smell": "Duplicated Code / Extract Function",
+  "expect": "fire",
+  "severity": "moderate",
+  "why": "A 10-line record-cleaning block sits inside functions in two different modules."
+}

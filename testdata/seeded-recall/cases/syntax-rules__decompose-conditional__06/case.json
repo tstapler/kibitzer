@@ -1,0 +1,10 @@
+{
+  "checker": "syntax-rules",
+  "mode": "native",
+  "target": "case.go",
+  "smell": "decompose-conditional",
+  "expect": "fire",
+  "rule": "decompose-conditional",
+  "severity": "subtle",
+  "why": "if/else whose arms compute a fee two different ways with several statements each"
+}

@@ -1,0 +1,9 @@
+{
+  "checker": "duplicate-code",
+  "mode": "native",
+  "target": "code.go",
+  "smell": "Duplicated Code / Extract Function",
+  "expect": "fire",
+  "severity": "moderate",
+  "why": "Two HTTP handlers begin with the same 10-line decode-and-validate block."
+}

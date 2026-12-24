@@ -1,0 +1,9 @@
+{
+  "checker": "god-class",
+  "mode": "architecture",
+  "target": ".",
+  "smell": "God Class (Large Class / Extract Class)",
+  "expect": "fire",
+  "severity": "subtle",
+  "why": "Page mixes content, revisions, permissions; 8 fields, 11 methods, still readable."
+}

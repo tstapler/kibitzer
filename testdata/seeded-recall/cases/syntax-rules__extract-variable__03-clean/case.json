@@ -1,0 +1,10 @@
+{
+  "checker": "syntax-rules",
+  "mode": "native",
+  "target": "case.go",
+  "smell": "extract-variable",
+  "expect": "quiet",
+  "rule": "extract-variable",
+  "twin_of": "syntax-rules__extract-variable__03",
+  "why": "clean twin: long boolean expression in an if mixes several comparisons without naming any part - refactored"
+}

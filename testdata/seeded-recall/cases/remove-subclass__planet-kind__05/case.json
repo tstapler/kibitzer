@@ -1,0 +1,9 @@
+{
+  "checker": "remove-subclass",
+  "mode": "architecture",
+  "target": ".",
+  "smell": "Replace Subclass with Fields (embedding type differs only by constants)",
+  "expect": "fire",
+  "severity": "subtle",
+  "why": "Earth and Mars embed Planet; the only difference is a constant gravity method."
+}

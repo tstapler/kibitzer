@@ -1,0 +1,9 @@
+{
+  "checker": "remove-setting-method",
+  "mode": "architecture",
+  "target": ".",
+  "smell": "Remove Setting Method",
+  "expect": "fire",
+  "severity": "subtle",
+  "why": "SetHireDate is called once from the importer; mutable field is otherwise only read."
+}

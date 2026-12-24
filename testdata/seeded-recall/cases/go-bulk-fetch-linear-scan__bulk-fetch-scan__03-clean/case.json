@@ -1,0 +1,9 @@
+{
+  "checker": "go-bulk-fetch-linear-scan",
+  "mode": "native",
+  "target": "main.go",
+  "smell": "Replace Loop with keyed lookup (bulk fetch + linear scan)",
+  "expect": "quiet",
+  "twin_of": "go-bulk-fetch-linear-scan__bulk-fetch-scan__03",
+  "why": "Same code after the textbook refactoring."
+}

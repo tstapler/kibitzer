@@ -1,0 +1,10 @@
+{
+  "checker": "syntax-rules-python",
+  "mode": "native",
+  "target": "code.py",
+  "smell": "Long Function / Extract Function",
+  "expect": "fire",
+  "rule": "long-function",
+  "severity": "moderate",
+  "why": "A single 62-step calculation function (settle_invoice) with no extracted stages."
+}

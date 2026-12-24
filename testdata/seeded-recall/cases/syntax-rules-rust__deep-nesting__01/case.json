@@ -1,0 +1,10 @@
+{
+  "checker": "syntax-rules-rust",
+  "mode": "native",
+  "target": "code.rs",
+  "smell": "Replace Nested Conditional with Guard Clauses",
+  "expect": "fire",
+  "rule": "deep-nesting",
+  "severity": "blatant",
+  "why": "A loop whose body nests 6 conditionals (7 levels) before the one statement it guards."
+}

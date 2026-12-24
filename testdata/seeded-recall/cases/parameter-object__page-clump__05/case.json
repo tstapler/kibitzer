@@ -1,0 +1,9 @@
+{
+  "checker": "parameter-object",
+  "mode": "architecture",
+  "target": ".",
+  "smell": "Introduce Parameter Object (Data Clumps)",
+  "expect": "fire",
+  "severity": "subtle",
+  "why": "(page, perPage, sortBy) clump on three repository queries; only three params each."
+}

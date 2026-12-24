@@ -1,0 +1,9 @@
+{
+  "checker": "primitive-obsession",
+  "mode": "native",
+  "target": "main.go",
+  "smell": "Replace Primitive with Object / Introduce Parameter Object",
+  "expect": "fire",
+  "severity": "moderate",
+  "why": "SendMail takes four adjacent strings (from, to, subject, body) that callers can swap silently."
+}

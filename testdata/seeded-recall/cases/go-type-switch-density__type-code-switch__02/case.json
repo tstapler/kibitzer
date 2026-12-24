@@ -1,0 +1,9 @@
+{
+  "checker": "go-type-switch-density",
+  "mode": "native",
+  "target": "main.go",
+  "smell": "Replace Conditional with Polymorphism (type-code switch)",
+  "expect": "fire",
+  "severity": "blatant",
+  "why": "UI event labelling switches over ten event types; every new event kind forces another case."
+}

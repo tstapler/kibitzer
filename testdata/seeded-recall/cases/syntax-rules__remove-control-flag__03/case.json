@@ -1,0 +1,10 @@
+{
+  "checker": "syntax-rules",
+  "mode": "native",
+  "target": "case.go",
+  "smell": "remove-control-flag",
+  "expect": "fire",
+  "rule": "remove-control-flag",
+  "severity": "moderate",
+  "why": "flag set inside a nested loop and checked after each loop to stop the search"
+}

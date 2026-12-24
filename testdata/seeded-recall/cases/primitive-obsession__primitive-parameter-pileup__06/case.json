@@ -1,0 +1,9 @@
+{
+  "checker": "primitive-obsession",
+  "mode": "native",
+  "target": "main.go",
+  "smell": "Replace Primitive with Object / Introduce Parameter Object",
+  "expect": "fire",
+  "severity": "subtle",
+  "why": "NewDate takes year, month, day as three bare ints in an order that varies between locales."
+}

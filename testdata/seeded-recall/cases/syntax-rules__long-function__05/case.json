@@ -1,0 +1,10 @@
+{
+  "checker": "syntax-rules",
+  "mode": "native",
+  "target": "code.go",
+  "smell": "Long Function",
+  "expect": "fire",
+  "rule": "long-function",
+  "severity": "subtle",
+  "why": "A ~45 line function that validates, normalises and persists a signup in one body."
+}

@@ -1,0 +1,9 @@
+{
+  "checker": "go-type-switch-density",
+  "mode": "native",
+  "target": "main.go",
+  "smell": "Replace Conditional with Polymorphism (type-code switch)",
+  "expect": "fire",
+  "severity": "subtle",
+  "why": "Toll pricing keys off five vehicle types via a type switch rather than a method."
+}

@@ -106,7 +106,9 @@ The Wilson 95% interval for `k` false positives in `n`:
 
 - `sample --repo-slug S --repo-dir D --checker C --mode architecture --rule R --n 32 --seed 1`
   prints a seeded sample of untriaged findings as JSON lines for the judge. The draw depends
-  only on the seed and the finding set, not on checker output order.
+  only on the seed and the untriaged finding set (marking findings changes the draw), not on
+  checker output order. It samples one slug, ordered by file, line and rule; the pre-registered
+  cross-repo draw in `docs/arch-model-incremental.md` pools repos first.
 - `gate --repo-slug S1 S2 ... --rule R [--method clopper-pearson|wilson] [--max-fp F] [--min-n N]
   [--borderline fp|tp|exclude]` pools the stored verdicts and prints the FP rate with an upper
   bound; exit 1 unless `n >= --min-n` and the bound is at most `--max-fp`. Two bars exist:

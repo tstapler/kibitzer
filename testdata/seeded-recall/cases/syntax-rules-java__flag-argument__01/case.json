@@ -1,0 +1,10 @@
+{
+  "checker": "syntax-rules-java",
+  "mode": "native",
+  "target": "code.java",
+  "smell": "Remove Flag Argument",
+  "expect": "fire",
+  "rule": "flag-argument",
+  "severity": "blatant",
+  "why": "render_report takes a boolean `compact` that selects between two behaviours."
+}

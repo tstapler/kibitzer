@@ -1,0 +1,10 @@
+{
+  "checker": "syntax-rules",
+  "mode": "native",
+  "target": "case.go",
+  "smell": "remove-control-flag",
+  "expect": "quiet",
+  "rule": "remove-control-flag",
+  "twin_of": "syntax-rules__remove-control-flag__05",
+  "why": "clean twin: a seen flag used only to skip the tail of a scan once the token is located - refactored"
+}

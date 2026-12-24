@@ -1,0 +1,9 @@
+{
+  "checker": "parameter-object",
+  "mode": "architecture",
+  "target": ".",
+  "smell": "Introduce Parameter Object (Data Clumps)",
+  "expect": "fire",
+  "severity": "moderate",
+  "why": "r,g,b uint8 clump passed to three color helpers."
+}

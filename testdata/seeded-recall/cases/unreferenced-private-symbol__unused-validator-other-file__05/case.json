@@ -1,0 +1,9 @@
+{
+  "checker": "unreferenced-private-symbol",
+  "mode": "architecture",
+  "target": ".",
+  "smell": "Dead Code (unreferenced unexported symbol)",
+  "expect": "fire",
+  "severity": "subtle",
+  "why": "validateZip lives in a second file and is referenced nowhere; the sibling validators are used."
+}

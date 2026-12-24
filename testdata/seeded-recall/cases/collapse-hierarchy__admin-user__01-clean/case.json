@@ -1,0 +1,9 @@
+{
+  "checker": "collapse-hierarchy",
+  "mode": "architecture",
+  "target": ".",
+  "smell": "Collapse Hierarchy (embedding type adds nothing to its embedded base)",
+  "expect": "quiet",
+  "twin_of": "collapse-hierarchy__admin-user__01",
+  "why": "Clean twin after the textbook refactoring: Collapse Hierarchy (embedding type adds nothing to its embedded base)"
+}

@@ -1,0 +1,9 @@
+{
+  "checker": "parameter-object",
+  "mode": "architecture",
+  "target": ".",
+  "smell": "Introduce Parameter Object (Data Clumps)",
+  "expect": "fire",
+  "severity": "blatant",
+  "why": "Bounding-box (minLat, maxLat, minLon, maxLon) travels together through five functions."
+}

@@ -1,0 +1,9 @@
+{
+  "checker": "remove-setting-method",
+  "mode": "architecture",
+  "target": ".",
+  "smell": "Remove Setting Method",
+  "expect": "quiet",
+  "twin_of": "remove-setting-method__employee-hired__05",
+  "why": "Clean twin after the textbook refactoring: Remove Setting Method"
+}

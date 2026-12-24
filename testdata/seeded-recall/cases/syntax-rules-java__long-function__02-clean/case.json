@@ -1,0 +1,10 @@
+{
+  "checker": "syntax-rules-java",
+  "mode": "native",
+  "target": "code.java",
+  "smell": "Long Function / Extract Function",
+  "expect": "quiet",
+  "rule": "long-function",
+  "twin_of": "syntax-rules-java__long-function__02",
+  "why": "Same calculation split into 8 short stage functions composed by settle_invoice."
+}

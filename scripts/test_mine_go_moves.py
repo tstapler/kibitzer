@@ -192,6 +192,16 @@ class MineMovesTests(unittest.TestCase):
             git(root, "commit", "-qam", "move Handle back")
             self.assertEqual([(m["F"], m["G"]) for m in mine(root)], [("b.go", "a.go")])
 
+    def test_textconv_drivers_in_the_repo_config_are_not_run(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self.repo(tmp)
+            sentinel = Path(tmp) / "pwned"
+            (root / ".gitattributes").write_text("*.go diff=evil\n")
+            git(root, "config", "diff.evil.textconv", f"sh -c 'touch {sentinel}; cat \"$1\"' --")
+            self._move_handle(root)
+            mine(root)
+            self.assertFalse(sentinel.exists())
+
     def test_git_failure_is_reported_as_an_error(self):
         with tempfile.TemporaryDirectory() as tmp:
             with self.assertRaises(RuntimeError):

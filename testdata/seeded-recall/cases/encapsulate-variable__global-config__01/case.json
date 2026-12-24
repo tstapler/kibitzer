@@ -1,0 +1,9 @@
+{
+  "checker": "encapsulate-variable",
+  "mode": "architecture",
+  "target": ".",
+  "smell": "Encapsulate Variable",
+  "expect": "fire",
+  "severity": "blatant",
+  "why": "Exported package var Current is assigned and mutated directly from three other packages."
+}

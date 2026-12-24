@@ -1,0 +1,9 @@
+{
+  "checker": "sentinel-return-python",
+  "mode": "native",
+  "target": "code.py",
+  "smell": "Replace Error Code with Exception",
+  "expect": "quiet",
+  "twin_of": "sentinel-return-python__04",
+  "why": "A lookup failure raises instead of masquerading as a missing user."
+}

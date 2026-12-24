@@ -1,0 +1,9 @@
+{
+  "checker": "go-blank-imports",
+  "mode": "native",
+  "target": "main.go",
+  "smell": "Remove unjustified blank import (undocumented side-effect dependency)",
+  "expect": "quiet",
+  "twin_of": "go-blank-imports__unjustified-blank-import__06",
+  "why": "Same code after the textbook refactoring."
+}

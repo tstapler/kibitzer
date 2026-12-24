@@ -1,0 +1,9 @@
+{
+  "checker": "god-class",
+  "mode": "architecture",
+  "target": ".",
+  "smell": "God Class (Large Class / Extract Class)",
+  "expect": "fire",
+  "severity": "subtle",
+  "why": "Vehicle struct carries telemetry, maintenance and driver-assignment state; 9 fields, 12 methods."
+}

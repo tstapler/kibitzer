@@ -1,0 +1,9 @@
+{
+  "checker": "sentinel-return-typescript",
+  "mode": "native",
+  "target": "code.ts",
+  "smell": "Replace Error Code with Exception",
+  "expect": "quiet",
+  "twin_of": "sentinel-return-typescript__04",
+  "why": "A lookup failure raises instead of masquerading as a missing user."
+}

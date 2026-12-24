@@ -1,0 +1,9 @@
+{
+  "checker": "encapsulate-variable",
+  "mode": "architecture",
+  "target": ".",
+  "smell": "Encapsulate Variable",
+  "expect": "fire",
+  "severity": "subtle",
+  "why": "Exported slice var Enabled is appended to by one package and read by another."
+}

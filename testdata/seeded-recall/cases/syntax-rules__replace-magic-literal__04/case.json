@@ -1,0 +1,10 @@
+{
+  "checker": "syntax-rules",
+  "mode": "native",
+  "target": "case.go",
+  "smell": "replace-magic-literal",
+  "expect": "fire",
+  "rule": "replace-magic-literal",
+  "severity": "moderate",
+  "why": "column widths and truncation lengths in a text report are bare numbers"
+}

@@ -1,0 +1,9 @@
+{
+  "checker": "remove-setting-method",
+  "mode": "architecture",
+  "target": ".",
+  "smell": "Remove Setting Method",
+  "expect": "fire",
+  "severity": "moderate",
+  "why": "SetMethod on Route is called once per route in the table loader, never at runtime."
+}

@@ -1,0 +1,9 @@
+{
+  "checker": "pull-up-method",
+  "mode": "architecture",
+  "target": ".",
+  "smell": "Pull Up Method (identical method in sibling embedders)",
+  "expect": "fire",
+  "severity": "moderate",
+  "why": "Salaried and Hourly embed Worker and duplicate TaxWithheld."
+}

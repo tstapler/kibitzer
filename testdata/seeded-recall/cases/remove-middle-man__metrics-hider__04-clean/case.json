@@ -1,0 +1,9 @@
+{
+  "checker": "remove-middle-man",
+  "mode": "architecture",
+  "target": ".",
+  "smell": "Remove Middle Man",
+  "expect": "quiet",
+  "twin_of": "remove-middle-man__metrics-hider__04",
+  "why": "Clean twin after the textbook refactoring: Remove Middle Man"
+}

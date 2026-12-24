@@ -1,0 +1,10 @@
+{
+  "checker": "syntax-rules",
+  "mode": "native",
+  "target": "case.go",
+  "smell": "extract-variable",
+  "expect": "fire",
+  "rule": "extract-variable",
+  "severity": "subtle",
+  "why": "a ratio computed inside a Sprintf argument and reused in a condition"
+}

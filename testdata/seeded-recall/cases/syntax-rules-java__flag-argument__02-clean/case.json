@@ -1,0 +1,10 @@
+{
+  "checker": "syntax-rules-java",
+  "mode": "native",
+  "target": "code.java",
+  "smell": "Remove Flag Argument",
+  "expect": "quiet",
+  "rule": "flag-argument",
+  "twin_of": "syntax-rules-java__flag-argument__02",
+  "why": "The boolean is gone; callers pick price_cart_with_tax or price_cart_without_tax."
+}

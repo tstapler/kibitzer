@@ -1,0 +1,10 @@
+{
+  "checker": "pull-up-constructor-body",
+  "mode": "architecture",
+  "target": ".",
+  "smell": "Pull Up Constructor Body (duplicated base initialisation in sibling constructors)",
+  "expect": "fire",
+  "severity": "moderate",
+  "why": "Counter and Gauge constructors duplicate Metric's name, labels map and unit setup.",
+  "excluded": "checker cannot fire on Go by documented design (no constructor keyword; docs/pull-up-constructor-body-false-positives.md)"
+}

@@ -1,0 +1,9 @@
+{
+  "checker": "encapsulate-variable",
+  "mode": "architecture",
+  "target": ".",
+  "smell": "Encapsulate Variable",
+  "expect": "fire",
+  "severity": "moderate",
+  "why": "Exported LogLevel var is read and written from two packages."
+}
