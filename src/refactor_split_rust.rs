@@ -121,28 +121,93 @@ fn cfg_gate_error(repo: &Path, file: &Path) -> Option<String> {
     }
 }
 
-/// `Some(gated)` when `text` declares `mod name;`; `gated` when a `#[cfg..]` attribute precedes it.
+/// `Some(gated)` when `text` declares `mod name;`; `gated` when a `#[cfg(..)]` attribute applies
+/// to it. Attributes may span lines, share the line with `mod`, or be separated from it by comments.
 fn declaration_gate(text: &str, name: &str) -> Option<bool> {
-    let lines: Vec<&str> = text.lines().map(str::trim).collect();
-    let idx = lines.iter().position(|l| {
-        let l = l.strip_prefix("pub").map_or(*l, |r| {
-            let r = r.trim_start();
-            if r.starts_with('(') {
-                r.split_once(')').map_or(r, |x| x.1).trim_start()
-            } else {
-                r
+    let lines: Vec<String> = text.lines().map(strip_line_comment).collect();
+    let mut found = None;
+    for (i, line) in lines.iter().enumerate() {
+        let (attrs, rest) = split_leading_attrs(line.trim());
+        if is_mod_decl(rest, name) {
+            found = Some((i, attrs));
+            break;
+        }
+    }
+    let (idx, same_line_attrs) = found?;
+    let mut attrs = same_line_attrs;
+    for line in lines[..idx].iter().rev() {
+        let t = line.trim();
+        if t.is_empty() {
+            continue;
+        }
+        if t.ends_with(';') || t.ends_with('{') || t.ends_with('}') {
+            break;
+        }
+        attrs.insert_str(0, &format!("{t}\n"));
+    }
+    Some(contains_cfg_attr(&attrs))
+}
+
+fn strip_line_comment(line: &str) -> String {
+    line.find("//").map_or(line, |i| &line[..i]).to_string()
+}
+
+fn is_mod_decl(line: &str, name: &str) -> bool {
+    let l = line.strip_prefix("pub").map_or(line, |r| {
+        let r = r.trim_start();
+        if r.starts_with('(') {
+            r.split_once(')').map_or(r, |x| x.1).trim_start()
+        } else {
+            r
+        }
+    });
+    l.strip_prefix("mod ")
+        .and_then(|r| r.trim_end().strip_suffix(';'))
+        .is_some_and(|n| n.trim() == name)
+}
+
+/// Splits `#[..]` groups off the front of `line`: `(attribute text, remainder)`.
+fn split_leading_attrs(line: &str) -> (String, &str) {
+    let mut rest = line;
+    let mut attrs = String::new();
+    while rest.starts_with("#[") {
+        let mut depth = 0usize;
+        let mut end = None;
+        for (i, c) in rest.char_indices() {
+            match c {
+                '[' => depth += 1,
+                ']' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        end = Some(i + 1);
+                        break;
+                    }
+                }
+                _ => {}
             }
-        });
-        l.strip_prefix("mod ")
-            .and_then(|r| r.trim_end().strip_suffix(';'))
-            .is_some_and(|n| n.trim() == name)
-    })?;
-    let gated = lines[..idx]
-        .iter()
-        .rev()
-        .take_while(|l| l.starts_with("#["))
-        .any(|l| l.starts_with("#[cfg"));
-    Some(gated)
+        }
+        let Some(end) = end else { break };
+        attrs.push_str(&rest[..end]);
+        attrs.push('\n');
+        rest = rest[end..].trim_start();
+    }
+    (attrs, rest)
+}
+
+/// True when any `#[..]` in `text` is `cfg(..)` itself (not `cfg_attr(..)`).
+fn contains_cfg_attr(text: &str) -> bool {
+    let mut rest = text;
+    while let Some(i) = rest.find("#[") {
+        let body = rest[i + 2..].trim_start();
+        if body
+            .strip_prefix("cfg")
+            .is_some_and(|r| r.trim_start().starts_with('('))
+        {
+            return true;
+        }
+        rest = &rest[i + 2..];
+    }
+    false
 }
 
 fn fail<T>(code: &'static str, message: impl Into<String>) -> Result<T, RefactorError> {

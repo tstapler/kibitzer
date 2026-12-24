@@ -571,6 +571,49 @@ fn module_declared_under_a_cfg_gate_is_refused() {
     assert!(err.message.contains("cfg-gated"), "{}", err.message);
 }
 
+fn gated_decl_is_refused(main_rs: &str, expect_refused: bool) {
+    let dir = fixture();
+    std::fs::write(dir.join("src/util.rs"), "pub struct S;\n").unwrap();
+    std::fs::write(dir.join("src/main.rs"), main_rs).unwrap();
+    run_git(&dir, &["commit", "-qam", "gated"]);
+    let m = model(&dir);
+    let group = vec![PartitionGroup {
+        name: "grp".into(),
+        symbols: vec!["S".into()],
+    }];
+    let res = plan_split(&m, &dir, &package_key(&m), &group);
+    let refused = res
+        .as_ref()
+        .err()
+        .is_some_and(|e| e.message.contains("cfg-gated"));
+    assert_eq!(
+        refused,
+        expect_refused,
+        "{main_rs:?}: {:?}",
+        res.err().map(|e| e.message)
+    );
+}
+
+#[test]
+fn cfg_gate_shapes_are_all_refused() {
+    for src in [
+        "#[cfg(any(\n    feature = \"nope\",\n    feature = \"nope2\"\n))]\nmod util;\n\nfn main() {}\n",
+        "#[cfg(feature = \"nope\")]\n/// docs\nmod util;\n\nfn main() {}\n",
+        "#[cfg(feature = \"nope\")]\n// c\nmod util;\n\nfn main() {}\n",
+        "#[cfg(feature = \"nope\")] mod util;\n\nfn main() {}\n",
+    ] {
+        gated_decl_is_refused(src, true);
+    }
+}
+
+#[test]
+fn cfg_attr_is_not_a_cfg_gate() {
+    gated_decl_is_refused(
+        "#[cfg_attr(docsrs, doc(cfg(unix)))]\nmod util;\n\nfn main() {}\n",
+        false,
+    );
+}
+
 #[test]
 fn self_and_super_paths_in_moved_bodies_are_rebased() {
     if Command::new("cargo").arg("--version").output().is_err() {
