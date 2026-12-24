@@ -141,6 +141,14 @@ class RunnableCheckerTests(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 triage.run_checker(Path(tmp), "x", "**/*.go", fake, "native")
 
+    def test_a_crashing_native_checker_is_an_error_not_zero_findings(self):
+        for body in ("exit 101\n", "exit 1\n"):
+            with tempfile.TemporaryDirectory() as tmp:
+                (Path(tmp) / "a.go").write_text("package a\n")
+                fake = self._fake(tmp, body)
+                with self.assertRaises(SystemExit):
+                    triage.run_checker(Path(tmp), "x", "**/*.go", fake, "native")
+
 
 class GateTests(unittest.TestCase):
     def test_clopper_pearson_matches_the_documented_bar(self):
