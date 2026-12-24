@@ -551,15 +551,13 @@ pub fn compute_affected(
     compute_affected_for(repo_root, base, config, AffectedLang::Auto)
 }
 
-/// Which package universe `affected` reports. `Go` keeps stdout safe to feed to `go test`
-/// in a repo that also has Cargo crates; `Rust` is the `cargo test -p` mirror. `Auto` (the
-/// default) reports Go packages when the repo has Go and crates only when it has none, so a
-/// pre-existing `go test $(...)` pipeline never sees crate names; `All` mixes both.
+/// Which languages `affected` analyzes. `Auto` (the default) runs every language detected from
+/// its manifests (`affected_lang.rs`) and merges the results; `Go` / `Rust` force one language,
+/// so a `go test $(...)` or `cargo test -p` pipeline never sees the other's names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, clap::ValueEnum)]
 pub enum AffectedLang {
     #[default]
     Auto,
-    All,
     Go,
     Rust,
 }
@@ -603,65 +601,105 @@ pub fn compute_affected_for(
         ));
     }
 
-    // Go-only v1 (this module's doc comment, and requirements.md's explicit scope):
-    // scope the `ArchModel` build to `.go` files only, not every file
-    // `walk_and_collect_files` finds. Two reasons, not one: (1) a non-Go package key
-    // (e.g. JS/TS's directory-path-shaped key from `import_graph.rs::dir_key`, which
-    // is an *absolute* filesystem path, not a portable identifier) has no business in
-    // `affected`'s stdout contract — a CI wrapper feeding it straight into
-    // `go test $PKGS` would choke on a non-Go token; (2) parsing every JS/TS/Python/
-    // Java/Kotlin/Rust file in a polyglot repo on every invocation is pure waste when
-    // only the Go import graph is ever consulted.
     let all_files = crate::check::walk_and_collect_files(&repo_root)
         .with_context(|| format!("walking {}", repo_root.display()))?;
+
+    let mut affected = BTreeSet::new();
+    if let Some(scope) = go_scope(&repo_root, &all_files, lang) {
+        match go_affected(&repo_root, &changed, &scope)? {
+            AffectedResult::Packages(pkgs) => affected.extend(pkgs),
+            bail @ AffectedResult::BailOut(_) => return Ok(bail),
+        }
+    }
+    if let Some(crates) = rust_scope(&repo_root, &all_files, &changed, lang) {
+        match crate::affected_rust::affected_in(&crates, &changed) {
+            Ok(names) => affected.extend(names),
+            Err(reason) => return Ok(AffectedResult::BailOut(reason)),
+        }
+    }
+    Ok(AffectedResult::Packages(affected.into_iter().collect()))
+}
+
+/// The Go analyzer's inputs: the `.go` files it models and, under auto-detection, the module
+/// roots that own them (`None` when `--lang go` forces every `.go` file in).
+struct GoScope {
+    files: Vec<PathBuf>,
+    roots: Option<Vec<PathBuf>>,
+}
+
+/// `Some` when the Go analyzer should run: forced, or a `go.mod`/`go.work` exists outside
+/// ignored dirs. See [`crate::affected_lang`] for what counts as a manifest.
+fn go_scope(repo_root: &Path, all_files: &[PathBuf], lang: AffectedLang) -> Option<GoScope> {
     let go_files: Vec<PathBuf> =
-        crate::import_graph::files_for(&all_files, crate::checker::Language::Go)
+        crate::import_graph::files_for(all_files, crate::checker::Language::Go)
             .into_iter()
             .cloned()
             .collect();
-    let touches_go = changed.iter().any(|c| {
-        is_go_path(&c.path) || matches!(&c.status, ChangeStatus::Renamed { old } if is_go_path(old))
-    });
-    if lang == AffectedLang::Rust {
-        return rust_only_result(&repo_root, &changed);
-    }
-    // A stray `.go` file (an example, a fixture) without a root `go.mod` is not a Go project;
-    // it must not send a Rust-only diff down the Go path, which has no seeds for it.
-    let has_go_project = repo_tracks_go_mod(&repo_root, &go_files);
-    if !has_go_project {
-        if lang != AffectedLang::Go {
-            return rust_only_result(&repo_root, &changed);
+    match lang {
+        AffectedLang::Rust => None,
+        AffectedLang::Go => Some(GoScope {
+            files: go_files,
+            roots: None,
+        }),
+        AffectedLang::Auto => {
+            let roots = crate::affected_lang::go_roots(repo_root, all_files);
+            (!roots.is_empty()).then(|| GoScope {
+                files: crate::affected_lang::go_files_in_roots(
+                    repo_root, &go_files, all_files, &roots,
+                ),
+                roots: Some(roots),
+            })
         }
-        if !touches_go {
-            return Ok(AffectedResult::Packages(Vec::new()));
-        }
     }
+}
+
+/// `Some(crates)` when the Cargo analyzer should run: forced, or the repo has a crate, or the
+/// diff removes a real manifest (the last crate was deleted, which must still bail out).
+fn rust_scope(
+    repo_root: &Path,
+    all_files: &[PathBuf],
+    changed: &[ChangedFile],
+    lang: AffectedLang,
+) -> Option<Vec<crate::affected_rust::CrateDir>> {
+    if lang == AffectedLang::Go {
+        return None;
+    }
+    let crates = crate::affected_rust::load_crates(repo_root, all_files);
+    let present = !crates.is_empty() || crate::affected_rust::removes_manifest(changed);
+    (lang == AffectedLang::Rust || present).then_some(crates)
+}
+
+/// Go packages affected by `changed` within `scope`: reverse import closure of the changed
+/// packages, or a bail-out for a fully removed package.
+fn go_affected(
+    repo_root: &Path,
+    changed: &[ChangedFile],
+    scope: &GoScope,
+) -> Result<AffectedResult> {
     let model = arch_model::build_model_from_files(
-        &repo_root,
-        &go_files,
+        repo_root,
+        &scope.files,
         &PruneConfig {
             include_private: true,
         },
     )?;
 
     let index = PackageIndex::build(&model);
-    let mut seeds = resolve_changed_packages(&changed, &repo_root, &index);
+    let mut seeds = resolve_changed_packages(changed, repo_root, &index);
 
-    for entry in &changed {
+    for entry in changed {
         let old_path = match &entry.status {
             ChangeStatus::Deleted => Some(entry.path.clone()),
             ChangeStatus::Renamed { old } => Some(old.clone()),
             ChangeStatus::Added | ChangeStatus::Modified => None,
         };
-        // Go-only v1: a deleted/renamed-away non-`.go` file (a doc, a fixture, a
-        // config file) was never part of a Go package in the first place — treating
-        // it as a `PackageFullyRemoved` candidate would falsely bail out on, say, a
-        // deleted markdown file in a Go-free docs directory (`resolve_removed_path`
-        // finds no surviving `.go` file there because there never was one), turning
-        // an everyday doc edit into an unnecessary `__ALL__`.
-        let old_path = old_path.filter(|p| is_go_path(p));
+        // A deleted/renamed-away file that was never part of a Go package (a doc, a fixture, a
+        // `.go` file outside every module) must not read as a removed package: that would turn
+        // an everyday edit into an unnecessary `__ALL__`.
+        let old_path =
+            old_path.filter(|p| crate::affected_lang::go_path_in_roots(p, scope.roots.as_deref()));
         if let Some(old_path) = old_path {
-            match resolve_removed_path(&repo_root, &old_path, &index) {
+            match resolve_removed_path(repo_root, &old_path, &index) {
                 Some(key) => {
                     seeds.insert(key);
                 }
@@ -675,72 +713,9 @@ pub fn compute_affected_for(
     }
 
     let adjacency = build_reverse_adjacency(&model.import_edges);
-    let mut affected = reverse_bfs(&adjacency, &seeds);
-    if lang == AffectedLang::All {
-        match crate::affected_rust::affected_crates(&repo_root, &changed)? {
-            Ok(crates) => affected.extend(crates),
-            Err(reason) => return Ok(AffectedResult::BailOut(reason)),
-        }
-    }
-
-    Ok(AffectedResult::Packages(affected.into_iter().collect()))
-}
-
-/// Whether the repo is a Go project: a root `go.mod`/`go.work`, or a nested module (the model
-/// supports Go-in-subdir) that no Cargo manifest encloses. A `go.mod` under a Cargo crate dir is
-/// a fixture/example, so it doesn't count; `--lang go` forces the Go path regardless.
-fn repo_tracks_go_mod(repo_root: &Path, go_files: &[PathBuf]) -> bool {
-    if repo_root.join("go.mod").is_file() || repo_root.join("go.work").is_file() {
-        return true;
-    }
-    let encloses_cargo = |dir: &Path| {
-        dir.ancestors()
-            .take_while(|a| a.starts_with(repo_root))
-            .any(|a| {
-                is_crate_dir(repo_root, a) && (a != repo_root || under_fixture_dir(repo_root, dir))
-            })
-    };
-    go_files.iter().any(|f| {
-        let mut dir = f.parent();
-        while let Some(d) = dir.filter(|d| d.starts_with(repo_root)) {
-            if d.join("go.mod").is_file() {
-                return !encloses_cargo(d);
-            }
-            dir = d.parent();
-        }
-        false
-    })
-}
-
-/// Whether `dir` sits under a conventional fixture directory. A root-package crate encloses every
-/// subdir, so only these names mark a nested Go module there as a fixture rather than a real one.
-fn under_fixture_dir(repo_root: &Path, dir: &Path) -> bool {
-    const FIXTURE_DIRS: [&str; 6] = [
-        "tests", "examples", "benches", "testdata", "fixtures", "fuzz",
-    ];
-    dir.strip_prefix(repo_root).is_ok_and(|rel| {
-        rel.components()
-            .any(|c| FIXTURE_DIRS.iter().any(|f| c.as_os_str() == *f))
-    })
-}
-
-/// A dir holding a crate. A virtual-workspace root (`[workspace]` without `[package]`) is not a
-/// crate, so Go modules under it are real, not fixtures.
-fn is_crate_dir(repo_root: &Path, dir: &Path) -> bool {
-    let Ok(text) = std::fs::read_to_string(dir.join("Cargo.toml")) else {
-        return false;
-    };
-    dir != repo_root || text.contains("[package]")
-}
-
-/// Result for a repo with no Go project: only the Cargo crate graph applies.
-fn rust_only_result(repo_root: &Path, changed: &[ChangedFile]) -> Result<AffectedResult> {
-    Ok(
-        match crate::affected_rust::affected_crates(repo_root, changed)? {
-            Ok(crates) => AffectedResult::Packages(crates.into_iter().collect()),
-            Err(reason) => AffectedResult::BailOut(reason),
-        },
-    )
+    Ok(AffectedResult::Packages(
+        reverse_bfs(&adjacency, &seeds).into_iter().collect(),
+    ))
 }
 
 #[cfg(test)]
@@ -1334,29 +1309,6 @@ mod tests {
         }
     }
 
-    fn mixed_go_rust_fixture() -> (TempGitRepo, String) {
-        let repo = TempGitRepo::new("mixed-go-rust");
-        go_mod_fixture(&repo);
-        repo.write("cmd/m.go", "package main\n\nfunc main() {}\n");
-        repo.write("Cargo.toml", "[workspace]\nmembers = [\"core\", \"app\"]\n");
-        repo.write(
-            "core/Cargo.toml",
-            "[package]\nname = \"core\"\nversion = \"0.1.0\"\n",
-        );
-        repo.write("core/src/lib.rs", "pub fn f() {}\n");
-        repo.write(
-            "app/Cargo.toml",
-            "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\ncore = { path = \"../core\" }\n",
-        );
-        repo.write("app/src/lib.rs", "pub fn g() {}\n");
-        repo.commit_all("init");
-        let base = repo.head_sha();
-        repo.write("cmd/m.go", "package main\n\nfunc main() { println(1) }\n");
-        repo.write("core/src/lib.rs", "pub fn f() { let _ = 1; }\n");
-        repo.commit_all("edit both");
-        (repo, base)
-    }
-
     fn packages(result: AffectedResult) -> Vec<String> {
         match result {
             AffectedResult::Packages(p) => p,
@@ -1364,118 +1316,339 @@ mod tests {
         }
     }
 
+    fn crate_manifest(name: &str, deps: &str) -> String {
+        format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n\n[dependencies]\n{deps}")
+    }
+
+    /// Commits `files`, then `edits`, and returns `(repo, base)` with `base` = the first commit.
+    fn repo_with_edit(
+        name: &str,
+        files: &[(&str, &str)],
+        edits: &[(&str, &str)],
+    ) -> (TempGitRepo, String) {
+        let repo = TempGitRepo::new(name);
+        for (path, text) in files {
+            repo.write(path, text);
+        }
+        repo.commit_all("init");
+        let base = repo.head_sha();
+        for (path, text) in edits {
+            repo.write(path, text);
+        }
+        repo.commit_all("edit");
+        (repo, base)
+    }
+
+    fn run(repo: &TempGitRepo, base: &str, lang: AffectedLang) -> AffectedResult {
+        compute_affected_for(&repo.dir, base, &AffectedConfig::default(), lang).unwrap()
+    }
+
+    const GO_MOD: (&str, &str) = ("go.mod", "module example.com/app\n\ngo 1.21\n");
+    const GO_EDIT: (&str, &str) = ("cmd/m.go", "package main\n\nfunc main() { println(1) }\n");
+    const GO_SRC: (&str, &str) = ("cmd/m.go", "package main\n\nfunc main() {}\n");
+
     #[test]
-    fn lang_go_omits_cargo_crates_in_a_mixed_repo() {
-        let (repo, base) = mixed_go_rust_fixture();
-        let cfg = AffectedConfig::default();
-        let go = packages(compute_affected_for(&repo.dir, &base, &cfg, AffectedLang::Go).unwrap());
-        assert_eq!(go, vec!["example.com/app/cmd".to_string()]);
-        let rust =
-            packages(compute_affected_for(&repo.dir, &base, &cfg, AffectedLang::Rust).unwrap());
-        assert_eq!(rust, vec!["app".to_string(), "core".to_string()]);
-        let all =
-            packages(compute_affected_for(&repo.dir, &base, &cfg, AffectedLang::All).unwrap());
-        assert_eq!(all.len(), 3, "--lang all prints both: {all:?}");
-        let default = packages(compute_affected(&repo.dir, &base, &cfg).unwrap());
+    fn go_only_repo_reports_go_packages() {
+        let (repo, base) = repo_with_edit("go-only", &[GO_MOD, GO_SRC], &[GO_EDIT]);
+        let want = vec!["example.com/app/cmd".to_string()];
+        assert_eq!(packages(run(&repo, &base, AffectedLang::Auto)), want);
+    }
+
+    #[test]
+    fn rust_only_repo_reports_crates() {
+        let manifest = crate_manifest("solo", "");
+        let (repo, base) = repo_with_edit(
+            "rust-only",
+            &[("Cargo.toml", &manifest), ("src/lib.rs", "pub fn f() {}\n")],
+            &[("src/lib.rs", "pub fn f() { let _ = 1; }\n")],
+        );
         assert_eq!(
-            default,
-            vec!["example.com/app/cmd".to_string()],
-            "default must stay safe for `go test $(...)`"
+            packages(run(&repo, &base, AffectedLang::Auto)),
+            vec!["solo".to_string()]
         );
     }
 
     #[test]
-    fn auto_with_stray_go_file_and_nested_go_mod_but_no_root_go_mod_reports_crates() {
-        let repo = TempGitRepo::new("stray-go");
-        repo.write("examples/a.go", "package a\n");
-        repo.write("examples/go.mod", "module example.com/ex\n\ngo 1.21\n");
-        repo.write(
-            "Cargo.toml",
-            "[package]\nname = \"solo\"\nversion = \"0.1.0\"\n",
+    fn root_go_module_with_nested_crate_unions_both_languages() {
+        let manifest = crate_manifest("cli", "");
+        let (repo, base) = repo_with_edit(
+            "go-root-rust-nested",
+            &[
+                GO_MOD,
+                GO_SRC,
+                ("tools/cli/Cargo.toml", &manifest),
+                ("tools/cli/src/lib.rs", "pub fn f() {}\n"),
+            ],
+            &[
+                GO_EDIT,
+                ("tools/cli/src/lib.rs", "pub fn f() { let _ = 1; }\n"),
+            ],
         );
-        repo.write("src/lib.rs", "pub fn f() {}\n");
-        repo.commit_all("init");
-        let base = repo.head_sha();
-        repo.write("src/lib.rs", "pub fn f() { let _ = 1; }\n");
-        repo.commit_all("edit rust");
-        let got = packages(compute_affected(&repo.dir, &base, &AffectedConfig::default()).unwrap());
-        assert_eq!(got, vec!["solo".to_string()]);
+        assert_eq!(
+            packages(run(&repo, &base, AffectedLang::Auto)),
+            vec!["cli".to_string(), "example.com/app/cmd".to_string()]
+        );
     }
 
     #[test]
-    fn auto_with_stray_go_file_in_diff_and_no_go_mod_still_reports_crates() {
-        let repo = TempGitRepo::new("stray-go-touched");
-        repo.write("examples/a.go", "package a\n");
-        repo.write(
-            "Cargo.toml",
-            "[package]\nname = \"solo\"\nversion = \"0.1.0\"\n",
+    fn rust_only_diff_in_a_go_and_rust_repo_still_reports_the_crate() {
+        let manifest = crate_manifest("cli", "");
+        let (repo, base) = repo_with_edit(
+            "rust-diff-in-mixed",
+            &[
+                GO_MOD,
+                GO_SRC,
+                ("cli/Cargo.toml", &manifest),
+                ("cli/src/lib.rs", "pub fn f() {}\n"),
+            ],
+            &[("cli/src/lib.rs", "pub fn f() { let _ = 1; }\n")],
         );
-        repo.write("src/lib.rs", "pub fn f() {}\n");
-        repo.commit_all("init");
-        let base = repo.head_sha();
-        repo.write("src/lib.rs", "pub fn f() { let _ = 1; }\n");
-        repo.write("examples/a.go", "package a\n\nvar X = 1\n");
-        repo.commit_all("edit both");
-        let got = packages(compute_affected(&repo.dir, &base, &AffectedConfig::default()).unwrap());
-        assert_eq!(got, vec!["solo".to_string()]);
+        assert_eq!(
+            packages(run(&repo, &base, AffectedLang::Auto)),
+            vec!["cli".to_string()]
+        );
     }
 
     #[test]
-    fn auto_with_go_service_under_virtual_workspace_root_reports_go_packages() {
-        let repo = TempGitRepo::new("ws-root-go");
-        repo.write("Cargo.toml", "[workspace]\nmembers = [\"core\"]\n");
-        repo.write(
-            "core/Cargo.toml",
-            "[package]\nname = \"core\"\nversion = \"0.1.0\"\n",
+    fn root_cargo_workspace_with_nested_go_module_unions_both_languages() {
+        let core = crate_manifest("core", "");
+        let (repo, base) = repo_with_edit(
+            "rust-root-go-nested",
+            &[
+                ("Cargo.toml", "[workspace]\nmembers = [\"core\"]\n"),
+                ("core/Cargo.toml", &core),
+                ("core/src/lib.rs", "pub fn f() {}\n"),
+                ("server/go.mod", "module example.com/srv\n\ngo 1.21\n"),
+                ("server/main.go", "package main\n"),
+            ],
+            &[
+                ("core/src/lib.rs", "pub fn f() { let _ = 1; }\n"),
+                ("server/main.go", "package main\n\nvar X = 1\n"),
+            ],
         );
-        repo.write("core/src/lib.rs", "pub fn f() {}\n");
-        repo.write("server/go.mod", "module example.com/srv\n\ngo 1.21\n");
-        repo.write("server/main.go", "package main\n");
-        repo.commit_all("init");
-        let base = repo.head_sha();
-        repo.write("server/main.go", "package main\n\nvar X = 1\n");
-        repo.commit_all("edit go");
-        let got = packages(compute_affected(&repo.dir, &base, &AffectedConfig::default()).unwrap());
-        assert_eq!(got, vec!["example.com/srv".to_string()]);
+        assert_eq!(
+            packages(run(&repo, &base, AffectedLang::Auto)),
+            vec!["core".to_string(), "example.com/srv".to_string()]
+        );
     }
 
     #[test]
-    fn auto_with_nested_go_module_and_rust_only_diff_prints_no_crate_names() {
-        let repo = TempGitRepo::new("nested-go-rust-diff");
-        repo.write("server/go.mod", "module example.com/srv\n\ngo 1.21\n");
-        repo.write("server/m.go", "package server\n");
-        repo.write(
-            "cli/Cargo.toml",
-            "[package]\nname = \"cli\"\nversion = \"0.1.0\"\n",
+    fn root_package_crate_with_nested_go_module_unions_both_languages() {
+        // A non-Rust file under a crate dir seeds that crate (it may be an `include_str!` fixture),
+        // so the root crate is reported alongside the Go package.
+        let app = crate_manifest("app", "");
+        let (repo, base) = repo_with_edit(
+            "rust-pkg-go-nested",
+            &[
+                ("Cargo.toml", &app),
+                ("src/lib.rs", "pub fn f() {}\n"),
+                ("server/go.mod", "module example.com/srv\n\ngo 1.21\n"),
+                ("server/main.go", "package main\n"),
+            ],
+            &[("server/main.go", "package main\n\nvar X = 1\n")],
         );
-        repo.write("cli/src/lib.rs", "pub fn f() {}\n");
-        repo.commit_all("init");
-        let base = repo.head_sha();
-        repo.write("cli/src/lib.rs", "pub fn f() { let _ = 1; }\n");
-        repo.commit_all("edit rust");
-        let cfg = AffectedConfig::default();
-        let got = packages(compute_affected(&repo.dir, &base, &cfg).unwrap());
+        assert_eq!(
+            packages(run(&repo, &base, AffectedLang::Auto)),
+            vec!["app".to_string(), "example.com/srv".to_string()]
+        );
+    }
+
+    #[test]
+    fn fixture_manifests_under_testdata_do_not_make_a_language_present() {
+        let fx = crate_manifest("fx", "");
+        let (repo, base) = repo_with_edit(
+            "testdata-go-fixtures",
+            &[
+                ("testdata/fx/Cargo.toml", &fx),
+                ("testdata/fx/src/lib.rs", "pub fn f() {}\n"),
+                ("testdata/m/go.mod", "module example.com/m\n\ngo 1.21\n"),
+                ("testdata/m/m.go", "package m\n"),
+                ("README.md", "hi\n"),
+            ],
+            &[
+                ("testdata/fx/src/lib.rs", "pub fn f() { let _ = 1; }\n"),
+                ("testdata/m/m.go", "package m\n\nvar X = 1\n"),
+            ],
+        );
+        assert_eq!(
+            packages(run(&repo, &base, AffectedLang::Auto)),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn testdata_fixtures_inside_a_real_project_are_not_extra_roots() {
+        let fx = crate_manifest("fx", "");
+        let (repo, base) = repo_with_edit(
+            "testdata-in-go",
+            &[
+                GO_MOD,
+                GO_SRC,
+                ("testdata/fx/Cargo.toml", &fx),
+                ("testdata/fx/src/lib.rs", "pub fn f() {}\n"),
+            ],
+            &[
+                GO_EDIT,
+                ("testdata/fx/src/lib.rs", "pub fn f() { let _ = 1; }\n"),
+            ],
+        );
+        assert_eq!(
+            packages(run(&repo, &base, AffectedLang::Auto)),
+            vec!["example.com/app/cmd".to_string()]
+        );
+        repo.write("x", "");
+        std::fs::remove_file(repo.dir.join("testdata/fx/Cargo.toml")).unwrap();
+        repo.commit_all("drop fixture manifest");
         assert!(
-            got.is_empty(),
-            "go test $(...) must not get crate names: {got:?}"
+            matches!(
+                run(&repo, &base, AffectedLang::Auto),
+                AffectedResult::Packages(_)
+            ),
+            "deleting a fixture manifest must not read as a removed package"
         );
     }
 
     #[test]
-    fn auto_with_go_service_under_root_package_crate_reports_go_packages() {
-        let repo = TempGitRepo::new("root-pkg-go");
-        repo.write(
-            "Cargo.toml",
-            "[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    fn stray_go_file_without_a_module_does_not_make_go_present() {
+        let manifest = crate_manifest("solo", "");
+        let (repo, base) = repo_with_edit(
+            "stray-go",
+            &[
+                ("Cargo.toml", &manifest),
+                ("src/lib.rs", "pub fn f() {}\n"),
+                ("examples/a.go", "package a\n"),
+            ],
+            &[
+                ("src/lib.rs", "pub fn f() { let _ = 1; }\n"),
+                ("examples/a.go", "package a\n\nvar X = 1\n"),
+            ],
         );
-        repo.write("src/lib.rs", "pub fn f() {}\n");
-        repo.write("server/go.mod", "module example.com/srv\n\ngo 1.21\n");
-        repo.write("server/main.go", "package main\n");
+        assert_eq!(
+            packages(run(&repo, &base, AffectedLang::Auto)),
+            vec!["solo".to_string()]
+        );
+    }
+
+    #[test]
+    fn vendored_manifests_are_invisible() {
+        let (repo, base) = repo_with_edit(
+            "vendored",
+            &[
+                GO_MOD,
+                GO_SRC,
+                ("vendor/x/Cargo.toml", &crate_manifest("vend", "")),
+                ("vendor/x/src/lib.rs", "pub fn f() {}\n"),
+            ],
+            &[
+                GO_EDIT,
+                ("vendor/x/src/lib.rs", "pub fn f() { let _ = 1; }\n"),
+            ],
+        );
+        assert_eq!(
+            packages(run(&repo, &base, AffectedLang::Auto)),
+            vec!["example.com/app/cmd".to_string()]
+        );
+    }
+
+    #[test]
+    fn repo_with_no_manifests_reports_nothing_and_does_not_bail() {
+        let (repo, base) = repo_with_edit(
+            "no-manifests",
+            &[("README.md", "a\n"), ("scripts/x.py", "print(1)\n")],
+            &[("README.md", "b\n"), ("scripts/x.py", "print(2)\n")],
+        );
+        assert_eq!(
+            packages(run(&repo, &base, AffectedLang::Auto)),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn lang_override_forces_a_single_language() {
+        let manifest = crate_manifest("cli", "");
+        let (repo, base) = repo_with_edit(
+            "lang-override",
+            &[
+                GO_MOD,
+                GO_SRC,
+                ("cli/Cargo.toml", &manifest),
+                ("cli/src/lib.rs", "pub fn f() {}\n"),
+            ],
+            &[GO_EDIT, ("cli/src/lib.rs", "pub fn f() { let _ = 1; }\n")],
+        );
+        assert_eq!(
+            packages(run(&repo, &base, AffectedLang::Go)),
+            vec!["example.com/app/cmd".to_string()]
+        );
+        assert_eq!(
+            packages(run(&repo, &base, AffectedLang::Rust)),
+            vec!["cli".to_string()]
+        );
+        assert_eq!(packages(run(&repo, &base, AffectedLang::Auto)).len(), 2);
+    }
+
+    #[test]
+    fn forced_go_still_models_a_go_file_with_no_module() {
+        let (repo, base) = repo_with_edit(
+            "forced-go-no-mod",
+            &[("a/a.go", "package a\n")],
+            &[("a/a.go", "package a\n\nvar X = 1\n")],
+        );
+        assert_eq!(
+            packages(run(&repo, &base, AffectedLang::Auto)),
+            Vec::<String>::new()
+        );
+        assert_eq!(packages(run(&repo, &base, AffectedLang::Go)).len(), 1);
+    }
+
+    #[test]
+    fn a_bail_out_from_either_language_makes_the_merged_result_a_bail_out() {
+        let manifest = crate_manifest("cli", "");
+        let files = [
+            GO_MOD,
+            GO_SRC,
+            ("cli/Cargo.toml", &manifest),
+            ("cli/src/lib.rs", "pub fn f() {}\n"),
+        ];
+        let (repo, base) =
+            repo_with_edit("bail-rust", &files, &[GO_EDIT, ("Cargo.lock", "# lock\n")]);
+        assert!(matches!(
+            run(&repo, &base, AffectedLang::Auto),
+            AffectedResult::BailOut(_)
+        ));
+        let (repo, base) = repo_with_edit(
+            "bail-go",
+            &files,
+            &[
+                ("cli/src/lib.rs", "pub fn f() { let _ = 1; }\n"),
+                ("go.mod", "module example.com/app\n\ngo 1.22\n"),
+            ],
+        );
+        assert!(matches!(
+            run(&repo, &base, AffectedLang::Auto),
+            AffectedResult::BailOut(_)
+        ));
+    }
+
+    #[test]
+    fn deleting_the_last_crate_in_a_go_repo_bails_out() {
+        let manifest = crate_manifest("cli", "");
+        let repo = TempGitRepo::new("last-crate");
+        for (p, t) in [
+            GO_MOD,
+            GO_SRC,
+            ("cli/Cargo.toml", &manifest),
+            ("cli/src/lib.rs", "pub fn f() {}\n"),
+        ] {
+            repo.write(p, t);
+        }
         repo.commit_all("init");
         let base = repo.head_sha();
-        repo.write("server/main.go", "package main\n\nvar X = 1\n");
-        repo.commit_all("edit go");
-        let got = packages(compute_affected(&repo.dir, &base, &AffectedConfig::default()).unwrap());
-        assert_eq!(got, vec!["example.com/srv".to_string()]);
+        std::fs::remove_dir_all(repo.dir.join("cli")).unwrap();
+        repo.commit_all("rm crate");
+        assert!(matches!(
+            run(&repo, &base, AffectedLang::Auto),
+            AffectedResult::BailOut(_)
+        ));
     }
 }

@@ -86,6 +86,11 @@ fn affected_subcommand_help_lists_path_and_base_flags_and_the_ci_wrapper_guard()
     assert!(stdout.contains("--base <BASE>"), "got: {stdout}");
     assert!(stdout.contains("--path <PATH>"), "got: {stdout}");
     assert!(stdout.contains("[ -z \"$PKGS\" ]"), "got: {stdout}");
+    assert!(stdout.contains("--lang <LANG>"), "got: {stdout}");
+    assert!(
+        stdout.contains("[possible values: auto, go, rust]"),
+        "got: {stdout}"
+    );
 }
 
 #[test]
@@ -394,4 +399,67 @@ fn affected_cli_rust_legacy_cargo_config_bails_out() {
     );
     let (_, stdout, _) = repo.run_affected(&base);
     assert_eq!(stdout, "__ALL__\n");
+}
+
+impl TempRepo {
+    fn run_affected_lang(&self, base: &str, lang: &str) -> String {
+        let output = Command::new(env!("CARGO_BIN_EXE_kibitzer"))
+            .args([
+                "architecture",
+                "affected",
+                "--path",
+                self.dir.to_str().unwrap(),
+                "--base",
+                base,
+                "--lang",
+                lang,
+            ])
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&output.stdout).to_string()
+    }
+}
+
+#[test]
+fn affected_cli_auto_prints_the_union_of_every_detected_language_and_lang_forces_one() {
+    let repo = TempRepo::new("union");
+    repo.write("go.mod", "module example.com/app\n\ngo 1.21\n");
+    repo.write("cmd/m.go", "package main\n\nfunc main() {}\n");
+    repo.write(
+        "tools/cli/Cargo.toml",
+        "[package]\nname = \"cli\"\nversion = \"0.1.0\"\n",
+    );
+    repo.write("tools/cli/src/lib.rs", "pub fn f() {}\n");
+    repo.commit_all("init");
+    let base = repo.head_sha();
+    repo.write("cmd/m.go", "package main\n\nfunc main() { println(1) }\n");
+    repo.write("tools/cli/src/lib.rs", "pub fn f() { let _ = 1; }\n");
+    repo.commit_all("edit both");
+
+    let (code, stdout, _) = repo.run_affected(&base);
+    assert_eq!(code, 0);
+    assert_eq!(stdout, "cli\nexample.com/app/cmd\n");
+    assert_eq!(repo.run_affected_lang(&base, "go"), "example.com/app/cmd\n");
+    assert_eq!(repo.run_affected_lang(&base, "rust"), "cli\n");
+    assert_eq!(repo.run_affected_lang(&base, "auto"), stdout);
+}
+
+#[test]
+fn affected_cli_ignores_manifests_under_testdata() {
+    let repo = TempRepo::new("testdata");
+    repo.write("go.mod", "module example.com/app\n\ngo 1.21\n");
+    repo.write("a/a.go", "package a\n");
+    repo.write(
+        "testdata/fx/Cargo.toml",
+        "[package]\nname = \"fx\"\nversion = \"0.1.0\"\n",
+    );
+    repo.write("testdata/fx/src/lib.rs", "pub fn f() {}\n");
+    repo.commit_all("init");
+    let base = repo.head_sha();
+    repo.write("testdata/fx/src/lib.rs", "pub fn f() { let _ = 1; }\n");
+
+    let (code, stdout, stderr) = repo.run_affected(&base);
+    assert_eq!(code, 0);
+    assert_eq!(stdout, "");
+    assert!(stderr.contains("AFFECTED: 0 packages"), "got: {stderr}");
 }

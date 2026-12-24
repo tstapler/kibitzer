@@ -1,5 +1,6 @@
 mod accepted_findings;
 mod affected;
+mod affected_lang;
 mod affected_rust;
 mod api_compat;
 mod arch_assemble;
@@ -425,8 +426,9 @@ enum ArchitectureAction {
     /// safely narrowed. IMPORTANT: guard callers with `[ -z "$PKGS" ] && exit 0`
     /// before passing output to `go test $PKGS` — an unguarded empty result silently
     /// becomes `go test` with no args, which runs whatever package `cwd` resolves to
-    /// instead of skipping. The default prints Go packages when the repo has Go and Cargo
-    /// crates only when it has none; `--lang all` mixes both (which `go test` rejects).
+    /// instead of skipping. The default analyzes every language the repo has (Go from
+    /// `go.mod`/`go.work`, Rust from `Cargo.toml`, at any depth) and prints the union; pass
+    /// `--lang go` or `--lang rust` to feed a single toolchain.
     Affected {
         /// Any path inside the repo to analyze (the repo root or a subdirectory).
         #[arg(long, default_value = ".")]
@@ -434,9 +436,8 @@ enum ArchitectureAction {
         /// The base ref (branch, tag, or SHA) to diff the working tree against.
         #[arg(long)]
         base: String,
-        /// Which packages to print: `auto` (default; Go packages when the repo has Go,
-        /// else Cargo crates), `go`, `rust` (crate names for `cargo test -p`) or `all` (both,
-        /// one per line).
+        /// Which languages to analyze: `auto` (default; every language with a manifest in the
+        /// repo, results merged), `go`, or `rust` (crate names for `cargo test -p`).
         #[arg(long, value_enum, default_value_t = affected::AffectedLang::Auto)]
         lang: affected::AffectedLang,
     },

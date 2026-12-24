@@ -779,12 +779,17 @@ nothing. A shallow clone has no churn to rank.
 config and is available by default. For Rust it maps changed files inside a crate directory (`.rs`, `Cargo.toml`, and
 fixtures such as `.json`/`.sql` read by `include_str!`) to Cargo crates, closes over reverse dependencies between workspace crates (read from each
 `Cargo.toml`, including `[dev-dependencies]`, `[build-dependencies]` and `package = "..."`
-renames), and prints one crate name per line, ready for `cargo test -p <crate>`. Go packages
-print as before: the default (`--lang auto`) prints Go packages when the repo has Go and crates
-only when it has none, so an existing `go test $(...)` pipeline is unchanged. In a repo with both,
-`--lang rust` selects only crates and `--lang all` prints both. It bails out with `__ALL__` when a changed file
+renames), and prints one crate name per line, ready for `cargo test -p <crate>`.
+Language selection is manifest-based, never guessed from stray source files. `--lang auto` (the
+default) detects every language present (Go: a `go.mod` or `go.work`; Rust: a `Cargo.toml` crate,
+at any depth), runs each one's analyzer over its own roots (a nested module or crate is a root), and
+prints the union, sorted and deduplicated. Manifests under `.gitignore`d paths, `vendor/`,
+`node_modules/`, `target/` and the other batch-scan skip dirs, or under `testdata/`, never count. If
+either analyzer bails out, the merged result is `__ALL__`. A repo with both Go and Cargo manifests
+therefore prints Go packages and crate names together: pass `--lang go` (or `--lang rust`) to feed a
+single toolchain such as `go test`. It bails out with `__ALL__` when a changed file
 is a `Cargo.lock`, `rust-toolchain(.toml)`, `.cargo/config(.toml)`, or a manifest declaring
-`[workspace]`, and when a workspace crate's manifest was deleted. A `Cargo.toml` nested inside another crate that no workspace lists in `members` (or reaches by `path` dependency) is treated as a test fixture: its files belong to the enclosing crate, and deleting it is not a removed package. `affected.extra_bail_out_globs` extends
+`[workspace]`, and when a workspace crate's manifest was deleted. A `Cargo.toml` nested inside another crate that no workspace lists in `members` (or reaches by `path` dependency) is treated as a test fixture: its files belong to the enclosing crate, and deleting it is not a removed package. A non-Rust file under a crate directory (including a nested Go module under a root-package crate) also seeds that crate. `affected.extra_bail_out_globs` extends
 the list. On the last 60 non-merge ripgrep commits (`3fce3b5`), 46 touched Rust or Cargo
 files: 22 bailed out (all on `Cargo.lock` or the workspace manifest), and the other 24 matched a
 `cargo metadata` reverse-dependency oracle, with `fuzz` (outside the workspace, depends on

@@ -9,8 +9,6 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result};
-
 use crate::affected::{BailOutReason, ChangeStatus, ChangedFile};
 
 /// What one `Cargo.toml` declares.
@@ -251,43 +249,26 @@ fn norm(name: &str) -> String {
 }
 
 /// A crate directory (repo-relative) with its parsed manifest.
-struct CrateDir {
+pub(crate) struct CrateDir {
     dir: PathBuf,
     manifest: Manifest,
 }
 
-fn discover_crates(repo_root: &Path) -> Result<Vec<CrateDir>> {
-    let mut command = crate::git_cmd::git_command(repo_root);
-    command.args([
-        "ls-files",
-        "-z",
-        "--cached",
-        "--others",
-        "--exclude-standard",
-        "--",
-        "Cargo.toml",
-        "**/Cargo.toml",
-    ]);
-    let output = crate::git_cmd::bounded_output(command, std::time::Duration::from_secs(30))
-        .context("failed to run git ls-files for Cargo.toml")?;
-    let listing = String::from_utf8_lossy(&output.stdout).into_owned();
+/// Crates under `repo_root`, from every `Cargo.toml` among `files` (the shared walk, so
+/// `.gitignore`, `SKIP_DIRS` and `testdata/` are honoured the same way as for Go).
+pub(crate) fn load_crates(repo_root: &Path, files: &[PathBuf]) -> Vec<CrateDir> {
     let mut crates = Vec::new();
-    for rel in listing.split('\0').filter(|s| !s.is_empty()) {
-        let path = repo_root.join(rel);
+    for dir in crate::affected_lang::manifest_dirs(repo_root, files, &["Cargo.toml"]) {
         // A file listed by git but deleted in the working tree is not a crate any more.
-        let Ok(text) = std::fs::read_to_string(&path) else {
+        let Ok(text) = std::fs::read_to_string(repo_root.join(&dir).join("Cargo.toml")) else {
             continue;
         };
-        let dir = Path::new(rel)
-            .parent()
-            .unwrap_or(Path::new(""))
-            .to_path_buf();
         crates.push(CrateDir {
             dir,
             manifest: parse_manifest(&text),
         });
     }
-    Ok(workspace_members(crates))
+    workspace_members(crates)
 }
 
 /// Lexically resolves `.`/`..` so a `path = "../core"` dependency compares with a crate dir.
@@ -415,6 +396,9 @@ fn seed_for(
         // Fixtures read via `include_str!`/tests (json, sql, proto) still belong to the crate.
         return Ok(owner.and_then(|c| c.manifest.package.clone()));
     }
+    if is_manifest(path) && crate::affected_lang::in_ignored_dir(path) {
+        return Ok(owner.and_then(|c| c.manifest.package.clone()));
+    }
     let own_manifest =
         owner.filter(|c| is_manifest(path) && c.dir == path.parent().unwrap_or(Path::new("")));
     if own_manifest.is_some_and(|c| c.manifest.has_workspace) {
@@ -489,26 +473,42 @@ fn close_over_dependents(crates: &[CrateDir], seeds: BTreeSet<String>) -> BTreeS
     visited
 }
 
+/// Whether the diff removes a real (non-fixture) `Cargo.toml`: a Rust project existed at `base`
+/// even if no crate survives in the working tree.
+pub(crate) fn removes_manifest(changed: &[ChangedFile]) -> bool {
+    changed
+        .iter()
+        .flat_map(touched_paths)
+        .any(|(p, removed)| removed && is_manifest(p) && !crate::affected_lang::in_ignored_dir(p))
+}
+
+/// Affected crate names among `crates`, or a bail-out when the diff cannot be narrowed.
+pub(crate) fn affected_in(
+    crates: &[CrateDir],
+    changed: &[ChangedFile],
+) -> std::result::Result<BTreeSet<String>, BailOutReason> {
+    let mut seeds = BTreeSet::new();
+    for (path, removed) in changed.iter().flat_map(touched_paths) {
+        if let Some(name) = seed_for(crates, path, removed)? {
+            seeds.insert(name);
+        }
+    }
+    Ok(close_over_dependents(crates, seeds))
+}
+
 /// Affected crate names, or a bail-out when the diff cannot be narrowed.
+#[cfg(test)]
 pub(crate) fn affected_crates(
     repo_root: &Path,
     changed: &[ChangedFile],
-) -> Result<std::result::Result<BTreeSet<String>, BailOutReason>> {
+) -> anyhow::Result<std::result::Result<BTreeSet<String>, BailOutReason>> {
+    use anyhow::Context;
     if changed.is_empty() {
         return Ok(Ok(BTreeSet::new()));
     }
-    let crates = discover_crates(repo_root)?;
-    let mut seeds = BTreeSet::new();
-    for (path, removed) in changed.iter().flat_map(touched_paths) {
-        match seed_for(&crates, path, removed) {
-            Ok(Some(name)) => {
-                seeds.insert(name);
-            }
-            Ok(None) => {}
-            Err(bail) => return Ok(Err(bail)),
-        }
-    }
-    Ok(Ok(close_over_dependents(&crates, seeds)))
+    let files = crate::check::walk_and_collect_files(repo_root)
+        .with_context(|| format!("walking {}", repo_root.display()))?;
+    Ok(affected_in(&load_crates(repo_root, &files), changed))
 }
 
 #[cfg(test)]

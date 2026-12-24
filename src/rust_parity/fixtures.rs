@@ -570,6 +570,7 @@ fn affected() -> usize {
         Ok(Ok(crates)) if crates.iter().map(String::as_str).eq(["app", "core-lib"]) => crates.len(),
         _ => 0,
     }
+}
 
 /// Edits in a real Rust split plan: the child module file plus the rewritten original.
 fn split_refactor_ops() -> usize {

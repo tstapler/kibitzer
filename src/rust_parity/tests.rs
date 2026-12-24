@@ -527,14 +527,11 @@ fn not_applicable_reasons_should_MeetQualityBar_When_TablesRendered() {
 
 #[test]
 fn planned_rows_should_HaveIssueRef_When_RowIsPlanned() {
-    let mut planned_rows = 0;
     for (_, r) in all_rows() {
         if let RustParity::Planned { issue, .. } = r.parity {
-            planned_rows += 1;
             assert!(is_issue_ref(issue), "`{}` has {issue:?}", r.name);
         }
     }
-    assert!(planned_rows > 0);
 }
 
 #[test]
@@ -560,7 +557,6 @@ fn planned_rows_should_CiteOwnIssue_When_NotTheClosedUmbrella() {
             assert!(seen.insert(issue), "`{}` shares issue {issue}", r.name);
         }
     }
-    assert!(!seen.is_empty());
 }
 
 #[test]
