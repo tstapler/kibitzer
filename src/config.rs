@@ -1118,6 +1118,7 @@ fn rust_checks() -> Vec<Check> {
         whole_repo_check("remove-setting-method-rust", "remove-setting-method-rust"),
         whole_repo_check("remove-middle-man-rust", "remove-middle-man-rust"),
         whole_repo_check("isp-fat-interface-rust", "isp-fat-interface-rust"),
+        whole_repo_check("pull-up-method-rust", "pull-up-method-rust"),
         // On by default after the hand-built evidence in
         // docs/single-call-site-delegation-false-positives.md.
         Check {

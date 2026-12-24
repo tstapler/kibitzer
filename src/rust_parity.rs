@@ -139,6 +139,7 @@ pub static DEFAULT_PARITY: &[ParityRow] = &[
     supported("isp-fat-interface-rust", Reach::ScopeGlob),
     supported("feature-envy-rust", Reach::ScopeGlob),
     supported("remove-middle-man-rust", Reach::ScopeGlob),
+    supported("pull-up-method-rust", Reach::ScopeGlob),
     supported("single-call-site-delegation-rust", Reach::ScopeGlob),
     supported("api-compat-rust", Reach::ScopeGlob),
     other_language("api-compat-go", API_COMPAT_OTHER),
@@ -173,7 +174,7 @@ pub static DEFAULT_PARITY: &[ParityRow] = &[
         "Trait methods cannot be pushed down into implementors the way class methods move to subclasses.",
     ),
     not_applicable("push-down-field", NO_INHERITANCE),
-    supported("pull-up-method", Reach::OptIn("pull-up-method-rust")).rust("pull-up-method-rust"),
+    supported("pull-up-method", Reach::Sibling("pull-up-method-rust")).rust("pull-up-method-rust"),
     not_applicable("pull-up-constructor-body", NO_INHERITANCE),
     not_applicable("pull-up-field", NO_INHERITANCE),
     not_applicable(
@@ -379,7 +380,6 @@ pub static NON_DEFAULT_PARITY: &[ParityRow] = &[
         "parameter-object-rust",
         Reach::OptIn("parameter-object-rust"),
     ),
-    supported("pull-up-method-rust", Reach::OptIn("pull-up-method-rust")),
     supported(
         "isp-fat-interface",
         Reach::Sibling("isp-fat-interface-rust"),
