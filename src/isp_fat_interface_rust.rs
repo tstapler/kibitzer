@@ -180,6 +180,8 @@ fn collect_usage<'t>(
     for t in traits {
         by_name.entry(t.name.as_str()).or_default().push(t);
     }
+    let all_traits = all_trait_ids(model);
+    let local_segments = local_path_segments(model);
     let mut usage: HashMap<&str, Vec<usize>> = HashMap::new();
     let fns = group_by_file(model, |s| {
         matches!(s.kind, SymbolKind::Function | SymbolKind::Method)
@@ -189,6 +191,7 @@ fn collect_usage<'t>(
             continue;
         };
         let index = index_items(tree.root_node(), &source);
+        let external = external_imports(tree.root_node(), &source, &local_segments);
         for (sym, pkg_prefix) in syms {
             let Some(func) = index.get(&(false, sym.line, sym.name.as_str())) else {
                 continue;
@@ -201,7 +204,10 @@ fn collect_usage<'t>(
                     continue;
                 };
                 for tn in trait_names {
-                    if let Some(t) = resolve(&by_name, &tn, &pkg_prefix)
+                    let Some(bare) = local_trait_name(&tn, &external, &local_segments) else {
+                        continue;
+                    };
+                    if let Some(t) = resolve(&by_name, &all_traits, bare, &pkg_prefix)
                         && let Some(used) = methods_reached(&calls, t)
                     {
                         usage.entry(t.id.as_str()).or_default().push(used);
@@ -227,17 +233,156 @@ fn methods_reached(calls: &ParamCalls, t: &TraitCandidate) -> Option<usize> {
     (used > 0).then_some(used)
 }
 
-/// Same module directory first, otherwise only an unambiguous crate-wide name.
+/// Ids of every Rust trait by name, candidates or not: a same-named small trait makes a
+/// bare name ambiguous even though it is never reported.
+fn all_trait_ids(model: &ArchModel) -> HashMap<&str, Vec<&str>> {
+    let mut out: HashMap<&str, Vec<&str>> = HashMap::new();
+    for pkg in model.packages.values() {
+        for sym in &pkg.symbols {
+            if sym.kind == SymbolKind::Interface && is_rust_file(&sym.file) {
+                out.entry(sym.name.as_str())
+                    .or_default()
+                    .push(sym.id.as_str());
+            }
+        }
+    }
+    out
+}
+
+/// Module and file-stem names the repo defines, so `use store::Store` is not mistaken for
+/// an external crate.
+fn local_path_segments(model: &ArchModel) -> HashSet<String> {
+    let mut out: HashSet<String> = ["crate", "self", "super"].map(String::from).into();
+    for pkg in model.packages.values() {
+        out.extend(
+            pkg.path
+                .split(|c: char| !(c.is_alphanumeric() || c == '_'))
+                .filter(|s| !s.is_empty())
+                .map(String::from),
+        );
+        for sym in &pkg.symbols {
+            if let Some(stem) = sym.file.file_stem().and_then(|s| s.to_str()) {
+                out.insert(stem.to_string());
+            }
+        }
+    }
+    out
+}
+
+/// Names `use` declarations bind from a path whose first segment is not local to the repo.
+fn external_imports(root: Node, source: &str, local: &HashSet<String>) -> HashSet<String> {
+    let mut out = HashSet::new();
+    let mut stack = vec![root];
+    while let Some(node) = stack.pop() {
+        if RustKind::of(node) == RustKind::UseDeclaration {
+            if let Some(arg) = node.child_by_field_name("argument") {
+                use_bindings(arg, source, None, local, &mut out);
+            }
+        } else {
+            let mut cursor = node.walk();
+            stack.extend(node.children(&mut cursor));
+        }
+    }
+    out
+}
+
+fn first_segment(path: &str) -> &str {
+    path.split("::").next().unwrap_or(path).trim()
+}
+
+fn use_bindings(
+    node: Node,
+    source: &str,
+    first: Option<&str>,
+    local: &HashSet<String>,
+    out: &mut HashSet<String>,
+) {
+    let mut bind = |first: &str, name: &str| {
+        if !local.contains(first) {
+            out.insert(name.to_string());
+        }
+    };
+    match node.kind() {
+        "scoped_identifier" => {
+            let full = text(node, source);
+            if let Some(name) = node.child_by_field_name("name") {
+                bind(
+                    first.unwrap_or_else(|| first_segment(full)),
+                    text(name, source),
+                );
+            }
+        }
+        "identifier" | "type_identifier" => {
+            let name = text(node, source);
+            bind(first.unwrap_or(name), name);
+        }
+        "use_as_clause" => {
+            let (path, alias) = (
+                node.child_by_field_name("path"),
+                node.child_by_field_name("alias"),
+            );
+            if let (Some(path), Some(alias)) = (path, alias) {
+                let full = text(path, source);
+                bind(
+                    first.unwrap_or_else(|| first_segment(full)),
+                    text(alias, source),
+                );
+            }
+        }
+        "scoped_use_list" => {
+            if let (Some(path), Some(list)) = (
+                node.child_by_field_name("path"),
+                node.child_by_field_name("list"),
+            ) {
+                let seg = first.unwrap_or_else(|| first_segment(text(path, source)));
+                use_bindings(list, source, Some(seg), local, out);
+            }
+        }
+        "use_list" => {
+            let mut cursor = node.walk();
+            for c in node.named_children(&mut cursor) {
+                use_bindings(c, source, first, local, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// The bare trait name when `written` can refer to a trait of this repo, `None` for a path
+/// rooted outside it (`tower::Handler`) or a name a `use` imports from outside it.
+fn local_trait_name<'n>(
+    written: &'n str,
+    external: &HashSet<String>,
+    local: &HashSet<String>,
+) -> Option<&'n str> {
+    match written.rsplit_once("::") {
+        Some((path, name)) => local.contains(first_segment(path)).then_some(name),
+        None => (!external.contains(written)).then_some(written),
+    }
+}
+
+/// Same module directory first, otherwise only a crate-wide name no other trait shares.
+/// Same-named non-candidate traits count toward ambiguity: without type resolution the
+/// consumer may mean either one.
 fn resolve<'a>(
     by_name: &HashMap<&str, Vec<&'a TraitCandidate>>,
+    all_traits: &HashMap<&str, Vec<&str>>,
     name: &str,
     pkg_prefix: &str,
 ) -> Option<&'a TraitCandidate> {
     let candidates = by_name.get(name)?;
-    if let Some(local) = candidates.iter().find(|t| t.id.starts_with(pkg_prefix)) {
-        return Some(local);
+    let same_named = all_traits.get(name).map_or(0, Vec::len);
+    let in_pkg = all_traits.get(name).map_or(0, |ids| {
+        ids.iter().filter(|id| id.starts_with(pkg_prefix)).count()
+    });
+    match in_pkg {
+        0 => (same_named == 1 && candidates.len() == 1).then(|| candidates[0]),
+        1 => candidates
+            .iter()
+            .find(|t| t.id.starts_with(pkg_prefix))
+            .copied(),
+        _ => None,
     }
-    (candidates.len() == 1).then(|| candidates[0])
 }
 
 /// Generic parameter name -> trait names bounding it, from the function and its `impl`.
@@ -292,9 +437,16 @@ fn add_declared_bounds(owner: Node, source: &str, bounds: &mut HashMap<String, V
 fn bound_names(node: Node, source: &str) -> Vec<String> {
     match RustKind::of(node) {
         RustKind::TypeIdentifier => vec![text(node, source).to_string()],
+        // Keep the path (`tower::Handler`) so `resolve` can tell an external trait apart.
         RustKind::ScopedTypeIdentifier => node
             .child_by_field_name("name")
-            .map(|n| vec![text(n, source).to_string()])
+            .map(|n| {
+                let path = node
+                    .child_by_field_name("path")
+                    .map(|p| format!("{}::", text(p, source)))
+                    .unwrap_or_default();
+                vec![format!("{path}{}", text(n, source))]
+            })
             .unwrap_or_default(),
         RustKind::GenericType => node
             .child_by_field_name("type")
@@ -529,6 +681,41 @@ mod tests {
     }
 
     const FAT: &str = "pub trait Store {\n    fn get(&self) -> u8;\n    fn put(&self, v: u8);\n    fn delete(&self);\n    fn list(&self) -> Vec<u8>;\n    fn flush(&self);\n    fn close(&self);\n}\n";
+
+    #[test]
+    fn check_should_StaySilent_When_ConsumersTakeASameNamedSmallLocalTrait() {
+        let repo = TempRepo::new(
+            "isp-fat-interface-rust",
+            &[
+                ("Cargo.toml", "[package]\nname = \"app\"\n"),
+                ("src/lib.rs", FAT),
+                (
+                    "src/other.rs",
+                    "pub trait Store { fn get(&self); }\npub fn x(s: &dyn Store) { s.get(); }\npub fn y(s: &dyn Store) { s.get(); }\npub fn z(s: &dyn Store) { s.get(); }\n",
+                ),
+            ],
+        );
+        let found = repo
+            .run_registry_entry(CHECK, &ArchitectureConfig::default())
+            .expect("check runs");
+        assert!(found.is_empty(), "{found:?}");
+    }
+
+    #[test]
+    fn check_should_StaySilent_When_ConsumersTakeAnExternalSameNamedTrait() {
+        let fns = "pub fn a(s: &dyn tower::Store) { s.get(); }\npub fn b(s: &dyn tower::Store) { s.put(1); }\npub fn c<T: tower::Store>(s: &T) { s.flush(); }\n";
+        assert!(run(&format!("{FAT}{fns}")).is_empty());
+        let imported = "use tower::Store;\npub fn a(s: &dyn Store) { s.get(); }\npub fn b(s: &dyn Store) { s.put(1); }\npub fn c(s: &dyn Store) { s.flush(); }\n";
+        assert!(run(&format!("{FAT}{imported}")).is_empty());
+        let grouped = "use tower::{Service, Store as S2};\nuse other::{Store};\npub fn a(s: &dyn Store) { s.get(); }\npub fn b(s: &dyn Store) { s.put(1); }\npub fn c(s: &dyn Store) { s.flush(); }\n";
+        assert!(run(&format!("{FAT}{grouped}")).is_empty());
+    }
+
+    #[test]
+    fn check_should_Fire_When_ConsumersNameTheLocalTraitByCratePath() {
+        let fns = "pub fn a(s: &dyn crate::Store) { s.get(); }\npub fn b(s: &dyn crate::Store) { s.put(1); }\npub fn c(s: &dyn self::Store) { s.flush(); }\n";
+        assert_eq!(run(&format!("{FAT}{fns}")).len(), 1);
+    }
 
     #[test]
     fn check_should_Fire_When_ThreeConsumersEachUseOneOfSixMethods() {

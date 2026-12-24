@@ -71,6 +71,15 @@ too small to give a rate, and a rate from reviewed code would be uninformative a
 
 Re-run after review fixes (`dyn Trait + Send`/lifetime bounds recognised, exact-name shadow detection, one tree walk per file instead of per symbol; release build): still 0 findings on all three repos, in 2 s (ripgrep), 25 s (deno) and 92 s (servo), whole-run times including model build.
 
+Review fix (PR #252): consumers were matched to a trait by bare name, so an external
+(`tower::Handler`, `use tower::Handler`) or same-named small local trait was counted against an
+unrelated fat trait. A name now resolves only when it is not imported from or pathed through a
+non-local crate and no other same-named trait exists (candidate or not) outside the consumer's
+own module directory. Regression tests: `cargo test isp_fat_interface_rust`. Corpus re-run
+(debug build, `kibitzer check architecture isp-fat-interface-rust .`): still 0 findings on
+ripgrep, deno and servo. The fix only removes attributions, so the corpus cannot show it; the
+unit tests do.
+
 ### (c) False-positive rate
 
 Not measured, and not demonstrated bad: there are no findings left to judge. The check is
