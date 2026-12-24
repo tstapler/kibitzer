@@ -571,6 +571,35 @@ fn module_declared_under_a_cfg_gate_is_refused() {
     assert!(err.message.contains("cfg-gated"), "{}", err.message);
 }
 
+#[test]
+fn inner_cfg_on_an_ancestor_module_file_is_refused() {
+    let dir = fixture();
+    std::fs::remove_file(dir.join("src/util.rs")).unwrap();
+    std::fs::create_dir_all(dir.join("src/util")).unwrap();
+    std::fs::write(
+        dir.join("src/util.rs"),
+        "#![cfg(feature = \"nope\")]\nmod inner;\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("src/util/inner.rs"), "pub struct S;\n").unwrap();
+    std::fs::write(dir.join("src/main.rs"), "mod util;\n\nfn main() {}\n").unwrap();
+    run_git(&dir, &["add", "-A"]);
+    run_git(&dir, &["commit", "-qm", "inner cfg ancestor"]);
+    let m = model(&dir);
+    let key = m
+        .packages
+        .keys()
+        .find(|k| k.ends_with("::util::inner"))
+        .expect("inner module")
+        .clone();
+    let group = vec![PartitionGroup {
+        name: "grp".into(),
+        symbols: vec!["S".into()],
+    }];
+    let err = plan_split(&m, &dir, &key, &group).unwrap_err();
+    assert!(err.message.contains("inner #![cfg"), "{}", err.message);
+}
+
 fn gated_decl_is_refused(main_rs: &str, expect_refused: bool) {
     let dir = fixture();
     std::fs::write(dir.join("src/util.rs"), "pub struct S;\n").unwrap();

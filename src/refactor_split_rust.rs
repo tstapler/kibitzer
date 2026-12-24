@@ -117,6 +117,12 @@ fn cfg_gate_error(repo: &Path, file: &Path) -> Option<String> {
                 parent.display()
             ));
         }
+        if has_inner_cfg(&parent) {
+            return Some(format!(
+                "{} has an inner #![cfg(..)] attribute; cargo check would not compile it, so the split cannot be verified",
+                parent.display()
+            ));
+        }
         current = parent;
     }
 }
