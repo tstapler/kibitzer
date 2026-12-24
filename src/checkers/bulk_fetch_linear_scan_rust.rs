@@ -55,8 +55,8 @@ impl Checker for BulkFetchLinearScanRustChecker {
                         check: NAME,
                         symbol: &format!("`{fetch}`"),
                         line,
-                        problem: "everything is fetched, then searched for one match",
-                        fix: "query by that key, or index the collection in a `HashMap`",
+                        problem: "a bulk result is searched linearly for one match",
+                        fix: "if a keyed lookup exists, query by that key; otherwise (data already in memory) ignore with `kibitzer:ignore`",
                     }),
                 });
             }
@@ -70,10 +70,18 @@ inventory::submit! {
     crate::checker::CheckerFactory(|| vec![Box::new(BulkFetchLinearScanRustChecker)])
 }
 
+/// Name segments after the prefix that mark a conversion or filesystem listing, not a fetch
+/// (`list_to_vec`, `list_from_iter`, `list_dir`).
+const NON_FETCH_SEGMENTS: &[&str] = &["to", "into", "as", "from", "dir", "dirs"];
+
 fn is_bulk_name(name: &str) -> bool {
     BULK_PREFIXES.iter().any(|p| {
-        name.strip_prefix(p)
-            .is_some_and(|rest| rest.is_empty() || rest.starts_with('_'))
+        name.strip_prefix(p).is_some_and(|rest| {
+            rest.is_empty()
+                || rest
+                    .strip_prefix('_')
+                    .is_some_and(|r| !r.split('_').any(|seg| NON_FETCH_SEGMENTS.contains(&seg)))
+        })
     })
 }
 
@@ -101,7 +109,7 @@ fn bulk_source<'a>(
                 }
                 if !matches!(
                     name,
-                    "unwrap" | "expect" | "iter" | "into_iter" | "filter" | "context"
+                    "unwrap" | "expect" | "ok" | "iter" | "into_iter" | "filter" | "context"
                 ) || func.kind() != "field_expression"
                 {
                     return None;
@@ -299,6 +307,39 @@ mod tests {
         ] {
             assert!(run(src).is_empty(), "{src}");
         }
+    }
+
+    #[test]
+    fn bulk_fetch_rust_is_silent_on_conversion_and_directory_listing_names() {
+        for name in [
+            "list_to_vec",
+            "list_into_map",
+            "list_as_slice",
+            "list_from_iter",
+            "list_dir",
+        ] {
+            let src =
+                format!("fn f(id: u64) {{ let x = {name}(); x.iter().find(|u| u.id == id); }}");
+            assert!(run(&src).is_empty(), "{src}");
+        }
+        assert_eq!(
+            run("fn f(id: u64) { let x = list_users_by_org(); x.iter().find(|u| u.id == id); }")
+                .len(),
+            1
+        );
+    }
+
+    #[test]
+    fn bulk_fetch_rust_sees_through_ok() {
+        let src = "async fn f(id: u64) -> Option<U> {\n    let xs = fetch_all_items().await.ok()?;\n    xs.iter().position(|i| i.id == id)\n}";
+        assert_eq!(run(src).len(), 1);
+    }
+
+    #[test]
+    fn bulk_fetch_rust_message_hedges_the_fix() {
+        let m = &run("fn f(id: u64) { list_u().iter().find(|u| u.id == id); }")[0].message;
+        assert!(m.contains("if a keyed lookup exists"), "{m}");
+        assert!(!m.contains("everything is fetched"), "{m}");
     }
 
     #[test]

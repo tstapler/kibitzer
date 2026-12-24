@@ -3,7 +3,7 @@
 //! (reachability by `Reach`, a firing fixture, a registered name, a documented row).
 
 /// Bumped on every change to the tables below; `docs/rust-parity.md` must carry the same date.
-pub const TABLE_LAST_VERIFIED: &str = "2026-12-23";
+pub const TABLE_LAST_VERIFIED: &str = "2026-12-24";
 
 /// The closed label set shared by the doc and (from Story 1.8) the tool output.
 pub const STATUS_LABELS: [&str; 8] = [

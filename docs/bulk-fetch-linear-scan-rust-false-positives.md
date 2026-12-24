@@ -1,6 +1,6 @@
 # bulk-fetch-linear-scan-rust: backtest and known false positives
 
-On by default (v0.1.34), advisory, `**/*.rs`, the Rust sibling of `go-bulk-fetch-linear-scan`. Flags a
+On by default (v0.1.35), advisory, `**/*.rs`, the Rust sibling of `go-bulk-fetch-linear-scan`. Flags a
 `list*`/`get_all*`/`find_all*`/`fetch_all*`/`load_all*` result searched with `.find`/`.position`,
 or a `for` loop that returns or breaks, on `element.key == function_parameter`. Skipped: test
 code and generated files. Name-based, so it cannot tell whether a keyed lookup exists.
@@ -29,11 +29,18 @@ be followed by `_` or end); `.find` on a predicate that is not a parameter (`i.a
 without returning; a comparison against a non-parameter local; slices passed as parameters
 (`args.iter().find(..)`); `#[cfg(test)]` modules and `tests/` paths; a `macro_rules!` body.
 
-Known false-positive shapes found by trying to break it (3 of 3 hand-built, all name-based, none
-fixed): a `list()` or `list_entries()` accessor that returns an in-memory slice or collected map
-values (`self.list().iter().find(|i| i.name == name)`), and a `list_options()` over a small static
-table. The check cannot see that no keyed query exists. This is the same documented limit as before;
-the advisory message tells the reader to "query by that key", which is a no-op when there is none.
+Known false-positive shapes (name-based, not fixed): `self.list()`, `list_entries()` and
+`list_options()` accessors that return an in-memory slice, collected map values or a small static
+table (`self.list().iter().find(|i| i.name == name)`). The check cannot see that no keyed query
+exists, so the message says "if a keyed lookup exists, query by that key; otherwise ignore with
+`kibitzer:ignore`". Names with a conversion segment after the prefix (`list_to_vec`, `list_into_*`,
+`list_as_*`, `list_from_*`) and `list_dir`/`list_dirs` are excluded; other `list_*` helpers
+(`list_options`, `list_entries`) still match.
+
+Known false-negative shapes (silent, not fixed): a fetch rebound through `.collect()`; a comparison
+through a dereferenced element (`*u == name`); `&&` conjunctions inside `.find` (only a single
+`==` condition matches); a fetch under another name (`all()`, `users()`). `.ok()` is followed
+(`fetch_all_items().await.ok()?` then `.position(..)` fires).
 
 ### 2. Corpus run (2026-12-24, debug build of this branch)
 
@@ -48,7 +55,7 @@ servo `7821ec2dd` (unchanged since the 2026-12-22 run), kibitzer `9608f23`.
 | servo | 1650 | 1 |
 | kibitzer | 305 | 0 |
 | tstapler/dunnage, disk-cleanup-cargo, zerobrew, tymux, stapler-mcp | 412 + 405 + 78 + 78 + 70 | 0 |
-| total | 4,160 | 1 |
+| total | 4,082 | 1 |
 
 The one finding (servo `components/webdriver_server/lib.rs:1346`, `handle_switch_to_window`):
 `self.get_all_webview_ids().into_iter().find(|id| id.to_string() == parameters.handle)`. The shape
@@ -59,9 +66,18 @@ shape is real but low impact; the finding is advisory and suppressible with `kib
 
 ### 3. False-positive rate
 
-1 finding in 4,160 files, 1 false in practice, about one advisory per 4,000 files. With one sample
+1 finding in 4,082 files, 1 false in practice, about one advisory per 4,000 files. With one sample
 the rate is unmeasured rather than shown bad; the check is quiet enough that the cost of a
 false positive is one suppressible line. Transcript replay (below) found nothing.
+
+Separate evidence from the review audit (not re-run here): about 80,000 files gave 5 findings, 4
+of them the same idiom in fastembed (an in-memory static model list searched by name); all 5 were
+in-memory static lists, 0 true. No corpus true positive exists for this check. Promotion rests on
+the owner's waiver of the 30-finding bar (2026-12-24), not on measured precision.
+
+Re-run after the review fixes (2026-12-24; ripgrep, deno, servo, kibitzer): identical findings
+(servo `lib.rs:1346` only); only the message text changed. The earlier table total of 4,160 was a
+miscount; its rows sum to 4,082.
 
 Decision: promote. Rows moved to `Supported` in `rust-parity.md`.
 
