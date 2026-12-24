@@ -88,11 +88,22 @@ fn dropped_cause(call: Node, source: &str) -> Option<(usize, String)> {
         return None;
     }
     let receiver = strip_await(func.child_by_field_name("value")?);
-    if declares_no_cause(arg, source) || carries_no_cause(receiver, arg, call, source) {
+    if declares_no_cause(arg, source)
+        || surfaces_existing_error(arg, source)
+        || carries_no_cause(receiver, arg, call, source)
+    {
         return None;
     }
     let symbol = format!("`.map_err({})`", one_line(text(arg, source), SNIPPET_MAX));
     Some((field.start_position().row + 1, symbol))
+}
+
+/// `.map_err(|_| err)` with a lowercase variable swaps in an error that was already in hand (a
+/// first failure kept over a fallback's), so the dropped one is a secondary error by design.
+fn surfaces_existing_error(closure: Node, source: &str) -> bool {
+    closure.child_by_field_name("body").is_some_and(|b| {
+        b.kind() == "identifier" && text(b, source).starts_with(char::is_lowercase)
+    })
 }
 
 /// A closure that returns `()`/`{}` or `unreachable!()` is a declared decision to carry nothing.
@@ -102,12 +113,18 @@ fn declares_no_cause(closure: Node, source: &str) -> bool {
     };
     match body.kind() {
         "unit_expression" => true,
-        "block" => body.named_child_count() == 0,
+        "block" => (0..body.named_child_count() as u32)
+            .filter_map(|i| body.named_child(i))
+            .all(is_comment),
         "macro_invocation" => body
             .child_by_field_name("macro")
             .is_some_and(|m| text(m, source) == "unreachable"),
         _ => false,
     }
+}
+
+fn is_comment(node: Node) -> bool {
+    matches!(node.kind(), "line_comment" | "block_comment")
 }
 
 fn ignores_parameter(closure: Node, source: &str) -> bool {
@@ -156,7 +173,6 @@ const NO_CAUSE_CALLEES: &[&str] = &[
     // carry an `io::Error`; that case is missed (known false negative).
     "into_inner",
     "into_string",
-    "var",
     "new_from_slice",
     "new_from_slices",
     "decrypt_padded_mut",
@@ -182,6 +198,8 @@ const NO_CAUSE_CALLEES: &[&str] = &[
     "decapsulate_slice",
     "from_sec1_bytes",
     "validate_public_key",
+    // `elliptic_curve::Error` is an opaque unit-like error.
+    "to_sec1_der",
     // `Url` accessors that fail with `()`, and `Url::from_*_path` / `to_file_path`.
     "from_file_path",
     "from_directory_path",
@@ -222,6 +240,8 @@ const NO_CAUSE_CALLEES: &[&str] = &[
 /// `getrandom::fill(..)` and `reader.fill(..)` fire like `getrandom::getrandom(..)`.
 const OPAQUE_UNLESS_WRAPPING: &[(&str, &[&str])] = &[
     ("try_sign", &["rsa", "pss", "pkcs1"]),
+    ("sign", &["rsa", "pss", "pkcs1"]),
+    ("sign_randomized", &["rsa", "pss", "pkcs1"]),
     ("sign_prehash", &["rsa", "pss", "pkcs1"]),
     ("sign_prehash_with_rng", &["rsa", "pss", "pkcs1"]),
     ("sign_ctx", &["rsa", "pss", "pkcs1"]),
@@ -239,6 +259,35 @@ const OPAQUE_KEY_TYPES: &[&str] = &[
     "SigningKey",
     "VerifyingKey",
     "Signature",
+];
+
+/// Types whose fallible constructors and methods fail with `ring`/`aws-lc`'s `Unspecified` or
+/// `KeyRejected` (a fixed message, no cause). A `*_der`/`*_pem` decoder is not covered: the
+/// RustCrypto `ml-kem` decoders return a `spki`/`pkcs8` error with detail.
+const OPAQUE_ERROR_TYPES: &[&str] = &[
+    "UnboundKey",
+    "EncapsulationKey",
+    "DecapsulationKey",
+    "Ed25519KeyPair",
+    "EcdsaKeyPair",
+    "RsaKeyPair",
+];
+
+/// `dsa`'s `from_components` constructors fail with the opaque `signature::Error`; `rsa`'s
+/// `RsaPrivateKey::from_components` fails with a real `rsa::Error` and is not listed.
+const DSA_COMPONENT_TYPES: &[&str] = &["Components", "VerifyingKey", "SigningKey"];
+
+/// `Type::parse` targets whose `FromStr` error is a unit struct (`cron::Schedule`).
+const UNIT_ERROR_PARSE_TARGETS: &[&str] = &["Schedule"];
+
+/// Lookups by key whose error only says "absent"; a replacement that already carries the key
+/// says the same thing.
+const LOOKUP_ECHO_CALLEES: &[&str] = &[
+    "get_entity",
+    "get_entity_mut",
+    "get_by_id",
+    "get_mut_by_id",
+    "get_mut_assume_mutable_by_id",
 ];
 
 /// `ResourceTable` lookups fail with a variant-only `ResourceError`.
@@ -260,7 +309,7 @@ const ADDR_TYPES: &[&str] = &[
 
 fn carries_no_cause(receiver: Node, closure: Node, call: Node, source: &str) -> bool {
     // `.map(..)` transforms only the Ok value, so the error is the inner call's.
-    let peeled = peel_ok_map(receiver, source);
+    let peeled = peel_unsafe(peel_ok_map(receiver, source));
     let direct_receiver_is_call = peeled.id() == receiver.id();
     let receiver = peeled;
     // An awaited `oneshot::Receiver` (conventionally `..rx`) fails only with a unit error.
@@ -289,12 +338,37 @@ fn carries_no_cause(receiver: Node, closure: Node, call: Node, source: &str) -> 
     if name == "join" {
         return true;
     }
-    // Channel and socket receives: `recv()`/`try_recv()` and a channel's `recv_timeout(d)` carry
-    // only a variant-only error; `sock.try_recv(&mut buf)` is I/O.
+    // `Receiver::recv()` fails with the unit `RecvError`; `try_recv` and `recv_timeout` fail with
+    // enums that say empty/timed out versus disconnected, which is a cause, so they fire.
+    if name == "recv" {
+        return arg_count == 0;
+    }
+    // `Condvar::wait*` fails with a `PoisonError`; a zero-argument `wait` is `Child::wait` (I/O).
     match name {
-        "recv" | "try_recv" => return arg_count == 0,
-        "recv_timeout" => return arg_count <= 1,
+        "wait" => return arg_count == 1,
+        "wait_timeout" | "wait_while" | "wait_timeout_while" => return arg_count >= 2,
+        // `Reflect::take()` hands the rejected value back as `Err(Box<dyn Reflect>)`.
+        "take" if arg_count == 0 => return true,
+        // GStreamer `encoded()` fails with a message-only `BoolError`.
+        "encoded" if arg_count == 0 => return true,
         _ => {}
+    }
+    let type_name = type_segment(ftext);
+    if type_name.is_some_and(|t| OPAQUE_ERROR_TYPES.contains(&t))
+        && !name.ends_with("_der")
+        && !name.ends_with("_pem")
+    {
+        return true;
+    }
+    if name == "from_components" && type_name.is_some_and(|t| DSA_COMPONENT_TYPES.contains(&t)) {
+        return true;
+    }
+    // `ecdsa::Signature::from_der` fails with the opaque `signature::Error`.
+    if name == "from_der" && type_name == Some("Signature") {
+        return true;
+    }
+    if LOOKUP_ECHO_CALLEES.contains(&name) && echoes_input(receiver, closure, source) {
+        return true;
     }
     if let Some((_, wrapping)) = OPAQUE_UNLESS_WRAPPING.iter().find(|(n, _)| *n == name) {
         let value: String = value
@@ -314,7 +388,8 @@ fn carries_no_cause(receiver: Node, closure: Node, call: Node, source: &str) -> 
         return value.contains("resource_table");
     }
     if matches!(name, "parse" | "from_str")
-        && parses_address(func, call, source, direct_receiver_is_call)
+        && (parses_address(func, call, source, direct_receiver_is_call)
+            || parses_unit_error_type(func, source))
     {
         return true;
     }
@@ -404,6 +479,16 @@ fn direct_let_type<'a>(call: Node<'a>) -> Option<Node<'a>> {
     }
 }
 
+/// `.parse::<Schedule>()` or `Schedule::from_str(s)`: the error is a unit struct.
+fn parses_unit_error_type(func: Node, source: &str) -> bool {
+    let is_unit = |t: &str| bare_type(t).is_some_and(|t| UNIT_ERROR_PARSE_TARGETS.contains(&t));
+    if let Some(t) = turbofish_type(func, source) {
+        return is_unit(t);
+    }
+    func.kind() == "scoped_identifier"
+        && type_segment(text(func, source)).is_some_and(|t| UNIT_ERROR_PARSE_TARGETS.contains(&t))
+}
+
 /// `.parse::<Ipv4Addr>()`, `IpAddr::from_str(s)` or `let a: IpAddr = s.parse()?`: the error is
 /// `AddrParseError`. The address type must be the whole target type of this very call.
 fn parses_address(func: Node, call: Node, source: &str, direct: bool) -> bool {
@@ -473,7 +558,7 @@ fn parses_std_primitive(
     }
     let is_primitive = |t: &str| PRIMITIVE_PARSE_TARGETS.contains(&t.trim());
     match turbofish_type(func, source) {
-        Some(t) => is_primitive(t),
+        Some(t) => bare_type(t).is_some_and(is_primitive),
         None => direct
             .then(|| direct_let_type(call))
             .flatten()
@@ -489,7 +574,11 @@ fn echoes_input(receiver: Node, closure: Node, source: &str) -> bool {
         return false;
     };
     let value = match body.kind() {
-        "block" => match body.named_child((body.named_child_count() as u32).saturating_sub(1)) {
+        "block" => match (0..body.named_child_count() as u32)
+            .rev()
+            .filter_map(|i| body.named_child(i))
+            .find(|n| !is_comment(*n))
+        {
             Some(tail)
                 if tail.kind() != "expression_statement"
                     || !text(tail, source).trim_end().ends_with(';') =>
@@ -542,9 +631,7 @@ fn without_index_brackets(expr: &str) -> String {
 /// (which do not echo the value) or string-literal text. With `captures`, inline format captures
 /// (`"{s}"`) inside string literals count.
 fn variables(expr: &str, captures: bool) -> Vec<String> {
-    const KEYWORDS: &[&str] = &[
-        "self", "mut", "as", "ref", "crate", "super", "true", "false",
-    ];
+    const KEYWORDS: &[&str] = &["mut", "as", "ref", "crate", "super", "true", "false"];
     const SIZE_PROJECTIONS: &[&str] = &[".len(", ".is_empty(", ".capacity("];
     let bytes = expr.as_bytes();
     let mut out = Vec::new();
@@ -569,6 +656,22 @@ fn variables(expr: &str, captures: bool) -> Vec<String> {
             let word = &expr[start..i];
             let rest = &expr[i..];
             let before = &expr[..start];
+            if word == "self" && !before.ends_with('.') {
+                // `self.field` is one variable; `self.method(..)` is not; bare `self` is.
+                let field: String = rest
+                    .strip_prefix('.')
+                    .unwrap_or("")
+                    .chars()
+                    .take_while(|c| c.is_alphanumeric() || *c == '_')
+                    .collect();
+                let after = &rest[(1 + field.len()).min(rest.len())..];
+                if field.is_empty() {
+                    out.push("self".to_string());
+                } else if !after.starts_with(['(', '!', ':']) {
+                    out.push(format!("self.{field}"));
+                }
+                continue;
+            }
             let is_member = before.ends_with('.') && !before.ends_with("..");
             let is_name = rest.starts_with(['(', '!', ':']) || is_member;
             let projected = SIZE_PROJECTIONS.iter().any(|p| rest.starts_with(p));
@@ -605,6 +708,18 @@ fn format_captures(lit: &str) -> Vec<String> {
         }
     }
     out
+}
+
+/// `unsafe { x.f() }` is its inner expression.
+fn peel_unsafe(node: Node) -> Node {
+    if node.kind() == "unsafe_block"
+        && let Some(block) = node.named_child(0)
+        && block.named_child_count() == 1
+        && let Some(inner) = block.named_child(0)
+    {
+        return inner;
+    }
+    node
 }
 
 fn peel_ok_map<'a>(mut node: Node<'a>, source: &str) -> Node<'a> {
@@ -682,13 +797,11 @@ mod tests {
             "fn f() { g().map_err(|_| ()); }",
             "fn f() { g().map_err(|_| {}); }",
             "fn f() { g().map_err(|_| unreachable!()); }",
-            "fn f() { std::env::var(\"X\").map_err(|_| E::Unset); }",
             "fn f() { Rc::try_unwrap(x).map_err(|_| E::InUse); }",
             "async fn f() { resp_rx.await.map_err(|_| E::Closed); }",
             "fn f() { m.lock().map(|g| *g).map_err(|_| E::Poisoned); }",
             "fn f() { h.join().map_err(|_| E::Panicked); }",
-            "fn f() { rx.try_recv().map_err(|_| E::Empty); }",
-            "fn f() { rx.recv_timeout(d).map_err(|_| E::Slow); }",
+            "fn f() { rx.recv().map_err(|_| E::Closed); }",
         ] {
             silent(src);
         }
@@ -885,8 +998,10 @@ mod tests {
     #[test]
     fn lost_error_cause_recv_family_is_exempt_only_for_channel_forms() {
         silent("fn f() { rx.recv().map_err(|_| E::X); }");
-        silent("fn f() { rx.try_recv().map_err(|_| E::X); }");
-        silent("fn f() { rx.recv_timeout(d).map_err(|_| E::X); }");
+        // Fieldless enums that tell empty/timed out from disconnected are a real cause.
+        flagged("fn f() { rx.try_recv().map_err(|_| E::X); }");
+        flagged("fn f() { rx.recv_timeout(d).map_err(|_| E::X); }");
+        flagged("fn f() { std::env::var(\"X\").map_err(|_| E::Unset); }");
         flagged("fn f() { sock.try_recv(&mut buf).map_err(|_| E::X); }");
         flagged("fn f() { sock.recv(&mut buf).map_err(|_| E::X); }");
         flagged("fn f() { sock.recv_timeout(d, &mut buf).map_err(|_| E::X); }");
@@ -946,5 +1061,113 @@ mod tests {
         flagged("fn f() { std::str::from_utf8(&buf[..n]).map_err(|_| E::Utf8(n)); }");
         silent("fn f() { std::str::from_utf8(&buf[..n]).map_err(|_| E::Utf8(buf.to_vec())); }");
         assert_eq!(variables("&buf[..n]", false), ["buf", "n"]);
+    }
+
+    #[test]
+    fn lost_error_cause_is_silent_on_opaque_ring_rustcrypto_and_unit_errors() {
+        for src in [
+            "fn f() { key_pair.sign(d, &mut o).map_err(|_| E::X); }",
+            "fn f() { sk.sign_randomized(m, c, &mut rng).map_err(|_| E::X); }",
+            "fn f() { UnboundKey::new(&A, k).map_err(|_| E::X); }",
+            "fn f() { kem::EncapsulationKey::new(a, k).map_err(|_| E::X); }",
+            "fn f() { Ed25519KeyPair::from_seed_unchecked(s).map_err(|_| E::X); }",
+            "fn f() { RsaKeyPair::from_pkcs8(d).map_err(|_| E::X); }",
+            "fn f() { p256::ecdsa::Signature::from_der(s).map_err(|_| E::X); }",
+            "fn f() { dsa::Components::from_components(p, q, g).map_err(|_| E::X); }",
+            "fn f() { dsa::VerifyingKey::from_components(c, y).map_err(|_| E::X); }",
+            "fn f() { dsa::SigningKey::from_components(v, x).map_err(|_| E::X); }",
+            "fn f() { kem::DecapsulationKey::new(a, k).map_err(|_| E::X); }",
+            "fn f() { key.to_sec1_der().map_err(|_| E::X); }",
+            "fn f() { s.parse::<Schedule>().map_err(|_| E::X); }",
+            "fn f() { Schedule::from_str(s).map_err(|_| E::X); }",
+            "fn f() { stream.encoded().map_err(|_| E::X); }",
+            "fn f() { v.take().map_err(|_| E::X); }",
+            "fn f() { cv.wait(guard).map_err(|_| E::P); }",
+            "fn f() { cv.wait_timeout(guard, d).map_err(|_| E::P); }",
+            "fn f() { cv.wait_while(guard, |s| *s).map_err(|_| E::P); }",
+            "fn f() { cv.wait_timeout_while(g, d, |s| *s).map_err(|_| E::P); }",
+        ] {
+            silent(src);
+        }
+        // Neighbouring shapes keep their cause.
+        flagged("fn f() { child.wait().map_err(|_| E::X); }");
+        flagged("fn f() { rsa_key.sign(m).map_err(|_| E::X); }");
+        flagged("fn f() { Certificate::from_der(s).map_err(|_| E::X); }");
+        flagged("fn f() { PrivateKeyInfo::from_der(s).map_err(|_| E::X); }");
+        flagged("fn f() { s.parse::<Uuid>().map_err(|_| E::X); }");
+        flagged("fn f() { v.take(1).map_err(|_| E::X); }");
+        flagged("fn f() { cv.wait_timeout(d).map_err(|_| E::X); }");
+        flagged("fn f() { Foo::new(k).map_err(|_| E::X); }");
+        // Recall guards: these were hidden by first-cut type-wide / name-only exemptions.
+        flagged("fn f() { RsaPrivateKey::from_components(n, e, d, p).map_err(|_| E::X); }");
+        flagged("fn f() { EncapsulationKey::from_public_key_der(k).map_err(|_| E::X); }");
+        flagged("fn f() { DecapsulationKey::from_pkcs8_der(k).map_err(|_| E::X); }");
+        flagged("fn f() { EncapsulationKey::from_public_key_pem(k).map_err(|_| E::X); }");
+        flagged("fn f() { Foo::from_components(a).map_err(|_| E::X); }");
+        flagged("fn f() { x.encoded(1).map_err(|_| E::X); }");
+    }
+
+    #[test]
+    fn lost_error_cause_is_silent_when_an_existing_error_is_surfaced() {
+        silent("fn f() { match a() { Ok(v) => v, Err(error) => b().map_err(|_| error)? } }");
+        silent("fn f() { b().map_err(|_| err); }");
+        flagged("fn f() { b().map_err(|_| Err); }");
+        flagged("fn f() { b().map_err(|_| make()); }");
+        flagged("fn f() { b().map_err(|_| E::err); }");
+    }
+
+    #[test]
+    fn lost_error_cause_lookup_by_key_is_exempt_only_when_the_key_is_echoed() {
+        silent("fn f() { w.get_entity(e).map_err(|_| E::Missing(e)); }");
+        silent("fn f() { get_entity_mut(w, p).map_err(|_| E::Missing(p)); }");
+        silent("fn f() { unsafe { c.get_mut_by_id(id) }.map_err(|_| E::Missing(id)); }");
+        silent("fn f() { unsafe { c.get_mut_assume_mutable_by_id(id) }.map_err(|_| E::M(id)); }");
+        flagged("fn f() { w.get_entity(e).map_err(|_| E::Missing); }");
+        flagged("fn f() { unsafe { c.get_mut_by_id(id) }.map_err(|_| E::Missing); }");
+        flagged("fn f() { w.get_thing(e).map_err(|_| E::Missing(e)); }");
+        flagged("fn f() { unsafe { a(); c.get_mut_by_id(id) }.map_err(|_| E::Missing(id)); }");
+    }
+
+    #[test]
+    fn lost_error_cause_an_empty_or_comment_only_block_declares_no_cause() {
+        silent("fn f() { g().map_err(|_| { }); }");
+        silent("fn f() { g().map_err(|_| { /* nothing to keep */ }); }");
+        silent("fn f() { g().map_err(|_| {\n    // nothing to keep\n}); }");
+        flagged("fn f() { g().map_err(|_| { /* c */ E::X }); }");
+    }
+
+    #[test]
+    fn lost_error_cause_echo_survives_a_trailing_comment_after_the_tail() {
+        silent(
+            "fn f(s: &str) { s.parse::<u16>().map_err(|_| {\n    E::P(s.to_string()) // why\n}); }",
+        );
+        silent(
+            "fn f(s: &str) { s.parse::<u16>().map_err(|_| {\n    E::P(s.to_string())\n    /* why */\n}); }",
+        );
+        flagged("fn f(s: &str) { s.parse::<u16>().map_err(|_| {\n    E::P(1) // s\n}); }");
+        flagged(
+            "fn f(s: &str) { s.parse::<u16>().map_err(|_| {\n    E::P(s.to_string());\n    // why\n}); }",
+        );
+    }
+
+    #[test]
+    fn lost_error_cause_echo_matches_a_self_field_input() {
+        silent("fn f(&self) { self.raw.parse::<u16>().map_err(|_| E::P(self.raw.clone())); }");
+        silent(
+            "fn f(&self) { std::str::from_utf8(&self.buf).map_err(|_| E::U(self.buf.clone())); }",
+        );
+        flagged("fn f(&self) { self.raw.parse::<u16>().map_err(|_| E::P(self.other.clone())); }");
+        flagged("fn f(&self) { self.raw.parse::<u16>().map_err(|_| E::P(self.name())); }");
+        assert_eq!(variables("self.a.b + self.c()", false), ["self.a"]);
+        assert_eq!(variables("self", false), ["self"]);
+    }
+
+    #[test]
+    fn lost_error_cause_path_qualified_nonzero_targets_keep_the_echo_exemption() {
+        silent(
+            "fn f(s: &str) { s.parse::<std::num::NonZeroU32>().map_err(|_| E::J(s.to_string())); }",
+        );
+        silent("fn f(s: &str) { s.parse::<core::num::NonZeroUsize>().map_err(|_| E::J(s)); }");
+        flagged("fn f(s: &str) { s.parse::<std::net::Foo>().map_err(|_| E::J(s.to_string())); }");
     }
 }
