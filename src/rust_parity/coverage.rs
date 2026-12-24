@@ -406,6 +406,7 @@ pub const PROMOTED_IN: &[(&str, &str)] = &[
     ("isp-fat-interface-rust", "v0.1.34"),
     ("remove-middle-man-rust", "v0.1.34"),
     ("remove-setting-method-rust", "v0.1.34"),
+    ("single-call-site-delegation-rust", "v0.1.34"),
 ];
 
 /// The release tag of `name`'s promotion while the running crate is on that tag's minor line.

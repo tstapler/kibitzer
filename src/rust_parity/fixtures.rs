@@ -53,6 +53,10 @@ pub(super) static RUST_FIXTURES: &[(&str, Fixture)] = &[
     ("remove-middle-man-rust", remove_middle_man_rust),
     ("remove-setting-method-rust", remove_setting_method_rust),
     ("go-encapsulate-variable", encapsulate_variable_rust),
+    (
+        "single-call-site-delegation-rust",
+        single_call_site_delegation_rust,
+    ),
 ];
 
 const SUM_BODY: &str = "    let mut total = 0u64;\n    for item in items.iter() {\n        if item.enabled {\n            total += item.weight as u64;\n        }\n    }\n    total\n";
@@ -672,4 +676,10 @@ fn encapsulate_variable_rust() -> usize {
         &ArchitectureConfig::default(),
     )
     .len()
+}
+fn single_call_site_delegation_rust() -> usize {
+    model_check(
+        "single-call-site-delegation-rust",
+        "fn parse_header(raw: &str) -> usize { parse_impl(raw) }\nfn parse_impl(raw: &str) -> usize { raw.len() * 2 }\npub fn run(raw: &str) -> usize { parse_header(raw) }\n",
+    )
 }

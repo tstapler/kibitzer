@@ -235,7 +235,9 @@ fn unreferenced_findings_for_model(model: &ArchModel) -> Vec<ArchFinding> {
     let unresolved_names: HashSet<&str> = model
         .call_edges
         .iter()
-        .filter(|edge| !edge.resolved)
+        // Rust call sites exist for `single-call-site-delegation-rust` only; this check skips
+        // Rust, and a Rust `self.0(x)` must not mask a same-named symbol in another language.
+        .filter(|edge| !edge.resolved && edge.file.extension().is_none_or(|e| e != "rs"))
         .map(|edge| last_segment(&edge.to))
         .collect();
     let word_counts = build_word_occurrence_counts(model);
@@ -495,6 +497,16 @@ mod tests {
         ]);
         let findings = unreferenced_findings_for_model(&model);
         assert!(findings.is_empty(), "got: {findings:?}");
+    }
+
+    #[test]
+    fn a_rust_call_does_not_mask_a_same_named_private_symbol_in_another_language() {
+        let model = model_from(vec![
+            ("/repo/a/a.go", "package a\n\nfunc helper() {}\n"),
+            ("/repo/r/lib.rs", "pub fn go(t: T) { t.helper(); }\n"),
+        ]);
+        let findings = unreferenced_findings_for_model(&model);
+        assert_eq!(findings.len(), 1, "got: {findings:?}");
     }
 
     #[test]

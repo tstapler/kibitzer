@@ -110,6 +110,7 @@ pub(crate) const RULES: &[RuleInfo] = &[
     rule("dangling-symlink", CLAUDE_SKILL),
     rule("file-size", OwnerMatch::Suffix("file-size")),
     rule("single-call-site-delegation", OwnerMatch::Unowned),
+    rule("single-call-site-delegation-rust", OwnerMatch::Unowned),
     rule("god-class", OwnerMatch::Unowned),
     rule("go-package-focus", OwnerMatch::Unowned),
     rule("go-package-size", OwnerMatch::Unowned),

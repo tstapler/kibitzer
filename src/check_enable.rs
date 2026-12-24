@@ -426,18 +426,14 @@ mod tests {
 
     #[test]
     fn enable_should_RefuseWithLabel_When_CheckIsPlannedOrNotApplicable() {
-        for (name, label) in [
-            ("single-call-site-delegation", Label::PlannedUnapproved),
-            ("go-blank-imports", Label::NotApplicable),
-        ] {
-            let o = plan(Action::Enable, name, false, None);
-            assert_eq!(o.code, EXIT_REFUSED, "{name}");
-            assert!(
-                o.lines[0].contains(label.as_str()) && !o.lines[0].contains("unknown"),
-                "{:?}",
-                o.lines
-            );
-        }
+        let (name, label) = ("go-blank-imports", Label::NotApplicable);
+        let o = plan(Action::Enable, name, false, None);
+        assert_eq!(o.code, EXIT_REFUSED, "{name}");
+        assert!(
+            o.lines[0].contains(label.as_str()) && !o.lines[0].contains("unknown"),
+            "{:?}",
+            o.lines
+        );
     }
 
     #[test]
@@ -541,9 +537,10 @@ mod tests {
 
     #[test]
     fn enable_should_ResolveAliasBeforeUnknownAndNoOp_When_GoNameGiven() {
-        // `single-call-site-delegation` is Planned with no Rust sibling: the resolver returns the
-        // name unchanged and the Planned refusal applies, never "unknown" or "already enabled".
-        let o = plan(Action::Enable, "single-call-site-delegation", false, None);
+        // `go-blank-imports` is Not-applicable with no Rust sibling (no Planned check row
+        // remains): the resolver returns the name unchanged and the refusal applies, never
+        // "unknown" or "already enabled".
+        let o = plan(Action::Enable, "go-blank-imports", false, None);
         assert_eq!(o.code, EXIT_REFUSED);
         assert!(!o.lines[0].contains("already enabled"), "{:?}", o.lines);
     }

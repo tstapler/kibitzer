@@ -576,19 +576,18 @@ fn hierarchy_rows_should_HaveNotApplicableReason_When_NoRustAnalogue() {
 
 #[test]
 fn deferred_rows_should_BeFlaggedUnapproved_When_OwnerHasNotApprovedThem() {
-    for name in ["single-call-site-delegation", "affected"] {
-        let (_, r) = all_rows().find(|(_, r)| r.name == name).expect(name);
-        assert!(
-            matches!(
-                r.parity,
-                RustParity::Planned {
-                    needs_approval: true,
-                    ..
-                }
-            ),
-            "{name}"
-        );
-    }
+    let name = "affected";
+    let (_, r) = all_rows().find(|(_, r)| r.name == name).expect(name);
+    assert!(
+        matches!(
+            r.parity,
+            RustParity::Planned {
+                needs_approval: true,
+                ..
+            }
+        ),
+        "{name}"
+    );
 }
 
 #[test]
@@ -1168,10 +1167,6 @@ fn label_for_should_FollowPrecedence_When_StatesCombine() {
         label_for("go-blank-imports", &disabled),
         Label::NotApplicable
     );
-    assert_eq!(
-        label_for("single-call-site-delegation", &disabled),
-        Label::PlannedUnapproved
-    );
     // A Supported check disabled by config is Disabled; opt-in too.
     assert_eq!(label_for("rust-file-size", &disabled), Label::Disabled);
     assert_eq!(label_for("import-cycles", &disabled), Label::Disabled);
@@ -1211,8 +1206,12 @@ fn status_for_should_AddSuffixesInFixedOrder_When_AllApply() {
 fn status_for_should_RenderDetailForms_When_RowIsNaOrPlanned() {
     let na = status_for("go-blank-imports", &state_of_none).render();
     assert!(na.starts_with("Not applicable for Rust (reason: "), "{na}");
-    let un = status_for("single-call-site-delegation", &state_of_none).render();
-    assert_eq!(un, "Planned-unapproved (see #227)");
+    // No Planned check row remains, so the Planned detail form is checked on a literal row.
+    let planned = RustParity::Planned {
+        issue: "#232",
+        needs_approval: true,
+    };
+    assert_eq!(status_detail(Table::NonDefault, &planned), "(see #232)");
 }
 
 #[test]

@@ -21,6 +21,7 @@ A Rust project gets these checks with no configuration, because their scope incl
 - `file-complexity-rust` and `rust-ignored-error`: the Rust ports of the Go checks of the same family.
 - `isp-fat-interface-rust`: a trait with many required methods whose callers each use only a few ([why it is default](isp-fat-interface-false-positives.md)).
 - `go-encapsulate-variable`: a plain-`pub` field assigned from another file (module) through a parameter, for a struct that has its own inherent (non-trait) `&mut self` methods; `Drop`/`Iterator` impls do not count.
+- `single-call-site-delegation-rust`: a private function or method whose whole body forwards to one call and that has exactly one call site (`docs/single-call-site-delegation-false-positives.md`).
 - `api-compat-rust`: breaking changes to public Rust API between a file's base and edited version.
 - `feature-envy-rust`: a method that reads another struct's fields far more than its own (whole-repo, batch run; see [feature-envy-false-positives](feature-envy-false-positives.md)).
 - `remove-middle-man-rust`: a type whose inherent methods nearly all forward to one field
@@ -707,7 +708,7 @@ Registered checks that no default entry runs.
 | `parameter-object-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `pull-up-method-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `isp-fat-interface` | Supported |  | n/a |
-| `single-call-site-delegation` | Planned-unapproved | (see #227) | no |
+| `single-call-site-delegation` | Supported |  | n/a |
 | `remove-middle-man` | Supported |  | n/a |
 | `remove-setting-method` | Supported |  | n/a |
 | `feature-envy` | Supported |  | n/a |
@@ -762,6 +763,7 @@ nothing. A shallow clone has no churn to rank.
 | `feature-envy-rust` | Supported |  | n/a |
 | `remove-middle-man-rust` | Supported |  | n/a |
 | `isp-fat-interface-rust` | Supported |  | n/a |
+| `single-call-site-delegation-rust` | Supported |  | n/a |
 | `rust-error-context` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `split-loop-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `test-no-assertion-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
@@ -835,7 +837,7 @@ check serves every language.
 | `parameter-object-rust` | same name | opt-in |
 | `pull-up-method-rust` | same name | opt-in |
 | `isp-fat-interface` | `isp-fat-interface-rust` | default |
-| `single-call-site-delegation` | same name | not yet available |
+| `single-call-site-delegation` | `single-call-site-delegation-rust` | default |
 | `remove-middle-man` | `remove-middle-man-rust` | default |
 | `remove-setting-method` | `remove-setting-method-rust` | default |
 | `feature-envy` | `feature-envy-rust` | default |
@@ -848,6 +850,7 @@ check serves every language.
 | `feature-envy-rust` | same name | default |
 | `remove-middle-man-rust` | same name | default |
 | `isp-fat-interface-rust` | same name | default |
+| `single-call-site-delegation-rust` | same name | default |
 | `rust-error-context` | same name | opt-in |
 | `split-loop-rust` | same name | opt-in |
 | `test-no-assertion-rust` | same name | opt-in |
@@ -912,11 +915,37 @@ read or written through `self`, 40 were recorded (recall 89%, bar 80%) and nothi
 (precision 40/40, bar 90%). The 5 misses are tuple fields (`self.0`, 3) and fields of a foreign type
 (`impl .. for euclid::Point2D`, 2), neither of which has a named local struct in the model.
 
+### Rust call edges
+
+The model records Rust call sites (`src/rust_calls.rs`) so `single-call-site-delegation-rust` can
+count callers: `f(x)`, `Type::f(x)`, `recv.f(x)`, and `name(` shapes inside macro arguments, `static`
+and `const` initializers. Resolution is by name only, the same heuristic Go and TypeScript use
+(`EdgeSource::Heuristic`), and a covered `architecture.scip` replaces the heuristic edges of the
+files it covers.
+
+| Consumer | Rust effect |
+|---|---|
+| `single_call_site_delegation.rs` | Fires as `single-call-site-delegation-rust`; the Go/TS check skips `.rs`. |
+| `unreferenced_symbols.rs`, `middle_man.rs` | Inert: they gate on `call_graph_supports`, which still excludes Rust. |
+| `feature_envy.rs`, `remove_setting_method.rs`, `go_package_focus.rs` | Inert: each selects Go files or skips `.rs`. |
+| `push_down_method.rs` | Inert: it needs `Extends` edges, which Rust does not have. |
+| `impact.rs`, `list_callers`, `list_callees` | Rust can now return heuristic edges without a SCIP artifact; they are name-resolved, not type-resolved. |
+
 <a id="what-changed"></a>
 
 ## What changed
 
 One dated entry per check turned on by default for Rust, newest first.
+
+### 2026-12-23: `single-call-site-delegation-rust` is now on by default for Rust (v0.1.34)
+
+- **What changed**: new check, on from its first release. It flags a private function or method
+  whose entire body forwards to one call and that has exactly one call site in the repo.
+- **Why**: owner decision 2026-12-23 (D6 reversal) with a hand-built positive and negative example
+  set and a corpus run; the numbers and the reasoning are in
+  [the false-positive doc](single-call-site-delegation-false-positives.md#rust).
+- **Turn it off**: `kibitzer check disable single-call-site-delegation-rust`, or a `!glob` in its `scope`.
+- **Promotion commit**: `feat(rust): add single-call-site-delegation-rust as a Rust default`.
 
 ### 2026-12-23: `isp-fat-interface-rust` is now on by default for Rust (v0.1.34)
 
@@ -1033,6 +1062,9 @@ Conventions:
   The case is hand-built positive and negative examples, honestly triaged corpus findings, and a
   false-positive rate that is not demonstrated bad. `go-encapsulate-variable` (#218) is built and now
   `Supported`.
+  Reversed 2026-12-23 (owner approval): build them, on by default where the evidence supports it.
+  `single-call-site-delegation` is now `Supported` as `single-call-site-delegation-rust`, on by
+  default (see [What changed](#what-changed)).
 - D1 (umbrella issue `Rust check parity: tracking`): approved; the issue is
   [#184](https://github.com/tstapler/kibitzer/issues/184), now closed. The code constant
   `UMBRELLA_ISSUE` was removed; each `Planned` row carries its own issue.

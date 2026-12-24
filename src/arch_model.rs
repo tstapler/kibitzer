@@ -559,9 +559,10 @@ pub fn build_model_timed(
 
 /// The package half of `caller_id`'s `"{package_path}::{name}"` / `"{package_path}::
 /// {parent}.{name}"` shape (`symbol_extract::build_id`'s own format) — used to prefer a
-/// same-package resolution match over a global one.
+/// same-package resolution match over a global one. Splits at the LAST `::` because a Rust
+/// package path is itself `::`-separated (`app::sub`); a type parent never contains `::`.
 fn caller_package(caller_id: &str) -> &str {
-    caller_id.split_once("::").map_or("", |(pkg, _)| pkg)
+    caller_id.rsplit_once("::").map_or("", |(pkg, _)| pkg)
 }
 
 /// Looks up `name` in a `SymbolNode.name -> [(package, id)]` index, preferring an
@@ -588,6 +589,10 @@ pub(crate) fn resolve_in<'a>(
     None
 }
 
+fn is_rust_file(path: &Path) -> bool {
+    path.extension().is_some_and(|e| e == "rs")
+}
+
 type SymbolIndex<'a> = HashMap<&'a str, Vec<(&'a str, &'a str)>>;
 
 /// Builds the `SymbolNode.name -> [(package, id)]` indexes `resolve_one_call_edge` looks
@@ -595,12 +600,13 @@ type SymbolIndex<'a> = HashMap<&'a str, Vec<(&'a str, &'a str)>>;
 /// qualified one against `Method`s first (see `resolve_one_call_edge`).
 fn build_call_target_indexes(
     packages: &BTreeMap<String, PackageNode>,
+    rust: bool,
 ) -> (SymbolIndex<'_>, SymbolIndex<'_>) {
     let mut functions_by_name: SymbolIndex = HashMap::new();
     let mut methods_by_name: SymbolIndex = HashMap::new();
 
     for (pkg_path, pkg) in packages {
-        for sym in &pkg.symbols {
+        for sym in pkg.symbols.iter().filter(|s| is_rust_file(&s.file) == rust) {
             let bucket = match sym.kind {
                 SymbolKind::Function => &mut functions_by_name,
                 SymbolKind::Method => &mut methods_by_name,
@@ -623,6 +629,7 @@ fn build_call_target_indexes(
 fn resolve_one_call_edge(
     functions_by_name: &SymbolIndex,
     methods_by_name: &SymbolIndex,
+    rust: bool,
     site: RawCallSite,
 ) -> CallEdge {
     let caller_pkg = caller_package(&site.caller_id);
@@ -637,7 +644,9 @@ fn resolve_one_call_edge(
         functions_by_name
     };
     let resolved = resolve_in(primary, caller_pkg, target_name).or_else(|| {
-        qualified
+        // A Rust `recv.name()` is a method call; a same-named free fn is never its target
+        // (`s.parse()` is `str::parse`). Rust free-fn paths arrive bare, not qualified.
+        (qualified && !rust)
             .then(|| resolve_in(functions_by_name, caller_pkg, target_name))
             .flatten()
     });
@@ -671,10 +680,20 @@ pub(crate) fn resolve_call_edges(
     packages: &BTreeMap<String, PackageNode>,
     raw_sites: Vec<RawCallSite>,
 ) -> Vec<CallEdge> {
-    let (functions_by_name, methods_by_name) = build_call_target_indexes(packages);
+    // A call never resolves across the Rust/non-Rust boundary: a Rust `self.0(x)` must not
+    // become a caller of a JS method named `0`, nor a JS call a caller of a Rust fn.
+    let other = build_call_target_indexes(packages, false);
+    let rust = build_call_target_indexes(packages, true);
     raw_sites
         .into_iter()
-        .map(|site| resolve_one_call_edge(&functions_by_name, &methods_by_name, site))
+        .map(|site| {
+            let (functions, methods) = if is_rust_file(&site.file) {
+                &rust
+            } else {
+                &other
+            };
+            resolve_one_call_edge(functions, methods, is_rust_file(&site.file), site)
+        })
         .collect()
 }
 
@@ -1861,6 +1880,13 @@ mod tests {
         assert_eq!(model.import_edges.len(), 1);
         assert_eq!(model.import_edges[0].from, "app/domain");
         assert_eq!(model.import_edges[0].to, "app/handlers");
+    }
+
+    #[test]
+    fn caller_package_keeps_nested_module_path() {
+        assert_eq!(caller_package("app::sub::g"), "app::sub");
+        assert_eq!(caller_package("app::sub::Ty.method"), "app::sub");
+        assert_eq!(caller_package("pkg::Foo"), "pkg");
     }
 
     #[test]
