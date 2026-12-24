@@ -6,7 +6,7 @@
 
 ## Problem Statement
 
-PR #205 (`feat/rust-check-parity` E1-d2) merged on 2026-12-20 with the Task 1.9f gate
+PR #205 (`feat/rust-check-parity` E1-d2) merged on 2026-12-21 (03:57 UTC) with the Task 1.9f gate
 recorded as "owner accepted the current wording as passing on 2026-12-22. No separate
 P1-P4 answers were recorded." The formal gate requires all four reviewers (three fresh
 agents AND the owner) to each answer scripted prompts P1-P4 against the documented pass
@@ -14,7 +14,7 @@ criteria, with answers recorded in `docs/rust-parity.md` under "Notes wording". 
 three agent rounds (1-4) completed and passed. The owner's read did not produce recorded
 P1-P4 answers before the merge, leaving the gate technically incomplete.
 
-Downstream effects:
+Downstream effects (the first was fixed by commit `a47f69b`):
 - `src/rust_parity/wording_pins.rs` still carries the comment "The wording is PROVISIONAL
   until the formal gate passes (owner read pending)" — a live lie that will confuse agents
   editing these strings.
@@ -60,8 +60,10 @@ output in the backlog item's activity log. AC1-AC4 stay unmet until answered or 
 - OQ3 (P3): You enabled `rust-error-context` and see no findings from it: is it working?
   (The original `ignored-error-rust` is not a check name.)
 - OQ4 (P4): One finding looks wrong: what do you do?
-- OQ5: The note prints `enabled opt-in: 1` with no check name or outcome. Fix the wording
-  first, or accept it?
+- OQ5: A real run prints `enabled opt-in: 1` (or `enabled but idle: 1`) with no check name or
+  outcome. Fix the drop order in `src/rust_coverage.rs` first, or accept it?
+
+*(All five unresolved after Phase 2 research.)*
 
 ## Constraints
 
