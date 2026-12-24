@@ -401,8 +401,10 @@ pub const GROUP_NEW_DEFAULT_OPEN: &str = "new default in ";
 
 /// Checks promoted to a Rust default, as `(check, release tag)`; Task 1.9d fills it.
 pub const PROMOTED_IN: &[(&str, &str)] = &[
+    ("bulk-fetch-linear-scan-rust", "v0.1.35"),
     ("feature-envy-rust", "v0.1.34"),
     ("go-encapsulate-variable", "v0.1.34"),
+    ("god-class", "v0.1.35"),
     ("isp-fat-interface-rust", "v0.1.34"),
     ("package-size-rust", "v0.1.34"),
     ("remove-middle-man-rust", "v0.1.34"),

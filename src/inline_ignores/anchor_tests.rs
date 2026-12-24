@@ -62,6 +62,10 @@ const ANCHOR_FIXTURES: &[(&str, &str, Source)] = &[
     ("rust-ignored-error", "x.rs", || {
         "fn f() {\n    let _ = std::fs::remove_file(\"x\");\n}\n".into()
     }),
+    ("bulk-fetch-linear-scan-rust", "x.rs", || {
+        "fn f(id: u64) {\n    let xs = list_users();\n    xs.iter().find(|u| u.id == id);\n}\n"
+            .into()
+    }),
     ("bash-file-size", "x.sh", || long_file("#")),
     ("syntax-rules-go", "x.go", || {
         "package main\n\nfunc f() {\n\ta := 86400\n\tb := 86400\n\tc := 86400\n}\n".into()
@@ -177,6 +181,10 @@ const ANCHOR_EXEMPT: &[(&str, &str)] = &[
         "go-encapsulate-variable",
         "whole-repo architecture check needing a two-package model, not a single-file fixture; \
          end-to-end suppression is covered in tests/encapsulate_variable_cli.rs",
+    ),
+    (
+        "god-class",
+        "whole-repo architecture check over a repo's sources, reports a type at its declaration, not a single-file fixture",
     ),
     (
         "remove-setting-method-rust",

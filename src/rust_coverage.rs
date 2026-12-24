@@ -1386,7 +1386,6 @@ mod tests {
             "rust-error-context",
             "test-no-assertion-rust",
             "lost-error-cause-rust",
-            "bulk-fetch-linear-scan-rust",
             "table-driven-test-candidate-rust",
         ];
         for name in rows {
