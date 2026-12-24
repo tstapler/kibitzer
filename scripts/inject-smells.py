@@ -36,6 +36,7 @@ CHECKER = "syntax-rules"
 FUNC_RE = re.compile(r"^func (?:\([^)]*\) )?\w+\(([^()]*)\)([^{\n]*)\{$")
 FINDING_LINE_RE = re.compile(r"^.+?:(\d+): \[([^\]]+)\]")
 MIN_LINES, MAX_LINES = 30, 600
+GENERATED_RE = re.compile(r"^// Code generated .* DO NOT EDIT\.?$", re.M)
 SKIP_DIRS = {".git", "vendor", "testdata", "node_modules", "third_party"}
 HIT, MISS, SKIP, SATURATED = "hit", "miss", "skip", "saturated"
 NL = "\n"
@@ -169,11 +170,13 @@ def candidate_files(repo, rng, count):
     picked = []
     for path in files:
         try:
-            n = len(Path(path).read_text(errors="replace").splitlines())
+            text = Path(path).read_text(errors="replace")
         except OSError:
             continue
-        if MIN_LINES <= n <= MAX_LINES:
-            picked.append(path)
+        # The checker skips generated files for several rules, so they would only add false misses.
+        if GENERATED_RE.search(text) or not MIN_LINES <= len(text.splitlines()) <= MAX_LINES:
+            continue
+        picked.append(path)
         if len(picked) == count:
             break
     return picked
@@ -280,9 +283,10 @@ def cmd_run(args):
         print(f"ERROR {e['rule']} {e['file']}: {e['error']}", file=sys.stderr)
     if args.json:
         Path(args.json).write_text(json.dumps({"errors": errors, "rules": report}, indent=2))
-    measured = sum(r["hit"] + r["miss"] for r in report.values())
-    if not measured:
-        print("no trials were measured: no usable Go files, or every mutation was skipped", file=sys.stderr)
+    unmeasured = [rule for rule, r in report.items() if not r["hit"] + r["miss"]]
+    if unmeasured:
+        print(f"no trials were measured for: {', '.join(unmeasured)} (no usable Go files, every trial "
+              "skipped or saturated, or a mutation that never yields valid Go)", file=sys.stderr)
         return 2
     return 2 if errors or report.get("noop", {}).get("hit", 0) else 0
 

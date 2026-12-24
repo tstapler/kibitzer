@@ -104,7 +104,9 @@ def run_case_output(binary, spec, timeout=TIMEOUT_SECONDS):
         return "", f"timed out after {timeout}s"
     if done.returncode not in (0, 1) or done.stderr.strip() or MISSING_CHECKER_RE.search(done.stdout):
         return "", (done.stderr + done.stdout).strip()[:300] or f"exit {done.returncode}"
-    if done.returncode == 1 and not done.stdout.strip():
+    if done.returncode == 0:
+        return "", None
+    if not done.stdout.strip():
         return "", "exit 1 with no output"
     return done.stdout, None
 
