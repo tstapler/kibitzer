@@ -141,6 +141,19 @@ class RunnableCheckerTests(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 triage.run_checker(Path(tmp), "x", "**/*.go", fake, "native")
 
+    def test_an_unreadable_file_is_skipped_not_fatal(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "a.go").write_text("package a\n")
+            fake = self._fake(tmp, "echo 'Error: reading a.go: stream did not contain valid UTF-8' >&2; exit 1\n")
+            self.assertEqual(triage.run_checker(Path(tmp), "x", "**/*.go", fake, "native"), [])
+
+    def test_empty_exit_one_without_the_reading_error_is_still_fatal(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "a.go").write_text("package a\n")
+            fake = self._fake(tmp, "echo 'Error: something else' >&2; exit 1\n")
+            with self.assertRaises(SystemExit):
+                triage.run_checker(Path(tmp), "x", "**/*.go", fake, "native")
+
     def test_a_crashing_native_checker_is_an_error_not_zero_findings(self):
         for body in ("exit 101\n", "exit 1\n"):
             with tempfile.TemporaryDirectory() as tmp:

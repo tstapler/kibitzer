@@ -175,6 +175,7 @@ def corpus_files(repo_dir: Path, glob: str) -> list[str]:
     return sorted(files)
 
 
+UNREADABLE_RE = re.compile(r"Error: reading ")
 CHECKER_MISSING_RE = re.compile(r"^(?:Error: )?no (?:architecture )?checker named", re.M)
 
 
@@ -202,6 +203,10 @@ def run_native_outputs(repo_dir: Path, checker: str, glob: str, kibitzer_bin: st
             capture_output=True,
             text=True,
         )
+        if result.returncode == 1 and not result.stdout.strip() and UNREADABLE_RE.match(result.stderr):
+            # kibitzer could not read this one file (non-UTF-8, dangling symlink): skip it, as before.
+            print(f"skipped unreadable file {rel_path}", file=sys.stderr)
+            return ""
         _require_runnable(result, checker)
         return result.stdout
 
