@@ -86,30 +86,36 @@ fn cfg_gate_error(repo: &Path, file: &Path) -> Option<String> {
     loop {
         let stem = current.file_stem()?.to_str()?.to_string();
         let dir = current.parent()?.to_path_buf();
-        let (name, parents): (String, Vec<PathBuf>) = if matches!(stem.as_str(), "mod") {
-            let name = dir.file_name()?.to_str()?.to_string();
-            let up = dir.parent()?.to_path_buf();
-            (
-                name,
-                vec![up.join("mod.rs"), up.join("lib.rs"), up.join("main.rs")],
-            )
-        } else if matches!(stem.as_str(), "lib" | "main") {
-            return None;
-        } else {
-            (
-                stem,
-                vec![
-                    dir.with_extension("rs"),
-                    dir.join("mod.rs"),
-                    dir.join("lib.rs"),
-                    dir.join("main.rs"),
-                ],
-            )
-        };
-        let found = parents.into_iter().find_map(|p| {
-            let t = std::fs::read_to_string(repo.join(&p)).ok()?;
-            declaration_gate(&t, &name).map(|g| (p, g))
-        });
+        let (name, container, parents): (String, PathBuf, Vec<PathBuf>) =
+            if matches!(stem.as_str(), "mod") {
+                let name = dir.file_name()?.to_str()?.to_string();
+                let up = dir.parent()?.to_path_buf();
+                (
+                    name,
+                    up.clone(),
+                    vec![up.join("mod.rs"), up.join("lib.rs"), up.join("main.rs")],
+                )
+            } else if matches!(stem.as_str(), "lib" | "main") {
+                return None;
+            } else {
+                (
+                    stem,
+                    dir.clone(),
+                    vec![
+                        dir.with_extension("rs"),
+                        dir.join("mod.rs"),
+                        dir.join("lib.rs"),
+                        dir.join("main.rs"),
+                    ],
+                )
+            };
+        let found = parents
+            .into_iter()
+            .find_map(|p| {
+                let t = std::fs::read_to_string(repo.join(&p)).ok()?;
+                declaration_gate(&t, &name).map(|g| (p, g))
+            })
+            .or_else(|| inline_mod_declaration(repo, &container, &name));
         let (parent, gated) = found?;
         if gated {
             return Some(format!(
@@ -125,6 +131,81 @@ fn cfg_gate_error(repo: &Path, file: &Path) -> Option<String> {
         }
         current = parent;
     }
+}
+
+/// Finds `mod name;` nested inside an inline `mod <container dir name> { .. }` in an ancestor
+/// module file; `gated` when any enclosing inline `mod` carries `#[cfg(..)]`.
+fn inline_mod_declaration(repo: &Path, container: &Path, name: &str) -> Option<(PathBuf, bool)> {
+    let container_name = container.file_name()?.to_str()?;
+    let mut parser = Parser::new();
+    parser
+        .set_language(&tree_sitter_rust::LANGUAGE.into())
+        .ok()?;
+    for anc in container.ancestors() {
+        let mut files = vec![anc.join("lib.rs"), anc.join("main.rs"), anc.join("mod.rs")];
+        if anc.file_name().is_some() {
+            files.push(anc.with_extension("rs"));
+        }
+        for f in files {
+            let Ok(t) = std::fs::read_to_string(repo.join(&f)) else {
+                continue;
+            };
+            let Some(tree) = parser.parse(&t, None) else {
+                continue;
+            };
+            if let Some(g) = find_inline_decl(tree.root_node(), &t, container_name, name, false) {
+                return Some((f, g));
+            }
+        }
+    }
+    None
+}
+
+fn find_inline_decl(
+    node: Node,
+    src: &str,
+    container: &str,
+    name: &str,
+    gated: bool,
+) -> Option<bool> {
+    let mut c = node.walk();
+    for ch in node.children(&mut c) {
+        if ch.kind() != "mod_item" {
+            if let Some(g) = find_inline_decl(ch, src, container, name, gated) {
+                return Some(g);
+            }
+            continue;
+        }
+        let Some(body) = ch.child_by_field_name("body") else {
+            continue;
+        };
+        let mut attrs = String::new();
+        let mut prev = ch.prev_sibling();
+        while let Some(p) = prev {
+            match p.kind() {
+                "attribute_item" => attrs.push_str(text(p, src)),
+                "line_comment" | "block_comment" => {}
+                _ => break,
+            }
+            prev = p.prev_sibling();
+        }
+        let inner_gated = gated || contains_cfg_attr(&attrs);
+        let mod_name = ch.child_by_field_name("name").map(|n| text(n, src));
+        let mut bc = body.walk();
+        let declares = body.children(&mut bc).any(|d| {
+            d.kind() == "mod_item"
+                && d.child_by_field_name("body").is_none()
+                && d.child_by_field_name("name")
+                    .is_some_and(|n| text(n, src) == name)
+        });
+        if declares && mod_name == Some(container) {
+            return Some(inner_gated);
+        }
+        if let Some(g) = find_inline_decl(body, src, container, name, inner_gated) {
+            return Some(g);
+        }
+    }
+    None
 }
 
 /// `Some(gated)` when `text` declares `mod name;`; `gated` when a `#[cfg(..)]` attribute applies
@@ -503,6 +584,13 @@ fn item_root(node: Node) -> Node {
 fn binds_name(root: Node, src: &str, name: &str) -> bool {
     if root.kind().ends_with("_item")
         && root.parent().is_some_and(|p| p.kind() == "block")
+        && root
+            .child_by_field_name("name")
+            .is_some_and(|n| text(n, src) == name)
+    {
+        return true;
+    }
+    if matches!(root.kind(), "const_parameter" | "type_parameter")
         && root
             .child_by_field_name("name")
             .is_some_and(|n| text(n, src) == name)

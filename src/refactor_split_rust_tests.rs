@@ -1061,3 +1061,50 @@ fn qualified_foreign_type_path_does_not_mention_a_same_named_local_alias() {
     let p = plan_with(util, "S");
     assert!(p.is_ok(), "{:?}", p.err().map(|e| e.message));
 }
+
+#[test]
+fn self_path_shadowed_by_const_generic_is_refused() {
+    let dir = fixture();
+    std::fs::write(
+        dir.join("src/util.rs"),
+        "const N: usize = 1;\n\npub fn f<const N: usize>() -> usize {\n    N + self::N\n}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("src/main.rs"),
+        "mod util;\n\nfn main() {\n    let _ = util::f::<2>();\n}\n",
+    )
+    .unwrap();
+    run_git(&dir, &["commit", "-qam", "constgen"]);
+    let m = model(&dir);
+    let group = vec![PartitionGroup {
+        name: "grp".into(),
+        symbols: vec!["f".into()],
+    }];
+    let err = plan_split(&m, &dir, &package_key(&m), &group).unwrap_err();
+    assert!(
+        err.message.contains("binds a local named `N`"),
+        "{}",
+        err.message
+    );
+}
+
+#[test]
+fn module_under_a_cfg_gated_inline_mod_is_refused() {
+    let dir = fixture();
+    std::fs::create_dir_all(dir.join("src/plat")).unwrap();
+    std::fs::write(dir.join("src/plat/util.rs"), "pub struct S;\n").unwrap();
+    std::fs::write(
+        dir.join("src/main.rs"),
+        "#[cfg(windows)]\nmod plat {\n    pub mod util;\n}\n\nfn main() {}\n",
+    )
+    .unwrap();
+    run_git(&dir, &["commit", "-qam", "inline gated"]);
+    let m = model(&dir);
+    let group = vec![PartitionGroup {
+        name: "grp".into(),
+        symbols: vec!["S".into()],
+    }];
+    let err = plan_split(&m, &dir, &package_key(&m), &group).unwrap_err();
+    assert!(err.message.contains("cfg-gated"), "{}", err.message);
+}
