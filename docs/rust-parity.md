@@ -1,6 +1,6 @@
 # Rust check parity
 
-Last verified: 2026-12-23
+Last verified: 2026-12-24
 
 Which kibitzer checks serve a Rust project, which do not apply to Rust and why, and which are
 planned. The tables are generated from `src/rust_parity.rs`, and `cargo test rust_parity` fails
@@ -26,7 +26,7 @@ A Rust project gets these checks with no configuration, because their scope incl
 - `feature-envy-rust`: a method that reads another struct's fields far more than its own (whole-repo, batch run; see [feature-envy-false-positives](feature-envy-false-positives.md)).
 - `god-class`: a struct whose inherent methods together exceed WMC 47, ATFD 5 and TCC 0.33
   (`docs/god-class-false-positives.md`). Whole-repo, batch run; the default is scoped to `**/*.rs`,
-  so the Go arm of the same name stays opt-in.
+  so the Go arm of the same name (anchored to `.go` files) stays opt-in.
 - `remove-middle-man-rust`: a type whose inherent methods nearly all forward to one field
   (`docs/remove-middle-man-false-positives.md`). It is a whole-repo check, so it runs in batch
   mode, not per edit; turn it off with `kibitzer check disable remove-middle-man-rust`.
@@ -926,12 +926,15 @@ files it covers.
 
 One dated entry per check turned on by default for Rust, newest first.
 
-### 2026-12-24: `god-class` is now on by default for Rust (v0.1.34)
+### 2026-12-24: `god-class` is now on by default for Rust (v0.1.35)
 
 - **What changed**: `god-class` runs on every Rust run, scoped to `**/*.rs`. It flags a struct whose
-  inherent methods exceed WMC 47, ATFD 5 and TCC 0.33 together. The Go arm of the same name is
-  unchanged and stays opt-in. Enums and fieldless structs are no longer judged (TCC is 0 by
-  construction for them).
+  inherent methods exceed WMC 47, ATFD 5 and TCC 0.33 together. The Go arm of the same name stays
+  opt-in (its findings are anchored to `.go` files, which the default's `**/*.rs` scope drops, also
+  in a mixed repo). Enums and fieldless structs are not judged (TCC is 0 by construction for
+  them); tuple structs are. It finds types that read many fields of other structs plus a few huge
+  state objects, not god classes in general: ATFD silences about 88% of large, low-cohesion types,
+  and private or `pub(crate)` methods are invisible.
 - **Why**: owner approval 2026-12-24 (the 30-finding bar is waived: open-source corpora have had
   their defects removed in review). Hand-built examples, the corpus triage and the limits of that
   evidence: [god-class-false-positives.md](god-class-false-positives.md#rust).

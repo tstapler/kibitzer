@@ -78,7 +78,7 @@ Whole-repo model checks (`parameter-object`, `pull-up-method`, `lcom`, `god-clas
 `run_architecture_check` (`src/check.rs`) drops findings whose file the check's `scope`
 excludes. The Rust opt-ins `parameter-object-rust`, `pull-up-method-rust` and
 `extract-superclass-rust` are separate names, so disabling one leaves the Go check on. So `"scope": ["!**/*.rs"]` on `god-class` silences Rust findings and keeps Go
-ones. A finding with no file is repo-level and is always kept.
+ones; the default `god-class` entry uses `"**/*.rs"`, so Go findings (anchored to `.go` files) are off unless you add your own `god-class` entry without that scope. A finding with no file is repo-level and is always kept.
 
 A `kibitzer:ignore <rule> -- <why>` comment dismisses a whole-repo finding at its anchor
 `file:line` (the `file:line` the finding prints), with the same grammar and placement as any
