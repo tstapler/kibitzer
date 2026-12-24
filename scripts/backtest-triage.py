@@ -175,7 +175,6 @@ def corpus_files(repo_dir: Path, glob: str) -> list[str]:
     return sorted(files)
 
 
-UNREADABLE_RE = re.compile(r"Error: reading ")
 CHECKER_MISSING_RE = re.compile(r"^(?:Error: )?no (?:architecture )?checker named", re.M)
 
 
@@ -196,22 +195,30 @@ def _require_runnable(result: subprocess.CompletedProcess, checker: str) -> None
 def run_native_outputs(repo_dir: Path, checker: str, glob: str, kibitzer_bin: str) -> list[str]:
     files = corpus_files(repo_dir, glob)
 
-    def check_one(rel_path: str) -> str:
+    def check_one(rel_path: str) -> str | None:
+        """Checker stdout, or None for a file kibitzer could not read."""
         result = subprocess.run(
             [kibitzer_bin, "check", "native", checker, rel_path],
             cwd=repo_dir,
             capture_output=True,
             text=True,
         )
-        if result.returncode == 1 and not result.stdout.strip() and UNREADABLE_RE.match(result.stderr):
-            # kibitzer could not read this one file (non-UTF-8, dangling symlink): skip it, as before.
-            print(f"skipped unreadable file {rel_path}", file=sys.stderr)
-            return ""
+        if (result.returncode == 1 and not result.stdout.strip()
+                and result.stderr.startswith(f"Error: reading {rel_path}")):
+            return None
         _require_runnable(result, checker)
         return result.stdout
 
     with ThreadPoolExecutor(max_workers=os.cpu_count() or 4) as pool:
-        return list(pool.map(check_one, files))
+        outputs = list(pool.map(check_one, files))
+    skipped = [f for f, out in zip(files, outputs) if out is None]
+    for rel_path in skipped:
+        print(f"skipped unreadable file {rel_path}", file=sys.stderr)
+    if skipped:
+        print(f"{len(skipped)} of {len(files)} file(s) were unreadable and not checked", file=sys.stderr)
+    if files and len(skipped) == len(files):
+        sys.exit(f"checker {checker!r}: every one of the {len(files)} file(s) was unreadable; nothing was checked")
+    return [out or "" for out in outputs]
 
 
 def run_checker(

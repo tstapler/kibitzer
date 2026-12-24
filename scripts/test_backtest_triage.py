@@ -141,11 +141,37 @@ class RunnableCheckerTests(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 triage.run_checker(Path(tmp), "x", "**/*.go", fake, "native")
 
-    def test_an_unreadable_file_is_skipped_not_fatal(self):
+    def _two_files(self, tmp):
+        for n in ("a.go", "b.go"):
+            (Path(tmp) / n).write_text("package a\n")
+
+    def test_a_run_where_every_file_is_unreadable_is_an_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self._two_files(tmp)
+            fake = self._fake(tmp, 'echo "Error: reading $4: bad" >&2; exit 1\n')
+            with self.assertRaises(SystemExit):
+                triage.run_checker(Path(tmp), "x", "**/*.go", fake, "native")
+
+    def test_one_unreadable_file_among_readable_ones_is_skipped(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self._two_files(tmp)
+            fake = self._fake(tmp, '[ "$4" = a.go ] && { echo "Error: reading a.go: bad" >&2; exit 1; }\n'
+                                   'echo "b.go:1: [r] msg"; exit 1\n')
+            self.assertEqual(len(triage.run_checker(Path(tmp), "x", "**/*.go", fake, "native")), 1)
+
+    def test_a_reading_error_about_another_path_is_still_fatal(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self._two_files(tmp)
+            fake = self._fake(tmp, '[ "$4" = a.go ] && { echo "Error: reading other.go: bad" >&2; exit 1; }\n'
+                                   'echo "b.go:1: [r] msg"; exit 1\n')
+            with self.assertRaises(SystemExit):
+                triage.run_checker(Path(tmp), "x", "**/*.go", fake, "native")
+
+    def test_findings_on_stdout_beat_a_reading_error_on_stderr(self):
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / "a.go").write_text("package a\n")
-            fake = self._fake(tmp, "echo 'Error: reading a.go: stream did not contain valid UTF-8' >&2; exit 1\n")
-            self.assertEqual(triage.run_checker(Path(tmp), "x", "**/*.go", fake, "native"), [])
+            fake = self._fake(tmp, "echo 'Error: reading a.go: bad' >&2; echo 'a.go:1: [r] m'; exit 1\n")
+            self.assertEqual(len(triage.run_checker(Path(tmp), "x", "**/*.go", fake, "native")), 1)
 
     def test_empty_exit_one_without_the_reading_error_is_still_fatal(self):
         with tempfile.TemporaryDirectory() as tmp:
