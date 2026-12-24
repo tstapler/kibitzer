@@ -140,6 +140,7 @@ pub static DEFAULT_PARITY: &[ParityRow] = &[
     supported("feature-envy-rust", Reach::ScopeGlob),
     supported("remove-middle-man-rust", Reach::ScopeGlob),
     supported("single-call-site-delegation-rust", Reach::ScopeGlob),
+    supported("lost-error-cause-rust", Reach::ScopeGlob),
     supported("api-compat-rust", Reach::ScopeGlob),
     other_language("api-compat-go", API_COMPAT_OTHER),
     other_language("api-compat-python", API_COMPAT_OTHER),
@@ -221,7 +222,7 @@ pub static DEFAULT_PARITY: &[ParityRow] = &[
     ),
     supported(
         "java-lost-exception-cause",
-        Reach::OptIn("lost-error-cause-rust"),
+        Reach::Sibling("lost-error-cause-rust"),
     )
     .rust("lost-error-cause-rust"),
     supported("sentinel-return-java", Reach::OptIn("sentinel-return-rust"))
@@ -354,7 +355,6 @@ pub static NON_DEFAULT_PARITY: &[ParityRow] = &[
     supported("sentinel-return-rust", Reach::ScopeGlob),
     supported("rust-error-context", Reach::ScopeGlob),
     supported("test-no-assertion-rust", Reach::ScopeGlob),
-    supported("lost-error-cause-rust", Reach::ScopeGlob),
     supported("bulk-fetch-linear-scan-rust", Reach::ScopeGlob),
     supported("table-driven-test-candidate-rust", Reach::ScopeGlob),
     supported("import-cycles", Reach::ExtractorEmits("import_graph")),

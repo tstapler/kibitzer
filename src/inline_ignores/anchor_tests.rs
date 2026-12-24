@@ -62,6 +62,9 @@ const ANCHOR_FIXTURES: &[(&str, &str, Source)] = &[
     ("rust-ignored-error", "x.rs", || {
         "fn f() {\n    let _ = std::fs::remove_file(\"x\");\n}\n".into()
     }),
+    ("lost-error-cause-rust", "x.rs", || {
+        "fn f() -> Result<(), E> {\n    g().map_err(|_| E::Bad)\n}\n".into()
+    }),
     ("bash-file-size", "x.sh", || long_file("#")),
     ("syntax-rules-go", "x.go", || {
         "package main\n\nfunc f() {\n\ta := 86400\n\tb := 86400\n\tc := 86400\n}\n".into()

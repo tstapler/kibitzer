@@ -22,6 +22,7 @@ A Rust project gets these checks with no configuration, because their scope incl
 - `isp-fat-interface-rust`: a trait with many required methods whose callers each use only a few ([why it is default](isp-fat-interface-false-positives.md)).
 - `go-encapsulate-variable`: a plain-`pub` field assigned from another file (module) through a parameter, for a struct that has its own inherent (non-trait) `&mut self` methods; `Drop`/`Iterator` impls do not count.
 - `single-call-site-delegation-rust`: a private function or method whose whole body forwards to one call and that has exactly one call site (`docs/single-call-site-delegation-false-positives.md`).
+- `lost-error-cause-rust`: `.map_err(|_| E)` that drops the source error ([why it is default](lost-error-cause-rust-false-positives.md)); turn it off with `kibitzer check disable lost-error-cause-rust`.
 - `api-compat-rust`: breaking changes to public Rust API between a file's base and edited version.
 - `feature-envy-rust`: a method that reads another struct's fields far more than its own (whole-repo, batch run; see [feature-envy-false-positives](feature-envy-false-positives.md)).
 - `remove-middle-man-rust`: a type whose inherent methods nearly all forward to one field
@@ -154,23 +155,6 @@ registry and compared with this page by a test, so it cannot drift:
     {
       "name": "test-no-assertion-rust",
       "checker": "test-no-assertion-rust",
-      "severity": "advisory",
-      "scope": [
-        "**/*.rs"
-      ]
-    }
-  ]
-}
-```
-
-#### `lost-error-cause-rust`
-
-```json
-{
-  "checks": [
-    {
-      "name": "lost-error-cause-rust",
-      "checker": "lost-error-cause-rust",
       "severity": "advisory",
       "scope": [
         "**/*.rs"
@@ -643,7 +627,7 @@ that still needs the owner's approval.
 | `java-ignored-error` | Supported |  | n/a |
 | `java-error-context` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `java-swallowed-interrupt` | Not applicable for Rust | (reason: Rust has no checked thread interruption, so there is no swallowed interrupt to flag.) | n/a |
-| `java-lost-exception-cause` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
+| `java-lost-exception-cause` | Supported |  | n/a |
 | `sentinel-return-java` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `sentinel-return-kotlin` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `sentinel-return-javascript` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
@@ -693,7 +677,6 @@ Registered checks that no default entry runs.
 | `bulk-fetch-linear-scan-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `table-driven-test-candidate-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `package-size-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
-| `lost-error-cause-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `import-cycles` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `instability` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `layering` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
@@ -764,6 +747,7 @@ nothing. A shallow clone has no churn to rank.
 | `remove-middle-man-rust` | Supported |  | n/a |
 | `isp-fat-interface-rust` | Supported |  | n/a |
 | `single-call-site-delegation-rust` | Supported |  | n/a |
+| `lost-error-cause-rust` | Supported |  | n/a |
 | `rust-error-context` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `split-loop-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `test-no-assertion-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
@@ -808,7 +792,7 @@ check serves every language.
 | `java-ignored-error` | `rust-ignored-error` | default |
 | `java-error-context` | `rust-error-context` | opt-in |
 | `java-swallowed-interrupt` | (no Rust equivalent) | not yet available |
-| `java-lost-exception-cause` | `lost-error-cause-rust` | opt-in |
+| `java-lost-exception-cause` | `lost-error-cause-rust` | default |
 | `sentinel-return-java` | `sentinel-return-rust` | opt-in |
 | `sentinel-return-kotlin` | `sentinel-return-rust` | opt-in |
 | `sentinel-return-javascript` | `sentinel-return-rust` | opt-in |
@@ -822,7 +806,7 @@ check serves every language.
 | `bulk-fetch-linear-scan-rust` | same name | opt-in |
 | `table-driven-test-candidate-rust` | same name | opt-in |
 | `package-size-rust` | same name | opt-in |
-| `lost-error-cause-rust` | same name | opt-in |
+| `lost-error-cause-rust` | same name | default |
 | `import-cycles` | same name | opt-in |
 | `instability` | same name | opt-in |
 | `layering` | same name | opt-in |
@@ -936,6 +920,20 @@ files it covers.
 ## What changed
 
 One dated entry per check turned on by default for Rust, newest first.
+
+### 2026-12-24: `lost-error-cause-rust` is now on by default for Rust (v0.1.34)
+
+- **What changed**: `lost-error-cause-rust` was opt-in and now runs on every Rust run, advisory,
+  scoped to `**/*.rs`. It flags `.map_err(|_| E)` (or a named parameter the closure never reads)
+  where the dropped error type carries a cause. This release also exempts opaque error sources
+  (AEAD, signature and `ring` failures, `Url::from_*_path`, thread `join`, and `.map(..)` chains
+  over an already exempt call).
+- **Why**: owner decision 2026-12-24 (the ADR-006 30-finding bar is waived because public corpora
+  have had their defects removed in review). The evidence is hand-built positive and negative
+  examples, corpus triage and a false-positive rate that is borderline but not demonstrated
+  bad; see [lost-error-cause-rust-false-positives.md](lost-error-cause-rust-false-positives.md).
+- **Turn it off**: `kibitzer check disable lost-error-cause-rust`, or a `!glob` in its `scope`.
+- **Promotion commit**: `feat(rust): promote lost-error-cause-rust to a Rust default`.
 
 ### 2026-12-23: `single-call-site-delegation-rust` is now on by default for Rust (v0.1.34)
 
