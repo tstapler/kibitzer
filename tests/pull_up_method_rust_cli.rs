@@ -70,3 +70,24 @@ fn disabled_list_turns_the_check_off() {
     let output = run(&dir);
     assert!(!output.contains(FINDING), "{output}");
 }
+
+/// Only components below the scanned root count: a checkout under `generated/` or `linux/` is
+/// still ordinary code.
+#[test]
+fn directory_names_above_the_scanned_root_do_not_mark_files_generated_or_platform_specific() {
+    let generated = run(&crate_dir("generated/pumr-root", &lib("")));
+    assert!(generated.contains(FINDING), "{generated}");
+
+    let shape = "pub trait Shape {\n    fn name(&self) -> String;\n}\n";
+    let imp = |ty: &str| {
+        format!("use crate::Shape;\npub struct {ty};\nimpl Shape for {ty} {{\n{BODY}}}\n")
+    };
+    let dir = crate_dir(
+        "linux/pumr-root",
+        &format!("{shape}mod unix;\nmod windows;\n"),
+    );
+    std::fs::write(dir.join("src/unix.rs"), imp("A")).unwrap();
+    std::fs::write(dir.join("src/windows.rs"), imp("B")).unwrap();
+    let platform = run(&dir);
+    assert!(!platform.contains(FINDING), "{platform}");
+}

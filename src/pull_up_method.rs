@@ -582,7 +582,7 @@ mod rust_tests {
         );
         assert!(run(&split).is_empty());
         let same = format!(
-            "{SHAPE}pub struct A;\npub struct B;\n{}{}{}",
+            "{}{SHAPE}pub struct A;\npub struct B;\n{}{}",
             mac("a"),
             imp("A"),
             imp("B")
@@ -666,6 +666,280 @@ mod rust_tests {
             ("src/imp_two.rs", &d),
         ]);
         assert!(found.is_empty(), "{found:?}");
+    }
+    /// Two `mod`s (`a`, `b`) behind `head`, each importing `uses` and implementing `Shape` for
+    /// its own type with `body` as `fn name`.
+    fn inline_pair(head: &str, uses: &str, body: &str) -> String {
+        let imp = |ty: &str| {
+            format!("impl Shape for {ty} {{\n    fn name(&self) -> String {{\n{body}    }}\n}}\n")
+        };
+        format!(
+            "{head}pub struct A;\npub struct B;\nmod a {{\nuse super::*;\n{uses}{}}}\nmod b {{\nuse super::*;\n{uses}{}}}\n",
+            imp("A"),
+            imp("B")
+        )
+    }
+
+    #[test]
+    fn pull_up_method_rust_is_silent_for_any_std_trait_method_behind_an_extra_import() {
+        let cases = [
+            (
+                "use std::io::BufRead;\n",
+                "let c = std::io::Cursor::new(\"a\\nb\");\nc.lines().count().to_string()\n",
+            ),
+            (
+                "use std::io::Read;\n",
+                "let b = [1u8, 2];\nlet n = (&b[..]).bytes().count();\nn.to_string()\n",
+            ),
+            (
+                "use std::io::Read;\n",
+                "let b = [1u8, 2];\nlet n = (&b[..]).take(1).bytes().count();\nn.to_string()\n",
+            ),
+            (
+                "use std::os::unix::ffi::OsStrExt;\n",
+                "let o = std::ffi::OsStr::new(\"x\");\nlet n = o.as_bytes().len();\nn.to_string()\n",
+            ),
+            (
+                "use std::str::FromStr;\n",
+                "let n = i32::from_str(\"1\").unwrap_or(0);\nn.to_string()\n",
+            ),
+            (
+                "use std::ops::Shl;\n",
+                "let a = 1u32;\nlet n = a.shl(2);\nn.to_string()\n",
+            ),
+        ];
+        for (uses, body) in cases {
+            let body = format!("        {}", body.replace('\n', "\n        "));
+            let split = inline_pair(SHAPE, uses, &body);
+            assert!(run(&split).is_empty(), "{uses}{body}");
+            let imported = format!("{uses}{split}");
+            assert_eq!(run(&imported).len(), 1, "trait module imports it: {uses}");
+        }
+    }
+
+    #[test]
+    fn pull_up_method_rust_still_fires_when_an_extra_import_cannot_change_the_calls() {
+        let uses = "use std::io::BufRead;\n";
+        let body = "        let v = 1..3;\n        v.map(|x| x + 1).count().to_string()\n";
+        assert_eq!(
+            run(&inline_pair(SHAPE, uses, body)).len(),
+            1,
+            "prelude methods only"
+        );
+        let body = "        let v = 1..3;\n        v.count().to_string()\n";
+        let typed = "use std::collections::HashMap;\n";
+        let found = run(&inline_pair(SHAPE, typed, body));
+        assert_eq!(found.len(), 1, "no non-prelude method call: {found:?}");
+        let found = run(&inline_pair(
+            SHAPE,
+            "",
+            "        let v = vec![1];\n        v.push_none().to_string()\n",
+        ));
+        assert_eq!(
+            found.len(),
+            1,
+            "`use super::*` of the trait's own module: {found:?}"
+        );
+    }
+
+    #[test]
+    fn pull_up_method_rust_judges_a_repo_trait_import_by_the_methods_it_declares() {
+        let lens = "pub trait Len { fn len(&self) -> usize; }\nimpl Len for u8 { fn len(&self) -> usize { 1 } }\n";
+        let body = "        let x = 5u8;\n        let n = x.len();\n        n.to_string()\n";
+        let split = inline_pair(&format!("{SHAPE}{lens}"), "use crate::Len;\n", body);
+        assert!(
+            run(&split).is_empty(),
+            "`len` comes from the imported repo trait"
+        );
+        let other =
+            "        let v = vec![1u8];\n        let n = v.is_empty();\n        n.to_string()\n";
+        let split = inline_pair(&format!("{SHAPE}{lens}"), "use crate::Len;\n", other);
+        assert_eq!(
+            run(&split).len(),
+            1,
+            "inherent method, repo trait import is irrelevant"
+        );
+    }
+
+    #[test]
+    fn pull_up_method_rust_is_silent_when_an_import_shadows_a_prelude_name_the_body_uses() {
+        let body = "        let r: Result<u8> = Ok(1);\n        r.map(|x| x.to_string()).unwrap_or_default()\n";
+        for uses in ["use std::io::Result;\n", "use std::fmt::Result;\n"] {
+            let split = inline_pair(SHAPE, uses, body);
+            assert!(run(&split).is_empty(), "{uses}");
+            let same = format!("{uses}{split}");
+            assert_eq!(
+                run(&same).len(),
+                1,
+                "trait module has the same import: {uses}"
+            );
+        }
+        let alias = inline_pair(SHAPE, "use std::io::Result as IoResult;\n", body);
+        assert_eq!(run(&alias).len(), 1, "an alias shadows nothing");
+        let glob = inline_pair(SHAPE, "use std::io::*;\n", body);
+        assert!(run(&glob).is_empty(), "a glob can shadow `Result`");
+    }
+
+    #[test]
+    fn pull_up_method_rust_is_silent_for_by_value_self_without_a_sized_guarantee() {
+        let body = "        let v = 1;\n        v.to_string()\n";
+        let decl = |sig: &str| format!("pub trait Shape {{ fn name({sig}) -> String; }}\n");
+        let run_with = |d: &str| {
+            let imp = |ty: &str| {
+                format!(
+                    "pub struct {ty};\nimpl Shape for {ty} {{\n    fn name(self) -> String {{\n{body}    }}\n}}\n"
+                )
+            };
+            run(&format!("{d}{}{}", imp("A"), imp("B")))
+        };
+        assert!(run_with(&decl("self")).is_empty(), "by-value self");
+        assert!(run_with(&decl("mut self")).is_empty(), "mut self");
+        let guarded = "pub trait Shape { fn name(self) -> String where Self: Sized; }\n";
+        assert_eq!(run_with(guarded).len(), 1, "`where Self: Sized`");
+        let sized = "pub trait Shape: Sized { fn name(self) -> String; }\n";
+        assert_eq!(run_with(sized).len(), 1, "`: Sized` supertrait");
+        let boxed = "pub trait Shape { fn name(self: Box<Self>) -> String; }\n";
+        assert_eq!(run_with(boxed).len(), 1, "Box<Self> is sized");
+    }
+
+    #[test]
+    fn pull_up_method_rust_is_silent_for_a_macro_defined_after_the_trait() {
+        let body = "        let v = 1;\n        format!(\"{}\", twice!(v))\n";
+        let mac = "macro_rules! twice { ($e:expr) => { $e * 2 }; }\n";
+        let imp = |ty: &str| {
+            format!(
+                "pub struct {ty};\nimpl Shape for {ty} {{\n    fn name(&self) -> String {{\n{body}    }}\n}}\n"
+            )
+        };
+        let after = format!("{SHAPE}{mac}{}{}", imp("A"), imp("B"));
+        assert!(run(&after).is_empty(), "macro after the trait");
+        let before = format!("{mac}{SHAPE}{}{}", imp("A"), imp("B"));
+        assert_eq!(run(&before).len(), 1, "macro before the trait is in scope");
+    }
+
+    #[test]
+    fn pull_up_method_rust_is_silent_for_a_member_private_to_a_module_around_the_impls() {
+        let imp = |ty: &str, call: &str| {
+            format!(
+                "use crate::Shape;\nuse super::Heap;\npub struct {ty};\nimpl Shape for {ty} {{\n    fn name(&self, h: &Heap) -> String {{\n        let n = {call};\n        n.to_string()\n    }}\n}}\n"
+            )
+        };
+        let heap = |vis: &str| {
+            format!(
+                "pub struct Heap {{ {vis} size: usize }}\nimpl Heap {{ {vis} fn secret(&self) -> usize {{ 1 }} }}\nmod a;\nmod b;\n"
+            )
+        };
+        let tr =
+            "use crate::heap::Heap;\npub trait Shape { fn name(&self, h: &Heap) -> String; }\n";
+        let run_heap = |vis: &str, call: &str| {
+            run_files(&[
+                (
+                    "src/lib.rs",
+                    "mod traits;\nmod heap;\npub use traits::Shape;\n",
+                ),
+                ("src/traits.rs", tr),
+                ("src/heap/mod.rs", &heap(vis)),
+                ("src/heap/a.rs", &imp("A", call)),
+                ("src/heap/b.rs", &imp("B", call)),
+            ])
+        };
+        assert!(run_heap("", "h.secret()").is_empty(), "private method");
+        assert!(run_heap("", "h.size").is_empty(), "private field");
+        assert!(
+            run_heap("pub(super)", "h.secret()").is_empty(),
+            "pub(super)"
+        );
+        assert_eq!(
+            run_heap("pub(crate)", "h.secret()").len(),
+            1,
+            "pub(crate) method"
+        );
+        assert_eq!(run_heap("pub", "h.size").len(), 1, "pub field");
+    }
+    /// `a` and `b` modules (each `use super::*;` plus `uses`) implementing a trait declared as
+    /// `decl` with `sig` as the method signature; `attr_a`/`attr_b` precede the modules.
+    fn sig_pair(head: &str, sig: &str, uses: &str, body: &str, attrs: (&str, &str)) -> String {
+        let imp = |ty: &str| format!("impl Shape for {ty} {{\n    {sig} {{\n{body}    }}\n}}\n");
+        format!(
+            "{head}pub trait Shape {{ {sig}; }}\npub struct A;\npub struct B;\n{}mod a {{\nuse super::*;\n{uses}{}}}\n{}mod b {{\nuse super::*;\n{uses}{}}}\n",
+            attrs.0,
+            imp("A"),
+            attrs.1,
+            imp("B")
+        )
+    }
+
+    const SIG: &str = "fn name(&self) -> String";
+
+    #[test]
+    fn pull_up_method_rust_fires_across_modules_for_primitive_paths_and_inferred_types() {
+        let bodies = [
+            "        let n = (1..3u8).collect::<Vec<_>>().len();\n        n.to_string()\n",
+            "        let m = i64::from(u8::MAX);\n        let c = char::from_u32(65);\n        format!(\"{m}{c:?}\")\n",
+            "        let ok = u8::try_from(300u32).is_ok();\n        let n = str::len(\"ab\");\n        format!(\"{ok}{n}\")\n",
+        ];
+        for body in bodies {
+            let found = run(&sig_pair("", SIG, "", body, ("", "")));
+            assert_eq!(found.len(), 1, "{body}: {found:?}");
+        }
+    }
+
+    #[test]
+    fn pull_up_method_rust_fires_across_modules_for_parameters_prelude_fns_and_fn_generics() {
+        let param = "fn name(&self, apply: &dyn Fn(u8) -> u8) -> String";
+        let body = "        let v = apply(1);\n        v.to_string()\n";
+        let found = run(&sig_pair("", param, "", body, ("", "")));
+        assert_eq!(
+            found.len(),
+            1,
+            "parameter called like a function: {found:?}"
+        );
+        let body = "        let v = vec![1u8];\n        let n = size_of::<u8>();\n        drop(v);\n        n.to_string()\n";
+        let found = run(&sig_pair("", SIG, "", body, ("", "")));
+        assert_eq!(found.len(), 1, "prelude functions: {found:?}");
+        let generic = "fn name<T: Default + ToString>(&self) -> String";
+        let body = "        let v = T::default();\n        v.to_string()\n";
+        let found = run(&sig_pair("", generic, "", body, ("", "")));
+        assert_eq!(
+            found.len(),
+            1,
+            "a path rooted at the method's own generic: {found:?}"
+        );
+    }
+
+    #[test]
+    fn pull_up_method_rust_treats_additive_feature_cfgs_on_inline_modules_as_non_exclusive() {
+        let body = "        let v = 1;\n        v.to_string()\n";
+        let feat = ("#[cfg(feature = \"one\")]\n", "#[cfg(feature = \"two\")]\n");
+        assert_eq!(
+            run(&sig_pair("", SIG, "", body, feat)).len(),
+            1,
+            "features add up"
+        );
+        let os = ("#[cfg(unix)]\n", "#[cfg(windows)]\n");
+        assert!(
+            run(&sig_pair("", SIG, "", body, os)).is_empty(),
+            "target cfgs exclude"
+        );
+    }
+
+    #[test]
+    fn pull_up_method_rust_is_silent_for_an_anonymous_or_external_trait_import() {
+        let ext = "pub mod ext { pub trait Joiner { fn jn(&self) -> String; } impl Joiner for Vec<String> { fn jn(&self) -> String { self.concat() } } }\n";
+        let body = "        let w = vec![String::new()];\n        w.jn()\n";
+        let head = ext;
+        let anon = sig_pair(head, SIG, "use crate::ext::Joiner as _;\n", body, ("", ""));
+        assert!(run(&anon).is_empty(), "`as _` import");
+        let anon_ok = format!("use crate::ext::Joiner as _;\n{anon}");
+        assert_eq!(run(&anon_ok).len(), 1, "trait module has it too");
+        let external = sig_pair("", SIG, "use serde_ext::VecExt;\n", body, ("", ""));
+        assert!(run(&external).is_empty(), "an external crate's trait");
+        let write = "        let mut v: Vec<u8> = Vec::new();\n        v.write_all(b\"x\").unwrap();\n        v.len().to_string()\n";
+        let std_write = sig_pair("", SIG, "use std::io::Write;\n", write, ("", ""));
+        assert!(run(&std_write).is_empty(), "std trait method");
+        let hash = "        let mut h = std::collections::hash_map::DefaultHasher::new();\n        1u8.hash(&mut h);\n        h.finish().to_string()\n";
+        let std_hash = sig_pair("", SIG, "use std::hash::{Hash, Hasher};\n", hash, ("", ""));
+        assert!(run(&std_hash).is_empty(), "Hash and Hasher");
     }
 }
 

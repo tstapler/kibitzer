@@ -3,7 +3,7 @@
 //! trait, which line-and-text comparison cannot see. Pure per-file analysis; the grouping and
 //! cross-impl decisions (module identity, cfg exclusivity) live in `pull_up_common`.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use tree_sitter::{Node, Tree};
 
@@ -28,14 +28,23 @@ pub(crate) struct MethodFacts {
     /// A free function (called or passed as a value), macro, type or path that is not
     /// std/prelude.
     pub names_free_item: bool,
-    /// Methods the body calls that are not on a std allowlist (`recv.name(..)`).
+    /// Every method the body calls (`recv.name(..)`), including inside macro arguments.
     pub called_methods: BTreeSet<String>,
+    /// Every member name the body reads through a dot: calls and fields (`recv.name`).
+    pub members_used: BTreeSet<String>,
+    /// Macros the body invokes by bare name (`mine!(..)`), std ones excluded.
+    pub invoked_macros: BTreeSet<String>,
     /// The body uses `write!`/`writeln!`, which needs `fmt::Write`/`io::Write` in scope.
     pub uses_write_macro: bool,
     /// Import paths of the impl's module (`use` items), for the trait-import comparison.
     pub module_imports: BTreeSet<String>,
+    /// Names of the impl's module that shadow a prelude item (`use std::io::Result;`, a local
+    /// `type Result`), mapped to the import path or `<item>`.
+    pub prelude_bindings: BTreeMap<String, String>,
     /// Every identifier-like leaf, for matching against the trait's associated types.
     pub mentions: HashSet<String>,
+    /// The identifier-like leaves of the body alone.
+    pub body_mentions: HashSet<String>,
     /// Sorted, whitespace-free `#[cfg(..)]` attributes on the method, its impl and its modules.
     pub cfgs: String,
     /// Inline `mod` nesting of the impl.
@@ -46,6 +55,21 @@ pub(crate) struct MethodFacts {
 pub(crate) struct TraitFacts {
     pub associated_types: BTreeSet<String>,
     pub module: Vec<String>,
+    /// Every method the trait declares.
+    pub methods: BTreeSet<String>,
+    /// Byte offset of the `trait` item, for textual-scope (`macro_rules!`) comparisons.
+    pub offset: usize,
+    /// Required methods taking `self` by value with nothing guaranteeing `Self: Sized`; a
+    /// default body for one does not compile.
+    pub by_value_self: BTreeSet<String>,
+}
+
+/// A `macro_rules!` definition: textual scope starts at `offset`.
+#[derive(Debug, Clone)]
+pub(crate) struct MacroDef {
+    pub name: String,
+    pub module: Vec<String>,
+    pub offset: usize,
 }
 
 /// `#[cfg(..)]` text of every out-of-line `mod x;` declared in a file, by module name.
@@ -61,6 +85,16 @@ pub(crate) struct FileFacts {
     /// Names of every method declared in a `trait` body of the file.
     pub trait_methods: HashSet<String>,
     pub mod_decls: ModDecls,
+    /// Inline-module path in which each out-of-line `mod x;` is declared.
+    pub mod_decl_homes: HashMap<String, Vec<String>>,
+    pub macros: Vec<MacroDef>,
+    /// Methods of inherent impls and fields of structs that are not `pub`/`pub(crate)`, with the
+    /// inline module they were written in.
+    pub restricted_members: Vec<(String, Vec<String>)>,
+    /// The `pub use` subset of `imports`: what a `use that_module::*` re-exports.
+    pub reexports: HashMap<Vec<String>, BTreeSet<String>>,
+    /// Per module, names that shadow prelude items (see `MethodFacts::prelude_bindings`).
+    pub bindings: HashMap<Vec<String>, BTreeMap<String, String>>,
     pub generated: bool,
 }
 
@@ -81,6 +115,7 @@ pub(crate) fn analyse(source: &str) -> Option<FileFacts> {
     let imports = std::mem::take(&mut facts.imports);
     for m in facts.methods.values_mut() {
         m.module_imports = imports.get(&m.module).cloned().unwrap_or_default();
+        m.prelude_bindings = facts.bindings.get(&m.module).cloned().unwrap_or_default();
     }
     facts.imports = imports;
     Some(facts)
@@ -117,29 +152,166 @@ fn walk_items(
                     cfgs.sort();
                     out.mod_decls
                         .insert(text(name, src).to_string(), cfgs.join(","));
+                    out.mod_decl_homes
+                        .insert(text(name, src).to_string(), path.clone());
                 }
             }
             RustKind::UseDeclaration => {
                 if let Some(arg) = child.child_by_field_name("argument") {
                     let mut paths = Vec::new();
                     use_paths(arg, src, "", &mut paths);
+                    for p in &paths {
+                        let name = import_leaf(p);
+                        if SHADOWABLE.contains(&name) {
+                            out.bindings
+                                .entry(path.clone())
+                                .or_default()
+                                .insert(name.to_string(), p.clone());
+                        }
+                    }
+                    let is_pub = {
+                        let mut cur = child.walk();
+                        child
+                            .children(&mut cur)
+                            .any(|c| RustKind::of(c) == RustKind::VisibilityModifier)
+                    };
+                    let trait_like: Vec<String> = paths
+                        .into_iter()
+                        .filter(|p| looks_like_trait_import(p))
+                        .collect();
+                    if is_pub {
+                        out.reexports
+                            .entry(path.clone())
+                            .or_default()
+                            .extend(trait_like.iter().cloned());
+                    }
                     out.imports
                         .entry(path.clone())
                         .or_default()
-                        .extend(paths.into_iter().filter(|p| looks_like_trait_import(p)));
+                        .extend(trait_like);
                 }
             }
             RustKind::TraitItem => {
                 trait_method_names(child, src, &mut out.trait_methods);
                 if let Some(name) = child.child_by_field_name("name") {
-                    out.traits.insert(
-                        text(name, src).to_string(),
-                        trait_facts(child, src, path.clone()),
-                    );
+                    let name = text(name, src).to_string();
+                    let facts = trait_facts(child, src, path.clone());
+                    bind_item(out, path, &name);
+                    match out.traits.entry(name) {
+                        std::collections::hash_map::Entry::Vacant(v) => {
+                            v.insert(facts);
+                        }
+                        std::collections::hash_map::Entry::Occupied(mut o) => {
+                            let t = o.get_mut();
+                            t.methods.extend(facts.methods);
+                            t.by_value_self.extend(facts.by_value_self);
+                            t.associated_types.extend(facts.associated_types);
+                        }
+                    }
                 }
             }
             RustKind::ImplItem => impl_facts(child, src, path, mod_cfgs, out),
+            RustKind::StructItem => {
+                struct_members(child, src, path, out);
+                if let Some(name) = child.child_by_field_name("name") {
+                    bind_item(out, path, text(name, src));
+                }
+            }
+            RustKind::MacroDefinition => {
+                if let Some(name) = child.child_by_field_name("name") {
+                    out.macros.push(MacroDef {
+                        name: text(name, src).to_string(),
+                        module: path.clone(),
+                        offset: child.start_byte(),
+                    });
+                }
+            }
+            RustKind::EnumItem
+            | RustKind::TypeItem
+            | RustKind::UnionItem
+            | RustKind::ConstItem
+            | RustKind::StaticItem
+            | RustKind::FunctionItem => {
+                if let Some(name) = child.child_by_field_name("name") {
+                    bind_item(out, path, text(name, src));
+                }
+            }
             _ => {}
+        }
+    }
+}
+
+/// Records an item declared in a module under a prelude name (`type Result<T> = ..`).
+fn bind_item(out: &mut FileFacts, path: &[String], name: &str) {
+    if SHADOWABLE.contains(&name) {
+        out.bindings
+            .entry(path.to_vec())
+            .or_default()
+            .insert(name.to_string(), "<item>".to_string());
+    }
+}
+
+fn compact(s: &str) -> String {
+    s.split_whitespace().collect()
+}
+
+/// `pub` or `pub(crate)`: reachable from any module of the crate. Anything else (private,
+/// `pub(super)`, `pub(in ..)`) is tied to its module, and unknown counts as restricted.
+fn is_crate_visible(item: Node, src: &str) -> bool {
+    let mut cur = item.walk();
+    let vis = item
+        .children(&mut cur)
+        .find(|c| RustKind::of(*c) == RustKind::VisibilityModifier);
+    vis.is_some_and(|v| matches!(compact(text(v, src)).as_str(), "pub" | "pub(crate)"))
+}
+
+/// Records the restricted fields of a struct (named fields, and tuple fields by index).
+fn struct_members(item: Node, src: &str, path: &[String], out: &mut FileFacts) {
+    let Some(body) = item.child_by_field_name("body") else {
+        return;
+    };
+    let mut cur = body.walk();
+    let mut index = 0usize;
+    let mut pending_visible = false;
+    for c in body.named_children(&mut cur) {
+        match RustKind::of(c) {
+            RustKind::FieldDeclaration => {
+                if let Some(n) = c.child_by_field_name("name")
+                    && !is_crate_visible(c, src)
+                {
+                    out.restricted_members
+                        .push((text(n, src).to_string(), path.to_vec()));
+                }
+            }
+            RustKind::VisibilityModifier => {
+                pending_visible = matches!(compact(text(c, src)).as_str(), "pub" | "pub(crate)");
+            }
+            RustKind::AttributeItem | RustKind::LineComment | RustKind::BlockComment => {}
+            _ => {
+                if !pending_visible {
+                    out.restricted_members
+                        .push((index.to_string(), path.to_vec()));
+                }
+                index += 1;
+                pending_visible = false;
+            }
+        }
+    }
+}
+
+/// Records the restricted methods of an inherent `impl` block.
+fn inherent_members(impl_item: Node, src: &str, path: &[String], out: &mut FileFacts) {
+    let Some(body) = impl_item.child_by_field_name("body") else {
+        return;
+    };
+    let mut cur = body.walk();
+    for m in body.named_children(&mut cur) {
+        if RustKind::of(m) == RustKind::FunctionItem
+            && let Some(n) = m.child_by_field_name("name")
+            && !is_crate_visible(m, src)
+        {
+            out.restricted_members
+                .push((text(n, src).to_string(), path.to_vec()));
         }
     }
 }
@@ -208,102 +380,9 @@ fn looks_like_trait_import(path: &str) -> bool {
     }
     let bare = path.split(" as ").next().unwrap_or(path);
     let leaf = bare.rsplit("::").next().unwrap_or(bare);
-    leaf.starts_with(|c: char| c.is_ascii_uppercase()) && !PRELUDE.contains(&leaf)
-}
-
-/// Methods of std traits that are not in the prelude: calling one needs the trait imported.
-pub(crate) fn std_trait_method(name: &str) -> bool {
-    const NAMES: &[&str] = &[
-        "write_all",
-        "write_str",
-        "write_fmt",
-        "write_char",
-        "flush",
-        "read",
-        "read_exact",
-        "read_to_string",
-        "read_to_end",
-        "read_line",
-        "seek",
-        "hash",
-        "finish",
-        "fmt",
-        "from_str",
-        "borrow",
-        "borrow_mut",
-        "deref",
-        "deref_mut",
-        "add",
-        "sub",
-        "mul",
-        "div",
-        "rem",
-        "neg",
-        "not",
-        "index",
-        "index_mut",
-        "source",
-        "type_id",
-        "poll",
-        "write_u8",
-        "write_u16",
-        "write_u32",
-        "write_u64",
-        "write_usize",
-        "write_i32",
-        "write_i64",
-    ];
-    NAMES.contains(&name)
-}
-
-/// Names of std traits (outside the prelude) whose import brings their methods into scope.
-const STD_TRAIT_NAMES: &[&str] = &[
-    "Write",
-    "Read",
-    "BufRead",
-    "Seek",
-    "Hash",
-    "Hasher",
-    "FromStr",
-    "Borrow",
-    "BorrowMut",
-    "Deref",
-    "DerefMut",
-    "Add",
-    "Sub",
-    "Mul",
-    "Div",
-    "Rem",
-    "Neg",
-    "Not",
-    "Index",
-    "IndexMut",
-    "Error",
-    "Any",
-    "Future",
-    "Display",
-    "Debug",
-];
-
-/// Extension-trait imports that cannot be told from a type by name alone: `as _` renames, names
-/// ending `Ext`/`Extension`, and a few popular external crates' traits. Other external-crate
-/// traits are a blind spot (documented).
-pub(crate) fn is_opaque_trait_import(path: &str) -> bool {
-    let leaf = import_leaf(path);
-    path.ends_with(" as _")
-        || leaf.ends_with("Ext")
-        || leaf.ends_with("Extension")
-        || matches!(
-            leaf,
-            "Itertools" | "Context" | "Rng" | "RngCore" | "SliceRandom" | "Pod" | "Zeroable"
-        )
-}
-
-/// A std trait import or an opaque one; local traits are matched by name by the caller.
-pub(crate) fn is_known_trait_import(path: &str) -> bool {
-    path.ends_with('*')
-        || is_opaque_trait_import(path)
-        || STD_TRAIT_NAMES.contains(&import_leaf(path))
+    leaf.starts_with(|c: char| c.is_ascii_uppercase())
+        && !PRELUDE.contains(&leaf)
+        && !is_all_caps(leaf)
 }
 
 /// The imported name of a `use` path (`a::B as C` -> `C`; a glob -> `*`).
@@ -331,19 +410,56 @@ fn trait_method_names(item: Node, src: &str, into: &mut HashSet<String>) {
 fn trait_facts(item: Node, src: &str, module: Vec<String>) -> TraitFacts {
     let mut facts = TraitFacts {
         module,
+        offset: item.start_byte(),
         ..TraitFacts::default()
     };
-    if let Some(body) = item.child_by_field_name("body") {
-        let mut cur = body.walk();
-        for m in body.named_children(&mut cur) {
-            if RustKind::of(m) == RustKind::AssociatedType
-                && let Some(n) = m.child_by_field_name("name")
-            {
-                facts.associated_types.insert(text(n, src).to_string());
+    let Some(body) = item.child_by_field_name("body") else {
+        return facts;
+    };
+    let head = compact(&src[item.start_byte()..body.start_byte()]);
+    let sized_trait = head.contains("Sized");
+    let mut cur = body.walk();
+    for m in body.named_children(&mut cur) {
+        match RustKind::of(m) {
+            RustKind::AssociatedType => {
+                if let Some(n) = m.child_by_field_name("name") {
+                    facts.associated_types.insert(text(n, src).to_string());
+                }
             }
+            RustKind::FunctionItem | RustKind::FunctionSignatureItem => {
+                let Some(n) = m.child_by_field_name("name") else {
+                    continue;
+                };
+                let name = text(n, src).to_string();
+                if takes_self_by_value(m, src)
+                    && !sized_trait
+                    && !compact(text(m, src)).contains("Self:Sized")
+                {
+                    facts.by_value_self.insert(name.clone());
+                }
+                facts.methods.insert(name);
+            }
+            _ => {}
         }
     }
     facts
+}
+
+/// `self` / `mut self` / `self: Self`; a reference, `Box<Self>` and other receivers are sized.
+fn takes_self_by_value(method: Node, src: &str) -> bool {
+    let Some(params) = method.child_by_field_name("parameters") else {
+        return false;
+    };
+    let mut cur = params.walk();
+    params
+        .named_children(&mut cur)
+        .find(|p| RustKind::of(*p) == RustKind::SelfParameter)
+        .is_some_and(|p| {
+            matches!(
+                compact(text(p, src)).as_str(),
+                "self" | "mutself" | "self:Self" | "mutself:Self"
+            )
+        })
 }
 
 /// `#[cfg(..)]` attribute texts directly above `node`, whitespace-stripped.
@@ -396,6 +512,7 @@ fn impl_facts(
     out: &mut FileFacts,
 ) {
     if impl_item.child_by_field_name("trait").is_none() {
+        inherent_members(impl_item, src, path, out);
         return;
     }
     let Some(body) = impl_item.child_by_field_name("body") else {
@@ -488,7 +605,144 @@ const PRELUDE: &[&str] = &[
 
 const PRELUDE_FNS: &[&str] = &["drop", "size_of", "size_of_val", "align_of", "align_of_val"];
 
+/// Every name the std prelude provides: an import or item of the same name shadows it.
+pub(crate) const SHADOWABLE: &[&str] = &[
+    "Vec",
+    "String",
+    "Option",
+    "Result",
+    "Box",
+    "Some",
+    "None",
+    "Ok",
+    "Err",
+    "Default",
+    "From",
+    "Into",
+    "Iterator",
+    "IntoIterator",
+    "ToString",
+    "ToOwned",
+    "Clone",
+    "Copy",
+    "Send",
+    "Sync",
+    "Sized",
+    "Drop",
+    "Fn",
+    "FnMut",
+    "FnOnce",
+    "AsRef",
+    "AsMut",
+    "PartialEq",
+    "Eq",
+    "PartialOrd",
+    "Ord",
+    "TryFrom",
+    "TryInto",
+    "FromIterator",
+    "Extend",
+    "DoubleEndedIterator",
+    "ExactSizeIterator",
+    "drop",
+    "size_of",
+    "size_of_val",
+    "align_of",
+    "align_of_val",
+];
+
+/// Methods of the std prelude traits, which resolve without any `use`, minus the names a
+/// non-prelude std trait also declares (`Read::take`/`chain`/`by_ref`, `RangeBounds::is_empty`:
+/// checked against the std sources). Any other method may come from a trait the module imports,
+/// so a body calling one is judged by the imports (an extension trait outside std that reuses
+/// one of these names is the known gap).
+pub(crate) fn is_prelude_only_method(name: &str) -> bool {
+    const NAMES: &[&str] = &[
+        "all",
+        "any",
+        "as_mut",
+        "as_ref",
+        "clamp",
+        "clone",
+        "clone_from",
+        "clone_into",
+        "cloned",
+        "cmp",
+        "collect",
+        "copied",
+        "count",
+        "cycle",
+        "enumerate",
+        "eq",
+        "extend",
+        "filter",
+        "filter_map",
+        "find",
+        "find_map",
+        "flat_map",
+        "flatten",
+        "fold",
+        "for_each",
+        "fuse",
+        "ge",
+        "gt",
+        "inspect",
+        "into",
+        "into_iter",
+        "from",
+        "try_from",
+        "last",
+        "le",
+        "len",
+        "lt",
+        "map",
+        "map_while",
+        "max",
+        "max_by",
+        "max_by_key",
+        "min",
+        "min_by",
+        "min_by_key",
+        "ne",
+        "next",
+        "next_back",
+        "nth",
+        "nth_back",
+        "partial_cmp",
+        "partition",
+        "peekable",
+        "position",
+        "product",
+        "reduce",
+        "rev",
+        "rfind",
+        "rfold",
+        "rposition",
+        "scan",
+        "size_hint",
+        "skip",
+        "skip_while",
+        "step_by",
+        "sum",
+        "take_while",
+        "to_owned",
+        "to_string",
+        "try_fold",
+        "try_for_each",
+        "try_into",
+        "unzip",
+        "zip",
+    ];
+    NAMES.contains(&name)
+}
+
 const STD_ROOTS: &[&str] = &["std", "core", "alloc", "crate"];
+
+/// Built-in types: a path rooted at one (`u8::MAX`, `char::from_u32`) names no item of the module.
+const PRIMITIVES: &[&str] = &[
+    "bool", "char", "str", "u8", "u16", "u32", "u64", "u128", "usize", "i8", "i16", "i32", "i64",
+    "i128", "isize", "f32", "f64",
+];
 
 const STD_MACROS: &[&str] = &[
     "format",
@@ -527,7 +781,7 @@ const KEYWORDS: &[&str] = &[
     "ref", "unsafe", "async", "await", "break", "continue", "fn", "where", "dyn", "impl",
 ];
 
-fn is_all_caps(t: &str) -> bool {
+pub(crate) fn is_all_caps(t: &str) -> bool {
     t.chars().any(|c| c.is_ascii_uppercase())
         && t.chars()
             .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
@@ -595,7 +849,11 @@ fn fn_generic_names(m: Node, src: &str) -> HashSet<String> {
 }
 
 fn path_root_is_local_to_module(first: &str, fn_generics: &HashSet<String>) -> bool {
-    !(STD_ROOTS.contains(&first) || PRELUDE.contains(&first) || fn_generics.contains(first))
+    !(STD_ROOTS.contains(&first)
+        || PRIMITIVES.contains(&first)
+        || PRELUDE.contains(&first)
+        || first == "_"
+        || fn_generics.contains(first))
 }
 
 fn method_facts(
@@ -637,11 +895,14 @@ fn method_facts(
     };
 
     let mut mentions = HashSet::new();
+    let mut body_mentions = HashSet::new();
     let mut names_self = false;
     let mut uses_impl_generic = false;
     let mut names_constant = false;
     let mut names_free_item = false;
     let mut called_methods = BTreeSet::new();
+    let mut members_used = BTreeSet::new();
+    let mut invoked_macros = BTreeSet::new();
     let mut uses_write_macro = false;
     for (i, l) in sig_leaves.iter().chain(body_leaves.iter()).enumerate() {
         let in_body = i >= sig_leaves.len();
@@ -659,6 +920,9 @@ fn method_facts(
             RustKind::Identifier | RustKind::TypeIdentifier | RustKind::FieldIdentifier
         ) {
             mentions.insert(t.to_string());
+            if in_body {
+                body_mentions.insert(t.to_string());
+            }
             if t == "Self" {
                 names_self = true;
             }
@@ -719,17 +983,26 @@ fn method_facts(
                     if !(root_ok && STD_MACROS.contains(&last)) {
                         names_free_item = true;
                     }
+                    if RustKind::of(mac) == RustKind::Identifier && !STD_MACROS.contains(&name) {
+                        invoked_macros.insert(name.to_string());
+                    }
                     uses_write_macro |= matches!(last, "write" | "writeln");
                 }
             }
             RustKind::CallExpression => {
-                if let Some(m) = called_method(n, src).filter(|m| !std_method(m)) {
+                if let Some(m) = called_method(n, src).or_else(|| primitive_path_call(n, src)) {
                     called_methods.insert(m.to_string());
+                }
+            }
+            RustKind::FieldExpression => {
+                if let Some(f) = n.child_by_field_name("field") {
+                    members_used.insert(text(f, src).to_string());
                 }
             }
             RustKind::TokenTree => {
                 token_tree_names(n, src, &locals, &fn_generics, &mut names_free_item);
-                token_tree_unknown_methods(n, src, &mut called_methods);
+                token_tree_members(n, src, &mut called_methods, &mut members_used);
+                token_tree_macros(n, src, &mut invoked_macros);
             }
             _ => {}
         }
@@ -756,9 +1029,13 @@ fn method_facts(
         names_constant,
         names_free_item,
         called_methods,
+        members_used,
+        invoked_macros,
         uses_write_macro,
         module_imports: BTreeSet::new(),
+        prelude_bindings: BTreeMap::new(),
         mentions,
+        body_mentions,
         cfgs,
         module,
     }
@@ -806,176 +1083,54 @@ fn called_method<'a>(call: Node, src: &'a str) -> Option<&'a str> {
         .map(|n| text(n, src))
 }
 
-/// Inherent and std-prelude-trait methods, which resolve without a `use`. A method outside
-/// this list may come from a trait the impl's module imports (a name shared with an imported
-/// extension trait is a known blind spot).
-fn std_method(name: &str) -> bool {
-    const NUMERIC_PREFIXES: &[&str] = &["checked_", "wrapping_", "saturating_", "overflowing_"];
-    const STD: &[&str] = &[
-        "abs",
-        "abs_diff",
-        "all",
-        "and_then",
-        "any",
-        "append",
-        "as_bytes",
-        "as_deref",
-        "as_mut",
-        "as_ref",
-        "as_slice",
-        "as_str",
-        "bytes",
-        "ceil",
-        "chain",
-        "chars",
-        "chunks",
-        "clamp",
-        "clear",
-        "clone",
-        "cloned",
-        "cmp",
-        "collect",
-        "concat",
-        "contains",
-        "contains_key",
-        "copied",
-        "count",
-        "cycle",
-        "dedup",
-        "display",
-        "drain",
-        "ends_with",
-        "entry",
-        "enumerate",
-        "eq",
-        "err",
-        "exists",
-        "expect",
-        "expect_err",
-        "extend",
-        "file_name",
-        "filter",
-        "filter_map",
-        "find",
-        "first",
-        "flat_map",
-        "flatten",
-        "floor",
-        "fold",
-        "get",
-        "get_mut",
-        "get_or_insert_with",
-        "insert",
-        "into",
-        "into_iter",
-        "is_empty",
-        "is_err",
-        "is_none",
-        "is_ok",
-        "is_some",
-        "iter",
-        "iter_mut",
-        "join",
-        "keys",
-        "last",
-        "len",
-        "lines",
-        "lock",
-        "map",
-        "map_err",
-        "map_or",
-        "map_or_else",
-        "max",
-        "max_by",
-        "max_by_key",
-        "min",
-        "min_by",
-        "min_by_key",
-        "ne",
-        "next",
-        "nth",
-        "ok",
-        "ok_or",
-        "ok_or_else",
-        "or",
-        "or_else",
-        "or_insert",
-        "or_insert_with",
-        "parse",
-        "partial_cmp",
-        "peekable",
-        "pop",
-        "position",
-        "pow",
-        "powf",
-        "powi",
-        "product",
-        "push",
-        "push_str",
-        "recv",
-        "rem_euclid",
-        "remove",
-        "repeat",
-        "replace",
-        "retain",
-        "rev",
-        "round",
-        "send",
-        "signum",
-        "skip",
-        "skip_while",
-        "sort",
-        "sort_by",
-        "sort_by_key",
-        "sort_unstable",
-        "split",
-        "splitn",
-        "sqrt",
-        "starts_with",
-        "step_by",
-        "sum",
-        "take",
-        "take_while",
-        "then",
-        "then_some",
-        "to_lowercase",
-        "to_owned",
-        "to_path_buf",
-        "to_string",
-        "to_uppercase",
-        "to_vec",
-        "trailing_zeros",
-        "leading_zeros",
-        "count_ones",
-        "trim",
-        "trim_end",
-        "trim_start",
-        "truncate",
-        "try_into",
-        "unwrap",
-        "unwrap_err",
-        "unwrap_or",
-        "unwrap_or_default",
-        "unwrap_or_else",
-        "values",
-        "values_mut",
-        "windows",
-        "zip",
-    ];
-    STD.contains(&name) || NUMERIC_PREFIXES.iter().any(|p| name.starts_with(p))
+/// `i32::from_str(..)` / `u32::sum(..)`: an associated function of a built-in type, which an
+/// imported trait can supply just like a method.
+fn primitive_path_call<'a>(call: Node, src: &'a str) -> Option<&'a str> {
+    let f = call.child_by_field_name("function")?;
+    if RustKind::of(f) != RustKind::ScopedIdentifier {
+        return None;
+    }
+    let path = f.child_by_field_name("path")?;
+    let name = f.child_by_field_name("name")?;
+    PRIMITIVES
+        .contains(&text(path, src))
+        .then(|| text(name, src))
 }
 
-/// `. name (..)` / `. name :: <..>` in a macro's bare tokens.
-fn token_tree_unknown_methods<'a>(tt: Node, src: &'a str, into: &mut BTreeSet<String>) {
+/// `. name` in a macro's bare tokens: a field, or a method when `(..)` or `::<` follows.
+fn token_tree_members(
+    tt: Node,
+    src: &str,
+    called: &mut BTreeSet<String>,
+    used: &mut BTreeSet<String>,
+) {
     let mut cur = tt.walk();
     let kids: Vec<Node> = tt.children(&mut cur).collect();
-    for w in kids.windows(3) {
-        let name: &'a str = text(w[1], src);
-        if text(w[0], src) == "."
-            && RustKind::of(w[1]) == RustKind::Identifier
-            && (text(w[2], src) == "::"
-                || (RustKind::of(w[2]) == RustKind::TokenTree && text(w[2], src).starts_with('(')))
-            && !std_method(name)
+    for (i, k) in kids.iter().enumerate() {
+        if RustKind::of(*k) != RustKind::Identifier || i == 0 || text(kids[i - 1], src) != "." {
+            continue;
+        }
+        let name = text(*k, src).to_string();
+        let is_call = kids.get(i + 1).is_some_and(|n| {
+            text(*n, src) == "::"
+                || (RustKind::of(*n) == RustKind::TokenTree && text(*n, src).starts_with('('))
+        });
+        if is_call {
+            called.insert(name.clone());
+        }
+        used.insert(name);
+    }
+}
+
+/// `name !` in a macro's bare tokens: a nested macro invocation.
+fn token_tree_macros(tt: Node, src: &str, into: &mut BTreeSet<String>) {
+    let mut cur = tt.walk();
+    let kids: Vec<Node> = tt.children(&mut cur).collect();
+    for w in kids.windows(2) {
+        let name = text(w[0], src);
+        if RustKind::of(w[0]) == RustKind::Identifier
+            && text(w[1], src) == "!"
+            && !STD_MACROS.contains(&name)
         {
             into.insert(name.to_string());
         }

@@ -528,9 +528,11 @@ Which to use: `kibitzer:ignore` when this one site is acceptable; `report_false_
 the check is wrong in general (the report feeds the false-positive docs and does not silence
 anything); `disabled` only when you never want the check.
 
-`kibitzer:ignore pull-up-method-rust` above the flagged method suppresses that finding, though it is
-a whole-repo model check (`tests/pull_up_method_rust_cli.rs` runs it end to end). The Rust opt-in `parameter-object-rust`, the opt-in `extract-superclass-rust` and the default
-`pull-up-method-rust` have their own names, so `kibitzer check disable <name>` turns off the
+A `kibitzer:ignore <rule> -- <why>` comment also dismisses a finding of a whole-repo model check, at
+the `file:line` the finding prints (`docs/suppressing-checks.md`, "Whole-repo model checks and `scope`";
+a finding with no file or line cannot be dismissed inline). The Rust opt-in `parameter-object-rust`,
+the opt-in `extract-superclass-rust` and the default `pull-up-method-rust` have their own names, so
+`kibitzer check disable <name>` turns off the
 Rust side alone. `god-class` keeps one name for every language, so Rust cannot be disabled
 independently of Go with `check disable --rust`; a `scope` entry such as `"!**/*.rs"` skips Rust
 (findings in excluded files are dropped). Details in `docs/suppressing-checks.md`, "Whole-repo
