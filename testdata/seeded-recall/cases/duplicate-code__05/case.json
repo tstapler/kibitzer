@@ -1,0 +1,9 @@
+{
+  "checker": "duplicate-code",
+  "mode": "native",
+  "target": "code.py",
+  "smell": "Duplicated Code / Extract Function",
+  "expect": "fire",
+  "severity": "subtle",
+  "why": "A 6-line retry loop appears twice; the surrounding functions are two lines each."
+}

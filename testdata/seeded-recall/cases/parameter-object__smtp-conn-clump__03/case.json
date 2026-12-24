@@ -1,0 +1,9 @@
+{
+  "checker": "parameter-object",
+  "mode": "architecture",
+  "target": ".",
+  "smell": "Introduce Parameter Object (Data Clumps)",
+  "expect": "fire",
+  "severity": "moderate",
+  "why": "host, port, user, password repeated across three mail helpers in two files."
+}

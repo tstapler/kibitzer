@@ -1,0 +1,9 @@
+{
+  "checker": "remove-subclass",
+  "mode": "architecture",
+  "target": ".",
+  "smell": "Replace Subclass with Fields (embedding type differs only by constants)",
+  "expect": "fire",
+  "severity": "moderate",
+  "why": "Warn and Fatal embed Entry and each only override Level() with a constant."
+}

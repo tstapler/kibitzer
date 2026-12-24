@@ -1,0 +1,9 @@
+{
+  "checker": "single-call-site-delegation",
+  "mode": "architecture",
+  "target": ".",
+  "smell": "Inline Function (single-call-site delegating wrapper)",
+  "expect": "fire",
+  "severity": "moderate",
+  "why": "Method limit just calls the helper clampInt with one argument added; single caller."
+}

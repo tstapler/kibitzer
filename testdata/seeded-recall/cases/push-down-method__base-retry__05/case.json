@@ -1,0 +1,9 @@
+{
+  "checker": "push-down-method",
+  "mode": "architecture",
+  "target": ".",
+  "smell": "Push Down Method (base method used by only one embedder)",
+  "expect": "fire",
+  "severity": "subtle",
+  "why": "Task.Backoff exists on the base but only HTTPTask calls it."
+}

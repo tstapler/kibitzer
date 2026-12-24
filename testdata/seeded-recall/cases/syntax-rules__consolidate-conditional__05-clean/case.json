@@ -1,0 +1,10 @@
+{
+  "checker": "syntax-rules",
+  "mode": "native",
+  "target": "case.go",
+  "smell": "consolidate-conditional",
+  "expect": "quiet",
+  "rule": "consolidate-conditional",
+  "twin_of": "syntax-rules__consolidate-conditional__05",
+  "why": "clean twin: two adjacent guards return the same error, the rest of the function is normal - refactored"
+}

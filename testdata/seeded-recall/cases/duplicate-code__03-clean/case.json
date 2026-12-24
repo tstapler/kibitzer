@@ -1,0 +1,9 @@
+{
+  "checker": "duplicate-code",
+  "mode": "native",
+  "target": "code.ts",
+  "smell": "Duplicated Code / Extract Function",
+  "expect": "quiet",
+  "twin_of": "duplicate-code__03",
+  "why": "Pagination extracted into collectActive."
+}

@@ -1,0 +1,10 @@
+{
+  "checker": "syntax-rules",
+  "mode": "native",
+  "target": "case.go",
+  "smell": "remove-control-flag",
+  "expect": "quiet",
+  "rule": "remove-control-flag",
+  "twin_of": "syntax-rules__remove-control-flag__06",
+  "why": "clean twin: a bool named retry keeps a for loop alive instead of return/break on success - refactored"
+}

@@ -1,0 +1,9 @@
+{
+  "checker": "go-package-focus",
+  "mode": "architecture",
+  "target": ".",
+  "smell": "Package with mixed unrelated responsibilities (split package)",
+  "expect": "fire",
+  "severity": "blatant",
+  "why": "util package mixes string slugging, HTTP retrying, matrix math, file locking and date parsing across five files."
+}

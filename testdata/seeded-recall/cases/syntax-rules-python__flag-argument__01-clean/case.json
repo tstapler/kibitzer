@@ -1,0 +1,10 @@
+{
+  "checker": "syntax-rules-python",
+  "mode": "native",
+  "target": "code.py",
+  "smell": "Remove Flag Argument",
+  "expect": "quiet",
+  "rule": "flag-argument",
+  "twin_of": "syntax-rules-python__flag-argument__01",
+  "why": "The boolean is gone; callers pick render_report_compact or render_report_full."
+}

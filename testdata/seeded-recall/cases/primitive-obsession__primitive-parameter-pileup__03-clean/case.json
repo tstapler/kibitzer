@@ -1,0 +1,9 @@
+{
+  "checker": "primitive-obsession",
+  "mode": "native",
+  "target": "main.go",
+  "smell": "Replace Primitive with Object / Introduce Parameter Object",
+  "expect": "quiet",
+  "twin_of": "primitive-obsession__primitive-parameter-pileup__03",
+  "why": "Same code after the textbook refactoring."
+}

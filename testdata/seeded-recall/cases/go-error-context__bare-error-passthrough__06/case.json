@@ -1,0 +1,9 @@
+{
+  "checker": "go-error-context",
+  "mode": "native",
+  "target": "main.go",
+  "smell": "Add error context (wrap errors with %w)",
+  "expect": "fire",
+  "severity": "subtle",
+  "why": "A thin wrapper returns a single bare error from a deeper call in a file that elsewhere adds context."
+}

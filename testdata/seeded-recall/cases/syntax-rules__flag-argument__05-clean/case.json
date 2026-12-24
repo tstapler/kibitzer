@@ -1,0 +1,10 @@
+{
+  "checker": "syntax-rules",
+  "mode": "native",
+  "target": "code.go",
+  "smell": "Remove Flag Argument",
+  "expect": "quiet",
+  "rule": "flag-argument",
+  "twin_of": "syntax-rules__flag-argument__05",
+  "why": "Subtotal and Total are separate methods."
+}

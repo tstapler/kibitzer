@@ -1,0 +1,9 @@
+{
+  "checker": "extract-superclass",
+  "mode": "architecture",
+  "target": ".",
+  "smell": "Extract Superclass (shared embedded base)",
+  "expect": "fire",
+  "severity": "blatant",
+  "why": "Checking and Savings repeat id, owner, balance and Deposit/Withdraw/Statement."
+}

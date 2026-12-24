@@ -1,0 +1,10 @@
+{
+  "checker": "syntax-rules",
+  "mode": "native",
+  "target": "code.go",
+  "smell": "Long Function",
+  "expect": "quiet",
+  "rule": "long-function",
+  "twin_of": "syntax-rules__long-function__03",
+  "why": "Extract Function: expiry filter, ordering, execution of one job and summary are separate."
+}

@@ -1,0 +1,10 @@
+{
+  "checker": "syntax-rules",
+  "mode": "native",
+  "target": "code.go",
+  "smell": "Long Function",
+  "expect": "quiet",
+  "rule": "long-function",
+  "twin_of": "syntax-rules__long-function__06",
+  "why": "Extract Function: parsing, range check and label formatting are separate."
+}

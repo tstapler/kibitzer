@@ -1,0 +1,9 @@
+{
+  "checker": "go-file-size",
+  "mode": "native",
+  "target": "main.go",
+  "smell": "Extract Class / split oversized module",
+  "expect": "fire",
+  "severity": "blatant",
+  "why": "A 1500+ line file of config-line parsers for dozens of unrelated subsystems."
+}

@@ -1,0 +1,9 @@
+{
+  "checker": "go-package-focus",
+  "mode": "architecture",
+  "target": ".",
+  "smell": "Package with mixed unrelated responsibilities (split package)",
+  "expect": "quiet",
+  "twin_of": "go-package-focus__core-pkg-three-topics__05",
+  "why": "Clean twin after the textbook refactoring: Package with mixed unrelated responsibilities (split package)"
+}

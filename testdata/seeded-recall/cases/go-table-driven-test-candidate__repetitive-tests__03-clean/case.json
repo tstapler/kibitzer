@@ -1,0 +1,9 @@
+{
+  "checker": "go-table-driven-test-candidate",
+  "mode": "native",
+  "target": "calc_test.go",
+  "smell": "Parameterize Test (table-driven)",
+  "expect": "quiet",
+  "twin_of": "go-table-driven-test-candidate__repetitive-tests__03",
+  "why": "Same code after the textbook refactoring."
+}

@@ -1,0 +1,9 @@
+{
+  "checker": "split-loop-go",
+  "mode": "native",
+  "target": "main.go",
+  "smell": "Split Loop",
+  "expect": "fire",
+  "severity": "moderate",
+  "why": "Price statistics compute the running total and the min/max in the same loop."
+}

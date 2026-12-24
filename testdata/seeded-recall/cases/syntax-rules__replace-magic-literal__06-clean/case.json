@@ -1,0 +1,10 @@
+{
+  "checker": "syntax-rules",
+  "mode": "native",
+  "target": "case.go",
+  "smell": "replace-magic-literal",
+  "expect": "quiet",
+  "rule": "replace-magic-literal",
+  "twin_of": "syntax-rules__replace-magic-literal__06",
+  "why": "clean twin: one overdraft-fee rate of 0.0275 and a 3 day grace window inline in otherwise clear code - refactored"
+}

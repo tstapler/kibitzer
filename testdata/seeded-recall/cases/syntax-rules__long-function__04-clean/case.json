@@ -1,0 +1,10 @@
+{
+  "checker": "syntax-rules",
+  "mode": "native",
+  "target": "code.go",
+  "smell": "Long Function",
+  "expect": "quiet",
+  "rule": "long-function",
+  "twin_of": "syntax-rules__long-function__04",
+  "why": "Extract Function: option parsing and per-file scanning are separate from the handler."
+}

@@ -1,0 +1,9 @@
+{
+  "checker": "split-loop-go",
+  "mode": "native",
+  "target": "main.go",
+  "smell": "Split Loop",
+  "expect": "quiet",
+  "twin_of": "split-loop-go__multi-accumulator-loop__03",
+  "why": "Same code after the textbook refactoring."
+}

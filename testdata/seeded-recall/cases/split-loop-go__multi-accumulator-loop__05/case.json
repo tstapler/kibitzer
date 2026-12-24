@@ -1,0 +1,9 @@
+{
+  "checker": "split-loop-go",
+  "mode": "native",
+  "target": "main.go",
+  "smell": "Split Loop",
+  "expect": "fire",
+  "severity": "subtle",
+  "why": "Active-customer count and paid revenue are updated under separate conditions in one loop."
+}

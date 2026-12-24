@@ -1,0 +1,10 @@
+{
+  "checker": "syntax-rules-java",
+  "mode": "native",
+  "target": "code.java",
+  "smell": "Long Function / Extract Function",
+  "expect": "fire",
+  "rule": "long-function",
+  "severity": "blatant",
+  "why": "A single 92-step calculation function (price_order) with no extracted stages."
+}

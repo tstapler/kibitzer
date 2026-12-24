@@ -1,0 +1,9 @@
+{
+  "checker": "go-ignored-error",
+  "mode": "native",
+  "target": "main.go",
+  "smell": "Replace Error Code with Exception (swallowed errors)",
+  "expect": "fire",
+  "severity": "blatant",
+  "why": "Every numeric and time parse in a CSV record decoder drops its error, turning malformed input into zero values."
+}

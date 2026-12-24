@@ -1,0 +1,9 @@
+{
+  "checker": "go-error-context",
+  "mode": "native",
+  "target": "main.go",
+  "smell": "Add error context (wrap errors with %w)",
+  "expect": "quiet",
+  "twin_of": "go-error-context__bare-error-passthrough__03",
+  "why": "Same code after the textbook refactoring."
+}

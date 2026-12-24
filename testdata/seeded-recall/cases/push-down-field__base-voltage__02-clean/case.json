@@ -1,0 +1,9 @@
+{
+  "checker": "push-down-field",
+  "mode": "architecture",
+  "target": ".",
+  "smell": "Push Down Field (base field used by only one embedder)",
+  "expect": "quiet",
+  "twin_of": "push-down-field__base-voltage__02",
+  "why": "Clean twin after the textbook refactoring: Push Down Field (base field used by only one embedder)"
+}

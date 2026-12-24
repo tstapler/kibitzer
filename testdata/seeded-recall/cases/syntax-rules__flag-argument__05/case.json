@@ -1,0 +1,10 @@
+{
+  "checker": "syntax-rules",
+  "mode": "native",
+  "target": "code.go",
+  "smell": "Remove Flag Argument",
+  "expect": "fire",
+  "rule": "flag-argument",
+  "severity": "subtle",
+  "why": "A 'includeTax' bool on a pricing method; a boolean literal at call sites is opaque."
+}

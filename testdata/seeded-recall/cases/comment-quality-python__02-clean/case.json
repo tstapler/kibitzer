@@ -1,0 +1,9 @@
+{
+  "checker": "comment-quality-python",
+  "mode": "native",
+  "target": "code.py",
+  "smell": "Comments (what-not-why / dead code / marketing)",
+  "expect": "quiet",
+  "twin_of": "comment-quality-python__02",
+  "why": "Same code with the offending comments removed or replaced by one short why-comment."
+}

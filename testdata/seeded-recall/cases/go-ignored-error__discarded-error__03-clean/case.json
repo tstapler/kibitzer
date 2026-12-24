@@ -1,0 +1,9 @@
+{
+  "checker": "go-ignored-error",
+  "mode": "native",
+  "target": "main.go",
+  "smell": "Replace Error Code with Exception (swallowed errors)",
+  "expect": "quiet",
+  "twin_of": "go-ignored-error__discarded-error__03",
+  "why": "Same code after the textbook refactoring."
+}

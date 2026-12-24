@@ -1,0 +1,9 @@
+{
+  "checker": "go-encapsulate-collection",
+  "mode": "native",
+  "target": "main.go",
+  "smell": "Encapsulate Collection",
+  "expect": "fire",
+  "severity": "subtle",
+  "why": "A nested-struct getter returns the inner collection field via an embedded owner, with an Add method on the same type."
+}

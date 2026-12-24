@@ -1,0 +1,9 @@
+{
+  "checker": "duplicate-code-cross-file",
+  "mode": "native",
+  "target": "code.ts",
+  "smell": "Duplicated Code / Extract Function",
+  "expect": "fire",
+  "severity": "subtle",
+  "why": "A 7-line pricing loop is repeated in two modules with only the tail differing."
+}

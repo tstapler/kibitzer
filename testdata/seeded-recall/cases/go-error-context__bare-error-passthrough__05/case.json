@@ -1,0 +1,9 @@
+{
+  "checker": "go-error-context",
+  "mode": "native",
+  "target": "main.go",
+  "smell": "Add error context (wrap errors with %w)",
+  "expect": "fire",
+  "severity": "subtle",
+  "why": "A mostly well-wrapped loader has one bare passthrough on the final validation step."
+}
