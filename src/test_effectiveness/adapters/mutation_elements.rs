@@ -279,7 +279,7 @@ impl KillStats {
     }
 
     fn share(&self) -> Option<f64> {
-        (self.killed > 0).then(|| self.single_killer as f64 / self.killed as f64)
+        (self.killed > 0).then_some(self.single_killer as f64 / self.killed as f64)
     }
 }
 
