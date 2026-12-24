@@ -225,6 +225,16 @@ fn extractor_output_len(extractor: &str, repo: &TempRepo) -> Result<usize, Strin
         "type_edges" => Ok(model()?.type_edges.len()),
         "rust_split_plan" => split_plan_edits(repo),
         "field_accesses" => Ok(model()?.field_accesses.len()),
+        "cross_module_writes" => {
+            let repo = super::fixtures::encapsulate_variable_repo();
+            let model = crate::arch_model::build_model_from_files(
+                repo.root(),
+                repo.files(),
+                &crate::arch_model::PruneConfig::default(),
+            )
+            .map_err(|e| format!("model build failed: {e:#}"))?;
+            Ok(crate::encapsulate_variable_rust::cross_module_writes(&model).len())
+        }
         other => Err(format!("no extractor named `{other}` exists yet")),
     }
 }
@@ -567,7 +577,6 @@ fn hierarchy_rows_should_HaveNotApplicableReason_When_NoRustAnalogue() {
 #[test]
 fn deferred_rows_should_BeFlaggedUnapproved_When_OwnerHasNotApprovedThem() {
     for name in [
-        "go-encapsulate-variable",
         "isp-fat-interface",
         "single-call-site-delegation",
         "affected",
@@ -1164,10 +1173,6 @@ fn label_for_should_FollowPrecedence_When_StatesCombine() {
         Label::NotApplicable
     );
     assert_eq!(
-        label_for("go-encapsulate-variable", &disabled),
-        Label::PlannedUnapproved
-    );
-    assert_eq!(
         label_for("isp-fat-interface", &disabled),
         Label::PlannedUnapproved
     );
@@ -1210,8 +1215,6 @@ fn status_for_should_AddSuffixesInFixedOrder_When_AllApply() {
 fn status_for_should_RenderDetailForms_When_RowIsNaOrPlanned() {
     let na = status_for("go-blank-imports", &state_of_none).render();
     assert!(na.starts_with("Not applicable for Rust (reason: "), "{na}");
-    let planned = status_for("go-encapsulate-variable", &state_of_none).render();
-    assert_eq!(planned, "Planned-unapproved (see #218)");
     let un = status_for("isp-fat-interface", &state_of_none).render();
     assert_eq!(un, "Planned-unapproved (see #226)");
 }

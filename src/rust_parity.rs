@@ -192,7 +192,10 @@ pub static DEFAULT_PARITY: &[ParityRow] = &[
         "go-encapsulate-collection",
         "The borrow checker already stops callers mutating a collection field they only hold by shared reference.",
     ),
-    unapproved("go-encapsulate-variable", "#218"),
+    supported(
+        "go-encapsulate-variable",
+        Reach::ExtractorEmits("cross_module_writes"),
+    ),
     not_applicable(
         "go-type-switch-clustering",
         "Rust `match` is exhaustive, so the compiler already reports a missing variant instead of a clustering check.",

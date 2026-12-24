@@ -51,6 +51,7 @@ pub(super) static RUST_FIXTURES: &[(&str, Fixture)] = &[
     ("feature-envy-rust", feature_envy_rust),
     ("remove-middle-man-rust", remove_middle_man_rust),
     ("remove-setting-method-rust", remove_setting_method_rust),
+    ("go-encapsulate-variable", encapsulate_variable_rust),
 ];
 
 const SUM_BODY: &str = "    let mut total = 0u64;\n    for item in items.iter() {\n        if item.enabled {\n            total += item.weight as u64;\n        }\n    }\n    total\n";
@@ -627,4 +628,32 @@ fn remove_setting_method_rust() -> usize {
 fn remove_middle_man_rust() -> usize {
     let src = "pub struct Inner;\npub struct Facade { inner: Inner }\nimpl Facade {\n    pub fn a(&self) -> u8 { self.inner.a() }\n    pub fn b(&self) -> u8 { self.inner.b() }\n    pub fn c(&self) -> u8 { self.inner.c() }\n}\n";
     model_check("remove-middle-man-rust", src)
+}
+
+/// The two-file repo `Reach::ExtractorEmits("cross_module_writes")` and the fixture share.
+pub(super) fn encapsulate_variable_repo() -> TempRepo {
+    TempRepo::new(
+        "rust-parity-encapsulate-variable",
+        &[
+            CARGO,
+            ("src/lib.rs", "mod a;\nmod b;\n"),
+            (
+                "src/a.rs",
+                "pub struct Account { pub balance: i64 }\nimpl Account {\n    pub fn deposit(&mut self, n: i64) { self.balance += n; }\n}\n",
+            ),
+            (
+                "src/b.rs",
+                "use crate::a::Account;\n\npub fn reset(acct: &mut Account) { acct.balance = 0; }\n",
+            ),
+        ],
+    )
+}
+
+fn encapsulate_variable_rust() -> usize {
+    run(
+        &encapsulate_variable_repo(),
+        "encapsulate-variable",
+        &ArchitectureConfig::default(),
+    )
+    .len()
 }
