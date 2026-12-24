@@ -888,3 +888,20 @@ fn method_call_on_a_foreign_type_does_not_create_a_cycle_with_a_same_named_trait
     let p = plan_with(util, "Sized2");
     assert!(p.is_ok(), "{:?}", p.err().map(|e| e.message));
 }
+
+#[test]
+fn trait_method_called_inside_a_macro_imports_the_trait() {
+    if Command::new("cargo").arg("--version").output().is_err() {
+        return;
+    }
+    let util = "pub trait Desc {\n    fn describe(&self) -> String;\n}\n\nimpl Desc for u8 {\n    fn describe(&self) -> String {\n        String::new()\n    }\n}\n\npub fn show() {\n    let x = 5u8;\n    println!(\"{}\", x.describe());\n}\n";
+    let child = split_compiles(util, "mod util;\n\nfn main() {}\n", "show");
+    assert!(child.contains("Desc"), "{child}");
+}
+
+#[test]
+fn impl_for_another_modules_same_named_type_stays_put() {
+    let util = "pub struct A;\n\npub mod sub {\n    pub struct A;\n}\n\nimpl Default for sub::A {\n    fn default() -> Self {\n        sub::A\n    }\n}\n\npub fn f() -> A {\n    A\n}\n";
+    let p = plan_with(util, "A");
+    assert!(p.is_ok(), "{:?}", p.err().map(|e| e.message));
+}

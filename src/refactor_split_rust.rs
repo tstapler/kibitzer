@@ -224,6 +224,10 @@ fn collect_idents(node: Node, src: &str, out: &mut Idents) {
         RustKind::Identifier => {
             out.items.insert(text(node, src).to_string());
             out.members.insert(text(node, src).to_string());
+            // Inside a macro token tree `x.m()` is flat tokens, so `m` is a plain identifier.
+            if node.prev_sibling().is_some_and(|s| s.kind() == ".") {
+                out.calls.insert(text(node, src).to_string());
+            }
         }
         RustKind::TypeIdentifier => {
             out.items.insert(text(node, src).to_string());
@@ -427,7 +431,16 @@ fn impl_target(node: Node, src: &str) -> Option<String> {
             RustKind::TypeIdentifier => return Some(text(ty, src).to_string()),
             RustKind::GenericType => ty = ty.child_by_field_name("type")?,
             RustKind::ScopedTypeIdentifier => {
-                return Some(text(ty.child_by_field_name("name")?, src).to_string());
+                let name = text(ty.child_by_field_name("name")?, src).to_string();
+                // `sub::A` is another module's `A`; only `self::A` names this file's type.
+                let local = ty
+                    .child_by_field_name("path")
+                    .is_some_and(|p| text(p, src) == "self");
+                return Some(if local {
+                    name
+                } else {
+                    text(ty, src).to_string()
+                });
             }
             _ => return None,
         }
