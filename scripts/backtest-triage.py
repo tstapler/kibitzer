@@ -204,14 +204,14 @@ def run_native_outputs(repo_dir: Path, checker: str, glob: str, kibitzer_bin: st
             text=True,
         )
         if (result.returncode == 1 and not result.stdout.strip()
-                and result.stderr.startswith(f"Error: reading {rel_path}")):
+                and re.match(re.escape(f"Error: reading {rel_path}") + r"(\s|:|$)", result.stderr)):
             return None
         _require_runnable(result, checker)
         return result.stdout
 
     with ThreadPoolExecutor(max_workers=os.cpu_count() or 4) as pool:
         outputs = list(pool.map(check_one, files))
-    skipped = [f for f, out in zip(files, outputs) if out is None]
+    skipped = [f for f, out in zip(files, outputs) if out is None]  # None, not falsy: clean files give ""
     for rel_path in skipped:
         print(f"skipped unreadable file {rel_path}", file=sys.stderr)
     if skipped:

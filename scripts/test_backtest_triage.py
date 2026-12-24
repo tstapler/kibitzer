@@ -167,6 +167,30 @@ class RunnableCheckerTests(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 triage.run_checker(Path(tmp), "x", "**/*.go", fake, "native")
 
+    def test_clean_files_are_not_counted_as_skipped(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self._two_files(tmp)
+            fake = self._fake(tmp, "exit 0\n")
+            self.assertEqual(triage.run_checker(Path(tmp), "x", "**/*.go", fake, "native"), [])
+
+    def test_skips_are_reported_with_a_count(self):
+        import contextlib, io
+        with tempfile.TemporaryDirectory() as tmp:
+            self._two_files(tmp)
+            fake = self._fake(tmp, '[ "$4" = a.go ] && { echo "Error: reading a.go: bad" >&2; exit 1; }\nexit 0\n')
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                triage.run_checker(Path(tmp), "x", "**/*.go", fake, "native")
+            self.assertIn("skipped unreadable file a.go", err.getvalue())
+            self.assertIn("1 of 2 file(s) were unreadable", err.getvalue())
+
+    def test_a_reading_error_for_a_longer_name_is_not_this_files_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self._two_files(tmp)
+            fake = self._fake(tmp, '[ "$4" = a.go ] && { echo "Error: reading a.go.bak: bad" >&2; exit 1; }\nexit 0\n')
+            with self.assertRaises(SystemExit):
+                triage.run_checker(Path(tmp), "x", "**/*.go", fake, "native")
+
     def test_findings_on_stdout_beat_a_reading_error_on_stderr(self):
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / "a.go").write_text("package a\n")
