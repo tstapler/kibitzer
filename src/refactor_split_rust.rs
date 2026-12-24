@@ -153,13 +153,58 @@ fn collect_idents(node: Node, src: &str, out: &mut Idents) {
             out.members.insert(text(node, src).to_string());
         }
         _ => {
-            if node.kind() == "string_literal" && in_token_tree(node) {
-                format_captures(text(node, src), &mut out.items);
+            if node.kind() == "string_literal" {
+                if in_token_tree(node) {
+                    format_captures(text(node, src), &mut out.items);
+                }
+                if in_attribute(node) {
+                    attr_string_paths(text(node, src), &mut out.items);
+                }
             }
             let mut c = node.walk();
             for child in node.children(&mut c) {
                 collect_idents(child, src, out);
             }
+        }
+    }
+}
+
+fn in_attribute(node: Node) -> bool {
+    let mut cur = node.parent();
+    while let Some(p) = cur {
+        if matches!(
+            RustKind::of(p),
+            RustKind::AttributeItem | RustKind::InnerAttributeItem
+        ) {
+            return true;
+        }
+        cur = p.parent();
+    }
+    false
+}
+
+/// Leading attributes sit beside the item, not inside it, so their strings are scanned here.
+fn collect_attr_strings(node: Node, src: &str, out: &mut BTreeSet<String>) {
+    if node.kind() == "string_literal" {
+        attr_string_paths(text(node, src), out);
+    }
+    let mut c = node.walk();
+    for child in node.children(&mut c) {
+        collect_attr_strings(child, src, out);
+    }
+}
+
+/// Serde-style `default = "d"` / `with = "m::f"` name items by string; add each path segment.
+/// Over-approximates (any string that parses as a path), which only adds a harmless dependency.
+fn attr_string_paths(lit: &str, out: &mut BTreeSet<String>) {
+    let body = lit.trim_matches('"');
+    for seg in body.split("::") {
+        let seg = seg.trim();
+        let mut cs = seg.chars();
+        if cs.next().is_some_and(|c| c.is_alphabetic() || c == '_')
+            && cs.all(|c| c.is_alphanumeric() || c == '_')
+        {
+            out.insert(seg.to_string());
         }
     }
 }
@@ -442,6 +487,7 @@ fn parse(source: String) -> Result<Parsed, RefactorError> {
     let mut loose_idents = Idents::default();
     let mut loose_defined = BTreeSet::new();
     let mut pending: Vec<Node> = vec![];
+    let mut prev_item_row: Option<usize> = None;
     let mut c = root.walk();
     for node in root.children(&mut c) {
         let kind = RustKind::of(node);
@@ -449,6 +495,16 @@ fn parse(source: String) -> Result<Parsed, RefactorError> {
             kind,
             RustKind::AttributeItem | RustKind::LineComment | RustKind::BlockComment
         ) {
+            // Inner docs and a previous item's same-line trailing comment belong to their own place.
+            let inner_doc = kind != RustKind::AttributeItem && {
+                let t = text(node, src);
+                t.starts_with("//!") || t.starts_with("/*!")
+            };
+            let trailing = prev_item_row == Some(node.start_position().row);
+            if inner_doc || trailing {
+                pending.clear();
+                continue;
+            }
             if let Some(prev) = pending.last()
                 && node.start_position().row > last_row(*prev, src) + 1
             {
@@ -458,6 +514,7 @@ fn parse(source: String) -> Result<Parsed, RefactorError> {
             continue;
         }
         let lead: Vec<Node> = std::mem::take(&mut pending);
+        prev_item_row = Some(last_row(node, src));
         let adjacent = lead
             .last()
             .is_some_and(|p| node.start_position().row <= last_row(*p, src) + 1);
@@ -541,6 +598,12 @@ fn parse(source: String) -> Result<Parsed, RefactorError> {
         }
         let mut idents = Idents::default();
         collect_idents(node, src, &mut idents);
+        for attr in lead
+            .iter()
+            .filter(|n| RustKind::of(**n) == RustKind::AttributeItem)
+        {
+            collect_attr_strings(*attr, src, &mut idents.items);
+        }
         let mut rebase = vec![];
         collect_rebases(node, src, &mut rebase);
         let start = lead.first().map_or(node.start_byte(), |n| n.start_byte());

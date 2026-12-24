@@ -779,3 +779,53 @@ fn plan_lists_importers_but_edits_only_the_module_files() {
         p.edits.iter().map(|e| &e.file).collect::<Vec<_>>()
     );
 }
+
+fn parsed_item<'a>(p: &'a Parsed, name: &str) -> &'a Item {
+    p.items
+        .iter()
+        .find(|i| i.name.as_deref() == Some(name))
+        .unwrap()
+}
+
+#[test]
+fn inner_docs_and_trailing_comments_do_not_travel_with_the_next_item() {
+    let src = "//! Module docs\npub struct S;\npub fn a() {} // keep a\npub fn b() {}\n";
+    let p = parse(src.to_string()).unwrap();
+    let s = parsed_item(&p, "S");
+    assert_eq!(&src[s.start..s.end], "pub struct S;");
+    let b = parsed_item(&p, "b");
+    assert_eq!(&src[b.start..b.end], "pub fn b() {}");
+    let blk = "/*! Inner */\npub struct S;\n";
+    let p = parse(blk.to_string()).unwrap();
+    assert_eq!(parsed_item(&p, "S").start, blk.find("pub").unwrap());
+}
+
+#[test]
+fn outer_docs_still_travel_with_their_item() {
+    let src = "pub fn a() {} // keep a\n/// doc b\n#[inline]\npub fn b() {}\n";
+    let p = parse(src.to_string()).unwrap();
+    let b = parsed_item(&p, "b");
+    assert_eq!(&src[b.start..b.end], "/// doc b\n#[inline]\npub fn b() {}");
+}
+
+#[test]
+fn split_with_module_docs_compiles_and_keeps_them() {
+    if Command::new("cargo").arg("--version").output().is_err() {
+        return;
+    }
+    let child = split_s_compiles(
+        "//! Module docs\npub struct S;\nuse std::fmt::Debug;\npub fn f<T: Debug>(_t: T) {}\n",
+    );
+    assert!(!child.contains("Module docs"), "{child}");
+}
+
+#[test]
+fn names_in_attribute_strings_count_as_references() {
+    let src = "pub fn d() -> u32 { 1 }\n\n#[derive(Default)]\n#[serde(default = \"d\", with = \"m::w\")]\npub struct S { pub a: u32 }\n";
+    let p = parse(src.to_string()).unwrap();
+    let s = parsed_item(&p, "S");
+    assert!(s.idents.items.contains("d"), "{:?}", s.idents.items);
+    assert!(s.idents.items.contains("w") && s.idents.items.contains("m"));
+    let d = parsed_item(&p, "d");
+    assert!(!d.idents.items.contains("w"));
+}
