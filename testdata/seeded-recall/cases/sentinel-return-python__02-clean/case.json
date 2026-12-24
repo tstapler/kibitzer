@@ -1,0 +1,9 @@
+{
+  "checker": "sentinel-return-python",
+  "mode": "native",
+  "target": "code.py",
+  "smell": "Replace Error Code with Exception",
+  "expect": "quiet",
+  "twin_of": "sentinel-return-python__02",
+  "why": "The parser raises and the caller handles the bad cell explicitly."
+}

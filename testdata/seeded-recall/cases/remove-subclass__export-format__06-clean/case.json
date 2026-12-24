@@ -1,0 +1,9 @@
+{
+  "checker": "remove-subclass",
+  "mode": "architecture",
+  "target": ".",
+  "smell": "Replace Subclass with Fields (embedding type differs only by constants)",
+  "expect": "quiet",
+  "twin_of": "remove-subclass__export-format__06",
+  "why": "Clean twin after the textbook refactoring: Replace Subclass with Fields (embedding type differs only by constants)"
+}

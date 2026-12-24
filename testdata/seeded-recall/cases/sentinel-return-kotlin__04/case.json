@@ -1,0 +1,9 @@
+{
+  "checker": "sentinel-return-kotlin",
+  "mode": "native",
+  "target": "code.kt",
+  "smell": "Replace Error Code with Exception",
+  "expect": "fire",
+  "severity": "moderate",
+  "why": "A user lookup logs a database error and returns null as if the user were simply absent."
+}

@@ -1,0 +1,9 @@
+{
+  "checker": "god-class",
+  "mode": "architecture",
+  "target": ".",
+  "smell": "God Class (Large Class / Extract Class)",
+  "expect": "quiet",
+  "twin_of": "god-class__fleet-vehicle__05",
+  "why": "Clean twin after the textbook refactoring: God Class (Large Class / Extract Class)"
+}

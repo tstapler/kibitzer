@@ -1,0 +1,9 @@
+{
+  "checker": "go-ignored-error",
+  "mode": "native",
+  "target": "main.go",
+  "smell": "Replace Error Code with Exception (swallowed errors)",
+  "expect": "fire",
+  "severity": "moderate",
+  "why": "The request error is handled but the body read error is dropped, so a truncated response is treated as a complete page."
+}

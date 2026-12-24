@@ -1,0 +1,9 @@
+{
+  "checker": "unreferenced-private-symbol",
+  "mode": "architecture",
+  "target": ".",
+  "smell": "Dead Code (unreferenced unexported symbol)",
+  "expect": "fire",
+  "severity": "moderate",
+  "why": "An unexported method (*queue).compact is defined but no one calls it."
+}

@@ -1,0 +1,9 @@
+{
+  "checker": "remove-middle-man",
+  "mode": "architecture",
+  "target": ".",
+  "smell": "Remove Middle Man",
+  "expect": "fire",
+  "severity": "moderate",
+  "why": "Telemetry hides a Registry but every method just calls through."
+}

@@ -1,0 +1,9 @@
+{
+  "checker": "pull-up-method",
+  "mode": "architecture",
+  "target": ".",
+  "smell": "Pull Up Method (identical method in sibling embedders)",
+  "expect": "fire",
+  "severity": "subtle",
+  "why": "FreePlan and ProPlan embed Plan; each defines identical Key() building a slug from Name."
+}

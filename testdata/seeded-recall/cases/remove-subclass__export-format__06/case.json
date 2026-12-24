@@ -1,0 +1,9 @@
+{
+  "checker": "remove-subclass",
+  "mode": "architecture",
+  "target": ".",
+  "smell": "Replace Subclass with Fields (embedding type differs only by constants)",
+  "expect": "fire",
+  "severity": "subtle",
+  "why": "JSONFmt and YAMLFmt embed Fmt and override only Ext(); one has a slightly different Mime."
+}

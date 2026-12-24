@@ -1,0 +1,10 @@
+{
+  "checker": "syntax-rules",
+  "mode": "native",
+  "target": "code.go",
+  "smell": "Remove Flag Argument",
+  "expect": "fire",
+  "rule": "flag-argument",
+  "severity": "subtle",
+  "why": "A 'newest' bool flips sort direction; two behaviours behind one boolean."
+}

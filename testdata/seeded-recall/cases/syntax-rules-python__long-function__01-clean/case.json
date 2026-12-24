@@ -1,0 +1,10 @@
+{
+  "checker": "syntax-rules-python",
+  "mode": "native",
+  "target": "code.py",
+  "smell": "Long Function / Extract Function",
+  "expect": "quiet",
+  "rule": "long-function",
+  "twin_of": "syntax-rules-python__long-function__01",
+  "why": "Same calculation split into 12 short stage functions composed by price_order."
+}

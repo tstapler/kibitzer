@@ -1,0 +1,9 @@
+{
+  "checker": "go-table-driven-test-candidate",
+  "mode": "native",
+  "target": "calc_test.go",
+  "smell": "Parameterize Test (table-driven)",
+  "expect": "fire",
+  "severity": "moderate",
+  "why": "Three Clamp tests are the same assertion with different numbers."
+}

@@ -1,0 +1,9 @@
+{
+  "checker": "sentinel-return-java",
+  "mode": "native",
+  "target": "Ports.java",
+  "smell": "Replace Error Code with Exception",
+  "expect": "fire",
+  "severity": "blatant",
+  "why": "parsePort swallows a parse failure and returns -1; callers must remember to compare against it."
+}

@@ -1,0 +1,9 @@
+{
+  "checker": "sentinel-return-python",
+  "mode": "native",
+  "target": "code.py",
+  "smell": "Replace Error Code with Exception",
+  "expect": "quiet",
+  "twin_of": "sentinel-return-python__05",
+  "why": "The expected failure is a typed exception the caller can handle."
+}

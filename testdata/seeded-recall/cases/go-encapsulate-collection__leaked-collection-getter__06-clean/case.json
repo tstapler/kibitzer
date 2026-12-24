@@ -1,0 +1,9 @@
+{
+  "checker": "go-encapsulate-collection",
+  "mode": "native",
+  "target": "main.go",
+  "smell": "Encapsulate Collection",
+  "expect": "quiet",
+  "twin_of": "go-encapsulate-collection__leaked-collection-getter__06",
+  "why": "Same code after the textbook refactoring."
+}

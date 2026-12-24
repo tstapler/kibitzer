@@ -1,0 +1,9 @@
+{
+  "checker": "sentinel-return-java",
+  "mode": "native",
+  "target": "Quantities.java",
+  "smell": "Replace Error Code with Exception",
+  "expect": "quiet",
+  "twin_of": "sentinel-return-java__02",
+  "why": "The parser raises and the caller handles the bad cell explicitly."
+}

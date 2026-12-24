@@ -1,0 +1,10 @@
+{
+  "checker": "syntax-rules",
+  "mode": "native",
+  "target": "case.go",
+  "smell": "consolidate-conditional",
+  "expect": "fire",
+  "rule": "consolidate-conditional",
+  "severity": "moderate",
+  "why": "if / else-if chain assigning the same flag in every branch"
+}

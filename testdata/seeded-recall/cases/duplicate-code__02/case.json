@@ -1,0 +1,9 @@
+{
+  "checker": "duplicate-code",
+  "mode": "native",
+  "target": "code.py",
+  "smell": "Duplicated Code / Extract Function",
+  "expect": "fire",
+  "severity": "blatant",
+  "why": "Three importers repeat the same 11-line record-cleaning block."
+}

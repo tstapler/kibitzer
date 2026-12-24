@@ -1,0 +1,9 @@
+{
+  "checker": "pull-up-field",
+  "mode": "architecture",
+  "target": ".",
+  "smell": "Pull Up Field (same field declared in sibling embedders)",
+  "expect": "fire",
+  "severity": "moderate",
+  "why": "LocalStore and S3Store both declare Prefix and Region next to the embedded Store."
+}

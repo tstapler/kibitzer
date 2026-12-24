@@ -1,0 +1,9 @@
+{
+  "checker": "duplicate-code-cross-file",
+  "mode": "native",
+  "target": "code.py",
+  "smell": "Duplicated Code / Extract Function",
+  "expect": "quiet",
+  "twin_of": "duplicate-code-cross-file__02",
+  "why": "Cleaning lives once in shared.normalize."
+}

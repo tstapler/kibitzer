@@ -1,0 +1,10 @@
+{
+  "checker": "syntax-rules",
+  "mode": "native",
+  "target": "case.go",
+  "smell": "extract-variable",
+  "expect": "quiet",
+  "rule": "extract-variable",
+  "twin_of": "syntax-rules__extract-variable__04",
+  "why": "clean twin: score formula computed in one expression of weighted terms and clamps - refactored"
+}

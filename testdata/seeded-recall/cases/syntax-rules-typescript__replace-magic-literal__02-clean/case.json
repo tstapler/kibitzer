@@ -1,0 +1,10 @@
+{
+  "checker": "syntax-rules-typescript",
+  "mode": "native",
+  "target": "code.ts",
+  "smell": "Replace Magic Literal",
+  "expect": "quiet",
+  "rule": "replace-magic-literal",
+  "twin_of": "syntax-rules-typescript__replace-magic-literal__02",
+  "why": "Every literal is a named constant whose name states its meaning."
+}

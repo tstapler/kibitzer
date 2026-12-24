@@ -1,0 +1,9 @@
+{
+  "checker": "encapsulate-variable",
+  "mode": "architecture",
+  "target": ".",
+  "smell": "Encapsulate Variable",
+  "expect": "quiet",
+  "twin_of": "encapsulate-variable__rate-limit-var__06",
+  "why": "Clean twin after the textbook refactoring: Encapsulate Variable"
+}

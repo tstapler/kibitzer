@@ -1,0 +1,9 @@
+{
+  "checker": "go-table-driven-test-candidate",
+  "mode": "native",
+  "target": "calc_test.go",
+  "smell": "Parameterize Test (table-driven)",
+  "expect": "fire",
+  "severity": "blatant",
+  "why": "Five Slugify tests repeat the same call-and-compare body with different strings."
+}

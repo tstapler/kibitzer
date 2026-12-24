@@ -1,0 +1,10 @@
+{
+  "checker": "syntax-rules",
+  "mode": "native",
+  "target": "case.go",
+  "smell": "remove-control-flag",
+  "expect": "fire",
+  "rule": "remove-control-flag",
+  "severity": "blatant",
+  "why": "flag guards the rest of the loop body after the first failure"
+}

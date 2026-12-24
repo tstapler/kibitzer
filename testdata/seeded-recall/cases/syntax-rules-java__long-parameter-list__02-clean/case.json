@@ -1,0 +1,10 @@
+{
+  "checker": "syntax-rules-java",
+  "mode": "native",
+  "target": "code.java",
+  "smell": "Introduce Parameter Object",
+  "expect": "quiet",
+  "rule": "long-parameter-list",
+  "twin_of": "syntax-rules-java__long-parameter-list__02",
+  "why": "The 8 parameters are grouped into a single InvoiceDraft object."
+}

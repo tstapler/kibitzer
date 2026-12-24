@@ -1,0 +1,9 @@
+{
+  "checker": "pull-up-field",
+  "mode": "architecture",
+  "target": ".",
+  "smell": "Pull Up Field (same field declared in sibling embedders)",
+  "expect": "fire",
+  "severity": "blatant",
+  "why": "Manager and Engineer each declare Name, Email and Team although both embed Staff."
+}

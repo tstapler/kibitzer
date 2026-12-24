@@ -1,0 +1,9 @@
+{
+  "checker": "isp-fat-interface",
+  "mode": "architecture",
+  "target": ".",
+  "smell": "Interface Segregation (fat interface)",
+  "expect": "fire",
+  "severity": "subtle",
+  "why": "Shape interface adds Serialize/Scale/Rotate that most shapes no-op."
+}

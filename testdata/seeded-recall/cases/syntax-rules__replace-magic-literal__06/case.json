@@ -1,0 +1,10 @@
+{
+  "checker": "syntax-rules",
+  "mode": "native",
+  "target": "case.go",
+  "smell": "replace-magic-literal",
+  "expect": "fire",
+  "rule": "replace-magic-literal",
+  "severity": "subtle",
+  "why": "one overdraft-fee rate of 0.0275 and a 3 day grace window inline in otherwise clear code"
+}

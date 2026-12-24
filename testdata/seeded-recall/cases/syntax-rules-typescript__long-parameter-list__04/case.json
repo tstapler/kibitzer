@@ -1,0 +1,10 @@
+{
+  "checker": "syntax-rules-typescript",
+  "mode": "native",
+  "target": "code.ts",
+  "smell": "Introduce Parameter Object",
+  "expect": "fire",
+  "rule": "long-parameter-list",
+  "severity": "subtle",
+  "why": "register_account takes 6 separate scalar parameters that always travel together."
+}

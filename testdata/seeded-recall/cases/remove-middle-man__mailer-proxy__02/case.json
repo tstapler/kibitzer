@@ -1,0 +1,9 @@
+{
+  "checker": "remove-middle-man",
+  "mode": "architecture",
+  "target": ".",
+  "smell": "Remove Middle Man",
+  "expect": "fire",
+  "severity": "blatant",
+  "why": "Notifier wraps Mailer; each of five methods is a one-line delegation."
+}

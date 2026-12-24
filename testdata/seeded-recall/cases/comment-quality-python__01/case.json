@@ -1,0 +1,9 @@
+{
+  "checker": "comment-quality-python",
+  "mode": "native",
+  "target": "code.py",
+  "smell": "Comments (what-not-why / dead code / marketing)",
+  "expect": "fire",
+  "severity": "blatant",
+  "why": "Marketing docstring plus a commented-out alternative eviction loop."
+}

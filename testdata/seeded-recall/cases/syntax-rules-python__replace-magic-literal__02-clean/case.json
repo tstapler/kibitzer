@@ -1,0 +1,10 @@
+{
+  "checker": "syntax-rules-python",
+  "mode": "native",
+  "target": "code.py",
+  "smell": "Replace Magic Literal",
+  "expect": "quiet",
+  "rule": "replace-magic-literal",
+  "twin_of": "syntax-rules-python__replace-magic-literal__02",
+  "why": "Every literal is a named constant whose name states its meaning."
+}

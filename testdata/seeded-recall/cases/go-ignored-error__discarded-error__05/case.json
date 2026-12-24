@@ -1,0 +1,9 @@
+{
+  "checker": "go-ignored-error",
+  "mode": "native",
+  "target": "main.go",
+  "smell": "Replace Error Code with Exception (swallowed errors)",
+  "expect": "fire",
+  "severity": "subtle",
+  "why": "A careful registry lookup function drops the error from one in-house Find call, so an unknown owner silently becomes the zero value."
+}

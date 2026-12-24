@@ -1,0 +1,9 @@
+{
+  "checker": "duplicate-code",
+  "mode": "native",
+  "target": "code.go",
+  "smell": "Duplicated Code / Extract Function",
+  "expect": "quiet",
+  "twin_of": "duplicate-code__04",
+  "why": "Decoding is extracted into decodeOrder, which writes the error response itself."
+}

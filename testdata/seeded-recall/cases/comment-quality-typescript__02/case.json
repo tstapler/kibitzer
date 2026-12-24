@@ -1,0 +1,9 @@
+{
+  "checker": "comment-quality-typescript",
+  "mode": "native",
+  "target": "code.ts",
+  "smell": "Comments (what-not-why / dead code / marketing)",
+  "expect": "fire",
+  "severity": "blatant",
+  "why": "Marketing JSDoc and a commented-out hh:mm:ss branch."
+}

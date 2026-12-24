@@ -1,0 +1,9 @@
+{
+  "checker": "god-class",
+  "mode": "architecture",
+  "target": ".",
+  "smell": "God Class (Large Class / Extract Class)",
+  "expect": "fire",
+  "severity": "moderate",
+  "why": "Library type mixes catalogue, loans, fines and membership; 14 fields, 16 methods."
+}

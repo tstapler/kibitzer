@@ -1,0 +1,10 @@
+{
+  "checker": "sentinel-return-kotlin",
+  "mode": "native",
+  "target": "code.kt",
+  "smell": "Replace Error Code with Exception",
+  "expect": "fire",
+  "severity": "subtle",
+  "why": "A narrow catch returns null for an expected failure while other errors propagate.",
+  "excluded": "narrow catch on a nullable return type: absence is part of the contract"
+}
