@@ -42,7 +42,7 @@ Silent on:
   method call such as `s.clone()` or `s.as_ref()` (any call to a method the trait does not declare).
 - A trait with fewer than 5 required methods, or with only 2 callers.
 - An `Iterator`-style trait: one required method, the rest provided.
-- A caller of a provided method, a shadowed parameter, a never-used parameter, and callers inside
+- A caller of a provided method, a caller that rebinds its parameter with `let` (counted as whole-trait use, not dropped), a never-used parameter, and callers inside
   `#[cfg(test)]`.
 
 ### (b) Corpus (2026-12-23, release build, `kibitzer check architecture isp-fat-interface-rust`)
@@ -66,6 +66,8 @@ independent:
 | deno `File` (37 required, 5 callers, max 2 used) | Unclear: 3 of 5 callers forward it to wrappers. The trait is large, but the callers do not show which parts they need. |
 | servo `NameMember` (5 required, 3 callers, max 2 used) | Arguably true: read accessors and write accessors could be separate traits. A design opinion, not a defect. |
 | servo-xpath `Node` (19 required, 4 callers) | Arguably true: three callers use 1 method each and one forwards. A deliberate abstraction boundary, so low value. |
+
+Re-run after the shadowed-parameter fix (a `let` rebind keeps the consumer as whole-trait use): still 0 findings on all three repos.
 
 After the two rules, 0 findings. That is 2 of 5 raw findings false, 2 arguable, 1 unclear. It is
 too small to give a rate, and a rate from reviewed code would be uninformative anyway.

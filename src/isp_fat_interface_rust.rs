@@ -202,9 +202,7 @@ fn collect_usage<'t>(
             // One consumer per (function, trait): union the methods across its parameters.
             let mut per_fn: HashMap<&str, HashSet<String>> = HashMap::new();
             for (param, trait_names) in trait_typed_params(*func, &source) {
-                let Some(calls) = calls_on_param(body, &source, &param) else {
-                    continue;
-                };
+                let calls = calls_on_param(body, &source, &param);
                 for tn in trait_names {
                     let Some(bare) = local_trait_name(&tn, &external, &local_segments) else {
                         continue;
@@ -604,15 +602,17 @@ struct ParamCalls {
     forwarded: bool,
 }
 
-/// Method names called on `param` in `body`, or `None` if `param` is shadowed by a `let`.
-fn calls_on_param(body: Node, source: &str, param: &str) -> Option<ParamCalls> {
+/// Method names called on `param` in `body`. A `let` that rebinds `param` counts as forwarding it:
+/// the rebound name may carry any of the trait's methods, so the consumer is kept, not dropped.
+fn calls_on_param(body: Node, source: &str, param: &str) -> ParamCalls {
     let mut calls = ParamCalls {
         methods: HashSet::new(),
         forwarded: false,
     };
     let mut shadowed = false;
     scan_param(body, source, param, &mut calls, &mut shadowed);
-    (!shadowed).then_some(calls)
+    calls.forwarded |= shadowed;
+    calls
 }
 
 /// Whether a `let` pattern binds exactly `name` (not a longer identifier containing it).
@@ -852,6 +852,14 @@ mod tests {
             "#[cfg(test)]\nmod t {{\n{FAT}pub fn a(s: &dyn Store) {{ s.get(); }}\npub fn b(s: &dyn Store) {{ s.put(1); }}\npub fn c(s: &dyn Store) {{ s.flush(); }}\n}}\n"
         );
         assert!(run(&test_only).is_empty());
+    }
+
+    #[test]
+    fn check_should_StaySilent_When_HeaviestConsumerRebindsItsParameter() {
+        let src = format!(
+            "{FAT}pub fn a(s: &dyn Store) {{ s.get(); }}\npub fn b(s: &dyn Store) {{ s.put(1); }}\npub fn c(s: &dyn Store) {{ s.flush(); }}\npub fn heavy(s: Arc<dyn Store>) {{ let s = s.clone(); s.get(); s.put(1); s.delete(); s.list(); s.flush(); s.close(); }}\n"
+        );
+        assert!(run(&src).is_empty());
     }
 
     #[test]
