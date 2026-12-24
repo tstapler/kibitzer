@@ -1396,6 +1396,12 @@ fn overlay_local(defaults: Vec<Check>, local: Config) -> Config {
     }
 }
 
+/// The built-in defaults overlaid with `local`, as tests of config-editing commands need it.
+#[cfg(test)]
+pub(crate) fn overlay_defaults_for_test(local: Config) -> Config {
+    overlay_local(default_checks(), local)
+}
+
 /// Like `find_config`, but never returns "nothing to do": when no `.kibitzer/inspect.json`
 /// (or deprecated `.claude/inspect.json`) exists above `start`, this returns the built-in
 /// `default_checks()` catalog (pylint-style — checks run out of the box) rather than an

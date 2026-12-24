@@ -551,6 +551,82 @@ mod tests {
         assert!(file.extension().is_some_and(|e| e == "go"), "{file:?}");
     }
 
+    #[test]
+    fn god_class_go_arm_anchors_to_the_first_method_line() {
+        let src = go_god_source();
+        let expected = src
+            .lines()
+            .position(|l| l.starts_with("func (g *G) Ma("))
+            .expect("Ma declared")
+            + 1;
+        let found = run_files(&[
+            ("go.mod", "module example.com/m\n\ngo 1.22\n"),
+            ("p/p.go", &src),
+        ]);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].line, Some(expected), "{found:?}");
+    }
+
+    #[test]
+    fn god_class_go_arm_anchors_to_the_first_file_then_line_when_methods_span_files() {
+        let method = |n: &str| {
+            let branches = "if o.A > 0 {\n}\n".repeat(12);
+            format!(
+                "func (g *G) M{n}(o *Other) int {{\n{branches}return g.{n} + o.A + o.B + o.C + o.D + o.E + o.F\n}}\n\n"
+            )
+        };
+        let early_in_z = format!("package p\n\n{}{}", method("a"), method("b"));
+        let late_in_a = format!(
+            "package p\n\ntype Other struct{{ A, B, C, D, E, F int }}\n\ntype G struct{{ a, b, c, d int }}\n{}{}{}",
+            "\n".repeat(40),
+            method("c"),
+            method("d")
+        );
+        let late_line = late_in_a
+            .lines()
+            .position(|l| l.starts_with("func (g *G) Mc("))
+            .unwrap()
+            + 1;
+        let found = run_files(&[
+            ("go.mod", "module example.com/m\n\ngo 1.22\n"),
+            ("p/z.go", &early_in_z),
+            ("p/a.go", &late_in_a),
+        ]);
+        assert_eq!(found.len(), 1, "{found:?}");
+        let file = found[0].file.as_ref().unwrap();
+        assert!(file.ends_with("p/a.go"), "{file:?}");
+        assert_eq!(found[0].line, Some(late_line), "{found:?}");
+    }
+
+    const G_FIELDS: &str = "pub struct G { a: u8, b: u8, c: u8, d: u8 }\n";
+
+    #[test]
+    fn god_class_rust_fires_for_an_impl_in_a_different_module_than_its_only_struct() {
+        let imp = god_impl("", "", ["a", "b", "c", "d"]);
+        let found = run_files(&[
+            ("Cargo.toml", "[package]\nname = \"app\"\n"),
+            ("src/lib.rs", "pub mod a;\npub mod b;\n"),
+            ("src/a/mod.rs", G_FIELDS),
+            ("src/b/mod.rs", &imp),
+        ]);
+        assert_eq!(found.len(), 1, "{found:?}");
+    }
+
+    #[test]
+    fn god_class_rust_stays_silent_when_two_structs_share_a_name_and_the_impl_is_in_a_third_module()
+    {
+        // Documented limitation: the impl cannot be attributed to either struct, so it is skipped.
+        let imp = god_impl("", "", ["a", "b", "c", "d"]);
+        let found = run_files(&[
+            ("Cargo.toml", "[package]\nname = \"app\"\n"),
+            ("src/lib.rs", "pub mod a;\npub mod b;\npub mod c;\n"),
+            ("src/a/mod.rs", G_FIELDS),
+            ("src/b/mod.rs", G_FIELDS),
+            ("src/c/mod.rs", &imp),
+        ]);
+        assert!(found.is_empty(), "{found:?}");
+    }
+
     pub(crate) fn go_god_source() -> String {
         let branches = "if o.A > 0 {\n}\n".repeat(12);
         let methods: String = ["a", "b", "c", "d"]

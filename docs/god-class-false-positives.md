@@ -23,10 +23,13 @@ Owner approval 2026-12-24: the 30-finding bar is waived because open-source corp
 defects removed in review, so few findings are not evidence of a bad check. The default entry is
 scoped to `**/*.rs` (`config::rust_checks()`). The Go arm's findings are anchored to the type's first
 `.go` file, so that scope drops them and the Go arm stays opt-in, including in a mixed Go and Rust
-repo (`tests/god_class_cli.rs`). Go users opt in with a `checks` entry named `god-class` that has no
-`scope`, as the same test does; `kibitzer check enable god-class` reports "already enabled by default"
-and writes nothing. Turn the Rust arm off with `kibitzer check disable god-class` or a `!glob` in
-`scope`; a `kibitzer:ignore god-class -- <why>` comment above the type also works (tested end to end).
+repo (`tests/god_class_cli.rs`). `kibitzer check enable god-class` is repo-aware: when the repo has
+`.go` files it adds an unscoped `god-class` entry to `.kibitzer/inspect.json` (an entry replaces the
+scoped default by name, so Rust stays on and Go joins), and it is idempotent; with no `.go` files it
+writes nothing and says the Go arm is opt-in. `kibitzer check disable god-class` adds the name to
+`disabled` and also removes an explicit `god-class` entry (an entry survives `disabled`); on a repo
+with `.go` but no `.rs` files it does not write a no-op `disabled`. A `!glob` in `scope` or a
+`kibitzer:ignore god-class -- <why>` comment above the type also works (tested end to end).
 
 Judged types: structs with at least one field, named or positional (a tuple struct's fields count as
 `0`, `1`, ...; `self.0` reads are tracked). Enums and unit structs are skipped (TCC is 0 by
@@ -57,8 +60,8 @@ defect found: TCC is 0 by construction for a type with no fields, so an enum can
 cohesion gate. The Rust arm now judges only types declared with at least one field.
 
 **Corpus run (2026-12-24, release build, `kibitzer check architecture god-class <repo>`)**, clones at
-ripgrep `3fce3b5`, servo `7821ec2dd`, deno `60e01b1d`, bevy `d2fc315`, nushell `ec48483` and this
-repo. The build before this section's fixes (PR head `41e8dc5`) and the build after give the same
+ripgrep `3fce3b5`, servo `7821ec2dd`, deno `60e01b1d`, bevy `d2fc315`, nushell `ec48483`, zed
+`51241d4` (shallow clone) and this repo. The build before this section's fixes (PR head `41e8dc5`) and the build after give the same
 findings on every repo below.
 
 | Repo | Findings |
@@ -69,8 +72,12 @@ findings on every repo below.
 | bevyengine/bevy | 1 |
 | nushell/nushell | 2 |
 | tstapler/kibitzer | 0 |
+| zed-industries/zed | 10 |
 
-Triage, **by the author of the change and an independent review round, not a blind labelling**:
+Triage, **by the author of the change (deno, bevy, nushell) and an independent reviewer who is not
+the author (zed, `Runner`), not a blind labelling**. The zed labels come from the reviewer reading
+each type's declaration, fields and methods; they are weakly verified, and none was checked by
+running the type's callers:
 
 - `TsServer` (deno, `cli/lsp/ts_server.rs:37`, 28 methods, TCC 0.00): **false positive**. A
   single-variant enum that forwards one method per language-server request. Fixed by the enum
@@ -89,9 +96,29 @@ Triage, **by the author of the change and an independent review round, not a bli
   400-line `run()`, so it is a long-method smell, not a god class. Reported by the independent
   review round; not re-run for this section (wasmtime is not in the corpus clone set).
 
-Of the 6 findings on these non-author repos, 5 are true (one weakly: `SharedConn`) and 1 is false or
-weak (`Runner`). Six findings cannot
-establish a precision; the remaining evidence is the synthetic table above.
+Zed (10 findings; the 10 reproduce from the 2026-12-24 clone above, with the same method counts the
+reviewer recorded; fields/methods as read by the reviewer):
+
+| Type | File | Fields / methods | Label |
+|---|---|---|---|
+| `Workspace` | `crates/workspace/src/workspace.rs:1700` | 71 / 179 | true |
+| `Project` | `crates/project/src/project.rs:218` | 38 / 198 | true |
+| `LspStore` | `crates/project/src/lsp_store.rs:4966` | 17 / 85 | true |
+| `Pane` | `crates/workspace/src/pane.rs:399` | 39 / 79 | true |
+| `AcpThread` | `crates/acp_thread/src/acp_thread.rs:3913` | 46 / 166 | true |
+| `Repository` | `crates/project/src/git_store.rs:838` | 21 / 82 | true, weakly |
+| `AgentPanel` | `crates/agent_ui/src/agent_panel.rs:1225` | 37 / 63 | weak: a UI controller |
+| `ThreadView` | `crates/agent_ui/src/conversation_view/thread_view.rs:733` | 75 / 45 | weak: TCC 0.33 prints as `0.33 < 0.33`, borderline |
+| `WorktreeStore` | `crates/project/src/worktree_store.rs:280` | 8 / 31 | false, weakly: an RPC-handler store; ATFD is probably protobuf request fields |
+| `Database` | `crates/collab/src/db/queries/rooms.rs:7` | n/a / 19 | false, weakly: the `impl` is split across files and this finding sees only 19 methods |
+
+Tally over all 16 findings (6 earlier + 10 zed): 9 true (deno `Workspace`, `Mesh`, `EngineState`,
+`Session`, and zed `Workspace`, `Project`, `LspStore`, `Pane`, `AcpThread`), 4 true or weak
+(`SharedConn`, `Repository`, `AgentPanel`, `ThreadView`), 3 false or weak (`Runner`,
+`WorktreeStore`, `Database`). The 3 false or weak of 16 is about 19%. The sample is small, five of
+the sixteen labels come from one reviewer's reading, and the bevy/nushell/deno labels are the
+author's, so treat it as a rough rate, not a measured precision. The synthetic table above is the
+only other evidence.
 
 **`WorkspaceResolver`.** The 2026-12-22 doc reported 4 deno findings, including `WorkspaceResolver`.
 The 4th finding could not be reproduced on any build: master, this PR and the build that wrote that
@@ -108,6 +135,11 @@ explicitly typed local or parameter). Examples that match by size but have ATFD 
 `Workspace`. Rust code reaches another type's data through accessor calls (`r.a()`), which the check
 does not count. So a quiet result is weak evidence that a repo has no god classes.
 
+False negatives from how types are found: an `impl` on a `type` alias is not attributed to the
+aliased struct, and a struct generated by `macro_rules!` is not in the model, so neither is judged.
+When two structs share a name and the `impl` is in a third module, the `impl` cannot be attributed
+to either, so it stays silent (`src/rust_cohesion.rs`, tested).
+
 Other blind spots: only plain `pub` methods are in the model, so a type whose bulk is `pub(crate)` or
 private methods, which is the usual shape of a Rust god class, is missed; and a tuple struct is
 never counted as foreign data (a type reading `o.0` of a tuple struct gets no ATFD credit for it),
@@ -118,6 +150,10 @@ edits unreconstructable): no findings.
 
 ## Known false positives
 
+- Wide-API, low-cohesion types that are not a god class: a UI controller (`AgentPanel`), an
+  RPC-handler store (`WorktreeStore`), or a database handle whose `impl` is split across files
+  (`Database`). The "foreign data" ATFD counts can be message or ORM row fields rather than another
+  type's state, and a type whose methods all dispatch one request each has TCC near 0 by shape.
 - Request/response facades with one method per operation.
 - Only plain `pub` methods are in the model (`pub(crate)` and private ones are not), so private
   helpers count toward none of the three metrics and a god class whose bulk is private is missed.

@@ -173,3 +173,51 @@ fn tuple_struct_god_class_is_reported() {
     );
     assert_eq!(god_class_lines(&run(&dir)).len(), 1);
 }
+
+fn kibitzer_in(dir: &Path, args: &[&str]) -> String {
+    let out = Command::new(env!("CARGO_BIN_EXE_kibitzer"))
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .expect("spawn kibitzer");
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+#[test]
+fn check_enable_opts_a_go_only_repo_in_and_disable_turns_it_back_off() {
+    let dir = repo(
+        "gc-enable-go",
+        &[("go.mod", go_mod()), ("p/p.go", go_god())],
+    );
+    assert!(god_class_lines(&run(&dir)).is_empty(), "off by default");
+    let said = kibitzer_in(&dir, &["check", "enable", "god-class"]);
+    assert!(said.contains("wrote"), "{said}");
+    assert_eq!(god_class_lines(&run(&dir)).len(), 1, "opted in");
+    let again = kibitzer_in(&dir, &["check", "enable", "god-class"]);
+    assert!(!again.contains("wrote"), "idempotent: {again}");
+    let off = kibitzer_in(&dir, &["check", "disable", "god-class"]);
+    assert!(off.contains("wrote"), "{off}");
+    assert!(god_class_lines(&run(&dir)).is_empty(), "off again");
+    let json = std::fs::read_to_string(dir.join(".kibitzer/inspect.json")).unwrap();
+    assert!(
+        !json.contains("\"disabled\": [\n    \"god-class\""),
+        "{json}"
+    );
+}
+
+#[test]
+fn check_enable_in_a_rust_only_repo_says_so_and_writes_nothing() {
+    let dir = repo(
+        "gc-enable-rust",
+        &[
+            ("Cargo.toml", cargo_toml()),
+            ("src/lib.rs", rust_god(RUST_STRUCT)),
+        ],
+    );
+    let said = kibitzer_in(&dir, &["check", "enable", "god-class"]);
+    assert!(
+        said.contains("no .go files") && !said.contains("wrote"),
+        "{said}"
+    );
+    assert!(!dir.join(".kibitzer/inspect.json").exists());
+}
