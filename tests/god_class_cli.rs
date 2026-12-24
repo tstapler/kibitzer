@@ -221,3 +221,25 @@ fn check_enable_in_a_rust_only_repo_says_so_and_writes_nothing() {
     );
     assert!(!dir.join(".kibitzer/inspect.json").exists());
 }
+
+#[test]
+fn check_enable_flags_an_inert_god_class_entry_and_the_fix_makes_run_report() {
+    let inert = r#"{"checks":[{"name":"god-class","severity":"advisory"}]}"#;
+    let dir = repo(
+        "gc-enable-inert",
+        &[
+            ("Cargo.toml", cargo_toml()),
+            ("src/lib.rs", rust_god(RUST_STRUCT)),
+            (".kibitzer/inspect.json", inert.into()),
+        ],
+    );
+    assert!(
+        god_class_lines(&run(&dir)).is_empty(),
+        "inert entry reports nothing"
+    );
+    let said = kibitzer_in(&dir, &["check", "enable", "god-class"]);
+    assert!(said.contains("inert") && !said.contains("wrote"), "{said}");
+    let fixed = r#"{"checks":[{"name":"god-class","architecture_checker":"god-class","severity":"advisory","triggers":["batch"]}]}"#;
+    std::fs::write(dir.join(".kibitzer/inspect.json"), fixed).unwrap();
+    assert_eq!(god_class_lines(&run(&dir)).len(), 1, "{}", run(&dir));
+}

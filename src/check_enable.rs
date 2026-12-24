@@ -308,9 +308,15 @@ fn enable_god_class(
         "god-class"
     };
     if has_check(map, GOD_CLASS) {
-        lines.push(format!(
-            "{prefix}: an explicit \"checks\" entry decides which languages report (Rust and Go when it has no scope)"
-        ));
+        if god_class_entry_is_inert(map) {
+            lines.push(format!(
+                "{prefix}: the explicit \"god-class\" entry has no \"architecture_checker\" (or \"command\"), so it is inert and reports nothing; add \"architecture_checker\": \"god-class\" to it"
+            ));
+        } else {
+            lines.push(format!(
+                "{prefix}: an explicit \"checks\" entry decides which languages report (Rust and Go when it has no scope)"
+            ));
+        }
         return if was_disabled {
             Step::Write
         } else {
@@ -319,10 +325,17 @@ fn enable_god_class(
     }
     if langs.go {
         let entry = serde_json::from_str(GOD_CLASS_GO_ENTRY).unwrap_or(Value::Null);
-        let checks = map.entry("checks").or_insert_with(|| json!([]));
-        if let Some(arr) = checks.as_array_mut() {
-            arr.push(entry);
-        }
+        let Some(arr) = map
+            .entry("checks")
+            .or_insert_with(|| json!([]))
+            .as_array_mut()
+        else {
+            return Step::Refuse(Outcome::fail(
+                EXIT_UNREADABLE,
+                "\"checks\" is not an array".to_string(),
+            ));
+        };
+        arr.push(entry);
         lines.push(format!(
             "{prefix}: the Rust arm is on by default; this repo has .go files, so added an unscoped \"checks\" entry to opt the Go arm in too"
         ));
@@ -336,6 +349,18 @@ fn enable_god_class(
     } else {
         Step::NoOp
     }
+}
+
+/// True when every `god-class` entry has neither `architecture_checker` nor `command`, so the
+/// entry replaces the default by name yet runs nothing.
+fn god_class_entry_is_inert(map: &Map<String, Value>) -> bool {
+    map.get("checks")
+        .and_then(Value::as_array)
+        .is_some_and(|a| {
+            a.iter()
+                .filter(|c| c["name"] == GOD_CLASS)
+                .all(|c| c.get("architecture_checker").is_none() && c.get("command").is_none())
+        })
 }
 
 /// Removes every `name` from the string array `key`; true when something was removed.
@@ -907,5 +932,53 @@ mod tests {
         assert_eq!(god_scope(&effective(Some(text_of(&o)))), None);
         let again = plan_in(Action::Disable, "god-class", false, Some(text_of(&o)), RUST);
         assert_eq!(again.new_text, None);
+    }
+
+    #[test]
+    fn enable_god_class_should_RefuseAndWriteNothing_When_ChecksIsNotAnArray() {
+        let src = "{\"checks\":{\"a\":1}}";
+        let o = plan_in(Action::Enable, "god-class", false, Some(src), GO);
+        assert_eq!((o.code, o.new_text.is_none()), (EXIT_UNREADABLE, true));
+        assert!(o.lines.join("\n").contains("\"checks\" is not an array"));
+    }
+
+    #[test]
+    fn enable_god_class_should_SayInert_When_EntryLacksArchitectureChecker() {
+        let src = "{\"checks\":[{\"name\":\"god-class\",\"severity\":\"advisory\"}]}";
+        let o = plan_in(Action::Enable, "god-class", false, Some(src), RUST);
+        assert_eq!((o.code, o.new_text.is_none()), (EXIT_OK, true));
+        let said = o.lines.join("\n");
+        assert!(
+            said.contains("inert") && said.contains("\"architecture_checker\": \"god-class\""),
+            "{said}"
+        );
+        let ok = "{\"checks\":[{\"name\":\"god-class\",\"architecture_checker\":\"god-class\"}]}";
+        let o = plan_in(Action::Enable, "god-class", false, Some(ok), RUST);
+        assert!(!o.lines.join("\n").contains("inert"));
+    }
+
+    #[test]
+    fn enable_god_class_should_KeepEntryAndDropDisabled_When_BothPresent() {
+        let src = "{\"disabled\":[\"god-class\"],\"checks\":[{\"name\":\"god-class\",\"architecture_checker\":\"god-class\"}]}";
+        let o = plan_in(Action::Enable, "god-class", false, Some(src), GO);
+        let said = o.lines.join("\n");
+        assert!(
+            said.contains("removed from \"disabled\"")
+                && said.contains("explicit \"checks\" entry decides"),
+            "{said}"
+        );
+        let v: Value = serde_json::from_str(text_of(&o)).unwrap();
+        assert_eq!(v["disabled"], json!([]));
+        assert_eq!(v["checks"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn repo_root_of_should_UnderstandBothConfigDirs_When_PathHasOne() {
+        let cwd = Path::new("/cwd");
+        for dir in [".kibitzer", ".claude"] {
+            let p = PathBuf::from(format!("/r/{dir}/inspect.json"));
+            assert_eq!(repo_root_of(&p, cwd), PathBuf::from("/r"), "{dir}");
+        }
+        assert_eq!(repo_root_of(Path::new("/r/other/inspect.json"), cwd), cwd);
     }
 }

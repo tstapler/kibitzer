@@ -28,7 +28,7 @@ repo (`tests/god_class_cli.rs`). `kibitzer check enable god-class` is repo-aware
 scoped default by name, so Rust stays on and Go joins), and it is idempotent; with no `.go` files it
 writes nothing and says the Go arm is opt-in. `kibitzer check disable god-class` adds the name to
 `disabled` and also removes an explicit `god-class` entry (an entry survives `disabled`); on a repo
-with `.go` but no `.rs` files it does not write a no-op `disabled`. A `!glob` in `scope` or a
+with `.go` but no `.rs` files it does not write a no-op `disabled`, so on such a repo `disable` with no entry changes nothing and adding `.rs` files later turns the Rust arm on (put `god-class` in `disabled` by hand to keep it off everywhere). A `!glob` in `scope` or a
 `kibitzer:ignore god-class -- <why>` comment above the type also works (tested end to end).
 
 Judged types: structs with at least one field, named or positional (a tuple struct's fields count as
