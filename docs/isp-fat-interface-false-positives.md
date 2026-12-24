@@ -38,7 +38,8 @@ Fires on:
 Silent on:
 
 - A caller that uses most of the trait (a driver calling 5 of 6 methods plus three thin readers).
-- A trait whose callers forward the handle to another function.
+- A trait whose callers forward the handle to another function, including via a handle-returning
+  method call such as `s.clone()` or `s.as_ref()` (any call to a method the trait does not declare).
 - A trait with fewer than 5 required methods, or with only 2 callers.
 - An `Iterator`-style trait: one required method, the rest provided.
 - A caller of a provided method, a shadowed parameter, a never-used parameter, and callers inside

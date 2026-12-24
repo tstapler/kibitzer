@@ -6,8 +6,8 @@
 //! `&dyn Trait`, `Box<dyn Trait>`, `impl Trait` or a generic `T: Trait` (inline or in a
 //! `where` clause, on the function or its `impl`). Only required methods (no default body)
 //! count: a provided method costs an implementor nothing. A consumer that calls a provided
-//! method, or hands the parameter to anything other than a method call, is counted as using
-//! the whole trait, because it may reach any method that way.
+//! method, calls a method the trait does not declare (`clone`, `as_ref`), or hands the parameter
+//! to anything other than a method call, is counted as using the whole trait, because it may reach any method that way.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -227,7 +227,13 @@ fn collect_usage<'t>(
 /// How many of `t`'s required methods a consumer is taken to need; `None` when it neither
 /// calls a method nor forwards the parameter (an unused or merely stored handle says nothing).
 fn methods_reached(calls: &ParamCalls, t: &TraitCandidate) -> Option<HashSet<String>> {
-    if calls.forwarded || calls.methods.iter().any(|m| t.provided.contains(m)) {
+    // A call that is not a declared trait method (`clone`, `as_ref`, a supertrait method) may hand
+    // the handle on, so it counts as whole-trait use like any other forwarding.
+    let hands_on = calls
+        .methods
+        .iter()
+        .any(|m| !t.required.contains(m) && !t.provided.contains(m));
+    if calls.forwarded || hands_on || calls.methods.iter().any(|m| t.provided.contains(m)) {
         return Some(t.required.clone());
     }
     let used: HashSet<String> = calls
@@ -808,6 +814,14 @@ mod tests {
     fn check_should_StaySilent_When_ConsumerForwardsTheParameter() {
         let src = format!(
             "{FAT}pub fn a(s: &dyn Store) {{ s.get(); }}\npub fn b(s: &dyn Store) {{ s.put(1); }}\npub fn c(s: &dyn Store) {{ other(s); }}\nfn other(_s: &dyn Store) {{}}\n"
+        );
+        assert!(run(&src).is_empty());
+    }
+
+    #[test]
+    fn check_should_StaySilent_When_ConsumerHandsOnTheParameterViaAMethodCall() {
+        let src = format!(
+            "{FAT}pub fn a(s: Arc<dyn Store>) {{ s.get(); ext::sink(s.clone()); }}\npub fn b(s: Box<dyn Store>) {{ s.put(1); ext::sink(s.as_ref()); }}\npub fn c(s: &dyn Store) {{ s.flush(); }}\n"
         );
         assert!(run(&src).is_empty());
     }
