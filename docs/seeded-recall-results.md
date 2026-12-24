@@ -88,8 +88,10 @@ The 18 class-C items worth acting on (each reproduced by the analyst by changing
   `if got` vs `if !got` difference blocks a match (2).
 - `comment-quality-*`: no rule for comments that narrate every line (3).
 - `unreferenced-private-symbol`: a function that is only self-recursive is kept alive by its own call edge (1).
-- `sentinel-return-*` suppress on the function name (`find*`) and a nullable declared type with no
-  call-site check; this also drops genuine swallowed errors (possible C).
+
+Not counted in the 18, but worth a look: `sentinel-return-*` suppress on the function name (`find*`) and on a
+nullable declared type with no call-site check, which also drops genuine swallowed errors (the analyst rated
+it a possible C).
 
 Not applicable on Go: `pull-up-constructor-body` never fires on Go by documented design (12 case dirs excluded).
 
