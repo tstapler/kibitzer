@@ -1,4 +1,4 @@
-//! `lost-error-cause-rust` (opt-in): `.map_err(|_| E)` replaces an error without keeping the
+//! `lost-error-cause-rust`: `.map_err(|_| E)` replaces an error without keeping the
 //! source error. Exemptions and backtest: docs/lost-error-cause-rust-false-positives.md.
 
 use std::path::Path;
@@ -136,6 +136,7 @@ const NO_CAUSE_CALLEES: &[&str] = &[
     "read",
     "write",
     "try_lock",
+    "join",
     "timeout",
     "downcast",
     "into_inner",
@@ -146,9 +147,29 @@ const NO_CAUSE_CALLEES: &[&str] = &[
     "decrypt_padded_mut",
     "decrypt_padded_vec_mut",
     "decrypt_padded_b2b_mut",
+    "encrypt_padded_mut",
+    "encrypt_padded_vec_mut",
+    "encrypt_padded_b2b_mut",
+    // AEAD, signature and `ring` failures are opaque (`aead::Error`, `signature::Error`, `Unspecified`).
+    "encrypt_in_place",
+    "decrypt_in_place",
+    "encrypt_in_place_detached",
+    "decrypt_in_place_detached",
+    "open_in_place",
+    "seal_in_place_append_tag",
+    "seal_in_place_separate_tag",
+    "try_sign",
+    "sign_prehash_with_rng",
+    "sign_ctx",
+    "from_sec1_bytes",
+    // `Url::from_*_path` fail with `()`.
+    "from_file_path",
+    "from_directory_path",
 ];
 
 fn carries_no_cause(receiver: Node, source: &str) -> bool {
+    // `.map(..)` transforms only the Ok value, so the error is the inner call's.
+    let receiver = peel_ok_map(receiver, source);
     // An awaited `oneshot::Receiver` (conventionally `..rx`) fails only with a unit error.
     if matches!(receiver.kind(), "identifier" | "field_expression")
         && text(receiver, source).ends_with("rx")
@@ -171,6 +192,24 @@ fn carries_no_cause(receiver: Node, source: &str) -> bool {
         return name == "set";
     }
     NO_CAUSE_CALLEES.contains(&name)
+}
+
+fn peel_ok_map<'a>(mut node: Node<'a>, source: &str) -> Node<'a> {
+    while node.kind() == "call_expression" {
+        let Some(func) = node.child_by_field_name("function") else {
+            break;
+        };
+        let inner = func.child_by_field_name("value");
+        let is_map = func.kind() == "field_expression"
+            && func
+                .child_by_field_name("field")
+                .is_some_and(|f| text(f, source) == "map");
+        match inner {
+            Some(inner) if is_map => node = strip_await(inner),
+            _ => break,
+        }
+    }
+    node
 }
 
 #[cfg(test)]
@@ -223,6 +262,12 @@ mod tests {
             "fn f() { std::env::var(\"X\").map_err(|_| E::Unset); }",
             "fn f() { Rc::try_unwrap(x).map_err(|_| E::InUse); }",
             "async fn f() { resp_rx.await.map_err(|_| E::Closed); }",
+            "fn f() { key.open_in_place(n, a, &mut b).map_err(|_| E::Failed); }",
+            "fn f() { m.lock().map(|g| *g).map_err(|_| E::Poisoned); }",
+            "fn f() { h.join().map_err(|_| E::Panicked); }",
+            "fn f() { sk.try_sign(m).map_err(|_| E::Sign); }",
+            "fn f() { Url::from_file_path(p).map_err(|_| E::Path); }",
+            "fn f() { P256VerifyingKey::from_sec1_bytes(b).map_err(|_| E::Key); }",
         ] {
             assert!(run(src).is_empty(), "{src}");
         }
