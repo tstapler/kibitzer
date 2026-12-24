@@ -51,14 +51,24 @@ def load_cases(root, only_checker=None):
             raise SystemExit(f"{meta}: missing {missing}")
         if spec["expect"] not in EXPECTS or spec["mode"] not in MODES:
             raise SystemExit(f"{meta}: expect must be one of {EXPECTS}, mode one of {MODES}")
-        if not (meta.parent / spec["target"]).exists():
-            raise SystemExit(f"{meta}: target {spec['target']!r} does not exist")
+        target = spec["target"]
+        if Path(target).is_absolute() or ".." in Path(target).parts or target.startswith("-"):
+            raise SystemExit(f"{meta}: target {target!r} must be a relative path inside the case dir")
+        if not (meta.parent / target).exists():
+            raise SystemExit(f"{meta}: target {target!r} does not exist")
         if spec["expect"] == "quiet" and "twin_of" not in spec:
             raise SystemExit(f"{meta}: a quiet case must name its positive via twin_of")
         if spec["expect"] == "fire" and spec.get("severity") not in SEVERITIES:
             raise SystemExit(f"{meta}: a fire case needs severity in {SEVERITIES}")
-        if spec["expect"] == "quiet" and not (meta.parent.parent / spec["twin_of"] / "case.json").exists():
-            raise SystemExit(f"{meta}: twin_of {spec['twin_of']!r} is not a case")
+        if spec["expect"] == "quiet":
+            twin_meta = meta.parent.parent / spec["twin_of"] / "case.json"
+            if not twin_meta.exists():
+                raise SystemExit(f"{meta}: twin_of {spec['twin_of']!r} is not another case")
+            twin = json.loads(twin_meta.read_text())
+            if twin.get("expect") != "fire" or twin.get("checker") != spec["checker"]:
+                raise SystemExit(f"{meta}: twin_of must be a fire case of the same checker")
+            if twin.get("excluded") and not spec.get("excluded"):
+                raise SystemExit(f"{meta}: its positive is excluded, so this twin must be too")
         if only_checker and spec["checker"] != only_checker:
             continue
         spec["id"] = meta.parent.name
@@ -69,17 +79,26 @@ def load_cases(root, only_checker=None):
 
 
 TAG_RE = re.compile(r"\[([^\]]+)\]")
-ERROR_RE = re.compile(r"^Error:|no (?:architecture )?checker named", re.M)
+MISSING_CHECKER_RE = re.compile(r"no (?:architecture )?checker named")
+TIMEOUT_SECONDS = 120
 
 
-def run_case(binary, spec):
-    """Return (rules fired, error text or None). Exit 1 means findings; an explicit error is not a finding."""
+def run_case(binary, spec, timeout=TIMEOUT_SECONDS):
+    """Return (rules fired, error text or None).
+
+    Exit 1 means findings. Anything else is an error, so a checker that crashed or could not parse the
+    target is never counted as a miss or as a clean pass: an unexpected exit code, any stderr output,
+    an unregistered checker, or a timeout.
+    """
     cmd = [binary, "check", "native" if spec["mode"] == "native" else "architecture",
            spec["checker"], spec["target"]]
-    done = subprocess.run(cmd, cwd=spec["dir"], capture_output=True, text=True, errors="replace")
-    output = done.stdout + done.stderr
-    if done.returncode not in (0, 1) or ERROR_RE.search(output):
-        return [], output.strip()[:300] or f"exit {done.returncode}"
+    try:
+        done = subprocess.run(cmd, cwd=spec["dir"], capture_output=True, text=True, errors="replace",
+                              stdin=subprocess.DEVNULL, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return [], f"timed out after {timeout}s"
+    if done.returncode not in (0, 1) or done.stderr.strip() or MISSING_CHECKER_RE.search(done.stdout):
+        return [], (done.stderr + done.stdout).strip()[:300] or f"exit {done.returncode}"
     if done.returncode == 0:
         return [], None
     # Not every checker prints `path:line:` or a [rule] tag; take the tag if any, else the checker name.
@@ -89,14 +108,14 @@ def run_case(binary, spec):
             tag = TAG_RE.search(line)
             rules.append(tag.group(1) if tag else spec["checker"])
     if not rules:
-        return [], f"exit 1 with no output: {done.stderr.strip()[:200]}"
+        return [], "exit 1 with no output"
     return rules, None
 
 
 def verdict(spec, rules):
     """True if the case behaved as expected. `rule` narrows which findings count."""
     wanted = spec.get("rule")
-    hits = [r for r in rules if wanted is None or wanted in r]
+    hits = [r for r in rules if wanted is None or wanted == r]
     return bool(hits) if spec["expect"] == "fire" else not hits
 
 
@@ -160,9 +179,9 @@ def cmd_run(args):
         print(f"excluded from the statistics: {len(excluded)} cases (see RETIRED.md)")
     if args.json:
         Path(args.json).write_text(json.dumps(
-            {c: {"fire": b["fire"], "quiet": b["quiet"], "misses": b["misses"], "noisy": b["noisy"],
+            {"errors": errors, "checkers": {c: {"fire": b["fire"], "quiet": b["quiet"], "misses": b["misses"], "noisy": b["noisy"],
                  "severity": b["severity"]}
-             for c, b in sorted(summary.items())}, indent=2) + "\n")
+             for c, b in sorted(summary.items())}}, indent=2) + "\n")
     if errors:
         return 2
     return 1 if failed_bar else 0
@@ -176,6 +195,11 @@ def cmd_validate(args):
 
 
 def cmd_ppv(args):
+    for name in ("recall", "fp_per_unit"):
+        if not 0 <= getattr(args, name) <= 1:
+            raise SystemExit(f"--{name.replace('_', '-')} must be in [0, 1]")
+    if any(not 0 <= p <= 1 for p in args.prevalence):
+        raise SystemExit("--prevalence values must be in [0, 1]")
     """P(real smell | finding) = r*pi / (r*pi + f*(1-pi)); f is false findings per scanned unit."""
     print(f"recall={args.recall:.2f}  false findings per unit={args.fp_per_unit:g}")
     print(f"{'prevalence':>12} {'PPV':>8}")

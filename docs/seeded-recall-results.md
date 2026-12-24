@@ -5,8 +5,11 @@ kibitzer 0.1.33 (`scripts/seeded-recall.py run`). Corpus runs measure false posi
 recall on authored smells. Everything below is a measurement of agreement with one author's idea of each
 smell, written blind to the checkers, not a population rate.
 
-**Totals** (excluded cases left out, see `RETIRED.md`): 189 of 350 seeded smells fired (54%);
-349 of 349 clean twins stayed quiet. By severity: blatant 72/112 (64%), moderate 68/131 (52%), subtle 49/107 (46%).
+**Totals.** With the 25 exclusions in `RETIRED.md` left out: 189 of 350 seeded smells fired (54%) and 349
+of 349 clean twins stayed quiet. **Without any exclusion: 189 of 362 (52%) and 361 of 362 twins quiet.**
+Show both: the exclusions were decided after seeing results, only misses and the one noisy twin were reviewed
+(the hits were not audited for validity), and every exclusion moved a number in the checkers' favour.
+By severity (with exclusions): blatant 72/112 (64%), moderate 68/131 (52%), subtle 49/107 (46%).
 Pooling checkers is only a headline; read the per-checker table.
 
 ## Recall per checker
@@ -47,7 +50,7 @@ recall does not describe default behaviour.
 | `extract-superclass` | default | 1/6 | 3%-56% | b 1/2, m 0/2, s 0/2 | 6/6 |
 | `go-bulk-fetch-linear-scan` | default | 1/6 | 3%-56% | b 1/2, m 0/2, s 0/2 | 6/6 |
 | `isp-fat-interface` | opt-in | 1/6 | 3%-56% | b 0/2, m 1/2, s 0/2 | 6/6 |
-| `collapse-hierarchy` | default | 0/5 | -0%-43% | b 0/2, m 0/2, s 0/1 | 5/5 |
+| `collapse-hierarchy` | default | 0/5 | 0%-43% | b 0/2, m 0/2, s 0/1 | 5/5 |
 | `duplicate-code-cross-file` | default | 0/6 | 0%-39% | b 0/2, m 0/2, s 0/2 | 6/6 |
 | `encapsulate-variable` | default | 0/6 | 0%-39% | b 0/2, m 0/2, s 0/2 | 6/6 |
 | `feature-envy` | opt-in | 0/6 | 0%-39% | b 0/2, m 0/2, s 0/2 | 6/6 |
@@ -61,31 +64,53 @@ recall does not describe default behaviour.
 
 ## Why the misses missed
 
-An analyst read the checker source and docs for every missed case and classified it (judgement, not
-independently reproduced; the thresholds quoted were each confirmed by running the case):
+An analyst per checker family read the checker source and docs for every missed case and classified it. The
+classes are the analysts' judgement; the thresholds quoted were confirmed by running the case, and for a subset
+the analyst also rewrote the case until it fired (`long-function` #05, `consolidate-conditional` #05,
+`extract-variable` #02, `go-bulk-fetch-linear-scan` 02/04, `go-encapsulate-collection` 04,
+`go-table-driven-test-candidate` 04/06). The rest are read from source, not reproduced.
 
 | class | meaning | misses |
 |---|---|---|
 | A | the case is not a valid instance of the smell (now `excluded`) | 6 |
-| B | the checker deliberately does not flag this shape (cited threshold, documented as false-positive-driven) | 134 |
+| B | the checker deliberately does not flag this shape (a cited threshold or rule) | 140 |
 | C | genuine recall gap or bug | 18 |
-| D | shape or applicability problem (opt-in/unsupported, boundary-sized case) | 15 |
+| D | harness or applicability problem (documented never-fires-on-Go, boundary-sized cases) | 9 |
 
-Reading it: **most misses are the price of false-positive tuning**, not bugs. Examples: `feature-envy` skips
-method-less record targets (an 81% false-positive rate before that rule); `push-down-field` is
-unexported-only (12 of 12 early hits were false); `replace-magic-literal` fires only on a literal repeated
-3+ times, so recall on the catalog's definition ("any unexplained literal") is about zero by contract;
-`duplicate-code` needs 3 occurrences and every authored case had 2.
+The 173 misses are before exclusions; 12 of them are in excluded cases, leaving 161 in the table above.
+The native-checker analyst labelled `duplicate-code-cross-file` and `split-loop-go` as both B and D; they are
+counted once, as B.
 
-The 18 class-C items worth acting on (each reproduced by the analyst by changing the case until it fired):
+B is not all "false-positive tuning". Roughly 100 of the 140 cite a threshold or rule the checker's docs
+tie to corpus false positives (for example `push-down-field`'s unexported-only rule, where an early build was
+12 of 12 false, and `feature-envy` skipping method-less record types, a rule whose documented false-positive
+rate was still 81% on the corpus build and at least 93.75% held out,
+`project_plans/feature-envy-detection/decisions/validation.md`). About 34 do not: `go-file-size`'s 500-line cap
+is a style-guide number; `unreachable-code` has no control-flow analysis (a scope limit); `pull-up-method`
+drops one-line bodies (its corpus rate is 0 of 21); `extract-superclass` borrows its 4-method floor from
+another check; `remove-middle-man`'s 0.8 ratio came from a backlog item; and `god-class` and
+`go-package-focus` implement a different smell (a God Class metric, type-graph focus) than the function-grab-bag
+and Large Class cases the authors wrote. Corpus false-positive rates are not uniformly high either:
+`god-class` is 1 of 4 and `push-down-field` 4 of 20 on their documented builds.
+
+Two readings the table hides:
+
+- `replace-magic-literal` fires only on a literal repeated 3+ times, so recall on the catalog's definition
+  ("any unexplained literal") is about zero by contract; the suite cannot say whether that is right.
+- `go-error-context` caught only its two "subtle" cases and missed the blatant and moderate ones: it needs two
+  or more `%w` wraps in the file, so the severity labels run opposite to detectability.
+- `duplicate-code` needs 3 occurrences. Cases 01 and 02 have three copies and fire; the four misses have two.
+  `duplicate-code-cross-file` (0/6) is not a clean measurement: the harness gives it one target file per call,
+  and the analyst found it quiet with two files and firing with a third copy. Treat that row as unmeasured.
+
+The 18 class-C items worth acting on (the analyst rewrote the case until it fired for the starred ones):
 
 - `encapsulate-variable` never sees package-level variables, the canonical Go case (5 of 6 misses).
-- `go-bulk-fetch-linear-scan` requires `for _, v := range` with `v.F == param`; indexed access,
+- `go-bulk-fetch-linear-scan`* requires `for _, v := range` with `v.F == param`; indexed access,
   `strings.EqualFold` and `slices.IndexFunc` forms are missed (5).
-- `go-encapsulate-collection` accepts only a bare `return recv.field`; a lock+defer, a re-slice or a nested
+- `go-encapsulate-collection`* accepts only a bare `return recv.field`; a lock+defer, a re-slice or a nested
   selector is missed (3).
-- `go-table-driven-test-candidate`: a negative literal (`-5`) defeats the literal normaliser (a bug), and an
-  `if got` vs `if !got` difference blocks a match (2).
+- `go-table-driven-test-candidate`*: a negative literal (`-5`) defeats the literal normaliser, a bug (1).
 - `comment-quality-*`: no rule for comments that narrate every line (3).
 - `unreferenced-private-symbol`: a function that is only self-recursive is kept alive by its own call edge (1).
 
@@ -98,9 +123,9 @@ Not applicable on Go: `pull-up-constructor-body` never fires on Go by documented
 ## What this does and does not show
 
 - It answers the question the corpus cannot: a checker at 0/6 here (`feature-envy`, `god-class`,
-  `push-down-*`) is silent on what the author, and Fowler's catalog, would call the smell. That may be the
-  right trade (their corpus false-positive rates were 80%+), but it means they cannot be relied on to catch
-  those shapes.
+  `push-down-*`) is silent on what the author would call the smell. That can be the right trade, where the
+  corpus false-positive rate was high (`feature-envy` 81%+), but it is not uniformly so (`god-class` 1 of 4),
+  and either way those checkers cannot be relied on to catch those shapes.
 - A checker near 100% here (`go-ignored-error`, `primitive-obsession`, `parameter-object`, `remove-subclass`,
   `pull-up-field`) is not thereby precise: precision still comes from the corpus.
 - **PPV needs both halves.** `seeded-recall.py ppv --recall R --fp-per-unit F --prevalence P...` combines this

@@ -25,10 +25,11 @@ testdata/seeded-recall/cases/<checker>__<smell-slug>__<NN>[-clean]/
 | `target` | file (native) or `.` (architecture), relative to the case dir |
 | `smell` | the catalog smell or refactoring name (Fowler's catalog names are labels, not text) |
 | `expect` | `fire` or `quiet` |
-| `rule` | optional: only findings whose `[rule]` tag contains this count. Set it for catalog checkers (`syntax-rules*` emit many rules); omit it when the checker has one rule |
+| `rule` | optional: only findings whose `[rule]` tag equals this count. Set it for catalog checkers (`syntax-rules*` emit many rules); omit it when the checker has one rule |
 | `severity` | `blatant`, `moderate` or `subtle` (required for `fire`); see below |
 | `twin_of` | for `quiet`: id of the positive case it refactors |
 | `why` | one line: what makes this a real instance of the smell |
+| `excluded` | optional reason string: the case is left out of the statistics (see `RETIRED.md`); a twin of an excluded case must be excluded too |
 
 Every `fire` case should have a `quiet` twin: the same code after the textbook refactoring.
 

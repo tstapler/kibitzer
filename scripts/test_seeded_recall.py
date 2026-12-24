@@ -63,7 +63,7 @@ class RunTests(unittest.TestCase):
             out = Path(tmp) / "out.json"
             rc = recall.main(["run", "--bin", binary, "--cases", str(cases), "--json", str(out)])
             self.assertEqual(rc, 0)
-            result = json.loads(out.read_text())["c"]
+            result = json.loads(out.read_text())["checkers"]["c"]
             self.assertEqual(result["fire"], [1, 2])
             self.assertEqual(result["quiet"], [1, 1])
             self.assertEqual(result["misses"], ["c__x__02"])
@@ -75,7 +75,7 @@ class RunTests(unittest.TestCase):
             binary = fake_binary(tmp, 'echo "a.go:6: untagged finding text"; exit 1\n')
             out = Path(tmp) / "out.json"
             self.assertEqual(recall.main(["run", "--bin", binary, "--cases", str(cases), "--json", str(out)]), 0)
-            self.assertEqual(json.loads(out.read_text())["c"]["fire"], [1, 1])
+            self.assertEqual(json.loads(out.read_text())["checkers"]["c"]["fire"], [1, 1])
 
     def test_findings_without_a_path_prefix_still_count(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -84,7 +84,7 @@ class RunTests(unittest.TestCase):
             binary = fake_binary(tmp, 'echo "[c] pkg::T declares 9 methods"; exit 1\n')
             out = Path(tmp) / "out.json"
             self.assertEqual(recall.main(["run", "--bin", binary, "--cases", str(cases), "--json", str(out)]), 0)
-            self.assertEqual(json.loads(out.read_text())["c"]["fire"], [1, 1])
+            self.assertEqual(json.loads(out.read_text())["checkers"]["c"]["fire"], [1, 1])
 
     def test_exit_one_with_no_output_is_an_error(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -107,7 +107,7 @@ class RunTests(unittest.TestCase):
             out = Path(tmp) / "out.json"
             binary = fake_binary(tmp, 'case "$PWD" in *02) exit 0;; esac\necho "a.go:1: [r] m"; exit 1\n')
             self.assertEqual(recall.main(["run", "--bin", binary, "--cases", str(cases), "--json", str(out)]), 0)
-            self.assertEqual(json.loads(out.read_text())["c"]["fire"], [1, 1])
+            self.assertEqual(json.loads(out.read_text())["checkers"]["c"]["fire"], [1, 1])
 
     def test_a_missing_binary_is_a_clean_error(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -123,6 +123,91 @@ class RunTests(unittest.TestCase):
             binary = fake_binary(tmp, 'echo "a.go:1: [r] m"; exit 1\n')
             self.assertEqual(recall.main(["run", "--bin", binary, "--cases", str(cases), "--min-recall", "0.3"]), 0)
             self.assertEqual(recall.main(["run", "--bin", binary, "--cases", str(cases), "--min-recall", "0.9"]), 1)
+
+
+class RunCaseTests(unittest.TestCase):
+    def _spec(self, tmp, **fields):
+        case_dir = Path(tmp) / "case"
+        case_dir.mkdir(exist_ok=True)
+        return {"checker": "c", "mode": "native", "target": "a.go", "dir": case_dir, "expect": "fire", **fields}
+
+    def test_a_crash_code_is_an_error_not_a_miss(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for code in (2, 101, 139):
+                with self.subTest(code=code):
+                    _, error = recall.run_case(fake_binary(tmp, f"exit {code}\n"), self._spec(tmp))
+                    self.assertIsNotNone(error)
+
+    def test_a_crash_code_with_finding_like_stdout_is_still_an_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            binary = fake_binary(tmp, 'echo "a.go:1: [r] looks like a finding"; exit 2\n')
+            rules, error = recall.run_case(binary, self._spec(tmp))
+            self.assertIsNotNone(error)
+
+    def test_stderr_output_is_an_error_even_at_exit_zero(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            binary = fake_binary(tmp, "echo 'error: parse failure' >&2; exit 0\n")
+            self.assertIsNotNone(recall.run_case(binary, self._spec(tmp))[1])
+
+    def test_a_finding_line_starting_with_error_is_still_a_finding(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            rules, error = recall.run_case(fake_binary(tmp, "echo 'Error: x [r] y'; exit 1\n"), self._spec(tmp))
+            self.assertEqual((rules, error), (["r"], None))
+
+    def test_a_hung_checker_times_out_as_an_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            _, error = recall.run_case(fake_binary(tmp, "sleep 5\n"), self._spec(tmp), timeout=0.2)
+            self.assertIn("timed out", error)
+
+    def test_a_checker_waiting_on_stdin_does_not_hang(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            _, error = recall.run_case(fake_binary(tmp, "cat >/dev/null; exit 0\n"), self._spec(tmp), timeout=5)
+            self.assertIsNone(error)
+
+    def test_the_command_line_and_cwd_are_what_the_docs_say(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "log"
+            binary = fake_binary(tmp, f'echo "$@" > {log}; pwd >> {log}; exit 0\n')
+            recall.run_case(binary, self._spec(tmp))
+            recall.run_case(binary, self._spec(tmp, mode="architecture", target="."))
+            self.assertEqual(log.read_text().split("\n")[0], "check architecture c .")
+            native = self._spec(tmp)
+            recall.run_case(binary, native)
+            self.assertEqual(log.read_text().split("\n")[0], "check native c a.go")
+            self.assertTrue(log.read_text().split("\n")[1].endswith("/case"))
+
+    def test_rule_matching_is_exact(self):
+        self.assertFalse(recall.verdict({"expect": "fire", "rule": "nest"}, ["deep-nesting"]))
+        self.assertTrue(recall.verdict({"expect": "fire", "rule": "deep-nesting"}, ["deep-nesting"]))
+
+
+class JsonAndFilterTests(unittest.TestCase):
+    def test_json_records_noisy_twins_severity_and_errors(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cases = Path(tmp) / "cases"
+            add_case(cases, "c__x__01", severity="subtle")
+            add_case(cases, "c__x__01-clean", expect="quiet", twin_of="c__x__01")
+            add_case(cases, "d__y__01", checker="d")
+            out = Path(tmp) / "out.json"
+            binary = fake_binary(tmp, 'case "$*" in *" d "*) echo oops >&2; exit 1;; esac\necho "a.go:1: [r] m"; exit 1\n')
+            self.assertEqual(recall.main(["run", "--bin", binary, "--cases", str(cases), "--json", str(out)]), 2)
+            result = json.loads(out.read_text())
+            self.assertEqual(len(result["errors"]), 1)
+            checker = result["checkers"]["c"]
+            self.assertEqual(checker["noisy"], ["c__x__01-clean"])
+            self.assertEqual(checker["misses"], [])
+            self.assertEqual(checker["severity"]["subtle"], [1, 1])
+            self.assertEqual(checker["severity"]["moderate"], [0, 0])
+
+    def test_the_checker_filter_limits_what_runs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cases = Path(tmp) / "cases"
+            add_case(cases, "c__x__01")
+            add_case(cases, "d__y__01", checker="d")
+            out = Path(tmp) / "out.json"
+            binary = fake_binary(tmp, 'echo "a.go:1: [r] m"; exit 1\n')
+            recall.main(["run", "--bin", binary, "--cases", str(cases), "--checker", "d", "--json", str(out)])
+            self.assertEqual(list(json.loads(out.read_text())["checkers"]), ["d"])
 
 
 class ValidateTests(unittest.TestCase):
@@ -143,6 +228,32 @@ class ValidateTests(unittest.TestCase):
         self._expect_exit(expect="quiet")  # no twin_of
         self._expect_exit(expect="quiet", twin_of="nope")
 
+    def test_twin_must_be_a_fire_case_of_the_same_checker_and_not_itself(self):
+        for fields in ({"twin_of": "c__x__02-clean"}, {"twin_of": "d__y__01"}, {"twin_of": "c__x__02"}):
+            with self.subTest(fields=fields), tempfile.TemporaryDirectory() as tmp:
+                add_case(tmp, "c__x__01")
+                add_case(tmp, "d__y__01", checker="d")
+                add_case(tmp, "c__x__02-clean", expect="quiet", twin_of="c__x__01")
+                add_case(tmp, "c__x__02", expect="quiet", **{"twin_of": "c__x__01", **fields})
+                with self.assertRaises(SystemExit):
+                    recall.load_cases(tmp)
+
+    def test_an_excluded_positive_requires_an_excluded_twin(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            add_case(tmp, "c__x__01", excluded="invalid")
+            add_case(tmp, "c__x__01-clean", expect="quiet", twin_of="c__x__01")
+            with self.assertRaises(SystemExit):
+                recall.load_cases(tmp)
+
+    def test_target_must_stay_inside_the_case_dir(self):
+        for target in ("/etc/passwd", "../x.go", "-flag"):
+            with self.subTest(target=target), tempfile.TemporaryDirectory() as tmp:
+                case_dir = add_case(tmp, "c__x__01", target=target)
+                if target == "-flag":
+                    (case_dir / "-flag").write_text("package a\n")  # exists, so only the flag rule can reject it
+                with self.assertRaises(SystemExit):
+                    recall.load_cases(tmp)
+
     def test_a_valid_pair_loads(self):
         with tempfile.TemporaryDirectory() as tmp:
             add_case(tmp, "c__x__01")
@@ -151,6 +262,12 @@ class ValidateTests(unittest.TestCase):
 
 
 class PpvTests(unittest.TestCase):
+    def test_out_of_range_probabilities_are_rejected(self):
+        with self.assertRaises(SystemExit):
+            recall.main(["ppv", "--recall", "1.5", "--fp-per-unit", "0.01", "--prevalence", "0.1"])
+        with self.assertRaises(SystemExit):
+            recall.main(["ppv", "--recall", "0.5", "--fp-per-unit", "0.01", "--prevalence", "2"])
+
     def test_ppv_matches_the_closed_form(self):
         import io
         from contextlib import redirect_stdout
