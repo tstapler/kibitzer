@@ -29,6 +29,20 @@ pub(crate) struct Manifest {
     /// Dependency keys inherited with `workspace = true`; their real name comes from the
     /// workspace root's `ws_renames`.
     pub ws_inherited: BTreeSet<String>,
+    /// A `[package]` section (or dotted/inline `package`) was seen, even if its name did not parse.
+    pub package_declared: bool,
+    /// `[patch.*]` / `[replace]` entries as (patched package name when known, `path` value).
+    /// The path doubles as a claim (see `path_deps`); the name adds a reverse edge from every
+    /// crate depending on that name to the crate at the path.
+    pub patches: Vec<(Option<String>, String)>,
+}
+
+impl Manifest {
+    /// A crate that cannot be named: no parsable `package.name`, and not a pure `[workspace]`
+    /// root. Dropping it would silently under-report, so callers bail out instead.
+    fn unnamed(&self) -> bool {
+        self.package.is_none() && (!self.has_workspace || self.package_declared)
+    }
 }
 
 fn quoted_strings(text: &str) -> Vec<String> {
@@ -78,6 +92,66 @@ fn inline_key_value(rest: &str, key: &str) -> Option<String> {
     })
 }
 
+fn is_patch_table(table: &str) -> bool {
+    table == "patch"
+        || table == "replace"
+        || table.starts_with("patch.")
+        || table.starts_with("replace.")
+}
+
+/// The patched package name shown by a `[patch.<registry>.<name>]` or `[replace."<name>:<ver>"]`
+/// header: `Some(Some(name))`, `Some(None)` for a header-form table whose name is not
+/// recoverable, `None` for anything else (including a registry table `[patch.crates-io]`).
+fn patch_header_name(header: &str) -> Option<Option<String>> {
+    if let Some(spec) = header.strip_prefix("replace.") {
+        let spec = spec.trim_matches(['"', '\'']);
+        return Some(Some(spec.split(':').next().unwrap_or(spec).to_string()));
+    }
+    let rest = header.strip_prefix("patch.")?;
+    let (prefix, name) = rest.rsplit_once('.')?;
+    // An odd quote count means the split landed inside a quoted registry URL.
+    (prefix.matches(['"', '\'']).count() % 2 == 0)
+        .then(|| Some(name.trim_matches(['"', '\'']).to_string()))
+}
+
+/// One line of a `[patch.*]` / `[replace]` table: claims its `path` and remembers the name.
+fn record_patch_line(manifest: &mut Manifest, header: &Option<Option<String>>, line: &str) {
+    let Some((key, rest)) = line.split_once('=') else {
+        return;
+    };
+    let key = key.trim();
+    let eq_rest = format!("={rest}");
+    if let Some(name) = header {
+        if key.trim_matches(['"', '\'']) == "path"
+            && let Some(path) = quoted_value(&eq_rest)
+        {
+            manifest.path_deps.push(path.clone());
+            manifest.patches.push((name.clone(), path));
+        }
+        return;
+    }
+    // A quoted key (`"a:0.1.0"`) may itself contain dots: split only after its closing quote.
+    let (name, field) = match key.chars().next().filter(|q| matches!(q, '"' | '\'')) {
+        Some(q) => key[1..].split_once(q).map_or((&key[1..], ""), |(n, tail)| {
+            (n, tail.trim_start_matches('.'))
+        }),
+        None => key.split_once('.').unwrap_or((key, "")),
+    };
+    let path = if field == "path" {
+        quoted_value(&eq_rest)
+    } else if field.is_empty() {
+        inline_key_value(rest, "path")
+    } else {
+        None
+    };
+    if let Some(path) = path {
+        let name = inline_key_value(rest, "package")
+            .unwrap_or_else(|| name.split(':').next().unwrap_or(name).to_string());
+        manifest.path_deps.push(path.clone());
+        manifest.patches.push((Some(name), path));
+    }
+}
+
 pub(crate) fn parse_manifest(text: &str) -> Manifest {
     let mut manifest = Manifest::default();
     let mut table = String::new();
@@ -89,6 +163,9 @@ pub(crate) fn parse_manifest(text: &str) -> Manifest {
     let mut dotted_renames: Vec<(String, String)> = Vec::new();
     // `members = [` / `exclude = [` array still open across lines.
     let mut open_array: Option<bool> = None;
+    // `[patch.<registry>.<name>]` / `[replace."<name>:<ver>"]` header form: the patched name
+    // (when the header shows it); `path = "..."` lines inside are claims.
+    let mut patch_header: Option<Option<String>> = None;
     for raw in text.lines() {
         let line = raw.split('#').next().unwrap_or("").trim();
         if let Some(is_members) = open_array {
@@ -107,6 +184,7 @@ pub(crate) fn parse_manifest(text: &str) -> Manifest {
             let header = header.trim_matches(['[', ']']).trim().to_string();
             header_dep = None;
             ws_header_dep = None;
+            patch_header = patch_header_name(&header);
             if let Some(name) = header.strip_prefix("workspace.dependencies.") {
                 ws_header_dep = Some(name.trim_matches(['"', '\'']).to_string());
             }
@@ -118,8 +196,12 @@ pub(crate) fn parse_manifest(text: &str) -> Manifest {
                 manifest.deps.insert(name.clone());
                 header_dep = Some(name);
             }
+            let header = header.replace(['"', '\''], "");
             if header == "workspace" || header.starts_with("workspace.") {
                 manifest.has_workspace = true;
+            }
+            if header == "package" {
+                manifest.package_declared = true;
             }
             table = header;
             continue;
@@ -198,11 +280,32 @@ pub(crate) fn parse_manifest(text: &str) -> Manifest {
             }
             continue;
         }
-        if table == "package" {
-            if let Some(rest) = line.strip_prefix("name")
-                && let Some(name) = quoted_value(rest)
+        if is_patch_table(&table) {
+            record_patch_line(&mut manifest, &patch_header, line);
+        } else if table == "package" {
+            if let Some((key, rest)) = line.split_once('=')
+                && key.trim().trim_matches(['"', '\'']) == "name"
+                && let Some(name) = quoted_value(&format!("={rest}"))
             {
                 manifest.package = Some(name);
+            }
+        } else if table.is_empty() {
+            // `package.name = "x"` / `package = { name = "x" }` before any table header.
+            if let Some((key, rest)) = line.split_once('=') {
+                let key: String = key.replace(['"', '\''], "");
+                let key = key.trim();
+                if key == "package" || key.starts_with("package.") {
+                    manifest.package_declared = true;
+                }
+                if key == "package.name"
+                    && let Some(name) = quoted_value(&format!("={rest}"))
+                {
+                    manifest.package = Some(name);
+                } else if key == "package"
+                    && let Some(name) = inline_key_value(rest, "name")
+                {
+                    manifest.package = Some(name);
+                }
             }
         } else if is_dependency_table(&table)
             && let Some((key, rest)) = line.split_once('=')
@@ -320,14 +423,15 @@ fn walk_manifests(root: &Path, rel: &Path, out: &mut Vec<PathBuf>) {
 pub(crate) fn load_crates(repo_root: &Path) -> Vec<CrateDir> {
     let mut crates = Vec::new();
     for dir in cargo_manifest_dirs(repo_root) {
-        // A file listed by git but deleted in the working tree is not a crate any more.
-        let Ok(text) = std::fs::read_to_string(repo_root.join(&dir).join("Cargo.toml")) else {
-            continue;
+        let manifest = match std::fs::read_to_string(repo_root.join(&dir).join("Cargo.toml")) {
+            Ok(text) => parse_manifest(&text),
+            // Listed by git but deleted in the working tree: not a crate any more.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            // Present but unreadable (non-UTF-8, permissions): keep it as an unnamed crate so
+            // `affected_in` bails out instead of silently losing it.
+            Err(_) => Manifest::default(),
         };
-        crates.push(CrateDir {
-            dir,
-            manifest: parse_manifest(&text),
-        });
+        crates.push(CrateDir { dir, manifest });
     }
     workspace_members(crates)
 }
@@ -486,6 +590,17 @@ fn nearest_crate<'a>(crates: &'a [CrateDir], path: &Path) -> Option<&'a CrateDir
         .max_by_key(|c| c.dir.components().count())
 }
 
+fn is_rust_source(path: &Path) -> bool {
+    path.extension().and_then(|e| e.to_str()) == Some("rs")
+}
+
+fn is_rust_tool_config(path: &Path) -> bool {
+    matches!(
+        path.file_name().and_then(|n| n.to_str()),
+        Some("clippy.toml" | ".clippy.toml" | "rustfmt.toml" | ".rustfmt.toml")
+    )
+}
+
 fn is_manifest(path: &Path) -> bool {
     path.file_name().and_then(|n| n.to_str()) == Some("Cargo.toml")
 }
@@ -514,8 +629,25 @@ fn seed_for(
     base_manifests: &BTreeMap<PathBuf, String>,
 ) -> std::result::Result<Option<String>, BailOutReason> {
     let owner = nearest_crate(crates, path);
+    if let Some(c) = owner.filter(|c| c.manifest.unnamed()) {
+        return Err(BailOutReason::UnparsableManifest {
+            path: c.dir.join("Cargo.toml"),
+        });
+    }
     let owner_package = owner.and_then(|c| c.manifest.package.clone());
     if !is_manifest(path) {
+        // A file no named crate owns cannot be traced to dependents when it is Rust source
+        // (reached through `#[path]` / `[[bin]] path`) or a lint/format config that applies to
+        // a whole workspace (or to crates below it). Fixture dirs never count.
+        let unowned = owner.is_none_or(|c| c.manifest.package.is_none());
+        let workspace_wide = owner.is_none_or(|c| c.manifest.has_workspace);
+        if !crate::affected_lang::in_ignored_dir(path)
+            && ((unowned && is_rust_source(path)) || (workspace_wide && is_rust_tool_config(path)))
+        {
+            return Err(BailOutReason::UnattributableRustPath {
+                path: path.to_path_buf(),
+            });
+        }
         // Fixtures read via `include_str!`/tests (json, sql, proto) still belong to the crate.
         return Ok(owner_package);
     }
@@ -559,6 +691,23 @@ fn close_over_dependents(crates: &[CrateDir], seeds: BTreeSet<String>) -> BTreeS
         .iter()
         .flat_map(|c| c.manifest.ws_renames.iter())
         .collect();
+    // `[patch]`/`[replace]` substitute the crate at a path for a registry name: every crate
+    // depending on that name therefore depends on the patching crate too.
+    let mut patched_by: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for c in crates {
+        for (name, path) in &c.manifest.patches {
+            let dir = join_normalized(&c.dir, path);
+            let target = crates.iter().find(|t| t.dir == dir);
+            if let (Some(name), Some(real)) =
+                (name, target.and_then(|t| t.manifest.package.as_ref()))
+            {
+                patched_by
+                    .entry(norm(name))
+                    .or_default()
+                    .insert(real.clone());
+            }
+        }
+    }
     let mut dependents: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     for c in crates {
         let Some(from) = &c.manifest.package else {
@@ -570,7 +719,8 @@ fn close_over_dependents(crates: &[CrateDir], seeds: BTreeSet<String>) -> BTreeS
             } else {
                 dep
             };
-            if let Some(real) = known.get(&norm(dep)) {
+            let patchers = patched_by.get(&norm(dep)).into_iter().flatten();
+            for real in known.get(&norm(dep)).into_iter().chain(patchers) {
                 dependents
                     .entry(real.clone())
                     .or_default()
@@ -623,6 +773,14 @@ pub(crate) fn affected_in(
         if let Some(name) = seed_for(crates, path, removed, base_manifests)? {
             seeds.insert(name);
         }
+    }
+    // An unnamed crate cannot appear in the output, yet may depend on any seed.
+    if !seeds.is_empty()
+        && let Some(c) = crates.iter().find(|c| c.manifest.unnamed())
+    {
+        return Err(BailOutReason::UnparsableManifest {
+            path: c.dir.join("Cargo.toml"),
+        });
     }
     Ok(close_over_dependents(crates, seeds))
 }
@@ -749,14 +907,23 @@ mod tests {
     }
 
     #[test]
-    fn removed_rs_file_outside_any_crate_is_not_a_removed_package() {
+    fn removed_rs_file_outside_any_crate_is_unattributable_not_a_removed_package() {
         let removed = Path::new("docs/examples/x.rs");
-        assert_eq!(seed_for(&[], removed, true, &BTreeMap::new()), Ok(None));
+        let unattributable = Err(BailOutReason::UnattributableRustPath {
+            path: removed.to_path_buf(),
+        });
+        assert_eq!(
+            seed_for(&[], removed, true, &BTreeMap::new()),
+            unattributable
+        );
         let crates = vec![CrateDir {
             dir: PathBuf::from("core"),
             manifest: parse_manifest("[package]\nname = \"core\"\n"),
         }];
-        assert_eq!(seed_for(&crates, removed, true, &BTreeMap::new()), Ok(None));
+        assert_eq!(
+            seed_for(&crates, removed, true, &BTreeMap::new()),
+            unattributable
+        );
         let manifest = Path::new("app/Cargo.toml");
         assert!(seed_for(&crates, manifest, true, &BTreeMap::new()).is_err());
     }
@@ -868,5 +1035,347 @@ mod tests {
         let m = parse_manifest("[package]\nname = \"x\"\n");
         assert!(!m.has_workspace);
         assert!(m.deps.is_empty());
+    }
+
+    // --- round-2 review fixes -----------------------------------------------------------
+
+    fn names(crates: Vec<CrateDir>) -> Vec<String> {
+        crates
+            .into_iter()
+            .filter_map(|c| c.manifest.package)
+            .collect()
+    }
+
+    fn change(path: &str, status: ChangeStatus) -> ChangedFile {
+        ChangedFile {
+            path: PathBuf::from(path),
+            status,
+        }
+    }
+
+    #[test]
+    fn patch_and_replace_paths_are_claims_and_reverse_edges() {
+        for (label, root) in [
+            (
+                "inline",
+                "[workspace]\nmembers = [\"b\"]\n[patch.crates-io]\na = { path = \"a\" }\n",
+            ),
+            (
+                "dotted",
+                "[workspace]\nmembers = [\"b\"]\n[patch.crates-io]\na.path = \"a\"\n",
+            ),
+            (
+                "header",
+                "[workspace]\nmembers = [\"b\"]\n[patch.crates-io.a]\npath = \"a\"\n",
+            ),
+            (
+                "quoted-registry",
+                "[workspace]\nmembers = [\"b\"]\n[patch.\"https://example.com/x.git\"]\na = { path = \"a\" }\n",
+            ),
+            (
+                "replace",
+                "[workspace]\nmembers = [\"b\"]\n[replace]\n\"a:0.1.0\" = { path = \"a\" }\n",
+            ),
+        ] {
+            let all = vec![
+                krate("", root),
+                krate("a", "[package]\nname = \"a\"\n"),
+                krate(
+                    "b",
+                    "[package]\nname = \"b\"\n[dependencies]\na = \"0.1\"\n",
+                ),
+            ];
+            let kept = workspace_members(all);
+            assert_eq!(
+                names(kept.iter().map(clone_crate).collect()),
+                ["a", "b"],
+                "{label}"
+            );
+            let out = close_over_dependents(&kept, BTreeSet::from(["a".to_string()]));
+            assert_eq!(
+                out,
+                BTreeSet::from(["a".to_string(), "b".to_string()]),
+                "{label}"
+            );
+        }
+    }
+
+    fn clone_crate(c: &CrateDir) -> CrateDir {
+        CrateDir {
+            dir: c.dir.clone(),
+            manifest: Manifest {
+                package: c.manifest.package.clone(),
+                ..Manifest::default()
+            },
+        }
+    }
+
+    #[test]
+    fn a_patch_in_a_members_own_manifest_claims_its_path_too() {
+        let all = vec![
+            krate("", "[workspace]\nmembers = [\"b\"]\n"),
+            krate(
+                "b",
+                "[package]\nname = \"b\"\n[dependencies]\nfoo = \"1\"\n[patch.crates-io]\nfoo = { path = \"../vendored-foo\" }\n",
+            ),
+            krate("vendored-foo", "[package]\nname = \"foo-fork\"\n"),
+        ];
+        let kept = workspace_members(all);
+        assert!(kept.iter().any(|c| c.dir == Path::new("vendored-foo")));
+        // The patched crate's package name differs from the key: b still depends on it.
+        let out = close_over_dependents(&kept, BTreeSet::from(["foo-fork".to_string()]));
+        assert!(out.contains("b"), "{out:?}");
+    }
+
+    #[test]
+    fn dotted_inline_and_quoted_package_names_parse() {
+        for text in [
+            "package.name = \"x\"\npackage.version = \"0.1.0\"\n",
+            "package = { name = \"x\", version = \"0.1.0\" }\n",
+            "[package]\n\"name\" = \"x\"\n",
+            "[package]\nname = \"x\" # c\n",
+            "[\"package\"]\nname = \"x\"\n",
+            "[ package ]\nname=\"x\"\n",
+        ] {
+            let m = parse_manifest(text);
+            assert_eq!(m.package.as_deref(), Some("x"), "{text:?}");
+            assert!(!m.unnamed(), "{text:?}");
+        }
+        // `namespace` is not `name`.
+        assert_eq!(
+            parse_manifest("[package]\nnamespace = \"x\"\n").package,
+            None
+        );
+    }
+
+    #[test]
+    fn a_crate_without_a_parsable_name_bails_instead_of_vanishing() {
+        let crates = vec![
+            krate("", "[workspace]\nmembers = [\"a\", \"b\"]\n"),
+            krate("a", "[package]\nname.workspace = true\n"),
+            krate(
+                "b",
+                "[package]\nname = \"b\"\n[dependencies]\na = { path = \"../a\" }\n",
+            ),
+        ];
+        // Editing the unnamed crate itself.
+        let touched = [change("a/src/lib.rs", ChangeStatus::Modified)];
+        assert!(matches!(
+            affected_in(&crates, &touched, &BTreeMap::new()),
+            Err(BailOutReason::UnparsableManifest { .. })
+        ));
+        // Editing another crate while an unnamed one may depend on it.
+        let other = [change("b/src/lib.rs", ChangeStatus::Modified)];
+        assert!(matches!(
+            affected_in(&crates, &other, &BTreeMap::new()),
+            Err(BailOutReason::UnparsableManifest { .. })
+        ));
+        // A pure virtual workspace root is not "unnamed", and an untouched tree seeds nothing.
+        let virt = vec![krate("", "[workspace]\nmembers = [\"b\"]\n")];
+        assert!(!virt[0].manifest.unnamed());
+        assert_eq!(
+            affected_in(
+                &virt,
+                &[change("README.md", ChangeStatus::Modified)],
+                &BTreeMap::new()
+            ),
+            Ok(BTreeSet::new())
+        );
+        let docs = [change("docs/x.md", ChangeStatus::Modified)];
+        assert_eq!(
+            affected_in(&crates, &docs, &BTreeMap::new()),
+            Ok(BTreeSet::new())
+        );
+    }
+
+    #[test]
+    fn an_unreadable_manifest_is_kept_as_an_unnamed_crate() {
+        let dir = crate::test_dir::TestDir::new("kibitzer-affected-rust-unreadable-");
+        std::fs::create_dir_all(dir.join("a/src")).unwrap();
+        std::fs::write(dir.join("a/Cargo.toml"), b"[package]\nname = \"\xff\"\n").unwrap();
+        let crates = load_crates(&dir);
+        assert_eq!(crates.len(), 1);
+        assert!(crates[0].manifest.unnamed());
+        assert!(matches!(
+            affected_in(
+                &crates,
+                &[change("a/src/lib.rs", ChangeStatus::Modified)],
+                &BTreeMap::new()
+            ),
+            Err(BailOutReason::UnparsableManifest { .. })
+        ));
+    }
+
+    #[test]
+    fn workspace_wide_tool_configs_and_unowned_rust_sources_bail_out() {
+        let virt = vec![
+            krate("", "[workspace]\nmembers = [\"core\"]\n"),
+            krate("core", "[package]\nname = \"core\"\n"),
+        ];
+        let bail = |p: &str| {
+            matches!(
+                seed_for(&virt, Path::new(p), false, &BTreeMap::new()),
+                Err(BailOutReason::UnattributableRustPath { .. })
+            )
+        };
+        assert!(bail("clippy.toml"));
+        assert!(bail("rustfmt.toml"));
+        assert!(bail(".rustfmt.toml"));
+        assert!(bail("shared/x.rs"));
+        // A crate-local config or source belongs to its crate; fixtures never count.
+        assert_eq!(
+            seed_for(
+                &virt,
+                Path::new("core/clippy.toml"),
+                false,
+                &BTreeMap::new()
+            ),
+            Ok(Some("core".to_string()))
+        );
+        assert!(!bail("core/src/lib.rs"));
+        assert!(!bail("testdata/x.rs"));
+        assert!(!bail("docs/notes.md"));
+        // With no crate at all (a Go repo with a crate elsewhere) a root config still bails.
+        let nested = vec![krate("tools/cli", "[package]\nname = \"cli\"\n")];
+        assert!(matches!(
+            seed_for(&nested, Path::new("rustfmt.toml"), false, &BTreeMap::new()),
+            Err(BailOutReason::UnattributableRustPath { .. })
+        ));
+    }
+
+    #[test]
+    fn crate_name_dashes_and_underscores_are_the_same_name() {
+        let crates = vec![
+            krate("a", "[package]\nname = \"my-lib\"\n"),
+            krate(
+                "b",
+                "[package]\nname = \"app\"\n[dependencies]\nmy_lib = \"1\"\n",
+            ),
+        ];
+        let out = close_over_dependents(&crates, BTreeSet::from(["my-lib".to_string()]));
+        assert!(out.contains("app"), "{out:?}");
+        let crates = vec![
+            krate("a", "[package]\nname = \"my_lib\"\n"),
+            krate(
+                "b",
+                "[package]\nname = \"app\"\n[dependencies]\nmy-lib = \"1\"\n",
+            ),
+        ];
+        let out = close_over_dependents(&crates, BTreeSet::from(["my_lib".to_string()]));
+        assert!(out.contains("app"), "{out:?}");
+    }
+
+    #[test]
+    fn a_removed_path_dependency_manifest_ends_a_package_even_under_an_ignored_dir() {
+        let crates = vec![krate(
+            "app",
+            "[package]\nname = \"app\"\n[dependencies]\nextra = { path = \"../vendor/extra\" }\n",
+        )];
+        let gone = Path::new("vendor/extra/Cargo.toml");
+        assert!(is_path_dependency(&crates, Path::new("vendor/extra")));
+        assert!(matches!(
+            seed_for(&crates, gone, true, &BTreeMap::new()),
+            Err(BailOutReason::PackageFullyRemoved { .. })
+        ));
+        // Not depended on and under an ignored dir: a vendored copy, not a package.
+        let plain = vec![krate("app", "[package]\nname = \"app\"\n")];
+        assert_eq!(seed_for(&plain, gone, true, &BTreeMap::new()), Ok(None));
+    }
+
+    #[test]
+    fn removing_a_manifest_that_is_still_loaded_is_not_a_removed_package() {
+        // E.g. deleted in one diff and recreated in the working tree: the crate survives.
+        let crates = vec![krate("x", "[package]\nname = \"x\"\n")];
+        assert_eq!(
+            seed_for(&crates, Path::new("x/Cargo.toml"), true, &BTreeMap::new()),
+            Ok(Some("x".to_string()))
+        );
+    }
+
+    #[test]
+    fn a_renamed_manifest_touches_both_its_old_and_new_side() {
+        let crates = vec![
+            krate("core", "[package]\nname = \"core\"\n"),
+            krate("app", "[package]\nname = \"app\"\n"),
+        ];
+        // Old side: a fixture manifest inside `core` (seeds `core`); new side: `app`.
+        let fixture_to_app = [change(
+            "app/Cargo.toml",
+            ChangeStatus::Renamed {
+                old: PathBuf::from("core/tests/fx/Cargo.toml"),
+            },
+        )];
+        assert_eq!(
+            affected_in(&crates, &fixture_to_app, &BTreeMap::new()),
+            Ok(BTreeSet::from(["app".to_string(), "core".to_string()]))
+        );
+        // A top-level manifest renamed away to a path with no crate there is a removed package.
+        let moved = [change(
+            "elsewhere/Cargo.toml",
+            ChangeStatus::Renamed {
+                old: PathBuf::from("gone/Cargo.toml"),
+            },
+        )];
+        assert!(matches!(
+            affected_in(&crates, &moved, &BTreeMap::new()),
+            Err(BailOutReason::PackageFullyRemoved { .. })
+        ));
+        assert_eq!(
+            removed_manifests(&moved),
+            vec![PathBuf::from("gone/Cargo.toml")]
+        );
+        assert!(removes_manifest(&moved));
+        assert!(!removes_manifest(&[change(
+            "target/x/Cargo.toml",
+            ChangeStatus::Deleted
+        )]));
+    }
+
+    #[test]
+    fn manifests_under_target_and_node_modules_are_never_crates() {
+        let write_tree = |root: &Path| {
+            for dir in ["a", "target/debug/b", "node_modules/c", "a/node_modules/d"] {
+                std::fs::create_dir_all(root.join(dir)).unwrap();
+                std::fs::write(
+                    root.join(dir).join("Cargo.toml"),
+                    format!("[package]\nname = \"{}\"\n", dir.replace('/', "-")),
+                )
+                .unwrap();
+            }
+        };
+        // Via git (tracked files are listed even if a global ignore hides `target/`) and via the
+        // no-git directory walk.
+        for git in [true, false] {
+            let dir = crate::test_dir::TestDir::new("kibitzer-affected-rust-skipdirs-");
+            write_tree(&dir);
+            if git {
+                for args in [vec!["init", "-q"], vec!["add", "-f", "."]] {
+                    let ok = std::process::Command::new("git")
+                        .args(&args)
+                        .current_dir(&dir)
+                        .status()
+                        .unwrap()
+                        .success();
+                    assert!(ok);
+                }
+            }
+            assert_eq!(
+                cargo_manifest_dirs(&dir),
+                vec![PathBuf::from("a")],
+                "git={git}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_directory_walk_does_not_descend_into_target_or_node_modules() {
+        let dir = crate::test_dir::TestDir::new("kibitzer-affected-rust-walk-");
+        for d in ["a", "target/x", "node_modules/y"] {
+            std::fs::create_dir_all(dir.join(d)).unwrap();
+            std::fs::write(dir.join(d).join("Cargo.toml"), "").unwrap();
+        }
+        let mut found = Vec::new();
+        walk_manifests(&dir, Path::new(""), &mut found);
+        assert_eq!(found, vec![PathBuf::from("a/Cargo.toml")]);
     }
 }

@@ -19,16 +19,21 @@ use crate::config::AffectedConfig;
 use crate::import_graph::ImportEdge;
 
 /// How one path changed between `base` and the working tree.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum ChangeStatus {
     Added,
     Modified,
     Deleted,
-    Renamed { old: PathBuf },
+    Renamed {
+        old: PathBuf,
+    },
+    /// A git status letter this parser has no model for (`B`, `X`, ...): the path changed in
+    /// some way we cannot classify, so `compute_affected_for` bails out instead of guessing.
+    Unrecognized(String),
 }
 
 /// One changed path, repo-relative (as `git diff --name-status` reports it).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ChangedFile {
     pub path: PathBuf,
     pub status: ChangeStatus,
@@ -53,6 +58,26 @@ pub enum BailOutReason {
     /// and lints can all move, so no crate subset is safe.
     WorkspaceManifestChanged {
         path: PathBuf,
+    },
+    /// A Cargo crate whose manifest has no parsable `[package] name` (and is not a pure
+    /// `[workspace]` root) changed or depends on a changed crate: it cannot be named in the
+    /// output, and dropping it would under-report.
+    UnparsableManifest {
+        path: PathBuf,
+    },
+    /// A changed Rust source or tool-config file that no crate owns (reached through
+    /// `#[path]`/`[[bin]] path`, or a repo-wide `clippy.toml`): its dependents are unknowable.
+    UnattributableRustPath {
+        path: PathBuf,
+    },
+    /// A changed path that is not valid UTF-8; package names and globs are UTF-8 strings.
+    NonUtf8Path {
+        path: PathBuf,
+    },
+    /// `git diff --name-status` reported a status letter this tool does not model.
+    UnrecognizedChange {
+        path: PathBuf,
+        status: String,
     },
     ShallowCloneOrNoCommonHistory,
 }
@@ -81,6 +106,30 @@ impl std::fmt::Display for BailOutReason {
                 write!(
                     f,
                     "{} declares a Cargo [workspace] and changed",
+                    path.display()
+                )
+            }
+            BailOutReason::UnparsableManifest { path } => {
+                write!(
+                    f,
+                    "{} has no parsable package name; its dependents cannot be listed",
+                    path.display()
+                )
+            }
+            BailOutReason::UnattributableRustPath { path } => {
+                write!(
+                    f,
+                    "{} is a Rust source or lint/format config no single crate owns",
+                    path.display()
+                )
+            }
+            BailOutReason::NonUtf8Path { path } => {
+                write!(f, "{} is not valid UTF-8", path.display())
+            }
+            BailOutReason::UnrecognizedChange { path, status } => {
+                write!(
+                    f,
+                    "{} changed with unrecognized git status '{status}'",
                     path.display()
                 )
             }
@@ -160,44 +209,73 @@ pub fn resolve_base_sha(repo_root: &Path, base: &str) -> Result<String> {
     Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
 }
 
+/// A path from a `-z` token, byte-exact: no lossy conversion, so a non-UTF-8 name survives
+/// intact (and is rejected explicitly by [`unanalyzable_change`], never silently mangled).
+fn path_from_bytes(bytes: &[u8]) -> PathBuf {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        PathBuf::from(std::ffi::OsStr::from_bytes(bytes))
+    }
+    #[cfg(not(unix))]
+    {
+        PathBuf::from(String::from_utf8_lossy(bytes).into_owned())
+    }
+}
+
 /// Parses `git diff --name-status -z [-M]` output into `ChangedFile`s. `-z` makes every
 /// status code and every path its own NUL-terminated token (`A\0path\0`,
 /// `R<score>\0old\0new\0`) instead of git's default tab/newline-separated form — which
 /// this parser must NOT be pointed at, since git's default `core.quotepath=true` C-quotes
 /// non-ASCII/special-byte paths in that form and nothing here ever dequoted them, silently
 /// dropping such a changed file from the diff. `-z` disables that quoting entirely, so
-/// NUL-delimited splitting alone is sufficient.
-fn parse_name_status(output: &str) -> Vec<ChangedFile> {
+/// NUL-delimited splitting alone is sufficient. Typechanges (`T`, e.g. a file replaced by a
+/// symlink) and unmerged paths (`U`) are `Modified`; a copy (`C`) adds its destination; any
+/// other letter becomes `Unrecognized`, which makes `affected` bail out.
+fn parse_name_status(output: &[u8]) -> Vec<ChangedFile> {
     let mut result = Vec::new();
-    let mut tokens = output.split('\0').filter(|s| !s.is_empty());
+    let mut tokens = output.split(|b| *b == 0).filter(|s| !s.is_empty());
     while let Some(code) = tokens.next() {
-        let Some(first_char) = code.chars().next() else {
-            continue;
-        };
-        match first_char {
-            'A' | 'M' | 'D' => {
+        let code_str = String::from_utf8_lossy(code).into_owned();
+        match code[0] {
+            b'A' | b'M' | b'D' | b'T' | b'U' => {
                 let Some(path) = tokens.next() else { continue };
-                let status = match first_char {
-                    'A' => ChangeStatus::Added,
-                    'M' => ChangeStatus::Modified,
-                    _ => ChangeStatus::Deleted,
+                let status = match code[0] {
+                    b'A' => ChangeStatus::Added,
+                    b'D' => ChangeStatus::Deleted,
+                    _ => ChangeStatus::Modified,
                 };
                 result.push(ChangedFile {
-                    path: PathBuf::from(path),
+                    path: path_from_bytes(path),
                     status,
                 });
             }
-            'R' => {
+            b'R' => {
                 if let (Some(old), Some(new)) = (tokens.next(), tokens.next()) {
                     result.push(ChangedFile {
-                        path: PathBuf::from(new),
+                        path: path_from_bytes(new),
                         status: ChangeStatus::Renamed {
-                            old: PathBuf::from(old),
+                            old: path_from_bytes(old),
                         },
                     });
                 }
             }
-            _ => {}
+            b'C' => {
+                if let (Some(_src), Some(dst)) = (tokens.next(), tokens.next()) {
+                    result.push(ChangedFile {
+                        path: path_from_bytes(dst),
+                        status: ChangeStatus::Added,
+                    });
+                }
+            }
+            _ => {
+                // Unknown arity: the next token is at best the path; bailing is what matters.
+                let path = tokens.next().map(path_from_bytes).unwrap_or_default();
+                result.push(ChangedFile {
+                    path,
+                    status: ChangeStatus::Unrecognized(code_str),
+                });
+            }
         }
     }
     result
@@ -228,9 +306,7 @@ fn diff_base_head(repo_root: &Path, base_sha: &str) -> Result<Option<Vec<Changed
         );
         return Ok(None);
     }
-    Ok(Some(parse_name_status(&String::from_utf8_lossy(
-        &output.stdout,
-    ))))
+    Ok(Some(parse_name_status(&output.stdout)))
 }
 
 /// Uncommitted tracked edits (`git diff --name-status HEAD`) plus untracked new files
@@ -245,7 +321,7 @@ fn diff_working_tree(repo_root: &Path) -> Result<Vec<ChangedFile>> {
             String::from_utf8_lossy(&tracked.stderr).trim()
         );
     }
-    let mut changed = parse_name_status(&String::from_utf8_lossy(&tracked.stdout));
+    let mut changed = parse_name_status(&tracked.stdout);
 
     let untracked = run_git(
         repo_root,
@@ -258,12 +334,13 @@ fn diff_working_tree(repo_root: &Path) -> Result<Vec<ChangedFile>> {
             String::from_utf8_lossy(&untracked.stderr).trim()
         );
     }
-    for path in String::from_utf8_lossy(&untracked.stdout)
-        .split('\0')
+    for path in untracked
+        .stdout
+        .split(|b| *b == 0)
         .filter(|s| !s.is_empty())
     {
         changed.push(ChangedFile {
-            path: PathBuf::from(path),
+            path: path_from_bytes(path),
             status: ChangeStatus::Added,
         });
     }
@@ -271,23 +348,50 @@ fn diff_working_tree(repo_root: &Path) -> Result<Vec<ChangedFile>> {
 }
 
 /// Every changed path since `base_sha`, unioning committed, uncommitted, and untracked
-/// changes with no duplicates (a path in both the committed diff and the working-tree
-/// diff keeps the committed entry, since it may carry rename info the working-tree diff
-/// wouldn't). `Ok(None)` when `diff_base_head` can't establish common history.
+/// changes. A path present in both diffs keeps BOTH entries (only exact duplicates collapse):
+/// the later working-tree entry may be a delete or rename that must not be masked by an
+/// earlier committed edit, and the committed entry may carry rename old/new paths the
+/// working-tree one lacks. Consumers treat each entry independently, so keeping both is a
+/// superset, never a loss. `Ok(None)` when `diff_base_head` can't establish common history.
 pub fn diff_changed_files(repo_root: &Path, base_sha: &str) -> Result<Option<Vec<ChangedFile>>> {
     let Some(base_changes) = diff_base_head(repo_root, base_sha)? else {
         return Ok(None);
     };
     let working_tree = diff_working_tree(repo_root)?;
 
-    let mut by_path: BTreeMap<PathBuf, ChangedFile> = BTreeMap::new();
-    for entry in base_changes {
-        by_path.insert(entry.path.clone(), entry);
+    let mut seen: std::collections::HashSet<ChangedFile> = std::collections::HashSet::new();
+    let mut merged: Vec<ChangedFile> = Vec::new();
+    for entry in base_changes.into_iter().chain(working_tree) {
+        if seen.insert(entry.clone()) {
+            merged.push(entry);
+        }
     }
-    for entry in working_tree {
-        by_path.entry(entry.path.clone()).or_insert(entry);
+    merged.sort_by(|a, b| a.path.cmp(&b.path));
+    Ok(Some(merged))
+}
+
+/// A bail-out for a diff entry the analysis cannot model: a status letter git reported that we
+/// have no semantics for, or a path (either side of a rename) that is not valid UTF-8.
+fn unanalyzable_change(changed: &[ChangedFile]) -> Option<BailOutReason> {
+    for entry in changed {
+        if let ChangeStatus::Unrecognized(status) = &entry.status {
+            return Some(BailOutReason::UnrecognizedChange {
+                path: entry.path.clone(),
+                status: status.clone(),
+            });
+        }
+        let old = match &entry.status {
+            ChangeStatus::Renamed { old } => Some(old),
+            _ => None,
+        };
+        if let Some(path) = std::iter::once(&entry.path)
+            .chain(old)
+            .find(|p| p.to_str().is_none())
+        {
+            return Some(BailOutReason::NonUtf8Path { path: path.clone() });
+        }
     }
-    Ok(Some(by_path.into_values().collect()))
+    None
 }
 
 /// Whether a single `-U0` diff hunk's text shows a `package` line changing to a
@@ -587,6 +691,9 @@ pub fn compute_affected_for(
     if changed.is_empty() {
         return Ok(AffectedResult::Packages(Vec::new()));
     }
+    if let Some(reason) = unanalyzable_change(&changed) {
+        return Ok(AffectedResult::BailOut(reason));
+    }
 
     let all_files = crate::check::walk_and_collect_files(&repo_root)
         .with_context(|| format!("walking {}", repo_root.display()))?;
@@ -672,8 +779,8 @@ impl GoScope {
 }
 
 /// `Some` when the Go analyzer should run: forced; a `go.mod`/`go.work` exists outside ignored
-/// dirs (or the diff deletes one); or, with no Rust crate either, `.go` files exist with no
-/// manifest at all (GOPATH-style). See [`crate::affected_lang`] for what counts as a manifest.
+/// dirs (or the diff deletes one); the diff touches a `.go` source file; or, with no Rust crate
+/// either, `.go` files exist with no manifest at all (GOPATH-style). See [`crate::affected_lang`] for what counts as a manifest.
 fn go_scope(
     repo_root: &Path,
     all_files: &[PathBuf],
@@ -702,9 +809,21 @@ fn go_scope(
             let has_manifest = !crate::affected_lang::go_roots(repo_root, all_files).is_empty()
                 || removes_go_manifest(changed);
             let files = in_source_dirs(go_files);
-            (has_manifest || (!rust_present && !files.is_empty())).then_some(GoScope { files })
+            // A `.go` file in the diff keeps the GOPATH-style Go model on even beside a crate:
+            // dropping it would attribute a real Go change to the enclosing crate or to nothing.
+            let go_in_diff = touches_go_source(changed);
+            (has_manifest || go_in_diff || (!rust_present && !files.is_empty()))
+                .then_some(GoScope { files })
         }
     }
+}
+
+/// Whether the diff touches (either side of a rename) a `.go` file the Go analyzer owns.
+fn touches_go_source(changed: &[ChangedFile]) -> bool {
+    changed.iter().any(|entry| {
+        GoScope::owns(&entry.path)
+            || matches!(&entry.status, ChangeStatus::Renamed { old } if GoScope::owns(old))
+    })
 }
 
 /// Whether the diff deletes (or renames away) a non-fixture `go.mod`/`go.work`: Go existed at
@@ -762,7 +881,7 @@ fn go_affected(
         let old_path = match &entry.status {
             ChangeStatus::Deleted => Some(entry.path.clone()),
             ChangeStatus::Renamed { old } => Some(old.clone()),
-            ChangeStatus::Added | ChangeStatus::Modified => None,
+            ChangeStatus::Added | ChangeStatus::Modified | ChangeStatus::Unrecognized(_) => None,
         };
         // A deleted/renamed-away file that was never part of a Go package (a doc, a fixture, a
         // `.go` file in a `testdata/` module) must not read as a removed package: that would
@@ -1579,9 +1698,10 @@ mod tests {
     }
 
     #[test]
-    fn stray_go_file_without_a_module_does_not_make_go_present() {
-        // The stray file's `package` clause changes: were Go in scope this would bail out
-        // (`PackageClauseChanged`); a Rust-only repo must report just the crate.
+    fn stray_go_file_without_a_module_is_modeled_only_when_the_diff_touches_it() {
+        // The stray file's `package` clause changes: a `.go` file in the diff keeps the
+        // GOPATH-style Go model on (a real Go change must not read as the enclosing crate), so
+        // `auto` bails out; forced `rust` reports just the crate.
         let manifest = crate_manifest("solo", "");
         let (repo, base) = repo_with_edit(
             "stray-go",
@@ -1595,12 +1715,26 @@ mod tests {
                 ("examples/a.go", "package b\n"),
             ],
         );
-        assert_eq!(
-            packages(run(&repo, &base, AffectedLang::Auto)),
-            vec!["solo".to_string()]
-        );
+        assert!(matches!(
+            run(&repo, &base, AffectedLang::Auto),
+            AffectedResult::BailOut(BailOutReason::PackageClauseChanged { .. })
+        ));
         assert_eq!(
             packages(run(&repo, &base, AffectedLang::Rust)),
+            vec!["solo".to_string()]
+        );
+        // A diff that never touches a `.go` file leaves the stray one out of the model.
+        let (repo, base) = repo_with_edit(
+            "stray-go-untouched",
+            &[
+                ("Cargo.toml", &manifest),
+                ("src/lib.rs", "pub fn f() {}\n"),
+                ("examples/a.go", "package a\n"),
+            ],
+            &[("src/lib.rs", "pub fn f() { let _ = 1; }\n")],
+        );
+        assert_eq!(
+            packages(run(&repo, &base, AffectedLang::Auto)),
             vec!["solo".to_string()]
         );
     }
@@ -1623,9 +1757,15 @@ mod tests {
         let base = repo.head_sha();
         std::fs::remove_file(repo.dir.join("examples/a.go")).unwrap();
         repo.commit_all("rm stray");
-        // The file sat under the crate dir, so the crate is reported, but no `__ALL__`.
+        // A deleted `.go` file keeps the GOPATH-style Go model on, and it was its package's
+        // last file: bail out rather than read it as the enclosing crate's edit. Forced `rust`
+        // never models Go, so it reports just the crate.
+        assert!(matches!(
+            run(&repo, &base, AffectedLang::Auto),
+            AffectedResult::BailOut(BailOutReason::PackageFullyRemoved { .. })
+        ));
         assert_eq!(
-            packages(run(&repo, &base, AffectedLang::Auto)),
+            packages(run(&repo, &base, AffectedLang::Rust)),
             vec!["solo".to_string()]
         );
 
@@ -1721,7 +1861,7 @@ mod tests {
     }
 
     #[test]
-    fn forced_go_models_a_go_file_next_to_a_rust_crate_but_auto_does_not() {
+    fn a_go_file_in_the_diff_next_to_a_rust_crate_is_modeled_and_unioned_under_auto() {
         let manifest = crate_manifest("solo", "");
         let (repo, base) = repo_with_edit(
             "forced-go-stray",
@@ -1733,11 +1873,11 @@ mod tests {
             &[("examples/a.go", "package a\n\nvar X = 1\n")],
         );
         assert_eq!(packages(run(&repo, &base, AffectedLang::Go)).len(), 1);
-        // Auto: stray Go beside a Rust crate is not a Go project, so only the (non-Rust-file)
-        // edit under the crate dir seeds it.
+        // Auto: the diff touches a `.go` file, so the Go model is on beside the crate, and
+        // the non-Rust edit under the crate dir still seeds the crate (over-approximation).
         assert_eq!(
             packages(run(&repo, &base, AffectedLang::Auto)),
-            vec!["solo".to_string()]
+            vec!["examples".to_string(), "solo".to_string()]
         );
     }
 
@@ -1921,7 +2061,7 @@ mod tests {
     }
 
     #[test]
-    fn go_package_clause_change_bails_only_for_go_in_scope() {
+    fn go_package_clause_change_bails_unless_go_is_out_of_scope() {
         let manifest = crate_manifest("solo", "");
         let rust = [
             ("Cargo.toml", manifest.as_str()),
@@ -1931,7 +2071,7 @@ mod tests {
         let (repo, base) = repo_with_edit("pc-rust", &rust, &[("examples/a.go", "package b\n")]);
         assert!(matches!(
             run(&repo, &base, AffectedLang::Auto),
-            AffectedResult::Packages(_)
+            AffectedResult::BailOut(BailOutReason::PackageClauseChanged { .. })
         ));
         assert!(matches!(
             run(&repo, &base, AffectedLang::Rust),
@@ -2069,6 +2209,310 @@ mod tests {
         assert_eq!(
             packages(run(&repo, &base, AffectedLang::Rust)),
             Vec::<String>::new()
+        );
+    }
+
+    // --- round-2 review fixes -----------------------------------------------------------
+
+    fn status_of(changed: &[ChangedFile], path: &str) -> Vec<ChangeStatus> {
+        changed
+            .iter()
+            .filter(|c| c.path == Path::new(path))
+            .map(|c| c.status.clone())
+            .collect()
+    }
+
+    #[test]
+    fn a_working_tree_delete_is_not_masked_by_an_earlier_committed_edit() {
+        let repo = TempGitRepo::new("merge-delete");
+        go_mod_fixture(&repo);
+        repo.write("a/a.go", "package a\n");
+        repo.commit_all("init");
+        let base = repo.head_sha();
+        repo.write("a/a.go", "package a\n\nvar X = 1\n");
+        repo.commit_all("edit");
+        std::fs::remove_file(repo.dir.join("a/a.go")).unwrap();
+
+        let changed = diff_changed_files(&repo.dir, &base).unwrap().unwrap();
+        let statuses = status_of(&changed, "a/a.go");
+        assert!(statuses.contains(&ChangeStatus::Deleted), "{statuses:?}");
+        assert!(
+            matches!(
+                compute_affected(&repo.dir, &base, &AffectedConfig::default()).unwrap(),
+                AffectedResult::BailOut(BailOutReason::PackageFullyRemoved { .. })
+            ),
+            "the deleted last file of a package must bail out, not print an empty set"
+        );
+    }
+
+    #[test]
+    fn a_committed_rename_keeps_its_old_path_when_the_working_tree_edits_the_new_one() {
+        let repo = TempGitRepo::new("merge-rename");
+        go_mod_fixture(&repo);
+        repo.write("a/a.go", "package a\n\nfunc A() {}\n");
+        repo.commit_all("init");
+        let base = repo.head_sha();
+        std::fs::create_dir_all(repo.dir.join("b")).unwrap();
+        TempGitRepo::run(&repo.dir, &["mv", "a/a.go", "b/a.go"]);
+        repo.commit_all("rename");
+        repo.write("b/a.go", "package a\n\nfunc A() { println(1) }\n");
+
+        let changed = diff_changed_files(&repo.dir, &base).unwrap().unwrap();
+        let statuses = status_of(&changed, "b/a.go");
+        assert!(
+            statuses.contains(&ChangeStatus::Renamed {
+                old: PathBuf::from("a/a.go")
+            }),
+            "{statuses:?}"
+        );
+        assert!(statuses.contains(&ChangeStatus::Modified), "{statuses:?}");
+    }
+
+    #[test]
+    fn a_committed_delete_followed_by_an_untracked_recreate_keeps_both_entries() {
+        let repo = TempGitRepo::new("merge-recreate");
+        go_mod_fixture(&repo);
+        repo.write("a/a.go", "package a\n");
+        repo.commit_all("init");
+        let base = repo.head_sha();
+        std::fs::remove_file(repo.dir.join("a/a.go")).unwrap();
+        repo.commit_all("rm");
+        repo.write("a/a.go", "package a\n\nvar X = 1\n");
+
+        let changed = diff_changed_files(&repo.dir, &base).unwrap().unwrap();
+        let statuses = status_of(&changed, "a/a.go");
+        assert!(statuses.contains(&ChangeStatus::Deleted), "{statuses:?}");
+        assert!(statuses.contains(&ChangeStatus::Added), "{statuses:?}");
+    }
+
+    #[test]
+    fn identical_entries_from_both_diffs_collapse() {
+        let repo = TempGitRepo::new("merge-dup");
+        go_mod_fixture(&repo);
+        repo.write("a/a.go", "package a\n");
+        repo.commit_all("init");
+        let base = repo.head_sha();
+        repo.write("a/a.go", "package a\n\nvar X = 1\n");
+        repo.commit_all("edit");
+        repo.write("a/a.go", "package a\n\nvar X = 2\n");
+
+        let changed = diff_changed_files(&repo.dir, &base).unwrap().unwrap();
+        assert_eq!(status_of(&changed, "a/a.go"), vec![ChangeStatus::Modified]);
+    }
+
+    #[test]
+    fn name_status_parser_models_typechange_unmerged_copy_and_unknown_letters() {
+        let parsed = parse_name_status(b"T\0a.go\0U\0b.go\0C100\0src.go\0dst.go\0X\0c.go\0");
+        let got: Vec<(String, ChangeStatus)> = parsed
+            .into_iter()
+            .map(|c| (c.path.to_string_lossy().into_owned(), c.status))
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                ("a.go".to_string(), ChangeStatus::Modified),
+                ("b.go".to_string(), ChangeStatus::Modified),
+                ("dst.go".to_string(), ChangeStatus::Added),
+                (
+                    "c.go".to_string(),
+                    ChangeStatus::Unrecognized("X".to_string())
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn an_unrecognized_status_bails_out() {
+        let reason = unanalyzable_change(&[ChangedFile {
+            path: PathBuf::from("c.go"),
+            status: ChangeStatus::Unrecognized("B".to_string()),
+        }]);
+        assert!(matches!(
+            reason,
+            Some(BailOutReason::UnrecognizedChange { .. })
+        ));
+        assert_eq!(
+            unanalyzable_change(&[ChangedFile {
+                path: PathBuf::from("c.go"),
+                status: ChangeStatus::Modified,
+            }]),
+            None
+        );
+    }
+
+    #[test]
+    fn a_go_file_replaced_by_a_symlink_is_a_changed_package() {
+        let repo = TempGitRepo::new("typechange");
+        go_mod_fixture(&repo);
+        repo.write("a/a.go", "package a\n");
+        repo.write("b/b.go", "package b\n");
+        repo.commit_all("init");
+        let base = repo.head_sha();
+        std::fs::remove_file(repo.dir.join("b/b.go")).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink("../a/a.go", repo.dir.join("b/b.go")).unwrap();
+
+        let changed = diff_changed_files(&repo.dir, &base).unwrap().unwrap();
+        assert_eq!(status_of(&changed, "b/b.go"), vec![ChangeStatus::Modified]);
+        let pkgs =
+            packages(compute_affected(&repo.dir, &base, &AffectedConfig::default()).unwrap());
+        assert!(pkgs.contains(&"example.com/app/b".to_string()), "{pkgs:?}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn non_utf8_paths_are_kept_byte_exact_and_bail_out() {
+        use std::os::unix::ffi::OsStrExt;
+        let parsed = parse_name_status(b"A\0a/\xff.go\0");
+        assert_eq!(parsed[0].path.as_os_str().as_bytes(), b"a/\xff.go");
+
+        let repo = TempGitRepo::new("non-utf8");
+        go_mod_fixture(&repo);
+        repo.write("a/a.go", "package a\n");
+        repo.commit_all("init");
+        let base = repo.head_sha();
+        let weird = repo.dir.join(std::ffi::OsStr::from_bytes(b"a/\xff.go"));
+        std::fs::write(weird, "package a\n").unwrap();
+
+        let result = compute_affected(&repo.dir, &base, &AffectedConfig::default()).unwrap();
+        assert!(
+            matches!(
+                result,
+                AffectedResult::BailOut(BailOutReason::NonUtf8Path { .. })
+            ),
+            "{result:?}"
+        );
+    }
+
+    #[test]
+    fn crlf_or_trailing_space_retouch_of_a_package_line_is_not_a_clause_change() {
+        assert!(!package_clause_changed_in_diff_text(
+            "-package a\n+package a\r\n"
+        ));
+        assert!(!package_clause_changed_in_diff_text(
+            "-package a \n+package a\n"
+        ));
+        assert!(package_clause_changed_in_diff_text(
+            "-package a\n+package b\n"
+        ));
+
+        let repo = TempGitRepo::new("crlf");
+        go_mod_fixture(&repo);
+        repo.write("a/a.go", "package a\n\nvar X = 1\n");
+        repo.commit_all("init");
+        let base = repo.head_sha();
+        repo.write("a/a.go", "package a\r\n\r\nvar X = 1\r\n");
+        let result = compute_affected(&repo.dir, &base, &AffectedConfig::default()).unwrap();
+        assert!(matches!(result, AffectedResult::Packages(_)), "{result:?}");
+    }
+
+    fn change(path: &str, status: ChangeStatus) -> ChangedFile {
+        ChangedFile {
+            path: PathBuf::from(path),
+            status,
+        }
+    }
+
+    fn files(rels: &[&str]) -> Vec<PathBuf> {
+        rels.iter().map(|r| Path::new("/r").join(r)).collect()
+    }
+
+    #[test]
+    fn go_scope_stays_on_when_go_mod_is_renamed_away_but_not_for_a_fixture_manifest() {
+        let root = Path::new("/r");
+        let renamed = [change(
+            "go.mod.bak",
+            ChangeStatus::Renamed {
+                old: PathBuf::from("go.mod"),
+            },
+        )];
+        assert!(removes_go_manifest(&renamed));
+        assert!(go_scope(root, &[], &renamed, AffectedLang::Auto, true).is_some());
+
+        let deleted = [change("go.work", ChangeStatus::Deleted)];
+        assert!(removes_go_manifest(&deleted));
+        assert!(go_scope(root, &[], &deleted, AffectedLang::Auto, true).is_some());
+
+        let fixture = [change("testdata/x/go.mod", ChangeStatus::Deleted)];
+        assert!(!removes_go_manifest(&fixture));
+        assert!(go_scope(root, &[], &fixture, AffectedLang::Auto, true).is_none());
+        let fixture_rename = [change(
+            "testdata/x/go.mod.bak",
+            ChangeStatus::Renamed {
+                old: PathBuf::from("testdata/x/go.mod"),
+            },
+        )];
+        assert!(go_scope(root, &[], &fixture_rename, AffectedLang::Auto, true).is_none());
+    }
+
+    #[test]
+    fn go_scope_detects_a_go_work_only_repo_and_a_changed_go_file_beside_a_crate() {
+        let root = Path::new("/r");
+        let work_only = files(&["go.work", "svc/main.go"]);
+        assert!(go_scope(root, &work_only, &[], AffectedLang::Auto, true).is_some());
+
+        let stray = files(&["pkg/a/a.go", "Cargo.toml"]);
+        assert!(go_scope(root, &stray, &[], AffectedLang::Auto, true).is_none());
+        let touched = [change("pkg/a/a.go", ChangeStatus::Modified)];
+        assert!(go_scope(root, &stray, &touched, AffectedLang::Auto, true).is_some());
+        let renamed_from = [change(
+            "pkg/b.txt",
+            ChangeStatus::Renamed {
+                old: PathBuf::from("pkg/b.go"),
+            },
+        )];
+        assert!(go_scope(root, &stray, &renamed_from, AffectedLang::Auto, true).is_some());
+        let fixture_go = [change("testdata/a.go", ChangeStatus::Modified)];
+        assert!(go_scope(root, &stray, &fixture_go, AffectedLang::Auto, true).is_none());
+    }
+
+    #[test]
+    fn a_gopath_go_change_is_reported_beside_a_root_or_nested_crate() {
+        for (name, cargo) in [
+            ("root", "Cargo.toml"),
+            ("nested", "contrib/tool/Cargo.toml"),
+        ] {
+            let manifest = crate_manifest("rr", "");
+            let (repo, base) = repo_with_edit(
+                &format!("gopath-crate-{name}"),
+                &[
+                    (cargo, &manifest),
+                    ("src/main.rs", "fn main() {}\n"),
+                    ("contrib/tool/src/main.rs", "fn main() {}\n"),
+                    ("pkg/a/a.go", "package a\n"),
+                ],
+                &[("pkg/a/a.go", "package a\n\nvar X = 1\n")],
+            );
+            let pkgs = packages(run(&repo, &base, AffectedLang::Auto));
+            assert!(pkgs.contains(&"pkg/a".to_string()), "{name}: {pkgs:?}");
+        }
+    }
+
+    #[test]
+    fn base_manifest_text_falls_back_to_head_when_the_base_lacks_the_file() {
+        let repo = TempGitRepo::new("base-text");
+        repo.write("README.md", "x\n");
+        repo.commit_all("init");
+        let base = repo.head_sha();
+        repo.write("x/Cargo.toml", "[workspace]\n");
+        repo.commit_all("add x");
+        repo.write("y/Cargo.toml", "[package]\nname = \"y\"\n");
+        repo.commit_all("add y");
+        let head_only = [change("x/Cargo.toml", ChangeStatus::Deleted)];
+        let texts = base_manifest_texts(&repo.dir, &base, &head_only);
+        assert_eq!(
+            texts.get(Path::new("x/Cargo.toml")).map(String::as_str),
+            Some("[workspace]\n")
+        );
+        // When the base has the file, the base text wins over a later HEAD edit.
+        let base2 = repo.head_sha();
+        repo.write("y/Cargo.toml", "[package]\nname = \"y2\"\n");
+        repo.commit_all("edit y");
+        let both = [change("y/Cargo.toml", ChangeStatus::Deleted)];
+        let texts = base_manifest_texts(&repo.dir, &base2, &both);
+        assert_eq!(
+            texts.get(Path::new("y/Cargo.toml")).map(String::as_str),
+            Some("[package]\nname = \"y\"\n")
         );
     }
 }

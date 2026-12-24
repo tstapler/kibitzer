@@ -87,6 +87,8 @@ fn affected_subcommand_help_lists_path_and_base_flags_and_the_ci_wrapper_guard()
     assert!(stdout.contains("--path <PATH>"), "got: {stdout}");
     assert!(stdout.contains("[ -z \"$PKGS\" ]"), "got: {stdout}");
     assert!(stdout.contains("--lang <LANG>"), "got: {stdout}");
+    assert!(stdout.contains("ONE sorted list"), "got: {stdout}");
+    assert!(stdout.contains("--lang go"), "got: {stdout}");
     assert!(
         stdout.contains("[possible values: auto, go, rust]"),
         "got: {stdout}"
@@ -356,16 +358,19 @@ fn affected_cli_rust_deleted_crate_bails_out_and_doc_change_does_not() {
 }
 
 #[test]
-fn affected_cli_rust_deleting_stray_example_outside_any_crate_does_not_bail() {
+fn affected_cli_rust_deleting_stray_example_outside_any_crate_bails_instead_of_printing_empty() {
     let repo = TempRepo::new("rust-stray-example");
     rust_workspace(&repo);
     repo.write("docs/examples/x.rs", "fn main() {}\n");
     repo.commit_all("stray");
     let base = repo.head_sha();
     std::fs::remove_file(repo.dir.join("docs/examples/x.rs")).unwrap();
-    let (code, stdout, _) = repo.run_affected(&base);
+    // A `.rs` file no crate owns may be reached through `#[path]`/`[[bin]] path`: `__ALL__`,
+    // never an empty set (which a `[ -z "$PKGS" ]` guard would read as "skip the tests").
+    let (code, stdout, stderr) = repo.run_affected(&base);
     assert_eq!(code, 0);
-    assert_eq!(stdout, "");
+    assert_eq!(stdout, "__ALL__\n");
+    assert!(stderr.contains("docs/examples/x.rs"), "got: {stderr}");
 }
 
 #[test]
@@ -462,4 +467,232 @@ fn affected_cli_ignores_manifests_under_testdata() {
     assert_eq!(code, 0);
     assert_eq!(stdout, "");
     assert!(stderr.contains("AFFECTED: 0 packages"), "got: {stderr}");
+}
+
+fn init_go(repo: &TempRepo) {
+    repo.write("go.mod", "module example.com/app\n\ngo 1.21\n");
+    repo.write("a/a.go", "package a\n\nfunc A() {}\n");
+    repo.write("b/b.go", "package b\n\nfunc B() {}\n");
+}
+
+fn two_crates(repo: &TempRepo) {
+    repo.write("Cargo.toml", "[workspace]\nmembers = [\"a\", \"b\"]\n");
+    repo.write(
+        "a/Cargo.toml",
+        "[package]\nname = \"a\"\nversion = \"0.1.0\"\n",
+    );
+    repo.write("a/src/lib.rs", "pub fn f() {}\n");
+    repo.write(
+        "b/Cargo.toml",
+        "[package]\nname = \"b\"\nversion = \"0.1.0\"\n",
+    );
+    repo.write("b/src/lib.rs", "pub fn g() {}\n");
+}
+
+#[test]
+fn affected_cli_committed_edit_then_working_tree_delete_is_not_empty() {
+    let repo = TempRepo::new("edit-then-rm-go");
+    init_go(&repo);
+    repo.commit_all("init");
+    let base = repo.head_sha();
+    repo.write("a/a.go", "package a\n\nfunc A() { println(1) }\n");
+    repo.commit_all("edit");
+    std::fs::remove_file(repo.dir.join("a/a.go")).unwrap();
+    let (_, stdout, _) = repo.run_affected(&base);
+    assert_eq!(stdout, "__ALL__\n");
+
+    let repo = TempRepo::new("edit-then-rm-rust");
+    two_crates(&repo);
+    repo.commit_all("init");
+    let base = repo.head_sha();
+    repo.write(
+        "b/Cargo.toml",
+        "[package]\nname = \"b\"\nversion = \"0.1.1\"\n",
+    );
+    repo.commit_all("edit");
+    std::fs::remove_dir_all(repo.dir.join("b")).unwrap();
+    let (_, stdout, _) = repo.run_affected(&base);
+    assert_eq!(stdout, "__ALL__\n");
+}
+
+#[cfg(unix)]
+#[test]
+fn affected_cli_file_replaced_by_a_symlink_is_a_change() {
+    let repo = TempRepo::new("symlink-go");
+    init_go(&repo);
+    repo.commit_all("init");
+    let base = repo.head_sha();
+    std::fs::remove_file(repo.dir.join("b/b.go")).unwrap();
+    std::os::unix::fs::symlink("../a/a.go", repo.dir.join("b/b.go")).unwrap();
+    let (_, stdout, _) = repo.run_affected(&base);
+    assert_eq!(stdout, "example.com/app/b\n");
+
+    let repo = TempRepo::new("symlink-rust");
+    two_crates(&repo);
+    repo.commit_all("init");
+    let base = repo.head_sha();
+    std::fs::remove_file(repo.dir.join("a/src/lib.rs")).unwrap();
+    std::os::unix::fs::symlink("../../b/src/lib.rs", repo.dir.join("a/src/lib.rs")).unwrap();
+    let (_, stdout, _) = repo.run_affected(&base);
+    assert_eq!(stdout, "a\n");
+}
+
+#[cfg(unix)]
+#[test]
+fn affected_cli_non_utf8_paths_bail_out() {
+    use std::os::unix::ffi::OsStrExt;
+    let repo = TempRepo::new("non-utf8-untracked");
+    init_go(&repo);
+    repo.commit_all("init");
+    let base = repo.head_sha();
+    let weird = repo.dir.join(std::ffi::OsStr::from_bytes(b"a/\xff.go"));
+    std::fs::write(&weird, "package a\n").unwrap();
+    let (_, stdout, stderr) = repo.run_affected(&base);
+    assert_eq!(stdout, "__ALL__\n");
+    assert!(stderr.contains("not valid UTF-8"), "got: {stderr}");
+
+    let repo = TempRepo::new("non-utf8-modified");
+    init_go(&repo);
+    let weird = repo.dir.join(std::ffi::OsStr::from_bytes(b"a/\xfe.go"));
+    std::fs::write(&weird, "package a\n").unwrap();
+    repo.commit_all("init");
+    let base = repo.head_sha();
+    std::fs::write(&weird, "package a\n\nvar X = 1\n").unwrap();
+    let (_, stdout, _) = repo.run_affected(&base);
+    assert_eq!(stdout, "__ALL__\n");
+}
+
+#[test]
+fn affected_cli_rust_patch_target_is_a_crate_and_reaches_its_dependents() {
+    for (name, root, b_extra) in [
+        (
+            "root-patch",
+            "[workspace]\nmembers = [\"b\"]\n[patch.crates-io]\na = { path = \"a\" }\n",
+            "",
+        ),
+        (
+            "own-patch",
+            "[package]\nname = \"b\"\nversion = \"0.1.0\"\n[dependencies]\na = \"0.1\"\n[patch.crates-io]\na = { path = \"a\" }\n",
+            "",
+        ),
+    ] {
+        let repo = TempRepo::new(name);
+        repo.write("Cargo.toml", root);
+        repo.write(
+            "a/Cargo.toml",
+            "[package]\nname = \"a\"\nversion = \"0.1.0\"\n",
+        );
+        repo.write("a/src/lib.rs", "pub fn f() {}\n");
+        if name == "root-patch" {
+            repo.write(
+                "b/Cargo.toml",
+                &format!("[package]\nname = \"b\"\nversion = \"0.1.0\"\n[dependencies]\na = \"0.1\"\n{b_extra}"),
+            );
+            repo.write("b/src/lib.rs", "pub fn g() {}\n");
+        } else {
+            repo.write("src/lib.rs", "pub fn g() {}\n");
+        }
+        repo.commit_all("init");
+        let base = repo.head_sha();
+        repo.write("a/src/lib.rs", "pub fn f() { let _ = 1; }\n");
+        let (_, stdout, _) = repo.run_affected(&base);
+        assert_eq!(stdout, "a\nb\n", "{name}");
+    }
+}
+
+#[test]
+fn affected_cli_rust_unparsable_name_clippy_config_and_unowned_source_never_print_empty() {
+    let repo = TempRepo::new("unnamed-crate");
+    repo.write("Cargo.toml", "[workspace]\nmembers = [\"a\", \"b\"]\n");
+    repo.write("a/Cargo.toml", "[package]\nname.workspace = true\n");
+    repo.write("a/src/lib.rs", "pub fn f() {}\n");
+    repo.write(
+        "b/Cargo.toml",
+        "[package]\nname = \"b\"\nversion = \"0.1.0\"\n[dependencies]\na = { path = \"../a\" }\n",
+    );
+    repo.write("b/src/lib.rs", "pub fn g() {}\n");
+    repo.commit_all("init");
+    let base = repo.head_sha();
+    repo.write("a/src/lib.rs", "pub fn f() { let _ = 1; }\n");
+    let (_, stdout, stderr) = repo.run_affected(&base);
+    assert_eq!(stdout, "__ALL__\n");
+    assert!(stderr.contains("a/Cargo.toml"), "got: {stderr}");
+
+    let repo = TempRepo::new("dotted-name");
+    repo.write("Cargo.toml", "[workspace]\nmembers = [\"a\", \"b\"]\n");
+    repo.write(
+        "a/Cargo.toml",
+        "package.name = \"a\"\npackage.version = \"0.1.0\"\n",
+    );
+    repo.write("a/src/lib.rs", "pub fn f() {}\n");
+    repo.write(
+        "b/Cargo.toml",
+        "[package]\nname = \"b\"\nversion = \"0.1.0\"\n[dependencies]\na = { path = \"../a\" }\n",
+    );
+    repo.write("b/src/lib.rs", "pub fn g() {}\n");
+    repo.commit_all("init");
+    let base = repo.head_sha();
+    repo.write("a/src/lib.rs", "pub fn f() { let _ = 1; }\n");
+    let (_, stdout, _) = repo.run_affected(&base);
+    assert_eq!(stdout, "a\nb\n");
+
+    for (path, text) in [
+        ("clippy.toml", "msrv = \"1.70\"\n"),
+        ("rustfmt.toml", "edition = \"2021\"\n"),
+        ("shared/common.rs", "pub fn c() {}\n"),
+    ] {
+        let repo = TempRepo::new("tool-config");
+        two_crates(&repo);
+        repo.write(path, "old\n");
+        repo.commit_all("init");
+        let base = repo.head_sha();
+        repo.write(path, text);
+        let (_, stdout, _) = repo.run_affected(&base);
+        assert_eq!(stdout, "__ALL__\n", "{path}");
+    }
+}
+
+#[test]
+fn affected_cli_gopath_go_change_beside_a_cargo_manifest_is_not_empty_or_a_crate() {
+    for (name, cargo) in [
+        ("root", "Cargo.toml"),
+        ("nested", "contrib/tool/Cargo.toml"),
+    ] {
+        let repo = TempRepo::new(&format!("gopath-{name}"));
+        repo.write(cargo, "[package]\nname = \"rr\"\nversion = \"0.1.0\"\n");
+        let src = std::path::Path::new(cargo)
+            .parent()
+            .unwrap()
+            .join("src/main.rs");
+        repo.write(src.to_str().unwrap(), "fn main() {}\n");
+        repo.write("pkg/a/a.go", "package a\n");
+        repo.commit_all("init");
+        let base = repo.head_sha();
+        repo.write("pkg/a/a.go", "package a\n\nvar X = 1\n");
+        let (_, stdout, _) = repo.run_affected(&base);
+        assert!(stdout.lines().any(|l| l == "pkg/a"), "{name}: {stdout}");
+    }
+}
+
+#[test]
+fn affected_cli_forced_rust_without_a_crate_still_applies_the_rust_globs() {
+    let repo = TempRepo::new("rust-forced-no-crate");
+    init_go(&repo);
+    repo.commit_all("init");
+    let base = repo.head_sha();
+    repo.write("Cargo.lock", "# lock\n");
+    assert_eq!(repo.run_affected_lang(&base, "rust"), "__ALL__\n");
+    // Without `--lang rust` a Cargo.lock in a Go-only repo is irrelevant.
+    assert_eq!(repo.run_affected_lang(&base, "go"), "");
+}
+
+#[test]
+fn affected_cli_whitespace_only_retouch_of_a_go_package_line_does_not_bail() {
+    let repo = TempRepo::new("crlf-package");
+    init_go(&repo);
+    repo.commit_all("init");
+    let base = repo.head_sha();
+    repo.write("a/a.go", "package a \r\n\r\nfunc A() {}\r\n");
+    let (_, stdout, _) = repo.run_affected(&base);
+    assert_eq!(stdout, "example.com/app/a\n");
 }

@@ -259,7 +259,7 @@ pub fn default_bail_out_globs() -> Vec<String> {
 pub struct AffectedConfig {
     /// Extra glob patterns (matched via `glob::matches_scope`, `**` supported) that
     /// trigger `affected`'s `__ALL__` bail-out sentinel, in addition to the hardcoded
-    /// hardcoded defaults (`**/*.proto`; `**/go.mod`/`**/go.sum` when Go is in scope; the Rust
+    /// defaults (`**/*.proto`; `**/go.mod`/`**/go.sum` when Go is in scope; the Rust
     /// `Cargo.lock`, toolchain and `.cargo/config*` files when Rust is) — never a
     /// replacement for them. Use this to protect repo-specific codegen inputs or build
     /// config `affected` can't otherwise know are unbounded-blast-radius (e.g.

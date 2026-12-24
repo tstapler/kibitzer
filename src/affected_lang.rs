@@ -75,6 +75,21 @@ mod tests {
     }
 
     #[test]
+    fn go_roots_find_go_work_and_go_mod_but_not_other_manifests() {
+        let root = Path::new("/r");
+        let files: Vec<PathBuf> = ["go.work", "svc/go.mod", "Cargo.toml", "x/vendor.mod"]
+            .iter()
+            .map(|p| root.join(p))
+            .collect();
+        assert_eq!(
+            go_roots(root, &files),
+            vec![PathBuf::from(""), PathBuf::from("svc")]
+        );
+        let only_work = vec![root.join("go.work")];
+        assert!(!go_roots(root, &only_work).is_empty());
+    }
+
+    #[test]
     fn go_source_excludes_ignored_dirs_but_not_moduleless_files() {
         assert!(is_go_source(Path::new("svc/a.go")));
         assert!(is_go_source(Path::new("stray/c.go")));

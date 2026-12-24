@@ -415,20 +415,23 @@ enum ArchitectureAction {
         #[arg(long = "exclude-glob", value_name = "GLOB")]
         exclude_globs: Vec<String>,
     },
-    /// Diffs the working tree against `--base`, walks `ArchModel.import_edges` in
-    /// reverse from the changed files' packages, and prints the affected package set
-    /// (or the `__ALL__` bail-out sentinel) — see `affected.rs`. Unlike every other
-    /// `ArchitectureAction` variant, this subcommand's stdout is load-bearing for a CI
-    /// consumer (`go test $(kibitzer architecture affected --base ... --lang go)`), not a
-    /// "report, don't gate" prioritization list.
+    /// Prints the packages (Go) and crates (Rust) affected by the working-tree diff against
+    /// `--base`: those holding a changed file plus everything that depends on them (Go import
+    /// graph, Cargo manifest graph), or the `__ALL__` bail-out sentinel when the diff cannot be
+    /// safely narrowed — see `affected.rs`. Unlike every other `ArchitectureAction` variant,
+    /// this subcommand's stdout is load-bearing for a CI consumer
+    /// (`go test $(kibitzer architecture affected --base ... --lang go)`), not a "report,
+    /// don't gate" prioritization list.
     ///
-    /// Prints one package per line, or the literal `__ALL__` if the diff can't be
+    /// Prints one package or crate per line, or the literal `__ALL__` if the diff can't be
     /// safely narrowed. IMPORTANT: guard callers with `[ -z "$PKGS" ] && exit 0`
     /// before passing output to `go test $PKGS` — an unguarded empty result silently
     /// becomes `go test` with no args, which runs whatever package `cwd` resolves to
-    /// instead of skipping. The default analyzes every language the repo has (Go from
-    /// `go.mod`/`go.work`, Rust from `Cargo.toml`, at any depth) and prints the union; pass
-    /// `--lang go` or `--lang rust` to feed a single toolchain.
+    /// instead of skipping. The default (`--lang auto`) analyzes every language the repo has
+    /// (Go from `go.mod`/`go.work`, Rust from `Cargo.toml`, at any depth) and prints Go import
+    /// paths and crate names in ONE sorted list: in a repo with both, an unguarded
+    /// `go test $(...)` also receives crate names, so pass `--lang go` or `--lang rust` to feed
+    /// a single toolchain.
     Affected {
         /// Any path inside the repo to analyze (the repo root or a subdirectory).
         #[arg(long, default_value = ".")]

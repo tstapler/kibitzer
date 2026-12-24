@@ -191,3 +191,17 @@ narrow, misleading pass. This exact shell shape is exercised by
 and the guard requirement is also stated directly in
 `kibitzer architecture affected --help`'s doc comment (`src/main.rs`), not only
 here.
+
+## Known limits (Go; predate the Rust and mixed-repo work)
+
+`affected` reads changed `.go` files, so a Go change that never touches one is invisible to the
+package set and can print an empty set. Not covered, and not widened by PR #248:
+
+- `//go:embed` targets (a changed `.html`, `.sql`, or `.txt` read by a package's embed directive).
+- cgo sources (`.c`, `.h`, `.cc`) and Go assembly (`.s`) next to a package.
+- `go.work` edits that do not change a `go.mod` or `go.sum` (for example the `use` list): the
+  `**/go.mod` and `**/go.sum` globs do not match `go.work`.
+- Build inputs outside the module graph (`Makefile`, generator configs, `.golangci.yml`); list those
+  in `affected.extra_bail_out_globs`.
+
+Treat an empty result as "skip" only when the diff cannot touch any of these.

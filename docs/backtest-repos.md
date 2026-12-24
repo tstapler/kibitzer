@@ -172,7 +172,7 @@ compared; "after `__ALL__`" counts bail-outs of the fixed build.
 
 | Repo | Before | Commits | Identical | Differing | After `__ALL__` |
 |---|---|---|---|---|---|
-| kibitzer (this repo, Rust) | `98edea9` | 40 | 38 | 2 | 8 |
+| kibitzer (this repo, Rust; `master` `2fccb27`, `33dad82..2fccb27`) | `98edea9` | 40 | 39 | 1 | 1 |
 | `BurntSushi/ripgrep` (`3fce3b5`) | `98edea9` | 60 | 57 | 3 | 22 |
 | `docker/cli` (`03a2fd4`; Go, no root `go.mod`, depth-limited clone) | `98edea9` | 40 | 1 | 39 | 11 |
 | `docker/cli` | master `2fccb27` | 40 | 30 | 10 | 11 |
@@ -181,8 +181,12 @@ compared; "after `__ALL__`" counts bail-outs of the fixed build.
 
 Every difference, explained:
 
-- kibitzer (2): `5c86255` and `6cb7d69` change `testdata/**/go.mod` fixtures in a Rust-only repo. Before:
+- kibitzer (1): `7f6208e` adds `testdata/seeded-recall/**/go.mod` fixtures in a Rust-only repo. Before:
   `__ALL__` (the `**/go.mod` glob fired); after: `kibitzer`. Language-scoped globs plus the fixture rule.
+  An earlier version of this row said 38 identical, 2 differing (`5c86255`, `6cb7d69`) and 8
+  `__ALL__`; it did not reproduce. Those two commits are the 214th and 216th non-merge commits
+  before `2fccb27`, outside the 40-commit window, and no head was recorded for that run. The
+  only `__ALL__` in the current window is `2fccb27` itself (a `Cargo.lock` bump).
 - ripgrep (3): `e7b0f89`, `f55548b`, `068a63e` now print `fuzz` in addition to what they printed. This
   is the standalone-crate fix: `fuzz` is excluded from the workspace and depends on `globset` by
   path. A `cargo metadata --no-deps` reverse-closure oracle over the 46 Rust-touching commits agrees
@@ -206,6 +210,41 @@ Not measured: `--lang go` on a repo whose only Go lives under `testdata/` (auto 
 packages, `--lang go` still lists them); no corpus repo has standalone crates besides ripgrep's `fuzz`.
 The A1 (excluded/own-workspace crate), A2 (crates under `build/`, `vendor/`, `testdata/` names) and
 `go.mod` removal cases rest on hand-built fixtures in `src/affected.rs`.
+
+### `affected` round-2 review fixes on PR #248 (2026-12-24)
+
+Change: a path changed both in a commit and in the working tree keeps both entries (a later delete or
+rename is no longer masked); typechanges, unmerged and copied paths are changes and an unknown git
+status prints `__ALL__`; non-UTF-8 paths print `__ALL__`; Cargo `[patch.*]`/`[replace]` paths are
+claims and dependency edges; a crate with an unparsable name or unreadable manifest, a `.rs` file no
+crate owns, and a workspace-wide `clippy.toml`/`rustfmt.toml` print `__ALL__`; a `.go` file in the
+diff keeps the GOPATH-style Go model on beside a Rust crate. Same method as above: debug builds, last N
+non-merge commits at the stated head, `affected --base c~1`, `cmp` stdout. "Old" = the `98edea9` binary,
+"master" = `2fccb27` (Go only), "new" = this branch merged with `origin/master`.
+
+| Repo (head) | Commits | New vs `98edea9`: identical / differing | New `__ALL__` | New vs master: identical / differing |
+|---|---|---|---|---|
+| kibitzer (`2fccb27`, Rust) | 40 | 39 / 1 (`7f6208e`) | 1 (`2fccb27`) | 0 / 40 (master prints nothing for Rust; `7f6208e` master `__ALL__`) |
+| `BurntSushi/ripgrep` (`3fce3b5`) | 60 | 57 / 3 (`e7b0f89`, `f55548b`, `068a63e`) | 22 | not comparable (master has no Rust) |
+| `docker/cli` (`03a2fd4`, Go, no root `go.mod`) | 40 | 1 / 39 | 11 | 30 / 10 |
+| `tstapler/stapler-squad` (`420584566`, Go; master only) | 12 | n/a | 0 | 3 / 9 |
+
+Every difference is one of the earlier explained ones, so the round-2 changes did not move any corpus
+output: kibitzer `7f6208e` (fixture `go.mod` no longer fires the glob); ripgrep `fuzz` in the 3 commits
+(standalone crate), and the `cargo metadata --no-deps` reverse-closure oracle over the 46 Rust-touching
+commits again agrees on 21 of the 24 non-bail-out commits and differs from the other 3 only by `fuzz`;
+`docker/cli` old prints nothing for 39 commits that master and new print packages or `__ALL__` for
+(all 11 `__ALL__` are `vendor.mod`/`vendor.sum`; master printed nothing for 10 of them and
+`__ALL__` for `15df47c`); stapler-squad: the 9 differing commits each lose exactly one line, the
+`tools/lint/silenttransition/testdata/src/a` fixture package (`go test ./...` ignores `testdata/`). On
+an unmodified `master` run of the ripgrep clone at its own head (`79a23e0`) the new build also prints one
+empty set (`85eaf95`, a CI-only commit); the same on `docker/cli` for 18 of 40 at `1faf506` (workflow,
+Dockerfile and docs-only commits). Both are unchanged from before this PR. `.golangci.yml` edits print
+an empty set (see `affected.extra_bail_out_globs`).
+
+These behaviours have no corpus coverage (no corpus commit deletes a just-edited file, replaces
+a file with a symlink, has a non-UTF-8 path, patches a crate, or has an unnamed crate); they rest on
+the hand-built fixtures in `src/affected.rs`, `src/affected_rust.rs` and `tests/affected_cli.rs`.
 
 ## Rust module split (`split-refactor-ops`)
 

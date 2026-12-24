@@ -793,10 +793,12 @@ per language: `Cargo.lock`, `rust-toolchain(.toml)` and `.cargo/config(.toml)` f
 in scope, `go.mod`, `go.sum`, `vendor.mod` and `vendor.sum` only when Go is in scope, and a `go.mod` or `Cargo.lock` under a
 fixture directory never fires (`*.proto` fires for both). A `package` clause change bails out only
 for a `.go` file the Go analyzer owns, and `--lang rust` never runs the Go analyzer. With no manifest
-of either language and no Rust crate, loose `.go` files are modelled anyway (GOPATH-style repos);
-beside a Rust crate they are not a Go project. A repo with both Go and Cargo manifests
-therefore prints Go packages and crate names together: pass `--lang go` (or `--lang rust`) to feed a
-single toolchain such as `go test`. It bails out with `__ALL__` when a changed file
+of either language, loose `.go` files are modelled anyway (GOPATH-style repos), also beside a Rust
+crate when the diff touches a `.go` file (a real Go change must not read as the enclosing crate or as
+nothing); a Rust crate with untouched stray `.go` files leaves them out. **Mixed-repo contract:** `auto`
+prints Go import paths and crate names in one sorted list, so in a repo with both Go and Cargo
+manifests an unguarded `go test $(kibitzer architecture affected --base ...)` receives crate names
+too: pass `--lang go` for `go test`, `--lang rust` for `cargo test -p`. It bails out with `__ALL__` when a changed file
 is a `Cargo.lock`, `rust-toolchain(.toml)`, `.cargo/config(.toml)`, or a manifest declaring
 `[workspace]`, and when a workspace crate's manifest was deleted. A `Cargo.toml` nested inside another crate that no workspace lists in `members` (or reaches by `path` dependency) is treated as a test fixture: its files belong to the enclosing crate, and deleting it is not a removed package. The exceptions are standalone crates, which are reported by name rather than dropped: one named in an ancestor workspace's `exclude`, or one with its own `[workspace]` (such as `fuzz/`); deleting one bails out to `__ALL__`. This over-approximates: such a crate is not in the root workspace, so `cargo test -p <name>` from the root cannot build it, and a nested fixture that declares its own `[workspace]` is reported like a real crate. Other over-approximations: a Go-only edit also reports a root Rust crate when the diff touches a non-Rust file under that crate's directory, and a stray `.go` file next to a `go.work`-only root reports the package `.`. A non-Rust file read with `include_str!("../../x")` from outside its crate directory seeds nothing (the file is not under any crate). A non-Rust file under a crate directory (including a nested Go module under a root-package crate) also seeds that crate. `affected.extra_bail_out_globs` extends
 the list. On the last 60 non-merge ripgrep commits (`3fce3b5`), 46 touched Rust or Cargo
@@ -807,6 +809,15 @@ standalone-crate fix, kibitzer did not print `fuzz` in those commits either (the
 this sentence said it did); it now does, so there kibitzer lists one more crate than the oracle.
 In auto mode, Go packages under `testdata/` are no longer listed (earlier versions listed them;
 `go test ./...` ignores them); `--lang go` still lists them.
+Never-empty rules (an empty set reads as "skip the tests" to a `[ -z "$PKGS" ]` guard): a path
+changed both in a commit and in the working tree keeps both entries, so a later delete or rename is
+not masked; a typechange (file replaced by a symlink) counts as an edit; an unrecognized git status
+letter, or any changed path that is not valid UTF-8, prints `__ALL__`; `[patch.*]` and `[replace]`
+`path` values claim their crates and add dependency edges to every crate depending on the patched
+name; a crate whose `[package] name` cannot be parsed (or whose manifest cannot be read) prints
+`__ALL__` when it is touched or when anything else seeds a crate it might depend on; a `.rs` file
+that no crate owns (reached through `#[path]` or `[[bin]] path`) and a `clippy.toml`/`rustfmt.toml`
+at a workspace root (or outside every crate) print `__ALL__`.
 Gaps: module granularity inside a crate, `#[cfg]`/feature-gated dependencies (counted as
 always on), and path dependencies the lexical path normalisation cannot resolve (for example
 through a symlink). `[workspace.dependencies]` renames are modelled.
