@@ -149,7 +149,7 @@ fn check_page(name: &str, config: &Config) -> Vec<String> {
         None => "false-positive doc: none yet".to_string(),
     });
     out.push(
-        if crate::check_enable::is_model_level(name) && name != "god-class" {
+        if crate::check_enable::is_model_level(name) && !takes_site_ignore(name) {
             REPORT_VS_DISABLE.to_string()
         } else {
             REPORT_VS_IGNORE.replace("<check>", name)
@@ -169,6 +169,12 @@ fn rust_name_line(name: &str) -> Option<String> {
         }
         (None, None) => None,
     }
+}
+
+/// Whole-repo checks whose findings a `kibitzer:ignore` comment is documented and tested to
+/// dismiss (`tests/god_class_cli.rs`); the other model checks keep the generic advice.
+fn takes_site_ignore(name: &str) -> bool {
+    name == "god-class"
 }
 
 fn default_lines(name: &str) -> Vec<String> {
@@ -200,7 +206,7 @@ fn default_lines(name: &str) -> Vec<String> {
 
 fn suppress_lines(name: &str) -> Vec<String> {
     let mut out = vec!["Suppress:".to_string()];
-    if name == "god-class" {
+    if takes_site_ignore(name) {
         out.push(
             "  one site: add `kibitzer:ignore god-class -- <why>` above the flagged type".into(),
         );
@@ -290,7 +296,7 @@ mod tests {
             assert!(lines.last().unwrap().contains("report_false_positive"));
             assert_eq!(
                 lines.last().unwrap().contains("kibitzer:ignore"),
-                !crate::check_enable::is_model_level(name),
+                !crate::check_enable::is_model_level(name) || takes_site_ignore(name),
                 "{name}"
             );
         }
