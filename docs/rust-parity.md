@@ -768,8 +768,9 @@ config and is available by default. For Rust it maps changed files inside a crat
 fixtures such as `.json`/`.sql` read by `include_str!`) to Cargo crates, closes over reverse dependencies between workspace crates (read from each
 `Cargo.toml`, including `[dev-dependencies]`, `[build-dependencies]` and `package = "..."`
 renames), and prints one crate name per line, ready for `cargo test -p <crate>`. Go packages
-print as before; a repo with both prints both by default, so a Go-only consumer such as
-`go test $(...)` should pass `--lang go` (and `--lang rust` selects only crates). It bails out with `__ALL__` when a changed file
+print as before: the default (`--lang auto`) prints Go packages when the repo has Go and crates
+only when it has none, so an existing `go test $(...)` pipeline is unchanged. In a repo with both,
+`--lang rust` selects only crates and `--lang all` prints both. It bails out with `__ALL__` when a changed file
 is a `Cargo.lock`, `rust-toolchain(.toml)`, `.cargo/config(.toml)`, or a manifest declaring
 `[workspace]`, and when a workspace crate's manifest was deleted. A `Cargo.toml` nested inside another crate that no workspace lists in `members` (or reaches by `path` dependency) is treated as a test fixture: its files belong to the enclosing crate, and deleting it is not a removed package. `affected.extra_bail_out_globs` extends
 the list. On the last 60 non-merge ripgrep commits (`3fce3b5`), 46 touched Rust or Cargo

@@ -26,6 +26,11 @@ pub(crate) struct Manifest {
     /// `path = "..."` dependency targets (relative to the manifest dir); Cargo makes
     /// path dependencies inside a workspace root automatic members.
     pub path_deps: Vec<String>,
+    /// `[workspace.dependencies]` entries that rename a package (key -> real name).
+    pub ws_renames: BTreeMap<String, String>,
+    /// Dependency keys inherited with `workspace = true`; their real name comes from the
+    /// workspace root's `ws_renames`.
+    pub ws_inherited: BTreeSet<String>,
 }
 
 fn quoted_strings(text: &str) -> Vec<String> {
@@ -39,6 +44,21 @@ fn quoted_strings(text: &str) -> Vec<String> {
 fn is_dependency_table(table: &str) -> bool {
     !table.starts_with("workspace")
         && (table.ends_with("dependencies") || table.contains("dependencies."))
+}
+
+/// Whether `rest` (`= { workspace = true }`, or `= true` for a dotted/header key) inherits.
+fn is_workspace_true(rest: &str, dotted_or_header: bool) -> bool {
+    if dotted_or_header {
+        return rest.trim_start().strip_prefix('=').map(str::trim) == Some("true");
+    }
+    rest.match_indices("workspace").any(|(idx, key)| {
+        let before = rest[..idx].chars().next_back();
+        before.is_none_or(|c| matches!(c, '{' | ',' | ' ' | '\t'))
+            && rest[idx + key.len()..]
+                .trim_start()
+                .strip_prefix('=')
+                .is_some_and(|v| v.trim_start().starts_with("true"))
+    })
 }
 
 fn quoted_value(rest: &str) -> Option<String> {
@@ -65,6 +85,10 @@ pub(crate) fn parse_manifest(text: &str) -> Manifest {
     let mut table = String::new();
     // `[dependencies.foo]` form: the key comes from the header, a later `package =` renames it.
     let mut header_dep: Option<String> = None;
+    // `[workspace.dependencies.foo]` form.
+    let mut ws_header_dep: Option<String> = None;
+    // `foo.package = "real"` dotted renames, applied once the whole table is read.
+    let mut dotted_renames: Vec<(String, String)> = Vec::new();
     // `members = [` / `exclude = [` array still open across lines.
     let mut open_array: Option<bool> = None;
     for raw in text.lines() {
@@ -84,6 +108,10 @@ pub(crate) fn parse_manifest(text: &str) -> Manifest {
         if let Some(header) = line.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
             let header = header.trim_matches(['[', ']']).trim().to_string();
             header_dep = None;
+            ws_header_dep = None;
+            if let Some(name) = header.strip_prefix("workspace.dependencies.") {
+                ws_header_dep = Some(name.trim_matches(['"', '\'']).to_string());
+            }
             if let Some((prefix, name)) = header.rsplit_once('.')
                 && is_dependency_table(prefix)
                 && !prefix.starts_with("workspace")
@@ -98,8 +126,20 @@ pub(crate) fn parse_manifest(text: &str) -> Manifest {
             table = header;
             continue;
         }
-        if let Some(dep) = &header_dep {
+        if let Some(dep) = &ws_header_dep {
             if let Some(rest) = line.strip_prefix("package")
+                && let Some(real) = quoted_value(rest)
+            {
+                manifest.ws_renames.insert(dep.clone(), real);
+            }
+            continue;
+        }
+        if let Some(dep) = &header_dep {
+            if let Some(rest) = line.strip_prefix("workspace")
+                && is_workspace_true(rest, true)
+            {
+                manifest.ws_inherited.insert(dep.clone());
+            } else if let Some(rest) = line.strip_prefix("package")
                 && let Some(real) = quoted_value(rest)
             {
                 manifest.deps.remove(dep);
@@ -127,6 +167,24 @@ pub(crate) fn parse_manifest(text: &str) -> Manifest {
             }
             continue;
         }
+        if table == "workspace.dependencies"
+            && let Some((key, rest)) = line.split_once('=')
+        {
+            let key = key.trim();
+            let (name, field) = key.split_once('.').unwrap_or((key, ""));
+            let name = name.trim().trim_matches(['"', '\'']);
+            let real = if field == "package" {
+                quoted_value(&format!("={rest}"))
+            } else if field.is_empty() {
+                inline_key_value(rest, "package")
+            } else {
+                None
+            };
+            if let Some(real) = real {
+                manifest.ws_renames.insert(name.to_string(), real);
+            }
+            continue;
+        }
         if table == "package" {
             if let Some(rest) = line.strip_prefix("name")
                 && let Some(name) = quoted_value(rest)
@@ -137,6 +195,8 @@ pub(crate) fn parse_manifest(text: &str) -> Manifest {
             && let Some((key, rest)) = line.split_once('=')
         {
             let dotted_path = key.trim().ends_with(".path");
+            let dotted_package = key.trim().ends_with(".package");
+            let dotted_workspace = key.trim().ends_with(".workspace");
             let key = key.trim().split('.').next().unwrap_or("").trim();
             let key = key.trim_matches(['"', '\'']);
             if key.is_empty() {
@@ -147,8 +207,24 @@ pub(crate) fn parse_manifest(text: &str) -> Manifest {
             } else if let Some(path) = inline_key_value(rest, "path") {
                 manifest.path_deps.push(path);
             }
+            if dotted_package && let Some(real) = quoted_value(&format!("={rest}")) {
+                dotted_renames.push((key.to_string(), real));
+            }
+            let inherits = if dotted_workspace {
+                is_workspace_true(&format!("={rest}"), true)
+            } else {
+                is_workspace_true(rest, false)
+            };
+            if inherits {
+                manifest.ws_inherited.insert(key.to_string());
+            }
             let name = inline_key_value(rest, "package").unwrap_or_else(|| key.to_string());
             manifest.deps.insert(name);
+        }
+    }
+    for (key, real) in dotted_renames {
+        if manifest.deps.remove(&key) {
+            manifest.deps.insert(real);
         }
     }
     manifest
@@ -348,12 +424,21 @@ fn close_over_dependents(crates: &[CrateDir], seeds: BTreeSet<String>) -> BTreeS
         .filter_map(|c| c.manifest.package.as_ref())
         .map(|n| (norm(n), n.clone()))
         .collect();
+    let ws_renames: BTreeMap<&String, &String> = crates
+        .iter()
+        .flat_map(|c| c.manifest.ws_renames.iter())
+        .collect();
     let mut dependents: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     for c in crates {
         let Some(from) = &c.manifest.package else {
             continue;
         };
         for dep in &c.manifest.deps {
+            let dep = if c.manifest.ws_inherited.contains(dep) {
+                ws_renames.get(dep).map_or(dep, |r| *r)
+            } else {
+                dep
+            };
             if let Some(real) = known.get(&norm(dep)) {
                 dependents
                     .entry(real.clone())
@@ -409,6 +494,51 @@ mod tests {
         assert!(m.has_workspace);
         let deps: Vec<&str> = m.deps.iter().map(String::as_str).collect();
         assert_eq!(deps, ["core", "libc", "real-foo", "serde", "util"]);
+    }
+
+    #[test]
+    fn dotted_package_rename_in_a_dependencies_table() {
+        let m = parse_manifest(
+            "[package]\nname = \"app\"\n[dependencies]\ncorelib.package = \"core\"\ncorelib.path = \"../core\"\n",
+        );
+        assert_eq!(m.deps, BTreeSet::from(["core".to_string()]));
+        assert_eq!(m.path_deps, vec!["../core".to_string()]);
+    }
+
+    #[test]
+    fn workspace_dependency_rename_is_resolved_for_inheriting_members() {
+        let root = parse_manifest(
+            "[workspace]\nmembers = [\"core\", \"app\"]\n[workspace.dependencies]\ncorelib = { path = \"core\", package = \"core\" }\nother.package = \"util\"\n[workspace.dependencies.third]\npackage = \"tp\"\n",
+        );
+        assert_eq!(
+            root.ws_renames.get("corelib").map(String::as_str),
+            Some("core")
+        );
+        assert_eq!(
+            root.ws_renames.get("other").map(String::as_str),
+            Some("util")
+        );
+        assert_eq!(root.ws_renames.get("third").map(String::as_str), Some("tp"));
+        let app = parse_manifest(
+            "[package]\nname = \"app\"\n[dependencies]\ncorelib.workspace = true\nother = { workspace = true }\n[dependencies.third]\nworkspace = true\n",
+        );
+        assert_eq!(
+            app.ws_inherited,
+            BTreeSet::from(["corelib".into(), "other".into(), "third".into()])
+        );
+        let crates = vec![
+            CrateDir {
+                dir: "".into(),
+                manifest: root,
+            },
+            krate("core", "[package]\nname = \"core\"\n"),
+            CrateDir {
+                dir: "app".into(),
+                manifest: app,
+            },
+        ];
+        let out = close_over_dependents(&crates, BTreeSet::from(["core".to_string()]));
+        assert!(out.contains("app"), "{out:?}");
     }
 
     #[test]

@@ -419,8 +419,8 @@ enum ArchitectureAction {
     /// safely narrowed. IMPORTANT: guard callers with `[ -z "$PKGS" ] && exit 0`
     /// before passing output to `go test $PKGS` — an unguarded empty result silently
     /// becomes `go test` with no args, which runs whatever package `cwd` resolves to
-    /// instead of skipping. Without `--lang go`, a repo that also has Cargo crates prints
-    /// crate names too, which `go test` rejects.
+    /// instead of skipping. The default prints Go packages when the repo has Go and Cargo
+    /// crates only when it has none; `--lang all` mixes both (which `go test` rejects).
     Affected {
         /// Any path inside the repo to analyze (the repo root or a subdirectory).
         #[arg(long, default_value = ".")]
@@ -428,10 +428,10 @@ enum ArchitectureAction {
         /// The base ref (branch, tag, or SHA) to diff the working tree against.
         #[arg(long)]
         base: String,
-        /// Which packages to print: `all` (default; Go packages and Cargo crates, one per
-        /// line), `go` (safe for `go test` in a repo that also has Cargo crates) or `rust`
-        /// (crate names for `cargo test -p`).
-        #[arg(long, value_enum, default_value_t = affected::AffectedLang::All)]
+        /// Which packages to print: `auto` (default; Go packages when the repo has Go,
+        /// else Cargo crates), `go`, `rust` (crate names for `cargo test -p`) or `all` (both,
+        /// one per line).
+        #[arg(long, value_enum, default_value_t = affected::AffectedLang::Auto)]
         lang: affected::AffectedLang,
     },
     /// Read-only what-if for splitting one Go package into several: reports import cycles

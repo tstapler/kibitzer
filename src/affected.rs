@@ -548,14 +548,17 @@ pub fn compute_affected(
     base: &str,
     config: &AffectedConfig,
 ) -> Result<AffectedResult> {
-    compute_affected_for(repo_root, base, config, AffectedLang::All)
+    compute_affected_for(repo_root, base, config, AffectedLang::Auto)
 }
 
 /// Which package universe `affected` reports. `Go` keeps stdout safe to feed to `go test`
-/// in a repo that also has Cargo crates; `Rust` is the `cargo test -p` mirror.
+/// in a repo that also has Cargo crates; `Rust` is the `cargo test -p` mirror. `Auto` (the
+/// default) reports Go packages when the repo has Go and crates only when it has none, so a
+/// pre-existing `go test $(...)` pipeline never sees crate names; `All` mixes both.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, clap::ValueEnum)]
 pub enum AffectedLang {
     #[default]
+    Auto,
     All,
     Go,
     Rust,
@@ -1318,7 +1321,14 @@ mod tests {
         let rust =
             packages(compute_affected_for(&repo.dir, &base, &cfg, AffectedLang::Rust).unwrap());
         assert_eq!(rust, vec!["app".to_string(), "core".to_string()]);
-        let all = packages(compute_affected(&repo.dir, &base, &cfg).unwrap());
-        assert_eq!(all.len(), 3, "default prints both: {all:?}");
+        let all =
+            packages(compute_affected_for(&repo.dir, &base, &cfg, AffectedLang::All).unwrap());
+        assert_eq!(all.len(), 3, "--lang all prints both: {all:?}");
+        let default = packages(compute_affected(&repo.dir, &base, &cfg).unwrap());
+        assert_eq!(
+            default,
+            vec!["example.com/app/cmd".to_string()],
+            "default must stay safe for `go test $(...)`"
+        );
     }
 }
