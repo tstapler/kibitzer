@@ -521,6 +521,16 @@ What has been run:
   default and layering-enabled config, `kibitzer check list --language rust`, `kibitzer explain rust`);
   keep it complete, since an earlier truncated copy misled readers.
 
+Current output differs from the round notes above (checked 2026-12-24, `kibitzer 0.1.34`, on a
+copy of ripgrep `crates/core/main.rs`). A note over 320 characters (`MAX_NOTE_CHARS`) drops
+enabled opt-in names first (`DETAIL_LEVELS` in `src/rust_coverage.rs`), so these runs printed a
+count with no check name or outcome: `enabled opt-in: 1` with `rust-error-context` enabled (319
+characters), and `enabled but idle: 1` with `layering` enabled and no layers (225; only the
+`hint:` line names `layering`, and the ran-check and new-default names were dropped too). A default
+run printed 300 characters, not 246. The named forms under
+[Where the notes appear](#where-the-notes-appear) and [Status legend](#status-legend) apply only
+when the line fits.
+
 ## How to suppress
 
 - One finding: write a `kibitzer:ignore <rule> -- <why>` comment at the flagged line.
