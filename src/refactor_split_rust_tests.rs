@@ -1,6 +1,6 @@
 use super::*;
 use crate::arch_model::{ModelCache, load_cached_model};
-use crate::refactor_split::{apply, plan_split, revert, simulate_split, verify};
+use crate::refactor_split::{RefactorPlan, apply, plan_split, revert, simulate_split, verify};
 use std::collections::BTreeMap;
 use std::process::Command;
 use std::sync::Arc;
@@ -540,6 +540,110 @@ fn names_from_inline_mods_and_macros_are_imported_by_moved_items() {
 }
 
 #[test]
+fn extern_block_names_are_imported_by_moved_items() {
+    if Command::new("cargo").arg("--version").output().is_err() {
+        return;
+    }
+    let child = split_compiles(
+        "extern \"C\" {\n    fn abs(x: i32) -> i32;\n}\n\npub fn s() -> i32 {\n    unsafe { abs(-1) }\n}\n",
+        "mod util;\n\nfn main() {\n    let _ = util::s();\n}\n",
+        "s",
+    );
+    assert!(child.contains("abs"), "{child}");
+}
+
+#[test]
+fn module_declared_under_a_cfg_gate_is_refused() {
+    let dir = fixture();
+    std::fs::write(dir.join("src/util.rs"), "pub struct S;\n").unwrap();
+    std::fs::write(
+        dir.join("src/main.rs"),
+        "#[cfg(feature = \"nope\")]\nmod util;\n\nfn main() {}\n",
+    )
+    .unwrap();
+    run_git(&dir, &["commit", "-qam", "gated"]);
+    let m = model(&dir);
+    let group = vec![PartitionGroup {
+        name: "grp".into(),
+        symbols: vec!["S".into()],
+    }];
+    let err = plan_split(&m, &dir, &package_key(&m), &group).unwrap_err();
+    assert!(err.message.contains("cfg-gated"), "{}", err.message);
+}
+
+#[test]
+fn inner_cfg_on_an_ancestor_module_file_is_refused() {
+    let dir = fixture();
+    std::fs::remove_file(dir.join("src/util.rs")).unwrap();
+    std::fs::create_dir_all(dir.join("src/util")).unwrap();
+    std::fs::write(
+        dir.join("src/util.rs"),
+        "#![cfg(feature = \"nope\")]\nmod inner;\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("src/util/inner.rs"), "pub struct S;\n").unwrap();
+    std::fs::write(dir.join("src/main.rs"), "mod util;\n\nfn main() {}\n").unwrap();
+    run_git(&dir, &["add", "-A"]);
+    run_git(&dir, &["commit", "-qm", "inner cfg ancestor"]);
+    let m = model(&dir);
+    let key = m
+        .packages
+        .keys()
+        .find(|k| k.ends_with("::util::inner"))
+        .expect("inner module")
+        .clone();
+    let group = vec![PartitionGroup {
+        name: "grp".into(),
+        symbols: vec!["S".into()],
+    }];
+    let err = plan_split(&m, &dir, &key, &group).unwrap_err();
+    assert!(err.message.contains("inner #![cfg"), "{}", err.message);
+}
+
+fn gated_decl_is_refused(main_rs: &str, expect_refused: bool) {
+    let dir = fixture();
+    std::fs::write(dir.join("src/util.rs"), "pub struct S;\n").unwrap();
+    std::fs::write(dir.join("src/main.rs"), main_rs).unwrap();
+    run_git(&dir, &["commit", "-qam", "gated"]);
+    let m = model(&dir);
+    let group = vec![PartitionGroup {
+        name: "grp".into(),
+        symbols: vec!["S".into()],
+    }];
+    let res = plan_split(&m, &dir, &package_key(&m), &group);
+    let refused = res
+        .as_ref()
+        .err()
+        .is_some_and(|e| e.message.contains("cfg-gated"));
+    assert_eq!(
+        refused,
+        expect_refused,
+        "{main_rs:?}: {:?}",
+        res.err().map(|e| e.message)
+    );
+}
+
+#[test]
+fn cfg_gate_shapes_are_all_refused() {
+    for src in [
+        "#[cfg(any(\n    feature = \"nope\",\n    feature = \"nope2\"\n))]\nmod util;\n\nfn main() {}\n",
+        "#[cfg(feature = \"nope\")]\n/// docs\nmod util;\n\nfn main() {}\n",
+        "#[cfg(feature = \"nope\")]\n// c\nmod util;\n\nfn main() {}\n",
+        "#[cfg(feature = \"nope\")] mod util;\n\nfn main() {}\n",
+    ] {
+        gated_decl_is_refused(src, true);
+    }
+}
+
+#[test]
+fn cfg_attr_is_not_a_cfg_gate() {
+    gated_decl_is_refused(
+        "#[cfg_attr(docsrs, doc(cfg(unix)))]\nmod util;\n\nfn main() {}\n",
+        false,
+    );
+}
+
+#[test]
 fn self_and_super_paths_in_moved_bodies_are_rebased() {
     if Command::new("cargo").arg("--version").output().is_err() {
         return;
@@ -550,7 +654,10 @@ fn self_and_super_paths_in_moved_bodies_are_rebased() {
         "a",
     );
     assert!(child.contains("super::super::top()"), "{child}");
-    assert!(child.contains("super::b()"), "{child}");
+    assert!(
+        child.contains("use super::{b};") && !child.contains("self::b"),
+        "{child}"
+    );
 }
 
 #[test]
@@ -573,4 +680,431 @@ fn format_captures_parse_names_and_width_args() {
     format_captures("\"{a} {b:?} {{c}} {:>w$} {0} {:.p$}\"", &mut out);
     let got: Vec<&str> = out.iter().map(String::as_str).collect();
     assert_eq!(got, ["a", "b", "p", "w"]);
+}
+
+#[test]
+fn self_qualified_reference_between_moved_items_compiles() {
+    if Command::new("cargo").arg("--version").output().is_err() {
+        return;
+    }
+    let util = "pub fn a() -> u8 {\n    self::b()\n}\n\nfn b() -> u8 {\n    2\n}\n";
+    let main = "mod util;\n\nfn main() {\n    let _ = util::a();\n}\n";
+    for groups in [
+        vec![PartitionGroup {
+            name: "grp".into(),
+            symbols: vec!["a".into(), "b".into()],
+        }],
+        vec![
+            PartitionGroup {
+                name: "ga".into(),
+                symbols: vec!["a".into()],
+            },
+            PartitionGroup {
+                name: "gb".into(),
+                symbols: vec!["b".into()],
+            },
+        ],
+    ] {
+        let dir = fixture();
+        std::fs::write(dir.join("src/util.rs"), util).unwrap();
+        std::fs::write(dir.join("src/main.rs"), main).unwrap();
+        run_git(&dir, &["commit", "-qam", "custom"]);
+        let m = model(&dir);
+        let p = plan_split(&m, &dir, &package_key(&m), &groups).unwrap();
+        let out = apply(&dir, &p.plan_id).unwrap();
+        assert!(
+            out.applied && !out.rolled_back,
+            "{}",
+            out.verification.output
+        );
+    }
+}
+
+#[test]
+fn relative_use_of_a_sibling_mod_is_rebased() {
+    if Command::new("cargo").arg("--version").output().is_err() {
+        return;
+    }
+    let child = split_s_compiles(
+        "mod inner {\n    pub fn q() -> u8 {\n        1\n    }\n}\nuse inner::q;\n\npub struct S;\n\nimpl S {\n    pub fn f(&self) -> u8 {\n        q()\n    }\n}\n",
+    );
+    assert!(child.contains("use super::inner::q;"), "{child}");
+}
+
+#[test]
+fn moved_private_trait_stays_in_scope_for_the_remainder() {
+    if Command::new("cargo").arg("--version").output().is_err() {
+        return;
+    }
+    let util = "trait Speak {\n    fn speak(&self) -> u8;\n}\n\npub struct S;\n\nimpl Speak for S {\n    fn speak(&self) -> u8 {\n        1\n    }\n}\n\npub fn g() -> u8 {\n    S.speak()\n}\n";
+    let dir = fixture();
+    std::fs::write(dir.join("src/util.rs"), util).unwrap();
+    std::fs::write(
+        dir.join("src/main.rs"),
+        "mod util;\n\nfn main() {\n    let _ = util::g();\n}\n",
+    )
+    .unwrap();
+    run_git(&dir, &["commit", "-qam", "custom"]);
+    let m = model(&dir);
+    let group = vec![PartitionGroup {
+        name: "grp".into(),
+        symbols: vec!["Speak".into(), "S".into()],
+    }];
+    let p = plan_split(&m, &dir, &package_key(&m), &group).unwrap();
+    let out = apply(&dir, &p.plan_id).unwrap();
+    assert!(
+        out.applied && !out.rolled_back,
+        "{}",
+        out.verification.output
+    );
+}
+
+#[test]
+fn private_associated_const_used_by_remainder_is_widened() {
+    if Command::new("cargo").arg("--version").output().is_err() {
+        return;
+    }
+    let child = split_s_compiles(
+        "pub struct S;\n\nimpl S {\n    const MAX: usize = 3;\n}\n\npub fn user() -> usize {\n    S::MAX\n}\n",
+    );
+    assert!(child.contains("pub(super) const MAX"), "{child}");
+}
+
+#[test]
+fn remainder_glob_use_of_moved_enum_counts_as_a_dependency() {
+    if Command::new("cargo").arg("--version").output().is_err() {
+        return;
+    }
+    let util = "use Shape::*;\n\nenum Shape {\n    Sq,\n    Ci,\n}\n\npub fn f(s: u8) -> u8 {\n    let v = if s == 0 { Sq } else { Ci };\n    match v {\n        Sq => 1,\n        Ci => 2,\n    }\n}\n";
+    split_compiles(
+        util,
+        "mod util;\n\nfn main() {\n    let _ = util::f(0);\n}\n",
+        "Shape",
+    );
+}
+
+#[test]
+fn bare_use_of_a_remainder_item_is_rebased_into_the_child() {
+    if Command::new("cargo").arg("--version").output().is_err() {
+        return;
+    }
+    let util = "pub enum Kind {\n    A,\n    B,\n}\n\nuse Kind::*;\n\npub fn h() -> u8 {\n    3\n}\n\npub fn g(k: Kind) -> u8 {\n    match k {\n        A => 1,\n        B => 2,\n    }\n}\n";
+    let child = split_compiles(
+        util,
+        "mod util;\n\nfn main() {\n    let _ = (util::h(), util::g(util::Kind::A));\n}\n",
+        "h",
+    );
+    assert!(child.contains("use super::Kind::*;"), "{child}");
+}
+
+#[test]
+fn bare_use_of_an_item_moved_into_a_sibling_group_is_rebased() {
+    if Command::new("cargo").arg("--version").output().is_err() {
+        return;
+    }
+    let dir = fixture();
+    let util = "pub enum Kind {\n    A,\n    B,\n}\n\nuse Kind::*;\n\npub fn h() -> u8 {\n    3\n}\n\npub fn g(k: Kind) -> u8 {\n    match k {\n        A => 1,\n        B => 2,\n    }\n}\n";
+    std::fs::write(dir.join("src/util.rs"), util).unwrap();
+    std::fs::write(
+        dir.join("src/main.rs"),
+        "mod util;\n\nfn main() {\n    let _ = (util::h(), util::g(util::Kind::A));\n}\n",
+    )
+    .unwrap();
+    run_git(&dir, &["commit", "-qam", "custom"]);
+    let m = model(&dir);
+    let groups = vec![
+        PartitionGroup {
+            name: "kinds".into(),
+            symbols: vec!["Kind".into()],
+        },
+        PartitionGroup {
+            name: "hh".into(),
+            symbols: vec!["h".into()],
+        },
+    ];
+    let p = plan_split(&m, &dir, &package_key(&m), &groups).unwrap();
+    let out = apply(&dir, &p.plan_id).unwrap();
+    assert!(
+        out.applied && !out.rolled_back,
+        "{}",
+        out.verification.output
+    );
+}
+
+#[test]
+fn moved_item_with_scoped_member_visibility_is_refused() {
+    let dir = fixture();
+    let util = "pub struct S;\n\nimpl S {\n    pub(super) fn f() -> u8 {\n        1\n    }\n}\n\npub struct T {\n    pub(super) x: u8,\n}\n\npub fn g() {}\n";
+    std::fs::write(dir.join("src/util.rs"), util).unwrap();
+    let m = model(&dir);
+    let pkg = package_key(&m);
+    for sym in ["S", "T"] {
+        let group = vec![PartitionGroup {
+            name: "grp".into(),
+            symbols: vec![sym.into()],
+        }];
+        let sim = simulate_split(&m, &pkg, &group);
+        assert!(!sim.feasible, "{sym}: {}", sim.blocker);
+        let err = plan_split(&m, &dir, &pkg, &group).unwrap_err();
+        assert!(err.message.contains("pub(super)"), "{}", err.message);
+    }
+    let group = vec![PartitionGroup {
+        name: "grp".into(),
+        symbols: vec!["g".into()],
+    }];
+    assert!(simulate_split(&m, &pkg, &group).feasible);
+}
+
+#[test]
+fn plan_lists_importers_but_edits_only_the_module_files() {
+    let dir = fixture();
+    std::fs::write(
+        dir.join("src/other.rs"),
+        "use crate::util::Counter;\n\npub fn n() -> usize {\n    Counter::new().total\n}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("src/main.rs"),
+        "mod other;\nmod util;\n\nfn main() {\n    let _ = other::n();\n}\n",
+    )
+    .unwrap();
+    run_git(&dir, &["add", "-A"]);
+    run_git(&dir, &["commit", "-qm", "other"]);
+    let m = model(&dir);
+    let p = plan_split(&m, &dir, &package_key(&m), &counter_group()).unwrap();
+    assert!(
+        p.importers_touched.iter().any(|i| i.ends_with("other")),
+        "{:?}",
+        p.importers_touched
+    );
+    assert!(
+        p.edits.iter().all(|e| !e.file.ends_with("other.rs")),
+        "{:?}",
+        p.edits.iter().map(|e| &e.file).collect::<Vec<_>>()
+    );
+}
+
+fn parsed_item<'a>(p: &'a Parsed, name: &str) -> &'a Item {
+    p.items
+        .iter()
+        .find(|i| i.name.as_deref() == Some(name))
+        .unwrap()
+}
+
+#[test]
+fn inner_docs_and_trailing_comments_do_not_travel_with_the_next_item() {
+    let src = "//! Module docs\npub struct S;\npub fn a() {} // keep a\npub fn b() {}\n";
+    let p = parse(src.to_string()).unwrap();
+    let s = parsed_item(&p, "S");
+    assert_eq!(&src[s.start..s.end], "pub struct S;");
+    let b = parsed_item(&p, "b");
+    assert_eq!(&src[b.start..b.end], "pub fn b() {}");
+    let blk = "/*! Inner */\npub struct S;\n";
+    let p = parse(blk.to_string()).unwrap();
+    assert_eq!(parsed_item(&p, "S").start, blk.find("pub").unwrap());
+}
+
+#[test]
+fn outer_docs_still_travel_with_their_item() {
+    let src = "pub fn a() {} // keep a\n/// doc b\n#[inline]\npub fn b() {}\n";
+    let p = parse(src.to_string()).unwrap();
+    let b = parsed_item(&p, "b");
+    assert_eq!(&src[b.start..b.end], "/// doc b\n#[inline]\npub fn b() {}");
+}
+
+#[test]
+fn split_with_module_docs_compiles_and_keeps_them() {
+    if Command::new("cargo").arg("--version").output().is_err() {
+        return;
+    }
+    let child = split_s_compiles(
+        "//! Module docs\npub struct S;\nuse std::fmt::Debug;\npub fn f<T: Debug>(_t: T) {}\n",
+    );
+    assert!(!child.contains("Module docs"), "{child}");
+}
+
+#[test]
+fn names_in_attribute_strings_count_as_references() {
+    let src = "pub fn d() -> u32 { 1 }\n\n#[derive(Default)]\n#[serde(default = \"d\", with = \"m::w\")]\npub struct S { pub a: u32 }\n";
+    let p = parse(src.to_string()).unwrap();
+    let s = parsed_item(&p, "S");
+    assert!(s.idents.items.contains("d"), "{:?}", s.idents.items);
+    assert!(s.idents.items.contains("w") && s.idents.items.contains("m"));
+    let d = parsed_item(&p, "d");
+    assert!(!d.idents.items.contains("w"));
+}
+
+fn plan_with(util: &str, symbol: &str) -> Result<RefactorPlan, RefactorError> {
+    let dir = fixture();
+    std::fs::write(dir.join("src/util.rs"), util).unwrap();
+    std::fs::write(dir.join("src/main.rs"), "mod util;\n\nfn main() {}\n").unwrap();
+    run_git(&dir, &["commit", "-qam", "custom"]);
+    let m = model(&dir);
+    let group = vec![PartitionGroup {
+        name: "grp".into(),
+        symbols: vec![symbol.into()],
+    }];
+    plan_split(&m, &dir, &package_key(&m), &group)
+}
+
+#[test]
+fn inherent_method_definition_does_not_mention_a_same_named_trait() {
+    let util = "pub trait V {\n    fn name(&self) -> u8;\n}\n\npub struct S;\n\nimpl S {\n    pub fn name(&self) -> u8 {\n        1\n    }\n}\n\npub fn g() -> u8 {\n    S.name()\n}\n";
+    let p = plan_with(util, "S");
+    assert!(p.is_ok(), "{:?}", p.err().map(|e| e.message));
+}
+
+#[test]
+fn method_call_on_a_foreign_type_does_not_create_a_cycle_with_a_same_named_trait() {
+    let util = "pub trait Sized2 {\n    fn len(&self) -> usize {\n        helper()\n    }\n}\n\nfn helper() -> usize {\n    0\n}\n\npub fn g() -> usize {\n    vec![1u8].len()\n}\n";
+    let p = plan_with(util, "Sized2");
+    assert!(p.is_ok(), "{:?}", p.err().map(|e| e.message));
+}
+
+#[test]
+fn trait_method_called_inside_a_macro_imports_the_trait() {
+    if Command::new("cargo").arg("--version").output().is_err() {
+        return;
+    }
+    let util = "pub trait Desc {\n    fn describe(&self) -> String;\n}\n\nimpl Desc for u8 {\n    fn describe(&self) -> String {\n        String::new()\n    }\n}\n\npub fn show() {\n    let x = 5u8;\n    println!(\"{}\", x.describe());\n}\n";
+    let child = split_compiles(util, "mod util;\n\nfn main() {}\n", "show");
+    assert!(child.contains("Desc"), "{child}");
+}
+
+#[test]
+fn impl_for_another_modules_same_named_type_stays_put() {
+    let util = "pub struct A;\n\npub mod sub {\n    pub struct A;\n}\n\nimpl Default for sub::A {\n    fn default() -> Self {\n        sub::A\n    }\n}\n\npub fn f() -> A {\n    A\n}\n";
+    let p = plan_with(util, "A");
+    assert!(p.is_ok(), "{:?}", p.err().map(|e| e.message));
+}
+
+#[test]
+fn self_path_shadowed_by_local_binding_is_refused() {
+    let dir = fixture();
+    std::fs::write(
+        dir.join("src/util.rs"),
+        "fn helper() -> i32 {\n    1\n}\n\npub fn f() -> i32 {\n    let helper = || 5;\n    helper() + self::helper()\n}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("src/main.rs"),
+        "mod util;\n\nfn main() {\n    let _ = util::f();\n}\n",
+    )
+    .unwrap();
+    run_git(&dir, &["commit", "-qam", "custom"]);
+    let m = model(&dir);
+    let group = vec![PartitionGroup {
+        name: "grp".into(),
+        symbols: vec!["f".into()],
+    }];
+    let err = plan_split(&m, &dir, &package_key(&m), &group).unwrap_err();
+    assert!(
+        err.message.contains("binds a local named `helper`"),
+        "{}",
+        err.message
+    );
+}
+
+#[test]
+fn self_path_shadowed_by_nested_item_is_refused() {
+    let dir = fixture();
+    std::fs::write(
+        dir.join("src/util.rs"),
+        "fn helper() -> i32 {\n    1\n}\n\npub fn f() -> i32 {\n    fn helper() -> i32 {\n        2\n    }\n    self::helper() + helper()\n}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("src/main.rs"),
+        "mod util;\n\nfn main() {\n    let _ = util::f();\n}\n",
+    )
+    .unwrap();
+    run_git(&dir, &["commit", "-qam", "custom"]);
+    let m = model(&dir);
+    let group = vec![PartitionGroup {
+        name: "grp".into(),
+        symbols: vec!["f".into()],
+    }];
+    let err = plan_split(&m, &dir, &package_key(&m), &group).unwrap_err();
+    assert!(err.message.contains("`helper`"), "{}", err.message);
+}
+
+#[test]
+fn simulate_refuses_a_cfg_gated_module_like_plan() {
+    let dir = fixture();
+    std::fs::write(dir.join("src/util.rs"), "pub struct S;\n").unwrap();
+    std::fs::write(
+        dir.join("src/main.rs"),
+        "#[cfg(feature = \"nope\")]\nmod util;\n\nfn main() {}\n",
+    )
+    .unwrap();
+    run_git(&dir, &["commit", "-qam", "gated"]);
+    let m = model(&dir);
+    let group = vec![PartitionGroup {
+        name: "grp".into(),
+        symbols: vec!["S".into()],
+    }];
+    let sim = simulate_split(&m, &package_key(&m), &group);
+    assert!(!sim.feasible, "{sim:?}");
+    assert!(sim.blocker.contains("cfg-gated"), "{}", sim.blocker);
+}
+
+#[test]
+fn inherent_method_definition_does_not_mention_a_same_named_free_fn() {
+    let util = "pub struct S;\n\nimpl S {\n    pub fn new() -> S {\n        S\n    }\n}\n\npub fn new() -> S {\n    S::new()\n}\n";
+    let p = plan_with(util, "S");
+    assert!(p.is_ok(), "{:?}", p.err().map(|e| e.message));
+}
+
+#[test]
+fn qualified_foreign_type_path_does_not_mention_a_same_named_local_alias() {
+    let util = "use std::fmt;\n\npub struct S;\n\nimpl fmt::Display for S {\n    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {\n        write!(f, \"s\")\n    }\n}\n\npub type Result<T> = std::result::Result<T, String>;\n\npub fn g() -> Result<S> {\n    Ok(S)\n}\n";
+    let p = plan_with(util, "S");
+    assert!(p.is_ok(), "{:?}", p.err().map(|e| e.message));
+}
+
+#[test]
+fn self_path_shadowed_by_const_generic_is_refused() {
+    let dir = fixture();
+    std::fs::write(
+        dir.join("src/util.rs"),
+        "const N: usize = 1;\n\npub fn f<const N: usize>() -> usize {\n    N + self::N\n}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("src/main.rs"),
+        "mod util;\n\nfn main() {\n    let _ = util::f::<2>();\n}\n",
+    )
+    .unwrap();
+    run_git(&dir, &["commit", "-qam", "constgen"]);
+    let m = model(&dir);
+    let group = vec![PartitionGroup {
+        name: "grp".into(),
+        symbols: vec!["f".into()],
+    }];
+    let err = plan_split(&m, &dir, &package_key(&m), &group).unwrap_err();
+    assert!(
+        err.message.contains("binds a local named `N`"),
+        "{}",
+        err.message
+    );
+}
+
+#[test]
+fn module_under_a_cfg_gated_inline_mod_is_refused() {
+    let dir = fixture();
+    std::fs::create_dir_all(dir.join("src/plat")).unwrap();
+    std::fs::write(dir.join("src/plat/util.rs"), "pub struct S;\n").unwrap();
+    std::fs::write(
+        dir.join("src/main.rs"),
+        "#[cfg(windows)]\nmod plat {\n    pub mod util;\n}\n\nfn main() {}\n",
+    )
+    .unwrap();
+    run_git(&dir, &["commit", "-qam", "inline gated"]);
+    let m = model(&dir);
+    let group = vec![PartitionGroup {
+        name: "grp".into(),
+        symbols: vec!["S".into()],
+    }];
+    let err = plan_split(&m, &dir, &package_key(&m), &group).unwrap_err();
+    assert!(err.message.contains("cfg-gated"), "{}", err.message);
 }
