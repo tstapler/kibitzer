@@ -1,4 +1,4 @@
-//! `bulk-fetch-linear-scan-rust` (opt-in): Rust sibling of `go-bulk-fetch-linear-scan`. A
+//! `bulk-fetch-linear-scan-rust`: Rust sibling of `go-bulk-fetch-linear-scan`. A
 //! `list*`/`get_all*`/`find_all*`/`fetch_all*`/`load_all*` result searched for one element that
 //! matches a function parameter. Backtest: docs/bulk-fetch-linear-scan-rust-false-positives.md.
 
@@ -55,8 +55,8 @@ impl Checker for BulkFetchLinearScanRustChecker {
                         check: NAME,
                         symbol: &format!("`{fetch}`"),
                         line,
-                        problem: "everything is fetched, then searched for one match",
-                        fix: "query by that key, or index the collection in a `HashMap`",
+                        problem: "a bulk result is searched linearly for one match",
+                        fix: "if a keyed lookup exists, query by that key; otherwise (data already in memory) ignore with `kibitzer:ignore`",
                     }),
                 });
             }
@@ -70,10 +70,18 @@ inventory::submit! {
     crate::checker::CheckerFactory(|| vec![Box::new(BulkFetchLinearScanRustChecker)])
 }
 
+/// Name segments after the prefix that mark a conversion or filesystem listing, not a fetch
+/// (`list_to_vec`, `list_from_iter`, `list_dir`).
+const NON_FETCH_SEGMENTS: &[&str] = &["to", "into", "as", "from", "dir", "dirs"];
+
 fn is_bulk_name(name: &str) -> bool {
     BULK_PREFIXES.iter().any(|p| {
-        name.strip_prefix(p)
-            .is_some_and(|rest| rest.is_empty() || rest.starts_with('_'))
+        name.strip_prefix(p).is_some_and(|rest| {
+            rest.is_empty()
+                || rest
+                    .strip_prefix('_')
+                    .is_some_and(|r| !r.split('_').any(|seg| NON_FETCH_SEGMENTS.contains(&seg)))
+        })
     })
 }
 
@@ -101,7 +109,7 @@ fn bulk_source<'a>(
                 }
                 if !matches!(
                     name,
-                    "unwrap" | "expect" | "iter" | "into_iter" | "filter" | "context"
+                    "unwrap" | "expect" | "ok" | "iter" | "into_iter" | "filter" | "context"
                 ) || func.kind() != "field_expression"
                 {
                     return None;
@@ -221,13 +229,23 @@ fn scan_function<'a>(func: Node, source: &'a str) -> Option<(usize, &'a str)> {
         match n.kind() {
             "function_item" => return false,
             "let_declaration" => {
-                if let (Some(pattern), Some(value)) = (
-                    n.child_by_field_name("pattern"),
-                    n.child_by_field_name("value"),
-                ) && pattern.kind() == "identifier"
-                    && let Some(fetch) = bulk_source(value, source, &[])
-                {
-                    scan.bulk_vars.push((text(pattern, source), fetch));
+                // A rebind shadows the earlier fetch unless it is a pure adapter of it.
+                let rebound = n
+                    .child_by_field_name("value")
+                    .and_then(|v| bulk_source(v, source, &scan.bulk_vars));
+                if let Some(pattern) = n.child_by_field_name("pattern") {
+                    walk_preorder(pattern, &mut |p| {
+                        if p.kind() == "identifier" {
+                            let name = text(p, source);
+                            scan.bulk_vars.retain(|(v, _)| *v != name);
+                        }
+                        true
+                    });
+                    if pattern.kind() == "identifier"
+                        && let Some(fetch) = rebound
+                    {
+                        scan.bulk_vars.push((text(pattern, source), fetch));
+                    }
                 }
             }
             "call_expression" => found = found.or_else(|| scan.find_call(n)),
@@ -255,6 +273,24 @@ mod tests {
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].line, 3);
         assert!(found[0].message.contains("`list_users`"));
+    }
+
+    #[test]
+    fn bulk_fetch_rust_respects_shadowing() {
+        for src in [
+            "fn f(id: u64) { let x = list_users(); let x = other(); x.iter().find(|u| u.id == id); }",
+            "fn f(id: u64) { let x = list_users(); let x = x.len_things(); x.iter().find(|u| u.id == id); }",
+            "fn f(id: u64) { let x = list_users(); let (x, y) = pair(); x.iter().find(|u| u.id == id); }",
+        ] {
+            assert!(run(src).is_empty(), "{src}");
+        }
+        for src in [
+            "fn f(id: u64) { let x = list_users(); let x = x.unwrap(); x.iter().find(|u| u.id == id); }",
+            "fn f(id: u64) { let x = list_users(); let x = x.into_iter(); x.find(|u| u.id == id); }",
+            "fn f(id: u64) { let (a, b) = pair(); let x = list_users(); x.iter().find(|u| u.id == id); }",
+        ] {
+            assert_eq!(run(src).len(), 1, "{src}");
+        }
     }
 
     #[test]
@@ -299,6 +335,39 @@ mod tests {
         ] {
             assert!(run(src).is_empty(), "{src}");
         }
+    }
+
+    #[test]
+    fn bulk_fetch_rust_is_silent_on_conversion_and_directory_listing_names() {
+        for name in [
+            "list_to_vec",
+            "list_into_map",
+            "list_as_slice",
+            "list_from_iter",
+            "list_dir",
+        ] {
+            let src =
+                format!("fn f(id: u64) {{ let x = {name}(); x.iter().find(|u| u.id == id); }}");
+            assert!(run(&src).is_empty(), "{src}");
+        }
+        assert_eq!(
+            run("fn f(id: u64) { let x = list_users_by_org(); x.iter().find(|u| u.id == id); }")
+                .len(),
+            1
+        );
+    }
+
+    #[test]
+    fn bulk_fetch_rust_sees_through_ok() {
+        let src = "async fn f(id: u64) -> Option<U> {\n    let xs = fetch_all_items().await.ok()?;\n    xs.iter().position(|i| i.id == id)\n}";
+        assert_eq!(run(src).len(), 1);
+    }
+
+    #[test]
+    fn bulk_fetch_rust_message_hedges_the_fix() {
+        let m = &run("fn f(id: u64) { list_u().iter().find(|u| u.id == id); }")[0].message;
+        assert!(m.contains("if a keyed lookup exists"), "{m}");
+        assert!(!m.contains("everything is fetched"), "{m}");
     }
 
     #[test]
