@@ -199,6 +199,8 @@ fn collect_usage<'t>(
             let Some(body) = func.child_by_field_name("body") else {
                 continue;
             };
+            // One consumer per (function, trait): union the methods across its parameters.
+            let mut per_fn: HashMap<&str, HashSet<String>> = HashMap::new();
             for (param, trait_names) in trait_typed_params(*func, &source) {
                 let Some(calls) = calls_on_param(body, &source, &param) else {
                     continue;
@@ -210,9 +212,12 @@ fn collect_usage<'t>(
                     if let Some(t) = resolve(&by_name, &all_traits, bare, &pkg_prefix)
                         && let Some(used) = methods_reached(&calls, t)
                     {
-                        usage.entry(t.id.as_str()).or_default().push(used);
+                        per_fn.entry(t.id.as_str()).or_default().extend(used);
                     }
                 }
+            }
+            for (id, used) in per_fn {
+                usage.entry(id).or_default().push(used.len());
             }
         }
     }
@@ -221,16 +226,17 @@ fn collect_usage<'t>(
 
 /// How many of `t`'s required methods a consumer is taken to need; `None` when it neither
 /// calls a method nor forwards the parameter (an unused or merely stored handle says nothing).
-fn methods_reached(calls: &ParamCalls, t: &TraitCandidate) -> Option<usize> {
+fn methods_reached(calls: &ParamCalls, t: &TraitCandidate) -> Option<HashSet<String>> {
     if calls.forwarded || calls.methods.iter().any(|m| t.provided.contains(m)) {
-        return Some(t.required.len());
+        return Some(t.required.clone());
     }
-    let used = calls
+    let used: HashSet<String> = calls
         .methods
         .iter()
         .filter(|m| t.required.contains(*m))
-        .count();
-    (used > 0).then_some(used)
+        .cloned()
+        .collect();
+    (!used.is_empty()).then_some(used)
 }
 
 /// Ids of every Rust trait by name, candidates or not: a same-named small trait makes a
@@ -747,6 +753,25 @@ mod tests {
     fn check_should_Fire_When_ConsumersNameTheLocalTraitByCratePath() {
         let fns = "pub fn a(s: &dyn crate::Store) { s.get(); }\npub fn b(s: &dyn crate::Store) { s.put(1); }\npub fn c(s: &dyn self::Store) { s.flush(); }\n";
         assert_eq!(run(&format!("{FAT}{fns}")).len(), 1);
+    }
+
+    #[test]
+    fn check_should_StaySilent_When_OneFunctionTakesTheTraitInSeveralParameters() {
+        let src = format!(
+            "{FAT}pub fn one(x: &dyn Store, y: &dyn Store, z: &dyn Store) {{ x.get(); y.put(1); z.flush(); }}\n"
+        );
+        assert!(run(&src).is_empty());
+    }
+
+    #[test]
+    fn check_should_StaySilent_When_UnionAcrossParametersExceedsHalf() {
+        let f = |n: &str| {
+            format!(
+                "pub fn {n}(x: &dyn Store, y: &dyn Store) {{ x.get(); x.put(1); y.delete(); y.list(); }}\n"
+            )
+        };
+        let src = format!("{FAT}{}{}{}", f("a"), f("b"), f("c"));
+        assert!(run(&src).is_empty());
     }
 
     #[test]
