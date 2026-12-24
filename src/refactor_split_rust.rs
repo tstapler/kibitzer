@@ -138,6 +138,8 @@ fn text<'a>(node: Node, src: &'a str) -> &'a str {
 struct Idents {
     items: BTreeSet<String>,
     members: BTreeSet<String>,
+    /// Names after a `.`: method calls and field accesses, never definitions.
+    calls: BTreeSet<String>,
 }
 
 fn collect_idents(node: Node, src: &str, out: &mut Idents) {
@@ -151,6 +153,7 @@ fn collect_idents(node: Node, src: &str, out: &mut Idents) {
         }
         RustKind::FieldIdentifier | RustKind::ShorthandFieldIdentifier => {
             out.members.insert(text(node, src).to_string());
+            out.calls.insert(text(node, src).to_string());
         }
         _ => {
             if node.kind() == "string_literal" {
@@ -708,6 +711,9 @@ struct Plan {
     descendant: BTreeSet<String>,
     /// (from part, to part) -> sorted symbol names `from` uses from `to`.
     deps: BTreeMap<(usize, usize), BTreeSet<String>>,
+    /// `deps` without edges that exist only because a method name matched a trait's (a guess,
+    /// and a module cycle is not a compile error): the cycle check and its message use these.
+    cycle_deps: BTreeMap<(usize, usize), BTreeSet<String>>,
 }
 
 fn analyze(parsed: &Parsed, partition: &[PartitionGroup]) -> Result<Plan, RefactorError> {
@@ -795,6 +801,7 @@ fn analyze(parsed: &Parsed, partition: &[PartitionGroup]) -> Result<Plan, Refact
     let mut defined = vec![BTreeSet::new(); parts];
     let mut mentions = vec![BTreeSet::new(); parts];
     let mut member_mentions = vec![BTreeSet::new(); parts];
+    let mut call_mentions = vec![BTreeSet::new(); parts];
     for (p, idxs) in members.iter().enumerate() {
         for &i in idxs {
             let it = &parsed.items[i];
@@ -803,13 +810,17 @@ fn analyze(parsed: &Parsed, partition: &[PartitionGroup]) -> Result<Plan, Refact
             }
             mentions[p].extend(it.idents.items.iter().cloned());
             member_mentions[p].extend(it.idents.members.iter().cloned());
+            call_mentions[p].extend(it.idents.calls.iter().cloned());
         }
     }
     defined[partition.len()].extend(parsed.loose_defined.iter().cloned());
     mentions[partition.len()].extend(parsed.loose_idents.items.iter().cloned());
     member_mentions[partition.len()].extend(parsed.loose_idents.members.iter().cloned());
+    call_mentions[partition.len()].extend(parsed.loose_idents.calls.iter().cloned());
+    let hard_mentions = mentions.clone();
     // A method call never names its trait, yet needs the trait in scope: treat calling a trait's
-    // method from another part as mentioning the trait (over-approximates on shared method names).
+    // method from another part as mentioning the trait. Name-only, so it over-approximates;
+    // those guessed edges are kept out of `cycle_deps`.
     for (tp, idxs) in members.iter().enumerate() {
         for &i in idxs {
             let it = &parsed.items[i];
@@ -817,21 +828,26 @@ fn analyze(parsed: &Parsed, partition: &[PartitionGroup]) -> Result<Plan, Refact
                 continue;
             };
             for p in (0..parts).filter(|p| *p != tp) {
-                if !member_mentions[p].is_disjoint(&it.trait_members) {
+                if !call_mentions[p].is_disjoint(&it.trait_members) {
                     mentions[p].insert(tn.clone());
                 }
             }
         }
     }
-    let mut deps: BTreeMap<(usize, usize), BTreeSet<String>> = BTreeMap::new();
-    for (from, mentioned) in mentions.iter().enumerate() {
-        for (to, names) in defined.iter().enumerate().filter(|(to, _)| *to != from) {
-            let used: BTreeSet<String> = names.intersection(mentioned).cloned().collect();
-            if !used.is_empty() {
-                deps.insert((from, to), used);
+    let dep_map = |mentions: &[BTreeSet<String>]| {
+        let mut deps: BTreeMap<(usize, usize), BTreeSet<String>> = BTreeMap::new();
+        for (from, mentioned) in mentions.iter().enumerate() {
+            for (to, names) in defined.iter().enumerate().filter(|(to, _)| *to != from) {
+                let used: BTreeSet<String> = names.intersection(mentioned).cloned().collect();
+                if !used.is_empty() {
+                    deps.insert((from, to), used);
+                }
             }
         }
-    }
+        deps
+    };
+    let deps = dep_map(&mentions);
+    let cycle_deps = dep_map(&hard_mentions);
     Ok(Plan {
         members,
         defined,
@@ -839,6 +855,7 @@ fn analyze(parsed: &Parsed, partition: &[PartitionGroup]) -> Result<Plan, Refact
         member_mentions,
         descendant: BTreeSet::new(),
         deps,
+        cycle_deps,
     })
 }
 
@@ -886,7 +903,7 @@ fn cycles(plan: &Plan, partition: &[PartitionGroup], package: &str) -> Vec<Vec<S
     };
     let mut graph = ImportGraph::default();
     graph.nodes.extend((0..=partition.len()).map(key));
-    for (from, to) in plan.deps.keys() {
+    for (from, to) in plan.cycle_deps.keys() {
         graph.edges.push(ImportEdge {
             from: key(*from),
             to: key(*to),
@@ -966,9 +983,9 @@ pub fn simulate(
 
 fn describe_cycles(plan: &Plan, partition: &[PartitionGroup], n: usize) -> String {
     let mut parts = vec![];
-    for ((from, to), used) in &plan.deps {
+    for ((from, to), used) in &plan.cycle_deps {
         if from < to
-            && let Some(back) = plan.deps.get(&(*to, *from))
+            && let Some(back) = plan.cycle_deps.get(&(*to, *from))
         {
             parts.push(format!(
                 "{} uses {:?} from {}, which uses {:?} back",

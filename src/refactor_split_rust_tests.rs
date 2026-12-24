@@ -1,6 +1,6 @@
 use super::*;
 use crate::arch_model::{ModelCache, load_cached_model};
-use crate::refactor_split::{apply, plan_split, revert, simulate_split, verify};
+use crate::refactor_split::{RefactorPlan, apply, plan_split, revert, simulate_split, verify};
 use std::collections::BTreeMap;
 use std::process::Command;
 use std::sync::Arc;
@@ -828,4 +828,31 @@ fn names_in_attribute_strings_count_as_references() {
     assert!(s.idents.items.contains("w") && s.idents.items.contains("m"));
     let d = parsed_item(&p, "d");
     assert!(!d.idents.items.contains("w"));
+}
+
+fn plan_with(util: &str, symbol: &str) -> Result<RefactorPlan, RefactorError> {
+    let dir = fixture();
+    std::fs::write(dir.join("src/util.rs"), util).unwrap();
+    std::fs::write(dir.join("src/main.rs"), "mod util;\n\nfn main() {}\n").unwrap();
+    run_git(&dir, &["commit", "-qam", "custom"]);
+    let m = model(&dir);
+    let group = vec![PartitionGroup {
+        name: "grp".into(),
+        symbols: vec![symbol.into()],
+    }];
+    plan_split(&m, &dir, &package_key(&m), &group)
+}
+
+#[test]
+fn inherent_method_definition_does_not_mention_a_same_named_trait() {
+    let util = "pub trait V {\n    fn name(&self) -> u8;\n}\n\npub struct S;\n\nimpl S {\n    pub fn name(&self) -> u8 {\n        1\n    }\n}\n\npub fn g() -> u8 {\n    S.name()\n}\n";
+    let p = plan_with(util, "S");
+    assert!(p.is_ok(), "{:?}", p.err().map(|e| e.message));
+}
+
+#[test]
+fn method_call_on_a_foreign_type_does_not_create_a_cycle_with_a_same_named_trait() {
+    let util = "pub trait Sized2 {\n    fn len(&self) -> usize {\n        helper()\n    }\n}\n\nfn helper() -> usize {\n    0\n}\n\npub fn g() -> usize {\n    vec![1u8].len()\n}\n";
+    let p = plan_with(util, "Sized2");
+    assert!(p.is_ok(), "{:?}", p.err().map(|e| e.message));
 }
