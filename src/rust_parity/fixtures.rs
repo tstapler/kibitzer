@@ -49,6 +49,7 @@ pub(super) static RUST_FIXTURES: &[(&str, Fixture)] = &[
     ("extract-superclass-rust", extract_superclass_rust),
     ("god-class", god_class),
     ("feature-envy-rust", feature_envy_rust),
+    ("remove-setting-method-rust", remove_setting_method_rust),
 ];
 
 const SUM_BODY: &str = "    let mut total = 0u64;\n    for item in items.iter() {\n        if item.enabled {\n            total += item.weight as u64;\n        }\n    }\n    total\n";
@@ -613,4 +614,11 @@ fn god_class() -> usize {
         "pub struct Other {{ pub a: u8, pub b: u8, pub c: u8, pub d: u8, pub e: u8, pub f: u8 }}\npub struct G {{ a: u8, b: u8, c: u8, d: u8 }}\nimpl G {{\n{methods}}}\n"
     );
     model_check("god-class", &src)
+}
+
+fn remove_setting_method_rust() -> usize {
+    model_check(
+        "remove-setting-method-rust",
+        "pub struct C { n: String }\nimpl C {\n    fn set_n(&mut self, v: String) { self.n = v; }\n    pub fn new(n: String) -> Self {\n        let mut c = C { n: String::new() };\n        c.set_n(n);\n        c\n    }\n}\n",
+    )
 }

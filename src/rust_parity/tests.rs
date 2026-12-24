@@ -571,7 +571,6 @@ fn deferred_rows_should_BeFlaggedUnapproved_When_OwnerHasNotApprovedThem() {
         "isp-fat-interface",
         "single-call-site-delegation",
         "remove-middle-man",
-        "remove-setting-method",
         "affected",
     ] {
         let (_, r) = all_rows().find(|(_, r)| r.name == name).expect(name);
