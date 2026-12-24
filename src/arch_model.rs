@@ -559,9 +559,10 @@ pub fn build_model_timed(
 
 /// The package half of `caller_id`'s `"{package_path}::{name}"` / `"{package_path}::
 /// {parent}.{name}"` shape (`symbol_extract::build_id`'s own format) — used to prefer a
-/// same-package resolution match over a global one.
+/// same-package resolution match over a global one. Splits at the LAST `::` because a Rust
+/// package path is itself `::`-separated (`app::sub`); a type parent never contains `::`.
 fn caller_package(caller_id: &str) -> &str {
-    caller_id.split_once("::").map_or("", |(pkg, _)| pkg)
+    caller_id.rsplit_once("::").map_or("", |(pkg, _)| pkg)
 }
 
 /// Looks up `name` in a `SymbolNode.name -> [(package, id)]` index, preferring an
@@ -1876,6 +1877,13 @@ mod tests {
         assert_eq!(model.import_edges.len(), 1);
         assert_eq!(model.import_edges[0].from, "app/domain");
         assert_eq!(model.import_edges[0].to, "app/handlers");
+    }
+
+    #[test]
+    fn caller_package_keeps_nested_module_path() {
+        assert_eq!(caller_package("app::sub::g"), "app::sub");
+        assert_eq!(caller_package("app::sub::Ty.method"), "app::sub");
+        assert_eq!(caller_package("pkg::Foo"), "pkg");
     }
 
     #[test]

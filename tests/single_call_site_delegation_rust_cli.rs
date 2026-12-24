@@ -65,3 +65,23 @@ fn disabled_list_turns_the_check_off() {
     let output = run(&dir);
     assert!(!output.contains(FINDING), "{output}");
 }
+
+#[test]
+fn nested_module_call_does_not_count_for_a_same_named_root_function() {
+    // `sub::g` calls its own module's `helper`; the root `helper` has no real caller.
+    let dir = crate_dir(
+        "scsd-rust-nested-module",
+        "mod sub;\nfn helper(x: u8) -> u8 {\n    inner(x)\n}\nfn inner(x: u8) -> u8 {\n    x + 1\n}\npub fn go(x: u8) -> u8 {\n    inner(x) + sub::g(x)\n}\n",
+    );
+    std::fs::create_dir_all(dir.join("src/sub")).unwrap();
+    std::fs::write(
+        dir.join("src/sub/mod.rs"),
+        "fn helper(x: u8) -> u8 {\n    x * 2\n}\npub fn g(x: u8) -> u8 {\n    helper(x)\n}\n",
+    )
+    .unwrap();
+    let output = run(&dir);
+    assert!(
+        !output.contains("src/lib.rs:2: [single-call-site"),
+        "{output}"
+    );
+}

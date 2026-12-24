@@ -206,6 +206,10 @@ justified by these examples.
   whole change set (not a controlled A/B). stapler-squad was not re-measured: it is a live repo and
   the pre-change binary hung on it.
 
+### 2026-12-23 — PR 255 review — nested Rust modules and scoped model checks
+
+A call from `app::sub::g` resolved against package `app` (the caller package was split at the first `::`), so a same-named root `helper` gained a phantom call site and `sub::helper` lost its real one. The split is now at the last `::`. Separately, a scoped model-based check (`**/*.rs`) no longer builds the whole-repo model when no file in the batch matches its scope. Ripgrep (110 `.rs` files): 0 findings before and after.
+
 ## Not logged here
 
 Harness/corpus artifacts, not checker bugs: gitignored `stapler-squad/.claude/worktrees/` copies
