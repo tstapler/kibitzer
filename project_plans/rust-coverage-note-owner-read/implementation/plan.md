@@ -79,7 +79,8 @@ Add at the end of "## Notes wording", just before "## How to suppress":
 Current output differs from the round notes above (checked 2026-12-24, `kibitzer 0.1.34`, on a
 copy of ripgrep `crates/core/main.rs`). A note over 320 characters (`MAX_NOTE_CHARS`) drops
 enabled opt-in names first (`DETAIL_LEVELS` in `src/rust_coverage.rs`), so these runs printed a
-count with no check name or outcome: `enabled opt-in: 1` with `rust-error-context` enabled (319
+count with no check name or outcome (the idle run also lost the ran-check and new-default
+names): `enabled opt-in: 1` with `rust-error-context` enabled (319
 characters), and `enabled but idle: 1` with `layering` enabled and no layers (225; only the
 `hint:` line names `layering`). A default run printed 300 characters, not 246. The named forms
 under [Where the notes appear](#where-the-notes-appear) and [Status legend](#status-legend) apply
@@ -140,6 +141,8 @@ never filled in by an agent):
   not poll.
 - Quote the reply verbatim, with each prompt as the owner saw it (the Task 1.9f P3 names
   `ignored-error-rust`, which is not a check name).
+- A relayed or paraphrased answer is not the owner's. A partial reply records only the prompts
+  answered. Note that P3 as sent names `rust-error-context`, a deviation from the Task 1.9f script.
 - Label the met/not-met judgement as the agent's reading against the criterion.
 - Run `/backlog/done-N` only for a passing answer. On a failing answer, record it, leave the
   criterion unmet and ask the owner whether to change the wording.
@@ -196,6 +199,8 @@ gate is not merged as done.
 - Open the PR as a draft. Its `Fixes https://github.com/tstapler/kibitzer/issues/213` line would
   close the issue on merge, so keep it a draft and state at the top that AC0-AC4 are unmet while
   the owner has not answered.
+- Run sdd:6-verify, then `/backlog/review`, then `/backlog/status`. If the owner never replies,
+  the end state is: doc and comment fixed, AC0-AC4 unmet and reported as blocked, PR draft.
 
 ---
 

@@ -21,14 +21,14 @@ Downstream effects (the first was fixed by commit `a47f69b`):
 - `docs/rust-parity.md` records "No separate P1-P4 answers were recorded" — an ambiguous
   closure that does not confirm the pass criteria were met.
 
-The fix is light: run the formatter on a real Rust file, answer P1-P4, record the answers,
-and remove the PROVISIONAL marker. If any answer fails the pass criteria the wording
+The fix is light: run the formatter on a real Rust file, have the owner answer P1-P4, record
+their words, and remove the PROVISIONAL marker. If any answer fails the pass criteria the wording
 constants need updating; the pin tests in `wording_pins.rs` then enforce the update.
 
 ## Success Metrics
 
 - `docs/rust-parity.md` "Notes wording" section includes the owner's explicit P1-P4
-  answers (or a "pass / no revision needed" record per prompt) with the 2026-12-24 date.
+  answers, verbatim, with the 2026-12-24 date (or the real reply date, reported as a mismatch).
 - `src/rust_parity/wording_pins.rs` module-level doc comment no longer says "PROVISIONAL"
   or "owner read pending".
 - All existing tests still pass (`cargo test`).
@@ -40,7 +40,8 @@ constants need updating; the pin tests in `wording_pins.rs` then enforce the upd
 
 ### In Scope
 - Run `kibitzer run` on a real Rust file to capture formatter output.
-- Answer P1-P4 against the pass criteria, record answers in `docs/rust-parity.md`.
+- Record the owner's own P1-P4 answers in `docs/rust-parity.md` and judge them against the pass
+  criteria. No agent writes an answer, and a relayed or partial reply leaves its criteria unmet.
 - Remove the PROVISIONAL / "owner read pending" language from `wording_pins.rs`.
 - If P1-P4 reveals a wording problem: update the string constants and pin tests.
 

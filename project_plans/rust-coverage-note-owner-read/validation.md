@@ -1,3 +1,6 @@
+> **Superseded** by `implementation/`. Do not follow this file: it predates the owner-only rule for
+> P1-P4.
+
 # Validation: rust-coverage-note-owner-read
 
 **Date**: 2026-12-24
