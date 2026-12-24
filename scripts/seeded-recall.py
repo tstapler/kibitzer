@@ -51,6 +51,11 @@ def load_cases(root, only_checker=None):
             raise SystemExit(f"{meta}: missing {missing}")
         if spec["expect"] not in EXPECTS or spec["mode"] not in MODES:
             raise SystemExit(f"{meta}: expect must be one of {EXPECTS}, mode one of {MODES}")
+        for key in ("target", "twin_of", "checker"):
+            if key in spec and not isinstance(spec[key], str):
+                raise SystemExit(f"{meta}: {key} must be a string")
+        if "/" in spec.get("twin_of", "") or spec.get("twin_of") in (".", ".."):
+            raise SystemExit(f"{meta}: twin_of must be a case id, not a path")
         target = spec["target"]
         if Path(target).is_absolute() or ".." in Path(target).parts or target.startswith("-"):
             raise SystemExit(f"{meta}: target {target!r} must be a relative path inside the case dir")
@@ -78,7 +83,7 @@ def load_cases(root, only_checker=None):
     return cases
 
 
-TAG_RE = re.compile(r"\[([^\]]+)\]")
+TAG_RE = re.compile(r"^(?:.+?:\d+: )?\[([^\]]+)\]")
 MISSING_CHECKER_RE = re.compile(r"no (?:architecture )?checker named")
 TIMEOUT_SECONDS = 120
 
@@ -187,8 +192,29 @@ def cmd_run(args):
     return 1 if failed_bar else 0
 
 
+def syntax_problem(spec):
+    """Parse the case's target with the language toolchain, where we have one (Go, Python)."""
+    target = spec["dir"] / spec["target"]
+    if spec["mode"] != "native" or not target.is_file():
+        return None
+    if target.suffix == ".go" and shutil.which("gofmt"):
+        done = subprocess.run(["gofmt", "-e", str(target)], capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        return done.stderr.strip()[:200] or None if done.returncode else None
+    if target.suffix == ".py":
+        done = subprocess.run([sys.executable, "-I", "-c", "import ast,sys; ast.parse(open(sys.argv[1]).read())", str(target)],
+                              capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        return done.stderr.strip().splitlines()[-1][:200] if done.returncode else None
+    return None
+
+
 def cmd_validate(args):
     cases = load_cases(args.cases)
+    if args.syntax:
+        problems = [(spec["id"], issue) for spec in cases if (issue := syntax_problem(spec))]
+        for case_id, issue in problems:
+            print(f"SYNTAX {case_id}: {issue}", file=sys.stderr)
+        if problems:
+            return 2
     fire = sum(spec["expect"] == "fire" for spec in cases)
     print(f"{len(cases)} cases valid ({fire} fire, {len(cases) - fire} quiet)")
     return 0
@@ -223,6 +249,8 @@ def main(argv=None):
     run.set_defaults(fn=cmd_run)
     validate = sub.add_parser("validate", help="check case.json files only; runs no checker")
     validate.add_argument("--cases", default=str(Path(__file__).resolve().parent.parent / "testdata/seeded-recall/cases"))
+    validate.add_argument("--syntax", action="store_true",
+                          help="also parse each Go and Python target; a checker exits 0 silently on a file it cannot parse")
     validate.set_defaults(fn=cmd_validate)
     ppv = sub.add_parser("ppv", help="PPV at assumed smell prevalences (a model, not a measurement)")
     ppv.add_argument("--recall", type=float, required=True)

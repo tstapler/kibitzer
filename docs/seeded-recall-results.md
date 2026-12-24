@@ -14,7 +14,8 @@ Pooling checkers is only a headline; read the per-checker table.
 
 ## Recall per checker
 
-6 positives per checker (4-5 for some), so each interval is wide (6/6 is 61%-100%; 0/6 is 0%-39%).
+Most checkers have 5-6 positives (the `syntax-rules` rows pool 20 or 59), so most intervals are wide (6/6 is
+61%-100%; 0/6 is 0%-39%).
 "Default" means the checker is in `default_checks()`; opt-in checkers are off in a stock install, so their
 recall does not describe default behaviour.
 
@@ -81,27 +82,31 @@ The 173 misses are before exclusions; 12 of them are in excluded cases, leaving 
 The native-checker analyst labelled `duplicate-code-cross-file` and `split-loop-go` as both B and D; they are
 counted once, as B.
 
-B is not all "false-positive tuning". Roughly 100 of the 140 cite a threshold or rule the checker's docs
-tie to corpus false positives (for example `push-down-field`'s unexported-only rule, where an early build was
-12 of 12 false, and `feature-envy` skipping method-less record types, a rule whose documented false-positive
-rate was still 81% on the corpus build and at least 93.75% held out,
-`project_plans/feature-envy-detection/decisions/validation.md`). About 34 do not: `go-file-size`'s 500-line cap
-is a style-guide number; `unreachable-code` has no control-flow analysis (a scope limit); `pull-up-method`
-drops one-line bodies (its corpus rate is 0 of 21); `extract-superclass` borrows its 4-method floor from
-another check; `remove-middle-man`'s 0.8 ratio came from a backlog item; and `god-class` and
-`go-package-focus` implement a different smell (a God Class metric, type-graph focus) than the function-grab-bag
-and Large Class cases the authors wrote. Corpus false-positive rates are not uniformly high either:
-`god-class` is 1 of 4 and `push-down-field` 4 of 20 on their documented builds.
+B is not all "false-positive tuning". Many cite a threshold or rule that the checker's docs tie to corpus
+false positives: `push-down-field` is unexported-only (an early build was 12 of 12 false, 4 of 20 on the
+documented build), and `feature-envy` skips method-less record types, a rule whose documented false-positive
+rate was still 81% on the corpus build and at least 93.75% held out
+(`project_plans/feature-envy-detection/decisions/validation.md`). The analyst reports show about 29 misses
+that do not: `go-file-size`'s 500-line cap is a style-guide number; `unreachable-code` has no control-flow
+analysis (a scope limit); `pull-up-method` drops one-line bodies (corpus rate 0 of 21); `extract-superclass`
+borrows its 4-method floor from another check; `remove-middle-man`'s 0.8 ratio came from a backlog item;
+and `god-class` and `go-package-focus` implement a different smell (a God Class metric, type-graph focus)
+than the function-grab-bag and Large Class cases the authors wrote. The split of the 140 into
+FP-driven and not is not tabulated in the reports, so no total is given for it. Corpus false-positive rates
+are not uniformly high: `god-class` is 1 of 4 on its documented build.
 
 Two readings the table hides:
 
 - `replace-magic-literal` fires only on a literal repeated 3+ times, so recall on the catalog's definition
   ("any unexplained literal") is about zero by contract; the suite cannot say whether that is right.
 - `go-error-context` caught only its two "subtle" cases and missed the blatant and moderate ones: it needs two
-  or more `%w` wraps in the file, so the severity labels run opposite to detectability.
-- `duplicate-code` needs 3 occurrences. Cases 01 and 02 have three copies and fire; the four misses have two.
+  or more `%w` wraps in the file (or no more bare returns than wraps), so the severity labels run opposite to
+  detectability.
+- `duplicate-code` needs 3 occurrences. Cases 01 and 02 have three copies and fire; three of the four misses have two, and the fourth renames
+  identifiers, which neither the exact-text nor the literal-only fuzzy check matches.
   `duplicate-code-cross-file` (0/6) is not a clean measurement: the harness gives it one target file per call,
-  and the analyst found it quiet with two files and firing with a third copy. Treat that row as unmeasured.
+  and the analyst found it quiet with two files and firing with a third copy. Treat that row, including its
+  "twins quiet" cell, as unmeasured.
 
 The 18 class-C items worth acting on (the analyst rewrote the case until it fired for the starred ones):
 
@@ -135,3 +140,10 @@ Not applicable on Go: `pull-up-constructor-body` never fires on Go by documented
 - Authors are one model; many cases within a checker are template-variations. Treat the table as a first
   measurement. The next step that most improves it is injecting smells into real corpus code (not written
   by the author) and replaying transcript edits (`kibitzer check backtest`).
+
+## Known limits of the harness
+
+- A checker exits 0 with no output on a file it cannot parse, so a broken case would look like a miss (or a
+  clean twin). `seeded-recall.py validate --syntax` parses the Go and Python targets (all 724 cases pass);
+  the TypeScript, Java, Kotlin and Rust cases were checked by their authors with the local toolchain only.
+- `run` drops a case whose checker errored from the table and exits 2; the exit code, not the table, carries that.

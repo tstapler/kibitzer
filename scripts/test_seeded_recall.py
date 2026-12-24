@@ -151,7 +151,7 @@ class RunCaseTests(unittest.TestCase):
 
     def test_a_finding_line_starting_with_error_is_still_a_finding(self):
         with tempfile.TemporaryDirectory() as tmp:
-            rules, error = recall.run_case(fake_binary(tmp, "echo 'Error: x [r] y'; exit 1\n"), self._spec(tmp))
+            rules, error = recall.run_case(fake_binary(tmp, "echo 'a.go:1: [r] Error: x'; exit 1\n"), self._spec(tmp))
             self.assertEqual((rules, error), (["r"], None))
 
     def test_a_hung_checker_times_out_as_an_error(self):
@@ -259,6 +259,54 @@ class ValidateTests(unittest.TestCase):
             add_case(tmp, "c__x__01")
             add_case(tmp, "c__x__01-clean", expect="quiet", twin_of="c__x__01")
             self.assertEqual(len(recall.load_cases(tmp)), 2)
+
+
+class SyntaxAndTagTests(unittest.TestCase):
+    def test_a_tag_in_the_message_body_is_not_the_rule(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            spec = {"checker": "c", "mode": "native", "target": "a.go", "dir": Path(tmp), "expect": "fire"}
+            for line, rule in (("a.go:3: [deep-nesting] uses m[0] here", "deep-nesting"),
+                               ("a.go:3: uses m[0] here, no tag", "c"),
+                               ("[pkg] 9 methods", "pkg")):
+                binary = fake_binary(tmp, f"echo '{line}'; exit 1\n")
+                self.assertEqual(recall.run_case(binary, spec)[0], [rule], line)
+
+    def test_validate_syntax_flags_unparseable_go_and_python(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            good = add_case(tmp, "c__x__01")
+            (good / "a.go").write_text("package a\n\nfunc f() {}\n")
+            bad = add_case(tmp, "c__x__02")
+            (bad / "a.go").write_text("package a\n\nfunc f( {\n")
+            self.assertEqual(recall.main(["validate", "--cases", tmp]), 0)
+            self.assertEqual(recall.main(["validate", "--cases", tmp, "--syntax"]), 2)
+            py = add_case(Path(tmp) / "py", "c__y__01", target="a.py")
+            (py / "a.py").write_text("def f(:\n")
+            self.assertEqual(recall.main(["validate", "--cases", str(Path(tmp) / "py"), "--syntax"]), 2)
+
+    def test_a_relative_binary_path_still_works_from_the_case_dir(self):
+        import os
+        with tempfile.TemporaryDirectory() as tmp:
+            cases = Path(tmp) / "cases"
+            add_case(cases, "c__x__01")
+            fake_binary(tmp, 'echo "a.go:1: [r] m"; exit 1\n')
+            old = os.getcwd()
+            os.chdir(tmp)
+            try:
+                self.assertEqual(recall.main(["run", "--bin", "./fake-kibitzer", "--cases", str(cases)]), 0)
+            finally:
+                os.chdir(old)
+
+    def test_non_string_fields_and_path_twins_are_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            add_case(Path(tmp) / "a", "c__x__01", target=5)
+            with self.assertRaises(SystemExit):
+                recall.load_cases(Path(tmp) / "a")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "sub"
+            add_case(root, "c__x__01")
+            add_case(root, "c__x__01-clean", expect="quiet", twin_of="../sub/c__x__01")  # resolves to a real case
+            with self.assertRaises(SystemExit):
+                recall.load_cases(root)
 
 
 class PpvTests(unittest.TestCase):
