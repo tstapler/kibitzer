@@ -3,6 +3,7 @@
 Snapshot of `master` at [`074038d`](https://github.com/tstapler/kibitzer/commit/074038d69e28992090d28028d3a05018343b4123).
 [`roadmap.md`](roadmap.md) holds the user journeys; this page says what to do next and how to prove it worked.
 No issue, PR or code was changed to produce it.
+[#268](https://github.com/tstapler/kibitzer/pull/268) (smell injection) merged as `4464081` while this was being written.
 
 **VERIFIED** means the cited file, issue, PR or log was opened, or the command run, for this page.
 It does not mean the underlying measurement was re-run. **INFERRED** means reasoned from those sources.
@@ -26,17 +27,18 @@ Causes are from the CI job logs and `gh pr view`. VERIFIED.
 
 | PR | Blocker |
 |---|---|
-| [#268](https://github.com/tstapler/kibitzer/pull/268) smell injection | Not a draft; its `test` check was still pending when last looked. Its body still says "about 90%" for five rules and "0/190"; the [branch doc](https://github.com/tstapler/kibitzer/blob/40e20b3/docs/smell-injection.md) says 100% and 0/188. Update the body before merging |
 | [#265](https://github.com/tstapler/kibitzer/pull/265) lost-error-cause-rust | Conflicting; CI fails a clippy lint that #270 fixed on `master`, so rebase |
 | [#269](https://github.com/tstapler/kibitzer/pull/269) package-size-rust | Same as #265. Its doc also says "v0.1.34", which was released without it |
 | [#267](https://github.com/tstapler/kibitzer/pull/267) pull-up-method-rust | Conflicting |
-| [#266](https://github.com/tstapler/kibitzer/pull/266) god-class | Clippy `disallowed_methods`: `std::env::temp_dir` in `tests/god_class_cli.rs:42` |
+| [#266](https://github.com/tstapler/kibitzer/pull/266) god-class | The temp-dir lint is fixed in `c62e357`; CI was still running when last checked |
 | [#248](https://github.com/tstapler/kibitzer/pull/248) Rust `affected` | A test runs `git commit` with no author identity in CI (`src/affected.rs:1053`) |
 
-Some promotions waive ADR-006's 30-finding bar. One already shipped that way: `feature-envy-rust` is on by
-default in v0.1.34 with [no measured rate](rust-parity.md). Among the drafts, #267 had zero corpus findings
-and #266 three; #265 sampled 27.5% and 32.5% false. Track `report_false_positive` entries, shipped checks
-first (INFERRED recommendation).
+The owner's 2026-12-23 rule drops ADR-006's 30-finding sample for Rust promotions
+([record](rust-parity.md#what-changed)). Several checks shipped under it in v0.1.34, including
+`feature-envy-rust`, `remove-setting-method-rust` and `isp-fat-interface-rust`, with no measured rate;
+`bulk-fetch-linear-scan-rust` is merged and unreleased. Among the drafts, #267 had zero corpus findings and
+#266 three; #265 sampled 27.5% and 32.5% false. Track `report_false_positive` entries, shipped checks first
+(INFERRED recommendation).
 
 ## 3. Decisions that block work
 
@@ -45,7 +47,7 @@ first (INFERRED recommendation).
 | **ADR-004 D-1(a):** stop after Epic 2, or build the resident model with no hook check | Epics 3-4 | [ADR-004](../project_plans/arch-model-incremental/decisions/ADR-004-first-hook-check-chosen-by-early-go-no-go.md) recommends stopping |
 | **PathOrder acceptance:** the merged change reorders export output | Closing SM-4 | [#241 body](https://github.com/tstapler/kibitzer/pull/241), "Needs the owner"; [backtest](arch-model-incremental.md) found order-only differences |
 | **SLO and abort deadline** (300 ms end to end, 200 ms daemon, 500 ms) | Nothing until D-1(a) picks Epics 3-4 | [Numeric gates](arch-model-incremental.md#numeric-gates-story-131): WORKING values, end-to-end latency unmeasured |
-| **G1:** promote the strict `test-no-assertion-go` tier | Test-effectiveness default-on | [Draft](../project_plans/test-effectiveness-critique/decisions/G1-decision.DRAFT.md): 65 of 772 findings strict; preconditions missing |
+| **G1:** promote the strict `test-no-assertion-go` tier | Test-effectiveness default-on, which also needs checker work to emit only that tier | [Draft](../project_plans/test-effectiveness-critique/decisions/G1-decision.DRAFT.md): 65 of 772 findings strict; preconditions missing |
 | **D-S1, D-S2, D-S3:** SCIP spike timing, decoder dependency, opt-in Rust call rows | Confirming the S1-S5 code, which already follows the recommendations | [Decision file](../project_plans/scip-overlay/decisions.md): all three pending as of 2026-12-22 |
 
 D-1(a) is the one to answer first: it also settles whether the SLO values matter.
@@ -71,7 +73,7 @@ D-1(a) is the one to answer first: it also settles whether the SLO values matter
 - **Seeded recall is 189/350 (54%)** with 349/349 clean twins quiet; without exclusions, 189/362 (52%) and
   361/362 ([results](seeded-recall-results.md), kibitzer 0.1.33, one author). VERIFIED.
 - **Injection recall is 100%** on 10 Go `syntax-rules` mutations, with a no-op control at 0/188
-  ([branch doc](https://github.com/tstapler/kibitzer/blob/40e20b3/docs/smell-injection.md), unmerged). These are blatant
+  ([injection doc](https://github.com/tstapler/kibitzer/blob/4464081/docs/smell-injection.md)). These are blatant
   smells, so it is a ceiling, not recall on organic code. VERIFIED.
 
 ## 6. Ranked roadmap
