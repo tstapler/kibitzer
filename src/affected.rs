@@ -627,7 +627,7 @@ pub fn compute_affected_for(
     }
     // A stray `.go` file (an example, a fixture) without a root `go.mod` is not a Go project;
     // it must not send a Rust-only diff down the Go path, which has no seeds for it.
-    let has_go_project = !go_files.is_empty() && repo_tracks_go_mod(&repo_root);
+    let has_go_project = !go_files.is_empty() && repo_tracks_go_mod(&repo_root, &go_files);
     if !has_go_project && !touches_go {
         if lang == AffectedLang::Go {
             return Ok(AffectedResult::Packages(Vec::new()));
@@ -684,13 +684,31 @@ pub fn compute_affected_for(
     Ok(AffectedResult::Packages(affected.into_iter().collect()))
 }
 
-/// Result for a repo with no Go files: only the Cargo crate graph applies.
-/// Whether the repo root is a Go project (`go.mod`/`go.work`). Nested fixture modules
-/// (e.g. `examples/*/go.mod`) don't count; `--lang go` forces the Go path for Go-in-subdir repos.
-fn repo_tracks_go_mod(repo_root: &Path) -> bool {
-    repo_root.join("go.mod").is_file() || repo_root.join("go.work").is_file()
+/// Whether the repo is a Go project: a root `go.mod`/`go.work`, or a nested module (the model
+/// supports Go-in-subdir) that no Cargo manifest encloses. A `go.mod` under a Cargo crate dir is
+/// a fixture/example, so it doesn't count; `--lang go` forces the Go path regardless.
+fn repo_tracks_go_mod(repo_root: &Path, go_files: &[PathBuf]) -> bool {
+    if repo_root.join("go.mod").is_file() || repo_root.join("go.work").is_file() {
+        return true;
+    }
+    let encloses_cargo = |dir: &Path| {
+        dir.ancestors()
+            .take_while(|a| a.starts_with(repo_root))
+            .any(|a| a.join("Cargo.toml").is_file())
+    };
+    go_files.iter().any(|f| {
+        let mut dir = f.parent();
+        while let Some(d) = dir.filter(|d| d.starts_with(repo_root)) {
+            if d.join("go.mod").is_file() {
+                return !encloses_cargo(d);
+            }
+            dir = d.parent();
+        }
+        false
+    })
 }
 
+/// Result for a repo with no Go project: only the Cargo crate graph applies.
 fn rust_only_result(repo_root: &Path, changed: &[ChangedFile]) -> Result<AffectedResult> {
     Ok(
         match crate::affected_rust::affected_crates(repo_root, changed)? {
@@ -1357,5 +1375,27 @@ mod tests {
         repo.commit_all("edit rust");
         let got = packages(compute_affected(&repo.dir, &base, &AffectedConfig::default()).unwrap());
         assert_eq!(got, vec!["solo".to_string()]);
+    }
+
+    #[test]
+    fn auto_with_nested_go_module_and_rust_only_diff_prints_no_crate_names() {
+        let repo = TempGitRepo::new("nested-go-rust-diff");
+        repo.write("server/go.mod", "module example.com/srv\n\ngo 1.21\n");
+        repo.write("server/m.go", "package server\n");
+        repo.write(
+            "cli/Cargo.toml",
+            "[package]\nname = \"cli\"\nversion = \"0.1.0\"\n",
+        );
+        repo.write("cli/src/lib.rs", "pub fn f() {}\n");
+        repo.commit_all("init");
+        let base = repo.head_sha();
+        repo.write("cli/src/lib.rs", "pub fn f() { let _ = 1; }\n");
+        repo.commit_all("edit rust");
+        let cfg = AffectedConfig::default();
+        let got = packages(compute_affected(&repo.dir, &base, &cfg).unwrap());
+        assert!(
+            got.is_empty(),
+            "go test $(...) must not get crate names: {got:?}"
+        );
     }
 }

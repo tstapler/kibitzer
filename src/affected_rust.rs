@@ -131,6 +131,10 @@ pub(crate) fn parse_manifest(text: &str) -> Manifest {
                 && let Some(real) = quoted_value(rest)
             {
                 manifest.ws_renames.insert(dep.clone(), real);
+            } else if let Some(rest) = line.strip_prefix("path")
+                && let Some(path) = quoted_value(rest)
+            {
+                manifest.path_deps.push(path);
             }
             continue;
         }
@@ -182,6 +186,17 @@ pub(crate) fn parse_manifest(text: &str) -> Manifest {
             };
             if let Some(real) = real {
                 manifest.ws_renames.insert(name.to_string(), real);
+            }
+            // A path dep declared only here still makes the target an automatic member.
+            let path = if field == "path" {
+                quoted_value(&format!("={rest}"))
+            } else if field.is_empty() {
+                inline_key_value(rest, "path")
+            } else {
+                None
+            };
+            if let Some(path) = path {
+                manifest.path_deps.push(path);
             }
             continue;
         }
@@ -664,6 +679,32 @@ mod tests {
             .filter_map(|c| c.manifest.package)
             .collect();
         assert_eq!(names, ["root", "a", "extra"]);
+    }
+
+    #[test]
+    fn path_dep_declared_only_in_workspace_dependencies_keeps_nested_crate() {
+        for decl in [
+            "extra = { path = \"vendor/extra\" }",
+            "extra.path = \"vendor/extra\"",
+            "[workspace.dependencies.extra]\npath = \"vendor/extra\"",
+        ] {
+            let ws = if decl.starts_with('[') {
+                format!("[workspace]\nmembers = [\"core\"]\n{decl}\n")
+            } else {
+                format!("[workspace]\nmembers = [\"core\"]\n[workspace.dependencies]\n{decl}\n")
+            };
+            let all = vec![
+                krate("", &ws),
+                krate("core", "[package]\nname = \"core\"\n"),
+                krate("vendor/extra", "[package]\nname = \"extra\"\n"),
+            ];
+            let kept = workspace_members(all);
+            assert_eq!(
+                seed_for(&kept, Path::new("vendor/extra/src/lib.rs"), false),
+                Ok(Some("extra".to_string())),
+                "{decl}"
+            );
+        }
     }
 
     #[test]
