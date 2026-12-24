@@ -85,3 +85,43 @@ fn nested_module_call_does_not_count_for_a_same_named_root_function() {
         "{output}"
     );
 }
+
+#[test]
+fn qualified_macro_call_via_angle_brackets_counts_as_a_second_call_site() {
+    let dir = crate_dir(
+        "scsd-rust-macro-qualified",
+        "struct S;\nimpl S {\n    fn thin(x: i32) -> i32 {\n        Self::g(x)\n    }\n    fn g(x: i32) -> i32 {\n        x + 1\n    }\n}\npub fn r() {\n    println!(\"{}\", <S>::thin(1));\n}\npub fn q() -> i32 {\n    S::thin(2)\n}\npub fn p() {\n    println!(\"{}\", S::<>::thin(3));\n}\n",
+    );
+    let output = run(&dir);
+    assert!(!output.contains("method `thin`"), "{output}");
+}
+
+#[test]
+fn value_use_from_a_child_file_module_suppresses_the_finding() {
+    let dir = crate_dir(
+        "scsd-rust-child-value-use",
+        "fn base(x: u8) -> u8 {\n    x + 1\n}\nfn thin3(x: u8) -> u8 {\n    base(x)\n}\npub fn run3() -> u8 {\n    thin3(1)\n}\npub mod filemod;\n",
+    );
+    std::fs::write(
+        dir.join("src/filemod.rs"),
+        "pub fn g() -> Vec<u8> {\n    vec![1u8].into_iter().map(super::thin3).collect()\n}\n",
+    )
+    .unwrap();
+    let output = run(&dir);
+    assert!(!output.contains("`thin3`"), "{output}");
+}
+
+#[test]
+fn use_as_alias_in_a_child_file_module_suppresses_the_finding() {
+    let dir = crate_dir(
+        "scsd-rust-child-use-as",
+        "fn base(x: u8) -> u8 {\n    x + 1\n}\nfn thin(x: u8) -> u8 {\n    base(x)\n}\npub fn run() -> u8 {\n    thin(1)\n}\npub mod filemod;\n",
+    );
+    std::fs::write(
+        dir.join("src/filemod.rs"),
+        "use super::thin as t;\npub fn g() -> u8 {\n    t(2)\n}\n",
+    )
+    .unwrap();
+    let output = run(&dir);
+    assert!(!output.contains("`thin`"), "{output}");
+}

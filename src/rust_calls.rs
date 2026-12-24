@@ -154,18 +154,43 @@ fn scan_tokens(tree: Node, source: &str, out: &mut Vec<(String, usize, usize)>) 
         let prev = i.checked_sub(1).map(|p| text(kids[p], source));
         let callee = match prev {
             Some(".") => format!("_.{name}"),
-            Some("::") => {
-                let qualifier = i.checked_sub(2).map(|p| text(kids[p], source));
-                match qualifier {
-                    Some(q) if starts_upper(q) => format!("{q}.{name}"),
-                    _ => name.to_string(),
-                }
-            }
+            Some("::") => match macro_qualifier(&kids, i - 1, source) {
+                Some(q) if starts_upper(q) => format!("{q}.{name}"),
+                _ => name.to_string(),
+            },
             _ => name.to_string(),
         };
         let pos = tok.start_position();
         out.push((callee, pos.row + 1, pos.column));
     }
+}
+
+/// The type token before the `::` at `kids[colons]`, looking through `<S>`, `<S as T>` and
+/// `S::<T>` (a `>` there closes a generic group rather than naming the qualifier).
+fn macro_qualifier<'a>(kids: &[Node], colons: usize, source: &'a str) -> Option<&'a str> {
+    let tok = |i: usize| text(kids[i], source);
+    let last = colons.checked_sub(1)?;
+    if !tok(last).starts_with('>') {
+        return Some(tok(last));
+    }
+    let mut depth = 0usize;
+    for j in (0..=last).rev() {
+        let t = tok(j);
+        if t.chars().all(|c| c == '>') {
+            depth += t.len();
+        } else if t.chars().all(|c| c == '<') {
+            depth = depth.saturating_sub(t.len());
+            if depth == 0 {
+                // `S::<T>::f` qualifies by what precedes `::<`; `<S>::f` by what follows `<`.
+                return if j >= 2 && tok(j - 1) == "::" {
+                    Some(tok(j - 2))
+                } else {
+                    kids.get(j + 1).map(|_| tok(j + 1))
+                };
+            }
+        }
+    }
+    None
 }
 
 /// Attributes that leave a function an ordinary function; any other (`#[no_mangle]`, `#[test]`,

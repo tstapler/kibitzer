@@ -139,6 +139,8 @@ A default `kibitzer run` on ripgrep took 13 s against 12 s before.
 - A function referenced only from another crate's `#[path]`/`include!` or a build script is not seen
   as having a second caller.
 - Two `#[cfg]` variants of one fn share a name, so neither resolves and neither is flagged.
+- Rust value uses and `use .. as` aliases in a descendant file module (`super::thin`) now suppress the
+  finding; a macro call qualified as `<S>::f` or `S::<T>::f` counts as a `S.f` call site.
 
 ## Log
 
