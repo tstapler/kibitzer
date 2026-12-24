@@ -68,6 +68,83 @@ fn layout_error(file: &Path) -> Option<&'static str> {
     None
 }
 
+/// Why `file`'s `mod` declaration (or any ancestor's) sits under a `cfg`: `cargo check` on the
+/// default feature set and host target never compiles such a module, so verification would pass
+/// vacuously. Textual scan of the parent files; `None` when no gate is found.
+fn cfg_gate_error(repo: &Path, file: &Path) -> Option<String> {
+    let has_inner_cfg = |p: &Path| {
+        std::fs::read_to_string(repo.join(p))
+            .is_ok_and(|t| t.lines().any(|l| l.trim_start().starts_with("#![cfg(")))
+    };
+    if has_inner_cfg(file) {
+        return Some(format!(
+            "{} has an inner #![cfg(..)] attribute; cargo check would not compile it, so the split cannot be verified",
+            file.display()
+        ));
+    }
+    let mut current = file.to_path_buf();
+    loop {
+        let stem = current.file_stem()?.to_str()?.to_string();
+        let dir = current.parent()?.to_path_buf();
+        let (name, parents): (String, Vec<PathBuf>) = if matches!(stem.as_str(), "mod") {
+            let name = dir.file_name()?.to_str()?.to_string();
+            let up = dir.parent()?.to_path_buf();
+            (
+                name,
+                vec![up.join("mod.rs"), up.join("lib.rs"), up.join("main.rs")],
+            )
+        } else if matches!(stem.as_str(), "lib" | "main") {
+            return None;
+        } else {
+            (
+                stem,
+                vec![
+                    dir.with_extension("rs"),
+                    dir.join("mod.rs"),
+                    dir.join("lib.rs"),
+                    dir.join("main.rs"),
+                ],
+            )
+        };
+        let found = parents.into_iter().find_map(|p| {
+            let t = std::fs::read_to_string(repo.join(&p)).ok()?;
+            declaration_gate(&t, &name).map(|g| (p, g))
+        });
+        let (parent, gated) = found?;
+        if gated {
+            return Some(format!(
+                "module `{name}` is declared under a cfg-gated `mod` in {}; cargo check would not compile it, so the split cannot be verified",
+                parent.display()
+            ));
+        }
+        current = parent;
+    }
+}
+
+/// `Some(gated)` when `text` declares `mod name;`; `gated` when a `#[cfg..]` attribute precedes it.
+fn declaration_gate(text: &str, name: &str) -> Option<bool> {
+    let lines: Vec<&str> = text.lines().map(str::trim).collect();
+    let idx = lines.iter().position(|l| {
+        let l = l.strip_prefix("pub").map_or(*l, |r| {
+            let r = r.trim_start();
+            if r.starts_with('(') {
+                r.split_once(')').map_or(r, |x| x.1).trim_start()
+            } else {
+                r
+            }
+        });
+        l.strip_prefix("mod ")
+            .and_then(|r| r.trim_end().strip_suffix(';'))
+            .is_some_and(|n| n.trim() == name)
+    })?;
+    let gated = lines[..idx]
+        .iter()
+        .rev()
+        .take_while(|l| l.starts_with("#["))
+        .any(|l| l.starts_with("#[cfg"));
+    Some(gated)
+}
+
 fn fail<T>(code: &'static str, message: impl Into<String>) -> Result<T, RefactorError> {
     Err(RefactorError {
         code,
@@ -578,7 +655,7 @@ fn parse(source: String) -> Result<Parsed, RefactorError> {
                 continue;
             }
             _ => {
-                if kind == RustKind::MacroInvocation {
+                if kind == RustKind::MacroInvocation || node.kind() == "foreign_mod_item" {
                     macro_defined_names(node, src, &mut loose_defined);
                 }
                 collect_idents(node, src, &mut loose_idents);
@@ -1062,6 +1139,9 @@ pub fn plan_edits(
     partition: &[PartitionGroup],
 ) -> Result<RustSplit, RefactorError> {
     if let Some(why) = layout_error(file.strip_prefix(repo).unwrap_or(file)) {
+        return fail("unsupported_module", why);
+    }
+    if let Some(why) = cfg_gate_error(repo, file.strip_prefix(repo).unwrap_or(file)) {
         return fail("unsupported_module", why);
     }
     let parsed = read_module(repo, file)?;

@@ -540,6 +540,38 @@ fn names_from_inline_mods_and_macros_are_imported_by_moved_items() {
 }
 
 #[test]
+fn extern_block_names_are_imported_by_moved_items() {
+    if Command::new("cargo").arg("--version").output().is_err() {
+        return;
+    }
+    let child = split_compiles(
+        "extern \"C\" {\n    fn abs(x: i32) -> i32;\n}\n\npub fn s() -> i32 {\n    unsafe { abs(-1) }\n}\n",
+        "mod util;\n\nfn main() {\n    let _ = util::s();\n}\n",
+        "s",
+    );
+    assert!(child.contains("abs"), "{child}");
+}
+
+#[test]
+fn module_declared_under_a_cfg_gate_is_refused() {
+    let dir = fixture();
+    std::fs::write(dir.join("src/util.rs"), "pub struct S;\n").unwrap();
+    std::fs::write(
+        dir.join("src/main.rs"),
+        "#[cfg(feature = \"nope\")]\nmod util;\n\nfn main() {}\n",
+    )
+    .unwrap();
+    run_git(&dir, &["commit", "-qam", "gated"]);
+    let m = model(&dir);
+    let group = vec![PartitionGroup {
+        name: "grp".into(),
+        symbols: vec!["S".into()],
+    }];
+    let err = plan_split(&m, &dir, &package_key(&m), &group).unwrap_err();
+    assert!(err.message.contains("cfg-gated"), "{}", err.message);
+}
+
+#[test]
 fn self_and_super_paths_in_moved_bodies_are_rebased() {
     if Command::new("cargo").arg("--version").output().is_err() {
         return;

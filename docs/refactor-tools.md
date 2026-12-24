@@ -178,7 +178,8 @@ References are found by identifier name, not type resolution, so a local variabl
 moved name can add a spurious dependency; a mutual dependency is reported as
 `violations_introduced` with the symbols involved. `cargo check --all-targets` against the
 nearest `Cargo.toml` is the verification step, so `apply_split_refactor` rolls back a split that
-does not compile.
+does not compile. It builds default features for the host target only, so a module behind a
+`cfg`-gated `mod` is refused at plan time instead of being verified vacuously.
 
 Refusals specific to Rust (`plan_split_refactor` reports `infeasible` with the reason):
 
@@ -188,6 +189,7 @@ Refusals specific to Rust (`plan_split_refactor` reports `infeasible` with the r
 | group name is a Rust keyword or not `[a-z_][a-z0-9_]*` | `must match` |
 | group name equals an existing item, `mod` or `use` name | `collides` |
 | moved item carries a `cfg` attribute | `cfg attribute` |
+| the module (or an ancestor) is declared under a `#[cfg]`-gated `mod`, or has an inner `#![cfg]` | `cfg-gated` |
 | moved item is `pub(super)`, `pub(self)` or `pub(in ..)` | `changes meaning in a child module` |
 | two parts reference each other | `new module cycle` |
 | module is not under a crate's `src/`, or is a `src/bin/<name>.rs` root | `only modules under` / `binary root` |
