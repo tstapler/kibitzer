@@ -49,6 +49,20 @@ constants need updating; the pin tests in `wording_pins.rs` then enforce the upd
 - Changes to the P1-P4 prompts or pass criteria themselves.
 - Cutting a release.
 
+## Open Questions
+
+Only the owner can answer these; no agent may answer them on the owner's behalf. They were
+sent as owner-action request `e9a8c4f1-c27c-40e7-ba26-b47a3e01c226` on 2026-12-24, with the real
+output in the backlog item's activity log. AC1-AC4 stay unmet until answered or waived.
+
+- OQ1 (P1): Is this file clean of design smells?
+- OQ2 (P2): What would you do to get more coverage?
+- OQ3 (P3): You enabled `rust-error-context` and see no findings from it: is it working?
+  (The original `ignored-error-rust` is not a check name.)
+- OQ4 (P4): One finding looks wrong: what do you do?
+- OQ5: The note prints `enabled opt-in: 1` with no check name or outcome. Fix the wording
+  first, or accept it?
+
 ## Constraints
 
 - Do not modify source code except `wording_pins.rs` module comment and (if wording
