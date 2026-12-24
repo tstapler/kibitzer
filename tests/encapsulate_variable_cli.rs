@@ -83,3 +83,36 @@ fn same_package_write_is_not_reported() {
     assert_eq!(output.matches(FINDING).count(), 1, "{output}");
     assert!(!output.contains("use.go"), "{output}");
 }
+
+fn rust_crate(label: &str, other_body: &str) -> PathBuf {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(label);
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(dir.join("Cargo.toml"), "[package]\nname = \"app\"\n").unwrap();
+    std::fs::write(dir.join("src/lib.rs"), "mod account;\nmod other;\n").unwrap();
+    std::fs::write(
+        dir.join("src/account.rs"),
+        "pub struct Account {\n    pub balance: i64,\n}\n\nimpl Account {\n    pub fn deposit(&mut self, n: i64) {\n        self.balance += n;\n    }\n}\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("src/other.rs"), other_body).unwrap();
+    dir
+}
+
+#[test]
+fn rust_cross_module_write_is_reported_by_default_and_ignorable() {
+    let write =
+        "use crate::account::Account;\n\npub fn reset(a: &mut Account) {\n    a.balance = 0;\n}\n";
+    let output = run(&rust_crate("ev-rust-flagged", write));
+    assert!(output.contains(FINDING), "{output}");
+    assert!(output.contains("other.rs"), "{output}");
+
+    let ignored = "use crate::account::Account;\n\npub fn reset(a: &mut Account) {\n    // kibitzer:ignore encapsulate-variable -- reset is the owner's reset path\n    a.balance = 0;\n}\n";
+    let output = run(&rust_crate("ev-rust-ignored", ignored));
+    assert!(!output.contains(FINDING), "{output}");
+
+    let idiomatic =
+        "use crate::account::Account;\n\npub fn top_up(a: &mut Account) {\n    a.deposit(5);\n}\n";
+    let output = run(&rust_crate("ev-rust-idiomatic", idiomatic));
+    assert!(!output.contains(FINDING), "{output}");
+}

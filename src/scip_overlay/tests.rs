@@ -125,7 +125,12 @@ fn should_attribute_each_call_on_one_line_when_rust_index_covers_it() {
 #[test]
 fn should_change_nothing_when_artifact_is_missing_or_empty() {
     let repo = Repo::new(&[("lib.rs", RUST)]);
-    assert!(repo.model().call_edges.is_empty());
+    assert!(
+        repo.model()
+            .call_edges
+            .iter()
+            .all(|e| e.source != EdgeSource::Scip)
+    );
     let (overlay, warnings) = Overlay::load(&repo.dir, &[repo.dir.join("index.scip")], &repo.files);
     assert!(overlay.is_none());
     assert!(warnings[0].contains("skipping"), "{warnings:?}");

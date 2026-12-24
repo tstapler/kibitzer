@@ -1244,6 +1244,15 @@ pub(crate) fn model_for_import_checker(
     build_arch_model_for_check(repo_root, files, checker.needs_private_symbols()).map(Some)
 }
 
+/// True when `check` has a scope and none of `files` falls in it, so a model-based checker
+/// has nothing it could report on and building the whole-repo model would be wasted work.
+fn no_file_in_scope(check: &Check, repo_root: &Path, files: &[PathBuf]) -> bool {
+    !check.scope.is_empty()
+        && !files
+            .iter()
+            .any(|f| matches_scope(&relativize(repo_root, f), &check.scope))
+}
+
 /// Whole-repo checks see every file; honor the check's `scope` by dropping findings that lie
 /// wholly in files it excludes. A finding survives when its anchor file or any related file
 /// is in scope; one with no file is repo-level and always kept.
@@ -1320,6 +1329,7 @@ pub fn run_architecture_check_with(
             let found = checker.check(&graph, arch_config, model.as_ref());
             retain_in_scope(found, check, repo_root)
         }
+        AnyArchitectureChecker::Model(_) if no_file_in_scope(check, repo_root, files) => Vec::new(),
         AnyArchitectureChecker::Model(checker) => {
             let model =
                 match build_arch_model_for_check(repo_root, files, checker.needs_private_symbols())
@@ -1976,3 +1986,48 @@ mod post_pass_pipeline_tests;
 
 #[cfg(test)]
 mod scope_retention_tests;
+
+#[cfg(test)]
+mod scope_gate_tests {
+    use super::*;
+
+    fn scoped(scope: &[&str]) -> Check {
+        Check {
+            name: "c".into(),
+            command: None,
+            checker: None,
+            architecture_checker: Some("single-call-site-delegation-rust".into()),
+            severity: crate::config::Severity::Advisory,
+            scope: scope.iter().map(|s| s.to_string()).collect(),
+            triggers: vec![],
+            message: None,
+            output_format: None,
+            options: None,
+        }
+    }
+
+    #[test]
+    fn no_file_in_scope_only_when_scoped_and_nothing_matches() {
+        let root = Path::new("/repo");
+        let go = vec![PathBuf::from("/repo/main.go")];
+        let mixed = vec![PathBuf::from("/repo/main.go"), PathBuf::from("/repo/a.rs")];
+        assert!(no_file_in_scope(&scoped(&["**/*.rs"]), root, &go));
+        assert!(!no_file_in_scope(&scoped(&["**/*.rs"]), root, &mixed));
+        assert!(!no_file_in_scope(&scoped(&[]), root, &go));
+    }
+
+    #[test]
+    fn scoped_model_check_on_a_repo_without_matching_files_passes() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("main.go"), "package main\n").unwrap();
+        let files = vec![dir.path().join("main.go")];
+        let r = run_architecture_check(
+            &scoped(&["**/*.rs"]),
+            dir.path(),
+            &files,
+            &crate::config::ArchitectureConfig::default(),
+        )
+        .unwrap();
+        assert!(r.passed);
+    }
+}

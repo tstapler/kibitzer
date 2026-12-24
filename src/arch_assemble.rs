@@ -227,17 +227,34 @@ pub(crate) fn assemble(
     model
 }
 
-/// Bare names are package-scoped evidence, not resolved invocation edges.
+/// Bare names are package-scoped evidence, not resolved invocation edges. A Rust private fn is
+/// visible to descendant modules (`foo::bar` sees `foo`), so their value uses count too.
 fn mark_used_as_value(
     packages: &mut BTreeMap<String, PackageNode>,
     value_names: &HashMap<String, HashSet<String>>,
 ) {
+    let mut with_descendants: HashMap<&str, HashSet<&str>> = HashMap::new();
+    for (path, names) in value_names {
+        let ancestors = path.match_indices("::").map(|(at, _)| &path[..at]);
+        for key in ancestors.chain(std::iter::once(path.as_str())) {
+            with_descendants
+                .entry(key)
+                .or_default()
+                .extend(names.iter().map(String::as_str));
+        }
+    }
     for (path, package) in packages {
+        let is_rust = |s: &SymbolNode| s.file.extension().is_some_and(|e| e == "rs");
         for symbol in &mut package.symbols {
+            let names = if is_rust(symbol) {
+                with_descendants.get(path.as_str())
+            } else {
+                None
+            };
+            let own = value_names.get(path);
             symbol.used_as_value = matches!(symbol.kind, SymbolKind::Function | SymbolKind::Method)
-                && value_names
-                    .get(path)
-                    .is_some_and(|names| names.contains(&symbol.name));
+                && (own.is_some_and(|n| n.contains(&symbol.name))
+                    || names.is_some_and(|n| n.contains(symbol.name.as_str())));
         }
     }
 }

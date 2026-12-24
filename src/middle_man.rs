@@ -3,13 +3,16 @@
 //! (`SymbolNode::delegation_field`) happens upstream in `symbol_extract.rs`, since
 //! `ArchModel` drops source/AST after the initial scan.
 //!
-//! Go and TS/JS only (`symbol_extract::call_graph_supports`). Skipped on purpose, as likely
+//! `remove-middle-man` covers Go and TS/JS (`symbol_extract::call_graph_supports`);
+//! `remove-middle-man-rust` covers `.rs` files with the same thresholds and counts only inherent
+//! `&self`/`self` methods (trait-impl methods are forced by the trait, associated fns have no
+//! receiver to forward). Skipped on purpose, as likely
 //! intentional delegation: types under `MIDDLE_MAN_MIN_METHODS` methods, `*Adapter`/`*Wrapper`/
 //! `*Proxy`/`*Decorator` types, test files, and types with an `implements` edge (Go's
 //! structural satisfaction is not tracked). Evidence: `project_plans/remove-middle-man/decisions/validation.md`.
 
-use std::collections::{BTreeMap, HashSet};
-use std::path::Path;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::{Path, PathBuf};
 
 use crate::arch_model::{ArchModel, PackageNode, SymbolKind, SymbolNode, TypeRelationKind};
 use crate::architecture_checks::{ArchFinding, ArchModelChecker};
@@ -28,6 +31,13 @@ pub(crate) fn is_intentional_delegation_type(name: &str) -> bool {
 }
 
 pub struct MiddleManChecker;
+pub struct MiddleManRustChecker;
+
+const RUST_NAME: &str = "remove-middle-man-rust";
+
+fn is_rust_file(path: &Path) -> bool {
+    path.extension().is_some_and(|e| e == "rs")
+}
 
 impl ArchModelChecker for MiddleManChecker {
     fn name(&self) -> &str {
@@ -47,11 +57,112 @@ impl ArchModelChecker for MiddleManChecker {
         let mut findings: Vec<ArchFinding> = model
             .packages
             .values()
-            .flat_map(|pkg| findings_for_package(pkg, &model.repo_root, &implementers))
+            .flat_map(|pkg| {
+                findings_for_package(pkg, &model.repo_root, "remove-middle-man", |sym| {
+                    !is_rust_file(&sym.file) && !implements_declared_interface(sym, &implementers)
+                })
+            })
             .collect();
         findings.sort_by(|a, b| (&a.file, a.line).cmp(&(&b.file, b.line)));
         findings
     }
+}
+
+impl ArchModelChecker for MiddleManRustChecker {
+    fn name(&self) -> &str {
+        RUST_NAME
+    }
+
+    fn needs_private_symbols(&self) -> bool {
+        true
+    }
+
+    fn check(&self, model: &ArchModel, _config: &ArchitectureConfig) -> Vec<ArchFinding> {
+        let mut sources = SignatureSources::default();
+        let mut findings: Vec<ArchFinding> = model
+            .packages
+            .values()
+            .flat_map(|pkg| {
+                findings_for_package(pkg, &model.repo_root, RUST_NAME, |sym| {
+                    is_rust_file(&sym.file)
+                        && !sym.in_trait_impl
+                        && !sym.is_test_code
+                        && sources.takes_self(sym)
+                })
+            })
+            .collect();
+        findings.sort_by(|a, b| (&a.file, a.line).cmp(&(&b.file, b.line)));
+        findings
+    }
+}
+
+/// Whether a Rust method declares a `self` receiver. The model keeps no receiver flag, so the
+/// declaration is read back from disk; an unreadable file counts as "has a receiver" so the
+/// method stays in the ratio's denominator.
+#[derive(Default)]
+struct SignatureSources {
+    files: HashMap<PathBuf, Option<String>>,
+}
+
+impl SignatureSources {
+    fn takes_self(&mut self, sym: &SymbolNode) -> bool {
+        let text = self
+            .files
+            .entry(sym.file.clone())
+            .or_insert_with(|| std::fs::read_to_string(&sym.file).ok());
+        match text {
+            Some(text) => declares_self_receiver(text, sym.line, &sym.name),
+            None => true,
+        }
+    }
+}
+
+/// True when the `fn <name>(` that starts at 1-based `line` (or within the next few lines, for
+/// attributes and multi-line headers) opens its parameter list with `self`, `&self`,
+/// `&mut self`, `&'a self` or `mut self`.
+fn declares_self_receiver(source: &str, line: usize, name: &str) -> bool {
+    let window: String = source
+        .lines()
+        .skip(line.saturating_sub(1))
+        .take(8)
+        .collect::<Vec<_>>()
+        .join("\n");
+    let needle = format!("fn {name}");
+    let Some(at) = window.find(&needle) else {
+        return true;
+    };
+    let rest = &window[at + needle.len()..];
+    let Some(open) = param_list_start(rest) else {
+        return true;
+    };
+    let mut params = rest[open..].trim_start();
+    params = params.strip_prefix('&').unwrap_or(params).trim_start();
+    if params.starts_with('\'') {
+        params = params
+            .trim_start_matches('\'')
+            .trim_start_matches(|c: char| c.is_alphanumeric() || c == '_')
+            .trim_start();
+    }
+    params = params.strip_prefix("mut ").unwrap_or(params).trim_start();
+    params
+        .strip_prefix("self")
+        .is_some_and(|after| !after.starts_with(|c: char| c.is_alphanumeric() || c == '_'))
+}
+
+/// Byte offset just past the `(` that opens the parameter list, skipping a `<...>` generics list.
+fn param_list_start(rest: &str) -> Option<usize> {
+    let mut depth = 0usize;
+    let mut prev = ' ';
+    for (i, c) in rest.char_indices() {
+        match c {
+            '<' => depth += 1,
+            '>' if prev != '-' => depth = depth.saturating_sub(1),
+            '(' if depth == 0 => return Some(i + 1),
+            _ => {}
+        }
+        prev = c;
+    }
+    None
 }
 
 /// Ids of types with an `implements` edge (resolved or not).
@@ -67,7 +178,8 @@ pub(crate) fn implementer_type_ids(model: &ArchModel) -> HashSet<&str> {
 fn findings_for_package(
     pkg: &PackageNode,
     repo_root: &Path,
-    implementers: &HashSet<&str>,
+    check: &str,
+    mut counts: impl FnMut(&SymbolNode) -> bool,
 ) -> Vec<ArchFinding> {
     let mut methods_by_parent: BTreeMap<&str, Vec<&SymbolNode>> = BTreeMap::new();
     for sym in &pkg.symbols {
@@ -75,15 +187,25 @@ fn findings_for_package(
             && sym.name != "constructor"
             && !is_test_file(sym.file.strip_prefix(repo_root).unwrap_or(&sym.file))
             && let Some(parent) = &sym.parent
-            && !implements_declared_interface(sym, implementers)
+            && counts(sym)
         {
             methods_by_parent.entry(parent).or_default().push(sym);
         }
     }
 
+    // A package can hold several same-named types (Rust modules share one package), and
+    // `parent` is the bare name, so their methods cannot be told apart; skip rather than merge.
+    let mut type_decls: HashMap<&str, usize> = HashMap::new();
+    for sym in &pkg.symbols {
+        if matches!(sym.kind, SymbolKind::Type | SymbolKind::Interface) {
+            *type_decls.entry(sym.name.as_str()).or_default() += 1;
+        }
+    }
+
     methods_by_parent
         .into_iter()
-        .filter_map(|(type_name, methods)| finding_for_type(&pkg.path, type_name, &methods))
+        .filter(|(type_name, _)| type_decls.get(type_name).is_none_or(|n| *n <= 1))
+        .filter_map(|(type_name, methods)| finding_for_type(check, &pkg.path, type_name, &methods))
         .collect()
 }
 
@@ -100,6 +222,7 @@ pub(crate) fn implements_declared_interface(
 }
 
 fn finding_for_type(
+    check: &str,
     pkg_path: &str,
     type_name: &str,
     methods: &[&SymbolNode],
@@ -135,7 +258,7 @@ fn finding_for_type(
         file: Some(first.file.clone()),
         line: Some(first.line),
         message: format!(
-            "[remove-middle-man] {pkg_path}::{type_name} delegates {}/{total} methods \
+            "[{check}] {pkg_path}::{type_name} delegates {}/{total} methods \
              through field '{field}' — consider removing this middle man and letting \
              callers talk to '{field}' directly (Fowler, Remove Middle Man)",
             delegating.len()
@@ -366,5 +489,183 @@ mod tests {
         let src = "class S {\n  private T inner;\n  void a() { inner.a(); }\n  void b() { inner.b(); }\n  void c() { inner.c(); }\n}\n";
         let model = model_from(vec![("/repo/src/S.java", src)]);
         assert!(findings(&model).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod rust_tests {
+    use super::*;
+    use crate::test_support::TempRepo;
+
+    fn run(src: &str) -> Vec<ArchFinding> {
+        let repo = TempRepo::new(
+            "remove-middle-man-rust",
+            &[
+                ("Cargo.toml", "[package]\nname = \"app\"\n"),
+                ("src/lib.rs", src),
+            ],
+        );
+        repo.run_registry_entry(RUST_NAME, &ArchitectureConfig::default())
+            .expect("check runs")
+    }
+
+    fn facade(ty: &str, methods: &str) -> String {
+        format!(
+            "pub struct Inner;\npub struct {ty} {{ inner: Inner, other: Inner }}\nimpl {ty} {{\n{methods}}}\n"
+        )
+    }
+
+    const THREE: &str = "    pub fn a(&self) -> u8 { self.inner.a() }\n    pub fn b(&mut self) -> u8 { self.inner.b() }\n    pub fn c(&self) -> u8 { self.inner.c() }\n";
+
+    #[test]
+    fn fires_on_a_facade_whose_methods_all_forward_to_one_field() {
+        let found = run(&facade("Facade", THREE));
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(
+            found[0].message.contains("[remove-middle-man-rust] ")
+                && found[0]
+                    .message
+                    .contains("delegates 3/3 methods through field 'inner'"),
+            "{}",
+            found[0].message
+        );
+    }
+
+    #[test]
+    fn silent_for_a_wrapper_over_a_private_std_container() {
+        let vec = "pub struct Stack { items: Vec<u8> }\nimpl Stack {\n    pub fn len(&self) -> usize { self.items.len() }\n    pub fn is_empty(&self) -> bool { self.items.is_empty() }\n    pub fn clear(&mut self) { self.items.clear() }\n}\n";
+        assert!(run(vec).is_empty());
+        let map = "pub struct Reg { m: std::collections::HashMap<String, u8> }\nimpl Reg {\n    pub fn len(&self) -> usize { self.m.len() }\n    pub fn is_empty(&self) -> bool { self.m.is_empty() }\n    pub fn clear(&mut self) { self.m.clear() }\n}\n";
+        assert!(run(map).is_empty());
+    }
+
+    #[test]
+    fn many_forwarding_structs_in_one_file_cost_no_more_than_non_forwarding_ones() {
+        let file = |tail: &str| {
+            let mut src = String::from("pub struct Inner;\n");
+            for i in 0..600 {
+                src.push_str(&format!(
+                    "pub struct S{i} {{ inner: Inner }}\nimpl S{i} {{\n    pub fn a(&self) -> u8 {{ self.inner.a(){tail} }}\n    pub fn b(&self) -> u8 {{ self.inner.b(){tail} }}\n    pub fn c(&self) -> u8 {{ self.inner.c(){tail} }}\n}}\n"
+                ));
+            }
+            src
+        };
+        let timed = |src: &str| {
+            let start = std::time::Instant::now();
+            let found = run(src);
+            (found.len(), start.elapsed())
+        };
+        let (_, baseline) = timed(&file(" + 1"));
+        let (flagged, forwarding) = timed(&file(""));
+        assert_eq!(flagged, 600);
+        // A per-method whole-file AST walk made this 10x+ slower than the baseline.
+        assert!(
+            forwarding < baseline * 3 + std::time::Duration::from_millis(500),
+            "forwarding {forwarding:?} vs baseline {baseline:?}"
+        );
+    }
+
+    #[test]
+    fn fires_through_return_try_and_await_forms() {
+        let methods = "    pub fn a(&self) -> u8 { return self.inner.a(); }\n    pub fn b(&self) -> Result<u8, E> { self.inner.b()? }\n    pub async fn c(&self) -> u8 { self.inner.c().await }\n    pub fn d(&self, x: u8, y: u8) -> u8 { self.inner.d(x, y) }\n";
+        assert_eq!(run(&facade("Facade", methods)).len(), 1);
+    }
+
+    #[test]
+    fn silent_for_a_tuple_newtype_and_for_non_pure_forwards() {
+        let src = "pub struct Inner;\npub struct Meters(Inner);\nimpl Meters {\n    pub fn a(&self) -> u8 { self.0.a() }\n    pub fn b(&self) -> u8 { self.0.b() }\n    pub fn c(&self) -> u8 { self.0.c() }\n}\n";
+        assert!(run(src).is_empty());
+        let impure = "    pub fn a(&self) -> u8 { self.inner.a(1) }\n    pub fn b(&self) -> u8 { self.inner.join(\"b\") }\n    pub fn c(&self, k: u8) -> u8 { self.inner.c(k, self.id) }\n";
+        assert!(run(&facade("Facade", impure)).is_empty());
+    }
+
+    #[test]
+    fn silent_when_methods_do_real_work_beyond_forwarding() {
+        let methods = "    pub fn a(&self) -> u8 { self.inner.a() }\n    pub fn b(&self) -> u8 { self.inner.b() + 1 }\n    pub fn c(&self) -> u8 { let x = self.inner.c(); x * 2 }\n    pub fn d(&self) -> u8 { self.other.d() }\n";
+        assert!(run(&facade("Facade", methods)).is_empty());
+    }
+
+    #[test]
+    fn silent_for_deep_chains_call_chains_and_closures() {
+        let methods = "    pub fn a(&self) -> u8 { self.inner.x.a() }\n    pub fn b(&self) -> u8 { self.inner.get().b() }\n    pub fn c(&self) -> u8 { self.inner.c(|v| v + 1) }\n    pub fn d(&self) -> u8 { helper(self.inner.d()) }\n";
+        assert!(run(&facade("Facade", methods)).is_empty());
+    }
+
+    #[test]
+    fn trait_impl_methods_are_forced_and_do_not_count() {
+        let src = "pub struct Inner;\npub struct W { inner: Inner }\nimpl Iterator for W {\n    type Item = u8;\n    fn next(&mut self) -> Option<u8> { self.inner.next() }\n}\nimpl Read for W {\n    fn read(&mut self) -> u8 { self.inner.read() }\n    fn peek(&mut self) -> u8 { self.inner.peek() }\n}\nimpl W { pub fn a(&self) -> u8 { self.inner.a() } }\n";
+        assert!(run(src).is_empty());
+    }
+
+    #[test]
+    fn associated_fns_without_a_receiver_do_not_dilute_the_ratio() {
+        let methods = format!(
+            "    pub fn new(inner: Inner) -> Self {{ Self {{ inner, other: Inner }} }}\n    pub fn open() -> Self {{ Self::new(Inner) }}\n{THREE}"
+        );
+        assert_eq!(run(&facade("Facade", &methods)).len(), 1);
+    }
+
+    #[test]
+    fn fewer_than_three_methods_or_adapter_names_are_skipped() {
+        let two = "    pub fn a(&self) -> u8 { self.inner.a() }\n    pub fn b(&self) -> u8 { self.inner.b() }\n";
+        assert!(run(&facade("Facade", two)).is_empty());
+        assert!(run(&facade("InnerAdapter", THREE)).is_empty());
+    }
+
+    #[test]
+    fn test_modules_are_not_counted() {
+        let src = "pub struct Inner;\npub struct T { inner: Inner }\n#[cfg(test)]\nmod tests {\n    use super::*;\n    impl T {\n        fn a(&self) -> u8 { self.inner.a() }\n        fn b(&self) -> u8 { self.inner.b() }\n        fn c(&self) -> u8 { self.inner.c() }\n    }\n}\n";
+        assert!(run(src).is_empty());
+    }
+
+    #[test]
+    fn same_named_types_in_different_modules_are_not_merged() {
+        let m = |n: usize| {
+            let body: String = ["a", "b", "c"][..n]
+                .iter()
+                .map(|f| format!("    pub fn {f}(&self) -> u8 {{ self.inner.{f}() }}\n"))
+                .collect();
+            format!("impl Facade {{\n{body}}}\n")
+        };
+        let src = format!(
+            "pub struct Inner;\npub mod a {{\n    use super::Inner;\n    pub struct Facade {{ inner: Inner }}\n    {}}}\npub mod b {{\n    use super::Inner;\n    pub struct Facade {{ inner: Inner }}\n    {}}}\n",
+            m(2),
+            m(1)
+        );
+        let found = run(&src);
+        assert!(found.is_empty(), "{found:?}");
+    }
+
+    #[test]
+    fn go_named_check_leaves_rust_files_to_the_rust_check() {
+        let repo = TempRepo::new(
+            "remove-middle-man-split",
+            &[
+                ("Cargo.toml", "[package]\nname = \"app\"\n"),
+                ("src/lib.rs", &facade("Facade", THREE)),
+            ],
+        );
+        let go_named = repo
+            .run_registry_entry("remove-middle-man", &ArchitectureConfig::default())
+            .expect("check runs");
+        assert!(go_named.is_empty(), "{go_named:?}");
+    }
+
+    #[test]
+    fn receiver_detection_covers_every_self_form_and_rejects_params_named_like_self() {
+        for decl in [
+            "fn f(&self)",
+            "fn f(&mut self)",
+            "fn f(self)",
+            "fn f(mut self)",
+            "fn f(&'a self)",
+            "fn f<T: Fn(u8) -> u8>(&self, t: T)",
+            "fn f(self: Box<Self>)",
+        ] {
+            assert!(declares_self_receiver(decl, 1, "f"), "{decl}");
+        }
+        for decl in ["fn f()", "fn f(selfish: u8)", "fn f(x: &Self)"] {
+            assert!(!declares_self_receiver(decl, 1, "f"), "{decl}");
+        }
     }
 }

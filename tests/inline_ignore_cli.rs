@@ -639,3 +639,35 @@ fn kibitzer_run_should_NotForgeLine_When_FileNameContainsNewline() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+const FAT_TRAIT_RS: &str = "pub trait Store {\n    fn get(&self) -> u8;\n    fn put(&self, v: u8);\n    fn delete(&self);\n    fn list(&self) -> Vec<u8>;\n    fn flush(&self);\n    fn close(&self);\n}\npub fn a(s: &dyn Store) { s.get(); }\npub fn b(s: &dyn Store) { s.put(1); }\npub fn c(s: &dyn Store) { s.flush(); }\n";
+
+fn isp_crate(name: &str, src: &str) -> TestDir {
+    let dir = temp_dir(name);
+    std::fs::write(dir.join("Cargo.toml"), "[package]\nname = \"app\"\n").unwrap();
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(dir.join("src/lib.rs"), src).unwrap();
+    dir
+}
+
+#[test]
+fn kibitzer_run_should_SuppressIspFatInterface_When_IgnoreAboveTrait() {
+    let raw = isp_crate("isp-raw", FAT_TRAIT_RS);
+    assert!(run_with_args(&raw, &[]).contains("isp-fat-interface-rust"));
+    let src =
+        format!("// kibitzer:ignore isp-fat-interface-rust -- wide on purpose\n{FAT_TRAIT_RS}");
+    let covered = isp_crate("isp-ignored", &src);
+    let out = run_with_args(&covered, &[]);
+    assert!(!out.contains("isp-fat-interface-rust:"), "{out}");
+    assert!(out.contains("1 finding suppressed inline"), "{out}");
+}
+
+#[test]
+fn docs_isp_fat_interface_should_NotDenyInlineIgnore_When_Read() {
+    let text =
+        std::fs::read_to_string(repo_file("docs/isp-fat-interface-false-positives.md")).unwrap();
+    assert!(
+        !text.contains("does not apply to whole-repo"),
+        "doc contradicts suppressing-checks.md"
+    );
+}

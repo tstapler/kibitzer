@@ -22,7 +22,9 @@ from __future__ import annotations
 import argparse
 import fnmatch
 import json
+import math
 import os
+import random
 import re
 import subprocess
 import sys
@@ -37,12 +39,22 @@ GITHUB_REMOTE_RE = re.compile(r"github\.com[:/]+(?P<owner>[^/]+)/(?P<repo>[^/]+?
 Key = tuple[str, int, str]
 
 
+SAFE_COMPONENT_RE = re.compile(r"^[\w][\w.-]*$")
+
+
+def _safe_component(value: str, what: str) -> str:
+    """A slug or rule id becomes a path component under TRIAGE_DIR: reject `..`, separators."""
+    if not SAFE_COMPONENT_RE.match(value) or ".." in value:
+        sys.exit(f"invalid {what}: {value!r}")
+    return value
+
+
 def repo_store_dir(repo_slug: str) -> Path:
-    return TRIAGE_DIR / repo_slug
+    return TRIAGE_DIR / _safe_component(repo_slug, "repo slug")
 
 
 def shard_path(repo_slug: str, rule: str) -> Path:
-    return repo_store_dir(repo_slug) / f"{rule}.jsonl"
+    return repo_store_dir(repo_slug) / f"{_safe_component(rule, 'rule id')}.jsonl"
 
 
 def _read_jsonl(path: Path) -> dict[Key, dict]:
@@ -268,6 +280,12 @@ def cmd_run(args: argparse.Namespace) -> None:
         for rec in stale:
             print(f"    {rec['file']}:{rec['line']}: [{rec['rule']}] verdict={rec['verdict']}")
 
+    known_fp = by_verdict.get("false_positive", [])
+    if args.fail_on_known_fp and known_fp:
+        print(f"  REGRESSION: {len(known_fp)} finding(s) triaged as false_positive are still produced")
+        for f in known_fp:
+            print_finding(f)
+        sys.exit(1)
     if new:
         sys.exit(1)
 
@@ -310,6 +328,109 @@ def cmd_list(args: argparse.Namespace) -> None:
         print(f"{rec['file']}:{rec['line']}: [{rec['rule']}] {rec['verdict']}{note}")
 
 
+def clopper_pearson_upper(k: int, n: int, alpha: float = 0.05) -> float:
+    """One-sided exact upper bound on a binomial rate: the p where P(X <= k | p) = alpha."""
+    if n <= 0 or not 0 <= k <= n:
+        raise ValueError(f"need n > 0 and 0 <= k <= n, got k={k}, n={n}")
+    if not 0 < alpha < 1:
+        raise ValueError(f"alpha must be in (0, 1), got {alpha}")
+    if k == n:
+        return 1.0
+
+    def cdf(p: float) -> float:
+        # Log-space terms: math.comb(n, i) * p**i overflows a float for large n.
+        log_p, log_q = math.log(p), math.log1p(-p)
+        return sum(
+            math.exp(
+                math.lgamma(n + 1) - math.lgamma(i + 1) - math.lgamma(n - i + 1)
+                + i * log_p + (n - i) * log_q
+            )
+            for i in range(k + 1)
+        )
+
+    lo, hi = k / n, 1.0
+    for _ in range(100):
+        mid = (lo + hi) / 2
+        if mid <= 0.0 or mid >= 1.0:
+            break
+        if cdf(mid) > alpha:
+            lo = mid
+        else:
+            hi = mid
+    return hi
+
+
+def wilson_upper(k: int, n: int, z: float = 1.96) -> float:
+    """Upper end of the two-sided 95% Wilson interval (the ADR-006 ship rule's statistic)."""
+    if n <= 0:
+        raise ValueError("n must be positive")
+    p = k / n
+    d = 1 + z * z / n
+    centre = p + z * z / (2 * n)
+    half = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n))
+    return (centre + half) / d
+
+
+def gate_counts(slugs: list[str], rule: str | None, borderline: str) -> tuple[int, int, int]:
+    """(false positives, judged n, borderline) pooled over `slugs`. `borderline`
+    (`needs_discussion`) counts as a false positive, a true positive, or is excluded."""
+    fp = judged = borderline_n = 0
+    for slug in slugs:
+        store = load_shard(slug, rule) if rule else load_all(slug)
+        for rec in store.values():
+            verdict = rec["verdict"]
+            if verdict not in VERDICTS:
+                sys.exit(f"{slug}: unknown verdict {verdict!r} at {rec['file']}:{rec['line']}")
+            if verdict == "needs_discussion":
+                borderline_n += 1
+                if borderline == "exclude":
+                    continue
+                fp += borderline == "fp"
+            else:
+                fp += verdict == "false_positive"
+            judged += 1
+    return fp, judged, borderline_n
+
+
+def cmd_gate(args: argparse.Namespace) -> None:
+    fp, n, borderline_n = gate_counts(args.repo_slug, args.rule, args.borderline)
+    scope = ", ".join(args.repo_slug) + (f" [{args.rule}]" if args.rule else "")
+    print(f"=== gate: {scope} ===")
+    if n == 0:
+        print("no triaged findings", file=sys.stderr)
+        sys.exit(2)
+    if args.method == "wilson":
+        upper = wilson_upper(fp, n)
+        label = "two-sided 95% Wilson upper bound"
+    else:
+        upper = clopper_pearson_upper(fp, n, args.alpha)
+        label = f"one-sided {1 - args.alpha:.0%} Clopper-Pearson upper bound"
+    print(f"judged n={n} (borderline {borderline_n} counted as {args.borderline}), false positives={fp}")
+    print(f"FP rate {fp / n:.1%}, {label} {upper:.1%}")
+    ok = n >= args.min_n and upper <= args.max_fp
+    print(f"bar: n >= {args.min_n} and upper bound <= {args.max_fp:.0%} -> {'PASS' if ok else 'FAIL'}")
+    if not ok:
+        sys.exit(1)
+
+
+def cmd_sample(args: argparse.Namespace) -> None:
+    if args.mode == "native" and not args.glob:
+        sys.exit("--glob is required for --mode native")
+    repo_dir = Path(args.repo_dir).expanduser().resolve()
+    findings = run_checker(repo_dir, args.checker, args.glob, args.kibitzer_bin, args.mode)
+    if args.rule:
+        findings = [f for f in findings if f["rule"] == args.rule]
+    store = load_shard(args.repo_slug, args.rule) if args.rule else load_all(args.repo_slug)
+    _, new, _ = diff_against_store(findings, store)
+    # Sort first so the draw depends only on (--seed, the finding set), not checker output order.
+    new.sort(key=lambda f: (f["file"], f["line"], f["rule"]))
+    chosen = random.Random(args.seed).sample(new, min(args.n, len(new)))
+    chosen.sort(key=lambda f: (f["file"], f["line"], f["rule"]))
+    print(f"# {len(chosen)} of {len(new)} untriaged findings, seed={args.seed}", file=sys.stderr)
+    for f in chosen:
+        print(json.dumps(f, sort_keys=True, ensure_ascii=False))
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -328,6 +449,13 @@ def main() -> None:
     p_run.add_argument("--glob", help="e.g. '*.go' — required for --mode native, ignored for architecture")
     p_run.add_argument("--rule", help="filter to one rule id, e.g. flag-argument")
     p_run.add_argument("--show-known", action="store_true", help="also print already-triaged findings")
+    p_run.add_argument(
+        "--fail-on-known-fp",
+        action="store_true",
+        help="regression check: exit 1 if any finding triaged false_positive is still produced "
+        "(a fixed one shows up as STALE; a finding whose line shifted shows as NEW plus STALE, "
+        "so this cannot tell fixed from moved - re-triage after the repo moves)",
+    )
     p_run.add_argument("--kibitzer-bin", default=os.environ.get("KIBITZER_BIN", "kibitzer"))
     p_run.set_defaults(func=cmd_run)
 
@@ -347,6 +475,43 @@ def main() -> None:
     p_list.add_argument("--rule", help="filter to one rule id's shard")
     p_list.add_argument("--verdict", choices=VERDICTS)
     p_list.set_defaults(func=cmd_list)
+
+    p_gate = sub.add_parser(
+        "gate",
+        help="pooled FP rate and one-sided Clopper-Pearson upper bound over triaged findings; "
+        "exit 1 unless n >= --min-n and the bound <= --max-fp",
+    )
+    p_gate.add_argument("--repo-slug", required=True, nargs="+")
+    p_gate.add_argument("--rule", help="filter to one rule id's shard")
+    p_gate.add_argument(
+        "--method",
+        choices=("clopper-pearson", "wilson"),
+        default="clopper-pearson",
+        help="clopper-pearson (+ --max-fp 0.30 --min-n 32) is the write-time go/no-go bar "
+        "(docs/arch-model-incremental.md); wilson (+ --max-fp 0.40 --min-n 30) is the ADR-006 ship rule",
+    )
+    p_gate.add_argument("--max-fp", type=float, default=0.30)
+    p_gate.add_argument("--min-n", type=int, default=32)
+    p_gate.add_argument("--alpha", type=float, default=0.05)
+    p_gate.add_argument(
+        "--borderline",
+        choices=("fp", "tp", "exclude"),
+        default="fp",
+        help="how to count needs_discussion verdicts (default fp: borderline counts against the check)",
+    )
+    p_gate.set_defaults(func=cmd_gate)
+
+    p_sample = sub.add_parser("sample", help="seeded sample of untriaged findings, as JSON lines for a judge")
+    p_sample.add_argument("--repo-slug", required=True)
+    p_sample.add_argument("--repo-dir", required=True)
+    p_sample.add_argument("--checker", required=True)
+    p_sample.add_argument("--mode", choices=("native", "architecture"), default="native")
+    p_sample.add_argument("--glob")
+    p_sample.add_argument("--rule")
+    p_sample.add_argument("--n", type=int, required=True)
+    p_sample.add_argument("--seed", type=int, required=True)
+    p_sample.add_argument("--kibitzer-bin", default=os.environ.get("KIBITZER_BIN", "kibitzer"))
+    p_sample.set_defaults(func=cmd_sample)
 
     args = parser.parse_args()
     try:

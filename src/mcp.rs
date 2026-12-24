@@ -4807,12 +4807,8 @@ mod tests {
                 line_for(&lines, "go-blank-imports")
                     .starts_with("go-blank-imports: Not applicable for Rust (reason: ")
             );
-            let planned = line_for(&lines, "go-encapsulate-variable");
-            assert!(
-                planned.starts_with("go-encapsulate-variable: Planned-unapproved (see #"),
-                "{planned}"
-            );
-            assert!(line_for(&lines, "feature-envy").contains("Planned-unapproved (see #"));
+            // No Planned check row remains (`affected` is a feature row, not a listed check).
+            assert!(lines.iter().all(|l| !l.contains("Planned")), "{lines:?}");
             assert!(
                 lines
                     .iter()

@@ -48,6 +48,15 @@ pub(super) static RUST_FIXTURES: &[(&str, Fixture)] = &[
     ("pull-up-method-rust", pull_up_method_rust),
     ("extract-superclass-rust", extract_superclass_rust),
     ("god-class", god_class),
+    ("isp-fat-interface-rust", isp_fat_interface_rust),
+    ("feature-envy-rust", feature_envy_rust),
+    ("remove-middle-man-rust", remove_middle_man_rust),
+    ("remove-setting-method-rust", remove_setting_method_rust),
+    ("go-encapsulate-variable", encapsulate_variable_rust),
+    (
+        "single-call-site-delegation-rust",
+        single_call_site_delegation_rust,
+    ),
 ];
 
 const SUM_BODY: &str = "    let mut total = 0u64;\n    for item in items.iter() {\n        if item.enabled {\n            total += item.weight as u64;\n        }\n    }\n    total\n";
@@ -595,6 +604,26 @@ fn extract_superclass_rust() -> usize {
     )
 }
 
+fn isp_fat_interface_rust() -> usize {
+    let methods: String = ["a", "b", "c", "d", "e", "f"]
+        .iter()
+        .map(|m| format!("    fn {m}(&self);\n"))
+        .collect();
+    let consumers: String = [("one", "a"), ("two", "b"), ("three", "c")]
+        .iter()
+        .map(|(f, m)| format!("pub fn {f}(s: &dyn Wide) {{ s.{m}(); }}\n"))
+        .collect();
+    model_check(
+        "isp-fat-interface-rust",
+        &format!("pub trait Wide {{\n{methods}}}\n{consumers}"),
+    )
+}
+
+fn feature_envy_rust() -> usize {
+    let src = "pub struct Order { pub qty: u32, pub unit: u32, pub tax: u32, pub fee: u32, pub disc: u32 }\nimpl Order { pub fn total(&self) -> u32 { self.qty } }\npub struct Invoice { pub label: u32 }\nimpl Invoice {\n    pub fn price(&self, o: &Order) -> u32 { self.label + o.qty + o.unit + o.tax + o.fee + o.disc }\n}\n";
+    model_check("feature-envy-rust", src)
+}
+
 fn god_class() -> usize {
     let branches = "if o.a > 0 {} ".repeat(12);
     let methods: String = ["a", "b", "c", "d"]
@@ -607,4 +636,50 @@ fn god_class() -> usize {
         "pub struct Other {{ pub a: u8, pub b: u8, pub c: u8, pub d: u8, pub e: u8, pub f: u8 }}\npub struct G {{ a: u8, b: u8, c: u8, d: u8 }}\nimpl G {{\n{methods}}}\n"
     );
     model_check("god-class", &src)
+}
+
+fn remove_setting_method_rust() -> usize {
+    model_check(
+        "remove-setting-method-rust",
+        "pub struct C { n: String }\nimpl C {\n    fn set_n(&mut self, v: String) { self.n = v; }\n    pub fn new(n: String) -> Self {\n        let mut c = C { n: String::new() };\n        c.set_n(n);\n        c\n    }\n}\n",
+    )
+}
+
+fn remove_middle_man_rust() -> usize {
+    let src = "pub struct Inner;\npub struct Facade { inner: Inner }\nimpl Facade {\n    pub fn a(&self) -> u8 { self.inner.a() }\n    pub fn b(&self) -> u8 { self.inner.b() }\n    pub fn c(&self) -> u8 { self.inner.c() }\n}\n";
+    model_check("remove-middle-man-rust", src)
+}
+
+/// The two-file repo `Reach::ExtractorEmits("cross_module_writes")` and the fixture share.
+pub(super) fn encapsulate_variable_repo() -> TempRepo {
+    TempRepo::new(
+        "rust-parity-encapsulate-variable",
+        &[
+            CARGO,
+            ("src/lib.rs", "mod a;\nmod b;\n"),
+            (
+                "src/a.rs",
+                "pub struct Account { pub balance: i64 }\nimpl Account {\n    pub fn deposit(&mut self, n: i64) { self.balance += n; }\n}\n",
+            ),
+            (
+                "src/b.rs",
+                "use crate::a::Account;\n\npub fn reset(acct: &mut Account) { acct.balance = 0; }\n",
+            ),
+        ],
+    )
+}
+
+fn encapsulate_variable_rust() -> usize {
+    run(
+        &encapsulate_variable_repo(),
+        "encapsulate-variable",
+        &ArchitectureConfig::default(),
+    )
+    .len()
+}
+fn single_call_site_delegation_rust() -> usize {
+    model_check(
+        "single-call-site-delegation-rust",
+        "fn parse_header(raw: &str) -> usize { parse_impl(raw) }\nfn parse_impl(raw: &str) -> usize { raw.len() * 2 }\npub fn run(raw: &str) -> usize { parse_header(raw) }\n",
+    )
 }
