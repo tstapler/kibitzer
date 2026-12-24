@@ -54,7 +54,7 @@ constants need updating; the pin tests in `wording_pins.rs` then enforce the upd
 
 Only the owner can answer these; no agent may answer them on the owner's behalf. They were
 sent as owner-action request `e9a8c4f1-c27c-40e7-ba26-b47a3e01c226` on 2026-12-24, with the real
-output in the backlog item's activity log. AC1-AC4 stay unmet until answered or waived.
+output in the backlog item's activity log. AC1-AC4 stay unmet until answered; a waiver drops them but does not meet them.
 
 - OQ1 (P1): Is this file clean of design smells?
 - OQ2 (P2): What would you do to get more coverage?
