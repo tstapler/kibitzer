@@ -98,6 +98,7 @@ it (`docs/reporting-false-positives.md`).
 - Supertraits and generic arguments are not followed (`trait A: B` counts only A's own methods).
 - A public trait of a library may have many callers outside the repo that this check cannot see;
   it judges in-repo callers only.
+- Cross-crate imports resolve a workspace crate by its directory names and `name =` lines in `Cargo.toml` (`-` mapped to `_`); a crate renamed in a dependent's `[dependencies]` (`package = "..."`) is treated as external.
 - A deliberately wide abstraction boundary (a DOM node, a filesystem handle) can still be
   reported when its callers each use a few methods.
 

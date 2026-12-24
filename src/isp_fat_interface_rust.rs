@@ -249,10 +249,11 @@ fn all_trait_ids(model: &ArchModel) -> HashMap<&str, Vec<&str>> {
     out
 }
 
-/// Module and file-stem names the repo defines, so `use store::Store` is not mistaken for
-/// an external crate.
+/// Module, file-stem and crate names the repo defines, so `use store::Store` or
+/// `use core_lib::Store` is not mistaken for an external crate.
 fn local_path_segments(model: &ArchModel) -> HashSet<String> {
     let mut out: HashSet<String> = ["crate", "self", "super"].map(String::from).into();
+    let mut seen_dirs: HashSet<PathBuf> = HashSet::new();
     for pkg in model.packages.values() {
         out.extend(
             pkg.path
@@ -260,6 +261,22 @@ fn local_path_segments(model: &ArchModel) -> HashSet<String> {
                 .filter(|s| !s.is_empty())
                 .map(String::from),
         );
+        // Cargo turns `-` into `_` in a crate's import name.
+        out.extend(
+            pkg.path
+                .split(['/', '\\'])
+                .filter(|s| s.contains('-'))
+                .map(|s| s.replace('-', "_")),
+        );
+        let mut dir = PathBuf::from(&pkg.path);
+        loop {
+            if seen_dirs.insert(dir.clone()) {
+                out.extend(cargo_crate_names(&model.repo_root.join(&dir)));
+            }
+            if !dir.pop() {
+                break;
+            }
+        }
         for sym in &pkg.symbols {
             if let Some(stem) = sym.file.file_stem().and_then(|s| s.to_str()) {
                 out.insert(stem.to_string());
@@ -267,6 +284,21 @@ fn local_path_segments(model: &ArchModel) -> HashSet<String> {
         }
     }
     out
+}
+
+/// Import names declared by `name = "..."` lines of `dir/Cargo.toml` (package and `[lib]`),
+/// with `-` mapped to `_`; a crate's name can differ from its directory.
+fn cargo_crate_names(dir: &Path) -> Vec<String> {
+    let Ok(manifest) = std::fs::read_to_string(dir.join("Cargo.toml")) else {
+        return Vec::new();
+    };
+    manifest
+        .lines()
+        .filter_map(|l| {
+            let (key, value) = l.split_once('=')?;
+            (key.trim() == "name").then(|| value.trim().trim_matches('"').replace('-', "_"))
+        })
+        .collect()
 }
 
 /// Names `use` declarations bind from a path whose first segment is not local to the repo.
@@ -847,5 +879,29 @@ mod tests {
             .run_registry_entry(CHECK, &ArchitectureConfig::default())
             .expect("check runs");
         assert_eq!(found.len(), 1, "{found:?}");
+    }
+
+    #[test]
+    fn check_should_Fire_When_ConsumerImportsAHyphenatedOrRenamedWorkspaceCrate() {
+        let consumers = "use core_lib::Store;\npub fn a(s: &dyn Store) { s.get(); }\npub fn b(s: &dyn Store) { s.put(1); }\npub fn c(s: &dyn Store) { s.flush(); }\n";
+        for (dir, name) in [("core-lib", "core-lib"), ("shared", "core-lib")] {
+            let lib = format!("crates/{dir}/src/lib.rs");
+            let toml = format!("crates/{dir}/Cargo.toml");
+            let manifest = format!("[package]\nname = \"{name}\"\n");
+            let repo = TempRepo::new(
+                "isp-fat-interface-rust-hyphen",
+                &[
+                    ("Cargo.toml", "[workspace]\nmembers = [\"crates/*\"]\n"),
+                    (&toml, &manifest),
+                    (&lib, FAT),
+                    ("crates/app/Cargo.toml", "[package]\nname = \"app\"\n"),
+                    ("crates/app/src/lib.rs", consumers),
+                ],
+            );
+            let found = repo
+                .run_registry_entry(CHECK, &ArchitectureConfig::default())
+                .expect("check runs");
+            assert_eq!(found.len(), 1, "{dir}: {found:?}");
+        }
     }
 }
