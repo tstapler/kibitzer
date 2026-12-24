@@ -36,7 +36,10 @@ fn go_god() -> String {
 }
 
 fn repo(label: &str, files: &[(&str, String)]) -> PathBuf {
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(label);
+    // Outside the checkout: config discovery walks up, and the checkout's own
+    // `.kibitzer/inspect.json` has an explicit unscoped `god-class` entry that reaches Go.
+    let dir =
+        std::env::temp_dir().join(format!("kibitzer-god-class-{}-{label}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     for (rel, body) in files {
         let path = dir.join(rel);
