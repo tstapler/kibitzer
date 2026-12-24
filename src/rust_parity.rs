@@ -139,6 +139,7 @@ pub static DEFAULT_PARITY: &[ParityRow] = &[
     supported("isp-fat-interface-rust", Reach::ScopeGlob),
     supported("feature-envy-rust", Reach::ScopeGlob),
     supported("remove-middle-man-rust", Reach::ScopeGlob),
+    supported("package-size-rust", Reach::ScopeGlob),
     supported("single-call-site-delegation-rust", Reach::ScopeGlob),
     supported("api-compat-rust", Reach::ScopeGlob),
     other_language("api-compat-go", API_COMPAT_OTHER),
@@ -240,7 +241,7 @@ pub static DEFAULT_PARITY: &[ParityRow] = &[
         "go-file-size",
         "Applies to Go files only; Rust files use `rust-file-size`.",
     ),
-    supported("go-package-size", Reach::OptIn("package-size-rust")).rust("package-size-rust"),
+    supported("go-package-size", Reach::Sibling("package-size-rust")).rust("package-size-rust"),
     supported("parameter-object", Reach::OptIn("parameter-object-rust"))
         .rust("parameter-object-rust"),
     other_language(
@@ -358,7 +359,6 @@ pub static NON_DEFAULT_PARITY: &[ParityRow] = &[
     supported("bulk-fetch-linear-scan-rust", Reach::ScopeGlob),
     supported("table-driven-test-candidate-rust", Reach::ScopeGlob),
     supported("import-cycles", Reach::ExtractorEmits("import_graph")),
-    supported("package-size-rust", Reach::ExtractorEmits("import_graph")),
     supported("instability", Reach::ExtractorEmits("import_graph")),
     supported("layering", Reach::ExtractorEmits("import_graph")),
     supported("coupling", Reach::ExtractorEmits("import_graph")),

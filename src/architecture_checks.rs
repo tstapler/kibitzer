@@ -3061,4 +3061,85 @@ mod package_size_rust_tests {
         ]);
         assert!(found.is_empty(), "{found:?}");
     }
+
+    // Hand-built evidence set for the 2026-12-24 promotion
+    // (docs/package-size-rust-false-positives.md): defect shapes first, idiomatic code after.
+
+    /// An `impl`-heavy file: a trait, generics, a macro and builder methods, `n` lines in all.
+    fn idiomatic_body(n: usize) -> String {
+        let unit = "pub trait Shape { fn area(&self) -> f64; }\n\
+                    macro_rules! shape { ($t:ty) => { impl Shape for $t { fn area(&self) -> f64 { 0.0 } } }; }\n\
+                    pub struct Builder<T> { v: Vec<T> }\n\
+                    impl<T: Clone> Builder<T> { pub fn with(mut self, t: T) -> Self { self.v.push(t); self } }\n";
+        unit.repeat(n / 4)
+    }
+
+    #[test]
+    fn package_size_rust_flags_a_single_huge_file_and_a_cfg_feature_gated_module() {
+        let found = run(&[
+            CARGO,
+            ("src/lib.rs", "#[cfg(feature = \"x\")]\nmod god;\n"),
+            ("src/god.rs", &idiomatic_body(2400)),
+        ]);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(found[0].contains("across 2 files"), "{found:?}");
+    }
+
+    #[test]
+    fn package_size_rust_flags_a_binary_target_and_a_workspace_member_separately() {
+        let big = lines(2100);
+        let found = run(&[
+            ("Cargo.toml", "[workspace]\nmembers = [\"a\", \"b\"]\n"),
+            ("a/Cargo.toml", "[package]\nname = \"a\"\n"),
+            ("a/src/bin/tool.rs", &big),
+            ("b/Cargo.toml", "[package]\nname = \"b\"\n"),
+            ("b/src/lib.rs", &lines(1200)),
+            ("b/src/util.rs", &lines(1200)),
+        ]);
+        assert_eq!(found.len(), 2, "{found:?}");
+        assert!(
+            found.iter().any(|m| m.contains("module `b` totals 2400")),
+            "{found:?}"
+        );
+    }
+
+    #[test]
+    fn package_size_rust_stays_quiet_on_idiomatic_code_under_the_threshold() {
+        let exactly = lines(1997);
+        let found = run(&[
+            CARGO,
+            ("src/lib.rs", "mod a;\nmod b;\nmod c;\n"),
+            ("src/a/mod.rs", &idiomatic_body(1200)),
+            ("src/a/inner.rs", &idiomatic_body(600)),
+            ("src/b.rs", &exactly),
+            ("src/c/x.rs", &idiomatic_body(1800)),
+            ("src/c/deep/y.rs", &idiomatic_body(1800)),
+        ]);
+        assert!(found.is_empty(), "{found:?}");
+    }
+
+    #[test]
+    fn package_size_rust_stays_quiet_on_test_trees_and_benches_and_examples() {
+        let big = lines(3000);
+        let found = run(&[
+            CARGO,
+            ("src/lib.rs", "pub fn f() {}\n#[cfg(test)]\nmod tests;\n"),
+            ("src/tests/a.rs", &big),
+            ("tests/it.rs", &big),
+            ("benches/b.rs", &big),
+            ("examples/e.rs", &big),
+            ("build.rs", &big),
+        ]);
+        assert!(found.is_empty(), "{found:?}");
+    }
+
+    #[test]
+    fn package_size_rust_stays_quiet_when_a_crate_is_big_but_split_into_small_modules() {
+        let mut files = vec![CARGO, ("src/lib.rs", "pub mod m0;\n")];
+        let body = lines(900);
+        let paths: Vec<String> = (0..10).map(|i| format!("src/m{i}/leaf.rs")).collect();
+        files.extend(paths.iter().map(|p| (p.as_str(), body.as_str())));
+        let found = run(&files);
+        assert!(found.is_empty(), "{found:?}");
+    }
 }

@@ -27,6 +27,9 @@ A Rust project gets these checks with no configuration, because their scope incl
 - `remove-middle-man-rust`: a type whose inherent methods nearly all forward to one field
   (`docs/remove-middle-man-false-positives.md`). It is a whole-repo check, so it runs in batch
   mode, not per edit; turn it off with `kibitzer check disable remove-middle-man-rust`.
+- `package-size-rust`: a module directory (a crate's directory of `.rs` files, plus the `foo.rs` that
+  roots `foo/`) over 2000 non-test lines (`docs/package-size-rust-false-positives.md`). Whole-repo,
+  so batch mode only; turn it off with `kibitzer check disable package-size-rust`.
 
 <a id="opt-in"></a>
 
@@ -175,20 +178,6 @@ registry and compared with this page by a test, so it cannot drift:
       "scope": [
         "**/*.rs"
       ]
-    }
-  ]
-}
-```
-
-#### `package-size-rust`
-
-```json
-{
-  "checks": [
-    {
-      "name": "package-size-rust",
-      "architecture_checker": "package-size-rust",
-      "severity": "advisory"
     }
   ]
 }
@@ -648,7 +637,7 @@ that still needs the owner's approval.
 | `sentinel-return-kotlin` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `sentinel-return-javascript` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `go-file-size` | Not applicable for Rust | (reason: Applies to Go files only; Rust files use `rust-file-size`.) | n/a |
-| `go-package-size` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
+| `go-package-size` | Supported |  | n/a |
 | `parameter-object` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `typescript-file-size` | Not applicable for Rust | (reason: Applies to TypeScript files only; Rust files use `rust-file-size`.) | n/a |
 | `tsx-file-size` | Not applicable for Rust | (reason: Applies to TSX files only; Rust files use `rust-file-size`.) | n/a |
@@ -692,7 +681,6 @@ Registered checks that no default entry runs.
 | `duplicate-code-fuzzy` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `bulk-fetch-linear-scan-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `table-driven-test-candidate-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
-| `package-size-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `lost-error-cause-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `import-cycles` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `instability` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
@@ -762,6 +750,7 @@ nothing. A shallow clone has no churn to rank.
 | `rust-ignored-error` | Supported |  | n/a |
 | `feature-envy-rust` | Supported |  | n/a |
 | `remove-middle-man-rust` | Supported |  | n/a |
+| `package-size-rust` | Supported |  | n/a |
 | `isp-fat-interface-rust` | Supported |  | n/a |
 | `single-call-site-delegation-rust` | Supported |  | n/a |
 | `rust-error-context` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
@@ -812,7 +801,7 @@ check serves every language.
 | `sentinel-return-java` | `sentinel-return-rust` | opt-in |
 | `sentinel-return-kotlin` | `sentinel-return-rust` | opt-in |
 | `sentinel-return-javascript` | `sentinel-return-rust` | opt-in |
-| `go-package-size` | `package-size-rust` | opt-in |
+| `go-package-size` | `package-size-rust` | default |
 | `parameter-object` | `parameter-object-rust` | opt-in |
 | `rust-file-size` | same name | default |
 | `remove-setting-method-rust` | same name | default |
@@ -821,7 +810,7 @@ check serves every language.
 | `duplicate-code-fuzzy` | same name | opt-in |
 | `bulk-fetch-linear-scan-rust` | same name | opt-in |
 | `table-driven-test-candidate-rust` | same name | opt-in |
-| `package-size-rust` | same name | opt-in |
+| `package-size-rust` | same name | default |
 | `lost-error-cause-rust` | same name | opt-in |
 | `import-cycles` | same name | opt-in |
 | `instability` | same name | opt-in |
@@ -995,6 +984,17 @@ One dated entry per check turned on by default for Rust, newest first.
   [remove-middle-man-false-positives.md](remove-middle-man-false-positives.md).
 - **Turn it off**: `kibitzer check disable remove-middle-man-rust`, or a `!glob` in its `scope`.
 - **Promotion commit**: `feat(rust): add remove-middle-man-rust as a Rust default`.
+
+### 2026-12-24: `package-size-rust` is now on by default for Rust (v0.1.34)
+
+- **What changed**: `package-size-rust` ran only after `kibitzer check enable package-size-rust`; it
+  now runs on every Rust run (batch mode). `go-package-size` is unchanged.
+- **Why**: owner decision 2026-12-24 that public corpora have been through review, so low counts
+  there do not argue against a check. The evidence is hand-built positive and negative examples,
+  a triage of every ripgrep, deno, servo and kibitzer finding, and a false-positive rate that is not
+  demonstrated bad; see [package-size-rust-false-positives.md](package-size-rust-false-positives.md).
+- **Turn it off**: `kibitzer check disable package-size-rust`, or a `!glob` in its `scope`.
+- **Promotion commit**: `feat(rust): promote package-size-rust to a Rust default`.
 
 ### 2026-12-23: `go-encapsulate-variable` is now on by default for Rust (v0.1.34)
 

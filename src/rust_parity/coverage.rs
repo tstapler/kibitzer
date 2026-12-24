@@ -404,6 +404,7 @@ pub const PROMOTED_IN: &[(&str, &str)] = &[
     ("feature-envy-rust", "v0.1.34"),
     ("go-encapsulate-variable", "v0.1.34"),
     ("isp-fat-interface-rust", "v0.1.34"),
+    ("package-size-rust", "v0.1.34"),
     ("remove-middle-man-rust", "v0.1.34"),
     ("remove-setting-method-rust", "v0.1.34"),
     ("single-call-site-delegation-rust", "v0.1.34"),
