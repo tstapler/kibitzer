@@ -1,0 +1,57 @@
+# Requirements: rust-coverage-note-owner-read
+
+**Date**: 2026-12-24
+**Type**: chore
+**Complexity**: 1 — single task, no new code paths
+
+## Problem Statement
+
+PR #205 (`feat/rust-check-parity` E1-d2) merged on 2026-12-20 with the Task 1.9f gate
+recorded as "owner accepted the current wording as passing on 2026-12-22. No separate
+P1-P4 answers were recorded." The formal gate requires all four reviewers (three fresh
+agents AND the owner) to each answer scripted prompts P1-P4 against the documented pass
+criteria, with answers recorded in `docs/rust-parity.md` under "Notes wording". The
+three agent rounds (1-4) completed and passed. The owner's read did not produce recorded
+P1-P4 answers before the merge, leaving the gate technically incomplete.
+
+Downstream effects:
+- `src/rust_parity/wording_pins.rs` still carries the comment "The wording is PROVISIONAL
+  until the formal gate passes (owner read pending)" — a live lie that will confuse agents
+  editing these strings.
+- `docs/rust-parity.md` records "No separate P1-P4 answers were recorded" — an ambiguous
+  closure that does not confirm the pass criteria were met.
+
+The fix is light: run the formatter on a real Rust file, answer P1-P4, record the answers,
+and remove the PROVISIONAL marker. If any answer fails the pass criteria the wording
+constants need updating; the pin tests in `wording_pins.rs` then enforce the update.
+
+## Success Metrics
+
+- `docs/rust-parity.md` "Notes wording" section includes the owner's explicit P1-P4
+  answers (or a "pass / no revision needed" record per prompt) with the 2026-12-24 date.
+- `src/rust_parity/wording_pins.rs` module-level doc comment no longer says "PROVISIONAL"
+  or "owner read pending".
+- All existing tests still pass (`cargo test`).
+- If wording constants change: pin tests in `wording_pins.rs` are updated to match; the
+  `docs/rust-parity.md` legend table still matches `doc_legend_should_EqualLabelConstants`
+  test.
+
+## Scope
+
+### In Scope
+- Run `kibitzer run` on a real Rust file to capture formatter output.
+- Answer P1-P4 against the pass criteria, record answers in `docs/rust-parity.md`.
+- Remove the PROVISIONAL / "owner read pending" language from `wording_pins.rs`.
+- If P1-P4 reveals a wording problem: update the string constants and pin tests.
+
+### Out of Scope
+- Any new checker ports or Epic 2-7 work.
+- Changes to the P1-P4 prompts or pass criteria themselves.
+- Cutting a release.
+
+## Constraints
+
+- Do not modify source code except `wording_pins.rs` module comment and (if wording
+  changes are needed) `src/rust_parity/coverage.rs` constants.
+- Recorded answers must demonstrate the owner met the pass criteria, not just "accepted."
+- `cargo test` must be green before closing.
