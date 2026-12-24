@@ -295,7 +295,9 @@ struct Idents {
 fn collect_idents(node: Node, src: &str, out: &mut Idents) {
     match RustKind::of(node) {
         RustKind::Identifier => {
-            out.items.insert(text(node, src).to_string());
+            if !is_fn_definition_name(node) {
+                out.items.insert(text(node, src).to_string());
+            }
             out.members.insert(text(node, src).to_string());
             // Inside a macro token tree `x.m()` is flat tokens, so `m` is a plain identifier.
             if node.prev_sibling().is_some_and(|s| s.kind() == ".") {
@@ -303,7 +305,9 @@ fn collect_idents(node: Node, src: &str, out: &mut Idents) {
             }
         }
         RustKind::TypeIdentifier => {
-            out.items.insert(text(node, src).to_string());
+            if !is_foreign_path_tail(node, src) {
+                out.items.insert(text(node, src).to_string());
+            }
         }
         RustKind::FieldIdentifier | RustKind::ShorthandFieldIdentifier => {
             out.members.insert(text(node, src).to_string());
@@ -324,6 +328,25 @@ fn collect_idents(node: Node, src: &str, out: &mut Idents) {
             }
         }
     }
+}
+
+/// The name of a `fn` is a definition (an inherent method, say), not a mention of a free item.
+fn is_fn_definition_name(node: Node) -> bool {
+    node.parent().is_some_and(|p| {
+        matches!(p.kind(), "function_item" | "function_signature_item")
+            && p.child_by_field_name("name") == Some(node)
+    })
+}
+
+/// The tail of a path qualified by another module (`fmt::Result`) names that module's item,
+/// not this file's. `self::`/`crate::` paths still name local items.
+fn is_foreign_path_tail(node: Node, src: &str) -> bool {
+    node.parent().is_some_and(|p| {
+        RustKind::of(p) == RustKind::ScopedTypeIdentifier
+            && p.child_by_field_name("name") == Some(node)
+            && p.child_by_field_name("path")
+                .is_some_and(|path| !matches!(text(path, src), "self" | "crate"))
+    })
 }
 
 fn in_attribute(node: Node) -> bool {

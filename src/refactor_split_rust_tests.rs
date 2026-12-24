@@ -1047,3 +1047,17 @@ fn simulate_refuses_a_cfg_gated_module_like_plan() {
     assert!(!sim.feasible, "{sim:?}");
     assert!(sim.blocker.contains("cfg-gated"), "{}", sim.blocker);
 }
+
+#[test]
+fn inherent_method_definition_does_not_mention_a_same_named_free_fn() {
+    let util = "pub struct S;\n\nimpl S {\n    pub fn new() -> S {\n        S\n    }\n}\n\npub fn new() -> S {\n    S::new()\n}\n";
+    let p = plan_with(util, "S");
+    assert!(p.is_ok(), "{:?}", p.err().map(|e| e.message));
+}
+
+#[test]
+fn qualified_foreign_type_path_does_not_mention_a_same_named_local_alias() {
+    let util = "use std::fmt;\n\npub struct S;\n\nimpl fmt::Display for S {\n    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {\n        write!(f, \"s\")\n    }\n}\n\npub type Result<T> = std::result::Result<T, String>;\n\npub fn g() -> Result<S> {\n    Ok(S)\n}\n";
+    let p = plan_with(util, "S");
+    assert!(p.is_ok(), "{:?}", p.err().map(|e| e.message));
+}
