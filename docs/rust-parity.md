@@ -6,7 +6,7 @@ Which kibitzer checks serve a Rust project, which do not apply to Rust and why, 
 planned. The tables are generated from `src/rust_parity.rs`, and `cargo test rust_parity` fails
 if this page drifts from them or if a registered check has no row.
 
-> Every `Planned` row cites its own open issue (#216 to #233). The umbrella
+> There are no `Planned` rows left; a future one cites its own open issue. The umbrella
 > [#184](https://github.com/tstapler/kibitzer/issues/184) is closed.
 
 ## What you get by default
@@ -783,17 +783,30 @@ renames), and prints one crate name per line, ready for `cargo test -p <crate>`.
 Language selection is manifest-based, never guessed from stray source files. `--lang auto` (the
 default) detects every language present (Go: a `go.mod` or `go.work`; Rust: a `Cargo.toml` crate,
 at any depth), runs each one's analyzer over its own roots (a nested module or crate is a root), and
-prints the union, sorted and deduplicated. Manifests under `.gitignore`d paths, `vendor/`,
-`node_modules/`, `target/` and the other batch-scan skip dirs, or under `testdata/`, never count. If
-either analyzer bails out, the merged result is `__ALL__`. A repo with both Go and Cargo manifests
+prints the union, sorted and deduplicated. Go manifests under `.gitignore`d paths, `vendor/`,
+`node_modules/`, `target/` and the other batch-scan skip dirs, or under `testdata/`, never count. Cargo
+is stricter about names: a crate under a directory called `build/`, `vendor/`, `out/`, `dist/` or
+`testdata/` is a real crate when a workspace lists it in `members` or a kept crate depends on it by
+`path`; only unclaimed ones are ignored, and `target/`, `node_modules/` and `.gitignore`d paths never
+count. If either analyzer bails out, the merged result is `__ALL__`. The bail-out globs are
+per language: `Cargo.lock`, `rust-toolchain(.toml)` and `.cargo/config(.toml)` fire only when Rust is
+in scope, `go.mod`, `go.sum`, `vendor.mod` and `vendor.sum` only when Go is in scope, and a `go.mod` or `Cargo.lock` under a
+fixture directory never fires (`*.proto` fires for both). A `package` clause change bails out only
+for a `.go` file the Go analyzer owns, and `--lang rust` never runs the Go analyzer. With no manifest
+of either language and no Rust crate, loose `.go` files are modelled anyway (GOPATH-style repos);
+beside a Rust crate they are not a Go project. A repo with both Go and Cargo manifests
 therefore prints Go packages and crate names together: pass `--lang go` (or `--lang rust`) to feed a
 single toolchain such as `go test`. It bails out with `__ALL__` when a changed file
 is a `Cargo.lock`, `rust-toolchain(.toml)`, `.cargo/config(.toml)`, or a manifest declaring
-`[workspace]`, and when a workspace crate's manifest was deleted. A `Cargo.toml` nested inside another crate that no workspace lists in `members` (or reaches by `path` dependency) is treated as a test fixture: its files belong to the enclosing crate, and deleting it is not a removed package. A non-Rust file under a crate directory (including a nested Go module under a root-package crate) also seeds that crate. `affected.extra_bail_out_globs` extends
+`[workspace]`, and when a workspace crate's manifest was deleted. A `Cargo.toml` nested inside another crate that no workspace lists in `members` (or reaches by `path` dependency) is treated as a test fixture: its files belong to the enclosing crate, and deleting it is not a removed package. The exceptions are standalone crates, which are reported by name rather than dropped: one named in an ancestor workspace's `exclude`, or one with its own `[workspace]` (such as `fuzz/`); deleting one bails out to `__ALL__`. This over-approximates: such a crate is not in the root workspace, so `cargo test -p <name>` from the root cannot build it, and a nested fixture that declares its own `[workspace]` is reported like a real crate. Other over-approximations: a Go-only edit also reports a root Rust crate when the diff touches a non-Rust file under that crate's directory, and a stray `.go` file next to a `go.work`-only root reports the package `.`. A non-Rust file read with `include_str!("../../x")` from outside its crate directory seeds nothing (the file is not under any crate). A non-Rust file under a crate directory (including a nested Go module under a root-package crate) also seeds that crate. `affected.extra_bail_out_globs` extends
 the list. On the last 60 non-merge ripgrep commits (`3fce3b5`), 46 touched Rust or Cargo
 files: 22 bailed out (all on `Cargo.lock` or the workspace manifest), and the other 24 matched a
-`cargo metadata` reverse-dependency oracle, with `fuzz` (outside the workspace, depends on
-`globset` by path) as the only difference, in 3 commits where kibitzer is the more complete.
+`cargo metadata` reverse-dependency oracle, with `fuzz` (excluded from the workspace, depends on
+`globset` by path) as the only difference, in 3 commits (`e7b0f89`, `f55548b`, `068a63e`). Before the
+standalone-crate fix, kibitzer did not print `fuzz` in those commits either (the earlier version of
+this sentence said it did); it now does, so there kibitzer lists one more crate than the oracle.
+In auto mode, Go packages under `testdata/` are no longer listed (earlier versions listed them;
+`go test ./...` ignores them); `--lang go` still lists them.
 Gaps: module granularity inside a crate, `#[cfg]`/feature-gated dependencies (counted as
 always on), and path dependencies the lexical path normalisation cannot resolve (for example
 through a symlink). `[workspace.dependencies]` renames are modelled.

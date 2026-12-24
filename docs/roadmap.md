@@ -92,7 +92,7 @@ Grouped by who is acting. "Evidence" is where the status was checked.
 | C1 | Fail or annotate a PR on blocking findings | Works | `kibitzer run`, exit code |
 | C2 | Run the whole check set on a huge monorepo within a CI budget | Partial | `duplicate-code-cross-file` now finishes on cassandra (206 s) and vscode (945 s); full servo 1,590 s (before the location cap). The whole registry with that check on has not been timed |
 | C3 | Trust that a new release does not change findings unexpectedly | Works | Whole-registry diff gate with committed expected-diff files (`docs/rust-parity-expected-diff/`) |
-| C4 | Know which tests a change affects | Partial | `kibitzer architecture affected` (validated); Rust is `Planned-unapproved` |
+| C4 | Know which tests a change affects | Partial | `kibitzer architecture affected` (validated for Go; Rust crates and mixed repos shipped in #248, see `docs/rust-parity.md`) |
 
 ### 4.4 The maintainer and the platform team
 

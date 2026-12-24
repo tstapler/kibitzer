@@ -41,45 +41,11 @@ pub(crate) fn go_roots(repo_root: &Path, files: &[PathBuf]) -> Vec<PathBuf> {
     manifest_dirs(repo_root, files, &["go.mod", "go.work"])
 }
 
-/// The `.go` files owned by a detected Go root: the nearest enclosing `go.mod`/`go.work`
-/// must itself be a root, so files in a `testdata/` module or with no module are dropped.
-pub(crate) fn go_files_in_roots(
-    repo_root: &Path,
-    go_files: &[PathBuf],
-    all_files: &[PathBuf],
-    roots: &[PathBuf],
-) -> Vec<PathBuf> {
-    let owners: std::collections::BTreeSet<PathBuf> = all_files
-        .iter()
-        .filter(|f| {
-            f.file_name()
-                .and_then(|n| n.to_str())
-                .is_some_and(|n| n == "go.mod" || n == "go.work")
-        })
-        .filter_map(|f| f.strip_prefix(repo_root).ok())
-        .map(|rel| rel.parent().unwrap_or(Path::new("")).to_path_buf())
-        .collect();
-    go_files
-        .iter()
-        .filter(|f| {
-            f.strip_prefix(repo_root).ok().is_some_and(|rel| {
-                !in_ignored_dir(rel)
-                    && rel
-                        .ancestors()
-                        .skip(1)
-                        .find(|a| owners.contains(*a))
-                        .is_some_and(|owner| roots.iter().any(|r| r == owner))
-            })
-        })
-        .cloned()
-        .collect()
-}
-
-/// Whether `rel` is a Go source file the Go analyzer owns: under a root, outside ignored dirs.
-pub(crate) fn go_path_in_roots(rel: &Path, roots: Option<&[PathBuf]>) -> bool {
-    rel.extension().and_then(|e| e.to_str()) == Some("go")
-        && !in_ignored_dir(rel)
-        && roots.is_none_or(|r| r.iter().any(|d| rel.starts_with(d)))
+/// Whether `rel` is a `.go` file the Go analyzer owns: outside ignored dirs. A file in a
+/// `testdata/`/`vendor/` module is always under such a dir, and a file with no module at all
+/// (GOPATH-style) is still a Go package, so no module lookup is needed.
+pub(crate) fn is_go_source(rel: &Path) -> bool {
+    rel.extension().and_then(|e| e.to_str()) == Some("go") && !in_ignored_dir(rel)
 }
 
 #[cfg(test)]
@@ -109,29 +75,11 @@ mod tests {
     }
 
     #[test]
-    fn go_files_with_no_root_module_or_a_fixture_module_are_dropped() {
-        let root = Path::new("/r");
-        let abs = |p: &str| root.join(p);
-        let all: Vec<PathBuf> = [
-            "svc/go.mod",
-            "svc/a.go",
-            "svc/testdata/m/go.mod",
-            "svc/testdata/m/b.go",
-            "stray/c.go",
-        ]
-        .iter()
-        .map(|p| abs(p))
-        .collect();
-        let go: Vec<PathBuf> = all
-            .iter()
-            .filter(|f| f.extension().is_some_and(|e| e == "go"))
-            .cloned()
-            .collect();
-        let roots = go_roots(root, &all);
-        assert_eq!(roots, vec![PathBuf::from("svc")]);
-        assert_eq!(
-            go_files_in_roots(root, &go, &all, &roots),
-            vec![abs("svc/a.go")]
-        );
+    fn go_source_excludes_ignored_dirs_but_not_moduleless_files() {
+        assert!(is_go_source(Path::new("svc/a.go")));
+        assert!(is_go_source(Path::new("stray/c.go")));
+        assert!(!is_go_source(Path::new("svc/testdata/m/b.go")));
+        assert!(!is_go_source(Path::new("vendor/x/b.go")));
+        assert!(!is_go_source(Path::new("svc/a.rs")));
     }
 }

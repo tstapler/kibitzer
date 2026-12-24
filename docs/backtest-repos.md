@@ -123,8 +123,11 @@ separate change.
 `BurntSushi/ripgrep` (`3fce3b5`); 46 touched `.rs`, `Cargo.toml` or `Cargo.lock`. 22 bailed out to
 `__ALL__` (all on `Cargo.lock` or the `[workspace]` manifest). The other 24 were compared with a
 reverse-dependency closure from `cargo metadata --no-deps`: 21 identical, 3 differing only by the
-`fuzz` crate (not a workspace member, depends on `globset` by path), which kibitzer includes
-and the oracle cannot see. Each run took 0.03 to 0.22s. Ripgrep has been through code review, so a
+`fuzz` crate (excluded from the workspace, depends on `globset` by path; commits `e7b0f89`,
+`f55548b`, `068a63e`). A reviewer replayed those commits on `98edea9` and found `fuzz` in no output:
+the earlier text here ("which kibitzer includes") was wrong at the time, because standalone crates
+were dropped. After the standalone-crate fix `fuzz` is printed in exactly those 3 commits, so
+kibitzer lists one crate more than the oracle, which cannot see an excluded crate. Each run took 0.03 to 0.22s. Ripgrep has been through code review, so a
 low count of unexpected results says little about the check; the oracle comparison is the evidence.
 
 ### `affected` language detection (2026-12-24)
@@ -154,6 +157,55 @@ crate `go`. Kubernetes took 1 commit only (about 210s per run in a debug build),
 test, not a measurement. The corpus gap is real: no corpus repo has a mixed Go and Rust history, so the
 mixed-language behaviour rests on the hand-built fixtures in `src/affected.rs` and
 `tests/affected_cli.rs`.
+
+### `affected` review fixes on PR #248 (2026-12-24)
+
+Change: standalone crates (`exclude`d or with their own `[workspace]`) are reported, not dropped;
+crates under `build/`, `vendor/`, `testdata/` and similar names are kept when a workspace lists
+them or a kept crate depends on them by `path`; a Go repo with no `go.mod` is modelled again;
+Go bail-out globs (`go.mod`, `go.sum`, plus `vendor.mod`/`vendor.sum` for GOPATH-style repos) fire only when Go is in scope and
+the Rust ones (`Cargo.lock`, toolchain, `.cargo/config*`) only when Rust is; fixture manifests never
+bail out; a `package` clause change bails out only for Go files the Go analyzer owns.
+Method as above (`affected --base c~1` at each of the last N non-merge commits, `cmp` stdout), debug
+builds, "before" = PR head `98edea9` unless noted, "after" = the fixed tree. "Commits" is the number
+compared; "after `__ALL__`" counts bail-outs of the fixed build.
+
+| Repo | Before | Commits | Identical | Differing | After `__ALL__` |
+|---|---|---|---|---|---|
+| kibitzer (this repo, Rust) | `98edea9` | 40 | 38 | 2 | 8 |
+| `BurntSushi/ripgrep` (`3fce3b5`) | `98edea9` | 60 | 57 | 3 | 22 |
+| `docker/cli` (`03a2fd4`; Go, no root `go.mod`, depth-limited clone) | `98edea9` | 40 | 1 | 39 | 11 |
+| `docker/cli` | master `2fccb27` | 40 | 30 | 10 | 11 |
+| `tstapler/bazel-cache-proxy` (Rust), `--lang go` | `98edea9` | 23 | 17 | 6 | 0 |
+| `tstapler/bazel-cache-proxy`, auto | `98edea9` | 23 | 23 | 0 | 7 |
+
+Every difference, explained:
+
+- kibitzer (2): `5c86255` and `6cb7d69` change `testdata/**/go.mod` fixtures in a Rust-only repo. Before:
+  `__ALL__` (the `**/go.mod` glob fired); after: `kibitzer`. Language-scoped globs plus the fixture rule.
+- ripgrep (3): `e7b0f89`, `f55548b`, `068a63e` now print `fuzz` in addition to what they printed. This
+  is the standalone-crate fix: `fuzz` is excluded from the workspace and depends on `globset` by
+  path. A `cargo metadata --no-deps` reverse-closure oracle over the 46 Rust-touching commits agrees
+  on 21 of the 24 non-bail-out commits exactly and differs from the other 3 only by `fuzz`, which
+  the oracle cannot see; the other 22 bail out on `Cargo.lock` or the workspace manifest.
+- `docker/cli` against `98edea9` (39): in 28 commits `98edea9` printed nothing for a Go repo with Go
+  changes (the empty set a `[ -z "$PKGS" ]` guard reads as "skip tests"); the fixed build prints the
+  changed packages. The other 11 commits change `vendor.mod`/`vendor.sum`; they now print `__ALL__`.
+- `docker/cli` against master (10): all 10 change `vendor.mod`/`vendor.sum`; master printed nothing,
+  the fixed build prints `__ALL__`. The other 30 are byte-identical to master, so the moduleless-Go
+  fallback reproduces master's package lists. (A first run without the `vendor.*` globs differed from
+  master in one commit, `15df47c`: master printed `__ALL__` because deleting vendored `.go` files
+  looked like removed packages, and the fixed build printed nothing. The `vendor.mod` change in that
+  commit now restores `__ALL__`.)
+- bazel-cache-proxy `--lang go` (6): each commit changes only `Cargo.lock` (or the like); `98edea9`
+  printed `__ALL__`, the fixed build prints nothing. This is the language-scope fix: a `Cargo.lock`
+  edit cannot change which Go packages need testing. In auto mode (Rust in scope) the same
+  histories are unchanged, 7 bail-outs.
+
+Not measured: `--lang go` on a repo whose only Go lives under `testdata/` (auto mode now omits those
+packages, `--lang go` still lists them); no corpus repo has standalone crates besides ripgrep's `fuzz`.
+The A1 (excluded/own-workspace crate), A2 (crates under `build/`, `vendor/`, `testdata/` names) and
+`go.mod` removal cases rest on hand-built fixtures in `src/affected.rs`.
 
 ## Rust module split (`split-refactor-ops`)
 

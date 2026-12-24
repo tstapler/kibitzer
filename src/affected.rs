@@ -510,17 +510,23 @@ fn resolve_removed_path(repo_root: &Path, old_path: &Path, index: &PackageIndex)
     index.by_dir.get(parent).map(|pkg| pkg.to_string())
 }
 
-/// First bail-out glob (from `globs`, e.g. `AffectedConfig::effective_bail_out_globs()`)
-/// matched by any changed path, cheaply checked before any graph-walk work. First-match
-/// wins — the specific matched glob is only for the debuggability message on stderr, not
-/// decision logic.
+/// First bail-out glob (from `globs`, e.g. `AffectedConfig::bail_out_globs_for(..)`) matched
+/// by any changed path, cheaply checked before any graph-walk work. First-match wins — the
+/// specific matched glob is only for the debuggability message on stderr, not decision logic.
+/// A path under an ignored/fixture directory (`testdata/`, `vendor/`, ...) never matches a glob
+/// in `manifest_globs`: a fixture's `go.mod`/`Cargo.lock` is not the repo's own.
 fn matches_any_bail_out_glob(
     changed: &[ChangedFile],
     globs: &[String],
+    manifest_globs: &[&str],
 ) -> Option<(String, PathBuf)> {
     for entry in changed {
         let path_str = git_path_str(&entry.path);
+        let fixture = crate::affected_lang::in_ignored_dir(&entry.path);
         for glob in globs {
+            if fixture && manifest_globs.contains(&glob.as_str()) {
+                continue;
+            }
             if crate::glob::matches_scope(&path_str, std::slice::from_ref(glob)) {
                 return Some((glob.clone(), entry.path.clone()));
             }
@@ -582,37 +588,45 @@ pub fn compute_affected_for(
         return Ok(AffectedResult::Packages(Vec::new()));
     }
 
-    let globs = config.effective_bail_out_globs();
-    if let Some((glob, path)) = matches_any_bail_out_glob(&changed, &globs) {
+    let all_files = crate::check::walk_and_collect_files(&repo_root)
+        .with_context(|| format!("walking {}", repo_root.display()))?;
+    let crates = rust_scope(&repo_root, &changed, lang);
+    let go = go_scope(&repo_root, &all_files, &changed, lang, crates.is_some());
+
+    let globs = config.bail_out_globs_for(go.is_some(), crates.is_some());
+    let manifest_globs: Vec<&str> = crate::config::GO_BAIL_OUT_GLOBS
+        .iter()
+        .chain(crate::config::RUST_BAIL_OUT_GLOBS)
+        .copied()
+        .collect();
+    if let Some((glob, path)) = matches_any_bail_out_glob(&changed, &globs, &manifest_globs) {
         return Ok(AffectedResult::BailOut(BailOutReason::GlobMatched {
             glob,
             path,
         }));
     }
 
-    let modified_paths: Vec<PathBuf> = changed
-        .iter()
-        .filter(|entry| entry.status == ChangeStatus::Modified)
-        .map(|entry| entry.path.clone())
-        .collect();
-    if let Some(path) = detect_package_clause_changes(&repo_root, &base_sha, &modified_paths)? {
-        return Ok(AffectedResult::BailOut(
-            BailOutReason::PackageClauseChanged { path },
-        ));
-    }
-
-    let all_files = crate::check::walk_and_collect_files(&repo_root)
-        .with_context(|| format!("walking {}", repo_root.display()))?;
-
     let mut affected = BTreeSet::new();
-    if let Some(scope) = go_scope(&repo_root, &all_files, lang) {
-        match go_affected(&repo_root, &changed, &scope)? {
+    if let Some(scope) = &go {
+        let modified_paths: Vec<PathBuf> = changed
+            .iter()
+            .filter(|entry| entry.status == ChangeStatus::Modified)
+            .filter(|entry| GoScope::owns(&entry.path))
+            .map(|entry| entry.path.clone())
+            .collect();
+        if let Some(path) = detect_package_clause_changes(&repo_root, &base_sha, &modified_paths)? {
+            return Ok(AffectedResult::BailOut(
+                BailOutReason::PackageClauseChanged { path },
+            ));
+        }
+        match go_affected(&repo_root, &changed, scope)? {
             AffectedResult::Packages(pkgs) => affected.extend(pkgs),
             bail @ AffectedResult::BailOut(_) => return Ok(bail),
         }
     }
-    if let Some(crates) = rust_scope(&repo_root, &all_files, &changed, lang) {
-        match crate::affected_rust::affected_in(&crates, &changed) {
+    if let Some(crates) = &crates {
+        let base_manifests = base_manifest_texts(&repo_root, &base_sha, &changed);
+        match crate::affected_rust::affected_in(crates, &changed, &base_manifests) {
             Ok(names) => affected.extend(names),
             Err(reason) => return Ok(AffectedResult::BailOut(reason)),
         }
@@ -620,51 +634,108 @@ pub fn compute_affected_for(
     Ok(AffectedResult::Packages(affected.into_iter().collect()))
 }
 
-/// The Go analyzer's inputs: the `.go` files it models and, under auto-detection, the module
-/// roots that own them (`None` when `--lang go` forces every `.go` file in).
-struct GoScope {
-    files: Vec<PathBuf>,
-    roots: Option<Vec<PathBuf>>,
+/// Base-ref text of every deleted `Cargo.toml` (falling back to `HEAD`), so a removed
+/// standalone `[workspace]` crate can still be recognised as a package.
+fn base_manifest_texts(
+    repo_root: &Path,
+    base_sha: &str,
+    changed: &[ChangedFile],
+) -> BTreeMap<PathBuf, String> {
+    let mut out = BTreeMap::new();
+    for path in crate::affected_rust::removed_manifests(changed) {
+        for rev in [base_sha, "HEAD"] {
+            let spec = format!("{rev}:{}", git_path_str(&path));
+            if let Ok(o) = run_git(repo_root, &["show", &spec])
+                && o.status.success()
+            {
+                out.insert(
+                    path.clone(),
+                    String::from_utf8_lossy(&o.stdout).into_owned(),
+                );
+                break;
+            }
+        }
+    }
+    out
 }
 
-/// `Some` when the Go analyzer should run: forced, or a `go.mod`/`go.work` exists outside
-/// ignored dirs. See [`crate::affected_lang`] for what counts as a manifest.
-fn go_scope(repo_root: &Path, all_files: &[PathBuf], lang: AffectedLang) -> Option<GoScope> {
+/// The Go analyzer's input: the `.go` files it models.
+struct GoScope {
+    files: Vec<PathBuf>,
+}
+
+impl GoScope {
+    /// Whether repo-relative `rel` is a `.go` file the analyzer owns (testdata/vendor never).
+    fn owns(rel: &Path) -> bool {
+        crate::affected_lang::is_go_source(rel)
+    }
+}
+
+/// `Some` when the Go analyzer should run: forced; a `go.mod`/`go.work` exists outside ignored
+/// dirs (or the diff deletes one); or, with no Rust crate either, `.go` files exist with no
+/// manifest at all (GOPATH-style). See [`crate::affected_lang`] for what counts as a manifest.
+fn go_scope(
+    repo_root: &Path,
+    all_files: &[PathBuf],
+    changed: &[ChangedFile],
+    lang: AffectedLang,
+    rust_present: bool,
+) -> Option<GoScope> {
     let go_files: Vec<PathBuf> =
         crate::import_graph::files_for(all_files, crate::checker::Language::Go)
             .into_iter()
             .cloned()
             .collect();
+    let in_source_dirs = |files: Vec<PathBuf>| -> Vec<PathBuf> {
+        files
+            .into_iter()
+            .filter(|f| {
+                f.strip_prefix(repo_root)
+                    .is_ok_and(crate::affected_lang::is_go_source)
+            })
+            .collect()
+    };
     match lang {
         AffectedLang::Rust => None,
-        AffectedLang::Go => Some(GoScope {
-            files: go_files,
-            roots: None,
-        }),
+        AffectedLang::Go => Some(GoScope { files: go_files }),
         AffectedLang::Auto => {
-            let roots = crate::affected_lang::go_roots(repo_root, all_files);
-            (!roots.is_empty()).then(|| GoScope {
-                files: crate::affected_lang::go_files_in_roots(
-                    repo_root, &go_files, all_files, &roots,
-                ),
-                roots: Some(roots),
-            })
+            let has_manifest = !crate::affected_lang::go_roots(repo_root, all_files).is_empty()
+                || removes_go_manifest(changed);
+            let files = in_source_dirs(go_files);
+            (has_manifest || (!rust_present && !files.is_empty())).then_some(GoScope { files })
         }
     }
 }
 
+/// Whether the diff deletes (or renames away) a non-fixture `go.mod`/`go.work`: Go existed at
+/// `base` even if no module survives, so its manifest globs must still fire.
+fn removes_go_manifest(changed: &[ChangedFile]) -> bool {
+    changed.iter().any(|entry| {
+        let removed: Vec<&Path> = match &entry.status {
+            ChangeStatus::Deleted => vec![&entry.path],
+            ChangeStatus::Renamed { old } => vec![old],
+            _ => vec![],
+        };
+        removed.iter().any(|p| {
+            matches!(
+                p.file_name().and_then(|n| n.to_str()),
+                Some("go.mod" | "go.work")
+            ) && !crate::affected_lang::in_ignored_dir(p)
+        })
+    })
+}
+
 /// `Some(crates)` when the Cargo analyzer should run: forced, or the repo has a crate, or the
-/// diff removes a real manifest (the last crate was deleted, which must still bail out).
+/// diff removes a manifest (the last crate was deleted, which must still bail out).
 fn rust_scope(
     repo_root: &Path,
-    all_files: &[PathBuf],
     changed: &[ChangedFile],
     lang: AffectedLang,
 ) -> Option<Vec<crate::affected_rust::CrateDir>> {
     if lang == AffectedLang::Go {
         return None;
     }
-    let crates = crate::affected_rust::load_crates(repo_root, all_files);
+    let crates = crate::affected_rust::load_crates(repo_root);
     let present = !crates.is_empty() || crate::affected_rust::removes_manifest(changed);
     (lang == AffectedLang::Rust || present).then_some(crates)
 }
@@ -694,10 +765,9 @@ fn go_affected(
             ChangeStatus::Added | ChangeStatus::Modified => None,
         };
         // A deleted/renamed-away file that was never part of a Go package (a doc, a fixture, a
-        // `.go` file outside every module) must not read as a removed package: that would turn
-        // an everyday edit into an unnecessary `__ALL__`.
-        let old_path =
-            old_path.filter(|p| crate::affected_lang::go_path_in_roots(p, scope.roots.as_deref()));
+        // `.go` file in a `testdata/` module) must not read as a removed package: that would
+        // turn an everyday edit into an unnecessary `__ALL__`.
+        let old_path = old_path.filter(|p| GoScope::owns(p));
         if let Some(old_path) = old_path {
             match resolve_removed_path(repo_root, &old_path, &index) {
                 Some(key) => {
@@ -1510,6 +1580,8 @@ mod tests {
 
     #[test]
     fn stray_go_file_without_a_module_does_not_make_go_present() {
+        // The stray file's `package` clause changes: were Go in scope this would bail out
+        // (`PackageClauseChanged`); a Rust-only repo must report just the crate.
         let manifest = crate_manifest("solo", "");
         let (repo, base) = repo_with_edit(
             "stray-go",
@@ -1520,13 +1592,63 @@ mod tests {
             ],
             &[
                 ("src/lib.rs", "pub fn f() { let _ = 1; }\n"),
-                ("examples/a.go", "package a\n\nvar X = 1\n"),
+                ("examples/a.go", "package b\n"),
             ],
         );
         assert_eq!(
             packages(run(&repo, &base, AffectedLang::Auto)),
             vec!["solo".to_string()]
         );
+        assert_eq!(
+            packages(run(&repo, &base, AffectedLang::Rust)),
+            vec!["solo".to_string()]
+        );
+    }
+
+    #[test]
+    fn deleting_a_go_file_outside_every_go_module_does_not_bail() {
+        // Rust repo with a stray `.go` file, and a Go repo whose only other Go lives in a
+        // `testdata/` fixture module: neither deletion is a removed Go package.
+        let manifest = crate_manifest("solo", "");
+        let rust_files = [
+            ("Cargo.toml", manifest.as_str()),
+            ("src/lib.rs", "pub fn f() {}\n"),
+            ("examples/a.go", "package a\n"),
+        ];
+        let repo = TempGitRepo::new("del-stray-go");
+        for (p, t) in rust_files {
+            repo.write(p, t);
+        }
+        repo.commit_all("init");
+        let base = repo.head_sha();
+        std::fs::remove_file(repo.dir.join("examples/a.go")).unwrap();
+        repo.commit_all("rm stray");
+        // The file sat under the crate dir, so the crate is reported, but no `__ALL__`.
+        assert_eq!(
+            packages(run(&repo, &base, AffectedLang::Auto)),
+            vec!["solo".to_string()]
+        );
+
+        let repo = TempGitRepo::new("del-fixture-go");
+        for (p, t) in [
+            GO_MOD,
+            GO_SRC,
+            ("testdata/m/go.mod", "module example.com/m\n\ngo 1.21\n"),
+            ("testdata/m/m.go", "package m\n"),
+        ] {
+            repo.write(p, t);
+        }
+        repo.commit_all("init");
+        let base = repo.head_sha();
+        std::fs::remove_file(repo.dir.join("testdata/m/m.go")).unwrap();
+        repo.commit_all("rm fixture file");
+        for lang in [AffectedLang::Auto, AffectedLang::Go] {
+            assert_eq!(
+                packages(run(&repo, &base, lang)),
+                Vec::<String>::new(),
+                "{lang:?}"
+            );
+        }
     }
 
     #[test]
@@ -1588,17 +1710,49 @@ mod tests {
     }
 
     #[test]
-    fn forced_go_still_models_a_go_file_with_no_module() {
+    fn a_moduleless_go_repo_is_modeled_under_auto_and_forced_go() {
         let (repo, base) = repo_with_edit(
-            "forced-go-no-mod",
+            "gopath-style",
             &[("a/a.go", "package a\n")],
             &[("a/a.go", "package a\n\nvar X = 1\n")],
         );
-        assert_eq!(
-            packages(run(&repo, &base, AffectedLang::Auto)),
-            Vec::<String>::new()
+        assert_eq!(packages(run(&repo, &base, AffectedLang::Auto)).len(), 1);
+        assert_eq!(packages(run(&repo, &base, AffectedLang::Go)).len(), 1);
+    }
+
+    #[test]
+    fn forced_go_models_a_go_file_next_to_a_rust_crate_but_auto_does_not() {
+        let manifest = crate_manifest("solo", "");
+        let (repo, base) = repo_with_edit(
+            "forced-go-stray",
+            &[
+                ("Cargo.toml", &manifest),
+                ("src/lib.rs", "pub fn f() {}\n"),
+                ("examples/a.go", "package a\n"),
+            ],
+            &[("examples/a.go", "package a\n\nvar X = 1\n")],
         );
         assert_eq!(packages(run(&repo, &base, AffectedLang::Go)).len(), 1);
+        // Auto: stray Go beside a Rust crate is not a Go project, so only the (non-Rust-file)
+        // edit under the crate dir seeds it.
+        assert_eq!(
+            packages(run(&repo, &base, AffectedLang::Auto)),
+            vec!["solo".to_string()]
+        );
+    }
+
+    #[test]
+    fn go_files_outside_a_module_are_kept_when_a_module_exists_elsewhere() {
+        let (repo, base) = repo_with_edit(
+            "orphan-and-module",
+            &[
+                ("svc/go.mod", "module example.com/svc\n\ngo 1.21\n"),
+                ("svc/s.go", "package svc\n"),
+                ("loose/l.go", "package loose\n"),
+            ],
+            &[("loose/l.go", "package loose\n\nvar X = 1\n")],
+        );
+        assert_eq!(packages(run(&repo, &base, AffectedLang::Auto)).len(), 1);
     }
 
     #[test]
@@ -1650,5 +1804,271 @@ mod tests {
             run(&repo, &base, AffectedLang::Auto),
             AffectedResult::BailOut(_)
         ));
+    }
+
+    // --- review fixes: standalone crates, ignored-dir names, language-scoped bail-outs ---
+
+    fn ws_root(members: &str, exclude: &str) -> String {
+        format!("[workspace]\nmembers = [{members}]\nexclude = [{exclude}]\n")
+    }
+
+    fn standalone_files() -> Vec<(&'static str, String)> {
+        vec![
+            ("Cargo.toml", ws_root("\"crates/*\"", "\"tools/x\"")),
+            ("crates/a/Cargo.toml", crate_manifest("a", "")),
+            ("crates/a/src/lib.rs", "pub fn f() {}\n".to_string()),
+            ("tools/x/Cargo.toml", crate_manifest("x", "")),
+            ("tools/x/src/lib.rs", "pub fn f() {}\n".to_string()),
+            (
+                "tools/y/Cargo.toml",
+                format!("{}\n[workspace]\n", crate_manifest("y", "")),
+            ),
+            ("tools/y/src/lib.rs", "pub fn f() {}\n".to_string()),
+        ]
+    }
+
+    fn as_refs<'a>(v: &'a [(&'static str, String)]) -> Vec<(&'static str, &'a str)> {
+        v.iter().map(|(p, t)| (*p, t.as_str())).collect()
+    }
+
+    #[test]
+    fn editing_an_excluded_or_own_workspace_crate_names_that_crate() {
+        let files = standalone_files();
+        for (name, path) in [("x", "tools/x/src/lib.rs"), ("y", "tools/y/src/lib.rs")] {
+            let (repo, base) = repo_with_edit(
+                &format!("standalone-{name}"),
+                &as_refs(&files),
+                &[(path, "pub fn f() { let _ = 1; }\n")],
+            );
+            assert_eq!(
+                packages(run(&repo, &base, AffectedLang::Auto)),
+                vec![name.to_string()]
+            );
+        }
+    }
+
+    #[test]
+    fn deleting_an_excluded_or_own_workspace_crate_bails_out() {
+        let files = standalone_files();
+        for dir in ["tools/x", "tools/y"] {
+            let repo = TempGitRepo::new("standalone-del");
+            for (p, t) in &files {
+                repo.write(p, t);
+            }
+            repo.commit_all("init");
+            let base = repo.head_sha();
+            std::fs::remove_dir_all(repo.dir.join(dir)).unwrap();
+            repo.commit_all("rm");
+            assert!(
+                matches!(
+                    run(&repo, &base, AffectedLang::Auto),
+                    AffectedResult::BailOut(_)
+                ),
+                "{dir}"
+            );
+        }
+    }
+
+    #[test]
+    fn crates_under_skip_dir_names_are_found_when_a_workspace_or_path_dep_claims_them() {
+        let app = crate_manifest(
+            "app",
+            "bld = { path = \"../build\" }\nfoo = { path = \"../../vendor/foo\" }\n",
+        );
+        let files = [
+            (
+                "Cargo.toml",
+                "[workspace]\nmembers = [\"crates/*\", \"tests/testdata/x\"]\n",
+            ),
+            ("crates/app/Cargo.toml", app.as_str()),
+            ("crates/app/src/lib.rs", "pub fn f() {}\n"),
+            ("crates/build/Cargo.toml", &crate_manifest("bld", "")),
+            ("crates/build/src/lib.rs", "pub fn f() {}\n"),
+            ("vendor/foo/Cargo.toml", &crate_manifest("foo", "")),
+            ("vendor/foo/src/lib.rs", "pub fn f() {}\n"),
+            ("tests/testdata/x/Cargo.toml", &crate_manifest("tx", "")),
+            ("tests/testdata/x/src/lib.rs", "pub fn f() {}\n"),
+            ("vendor/other/Cargo.toml", &crate_manifest("other", "")),
+            ("vendor/other/src/lib.rs", "pub fn f() {}\n"),
+        ];
+        let edit = "pub fn f() { let _ = 1; }\n";
+        for (path, want) in [
+            ("crates/build/src/lib.rs", vec!["app", "bld"]),
+            ("vendor/foo/src/lib.rs", vec!["app", "foo"]),
+            ("tests/testdata/x/src/lib.rs", vec!["tx"]),
+            ("vendor/other/src/lib.rs", vec![]),
+        ] {
+            let (repo, base) = repo_with_edit("skip-dir-crates", &files, &[(path, edit)]);
+            assert_eq!(
+                packages(run(&repo, &base, AffectedLang::Auto)),
+                want,
+                "{path}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_go_repo_without_any_go_mod_is_still_reported() {
+        let (repo, base) = repo_with_edit(
+            "gopath",
+            &[
+                ("pkg/x/x.go", "package x\n"),
+                ("cmd/m/m.go", "package main\n"),
+            ],
+            &[("pkg/x/x.go", "package x\n\nvar X = 1\n")],
+        );
+        assert_eq!(packages(run(&repo, &base, AffectedLang::Auto)).len(), 1);
+    }
+
+    #[test]
+    fn go_package_clause_change_bails_only_for_go_in_scope() {
+        let manifest = crate_manifest("solo", "");
+        let rust = [
+            ("Cargo.toml", manifest.as_str()),
+            ("src/lib.rs", "pub fn f() {}\n"),
+            ("examples/a.go", "package a\n"),
+        ];
+        let (repo, base) = repo_with_edit("pc-rust", &rust, &[("examples/a.go", "package b\n")]);
+        assert!(matches!(
+            run(&repo, &base, AffectedLang::Auto),
+            AffectedResult::Packages(_)
+        ));
+        assert!(matches!(
+            run(&repo, &base, AffectedLang::Rust),
+            AffectedResult::Packages(_)
+        ));
+        let (repo, base) = repo_with_edit(
+            "pc-testdata",
+            &[GO_MOD, GO_SRC, ("testdata/f/a.go", "package a\n")],
+            &[("testdata/f/a.go", "package b\n")],
+        );
+        assert_eq!(
+            packages(run(&repo, &base, AffectedLang::Auto)),
+            Vec::<String>::new()
+        );
+        let (repo, base) = repo_with_edit(
+            "pc-real",
+            &[GO_MOD, GO_SRC],
+            &[("cmd/m.go", "package other\n")],
+        );
+        assert!(matches!(
+            run(&repo, &base, AffectedLang::Auto),
+            AffectedResult::BailOut(BailOutReason::PackageClauseChanged { .. })
+        ));
+    }
+
+    #[test]
+    fn manifest_bail_out_globs_apply_only_to_languages_in_scope() {
+        let cargo = crate_manifest("solo", "");
+        let go_repo = [GO_MOD, GO_SRC];
+        let rust_repo = [
+            ("Cargo.toml", cargo.as_str()),
+            ("src/lib.rs", "pub fn f() {}\n"),
+        ];
+        let bails = |name: &str, files: &[(&str, &str)], edits: &[(&str, &str)], lang| {
+            let (repo, base) = repo_with_edit(name, files, edits);
+            matches!(run(&repo, &base, lang), AffectedResult::BailOut(_))
+        };
+        let lock = [
+            ("Cargo.lock", "# l\n"),
+            ("rust-toolchain.toml", "[toolchain]\n"),
+            (".cargo/config.toml", "[a]\n"),
+        ];
+        for l in lock {
+            for lang in [AffectedLang::Auto, AffectedLang::Go] {
+                assert!(
+                    !bails("go-cargo", &go_repo, &[l, GO_EDIT], lang),
+                    "{l:?} {lang:?}"
+                );
+            }
+            assert!(
+                bails("rust-cargo", &rust_repo, &[l], AffectedLang::Auto),
+                "{l:?}"
+            );
+        }
+        let rust_edit = ("src/lib.rs", "pub fn f() { let _ = 1; }\n");
+        let sum = ("go.sum", "x\n");
+        let go_mod = ("go.mod", "module example.com/n\n\ngo 1.22\n");
+        for lang in [AffectedLang::Auto, AffectedLang::Rust] {
+            assert!(!bails("rust-gosum", &rust_repo, &[sum, rust_edit], lang));
+        }
+        assert!(!bails(
+            "rust-gomod",
+            &rust_repo,
+            &[go_mod, rust_edit],
+            AffectedLang::Rust
+        ));
+        assert!(bails(
+            "go-gomod",
+            &go_repo,
+            &[go_mod, GO_EDIT],
+            AffectedLang::Auto
+        ));
+        assert!(bails(
+            "go-gosum",
+            &go_repo,
+            &[sum, GO_EDIT],
+            AffectedLang::Go
+        ));
+        // Fixture manifests never bail, in either language.
+        assert!(!bails(
+            "fixture-manifests",
+            &[
+                GO_MOD,
+                GO_SRC,
+                ("testdata/m/go.mod", "module m\n"),
+                ("testdata/c/Cargo.lock", "# a\n")
+            ],
+            &[
+                ("testdata/m/go.mod", "module m2\n"),
+                ("testdata/c/Cargo.lock", "# b\n"),
+                GO_EDIT
+            ],
+            AffectedLang::Auto
+        ));
+    }
+
+    #[test]
+    fn deleting_the_last_go_mod_still_bails_out() {
+        // A Rust crate is present, so the moduleless-Go fallback cannot rescue the bail-out:
+        // only noticing the deleted go.mod keeps its glob active.
+        let manifest = crate_manifest("cli", "");
+        let repo = TempGitRepo::new("last-go-mod");
+        for (p, t) in [
+            GO_MOD,
+            GO_SRC,
+            ("cli/Cargo.toml", &manifest),
+            ("cli/src/lib.rs", "pub fn f() {}\n"),
+        ] {
+            repo.write(p, t);
+        }
+        repo.commit_all("init");
+        let base = repo.head_sha();
+        std::fs::remove_file(repo.dir.join("go.mod")).unwrap();
+        repo.commit_all("rm go.mod");
+        assert!(matches!(
+            run(&repo, &base, AffectedLang::Auto),
+            AffectedResult::BailOut(_)
+        ));
+    }
+
+    #[test]
+    fn forced_rust_never_runs_the_go_analyzer() {
+        // A `package` change would bail out if Go ran; a Go-only edit would add a package.
+        let manifest = crate_manifest("cli", "");
+        let (repo, base) = repo_with_edit(
+            "forced-rust",
+            &[
+                GO_MOD,
+                GO_SRC,
+                ("cli/Cargo.toml", &manifest),
+                ("cli/src/lib.rs", "pub fn f() {}\n"),
+            ],
+            &[("cmd/m.go", "package other\n")],
+        );
+        assert_eq!(
+            packages(run(&repo, &base, AffectedLang::Rust)),
+            Vec::<String>::new()
+        );
     }
 }

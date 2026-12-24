@@ -254,11 +254,72 @@ pub(crate) struct CrateDir {
     manifest: Manifest,
 }
 
-/// Crates under `repo_root`, from every `Cargo.toml` among `files` (the shared walk, so
-/// `.gitignore`, `SKIP_DIRS` and `testdata/` are honoured the same way as for Go).
-pub(crate) fn load_crates(repo_root: &Path, files: &[PathBuf]) -> Vec<CrateDir> {
+/// Repo-relative dirs holding a `Cargo.toml`. Unlike the shared Go walk this does not drop
+/// `SKIP_DIRS` (`build/`, `vendor/`, `out/` are real Cargo member or path-dependency names);
+/// only `.git`, `target` and `node_modules` never hold a project. `.gitignore` is honoured.
+fn cargo_manifest_dirs(repo_root: &Path) -> Vec<PathBuf> {
+    let mut cmd = crate::git_cmd::git_command(repo_root);
+    cmd.args([
+        "ls-files",
+        "-z",
+        "--cached",
+        "--others",
+        "--exclude-standard",
+    ])
+    .args(["--", "Cargo.toml", ":(glob)**/Cargo.toml"]);
+    let listed = crate::git_cmd::bounded_output(cmd, crate::git_cmd::ARCHIVE_TIMEOUT)
+        .filter(|o| o.status.success());
+    let mut rels: Vec<PathBuf> = match listed {
+        Some(o) => String::from_utf8_lossy(&o.stdout)
+            .split('\0')
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from)
+            .collect(),
+        None => {
+            let mut out = Vec::new();
+            walk_manifests(repo_root, Path::new(""), &mut out);
+            out
+        }
+    };
+    rels.retain(|rel| {
+        !rel.components().any(|c| {
+            c.as_os_str()
+                .to_str()
+                .is_some_and(|n| matches!(n, ".git" | "target" | "node_modules"))
+        })
+    });
+    rels.sort();
+    rels.dedup();
+    rels.into_iter()
+        .map(|rel| rel.parent().unwrap_or(Path::new("")).to_path_buf())
+        .collect()
+}
+
+fn walk_manifests(root: &Path, rel: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(root.join(rel)) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let child = rel.join(&name);
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        if kind.is_dir() {
+            if !matches!(name.to_str(), Some(".git" | "target" | "node_modules")) {
+                walk_manifests(root, &child, out);
+            }
+        } else if name == "Cargo.toml" {
+            out.push(child);
+        }
+    }
+}
+
+/// Crates under `repo_root`, from every `Cargo.toml` outside `.git`/`target`/`node_modules`
+/// and `.gitignore`d paths, minus unclaimed nested fixtures (see [`workspace_members`]).
+pub(crate) fn load_crates(repo_root: &Path) -> Vec<CrateDir> {
     let mut crates = Vec::new();
-    for dir in crate::affected_lang::manifest_dirs(repo_root, files, &["Cargo.toml"]) {
+    for dir in cargo_manifest_dirs(repo_root) {
         // A file listed by git but deleted in the working tree is not a crate any more.
         let Ok(text) = std::fs::read_to_string(repo_root.join(&dir).join("Cargo.toml")) else {
             continue;
@@ -329,17 +390,60 @@ fn strict_ancestors<'a>(crates: &'a [CrateDir], dir: &Path) -> impl Iterator<Ite
         .filter(move |a| a.dir != dir && dir.starts_with(&a.dir))
 }
 
-/// Drops manifests nested inside another crate that no workspace claims (test fixtures such
-/// as `core/tests/fx/Cargo.toml`): they are not buildable with `cargo test -p`, and their
-/// files belong to the enclosing crate. A nested crate stays when an ancestor workspace lists
-/// it in `members` (minus `exclude`) or a kept crate depends on it by `path`.
+/// Whether workspace root `root` names `dir` (a descendant) in `exclude`: a deliberately
+/// standalone crate, not a fixture.
+fn excludes_member(root: &CrateDir, dir: &Path) -> bool {
+    let Ok(rel) = dir.strip_prefix(&root.dir) else {
+        return false;
+    };
+    let rel = rel.to_string_lossy().replace('\\', "/");
+    root.manifest.has_workspace
+        && root
+            .manifest
+            .exclude
+            .iter()
+            .any(|e| crate::glob::matches_scope(&rel, &[normalize_member_pattern(e)]))
+}
+
+fn dir_is_ignored(dir: &Path) -> bool {
+    crate::affected_lang::in_ignored_dir(&dir.join("Cargo.toml"))
+}
+
+/// Whether some kept crate depends on `dir` by `path`.
+fn is_path_dependency(crates: &[CrateDir], dir: &Path) -> bool {
+    crates.iter().any(|c| {
+        c.manifest
+            .path_deps
+            .iter()
+            .any(|p| join_normalized(&c.dir, p) == dir)
+    })
+}
+
+/// Drops manifests Cargo would not treat as a package of this repo. A nested manifest inside
+/// another crate that no workspace claims (a test fixture such as `core/tests/fx/Cargo.toml`)
+/// is dropped: it is not buildable with `cargo test -p` and its files belong to the enclosing
+/// crate. Kept: top-level manifests; nested ones an ancestor workspace lists in `members`
+/// (minus `exclude`), a kept crate depends on by `path`, or that are standalone (own
+/// `[workspace]`, or named in an ancestor's `exclude`), since an edit there must not read as
+/// "nothing changed". A manifest under an ignored directory name (`vendor/`, `build/`,
+/// `testdata/`, ...) is kept only when claimed by `members` or a `path` dependency.
 fn workspace_members(all: Vec<CrateDir>) -> Vec<CrateDir> {
+    let ignored: Vec<bool> = all.iter().map(|c| dir_is_ignored(&c.dir)).collect();
     let mut kept = vec![false; all.len()];
     for (i, c) in all.iter().enumerate() {
-        kept[i] = strict_ancestors(&all, &c.dir).next().is_none()
-            || strict_ancestors(&all, &c.dir).any(|a| lists_member(a, &c.dir));
+        kept[i] = !ignored[i]
+            && (strict_ancestors(&all, &c.dir).next().is_none()
+                || c.manifest.has_workspace
+                || strict_ancestors(&all, &c.dir)
+                    .any(|a| lists_member(a, &c.dir) || excludes_member(a, &c.dir)));
     }
     loop {
+        let kept_dirs: BTreeSet<&Path> = all
+            .iter()
+            .zip(&kept)
+            .filter(|(_, k)| **k)
+            .map(|(c, _)| c.dir.as_path())
+            .collect();
         let path_dirs: BTreeSet<PathBuf> = all
             .iter()
             .zip(&kept)
@@ -351,15 +455,22 @@ fn workspace_members(all: Vec<CrateDir>) -> Vec<CrateDir> {
                     .map(|p| join_normalized(&c.dir, p))
             })
             .collect();
-        let mut changed = false;
+        let mut claimed = Vec::new();
         for (i, c) in all.iter().enumerate() {
-            if !kept[i] && path_dirs.contains(&c.dir) {
-                kept[i] = true;
-                changed = true;
+            if kept[i] {
+                continue;
+            }
+            let member_of_kept = strict_ancestors(&all, &c.dir)
+                .any(|a| kept_dirs.contains(a.dir.as_path()) && lists_member(a, &c.dir));
+            if path_dirs.contains(&c.dir) || member_of_kept {
+                claimed.push(i);
             }
         }
-        if !changed {
+        if claimed.is_empty() {
             break;
+        }
+        for i in claimed {
+            kept[i] = true;
         }
     }
     all.into_iter()
@@ -375,51 +486,57 @@ fn nearest_crate<'a>(crates: &'a [CrateDir], path: &Path) -> Option<&'a CrateDir
         .max_by_key(|c| c.dir.components().count())
 }
 
-/// Whether a changed path can alter a crate's build or tests.
-fn is_rust_relevant(path: &Path) -> bool {
-    path.extension().and_then(|e| e.to_str()) == Some("rs")
-        || path.file_name().and_then(|n| n.to_str()) == Some("Cargo.toml")
-}
-
 fn is_manifest(path: &Path) -> bool {
     path.file_name().and_then(|n| n.to_str()) == Some("Cargo.toml")
 }
 
+/// Whether a deleted `Cargo.toml` at `dir` ended a package of this repo (as opposed to a
+/// fixture or vendored copy). `base_text` is its content at the base ref, when known.
+fn removed_manifest_was_a_package(
+    crates: &[CrateDir],
+    dir: &Path,
+    base_text: Option<&str>,
+) -> bool {
+    let no_ancestor = strict_ancestors(crates, dir).next().is_none();
+    (no_ancestor && !dir_is_ignored(dir))
+        || strict_ancestors(crates, dir).any(|a| lists_member(a, dir) || excludes_member(a, dir))
+        || base_text.is_some_and(|t| parse_manifest(t).has_workspace)
+        || is_path_dependency(crates, dir)
+}
+
 /// The crate a touched path seeds, or a bail-out when the touch cannot be narrowed.
+/// `base_manifests` holds the base-ref text of deleted manifests (to spot a standalone
+/// `[workspace]` crate that is no longer on disk).
 fn seed_for(
     crates: &[CrateDir],
     path: &Path,
     removed: bool,
+    base_manifests: &BTreeMap<PathBuf, String>,
 ) -> std::result::Result<Option<String>, BailOutReason> {
     let owner = nearest_crate(crates, path);
-    if !is_rust_relevant(path) {
+    let owner_package = owner.and_then(|c| c.manifest.package.clone());
+    if !is_manifest(path) {
         // Fixtures read via `include_str!`/tests (json, sql, proto) still belong to the crate.
-        return Ok(owner.and_then(|c| c.manifest.package.clone()));
+        return Ok(owner_package);
     }
-    if is_manifest(path) && crate::affected_lang::in_ignored_dir(path) {
-        return Ok(owner.and_then(|c| c.manifest.package.clone()));
-    }
-    let own_manifest =
-        owner.filter(|c| is_manifest(path) && c.dir == path.parent().unwrap_or(Path::new("")));
+    let dir = path.parent().unwrap_or(Path::new(""));
+    let own_manifest = owner.filter(|c| c.dir == dir);
     if own_manifest.is_some_and(|c| c.manifest.has_workspace) {
         return Err(BailOutReason::WorkspaceManifestChanged {
             path: path.to_path_buf(),
         });
     }
-    // A removed manifest ends a package unless it sat inside another crate without being a
-    // workspace member (a fixture). A removed `.rs` file never does: its manifest, if gone,
-    // is in the diff itself.
-    let gone = removed && is_manifest(path) && own_manifest.is_none() && {
-        let dir = path.parent().unwrap_or(Path::new(""));
-        strict_ancestors(crates, dir).next().is_none()
-            || strict_ancestors(crates, dir).any(|a| lists_member(a, dir))
-    };
-    if gone {
+    // A removed manifest ends a package unless it was a fixture or vendored copy. A removed
+    // `.rs` file never does: its manifest, if gone, is in the diff itself.
+    if removed
+        && own_manifest.is_none()
+        && removed_manifest_was_a_package(crates, dir, base_manifests.get(path).map(String::as_str))
+    {
         return Err(BailOutReason::PackageFullyRemoved {
             path: path.to_path_buf(),
         });
     }
-    Ok(owner.and_then(|c| c.manifest.package.clone()))
+    Ok(owner_package)
 }
 
 /// `(path, was_removed)` for every path an entry touches: both sides of a rename.
@@ -473,23 +590,37 @@ fn close_over_dependents(crates: &[CrateDir], seeds: BTreeSet<String>) -> BTreeS
     visited
 }
 
-/// Whether the diff removes a real (non-fixture) `Cargo.toml`: a Rust project existed at `base`
-/// even if no crate survives in the working tree.
-pub(crate) fn removes_manifest(changed: &[ChangedFile]) -> bool {
+/// Repo-relative paths of `Cargo.toml` files the diff deletes (or renames away).
+pub(crate) fn removed_manifests(changed: &[ChangedFile]) -> Vec<PathBuf> {
     changed
         .iter()
         .flat_map(touched_paths)
-        .any(|(p, removed)| removed && is_manifest(p) && !crate::affected_lang::in_ignored_dir(p))
+        .filter(|(p, removed)| *removed && is_manifest(p))
+        .map(|(p, _)| p.to_path_buf())
+        .collect()
+}
+
+/// Whether the diff removes a `Cargo.toml` outside `target`/`node_modules`: a Rust project may
+/// have existed at `base` even if no crate survives in the working tree.
+pub(crate) fn removes_manifest(changed: &[ChangedFile]) -> bool {
+    removed_manifests(changed).iter().any(|p| {
+        !p.components().any(|c| {
+            c.as_os_str()
+                .to_str()
+                .is_some_and(|n| matches!(n, "target" | "node_modules"))
+        })
+    })
 }
 
 /// Affected crate names among `crates`, or a bail-out when the diff cannot be narrowed.
 pub(crate) fn affected_in(
     crates: &[CrateDir],
     changed: &[ChangedFile],
+    base_manifests: &BTreeMap<PathBuf, String>,
 ) -> std::result::Result<BTreeSet<String>, BailOutReason> {
     let mut seeds = BTreeSet::new();
     for (path, removed) in changed.iter().flat_map(touched_paths) {
-        if let Some(name) = seed_for(crates, path, removed)? {
+        if let Some(name) = seed_for(crates, path, removed, base_manifests)? {
             seeds.insert(name);
         }
     }
@@ -502,13 +633,14 @@ pub(crate) fn affected_crates(
     repo_root: &Path,
     changed: &[ChangedFile],
 ) -> anyhow::Result<std::result::Result<BTreeSet<String>, BailOutReason>> {
-    use anyhow::Context;
     if changed.is_empty() {
         return Ok(Ok(BTreeSet::new()));
     }
-    let files = crate::check::walk_and_collect_files(repo_root)
-        .with_context(|| format!("walking {}", repo_root.display()))?;
-    Ok(affected_in(&load_crates(repo_root, &files), changed))
+    Ok(affected_in(
+        &load_crates(repo_root),
+        changed,
+        &BTreeMap::new(),
+    ))
 }
 
 #[cfg(test)]
@@ -594,9 +726,17 @@ mod tests {
             dir: PathBuf::from("core"),
             manifest: parse_manifest("[package]\nname = \"core\"\n"),
         }];
-        let seed = seed_for(&crates, Path::new("core/tests/data/x.json"), false);
+        let seed = seed_for(
+            &crates,
+            Path::new("core/tests/data/x.json"),
+            false,
+            &BTreeMap::new(),
+        );
         assert_eq!(seed, Ok(Some("core".to_string())));
-        assert_eq!(seed_for(&crates, Path::new("docs/x.md"), false), Ok(None));
+        assert_eq!(
+            seed_for(&crates, Path::new("docs/x.md"), false, &BTreeMap::new()),
+            Ok(None)
+        );
     }
 
     #[test]
@@ -611,14 +751,14 @@ mod tests {
     #[test]
     fn removed_rs_file_outside_any_crate_is_not_a_removed_package() {
         let removed = Path::new("docs/examples/x.rs");
-        assert_eq!(seed_for(&[], removed, true), Ok(None));
+        assert_eq!(seed_for(&[], removed, true, &BTreeMap::new()), Ok(None));
         let crates = vec![CrateDir {
             dir: PathBuf::from("core"),
             manifest: parse_manifest("[package]\nname = \"core\"\n"),
         }];
-        assert_eq!(seed_for(&crates, removed, true), Ok(None));
+        assert_eq!(seed_for(&crates, removed, true, &BTreeMap::new()), Ok(None));
         let manifest = Path::new("app/Cargo.toml");
-        assert!(seed_for(&crates, manifest, true).is_err());
+        assert!(seed_for(&crates, manifest, true, &BTreeMap::new()).is_err());
     }
 
     fn krate(dir: &str, manifest: &str) -> CrateDir {
@@ -636,11 +776,21 @@ mod tests {
         ];
         let kept = workspace_members(all);
         assert_eq!(kept.len(), 1);
-        let seed = seed_for(&kept, Path::new("core/tests/fx/src/lib.rs"), false);
+        let seed = seed_for(
+            &kept,
+            Path::new("core/tests/fx/src/lib.rs"),
+            false,
+            &BTreeMap::new(),
+        );
         assert_eq!(seed, Ok(Some("core".to_string())));
         // Deleting a fixture manifest is not a removed package.
         assert_eq!(
-            seed_for(&kept, Path::new("core/tests/fx/Cargo.toml"), true),
+            seed_for(
+                &kept,
+                Path::new("core/tests/fx/Cargo.toml"),
+                true,
+                &BTreeMap::new()
+            ),
             Ok(Some("core".to_string()))
         );
     }
@@ -660,7 +810,8 @@ mod tests {
             .into_iter()
             .filter_map(|c| c.manifest.package)
             .collect();
-        assert_eq!(names, ["a", "x"]);
+        // `skip` is excluded from the workspace: a standalone crate, not a fixture.
+        assert_eq!(names, ["a", "skip", "x"]);
     }
 
     #[test]
@@ -678,7 +829,7 @@ mod tests {
             .into_iter()
             .filter_map(|c| c.manifest.package)
             .collect();
-        assert_eq!(names, ["root", "a", "extra"]);
+        assert_eq!(names, ["root", "a", "skip", "extra"]);
     }
 
     #[test]
@@ -700,7 +851,12 @@ mod tests {
             ];
             let kept = workspace_members(all);
             assert_eq!(
-                seed_for(&kept, Path::new("vendor/extra/src/lib.rs"), false),
+                seed_for(
+                    &kept,
+                    Path::new("vendor/extra/src/lib.rs"),
+                    false,
+                    &BTreeMap::new()
+                ),
                 Ok(Some("extra".to_string())),
                 "{decl}"
             );
