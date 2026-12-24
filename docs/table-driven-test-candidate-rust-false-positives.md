@@ -30,7 +30,45 @@ positive: a table would read worse than the separate tests. **2 of 30 false posi
 Wilson 95% upper bound 21%.** Both (`ripgrep` `glue.rs` `context_sherlock4..6` and `standard.rs`
 `per_match_multi_line*`) compare long multi-line expected output. The bound is under the ADR-006
 40% bar, but promotion needs an independent judge and an owner spot-check, so the check stays
-opt-in.
+opt-in (see the 2026-12-24 review below).
+
+## Promotion review (2026-12-24): stays opt-in
+
+Owner rule of 2026-12-24: the ADR-006 30-finding bar is waived (open-source corpora have had their
+defects reviewed out), so promote only if (1) hand-built examples fire on the defect shape and stay
+quiet on idiomatic code, (2) every corpus finding is triaged, (3) the false-positive rate is not
+demonstrated bad. Parts 1 and 2 hold; part 3 does not clearly hold, so the check stays opt-in.
+
+**(1) Hand-built examples** (release build, `kibitzer check native`, run for real). Fires: four
+`#[test]` fns calling `parse("N")` and asserting `N`; three `#[tokio::test]` fns differing only in a
+port, path and status. Silent: tests whose bodies differ in structure or in an identifier or type
+(`Enc::Utf8` vs `Enc::Utf16`); two tests only; `#[rstest]` functions; an existing `for` table in
+one test; same-shaped tests split across `mod`s; `#[should_panic(expected = ..)]` tests with
+different messages (a miss, since the attribute text differs). Also flagged: three one-line tests
+(`assert!(ok(1))`, `ok(2)`, `ok(3)`; a true positive) and three tests over short multi-line golden
+strings (the known limit below).
+
+**(2) Corpus** (release build, same commits as above plus kibitzer `9608f23`): ripgrep 13, servo 26,
+deno 78 (all three reproduce the 2026-12-22 counts), kibitzer 86, total 203. Triaged by the author
+(not independent): all of ripgrep and servo, 24 of deno and 22 of kibitzer picked by a seeded shuffle.
+False positive means a table would read worse than the separate tests (long multi-line fixtures or
+golden output, builder-heavy setups, interactive pty scenarios, one-off scenarios with distinct names).
+
+| Repo | Triaged | False positives | Rate |
+|---|---|---|---|
+| ripgrep | 13 of 13 | 8 (glue.rs x4, standard.rs x3, line_buffer.rs) | 62% |
+| servo | 26 of 26 | 4 (webvtt `lib.rs:1091`, `cookie.rs:500`, `performance_paint_timing.rs`, `textinput.rs`) | 15% |
+| deno | 24 of 78 | 6 (`diagnostics.rs`, `collectors.rs`, `overrides.rs`, three pty groups) | 25% |
+| kibitzer | 22 of 86 | 10 (long Go/Java/Rust source fixtures) | 45% |
+| pooled | 85 of 203 | 28 | 33%, Wilson 95% [24%, 44%] |
+
+**(3) Decision.** The pooled point estimate is under the 40% bar, but its upper bound is 44%, and
+two of four repos are above 40% on their own. This judgment disagrees with the 7% recorded above
+(that one judged only names and the last test's first lines), which shows how sensitive the rate is
+to who judges and how strictly. On kibitzer itself the check fires 86 times, mostly on
+fixture-string tests. That is not a clearly acceptable default, so the check stays opt-in. A cheap
+narrowing (skip groups whose bodies hold multi-line string literals) would likely move it; re-triage
+after that change.
 
 ## Known limits
 
