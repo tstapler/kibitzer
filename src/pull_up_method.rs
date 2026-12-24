@@ -206,6 +206,271 @@ mod rust_tests {
         );
         assert!(run(&src).is_empty());
     }
+
+    fn run_files(files: &[(&str, &str)]) -> Vec<ArchFinding> {
+        let mut all = vec![("Cargo.toml", "[package]\nname = \"app\"\n")];
+        all.extend_from_slice(files);
+        TempRepo::new("pull-up-method-rust", &all)
+            .run_registry_entry("pull-up-method-rust", &ArchitectureConfig::default())
+            .expect("check runs")
+    }
+
+    /// Two impls of `trait_src`'s trait `T`, each with the same `fn_src` (written in full).
+    fn impls_of(trait_src: &str, header_a: &str, header_b: &str, fn_src: &str) -> String {
+        format!(
+            "{trait_src}\npub struct A<X>(X);\npub struct B<X>(X);\n{header_a} {{\n{fn_src}\n}}\n{header_b} {{\n{fn_src}\n}}\n"
+        )
+    }
+
+    const STATIC_FN: &str = "    fn name() -> String {\n        let base = T::describe();\n        base.to_string()\n    }";
+
+    #[test]
+    fn pull_up_method_rust_is_silent_when_the_body_names_an_impl_generic() {
+        let tr =
+            "pub trait Desc { fn describe() -> u8; }\npub trait Shape { fn name() -> String; }";
+        let src = impls_of(
+            tr,
+            "impl<T: Desc> Shape for A<T>",
+            "impl<T: Desc> Shape for B<T>",
+            STATIC_FN,
+        );
+        assert!(run(&src).is_empty(), "type parameter");
+        let konst =
+            "    fn name() -> String {\n        let n = N * 2;\n        n.to_string()\n    }";
+        let src = impls_of(
+            "pub trait Shape { fn name() -> String; }",
+            "impl<const N: usize> Shape for A<[u8; N]>",
+            "impl<const N: usize> Shape for B<[u8; N]>",
+            konst,
+        );
+        assert!(run(&src).is_empty(), "const generic");
+        let sized = "    fn name() -> String {\n        let n = size_of::<T>();\n        n.to_string()\n    }";
+        let src = impls_of(
+            "pub trait Shape { fn name() -> String; }",
+            "impl<T> Shape for A<T>",
+            "impl<T> Shape for B<T>",
+            sized,
+        );
+        assert!(run(&src).is_empty(), "size_of::<T>");
+        let proj =
+            "    fn name() -> String {\n        let v = <T>::p();\n        v.to_string()\n    }";
+        let src = impls_of(
+            "pub trait Shape { fn name() -> String; }",
+            "impl<T: P> Shape for A<T>",
+            "impl<T: Q> Shape for B<T>",
+            proj,
+        );
+        assert!(run(&src).is_empty(), "different bounds, same spelling");
+    }
+
+    #[test]
+    fn pull_up_method_rust_still_fires_when_the_impl_generic_is_unused_by_the_body() {
+        let tr = "pub trait Shape { fn name() -> String; }";
+        let body =
+            "    fn name() -> String {\n        let base = \"x\";\n        base.to_string()\n    }";
+        let src = impls_of(tr, "impl<T> Shape for A<T>", "impl<T> Shape for B<T>", body);
+        assert_eq!(run(&src).len(), 1);
+    }
+
+    #[test]
+    fn pull_up_method_rust_judges_free_generic_calls_by_module() {
+        let tr = "pub trait Put { fn put(&self, n: u8) -> String; }";
+        let body = "    fn put(&self, n: u8) -> String {\n        let s = size::<u8>();\n        n.to_string() + &s.to_string()\n    }";
+        let helper = "fn size<T>() -> usize {\n    1\n}\n";
+        let imp = |ty: &str| format!("pub struct {ty};\nimpl Put for {ty} {{\n{body}\n}}\n");
+        let same = format!("{tr}\n{helper}{}{}", imp("A"), imp("B"));
+        assert_eq!(run(&same).len(), 1, "same module as the trait");
+        let moved = format!(
+            "{tr}\nmod m {{\nuse super::*;\n{helper}{}{}}}\n",
+            imp("A"),
+            imp("B")
+        );
+        assert!(run(&moved).is_empty(), "impls in another module");
+        let generic = "    fn put(&self, n: u8) -> String {\n        let s = n.to_string();\n        Some(n).map(|x: u8| x.to_string()).unwrap_or(s)\n    }";
+        let gen_imp = |ty: &str| format!("pub struct {ty};\nimpl Put for {ty} {{\n{generic}\n}}\n");
+        let src = format!("{tr}\n{}{}", gen_imp("A"), gen_imp("B"));
+        assert_eq!(run(&src).len(), 1, "std-only body");
+    }
+
+    #[test]
+    fn pull_up_method_rust_is_silent_when_the_return_type_drives_inference() {
+        let build = "    fn build(v: Vec<u8>) -> Self {\n        let w = v.clone();\n        w.into()\n    }";
+        let src = format!(
+            "pub trait Mk {{ fn build(v: Vec<u8>) -> Self; }}\npub struct A;\npub struct B;\nimpl Mk for A {{\n{build}\n}}\nimpl Mk for B {{\n{build}\n}}\n"
+        );
+        assert!(run(&src).is_empty());
+    }
+
+    #[test]
+    fn pull_up_method_rust_is_silent_for_associated_type_dependent_signatures() {
+        let tr = "pub trait Feat { type Context; fn jitter(c: &Self::Context) -> u32; }";
+        let body = "    fn jitter(c: &Self::Context) -> u32 {\n        let n = c.len();\n        n as u32\n    }";
+        let src = format!(
+            "{tr}\npub struct A;\npub struct B;\nimpl Feat for A {{\n    type Context = Vec<u8>;\n{body}\n}}\nimpl Feat for B {{\n    type Context = String;\n{body}\n}}\n"
+        );
+        assert!(run(&src).is_empty());
+    }
+
+    #[test]
+    fn pull_up_method_rust_is_silent_for_trait_type_arguments() {
+        let tr = "pub trait Conv<T> { fn conv() -> u32; }";
+        let body = "    fn conv() -> u32 {\n        let a = 1;\n        a + 2\n    }";
+        let src = format!(
+            "{tr}\npub struct A;\npub struct B;\nimpl Conv<u8> for A {{\n{body}\n}}\nimpl Conv<u8> for B {{\n{body}\n}}\n"
+        );
+        assert!(run(&src).is_empty());
+    }
+
+    const HELPER_BODY: &str =
+        "    fn name(&self) -> String {\n        let v = helper();\n        v.to_string()\n    }";
+
+    fn module_impls(imp_a: &str, imp_b: &str) -> String {
+        format!("pub struct A;\npub struct B;\n{imp_a}\n{imp_b}\n")
+    }
+
+    #[test]
+    fn pull_up_method_rust_is_silent_for_a_private_helper_in_another_module() {
+        let helper = "fn helper() -> u8 {\n    1\n}\n";
+        let imp = |ty: &str| format!("impl Shape for {ty} {{\n{HELPER_BODY}\n}}\n");
+        let inner = module_impls(&imp("A"), &imp("B"));
+        let tr = "pub trait Shape { fn name(&self) -> String; }\n";
+        let nested = format!("{tr}mod imp {{\nuse super::*;\n{helper}{inner}}}\n");
+        assert!(run(&nested).is_empty(), "trait at root, impls in `mod imp`");
+        let same = format!("{tr}{helper}{inner}");
+        assert_eq!(run(&same).len(), 1, "same module resolves the same name");
+    }
+
+    #[test]
+    fn pull_up_method_rust_is_silent_for_per_file_types_and_single_capital_constants() {
+        let tr = "pub trait Shape { fn name(&self) -> String; }\n";
+        let ext = "    fn name(&self) -> String {\n        let e = Inst::Extend { a: 1 };\n        e.to_string()\n    }";
+        let konst =
+            "    fn name(&self) -> String {\n        let e = K;\n        e.to_string()\n    }";
+        for body in [ext, konst] {
+            let file = |ty: &str| {
+                format!("use crate::Shape;\npub struct {ty};\nimpl Shape for {ty} {{\n{body}\n}}\n")
+            };
+            let (x, y) = (file("A"), file("B"));
+            let lib = format!("mod x;\nmod y;\n{tr}");
+            let found = run_files(&[("src/lib.rs", &lib), ("src/x.rs", &x), ("src/y.rs", &y)]);
+            assert!(found.is_empty(), "{body}: {found:?}");
+        }
+    }
+
+    #[test]
+    fn pull_up_method_rust_still_fires_across_files_for_std_only_bodies() {
+        let tr = "pub trait Shape { fn name(&self) -> String; }\n";
+        let body = "    fn name(&self) -> String {\n        let v = Vec::<u8>::new();\n        v.len().to_string()\n    }";
+        let file = |ty: &str| {
+            format!("use crate::Shape;\npub struct {ty};\nimpl Shape for {ty} {{\n{body}\n}}\n")
+        };
+        let (x, y) = (file("A"), file("B"));
+        let lib = format!("mod x;\nmod y;\n{tr}");
+        let found = run_files(&[("src/lib.rs", &lib), ("src/x.rs", &x), ("src/y.rs", &y)]);
+        assert_eq!(found.len(), 1, "{found:?}");
+    }
+
+    #[test]
+    fn pull_up_method_rust_is_silent_for_cfg_exclusive_impls() {
+        let tr = "pub trait Shape { fn name(&self) -> String; }\n";
+        let body = "    fn name(&self) -> String {\n        let base = \"x\";\n        base.to_string()\n    }";
+        let src = format!(
+            "{tr}pub struct W;\npub struct U;\n#[cfg(windows)]\nimpl Shape for W {{\n{body}\n}}\n#[cfg(unix)]\nimpl Shape for U {{\n{body}\n}}\n"
+        );
+        assert!(run(&src).is_empty(), "impl-level cfg");
+        let on_fn = format!(
+            "{tr}pub struct W;\npub struct U;\nimpl Shape for W {{\n    #[cfg(windows)]\n{body}\n}}\nimpl Shape for U {{\n    #[cfg(unix)]\n{body}\n}}\n"
+        );
+        assert!(run(&on_fn).is_empty(), "method-level cfg");
+        let plain = src
+            .replace("#[cfg(windows)]\n", "")
+            .replace("#[cfg(unix)]\n", "");
+        assert_eq!(run(&plain).len(), 1, "control without cfg");
+    }
+
+    #[test]
+    fn pull_up_method_rust_is_silent_for_platform_directories_and_generated_files() {
+        let tr = "pub trait Shape { fn name(&self) -> String; }\n";
+        let body = "    fn name(&self) -> String {\n        let base = \"x\";\n        base.to_string()\n    }";
+        let file = |ty: &str, header: &str| {
+            format!(
+                "{header}use crate::Shape;\npub struct {ty};\nimpl Shape for {ty} {{\n{body}\n}}\n"
+            )
+        };
+        let lib = format!("mod a;\nmod b;\n{tr}");
+        let (a, b) = (file("A", ""), file("B", ""));
+        let ok = run_files(&[("src/lib.rs", &lib), ("src/a.rs", &a), ("src/b.rs", &b)]);
+        assert_eq!(ok.len(), 1, "control");
+        let lib = format!("mod windows;\nmod unix;\n{tr}");
+        let platform = run_files(&[
+            ("src/lib.rs", &lib),
+            ("src/windows.rs", &a),
+            ("src/unix.rs", &b),
+        ]);
+        assert!(platform.is_empty(), "{platform:?}");
+        let (ga, gb) = (file("A", "// @generated\n"), file("B", "// @generated\n"));
+        let lib = format!("mod a;\nmod b;\n{tr}");
+        let generated = run_files(&[("src/lib.rs", &lib), ("src/a.rs", &ga), ("src/b.rs", &gb)]);
+        assert!(generated.is_empty(), "header: {generated:?}");
+        let lib = format!("mod generated;\n{tr}");
+        let gen_mod = "mod a;\nmod b;\n";
+        let in_dir = run_files(&[
+            ("src/lib.rs", &lib),
+            ("src/generated/mod.rs", gen_mod),
+            ("src/generated/a.rs", &a),
+            ("src/generated/b.rs", &b),
+        ]);
+        assert!(in_dir.is_empty(), "directory: {in_dir:?}");
+    }
+
+    #[test]
+    fn pull_up_method_rust_keeps_the_known_true_positive_shapes() {
+        // wasmtime `GcHeap::write_gc_ref`: 2 of 3 implementors share a body.
+        let tr = "pub struct R;\npub type Res = Result<(), u8>;\npub trait GcHeap {\n    fn write_gc_ref(&mut self, dst: &mut Option<R>, src: Option<&R>) -> Res;\n}\npub struct Copying;\npub struct Null;\npub struct Drc;\n";
+        let same = "    fn write_gc_ref(&mut self, dst: &mut Option<R>, src: Option<&R>) -> Res {\n        *dst = src.map(|s| s.unchecked_copy());\n        Ok(())\n    }";
+        let other = "    fn write_gc_ref(&mut self, dst: &mut Option<R>, src: Option<&R>) -> Res {\n        drop(src);\n        Ok(())\n    }";
+        let src = format!(
+            "{tr}impl GcHeap for Copying {{\n{same}\n}}\nimpl GcHeap for Null {{\n{same}\n}}\nimpl GcHeap for Drc {{\n{other}\n}}\n"
+        );
+        assert_eq!(run(&src).len(), 1, "write_gc_ref shape");
+        // cranelift `TargetIsa::page_size_align_log2`: macro statement then a literal.
+        let tr = "pub trait TargetIsa { fn page_size_align_log2() -> u8; }\npub struct X;\npub struct Y;\n";
+        let body = "    fn page_size_align_log2() -> u8 {\n        debug_assert_eq!(1 << 12, 0x1000);\n        12\n    }";
+        let src = format!(
+            "{tr}impl TargetIsa for X {{\n{body}\n}}\nimpl TargetIsa for Y {{\n{body}\n}}\n"
+        );
+        assert_eq!(run(&src).len(), 1, "page_size_align_log2 shape");
+    }
+
+    #[test]
+    fn pull_up_method_rust_reads_bodies_from_the_ast_not_the_layout() {
+        let tr = "pub trait Shape { fn name(&self) -> String; }\npub struct A;\npub struct B;\n";
+        let src = format!(
+            "{tr}impl Shape for A {{ fn name(&self) -> String {{ let base = \"x\"; base.to_string() }} }}\nimpl Shape for B {{\n    fn name(&self) -> String {{\n        let base = \"x\";\n        base.to_string()\n    }}\n}}\n"
+        );
+        assert_eq!(run(&src).len(), 1);
+    }
+
+    #[test]
+    fn pull_up_method_rust_does_not_confuse_a_trait_with_a_same_named_struct() {
+        let tr = "pub mod x;\npub mod y;\npub trait TargetIsa {\n    fn align() -> u8;\n}\n";
+        let body = "    fn align() -> u8 {\n        let a = 1;\n        a + 11\n    }";
+        let imp = |ty: &str| {
+            format!(
+                "use super::TargetIsa;\npub struct {ty};\nimpl TargetIsa for {ty} {{\n{body}\n}}\n"
+            )
+        };
+        let (x, y) = (imp("X"), imp("Y"));
+        let meta = "pub struct TargetIsa {\n    pub n: u8,\n}\nimpl TargetIsa {\n    pub fn new() -> Self {\n        TargetIsa { n: 1 }\n    }\n}\n";
+        let found = run_files(&[
+            ("src/lib.rs", "mod isa;\nmod meta;\n"),
+            ("src/isa/mod.rs", tr),
+            ("src/isa/x/mod.rs", &x),
+            ("src/isa/y/mod.rs", &y),
+            ("src/meta/mod.rs", meta),
+        ]);
+        assert_eq!(found.len(), 1, "{found:?}");
+    }
 }
 
 #[cfg(test)]

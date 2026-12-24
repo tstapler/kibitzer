@@ -159,10 +159,80 @@ pub(crate) fn find_pull_up_candidates(model: &ArchModel, kind: MemberKind) -> Ve
     findings
 }
 
+/// Path components that name a platform: impls under them are cfg-exclusive copies.
+const PLATFORM_DIRS: &[&str] = &[
+    "windows",
+    "win",
+    "win32",
+    "unix",
+    "posix",
+    "macos",
+    "darwin",
+    "apple",
+    "linux",
+    "android",
+    "ios",
+    "wasm",
+    "wasi",
+    "bsd",
+    "freebsd",
+    "openbsd",
+    "netbsd",
+    "redox",
+    "fuchsia",
+    "solaris",
+    "illumos",
+    "haiku",
+    "emscripten",
+];
+
+fn platform_tag(file: &std::path::Path) -> Option<String> {
+    file.with_extension("")
+        .components()
+        .filter_map(|c| c.as_os_str().to_str())
+        .find(|c| PLATFORM_DIRS.contains(c))
+        .map(str::to_string)
+}
+
+fn in_generated_dir(file: &std::path::Path) -> bool {
+    file.components().any(|c| c.as_os_str() == "generated")
+}
+
+/// A method kept for grouping, with what the group-level guards need.
+struct RustMember<'a> {
+    owner: &'a str,
+    sym: &'a SymbolNode,
+    facts: crate::pull_up_rust::MethodFacts,
+}
+
+/// Per-file AST facts, parsed once and only for files that declare a trait-impl method.
+#[derive(Default)]
+struct RustFacts {
+    files: std::collections::HashMap<std::path::PathBuf, Option<crate::pull_up_rust::FileFacts>>,
+}
+
+impl RustFacts {
+    fn file(
+        &mut self,
+        model: &ArchModel,
+        file: &std::path::Path,
+    ) -> Option<&crate::pull_up_rust::FileFacts> {
+        if !self.files.contains_key(file) {
+            let text = std::fs::read_to_string(model.repo_root.join(file))
+                .or_else(|_| std::fs::read_to_string(file))
+                .ok();
+            let facts = text.and_then(|t| crate::pull_up_rust::analyse(&t));
+            self.files.insert(file.to_path_buf(), facts);
+        }
+        self.files.get(file)?.as_ref()
+    }
+}
+
 /// The Rust arm: siblings are the implementors of one local trait, the method must come
-/// from their `impl Trait for X` blocks, and the trait must have no default for it. A body
-/// that mentions `self`/`Self` is skipped, since a default method cannot see the
-/// implementor's fields and `Self` there is not the concrete type.
+/// from their `impl Trait for X` blocks, and the trait must have no default for it. Bodies a
+/// default method could not host unchanged are skipped (see `pull_up_rust` and
+/// docs/pull-up-method-false-positives.md): `self`/`Self`, impl-level generics, associated
+/// types, return-type inference, constants, and names that resolve per module.
 pub(crate) fn find_rust_trait_candidates(model: &ArchModel) -> Vec<ArchFinding> {
     const CHECK: &str = "pull-up-method-rust";
     let symbols: BTreeMap<&str, (&crate::arch_model::PackageNode, &SymbolNode)> = model
@@ -184,7 +254,7 @@ pub(crate) fn find_rust_trait_candidates(model: &ArchModel) -> Vec<ArchFinding> 
             implementors.entry(&e.to).or_default().push(&e.from);
         }
     }
-    let mut sources = SourceCache::default();
+    let mut rust_facts = RustFacts::default();
     let mut messages = MessageBuilder::default();
     let mut findings = Vec::new();
     for (trait_id, mut subs) in implementors {
@@ -194,6 +264,16 @@ pub(crate) fn find_rust_trait_candidates(model: &ArchModel) -> Vec<ArchFinding> 
             continue;
         }
         let (trait_pkg, tr) = symbols[trait_id];
+        let (assoc_types, trait_module) = match rust_facts
+            .file(model, &tr.file)
+            .and_then(|f| f.traits.get(&tr.name))
+        {
+            Some(t) => (
+                t.associated_types.clone(),
+                (tr.file.clone(), t.module.clone()),
+            ),
+            None => continue,
+        };
         let has_default = |name: &str| {
             trait_pkg.symbols.iter().any(|s| {
                 s.in_trait_default && s.parent.as_deref() == Some(&tr.name) && s.name == name
@@ -201,33 +281,53 @@ pub(crate) fn find_rust_trait_candidates(model: &ArchModel) -> Vec<ArchFinding> 
         };
         // (method, `via_trait`, signature, body): `From<A>` and `From<B>` never merge.
         type Key = (String, String, String, String);
-        let mut groups: BTreeMap<Key, Vec<(&str, &SymbolNode)>> = BTreeMap::new();
+        let mut groups: BTreeMap<Key, Vec<RustMember>> = BTreeMap::new();
         for &sub_id in &subs {
             let (pkg, st) = symbols[sub_id];
             for m in methods_of(model, pkg, &st.name) {
                 let Some(via) = m.via_trait.as_deref() else {
                     continue;
                 };
-                if via.split('<').next() != Some(tr.name.as_str()) || has_default(&m.name) {
+                // A trait with type arguments: the body may only fit one instantiation.
+                if via.contains('<')
+                    || via.split('<').next() != Some(tr.name.as_str())
+                    || has_default(&m.name)
+                    || in_generated_dir(&m.file)
+                {
                     continue;
                 }
-                let Some((_, body)) = signature_and_body(&mut sources, model, m) else {
+                let Some(file) = rust_facts.file(model, &m.file) else {
                     continue;
                 };
-                if mentions_self(&body) || names_constant(&body) {
+                let Some(f) = file.methods.get(&(m.name.clone(), m.line)) else {
+                    continue;
+                };
+                if file.generated
+                    || !f.body_is_substantial
+                    || f.names_self
+                    || f.uses_impl_generic
+                    || f.names_constant
+                    || mentions_any(&f.mentions, &assoc_types)
+                {
                     continue;
                 }
-                let Some(sig) = rust_signature(&mut sources, model, m) else {
-                    continue;
-                };
                 groups
-                    .entry((m.name.clone(), via.to_string(), sig, body))
+                    .entry((
+                        m.name.clone(),
+                        via.to_string(),
+                        f.signature.clone(),
+                        f.body.clone(),
+                    ))
                     .or_default()
-                    .push((sub_id, m));
+                    .push(RustMember {
+                        owner: sub_id,
+                        sym: m,
+                        facts: f.clone(),
+                    });
             }
         }
         for ((name, _, _, _), members) in groups {
-            let mut owners: Vec<&str> = members.iter().map(|(s, _)| *s).collect();
+            let mut owners: Vec<&str> = members.iter().map(|m| m.owner).collect();
             owners.dedup();
             let mut names: Vec<&str> = owners.iter().map(|o| symbols[o].1.name.as_str()).collect();
             names.sort_unstable();
@@ -237,7 +337,10 @@ pub(crate) fn find_rust_trait_candidates(model: &ArchModel) -> Vec<ArchFinding> 
             if owners.len() < 2 || names.len() != owners.len() || owners.len() * 2 <= subs.len() {
                 continue;
             }
-            let (_, first) = members[0];
+            if !group_is_pullable(&members, &trait_module) {
+                continue;
+            }
+            let first = members[0].sym;
             findings.push(ArchFinding {
                 related_files: Vec::new(),
                 file: Some(first.file.clone()),
@@ -263,27 +366,36 @@ pub(crate) fn find_rust_trait_candidates(model: &ArchModel) -> Vec<ArchFinding> 
     findings
 }
 
-/// Rust constants are often one word (`HEIGHT`), and each module may define its own, so any
-/// all-caps identifier disqualifies, not only [`uses_upper_snake_constant`]'s `FOO_BAR`.
-fn names_constant(body: &str) -> bool {
-    body.split(|c: char| !(c.is_alphanumeric() || c == '_'))
-        .any(|t| {
-            t.chars().filter(|c| c.is_ascii_uppercase()).count() >= 2
-                && t.chars()
-                    .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
-        })
+fn mentions_any(
+    mentions: &std::collections::HashSet<String>,
+    names: &std::collections::BTreeSet<String>,
+) -> bool {
+    names.iter().any(|n| mentions.contains(n))
 }
 
-fn mentions_self(body: &str) -> bool {
-    find_word(body, "self", 0).is_some() || find_word(body, "Self", 0).is_some()
-}
-
-/// Whole signature text, so differing return types (associated-type impls) never merge.
-fn rust_signature(sources: &mut SourceCache, model: &ArchModel, m: &SymbolNode) -> Option<String> {
-    let lines = sources.lines(model, &m.file)?;
-    let slice = lines.get(m.line.checked_sub(1)?..m.end_line?.min(lines.len()))?;
-    let text = signature_lines(slice).join(" ");
-    Some(text.split_whitespace().collect::<Vec<_>>().join(" "))
+/// Cross-impl guards: cfg-exclusive impls exist one per build, and a name a body uses
+/// resolves in the impl's module but would resolve in the trait's after the move.
+fn group_is_pullable(
+    members: &[RustMember],
+    trait_module: &(std::path::PathBuf, Vec<String>),
+) -> bool {
+    let first = &members[0];
+    if members.iter().any(|m| m.facts.cfgs != first.facts.cfgs) {
+        return false;
+    }
+    let tags: Vec<Option<String>> = members.iter().map(|m| platform_tag(&m.sym.file)).collect();
+    if tags.iter().any(|t| t != &tags[0]) {
+        return false;
+    }
+    if first.facts.names_free_item {
+        let same_module = members
+            .iter()
+            .all(|m| m.sym.file == trait_module.0 && m.facts.module == trait_module.1);
+        if !same_module {
+            return false;
+        }
+    }
+    true
 }
 
 /// `(parameter-list text, normalised body)`. The text is needed because `params` is only

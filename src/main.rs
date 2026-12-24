@@ -69,6 +69,7 @@ mod pull_up_common;
 mod pull_up_constructor_body;
 mod pull_up_field;
 mod pull_up_method;
+mod pull_up_rust;
 mod push_down_field;
 mod push_down_method;
 mod refactor;

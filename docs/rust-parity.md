@@ -1,6 +1,6 @@
 # Rust check parity
 
-Last verified: 2026-12-23
+Last verified: 2026-12-24
 
 Which kibitzer checks serve a Rust project, which do not apply to Rust and why, and which are
 planned. The tables are generated from `src/rust_parity.rs`, and `cargo test rust_parity` fails
@@ -528,8 +528,8 @@ Which to use: `kibitzer:ignore` when this one site is acceptable; `report_false_
 the check is wrong in general (the report feeds the false-positive docs and does not silence
 anything); `disabled` only when you never want the check.
 
-Whole-repo model checks cannot take `kibitzer:ignore` (a comment is reported as an unknown
-rule). The Rust opt-in `parameter-object-rust`, the opt-in `extract-superclass-rust` and the default
+`kibitzer:ignore pull-up-method-rust` above the flagged method suppresses that finding, though it is
+a whole-repo model check (`tests/pull_up_method_rust_cli.rs` runs it end to end). The Rust opt-in `parameter-object-rust`, the opt-in `extract-superclass-rust` and the default
 `pull-up-method-rust` have their own names, so `kibitzer check disable <name>` turns off the
 Rust side alone. `god-class` keeps one name for every language, so Rust cannot be disabled
 independently of Go with `check disable --rust`; a `scope` entry such as `"!**/*.rs"` skips Rust
@@ -975,14 +975,15 @@ One dated entry per check turned on by default for Rust, newest first.
 - **Turn it off**: `kibitzer check disable remove-setting-method-rust`, or a `!glob` in its `scope`.
 - **Promotion commit**: `feat(rust): add remove-setting-method-rust, on by default`.
 
-### 2026-12-24: `pull-up-method-rust` is now on by default for Rust (v0.1.34)
+### 2026-12-24: `pull-up-method-rust` is now on by default for Rust (v0.1.35)
 
 - **What changed**: `pull-up-method-rust` was opt-in and now runs on every Rust run. Go, Java, Kotlin
   and TS/JS `pull-up-method` is unchanged.
 - **Why**: owner approval 2026-12-24 (the ADR-006 30-finding bar is waived because public corpora
-  have had their defects removed in review). The hand-built positive and negative examples, the
-  corpus triage (0 findings on ripgrep, servo, deno and kibitzer) and the one demonstrated false-positive
-  shape are in [pull-up-method-false-positives.md](pull-up-method-false-positives.md).
+  have had their defects removed in review). The hand-built examples, the corpus and registry
+  findings, and every false-positive class the independent review found (and its guard) are in
+  [pull-up-method-false-positives.md](pull-up-method-false-positives.md). v0.1.34 shipped without
+  this change.
 - **Turn it off**: `kibitzer check disable pull-up-method-rust`, a `!glob` in
   its `scope`, or `disabled: ["pull-up-method-rust"]`.
 - **Promotion commit**: `feat(rust): promote pull-up-method-rust to a Rust default`.

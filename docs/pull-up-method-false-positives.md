@@ -51,36 +51,59 @@ Add `kibitzer:ignore pull-up-method -- <why>` above the flagged line, or disable
 
 ## Rust
 
-`pull-up-method-rust` is on by default for Rust (owner approval 2026-12-24; opt out with
-`kibitzer check disable pull-up-method-rust` or `disabled: ["pull-up-method-rust"]`). Siblings are the
-`impl Trait for X` blocks of one local trait; the advice is a default method on that trait. A
-method is compared only with methods of the same trait (including type arguments, so `From<A>` and
-`From<B>` never merge) and the same whole signature. Skipped: traits that already have a default
-for the method, bodies that mention `self` or `Self` (a default method cannot see the implementor's
-fields), bodies naming any all-caps constant, `#[cfg(test)]` impls, bodies under 2 lines, and
-groups held by half of the implementors or fewer. Inherent `impl` blocks are not compared.
+`pull-up-method-rust` is on by default for Rust from v0.1.35 (owner approval 2026-12-24; v0.1.34
+shipped without it; opt out with `kibitzer check disable pull-up-method-rust` or
+`disabled: ["pull-up-method-rust"]`). It is scoped to `**/*.rs`, so a repo with no Rust skips the model
+build. Siblings are the `impl Trait for X` blocks of one local trait; the advice is a default method
+on that trait. A method is compared only with methods of the same trait and the same whole
+signature, with signature and body read from the syntax tree (tokens, not text layout, so a one-line
+impl matches a formatted one). Silence a site with `// kibitzer:ignore pull-up-method-rust -- why` above
+the method (end to end in `tests/pull_up_method_rust_cli.rs`).
 
-### Promotion evidence (2026-12-24, release build on master 9608f23)
+### What it requires (Rust)
 
-The ADR-006 30-finding bar was waived by the owner: public corpora have had their defects removed
-in review, so zero findings is not evidence against the check.
+Each skip is a false-positive class an independent review found, where the suggested default method
+would not compile or would change behavior.
+
+| Skipped | Why (verified shape) |
+|---|---|
+| Trait already has a default; `#[cfg(test)]` impls; bodies under 2 lines or 2 statements; groups held by half of the implementors or fewer; same-named implementors | Variation points, platform copies, or noise. |
+| Body or signature mentions `self`/`Self` | A default cannot see the implementor's fields, and `Self` is not the concrete type. This also covers return-type inference: `fn build(v: Vec<u8>) -> Self { v.clone().into() }` compiled per impl, but a default fails E0277 (`Self: From<Vec<u8>>`). |
+| Body or signature names an impl-level type, const or lifetime parameter | `impl<T: Desc> Shape for A<T>` with body `T::describe()` gives E0433 when pulled up; `impl<const N: usize>` with `N * 2` gives E0425; `T: P` vs `T: Q` with `<T>::p()` call different traits; `size_of::<T>()`, `T::default()`. Real: rust-analyzer `Storage::sweep` (`crates/intern/src/gc.rs`). |
+| Trait has associated types and the body or signature names one (`Self::Context`) | Each impl picks its own type. bevy `DlssFeature::suggested_jitter` (two different `Context` types); combine-4.6.9 `src/error.rs:871` `set_expected` (identical only because every impl has `type StreamError = Self`; E0308); rust-analyzer `Message::read` (relies on `type Buf = String`). |
+| Trait has type arguments (`Conv<u8>`) | The body may fit one instantiation only. |
+| Body names an all-caps identifier, now including single capitals (`K`) | Each module may define or import a different constant. |
+| Body names a free function, macro, type or path that is not std/prelude, and an impl is not in the trait's own module | A moved body resolves in the trait's module: a private `helper` in `mod imp` gives E0425; cranelift-codegen-0.117.2 `src/isa/{aarch64,riscv64,s390x}/abi.rs` `gen_extend` names `Inst::Extend { .. }` where `Inst` is a different per-arch type (3 of 3 flagged before). Same-module impls still fire. |
+| Impls with differing `#[cfg(..)]` (impl or method), or under platform directories/files (`windows`, `unix`, `macos`, `linux`, `wasm`, ...) | Only one copy exists per build. |
+| Files with an `@generated` / `Code generated` header or under a `generated/` directory | fearless_simd `src/generated/*.rs` made 51 of the 55 registry hits. |
+
+Known gaps: two traits with the same name in one tree (wasmtime's `winch` and `cranelift`
+`TargetIsa`) leave the impl edge ambiguous, so cranelift's `page_size_align_log2` is silent when the
+whole wasmtime tree is scanned and fires when `cranelift/` or the crate is scanned alone. A
+`impl Trait for X` whose body is a single statement (servo `GenericDrawTarget::draw_surface_with_shadow`,
+a `log::warn!` stub whose signatures also differ through `Self::SourceSurface`) is not flagged.
+
+### Evidence
 
 1. **Hand-built examples** (each run with `kibitzer check architecture pull-up-method-rust <dir>`).
-   Fires (5 of 5 true): three impls with an identical 2-line `label(&self, n)` body; two impls of a
-   generic method `put<T: ToString>`; two impls of a `make(&self, x)` body; two impls whose body
-   uses only std calls and a free `size::<T>()`; and a 3-implementor trait where two share a 2-line
-   body (2 of 3, over half) and the third differs. Silent (9 of 9 correct): trait already has a
-   default; bodies using `self.x`, `Self`, or an all-caps `LIMIT`; `Conv<u8>` vs `Conv<u16>` for one
-   type; 2 of 4 implementors sharing a body (not over half); one-line bodies; `Display`/`Default`
-   (foreign traits); impls generated by `macro_rules!`; `#[cfg(test)]` mock impls.
-2. **Corpus** (docs/backtest-repos.md): ripgrep 0, servo 0, deno 0, kibitzer 0 findings, so there is
-   nothing to triage as true or false (4 repos, 0 findings; wall time 1 s, 89 s, 18 s for
-   ripgrep, servo, deno). Zero is not read as evidence of quality, only as no demonstrated noise.
-3. **Known false-positive shape, constructed and confirmed.** Two impls in different files whose
-   identical body calls `helper(x)`, with `helper` imported from a different module in each file
-   (`use crate::a_util::helper` vs `use crate::b_util::helper`), fire, although a default method on
-   the trait would bind `helper` to a single scope. The model has no symbol resolution inside
-   bodies, so this is not filtered. It never occurred in the corpus (0 findings), so the measured
-   rate is 0 of 0; the shape is rare because it needs byte-identical bodies over differently
-   resolved names. The same shape written with a `use` inside each body is silent because the
-   `use` line makes the bodies differ.
+   Fires: three impls with an identical 2-line `label(&self, n)` body; a generic method
+   `put<T: ToString>`; a 3-implementor trait where two share a body (2 of 3); a one-line-per-impl
+   layout; cranelift `page_size_align_log2` (`debug_assert_eq!(1 << 12, 0x1000); 12`, 3 of 5); wasmtime
+   `write_gc_ref` (2 of 3). Silent: every row of the table above, each pinned by a failing-then-passing
+   test in `src/pull_up_method.rs` (`rust_tests`).
+2. **Independent corpus review** (fresh reviewers, 16 Rust repos plus ripgrep, servo, deno, kibitzer
+   and about 2,600 registry crates). The first build produced 4 corpus findings: **1 true** (wasmtime
+   `GcHeap::write_gc_ref`, `CopyingHeap`/`NullHeap`), **2 false** (bevy `suggested_jitter`, rust-analyzer
+   `Storage::sweep`), **1 partial** (rust-analyzer `Message::read`). The registry sweep added
+   combine `set_expected` and cranelift `gen_extend` (false) and 51 generated fearless_simd hits. The
+   earlier "0 of 0, no demonstrated noise" was wrong: the check had never met these shapes.
+3. **After the guards** (release build, same corpus): the 4 corpus findings drop to 1, wasmtime
+   `write_gc_ref`; ripgrep, servo, deno, kibitzer and the other 15 repos report 0. Registry sweep:
+   64 findings before, 1 after (cranelift-codegen-0.117.2 `page_size_align_log2`, true). The registry
+   findings that disappeared were read against the source: rustls `fill` (a function-local `use` and a module-relative
+   path), opentelemetry_sdk `batch_message_channel` (associated types), v8 `make_new_scope`
+   (associated type and impl lifetimes) and cubecl `compile_instruction_trailing_zeros_scalar`
+   (`Self`-typed signature) would not compile as defaults. Not every dropped hit was triaged;
+   these are the four read.
+4. **Cost**: the check was unscoped and built the whole model even with no Rust (62 s on
+   kubernetes). With `scope = ["**/*.rs"]` the run short-circuits through `no_file_in_scope`.

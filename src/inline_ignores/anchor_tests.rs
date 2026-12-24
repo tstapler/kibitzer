@@ -184,7 +184,8 @@ const ANCHOR_EXEMPT: &[(&str, &str)] = &[
     ),
     (
         "pull-up-method-rust",
-        "whole-repo architecture check needing a trait-implementor model, not a single-file fixture",
+        "whole-repo architecture check needing a trait-implementor model, not a single-file fixture; \
+         end-to-end suppression is covered in tests/pull_up_method_rust_cli.rs",
     ),
     (
         "remove-middle-man-rust",

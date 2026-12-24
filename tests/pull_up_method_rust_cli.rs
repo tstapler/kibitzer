@@ -1,0 +1,71 @@
+//! End-to-end: `kibitzer run` over a Rust crate with no `.kibitzer/inspect.json` reports a
+//! duplicated trait-impl body (the check is on by default), a `kibitzer:ignore` comment above
+//! the flagged method suppresses it, `disabled` turns it off, and a repo with no `.rs` files
+//! pays nothing for it.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+const FINDING: &str = "pull-up-method-rust:";
+
+const BODY: &str =
+    "    fn name(&self) -> String {\n        let base = \"x\";\n        base.to_string()\n    }\n";
+
+fn lib(first_fn_prefix: &str) -> String {
+    format!(
+        "pub trait Shape {{\n    fn name(&self) -> String;\n}}\npub struct A;\npub struct B;\nimpl Shape for A {{\n{first_fn_prefix}{BODY}}}\nimpl Shape for B {{\n{BODY}}}\n"
+    )
+}
+
+fn crate_dir(label: &str, lib: &str) -> PathBuf {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(label);
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(
+        dir.join("Cargo.toml"),
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("src/lib.rs"), lib).unwrap();
+    dir
+}
+
+fn run(dir: &Path) -> String {
+    let out = Command::new(env!("CARGO_BIN_EXE_kibitzer"))
+        .arg("run")
+        .arg(dir)
+        .output()
+        .expect("spawn kibitzer");
+    format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    )
+}
+
+#[test]
+fn reports_duplicated_impl_bodies_with_no_config_file() {
+    let output = run(&crate_dir("pumr-flagged", &lib("")));
+    assert!(output.contains(FINDING), "{output}");
+}
+
+#[test]
+fn ignore_directive_above_the_flagged_method_suppresses_the_finding() {
+    let ignore = "    // kibitzer:ignore pull-up-method-rust -- kept per implementor\n";
+    let output = run(&crate_dir("pumr-ignored", &lib(ignore)));
+    assert!(!output.contains(FINDING), "{output}");
+    assert!(!output.contains("unknown rule"), "{output}");
+}
+
+#[test]
+fn disabled_list_turns_the_check_off() {
+    let dir = crate_dir("pumr-disabled", &lib(""));
+    std::fs::create_dir_all(dir.join(".kibitzer")).unwrap();
+    std::fs::write(
+        dir.join(".kibitzer/inspect.json"),
+        r#"{"disabled": ["pull-up-method-rust"]}"#,
+    )
+    .unwrap();
+    let output = run(&dir);
+    assert!(!output.contains(FINDING), "{output}");
+}

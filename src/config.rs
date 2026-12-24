@@ -1118,7 +1118,11 @@ fn rust_checks() -> Vec<Check> {
         whole_repo_check("remove-setting-method-rust", "remove-setting-method-rust"),
         whole_repo_check("remove-middle-man-rust", "remove-middle-man-rust"),
         whole_repo_check("isp-fat-interface-rust", "isp-fat-interface-rust"),
-        whole_repo_check("pull-up-method-rust", "pull-up-method-rust"),
+        // Scoped to `.rs` so a repo with no Rust skips the model build (the `no_file_in_scope` path).
+        Check {
+            scope: vec!["**/*.rs".to_string()],
+            ..whole_repo_check("pull-up-method-rust", "pull-up-method-rust")
+        },
         // On by default after the hand-built evidence in
         // docs/single-call-site-delegation-false-positives.md.
         Check {
@@ -1930,6 +1934,15 @@ mod tests {
                 "{vendored}"
             );
         }
+    }
+
+    #[test]
+    fn default_pull_up_method_rust_is_scoped_to_rust_files() {
+        let check = default_checks()
+            .into_iter()
+            .find(|c| c.name == "pull-up-method-rust")
+            .expect("registered by default");
+        assert_eq!(check.scope, vec!["**/*.rs".to_string()]);
     }
 
     #[test]
