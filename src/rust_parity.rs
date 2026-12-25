@@ -448,7 +448,7 @@ pub static FEATURE_PARITY: &[ParityRow] = &[
     supported("hotspots", Reach::ExtractorEmits("complexity")).group(Group::Feature),
     supported("list_callers", Reach::ScipArtifact).group(Group::Feature),
     supported("list_callees", Reach::ScipArtifact).group(Group::Feature),
-    unapproved("affected", "#232").group(Group::Feature),
+    supported("affected", Reach::ExtractorEmits("cargo_manifest")).group(Group::Feature),
     supported("split-refactor-ops", Reach::ExtractorEmits("rust_split_plan")).group(Group::Feature),
     not_applicable(
         "unwrap-expect-context",

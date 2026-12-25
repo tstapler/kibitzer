@@ -13,6 +13,7 @@ use crate::node_kind::{
 use crate::scope::{FileKind, ScopeMap, Spread};
 
 mod conditional_smells;
+mod go_precision;
 
 /// A function/method body spanning more lines than this is flagged by `long-function`.
 const LONG_FUNCTION_LINES: usize = 40;
@@ -24,6 +25,8 @@ const MAX_NESTING_DEPTH: usize = 4;
 /// A function/method parameter list naming more identifiers than this is flagged by
 /// `long-parameter-list`.
 const LONG_PARAM_LIST_COUNT: usize = 5;
+/// Go-only limit (`precision_exemptions`): a 6-name list is the common, accepted size there.
+const GO_LONG_PARAM_LIST_COUNT: usize = 6;
 /// The repetition threshold for `replace-magic-literal`. Bumped from AC2's literal `2`
 /// to `3` per ADR-001's pre-committed 40% false-positive bar: the corpus backtest
 /// (`docs/backtest-triage/*/replace-magic-literal.jsonl`, 200 sampled findings across 7
@@ -1034,7 +1037,7 @@ fn go_lang_config() -> LangRuleConfig {
         uppercase_call_is_constructor: false,
         density_boundary_kinds: &["func_literal", "composite_literal"],
         collection_literal_kinds: &["composite_literal"],
-        slog_key_predicate: Some(go_is_slog_key_literal),
+        slog_key_predicate: Some(go_precision::is_non_value_literal),
         precision_exemptions: true,
     }
 }
@@ -1626,8 +1629,12 @@ impl Checker for SyntaxRulesChecker {
         }
         let mut findings = Vec::new();
         let src = ctx.source.as_bytes();
-        walk_declarations(tree.root_node(), &cfg, src, &mut findings);
         let kind = FileKind::classify(file, ctx.source);
+        let go_test_code = cfg.precision_exemptions && go_precision::is_test_code(file, kind);
+        // Test and generated Go is not where these per-function rules are worth acting on.
+        if !(cfg.precision_exemptions && (kind.generated || go_test_code)) {
+            walk_declarations(tree.root_node(), &cfg, src, &mut findings);
+        }
         // Generated code (e.g. golex lexers: `return x; goto yystate0`) is dead by
         // construction and not editable, so `unreachable-code` skips it.
         let go_template = self.lang == Language::Go && is_go_template_source(tree.root_node(), src);
@@ -1643,22 +1650,21 @@ impl Checker for SyntaxRulesChecker {
         if kind.generated {
             return Ok(findings);
         }
-        walk_dense_expressions(
-            tree.root_node(),
-            &cfg,
-            src,
-            file.to_string_lossy().ends_with("_test.go"),
-            &mut findings,
-        );
+        walk_dense_expressions(tree.root_node(), &cfg, src, go_test_code, &mut findings);
         // After the generated-file guard on purpose: generated Go is full of repeated returns.
         if self.lang == Language::Go {
             conditional_smells::walk_go_conditional_smells(
                 tree.root_node(),
                 &cfg,
                 src,
+                go_test_code,
                 &mut findings,
             );
         }
+        let kind = FileKind {
+            test: kind.test || go_test_code,
+            ..kind
+        };
         let mut collector = LiteralCollector::default();
         walk_literals(tree.root_node(), &cfg, src, &mut collector);
         let mut excluded = resolve_excluded_constants(tree.root_node(), src, &collector.bound);
@@ -1865,6 +1871,9 @@ fn is_allowlisted_literal(raw: &str, kind: &str, cfg: &LangRuleConfig) -> bool {
         return true;
     }
     if cfg.numeric_literal_kinds.contains(&kind) {
+        if cfg.precision_exemptions && go_precision::is_file_mode_literal(value) {
+            return true;
+        }
         let number = normalize_numeric(value);
         return MAGIC_LITERAL_ALLOWLIST.contains(&number.as_str())
             || MAGIC_LITERAL_NUMERIC_ALLOWLIST.contains(&number.as_str());
@@ -2249,12 +2258,20 @@ fn check_declaration(decl: Node, cfg: &LangRuleConfig, src: &[u8], findings: &mu
     }
 
     if let Some(params) = (cfg.params_finder)(decl) {
-        let count = (cfg.param_counter)(params);
-        if count > LONG_PARAM_LIST_COUNT {
+        let (limit, blanks) = if cfg.precision_exemptions {
+            (
+                GO_LONG_PARAM_LIST_COUNT,
+                go_precision::blank_param_count(params, src),
+            )
+        } else {
+            (LONG_PARAM_LIST_COUNT, 0)
+        };
+        let count = (cfg.param_counter)(params) - blanks;
+        if count > limit {
             findings.push(Finding {
                 line,
                 message: format!(
-                    "[long-parameter-list] parameter list names {count} identifiers (over {LONG_PARAM_LIST_COUNT}) — consider a config struct"
+                    "[long-parameter-list] parameter list names {count} identifiers (over {limit}) — consider a config struct"
                 ),
             });
         }
@@ -2434,12 +2451,15 @@ fn walk_dense_expressions(
         let condition = node.child_by_field_name("condition");
         if let Some(condition) = condition {
             let decisions = condition_decision_count(condition, cfg);
-            // Test assertions, and a flat call-free run of one operator (`a || !b || c ...`), are
-            // lists of facts rather than logic to name (PPV labeling, `docs/syntax-rules.md`).
+            // Lists of facts rather than logic to name (PPV labeling, `docs/syntax-rules.md`): test
+            // code, a flat run of one operator without calls (`len`/`cap` aside) or inside an
+            // equality method, and literal range tests (`c >= '0' && c <= '9'`).
             let exempt = cfg.precision_exemptions
                 && (in_test_file
                     || (!mixes_logical_operators(condition, cfg)
-                        && !contains_call(condition, cfg)));
+                        && (!go_precision::contains_call_beyond_len_cap(condition, src)
+                            || go_precision::in_equality_function(node, cfg, src)))
+                    || go_precision::is_literal_comparison_chain(condition));
             if decisions >= DECOMPOSE_CONDITIONAL_THRESHOLD && !exempt {
                 findings.push(Finding {
                     line: node.start_position().row + 1,
@@ -2459,7 +2479,9 @@ fn walk_dense_expressions(
     };
     if let Some((position, expr)) = dense {
         let depth = expression_nesting(expr, expr, cfg, src, ChainContext::default());
-        if depth >= EXTRACT_VARIABLE_NESTING_THRESHOLD {
+        if depth >= EXTRACT_VARIABLE_NESTING_THRESHOLD
+            && !(cfg.precision_exemptions && in_test_file)
+        {
             findings.push(Finding {
                 line: node.start_position().row + 1,
                 message: format!(
@@ -2508,13 +2530,6 @@ fn is_branching_node(node: Node, cfg: &LangRuleConfig) -> bool {
     node.kind() == cfg.if_kind
         || cfg.chain_kinds.contains(&node.kind())
         || Some(node.kind()) == cfg.ternary_kind
-}
-
-fn contains_call(node: Node, cfg: &LangRuleConfig) -> bool {
-    cfg.call_kinds.contains(&node.kind()) || {
-        let mut cursor = node.walk();
-        node.children(&mut cursor).any(|c| contains_call(c, cfg))
-    }
 }
 
 /// True when `node` contains both `&&` and `||` (or both `and`/`or`) outside closures/literals.
@@ -2574,7 +2589,9 @@ fn expression_nesting(
         return 0;
     }
     let is_operator = cfg.operator_kinds.contains(&node.kind()) && !is_arithmetic_operator(node);
-    let is_call = cfg.call_kinds.contains(&node.kind()) && !is_constructor_call(node, cfg, src);
+    let is_call = cfg.call_kinds.contains(&node.kind())
+        && !is_constructor_call(node, cfg, src)
+        && !(cfg.precision_exemptions && go_precision::is_builtin_conversion(node, src));
     let operator = node
         .child_by_field_name("operator")
         .map(|token| token.kind())
@@ -4218,7 +4235,7 @@ mod tests {
 
     #[test]
     fn flags_long_parameter_list() {
-        let findings = check_source("package main\nfunc f(a, b, c, d, e, f int) {}\n").unwrap();
+        let findings = check_source("package main\nfunc f(a, b, c, d, e, f, g int) {}\n").unwrap();
         assert!(
             findings
                 .iter()
@@ -4228,7 +4245,7 @@ mod tests {
 
     #[test]
     fn rules_fire_independently_on_one_function() {
-        let mut src = String::from("package main\nfunc f(a, b, c, d, e, g int) {\n");
+        let mut src = String::from("package main\nfunc f(a, b, c, d, e, g, h int) {\n");
         for _ in 0..45 {
             src.push_str("\tprintln(\"line\")\n");
         }
@@ -4286,7 +4303,7 @@ mod tests {
     #[test]
     fn checks_method_declarations_too() {
         let findings =
-            check_source("package main\nfunc (r *T) f(a, b, c, d, e, g int) {}\n").unwrap();
+            check_source("package main\nfunc (r *T) f(a, b, c, d, e, g, h int) {}\n").unwrap();
         assert!(
             findings
                 .iter()
@@ -4296,7 +4313,7 @@ mod tests {
 
     #[test]
     fn all_three_rules_can_fire_on_one_function() {
-        let mut src = String::from("package main\nfunc f(a, b, c, d, e, g int) {\n");
+        let mut src = String::from("package main\nfunc f(a, b, c, d, e, g, h int) {\n");
         src.push_str(
             "\tif a > 0 {\n\t\tfor i := 0; i < a; i++ {\n\t\t\tswitch i {\n\t\t\tcase 0:\n\t\t\t\tif i == 0 {\n\t\t\t\t\tprintln(\"deep\")\n\t\t\t\t}\n\t\t\t}\n\t\t}\n\t}\n",
         );
@@ -6167,3 +6184,6 @@ func f(ctx context.Context, a, b, c string) {
         );
     }
 }
+
+#[cfg(test)]
+mod go_precision_tests;

@@ -6,7 +6,7 @@ Which kibitzer checks serve a Rust project, which do not apply to Rust and why, 
 planned. The tables are generated from `src/rust_parity.rs`, and `cargo test rust_parity` fails
 if this page drifts from them or if a registered check has no row.
 
-> Every `Planned` row cites its own open issue (#216 to #233). The umbrella
+> There are no `Planned` rows left; a future one cites its own open issue. The umbrella
 > [#184](https://github.com/tstapler/kibitzer/issues/184) is closed.
 
 ## What you get by default
@@ -704,22 +704,9 @@ count and date here).
 | `hotspots` | Supported |  | n/a |
 | `list_callers` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `list_callees` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
-| `affected` | Planned-unapproved | (see #232) | no |
+| `affected` | Supported |  | n/a |
 | `split-refactor-ops` | Supported |  | n/a |
 | `unwrap-expect-context` | Not applicable for Rust | (reason: Unwrap and expect misuse is already covered by the clippy `unwrap_used` and `expect_used` lints.) | n/a |
-
-`kibitzer architecture hotspots` scores `.rs` files as revisions x summed cyclomatic complexity.
-`kibitzer hotspots <path>` is shorthand for it with the default flags.
-On a full ripgrep clone (`3e85c6c`, last 1000 non-merge commits, `--top 3 --exclude-tests`):
-
-```text
-score 34080: crates/core/flags/defs.rs (40 revisions x complexity 852)
-score 9520: crates/ignore/src/walk.rs (35 revisions x complexity 272)
-score 5848: crates/globset/src/lib.rs (34 revisions x complexity 172)
-```
-
-`crates/ignore/src/default_types.rs` has the most commits (108) but no functions, so it scores
-nothing. A shallow clone has no churn to rank.
 | `primitive-obsession-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `file-complexity-rust` | Supported |  | n/a |
 | `sentinel-return-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
@@ -739,6 +726,91 @@ nothing. A shallow clone has no churn to rank.
 | `api-compat-typescript` | Not applicable for Rust | (reason: Checks that language's public API; Rust is covered by `api-compat-rust`.) | n/a |
 | `api-compat-tsx` | Not applicable for Rust | (reason: Checks that language's public API; Rust is covered by `api-compat-rust`.) | n/a |
 | `go-package-size-hook` | Not applicable for Rust | (reason: Applies to Go packages only; it has no Rust counterpart.) | n/a |
+
+`kibitzer architecture hotspots` scores `.rs` files as revisions x summed cyclomatic complexity.
+`kibitzer hotspots <path>` is shorthand for it with the default flags.
+On a full ripgrep clone (`3e85c6c`, last 1000 non-merge commits, `--top 3 --exclude-tests`):
+
+```text
+score 34080: crates/core/flags/defs.rs (40 revisions x complexity 852)
+score 9520: crates/ignore/src/walk.rs (35 revisions x complexity 272)
+score 5848: crates/globset/src/lib.rs (34 revisions x complexity 172)
+```
+
+`crates/ignore/src/default_types.rs` has the most commits (108) but no functions, so it scores
+nothing. A shallow clone has no churn to rank.
+
+`kibitzer architecture affected --base <ref>` is a command, not a per-file check, so it needs no
+config and is available by default. For Rust it maps changed files inside a crate directory (`.rs`, `Cargo.toml`, and
+fixtures such as `.json`/`.sql` read by `include_str!`) to Cargo crates, closes over reverse dependencies between workspace crates (read from each
+`Cargo.toml`, including `[dev-dependencies]`, `[build-dependencies]` and `package = "..."`
+renames), and prints one crate name per line, ready for `cargo test -p <crate>`.
+Language selection is manifest-based, never guessed from stray source files. `--lang auto` (the
+default) detects every language present (Go: a `go.mod` or `go.work`; Rust: a `Cargo.toml` crate,
+at any depth), runs each one's analyzer over its own roots (a nested module or crate is a root), and
+prints the union, sorted and deduplicated. Go modules and packages come from git's file listing: `.gitignore`d paths, `vendor/`,
+`node_modules/` and `testdata/` never count, while `build/`, `dist/`, `target/`, `venv/` and the
+other batch-scan skip names do when a `go.mod` tree contains them. Cargo
+is stricter about names: a crate under a directory called `build/`, `vendor/`, `out/`, `dist/` or
+`testdata/` is a real crate when a workspace lists it in `members` or a kept crate depends on it by
+`path`; only unclaimed ones are ignored, and `target/`, `node_modules/` and `.gitignore`d paths never
+count. If either analyzer bails out, the merged result is `__ALL__`. The bail-out globs are
+per language: `Cargo.lock`, `rust-toolchain(.toml)` and `.cargo/config(.toml)` fire only when Rust is
+in scope, `go.mod`, `go.sum`, `go.work`, `go.work.sum`, `vendor.mod` and `vendor.sum` only when Go is in scope, and a `go.mod` or `Cargo.lock` under a
+fixture directory (`testdata/`, `vendor/`, `target/`) never fires (`*.proto` fires for both). A `package` clause change bails out only
+for a `.go` file the Go analyzer owns, and `--lang rust` never runs the Go analyzer. With no manifest
+of either language, loose `.go` files are modelled anyway (GOPATH-style repos), also beside a Rust
+crate when the diff touches a `.go` file (a real Go change must not read as the enclosing crate or as
+nothing); a Rust crate with untouched stray `.go` files leaves them out. **Mixed-repo contract:** `auto`
+prints Go import paths and crate names in one sorted list, so in a repo with both Go and Cargo
+manifests an unguarded `go test $(kibitzer architecture affected --base ...)` receives crate names
+too: pass `--lang go` for `go test`, `--lang rust` for `cargo test -p`. It bails out with `__ALL__` when a changed file
+is a `Cargo.lock`, `rust-toolchain(.toml)`, `.cargo/config(.toml)`, or a manifest declaring
+`[workspace]`, and when a workspace crate's manifest was deleted. A `Cargo.toml` nested inside another crate that no workspace lists in `members` (or reaches by `path` dependency) is treated as a test fixture: its files belong to the enclosing crate, and deleting it is not a removed package. The exceptions are standalone crates, which are reported by name rather than dropped: one named in an ancestor workspace's `exclude`, or one with its own `[workspace]` (such as `fuzz/`); deleting one bails out to `__ALL__`. This over-approximates: such a crate is not in the root workspace, so `cargo test -p <name>` from the root cannot build it, and a nested fixture that declares its own `[workspace]` is reported like a real crate. Other over-approximations: a Go-only edit also reports a root Rust crate when the diff touches a non-Rust file under that crate's directory, and a stray `.go` file next to a `go.work`-only root reports the package `.`. A file a crate pulls in from outside its directory with `#[path]`, `include!`, `include_str!` or `include_bytes!` (found by a `git grep` prefilter and a literal scan), or names in `[lib]`/`[[bin]]`/`[[test]]`/`[[example]]`/`[[bench]]` `path` or `build =`, seeds that crate as well as its own directory's crate. A non-Rust file under a crate directory (including a nested Go module under a root-package crate) also seeds that crate. `affected.extra_bail_out_globs` extends
+the list. On the last 60 non-merge ripgrep commits (`3fce3b5`), 46 touched Rust or Cargo
+files: 22 bailed out (all on `Cargo.lock` or the workspace manifest), and the other 24 matched a
+`cargo metadata` reverse-dependency oracle, with `fuzz` (excluded from the workspace, depends on
+`globset` by path) as the only difference, in 3 commits (`e7b0f89`, `f55548b`, `068a63e`). Before the
+standalone-crate fix, kibitzer did not print `fuzz` in those commits either (the earlier version of
+this sentence said it did); it now does, so there kibitzer lists one more crate than the oracle.
+Go packages under `testdata/` (and `vendor/`) are never listed for any `--lang` (earlier versions listed
+them; `go test ./...` ignores them). An edit under `testdata/` names the package in the directory above it. In a repo whose only Go is a
+standalone `testdata/m` module (which `master` printed as `fx`) and with no Rust crate holding it, the same edit prints `__ALL__`:
+such a module can only be tested by hand, so an empty set would read as "nothing to run". In a repo with real Go, a
+`testdata/` edit with no package above it still prints nothing (listed under Known limits).
+Never-empty rules (an empty set reads as "skip the tests" to a `[ -z "$PKGS" ]` guard): a path
+changed both in a commit and in the working tree keeps both entries, so a later delete or rename is
+not masked; a typechange (file replaced by a symlink) counts as an edit; an unrecognized git status
+letter, or any changed path that is not valid UTF-8, prints `__ALL__`; `[patch.*]` and `[replace]`
+`path` values claim their crates and add dependency edges to every crate depending on the patched
+name; a crate whose `[package] name` cannot be parsed (or whose manifest cannot be read) prints
+`__ALL__` when it is touched or when anything else seeds a crate it might depend on; a `.rs` file
+that no crate owns (reached through `#[path]` or `[[bin]] path`) and a `clippy.toml`/`.clippy.toml`/`rustfmt.toml`/`.rustfmt.toml`
+at a workspace root (or outside every crate) print `__ALL__`. A moved or dirty submodule (a gitlink in
+`git diff --raw`, a nested repository, or a `.gitmodules` change) prints `__ALL__` because its crates and packages are
+not part of this repo's graph. A changed `.go` file the model cannot attribute (parse error, merge-conflict
+markers, `Code generated` header) still seeds its directory's package, from a sibling file or the `go.mod`
+import path; with neither, it prints `__ALL__`. `Cargo.toml` is read by a line scan that first joins
+multi-line arrays, inline tables and strings, so a multi-line `package` rename is seen; a `name` it cannot read
+(escapes, a multi-line string) leaves the crate unnamed and prints `__ALL__`, never a blank line. The `git diff`
+that looks for `package` clause changes pins `--src-prefix=a/ --dst-prefix=b/ --no-ext-diff`, so `diff.noprefix`,
+`diff.mnemonicPrefix` and external diff drivers do not hide a change, `core.quotepath=false` keeps non-ASCII paths readable, the path is
+read from the header by length so `a b/z.go` is not cut at ` b/`, a header it cannot read (a path with a tab or quote) over-approximates
+to `__ALL__`, and the path list is batched under the OS argument limit, so a mass change cannot fail the call. Every `git` call goes
+through the scrubbed helper (`git_cmd::git_command`), which also drops `GIT_LITERAL_PATHSPECS`, `GIT_GLOB_PATHSPECS`,
+`GIT_NOGLOB_PATHSPECS` and `GIT_ICASE_PATHSPECS` (they change what `'*.go'` matches) next to `GIT_DIR`, `GIT_WORK_TREE` and the other
+repo-redirecting variables; a git failure after the base resolves prints `__ALL__` instead of exiting 1 with empty output.
+The `git grep` prefilter for `include*!`/`path = "..."` runs with `-a`, so a `.gitattributes` `-diff`/`binary` rule on `*.rs` cannot
+hide a reference. `include*!` and `#[path]` references are read by a small tokenizer (comments, raw strings, line
+continuations, `\u{..}` escapes, `concat!` pieces, `env!("CARGO_MANIFEST_DIR")` as the crate-dir anchor); a reference it cannot
+resolve (a `macro_rules!` parameter, an identifier, an unknown `env!`) marks the crate opaque, and any non-Rust change outside that
+crate's directory then seeds it. Git runs with colour and pager state forced off, so `color.ui=always` cannot wrap listed paths. With `core.sparseCheckout` on and a tracked
+`.go`/`.rs`/manifest file left out of the working tree, it prints `__ALL__` (the graph is built from files on disk, so importers in
+excluded directories would be missing). Go: imports of an external test package (`package b_test` in `b/`) now make `b` depend on what
+they import; a changed file under `<dir>/testdata/` names the package in `<dir>` and its importers instead of printing an empty set.
+Gaps: module granularity inside a crate, `#[cfg]`/feature-gated dependencies (counted as
+always on), and path dependencies the lexical path normalisation cannot resolve (for example
+through a symlink). `[workspace.dependencies]` renames are modelled.
 
 ## Mapping table
 
@@ -1069,6 +1141,8 @@ Conventions:
   Reversed 2026-12-23 (owner approval): build them, on by default where the evidence supports it.
   `single-call-site-delegation` is now `Supported` as `single-call-site-delegation-rust`, on by
   default (see [What changed](#what-changed)).
+  Reversed 2026-12-23 (owner approval): the deferred rows are to be built. `affected` is now
+  `Supported` ([#232](https://github.com/tstapler/kibitzer/issues/232)).
 - D1 (umbrella issue `Rust check parity: tracking`): approved; the issue is
   [#184](https://github.com/tstapler/kibitzer/issues/184), now closed. The code constant
   `UMBRELLA_ISSUE` was removed; each `Planned` row carries its own issue.
