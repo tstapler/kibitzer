@@ -212,7 +212,8 @@ a `log::warn!` stub whose signatures also differ through `Self::SourceSurface`) 
      differently named lifetime: h05, h06, h08, h09). 84 of the 93 compiling fires stay.
    - Round-4 fixtures on this change: 64 fire (all compile, same probe output), 62 silent because
      the pull-up breaks, 5 silent although it was fine (A18, B13, C10, C12, F06), 0 bad.
-   - Corpus and registry: see item 5; the cranelift `page_size_align_log2` shape (a `pub` method,
+   - Corpus and registry (the same 9 repos plus 2,592 crates): 1 finding before and after, the
+     cranelift `page_size_align_log2` line; see item 5; the cranelift `page_size_align_log2` shape (a `pub` method,
      std macros, literals, unchanged signature) still fires, and a feature-gated module of std-only
      impls still fires (wasmtime `write_gc_ref`), pinned by unit tests.
    - Unit tests: a failing-then-passing test with a neighbour that still fires per defect, and a
