@@ -3,7 +3,7 @@
 #
 #   scripts/corpus-backtest.sh <check> --lang <lang> [--repos a/b,c/d] [--arch] [--jobs N]
 #                              [--bin PATH] [--out DIR] [--max-file-bytes N] [--timeout SECS]
-#                              [--sample N --seed N]
+#                              [--sample N --seed N] [--force]
 #   scripts/corpus-backtest.sh --list [--lang <lang>]
 #
 # Runs ONE checker over every corpus repo of one language and prints, per repo, the files
@@ -18,12 +18,20 @@
 # also writes a seeded N-line sample next to it as <slug>.sample.txt.
 #
 # A file whose check runs longer than --timeout seconds (default 60, env CORPUS_FILE_TIMEOUT) is
-# killed and counted in the `timeouts` column, so one pathological file cannot stall a repo.
+# killed (SIGTERM, then SIGKILL 5 s later) and counted in the `timeouts` column. An invocation
+# that crashes (exit >= 2) or fails with exit 1 and no findings is counted in `errors`; a repo
+# whose every file errored (any error in --arch mode) fails the run.
+#
+# The check must apply to --lang: bare `syntax-rules` is the Go catalog, the other languages
+# use `syntax-rules-<lang>`. A check whose registered globs do not cover the language is
+# refused unless --force.
 #
 # Isolation: every repo runs under `env -i` with a freshly wiped HOME, XDG_{CACHE,CONFIG,DATA,
 # RUNTIME} and KIBITZER_DUPLICATE_INDEX_DIR, so no user config, plugin or cached index leaks
 # in or out, and two harnesses can run concurrently. Files are listed with `git ls-files`
-# minus vendored/generated dirs and files over --max-file-bytes (default 1 MB).
+# minus vendored/generated dirs and files over --max-file-bytes (default 1 MB). Native mode
+# never reads the repo's .kibitzer/inspect.json; --arch does read it for the architecture config
+# (without running its `command` checks).
 #
 # Repos missing under $CODE_ROOT (default ~/code/github.com) are cloned through
 # scripts/clone-backtest-repos.sh unless CORPUS_NO_CLONE=1; those not clonable are skipped
@@ -53,6 +61,19 @@ declare -A CB_REPOS=(
   [typescript]='microsoft/vscode angular/angular'
   [javascript]='microsoft/vscode'
 )
+
+# Per-invocation wrapper, run as `bash -c "$CB_WRAP" <secs> <bin> <native|architecture> <check> <target>`.
+# Findings go to stdout; a timeout, or a crash / failure without findings, is reported on stderr
+# as `corpus-timeout:` / `corpus-error:` lines (exit 1 with findings is the normal "found" status).
+# shellcheck disable=SC2016  # single-quoted on purpose: expanded by the inner bash -c
+CB_WRAP='out=$(timeout -k 5 "$0" "$1" check "$2" "$3" -- "$4"); rc=$?
+[ -z "$out" ] || printf "%s\n" "$out"
+case $rc in
+  0) ;;
+  124 | 137) echo "corpus-timeout: $4" >&2 ;;
+  1) [ -n "$out" ] || echo "corpus-error: exit 1 without findings: $4" >&2 ;;
+  *) echo "corpus-error: exit $rc: $4" >&2 ;;
+esac'
 
 cb_log() { echo "[corpus] $*" >&2; }
 cb_die() { cb_log "ERROR: $*"; exit 2; }
@@ -87,6 +108,7 @@ cb_iso() {
   rm -rf "$iso"
   mkdir -p "$iso/home" "$iso/cache" "$iso/config" "$iso/data" "$iso/run" "$iso/dup"
   chmod 700 "$iso/run"
+  CB_ISO=$iso
   CB_ENV=(env -i PATH="$PATH" HOME="$iso/home" XDG_CACHE_HOME="$iso/cache" XDG_CONFIG_HOME="$iso/config"
     XDG_DATA_HOME="$iso/data" XDG_RUNTIME_DIR="$iso/run" KIBITZER_DUPLICATE_INDEX_DIR="$iso/dup")
 }
@@ -111,10 +133,10 @@ open(sys.argv[4], "w").write("".join(l + "\n" for l in picked))
 }
 
 # cb_run_repo <check> <lang> <repo> <arch:0|1> <sample> <seed>: prints one summary row.
-# Returns 1 when the checker is unknown or every invocation failed.
+# Returns 1 when the checker is unknown or every invocation failed (any, in --arch mode).
 cb_run_repo() {
   local check=$1 lang=$2 repo=$3 arch=$4 sample=$5 seed=$6
-  local dir=$CODE_ROOT/$repo slug out errf start end nfiles=0 nfind errs ntimeout
+  local dir=$CODE_ROOT/$repo slug out errf start end nfiles=0 nfind errs ntimeout nerr
   slug=$(cb_slug "$repo")
   mkdir -p "$CB_OUT/$check"
   out=$CB_OUT/$check/$slug.txt
@@ -123,18 +145,16 @@ cb_run_repo() {
   start=$(date +%s.%N)
   if [ "$arch" = 1 ]; then
     nfiles=1
-    (cd "$dir" && "${CB_ENV[@]}" "$CB_BIN" check architecture "$check" . >"$out.raw" 2>"$errf") || true
+    (cd "$dir" && "${CB_ENV[@]}" bash -c "$CB_WRAP" "$CB_FILE_TIMEOUT" "$CB_BIN" architecture "$check" . \
+      >"$out.raw" 2>"$errf") || true
   else
     local list=$CB_OUT/iso/$check-$slug/files.lst
     cb_files "$dir" "${CB_GLOBS[$lang]}" >"$list"
     nfiles=$(tr -cd '\0' <"$list" | wc -c)
     # One process per file: `check native` takes a single FILE. cwd is the repo root so reported
-    # paths are repo-relative; stderr is collected for the failure count below.
-    # shellcheck disable=SC2016  # the script body is single-quoted on purpose: bash -c expands it
-    (cd "$dir" && xargs -0 -a "$list" -r -P "$CB_JOBS" -n1 "${CB_ENV[@]}" bash -c '
-      timeout "$0" "$1" check native "$2" "$3"; rc=$?
-      [ "$rc" -ne 124 ] || echo "corpus-timeout: $3" >&2' "$CB_FILE_TIMEOUT" "$CB_BIN" "$check" \
-      >"$out.raw" 2>"$errf") || true
+    # paths are repo-relative; stderr is collected for the timeout/error counts below.
+    (cd "$dir" && xargs -0 -a "$list" -r -P "$CB_JOBS" -n1 "${CB_ENV[@]}" bash -c "$CB_WRAP" \
+      "$CB_FILE_TIMEOUT" "$CB_BIN" native "$check" >"$out.raw" 2>"$errf") || true
   fi
   end=$(date +%s.%N)
   if grep -q "no \(architecture \)\?checker named" "$errf"; then
@@ -147,10 +167,32 @@ cb_run_repo() {
   nfind=$(wc -l <"$out")
   errs=$(grep -c . "$errf" || true)
   ntimeout=$(grep -c "^corpus-timeout: " "$errf" || true)
+  nerr=$(grep -c "^corpus-error: " "$errf" || true)
   [ "$sample" -le 0 ] || cb_sample "$out" "$sample" "$seed"
-  printf '%-34s %8s %9s %8s %9ss  %s\n' "$repo@$(git -C "$dir" rev-parse --short=10 HEAD)" "$nfiles" "$nfind" "$ntimeout" \
+  printf '%-34s %8s %9s %8s %7s %9ss  %s\n' "$repo@$(git -C "$dir" rev-parse --short=10 HEAD)" "$nfiles" "$nfind" "$ntimeout" "$nerr" \
     "$(awk -v s="$start" -v e="$end" 'BEGIN{printf "%.1f", e-s}')" "$out"
-  [ "$errs" -eq 0 ] || cb_log "note: $errs stderr line(s) ($ntimeout timeouts) for $repo, see $errf"
+  [ "$errs" -eq 0 ] || cb_log "note: $errs stderr line(s) ($ntimeout timeouts, $nerr errors) for $repo, see $errf"
+  # A crashing binary or unparsable config must not read as "0 findings".
+  if { [ "$arch" = 1 ] && [ "$nerr" -gt 0 ]; } || { [ "$nfiles" -gt 0 ] && [ "$nerr" -eq "$nfiles" ]; }; then
+    cb_log "ERROR: $nerr of $nfiles invocation(s) failed for $repo: $(grep -m1 . "$errf")"
+    return 1
+  fi
+}
+
+# cb_check_lang <check> <lang>: refuses a check whose registered globs do not cover <lang>
+# (bare `syntax-rules` is the Go catalog). Checks without globs in `check list` are not judged.
+cb_check_lang() {
+  local check=$1 lang=$2 line globs g ext want
+  cb_iso check-list
+  line=$(cd "$CB_ISO/home" && "${CB_ENV[@]}" "$CB_BIN" check list 2>/dev/null | grep -m1 "^$check: " || true)
+  globs=$(sed -n 's/.*globs: \([^)]*\), state:.*/\1/p' <<<"$line")
+  [ -n "$globs" ] || return 0
+  for g in ${globs//,/ }; do
+    ext=${g##*.}
+    for want in ${CB_GLOBS[$lang]}; do [ "${want##*.}" != "$ext" ] || return 0; done
+  done
+  [ "${CB_FORCE:-0}" = 1 ] && { cb_log "WARNING: $check is registered for globs [$globs], not $lang; --force given"; return 0; }
+  cb_die "$check is registered for globs [$globs], which do not cover --lang $lang; use the per-language check (e.g. syntax-rules-$lang) or --force"
 }
 
 cb_list() {
@@ -177,6 +219,7 @@ cb_main() {
       --sample) sample=${2:?}; shift 2 ;;
       --seed) seed=${2:?}; shift 2 ;;
       --list) list=1; shift ;;
+      --force) CB_FORCE=1; shift ;;
       -h | --help) cb_usage; return 0 ;;
       -*) cb_die "unknown option $1" ;;
       *) [ -z "$check" ] || cb_die "unexpected argument $1"; check=$1; shift ;;
@@ -189,11 +232,12 @@ cb_main() {
   [[ $check =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] || cb_die "invalid check name '$check'"
   command -v "$CB_BIN" >/dev/null || [ -x "$CB_BIN" ] || cb_die "kibitzer binary '$CB_BIN' not found (--bin / KIBITZER_BIN)"
   CB_BIN=$(command -v "$CB_BIN" || echo "$CB_BIN")
+  [ "$arch" = 1 ] || cb_check_lang "$check" "$lang"
   [ -n "$repos" ] || repos=${CB_REPOS[$lang]// /,}
 
   local rc=0 repo t0
   t0=$(date +%s)
-  printf '%-34s %8s %9s %8s %10s  %s\n' "repo@commit ($check, $lang)" "files" "findings" "timeouts" "elapsed" "findings file"
+  printf '%-34s %8s %9s %8s %7s %10s  %s\n' "repo@commit ($check, $lang)" "files" "findings" "timeouts" "errors" "elapsed" "findings file"
   for repo in ${repos//,/ }; do
     cb_require_repo "$repo" || { rc=1; continue; }
     cb_run_repo "$check" "$lang" "$repo" "$arch" "$sample" "$seed" || rc=1

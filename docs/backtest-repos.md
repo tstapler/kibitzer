@@ -51,7 +51,7 @@ are what the numbers in this repo were measured against, not what a fresh clone 
 | `home-assistant/core` | `fbfbe487f2be7b3f57ee56e292c9a76cefd2f2d3` | 2026-12-24 | 319 MB / 48 MB | 31,980 | 21,318 `.py` |
 | `spring-projects/spring-framework` | `e10abffd4398bfd17280ced2a992d348c8f0de8a` | 2026-12-24 | 83 MB / 17 MB | 11,477 | 9,305 `.java`, 396 `.kt` |
 | `ktorio/ktor` | `9114b4f6d02a7ada26502525c3a144e9742e5e83` | 2026-12-24 | 82 MB / 23 MB | 3,333 | 2,495 `.kt`, 170 `.kts` |
-| `angular/angular` | `70ea353a47673476d46724308220a7db1747e77d` | 2026-12-23 | 149 MB / 59 MB | 11,817 | 6,294 `.ts`, 30 `.tsx` |
+| `angular/angular` | `70ea353a47673476d46724308220a7db1747e77d` | 2026-12-23 | 149 MB / 59 MB | 11,817 | 6,294 `.ts`, 30 `.tsx`, 181 `.mts` |
 | `prometheus/prometheus` | `c052a79dc7fd0f2df2219ffe336f510b0d149b72` | 2026-10-16 | 34 MB / 7 MB | 1,707 | 746 `.go`, 100 `.ts`, 148 `.tsx` |
 
 Licences are the `LICENSE` file in each clone (BSD-3-Clause, Apache-2.0, MIT; no copyleft).
@@ -70,7 +70,7 @@ repo of that language.
 ```sh
 scripts/corpus-backtest.sh --list [--lang kotlin]          # languages, repos, triage slugs
 scripts/corpus-backtest.sh <check> --lang <lang> [--repos a/b,c/d] [--arch] [--jobs N] \
-    [--bin PATH] [--out DIR] [--max-file-bytes N] [--timeout SECS] [--sample N --seed N]
+    [--bin PATH] [--out DIR] [--max-file-bytes N] [--timeout SECS] [--sample N --seed N] [--force]
 ```
 
 Languages: `go rust python java kotlin typescript javascript`. Default mode runs
@@ -92,24 +92,40 @@ A file whose check exceeds `--timeout` (default 60 s) is killed and counted in t
 column. Excluded: `target third_party vendor node_modules .kibitzer .claude`, symlinks and
 files over `--max-file-bytes` (default 1 MB).
 
+The check must apply to `--lang`: bare `syntax-rules` is the Go catalog (`kibitzer check list`
+shows `language: Go, globs: **/*.go`); the other languages use `syntax-rules-python`,
+`-java`, `-kotlin`, `-typescript`, `-javascript`, `-rust`. The harness refuses a check whose
+registered globs do not cover the language unless `--force`. A crash (exit 2 or more) or an
+exit 1 with no findings is counted in the `errors` column; the repo fails the run when every
+file errored (any error under `--arch`). A SIGTERM-ignoring process is SIGKILLed 5 s after
+the timeout. Native mode never reads a repo's `.kibitzer/inspect.json`; `--arch` does read it
+for the architecture config (it does not run its `command` checks).
+
 First runs (2026-12-24, 24 jobs on a busy machine, so times are indicative only), build of
 `2b5751d` plus this change, no checker changes:
 
-| Check | Repo | Files | Findings | Timeouts | Elapsed |
-|---|---|---|---|---|---|
-| `syntax-rules` | `django/django` | 2,943 | 905 | 0 | 48.3 s |
-| `syntax-rules` | `home-assistant/core` | 21,316 | 3,879 | 0 | 80.5 s |
-| `syntax-rules` | `spring-projects/spring-framework` | 9,265 | 1,427 | 1 | 92.2 s |
-| `syntax-rules` | `ktorio/ktor` | 2,665 | 358 | 0 | 20.9 s |
-| `syntax-rules` | `angular/angular` | 6,498 | 1,451 | 0 | 65.7 s |
-| `go-ignored-error` | `prometheus/prometheus` | 746 | 415 | 0 | 6.5 s |
-| `java-swallowed-interrupt` | `spring-projects/spring-framework` | 9,265 | 19 | 0 | 53.6 s |
-| `test-no-assertion-python` | `django/django` | 2,943 | 281 | 0 | 19.0 s |
+| Check | Repo | Files | Findings | Timeouts | Errors | Elapsed |
+|---|---|---|---|---|---|---|
+| `syntax-rules-python` | `django/django` | 2,943 | 2,487 | 0 | 0 | 51.9 s |
+| `syntax-rules-python` | `home-assistant/core` | 21,316 | 27,256 | 0 | 0 | 129.6 s |
+| `syntax-rules-java` | `spring-projects/spring-framework` | 9,265 | 2,828 | 0 | 0 | 50.8 s |
+| `syntax-rules-kotlin` | `ktorio/ktor` | 2,665 | 2,523 | 0 | 0 | 32.9 s |
+| `syntax-rules-typescript` | `angular/angular` | 6,498 | 10,942 | 0 | 0 | 68.5 s |
+| `go-ignored-error` | `prometheus/prometheus` | 746 | 415 | 0 | n/a | 6.5 s |
+| `java-swallowed-interrupt` | `spring-projects/spring-framework` | 9,265 | 19 | 0 | n/a | 53.6 s |
+| `test-no-assertion-python` | `django/django` | 2,943 | 281 | 0 | n/a | 19.0 s |
 
-The one timeout is `syntax-rules` on
-`spring-expression/src/test/java/org/springframework/expression/spel/SpelCompilationCoverageTests.java`,
-which ran for over 690 s before being killed by hand in the first attempt: a checker
-performance problem on that file, not investigated here.
+The last three rows were measured before the `errors` column existed (they ran with no
+errors reported on stderr). An earlier draft of this table ran bare `syntax-rules` (the Go
+catalog) on Python, Java, Kotlin and TypeScript files; those numbers were meaningless and are
+replaced above.
+
+The Go `syntax-rules` checker on the Java file
+`spring-expression/src/test/java/org/springframework/expression/spel/SpelCompilationCoverageTests.java`
+(8,574 lines) ran past 690 s, and still had not finished at the 20 s limit when re-measured,
+while `syntax-rules-java` takes 1.1 s wall on it (71 output lines). This is the Go checker
+fed Java source, which is outside its domain, so it is a low-priority hardening item (a
+reviewer measured superlinear growth on error-recovered trees), not a Java checker problem.
 
 Use a private build and cache when other agents share the machine:
 `CARGO_TARGET_DIR=<private> cargo build --release`, then `--bin <private>/release/kibitzer`.
