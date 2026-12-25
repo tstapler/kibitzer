@@ -212,7 +212,14 @@ package set and can print an empty set. Not covered, and not widened by PR #248:
   the rest of its directory. A candidate path that does not exist is dropped when another candidate does. A root named
   `lib.rs`/`main.rs`/`mod.rs`, or one that cannot be read, keeps its whole directory (never the repo root: a root-level
   one makes the crate opaque instead). A `#[path]` inside an inline `mod` is resolved below the inline directories as
-  well as relative to the file, and marks the crate opaque.
+  well as relative to the file (and, for a file not named `lib.rs`/`main.rs`/`mod.rs`, below `<dir>/<stem>/`), and marks
+  the crate opaque.
+- An `include!`d `.rs` file is a loaded root for ownership of refs: its `mod x;` children (resolved against the included
+  file's directory) and the targets of its own refs belong to the including crate. It does not own its directory. A
+  `build = "../x/build.rs"` script outside the crate directory is followed the same way. A virtual workspace root is never
+  reported as an owner of a referenced file.
+- An absolute `#[path]` or `include_str!` into an in-repo file, and an include through a symlinked directory, are not
+  resolved: editing the data file can print 0 packages. Not fixed.
 - A `build.rs` `cargo:rerun-if-changed=` pointing into a nested crate's data file does not seed the crate that owns the
   `build.rs` (only the nested crate). Not fixed.
 - `//go:generate` inputs (a changed template or schema the generator reads): not a `.go` file, so the set is empty.

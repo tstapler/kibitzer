@@ -594,12 +594,11 @@ fn collect_source_refs(repo_root: &Path, crates: &mut [CrateDir]) {
             continue;
         };
         let text = String::from_utf8_lossy(&bytes);
-        let file_dir = rel.parent().unwrap_or(Path::new("")).to_path_buf();
         let refs = crate::affected_rust_refs::scan(&text);
         crates[idx].manifest.opaque_includes |= refs.opaque;
         let own_dir = crates[idx].dir.clone();
         for (lit, wide) in refs.literals {
-            for target in candidates(repo_root, &file_dir, &own_dir, &lit) {
+            for target in candidates(repo_root, &literal_bases(&rel), &own_dir, &lit) {
                 // A target inside a nested crate's directory is another crate's file.
                 if !same_crate(&dirs, &own_dir, &target) {
                     crates[idx].manifest.source_refs.push((target, wide));
@@ -628,20 +627,38 @@ struct LoadState {
     opaque: bool,
 }
 
-/// Candidate targets of a literal: against the file's directory and the crate's. rustc reads only
+/// The directories a literal in `file` may be relative to: the file's own directory and the one
+/// below it named for the file (an inline `mod` in a non-`mod.rs` file resolves a `#[path]`
+/// against `<dir>/<stem>/`).
+fn literal_bases(file: &Path) -> Vec<PathBuf> {
+    let dir = file.parent().unwrap_or(Path::new("")).to_path_buf();
+    match file.file_stem().and_then(|x| x.to_str()) {
+        Some(stem) if !matches!(stem, "lib" | "main" | "mod") => vec![dir.join(stem), dir],
+        _ => vec![dir],
+    }
+}
+
+/// Candidate targets of a literal: against each base and the crate's directory. rustc reads only
 /// the one that exists, so existing candidates win; when none exists (a deleted file) all are kept.
-fn candidates(repo_root: &Path, file_dir: &Path, own: &Path, lit: &str) -> Vec<PathBuf> {
+fn candidates(repo_root: &Path, bases: &[PathBuf], own: &Path, lit: &str) -> Vec<PathBuf> {
     let lit = lit.trim_start_matches('/');
-    let all = [join_normalized(file_dir, lit), join_normalized(own, lit)];
+    let mut all: Vec<PathBuf> = bases.iter().map(|b| join_normalized(b, lit)).collect();
+    all.push(join_normalized(own, lit));
+    all.dedup();
     let existing: Vec<PathBuf> = all
         .iter()
         .filter(|c| repo_root.join(c).exists())
         .cloned()
         .collect();
-    if existing.is_empty() {
-        all.to_vec()
-    } else {
-        existing
+    if existing.is_empty() { all } else { existing }
+}
+
+fn loaded(path: PathBuf, wide: bool) -> Loaded {
+    Loaded {
+        mod_dir: is_rust_source(&path)
+            .then(|| path.parent().unwrap_or(Path::new("")).to_path_buf()),
+        path,
+        wide,
     }
 }
 
@@ -681,14 +698,9 @@ fn load_file(
     let refs = crate::affected_rust_refs::scan(&text);
     st.opaque |= refs.opaque;
     for (lit, w) in refs.literals {
-        for t in candidates(repo_root, &dir, own, &lit) {
+        for t in candidates(repo_root, &literal_bases(&path), own, &lit) {
             if !same_crate(dirs, own, &t) {
-                st.queue.push(Loaded {
-                    mod_dir: (w && is_rust_source(&t))
-                        .then(|| t.parent().unwrap_or(Path::new("")).to_path_buf()),
-                    path: t,
-                    wide: w,
-                });
+                st.queue.push(loaded(t, w));
             }
         }
     }
@@ -734,15 +746,11 @@ fn follow_loaded_files(repo_root: &Path, dirs: &[PathBuf], krate: &mut CrateDir)
     let mut st = LoadState::default();
     let mut narrowed_paths = Vec::new();
     for (i, (path, wide)) in krate.manifest.target_paths.iter().enumerate() {
-        if *wide {
-            let target = join_normalized(&own, path);
-            let item = Loaded {
-                mod_dir: is_rust_source(&target)
-                    .then(|| target.parent().unwrap_or(Path::new("")).to_path_buf()),
-                path: target,
-                wide: true,
-            };
-            if load_file(repo_root, dirs, &own, item, &mut st) {
+        let target = join_normalized(&own, path);
+        // An in-crate root is scanned with the crate's own files; a `build =` script outside the
+        // crate dir is loaded like a `#[path]` file.
+        if *wide || !same_crate(dirs, &own, &target) {
+            if load_file(repo_root, dirs, &own, loaded(target, *wide), &mut st) && *wide {
                 narrowed_paths.push(i);
             }
         }
@@ -752,12 +760,7 @@ fn follow_loaded_files(repo_root: &Path, dirs: &[PathBuf], krate: &mut CrateDir)
     }
     let mut pending: Vec<Loaded> = std::mem::take(&mut krate.manifest.source_refs)
         .into_iter()
-        .map(|(path, wide)| Loaded {
-            mod_dir: (wide && is_rust_source(&path))
-                .then(|| path.parent().unwrap_or(Path::new("")).to_path_buf()),
-            path,
-            wide,
-        })
+        .map(|(path, wide)| loaded(path, wide))
         .collect();
     loop {
         pending.append(&mut st.queue);
@@ -1184,6 +1187,8 @@ pub(crate) fn affected_in(
                 Some(name) => {
                     seeds.insert(name.clone());
                 }
+                // A virtual workspace root has no code of its own to reference anything.
+                None if owner.manifest.has_workspace => {}
                 None => {
                     return Err(BailOutReason::UnparsableManifest {
                         path: owner.dir.join("Cargo.toml"),

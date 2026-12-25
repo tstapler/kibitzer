@@ -1631,3 +1631,80 @@ fn affected_cli_a_path_loaded_file_loading_another_crates_file_is_transitive() {
     edit_prints(&repo, &base, "c/h.rs", "a\nb\nc\n");
     edit_prints(&repo, &base, "b/bar.rs", "a\nb\n");
 }
+
+#[test]
+fn affected_cli_children_and_refs_of_an_included_file_belong_to_the_including_crate() {
+    let repo = TempRepo::new("included-children");
+    independent_members(&repo, &["a", "b", "c"]);
+    repo.write("a/src/lib.rs", "include!(\"../../c/src/inc.rs\");\n");
+    repo.write("c/src/inc.rs", "mod q;\nmod i { mod q2; }\n");
+    repo.write("c/src/q.rs", "\n");
+    repo.write("c/src/i/q2.rs", "\n");
+    repo.write("a/src/other.rs", "\n");
+    repo.commit_all("init");
+    let base = repo.head_sha();
+    edit_prints(&repo, &base, "c/src/q.rs", "a\nc\n");
+    edit_prints(&repo, &base, "c/src/i/q2.rs", "a\nc\n");
+    // A neighbour the included file does not declare stays with its own crate.
+    repo.write("c/src/unrelated.rs", "\n");
+    repo.commit_all("more");
+    let base = repo.head_sha();
+    edit_prints(&repo, &base, "c/src/unrelated.rs", "c\n");
+}
+
+#[test]
+fn affected_cli_an_included_file_outside_any_crate_keeps_its_own_refs() {
+    let repo = TempRepo::new("included-shared");
+    independent_members(&repo, &["a", "b"]);
+    repo.write("a/src/lib.rs", "include!(\"../../shared/q.rs\");\n");
+    repo.write("shared/q.rs", "#[path = \"../b/t.rs\"]\nmod t;\n");
+    repo.write("b/t.rs", "\n");
+    repo.commit_all("init");
+    let base = repo.head_sha();
+    edit_prints(&repo, &base, "b/t.rs", "a\nb\n");
+}
+
+#[test]
+fn affected_cli_a_build_script_outside_the_crate_dir_has_its_refs_followed() {
+    let repo = TempRepo::new("outside-build-script");
+    independent_members(&repo, &["a", "b"]);
+    repo.write(
+        "a/Cargo.toml",
+        "[package]\nname = \"a\"\nversion = \"0.1.0\"\nbuild = \"../shared/build_a.rs\"\n",
+    );
+    repo.write(
+        "shared/build_a.rs",
+        "fn main() { let _ = include_str!(\"d.txt\"); }\n",
+    );
+    repo.write("shared/d.txt", "1\n");
+    repo.write("shared/other.txt", "1\n");
+    repo.commit_all("init");
+    let base = repo.head_sha();
+    edit_prints(&repo, &base, "shared/d.txt", "a\n");
+    edit_prints(&repo, &base, "shared/build_a.rs", "a\n");
+}
+
+#[test]
+fn affected_cli_an_inline_mod_path_in_a_non_mod_rs_file_resolves_below_its_stem() {
+    let repo = TempRepo::new("inline-path-stem");
+    independent_members(&repo, &["a", "b"]);
+    repo.write(
+        "a/src/lib.rs",
+        "#[path = \"../../shared/f9.rs\"]\nmod f9;\n",
+    );
+    repo.write("shared/f9.rs", "mod i8 { mod m; }\n");
+    repo.write(
+        "shared/i8/m.rs",
+        "mod i2 {\n    #[path = \"s/f.rs\"]\n    mod t;\n}\n",
+    );
+    repo.write(
+        "shared/i8/m/i2/s/f.rs",
+        "#[path = \"../../../../../b/t.rs\"]\nmod u;\n",
+    );
+    repo.write("b/t.rs", "\n");
+    repo.write("b/narrow.rs", "\n");
+    repo.commit_all("init");
+    let base = repo.head_sha();
+    edit_prints(&repo, &base, "b/t.rs", "a\nb\n");
+    edit_prints(&repo, &base, "b/narrow.rs", "b\n");
+}
