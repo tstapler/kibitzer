@@ -7,6 +7,10 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+#[path = "../src/test_dir.rs"]
+mod test_dir;
+use test_dir::TestDir;
+
 const FINDING: &str = "pull-up-method-rust:";
 
 const BODY: &str =
@@ -18,9 +22,11 @@ fn lib(first_fn_prefix: &str) -> String {
     )
 }
 
-fn crate_dir(label: &str, lib: &str) -> PathBuf {
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(label);
-    let _ = std::fs::remove_dir_all(&dir);
+/// A crate under a self-deleting temp dir outside any checkout, so the scanned root is the crate
+/// itself (a fixture under the repo's `target/` would be scanned relative to the repo).
+fn crate_dir(label: &str, lib: &str) -> (TestDir, PathBuf) {
+    let guard = TestDir::new("pumr-");
+    let dir = guard.join(label);
     std::fs::create_dir_all(dir.join("src")).unwrap();
     std::fs::write(
         dir.join("Cargo.toml"),
@@ -28,7 +34,7 @@ fn crate_dir(label: &str, lib: &str) -> PathBuf {
     )
     .unwrap();
     std::fs::write(dir.join("src/lib.rs"), lib).unwrap();
-    dir
+    (guard, dir)
 }
 
 fn run(dir: &Path) -> String {
@@ -46,21 +52,27 @@ fn run(dir: &Path) -> String {
 
 #[test]
 fn reports_duplicated_impl_bodies_with_no_config_file() {
-    let output = run(&crate_dir("pumr-flagged", &lib("")));
+    let output = {
+        let (_guard, dir) = crate_dir("pumr-flagged", &lib(""));
+        run(&dir)
+    };
     assert!(output.contains(FINDING), "{output}");
 }
 
 #[test]
 fn ignore_directive_above_the_flagged_method_suppresses_the_finding() {
     let ignore = "    // kibitzer:ignore pull-up-method-rust -- kept per implementor\n";
-    let output = run(&crate_dir("pumr-ignored", &lib(ignore)));
+    let output = {
+        let (_guard, dir) = crate_dir("pumr-ignored", &lib(ignore));
+        run(&dir)
+    };
     assert!(!output.contains(FINDING), "{output}");
     assert!(!output.contains("unknown rule"), "{output}");
 }
 
 #[test]
 fn disabled_list_turns_the_check_off() {
-    let dir = crate_dir("pumr-disabled", &lib(""));
+    let (_guard, dir) = crate_dir("pumr-disabled", &lib(""));
     std::fs::create_dir_all(dir.join(".kibitzer")).unwrap();
     std::fs::write(
         dir.join(".kibitzer/inspect.json"),
@@ -75,14 +87,15 @@ fn disabled_list_turns_the_check_off() {
 /// still ordinary code.
 #[test]
 fn directory_names_above_the_scanned_root_do_not_mark_files_generated_or_platform_specific() {
-    let generated = run(&crate_dir("generated/pumr-root", &lib("")));
+    let (_g1, gen_dir) = crate_dir("generated/pumr-root", &lib(""));
+    let generated = run(&gen_dir);
     assert!(generated.contains(FINDING), "{generated}");
 
     let shape = "pub trait Shape {\n    fn name(&self) -> String;\n}\n";
     let imp = |ty: &str| {
         format!("use crate::Shape;\npub struct {ty};\nimpl Shape for {ty} {{\n{BODY}}}\n")
     };
-    let dir = crate_dir(
+    let (_g2, dir) = crate_dir(
         "linux/pumr-root",
         &format!("{shape}mod unix;\nmod windows;\n"),
     );
