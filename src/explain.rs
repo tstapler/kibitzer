@@ -178,7 +178,7 @@ fn rust_name_line(name: &str) -> Option<String> {
 /// Whole-repo checks whose findings a `kibitzer:ignore` comment is documented and tested to
 /// dismiss (`tests/god_class_cli.rs`); the other model checks keep the generic advice.
 fn takes_site_ignore(name: &str) -> bool {
-    name == "god-class"
+    matches!(name, "god-class" | "package-size-rust")
 }
 
 fn default_lines(name: &str) -> Vec<String> {
@@ -221,7 +221,14 @@ fn default_lines(name: &str) -> Vec<String> {
 
 fn suppress_lines(name: &str) -> Vec<String> {
     let mut out = vec!["Suppress:".to_string()];
-    if takes_site_ignore(name) {
+    if name == "package-size-rust" {
+        out.push(
+            "  one site: add `kibitzer:ignore package-size-rust -- <why>` at the head of the module root file the finding is anchored to".into(),
+        );
+        out.push(format!(
+            "  whole check: kibitzer check disable {name}, or narrow its \"scope\" in .kibitzer/inspect.json"
+        ));
+    } else if takes_site_ignore(name) {
         out.push(
             "  one site: add `kibitzer:ignore god-class -- <why>` above the flagged type".into(),
         );
@@ -315,6 +322,18 @@ mod tests {
                 "{name}"
             );
         }
+    }
+
+    #[test]
+    fn explain_should_DescribeFileHeadIgnore_When_PackageSizeRust() {
+        let (code, lines) = explain("package-size-rust", &defaults());
+        assert_eq!(code, EXIT_OK);
+        let body = text(&lines);
+        assert!(
+            body.contains("kibitzer:ignore package-size-rust -- <why>"),
+            "{body}"
+        );
+        assert!(!body.contains("not available for whole-repo"), "{body}");
     }
 
     #[test]

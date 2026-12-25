@@ -478,10 +478,16 @@ fn lost_error_cause_rust() -> usize {
 }
 
 fn package_size_rust() -> usize {
-    let half = "pub struct S;\n".repeat(1001);
+    let part = "pub struct S;\n".repeat(1600);
     let repo = TempRepo::new(
         "rust-parity-module-size",
-        &[CARGO, ("src/big/a.rs", &half), ("src/big/b.rs", &half)],
+        &[
+            CARGO,
+            ("src/big/a.rs", &part),
+            ("src/big/b.rs", &part),
+            ("src/big/c.rs", &part),
+            ("src/big/d.rs", &part),
+        ],
     );
     run(&repo, "package-size-rust", &ArchitectureConfig::default()).len()
 }
