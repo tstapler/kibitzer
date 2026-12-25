@@ -1,8 +1,8 @@
 # rust-error-context: backtest and known false positives
 
-**Default-on for Rust** (promoted 2026-12-25 after a precision pass; it was demoted to opt-in on 2026-12-22).
-Turn it off with `kibitzer check disable rust-error-context`, or suppress one site with
-`kibitzer:ignore rust-error-context -- <why>`.
+**Opt-in** (off by default). It was demoted on 2026-12-22 and re-measured on 2026-12-25 after a precision
+pass; the fresh-repo sample still misses the owner's bar, so it stays opt-in. Enable it with the snippet in
+[docs/rust-parity.md](rust-parity.md#opt-in) or `kibitzer check enable rust-error-context`.
 
 Advisory, `**/*.rs`. Flags a `?` inside an anyhow-returning function when the operand is a
 call to a well-known foreign fallible API (file/IO, parsing, process, network, or a path under `std::`, `serde_json::`, `toml::`,
@@ -16,62 +16,74 @@ inside closures/async blocks (return type unknown), tests (`#[test]`, `#[cfg(tes
 `benches/`, `examples/`), calls to same-file functions that already return anyhow, writes to
 `stdout`/`stderr`, and bare path calls such as `index::read(..)` that only share a name.
 
-Added in the 2026-12-25 precision pass (each has a unit test):
+Added in the 2026-12-25 precision passes (each has a unit test):
 
 - Bare-name calls to a closure parameter, a local binding or any same-file function, and `self.f(..)` / `Self::f(..)`
   to a same-file function, are project code.
-- In a file that mentions `fs_err` or `walkdir`, method calls are silent (their errors already name the path; the
-  receiver type is unknown). An explicit `std::` path still fires.
-- Reading `std::io::stdin()` is silent.
-- A method name shared with project code (`read`, `write`, `open`, `create`, `connect`, `bind`, `accept`, `spawn`,
-  `output`, `status`, `wait`, `metadata`, `copy`, `rename`) fires only when the receiver text looks like an IO object
-  (file, path, fs, stream, socket, child, process, command, cmd, ...). `spawn`/`output`/`status`/`wait`/`parse` also
-  need std's argument count (none, except `thread::Builder::spawn`).
-- `serde_json::to_string`/`to_string_pretty`/`to_vec`/`to_vec_pretty`/`to_value`, `current_dir` and `current_exe`
-  are silent: there is no operand for the context to name.
+- A file whose code (not comments or strings) names `fs_err` or `walkdir` is silent for method calls and bare calls;
+  `use fs_err as fs` also silences `fs::..` calls. An explicit `std::` path still fires.
+- Reading `std::io::stdin()` is silent. A receiver word of `stdout`, `stderr`, `tty`, `term` or `terminal` is silent.
+- Method names shared with project code fire only on an IO-looking receiver (file, path, fs, stream, socket, child,
+  process, command, cmd, reader, writer, dir, pipe, ...): `read`, `write`, `open`, `create`, `connect`, `bind`,
+  `accept`, `spawn`, `output`, `status`, `wait`, `metadata`, `copy`, `rename`, `remove_file`, `remove_dir(_all)`,
+  `create_dir(_all)`, `read_dir`, `write_all`, `read_to_string`, `read_to_end`, `read_line`, `read_exact`,
+  `set_permissions`, `canonicalize`, `set_nonblocking`, `send_to`, `recv_from`, `try_into`, `try_from`.
+  `spawn`/`output`/`status`/`wait` also need std's argument count (none).
+- `x.parse()` fires only as `parse::<primitive>()`; a bare `.parse()` is usually a project `FromStr`.
+- Any `to_*` serialisation call other than `to_writer*` (for example `serde_json::to_string`, `toml::to_string_pretty`,
+  `serde_yaml::to_string`), `current_dir` and `current_exe` are silent: there is no operand for context to name.
+  `flush` is not checked at all.
 
 ## Backtest record (2026-12-25)
 
-- **Baseline / head**: baseline `a7c8705` (origin/master), head = this PR.
-- **Command**: `scripts/corpus-backtest.sh rust-error-context --lang rust --repos <13 repos>`, run from an empty
-  directory (the harness glob bug is fixed in PR 294), isolated HOME/XDG per repo.
-- **Corpus (13 public repos, pinned commits)**: ripgrep `3fce3b5`, servo `7821ec2`, deno `60e01b1`, bevy `d2fc315`,
-  nushell `ec48483`, uv `26bb5c7`, wasmtime `2984ebe`, fd `d5e5384`, helix `ffcec2e`, zellij `f9f665b`, atuin `1c0ee69`,
-  cargo `02e765c`, zed `653d9b9`. The eight repos beyond the documented five were shallow-cloned for this run.
-  servo and bevy have no findings.
-- **Before/after findings** (baseline -> head): ripgrep 1 -> 1, deno 12 -> 11, nushell 1 -> 0, uv 46 -> 18, wasmtime
-  63 -> 50, helix 8 -> 8, zellij 16 -> 15, atuin 34 -> 26, cargo 6 -> 4, zed 415 -> 329 (servo, bevy, fd 0 -> 0):
-  **602 -> 462, 140 removed, 0 added** (per-repo `comm` of sorted `path:line` lines).
-- **Sample**: all 12 findings on the documented five repos at the intermediate build, plus 60 drawn with a seeded
-  shuffle (seed 777) from the other eight repos: 72 rows. The last fix (serialisation and process-state calls) removed
-  12 of them, so 60 survive and are in the head set. The documented-repo rows are a census and the other rows a sample,
-  so the pooled rate is unweighted; it is 60 of 462, not a census.
-- **Judges and rubric**: the rubric was written before judging. The independent labeler is a second agent (an earlier
-  74-finding labeler that did not open sources was discarded; its 35% was not used). This one never saw the author's
-  labels and had to open the enclosing function and the callee's real definition where it lives in the checkout; it
-  opened about 25 callee definitions and judged std/serde/tokio callees from knowledge. The author labeled separately.
-  Both are in `docs/backtest-triage/<repo>/rust-error-context.jsonl` (verdict = the independent labeler's).
-- **Rates on the 60 survivors, needs_discussion counted as false**:
-  - independent labeler: 50 true positive, 8 false positive, 2 needs_discussion: **10/60 = 16.7%**, Wilson 95%
-    interval 9.3% to 28.0% (upper bound 28.0%, bar 40%);
-  - author: 53 true positive, 2 false positive, 5 needs_discussion: 7/60 = 11.7%, Wilson upper bound 22.2%.
-  They disagree on 6 of 60: the independent labeler opened definitions the author had not (ripgrep's `ColorError`
-  names the spec; zed's `RealFs::read_dir` and `update_crate_package_fields` already add context), called a stdout
-  write and a test-fixture file false, and misread one operand that ends in `.context(..)`. The independent figure is used.
-- **Ship rule**: owner's, 2026-12-24: Wilson upper bound <= 40% with a fresh independent labeler, 30-finding minimum waived.
-  Met on the sample. Not met: a census of every corpus finding.
-- **Old evidence**: the 2026-11-19 "0 of 13 false positives" was the author's own labeling of 13 findings (1 ripgrep,
-  12 deno) with no independent check, and it is superseded by this record.
+- **Baseline / head**: baseline = origin/master at `a7c8705` (the build before the first pass; the merge base is now
+  `0cb6801`), head = this PR's final commit.
+- **Command**: `scripts/corpus-backtest.sh rust-error-context --lang rust --repos <repos>`, run from an empty
+  directory (the harness glob bug is fixed in PR 294).
+- **Repos used for tuning (13, pinned)**: ripgrep `3fce3b5`, servo `7821ec2`, deno `60e01b1`, bevy `d2fc315`, nushell
+  `ec48483`, uv `26bb5c7`, wasmtime `2984ebe`, fd `d5e5384`, helix `ffcec2e`, zellij `f9f665b`, atuin `1c0ee69`,
+  cargo `02e765c`, zed `653d9b9`. Findings baseline -> final head: **602 -> 342**, uv 46 -> 18, wasmtime 63 -> 26,
+  atuin 34 -> 18, zed 415 -> 248, deno 12 -> 10, helix 8 -> 4, zellij 16 -> 14, ripgrep 1 -> 0, nushell 1 -> 0,
+  cargo 6 -> 4, servo, bevy, fd 0.
+- **Fresh repos (never used for tuning, 8 with findings of 11 run)**: rust-analyzer `7a25ec2`, ruff `5efba1a`, mise
+  `ea88107`, wezterm `5bd1a6a`, topgrade `7d07771`, cargo-deny `20320c6`, onefetch `e01dc56`, hyperfine `c516152`
+  (delta, git-cliff and difftastic have no findings). Baseline build 447 findings, final head 251; 7 findings are new
+  in the head because `parse::<primitive>()` is now recognised.
+- **Judges**: the rubric (`rec_rubric.md` in the work dir) was fixed before judging. A new blind labeler, given only
+  the rubric and a packet (enclosing signature plus 12 lines either side), judged every finding and was told to open
+  project callee definitions. It opened about 7 definitions; xshell and duct were not in the local registry and were
+  judged from memory.
+- **Fresh sample**: at most 12 findings per repo, seeded, 72 findings from the 8 fresh repos (the pooled rate is
+  unweighted across repos; it is a sample of 251, not a census).
+- **Result, needs_discussion counted false**: 48 true positive, 19 false positive, 5 needs_discussion: **24/72 = 33.3%**
+  false, Wilson 95% interval 23.5% to 44.8%. The upper bound is above the 40% bar, so the check is not promoted.
+  Per repo (flagged-not-TP / sampled): rust-analyzer 8/12, cargo-deny 5/7, mise 4/12, ruff 3/12, wezterm 2/12,
+  onefetch 1/3, topgrade 1/12, hyperfine 0/2.
+- **Earlier evidence, superseded**: a 60-finding sample from the tuning repos gave 16.7% (upper bound 28.0%), but those
+  repos were used to choose the heuristics. An independent census of 72 findings on nine other repos (starship, bat,
+  zoxide, rustup, sccache, mdBook, nextest, just, yazi) reported by the PR reviewer gave 33 true positive, 30 false
+  positive, 9 needs_discussion (upper bound 65.2%); this pass fixed the classes it found. The 2026-11-19 "0 of 13"
+  was the author's own labeling of 13 findings with no independent check.
 
-Still reported and false: a project method whose name is on the list and whose receiver text looks like IO (zed's
-`fs.read_dir` already wraps with the path), a library that wraps errors with the path but is not `fs_err`/`walkdir`
-(`atuin`'s `StopFile::create`), and error types whose `Display` already names the input (`ripgrep`'s `ColorError`).
-These need the callee's definition; the checker is per file.
+## Remaining false-positive classes (from the fresh sample, not fixed)
+
+- **Command runners that name the command in their error** (xshell `cmd!(..).run()`, duct): 8 of the 19. The
+  labeler judged this from memory; if xshell's error text did not name the command these 8 would be true positives.
+- **Writes to a terminal passed as a writer** (`list(&mut std::io::stdout())`, serialising to a stdout handle held in a
+  variable): 7. The receiver text does not say it is a terminal.
+- **Test-fixture helper files** outside `tests/` and `#[cfg(test)]` (mise `src/testing.rs`): 2.
+- **A caller that adds the context** one frame up (onefetch `Config::parse`), or an earlier `inspect_err` that logs the
+  path (topgrade): 2.
+- **Embedded or in-memory data parsed with no operand to name** (cargo-deny `from_utf8` on static bytes, wezterm
+  gogh): 3 needs_discussion, plus a write to a pty `BufWriter`.
+- **Project methods whose name is on the list** with an IO-looking receiver (zed's `fs.read_dir` already wraps with the
+  path), a path-naming library other than `fs_err`/`walkdir`, and error types whose `Display` already names the input.
+  These need the callee's definition; the checker is per file.
 
 ## Hand-built examples (all in the unit tests)
 
 Fires: `std::fs::read("x")?`, `tokio::fs::read(..).await?`, `file.read_to_string(..)?`, `child.wait()?`, `cmd.output()?`,
-`s.parse()?`, `serde_json::from_slice(..)?`, `serde_json::to_writer(..)?`, a bare `read(a)?` with no local definition.
+`s.parse::<u32>()?`, `serde_json::from_slice(..)?`, `serde_json::to_writer(..)?`, a bare `read(a)?` with no local definition.
 Does not fire: any chain ending in `.context`/`.with_context`/`.map_err`/`.ok_or*`, a typed-error function, closures,
 tests, same-file functions and `self.f()`, closure parameters, `fs_err`/`walkdir` files (method calls), stdin reads,
 `cmd.spawn(a, b)`, `x.parse(arg)`, `self.connection.write(q)`, in-memory serialisation, `current_exe`/`current_dir`.

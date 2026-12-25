@@ -28,7 +28,6 @@ A Rust project gets these checks with no configuration, because their scope incl
   (`docs/god-class-false-positives.md`). Whole-repo, batch run; the default is scoped to `**/*.rs`,
   so the Go arm of the same name (anchored to `.go` files) stays opt-in.
 - `bulk-fetch-linear-scan-rust`: a `list*`/`get_all*`/`fetch_all*` result searched with `.find`/`.position` (or a returning `for` loop) for one parameter match ([false-positive record](bulk-fetch-linear-scan-rust-false-positives.md)).
-- `rust-error-context`: a `?` on a std/IO/parse call inside an anyhow-returning function with no `.context(..)` ([false-positive record](rust-error-context-false-positives.md)).
 - `remove-middle-man-rust`: a type whose inherent methods nearly all forward to one field
   (`docs/remove-middle-man-false-positives.md`). It is a whole-repo check, so it runs in batch
   mode, not per edit; turn it off with `kibitzer check disable remove-middle-man-rust`.
@@ -125,6 +124,23 @@ registry and compared with this page by a test, so it cannot drift:
     {
       "name": "sentinel-return-rust",
       "checker": "sentinel-return-rust",
+      "severity": "advisory",
+      "scope": [
+        "**/*.rs"
+      ]
+    }
+  ]
+}
+```
+
+#### `rust-error-context`
+
+```json
+{
+  "checks": [
+    {
+      "name": "rust-error-context",
+      "checker": "rust-error-context",
       "severity": "advisory",
       "scope": [
         "**/*.rs"
@@ -589,7 +605,7 @@ that still needs the owner's approval.
 | `pull-up-field` | Not applicable for Rust | (reason: Rust has no class inheritance; traits cannot carry fields or constructors, so there is no hierarchy to refactor.) | n/a |
 | `go-blank-imports` | Not applicable for Rust | (reason: Rust has no blank-import pitfall; `use x as _` is the required form for trait-only imports.) | n/a |
 | `go-ignored-error` | Supported |  | n/a |
-| `go-error-context` | Supported |  | n/a |
+| `go-error-context` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `go-type-switch-density` | Not applicable for Rust | (reason: Rust `match` is exhaustive, so the compiler already reports a missing variant instead of a density check.) | n/a |
 | `introduce-special-case` | Not applicable for Rust | (reason: Rust `Option` and `Result` combinators already are the special-case object this check suggests.) | n/a |
 | `go-encapsulate-collection` | Not applicable for Rust | (reason: The borrow checker already stops callers mutating a collection field they only hold by shared reference.) | n/a |
@@ -598,7 +614,7 @@ that still needs the owner's approval.
 | `go-bulk-fetch-linear-scan` | Supported |  | n/a |
 | `go-table-driven-test-candidate` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `java-ignored-error` | Supported |  | n/a |
-| `java-error-context` | Supported |  | n/a |
+| `java-error-context` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `java-swallowed-interrupt` | Not applicable for Rust | (reason: Rust has no checked thread interruption, so there is no swallowed interrupt to flag.) | n/a |
 | `java-lost-exception-cause` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `sentinel-return-java` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
@@ -708,7 +724,7 @@ count and date here).
 | `isp-fat-interface-rust` | Supported |  | n/a |
 | `single-call-site-delegation-rust` | Supported |  | n/a |
 | `god-class` | Supported |  | n/a |
-| `rust-error-context` | Supported |  | n/a |
+| `rust-error-context` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `split-loop-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `test-no-assertion-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `api-compat-rust` | Supported |  | n/a |
@@ -826,7 +842,7 @@ check serves every language.
 | `pull-up-field` | (no Rust equivalent) | not yet available |
 | `go-blank-imports` | (no Rust equivalent) | not yet available |
 | `go-ignored-error` | `rust-ignored-error` | default |
-| `go-error-context` | `rust-error-context` | default |
+| `go-error-context` | `rust-error-context` | opt-in |
 | `go-type-switch-density` | (no Rust equivalent) | not yet available |
 | `introduce-special-case` | (no Rust equivalent) | not yet available |
 | `go-encapsulate-collection` | (no Rust equivalent) | not yet available |
@@ -835,7 +851,7 @@ check serves every language.
 | `go-bulk-fetch-linear-scan` | `bulk-fetch-linear-scan-rust` | default |
 | `go-table-driven-test-candidate` | `table-driven-test-candidate-rust` | opt-in |
 | `java-ignored-error` | `rust-ignored-error` | default |
-| `java-error-context` | `rust-error-context` | default |
+| `java-error-context` | `rust-error-context` | opt-in |
 | `java-swallowed-interrupt` | (no Rust equivalent) | not yet available |
 | `java-lost-exception-cause` | `lost-error-cause-rust` | opt-in |
 | `sentinel-return-java` | `sentinel-return-rust` | opt-in |
@@ -880,7 +896,7 @@ check serves every language.
 | `isp-fat-interface-rust` | same name | default |
 | `single-call-site-delegation-rust` | same name | default |
 | `god-class` | same name | default |
-| `rust-error-context` | same name | default |
+| `rust-error-context` | same name | opt-in |
 | `split-loop-rust` | same name | opt-in |
 | `test-no-assertion-rust` | same name | opt-in |
 | `api-compat-rust` | same name | default |
@@ -1050,12 +1066,6 @@ One dated entry per check turned on by default for Rust, newest first.
   [remove-middle-man-false-positives.md](remove-middle-man-false-positives.md).
 - **Turn it off**: `kibitzer check disable remove-middle-man-rust`, or a `!glob` in its `scope`.
 - **Promotion commit**: `feat(rust): add remove-middle-man-rust as a Rust default`.
-
-### 2026-12-25: `rust-error-context` is now on by default for Rust (v0.1.35)
-
-- **What changed**: it was demoted to opt-in on 2026-12-22; it now runs on every Rust run again, after a precision pass.
-- **Why**: independent blind labeler that opened the callee definitions, 60 findings sampled from 462 on 13 public repos: 8 false and 2 needs_discussion (10 of 60, 16.7%, Wilson 95% upper bound 28.0%). Details are in [docs/rust-error-context-false-positives.md](rust-error-context-false-positives.md).
-- **Turn it off**: `kibitzer check disable rust-error-context`, or `// kibitzer:ignore rust-error-context -- <why>` at one site.
 
 ### 2026-12-23: `go-encapsulate-variable` is now on by default for Rust (v0.1.34)
 
