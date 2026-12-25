@@ -27,7 +27,7 @@ The 42 remaining findings were all read. Four are borderline and counted false: 
 
 ## Known limits
 
-- The flag idiom is matched by name plus a read of the flag; that the read leads to `interrupt()` is not verified.
+- The flag idiom is matched by the variable name containing "interrupt" plus a read of the flag (known limit: a name-only match is kept); that the read leads to `interrupt()` is not verified.
 - `catch (ExecutionException | InterruptedException e) { x = e.getCause(); }` is still flagged: the cause of an interrupt is null, so the interrupt is lost.
 - Recall: forwarding the exception to a handler that ignores it is now missed.
 
@@ -42,6 +42,8 @@ Work needed before re-promotion (not fixed in this PR):
 - (4) An interrupt converted to a returned status or outcome is counted as a swallow. Real misses the labeler found (borderline): `LocalLog.java:854` and `AccordResult.java:90`.
 
 ## Enable
+
+`kibitzer check enable java-swallowed-interrupt` writes the entry below. Or add it by hand:
 
 ```json
 { "checks": [ { "name": "java-swallowed-interrupt", "checker": "java-swallowed-interrupt", "severity": "advisory", "scope": ["**/*.java"] } ] }

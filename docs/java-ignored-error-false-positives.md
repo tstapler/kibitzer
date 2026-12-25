@@ -21,13 +21,13 @@ All 15 remaining findings were read. None is false under this definition: an emp
 
 ## Fixes
 
-- An empty catch nested in another `catch` body or in a `finally` block of the same method is skipped only when its `try` body is made of cleanup/report calls (`close*`, `release*`, `cleanup*`, `abort*`, `rollback*`, `delete*`, `discard*`, `cancel*`, `shutdown*`, `stop*`, `unlock*`, `dispose*`, `destroy*`, `report*`, `log*`/`warn`/`error`/.., `addSuppressed`, `onException`, `onError`, `inspect*`), or is a try-with-resources with an empty body. `finally { try { writeData(); } catch (IOException e) { } }` and `catch (E e) { try { commit(); } catch (SQLException x) { } }` still fire. A lambda, method or constructor boundary stops the search.
+- An empty catch nested in another `catch` body or in a `finally` block of the same method is skipped only when its `try` body is made of cleanup/report calls, or is a try-with-resources with an empty body. A call name qualifies as a whole camelCase word list: a verb (`close`, `release`, `cleanup`, `abort`, `rollback`, `delete`, `discard`, `cancel`, `shutdown`, `stop`, `unlock`, `dispose`, `destroy`, `report`, `log`) alone or followed only by resource nouns (`closeQuietly`, `deleteTempFile`, `reportError`), or one of `addSuppressed`, `onException`, `onError`, `inspectThrowable` and the logger methods. `login`, `stopAndSave`, `deleteAllUserData` and `cancelOrder` do not qualify. `finally { try { writeData(); } catch (IOException e) { } }` and `catch (E e) { try { commit(); } catch (SQLException x) { } }` still fire. A lambda, method or constructor boundary stops the search.
 - Recount on `apache/cassandra` at `c103032` after the narrowing: still 14, the same 14 sites; the 3 last-resort `agent.onException(t)` removals stay removed.
 
 ## Known limits
 
 - Recall: empty `catch` around `close()` in a `finally` (the classic best-effort cleanup) is no longer reported, by design: it is the best-effort idiom, so the narrowing to cleanup/report calls does not restore it. Seeded case `java-ignored-error__exception-handling__04` stays excluded as a documented known limit (`testdata/seeded-recall/RETIRED.md`).
-- The cleanup-name list is textual: a cleanup call under an unlisted name still fires, and a listed name that does real work (`deleteAllRows()`) is exempted.
+- The cleanup-name list is textual: a cleanup call under an unlisted name still fires, and an exact listed name that does real work (`delete()`, `stop()`) is exempted.
 - Empty catches of `InterruptedException` are reported by both this check and `java-swallowed-interrupt`.
 
 ## Independent labeling (apache/cassandra, PR head d590a22)
@@ -41,6 +41,8 @@ Work needed before re-promotion (not fixed in this PR):
 - (3) Idiomatic empty catches: `AlreadyExistsException`, cancel-then-`get()`, best-effort reporters, and reflection fallbacks. One real miss the labeler found: `RepairOption.java:229`.
 
 ## Enable
+
+`kibitzer check enable java-ignored-error` writes the entry below; `check disable` removes it, and `kibitzer explain java-ignored-error` prints `Default: off (opt-in)`. Or add it by hand:
 
 ```json
 { "checks": [ { "name": "java-ignored-error", "checker": "java-ignored-error", "severity": "advisory", "scope": ["**/*.java", "!**/test/**"] } ] }

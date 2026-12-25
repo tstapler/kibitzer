@@ -4,7 +4,6 @@ use anyhow::{Context, Result};
 use tree_sitter::Node;
 
 use crate::checker::{CheckContext, Checker, Finding, Language};
-use crate::checkers::java_swallowed_interrupt::LOGGING_METHODS;
 use crate::node_kind::JavaKind;
 
 /// Flags a Java `catch` block with no statements and no comment explaining why the
@@ -79,29 +78,83 @@ fn has_justified_name(catch_clause: Node, src: &[u8]) -> bool {
         })
 }
 
-/// Method-name prefixes of cleanup/report calls: a failure of these while an error is already
-/// being handled has nowhere further to go.
-const BEST_EFFORT_PREFIXES: &[&str] = &[
-    "close",
-    "release",
-    "cleanup",
-    "abort",
-    "rollback",
-    "delete",
-    "discard",
-    "cancel",
-    "shutdown",
-    "stop",
-    "unlock",
-    "dispose",
-    "destroy",
-    "report",
-    "log",
+/// Leading verbs of cleanup/report calls. A name qualifies as a whole word list: the verb alone
+/// (`close()`), or the verb followed only by words from `BEST_EFFORT_NOUNS`
+/// (`closeQuietly`, `deleteTempFile`, `reportError`). `login`, `stopAndSave`,
+/// `deleteAllUserData` and `cancelOrder` are not cleanup and do not qualify.
+const BEST_EFFORT_VERBS: &[&str] = &[
+    "close", "release", "cleanup", "abort", "rollback", "delete", "discard", "cancel", "shutdown",
+    "stop", "unlock", "dispose", "destroy", "report", "log",
+];
+
+const BEST_EFFORT_NOUNS: &[&str] = &[
+    "quietly",
+    "silently",
+    "quiet",
+    "resource",
+    "resources",
+    "connection",
+    "stream",
+    "reader",
+    "writer",
+    "channel",
+    "socket",
+    "file",
+    "temp",
+    "tmp",
+    "lock",
+    "session",
+    "transaction",
+    "executor",
+    "pool",
+    "error",
+    "exception",
+    "throwable",
+    "failure",
+    "warning",
+];
+
+/// Whole-name cleanup/report calls that are not `verb + noun` shaped.
+const BEST_EFFORT_NAMES: &[&str] = &[
     "addsuppressed",
     "onexception",
     "onerror",
-    "inspect",
+    "inspectthrowable",
+    "trace",
+    "debug",
+    "info",
+    "warn",
+    "warning",
+    "error",
+    "fatal",
+    "severe",
 ];
+
+fn camel_words(name: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    let mut current = String::new();
+    for c in name.chars() {
+        if c.is_ascii_uppercase() && !current.is_empty() {
+            words.push(std::mem::take(&mut current));
+        }
+        current.push(c.to_ascii_lowercase());
+    }
+    if !current.is_empty() {
+        words.push(current);
+    }
+    words
+}
+
+fn is_best_effort_name(name: &str) -> bool {
+    if BEST_EFFORT_NAMES.contains(&name.to_ascii_lowercase().as_str()) {
+        return true;
+    }
+    let words = camel_words(name);
+    words.split_first().is_some_and(|(verb, rest)| {
+        BEST_EFFORT_VERBS.contains(&verb.as_str())
+            && rest.iter().all(|w| BEST_EFFORT_NOUNS.contains(&w.as_str()))
+    })
+}
 
 /// True if every statement of the try body is a call to a cleanup/report-like method
 /// (`close()`, `release()`, `addSuppressed(..)`, `onException(..)`, `log*(..)`, `abort()`,
@@ -125,13 +178,7 @@ fn is_best_effort_try(try_statement: Node, src: &[u8]) -> bool {
                 .filter(|call| JavaKind::of(*call) == JavaKind::MethodInvocation)
                 .and_then(|call| call.child_by_field_name("name"))
                 .and_then(|name| name.utf8_text(src).ok())
-                .map(str::to_ascii_lowercase)
-                .is_some_and(|name| {
-                    BEST_EFFORT_PREFIXES
-                        .iter()
-                        .any(|prefix| name.starts_with(prefix))
-                        || LOGGING_METHODS.contains(&name.as_str())
-                })
+                .is_some_and(is_best_effort_name)
     })
 }
 
@@ -250,6 +297,34 @@ mod tests {
                 "class Foo {{ void bar() {{ try {{ a(); }} catch (Throwable t) {{ try {{ {body} }} catch (Throwable x) {{ }} }} }} }}"
             );
             assert!(check_source(&src).unwrap().is_empty(), "{body}");
+        }
+    }
+
+    #[test]
+    fn matches_whole_cleanup_verbs_not_prefixes() {
+        for call in [
+            "login(u)",
+            "stopAndSave()",
+            "deleteAllUserData()",
+            "cancelOrder(o)",
+            "closet()",
+        ] {
+            let src = format!(
+                "class Foo {{ void bar() {{ try {{ a(); }} finally {{ try {{ {call}; }} catch (IOException e) {{ }} }} }} }}"
+            );
+            assert_eq!(check_source(&src).unwrap().len(), 1, "{call}");
+        }
+        for call in [
+            "closeQuietly(s)",
+            "deleteTempFile()",
+            "reportError(t)",
+            "close()",
+            "logError(t)",
+        ] {
+            let src = format!(
+                "class Foo {{ void bar() {{ try {{ a(); }} finally {{ try {{ {call}; }} catch (IOException e) {{ }} }} }} }}"
+            );
+            assert!(check_source(&src).unwrap().is_empty(), "{call}");
         }
     }
 

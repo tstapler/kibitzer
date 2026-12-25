@@ -108,10 +108,17 @@ fn preserves_cause(object_creation: Node, src: &[u8], caught_names: &[&str]) -> 
     };
     let mut cursor = args.walk();
     args.named_children(&mut cursor).any(|arg| {
+        let arg = strip_casts_and_parens(arg);
         if JavaKind::of(arg) == JavaKind::Identifier
             && arg
                 .utf8_text(src)
                 .is_ok_and(|name| caught_names.contains(&name))
+        {
+            return true;
+        }
+        if JavaKind::of(arg) == JavaKind::MethodInvocation
+            && has_unwrap_style_name(arg, src)
+            && takes_caught_as_argument(arg, src, caught_names)
         {
             return true;
         }
@@ -124,12 +131,6 @@ fn preserves_cause(object_creation: Node, src: &[u8], caught_names: &[&str]) -> 
                 .child_by_field_name("type")
                 .is_some_and(|t| looks_like_wrapper_type(t, src))
             && preserves_cause(arg, src, caught_names)
-        {
-            return true;
-        }
-        if JavaKind::of(arg) == JavaKind::CastExpression
-            && let Some(value) = arg.child_by_field_name("value")
-            && is_get_cause_call(value, src, caught_names)
         {
             return true;
         }
@@ -236,6 +237,14 @@ fn carries_caught_exception(
             args.named_children(&mut cursor)
                 .any(|arg| is_identifier_named(strip_casts_and_parens(arg), src, names))
         })
+}
+
+fn takes_caught_as_argument(call: Node, src: &[u8], names: &[&str]) -> bool {
+    call.child_by_field_name("arguments").is_some_and(|args| {
+        let mut cursor = args.walk();
+        args.named_children(&mut cursor)
+            .any(|arg| is_identifier_named(strip_casts_and_parens(arg), src, names))
+    })
 }
 
 fn is_get_suppressed_call(node: Node, src: &[u8], caught_names: &[&str]) -> bool {
@@ -345,8 +354,10 @@ fn cause_recorded_before(caught: Caught, throw: Node, src: &[u8]) -> bool {
         }
         if JavaKind::of(n) == JavaKind::ExpressionStatement
             && n.parent().is_some_and(|block| {
-                JavaKind::of(block) == JavaKind::Block
-                    && block.start_byte() <= throw.start_byte()
+                matches!(
+                    JavaKind::of(block),
+                    JavaKind::Block | JavaKind::SwitchBlockStatementGroup
+                ) && block.start_byte() <= throw.start_byte()
                     && throw.end_byte() <= block.end_byte()
             })
             && let Some(call) = n.named_child(0)
@@ -375,9 +386,31 @@ fn is_logging_record(call: Node, src: &[u8], caught_name: &str) -> bool {
         && call.child_by_field_name("arguments").is_some_and(|args| {
             let mut cursor = args.walk();
             args.named_children(&mut cursor).any(|arg| {
+                let arg = strip_casts_and_parens(arg);
                 is_identifier_named(arg, src, &names) || is_get_cause_call(arg, src, &names)
             })
         })
+        || chains_throwable_fluently(call, src, &names)
+}
+
+/// Log4j2's fluent API records the exception through the receiver chain:
+/// `log.atError().withThrowable(e).log("msg")`.
+fn chains_throwable_fluently(call: Node, src: &[u8], names: &[&str]) -> bool {
+    let mut current = call.child_by_field_name("object");
+    while let Some(node) = current
+        && JavaKind::of(node) == JavaKind::MethodInvocation
+    {
+        if node
+            .child_by_field_name("name")
+            .and_then(|n| n.utf8_text(src).ok())
+            .is_some_and(|n| n == "withThrowable" || n == "setCause")
+            && takes_caught_as_argument(node, src, names)
+        {
+            return true;
+        }
+        current = node.child_by_field_name("object");
+    }
+    false
 }
 
 fn check_throw_statement(
@@ -726,6 +759,49 @@ mod tests {
         ] {
             assert_eq!(flagged(body), 0, "{body}");
         }
+    }
+
+    #[test]
+    fn allows_logging_through_casts_fluent_calls_and_switch_groups() {
+        for body in [
+            "log.error(\"m\", (Throwable) e); throw new RuntimeException(\"failed\");",
+            "log.atError().withThrowable(e).log(\"m\"); throw new RuntimeException(\"failed\");",
+            "log.atError().setCause(e).log(\"m\"); throw new RuntimeException(\"failed\");",
+            "switch (k) { case 1: log.error(\"m\", e); throw new RuntimeException(\"failed\"); default: break; }",
+        ] {
+            assert_eq!(flagged(body), 0, "{body}");
+        }
+    }
+
+    #[test]
+    fn still_flags_a_fluent_log_that_does_not_carry_the_exception() {
+        assert_eq!(
+            flagged(
+                "log.atError().withThrowable(other).log(\"m\"); throw new RuntimeException(\"failed\");"
+            ),
+            1
+        );
+        assert_eq!(
+            flagged(
+                "switch (k) { case 1: log.error(\"m\", e); break; case 2: throw new RuntimeException(\"failed\"); }"
+            ),
+            1
+        );
+    }
+
+    #[test]
+    fn allows_cast_and_unwrap_style_direct_cause_arguments() {
+        for body in [
+            "throw new RuntimeException(\"x\", (Throwable) e);",
+            "throw new RuntimeException(\"x\", unwrap(e));",
+            "throw new RuntimeException(\"x\", Throwables.getRootCause(e));",
+        ] {
+            assert_eq!(flagged(body), 0, "{body}");
+        }
+        assert_eq!(
+            flagged("throw new RuntimeException(\"x\", describe(e));"),
+            1
+        );
     }
 
     #[test]

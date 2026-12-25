@@ -1217,6 +1217,34 @@ fn go_exception_checks() -> Vec<Check> {
     ]
 }
 
+/// Registered Java exception checks that are off by default (an independent labeler found
+/// them above the 40% false-positive bar), with the scope their opt-in entry carries. These
+/// names act on themselves in `check enable|disable` and `explain`, not on a Rust sibling.
+pub const JAVA_OPT_IN: &[(&str, &[&str])] = &[
+    ("java-ignored-error", &["**/*.java", "!**/test/**"]),
+    ("java-swallowed-interrupt", &["**/*.java"]),
+    ("java-lost-exception-cause", &["**/*.java"]),
+];
+
+pub fn java_opt_in_scope(name: &str) -> Option<&'static [&'static str]> {
+    JAVA_OPT_IN
+        .iter()
+        .find(|(n, _)| *n == name)
+        .map(|(_, scope)| *scope)
+}
+
+/// The `.kibitzer/inspect.json` entry that turns on the opt-in Java check `name`.
+pub fn java_opt_in_entry(name: &str) -> Option<serde_json::Value> {
+    java_opt_in_scope(name).map(|scope| {
+        serde_json::json!({
+            "name": name,
+            "checker": name,
+            "severity": "advisory",
+            "scope": scope,
+        })
+    })
+}
+
 fn java_exception_checks() -> Vec<Check> {
     vec![
         // java-ignored-error is opt-in too (docs/java-ignored-error-false-positives.md).

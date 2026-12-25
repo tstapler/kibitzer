@@ -25,6 +25,7 @@ Most true findings follow cassandra's deliberate pattern of translating to a cli
 
 - A cause held in a local declared in the catch (`Throwable c = e.getCause();`, `Throwable e2 = writer.abort(t);`) counts. A local built from `String.format(..)`, `toString()` or `e.getMessage()` does not.
 - A logging statement before the throw that takes the exception (`logger.error("..", e)`, `e.getCause()` as the argument) or `e.printStackTrace()` counts. "Logging" means a method named like `trace`/`debug`/`info`/`warn`/`error`/`fatal`/`log`/`print*`/`format`, so `cleanup(e)`, `list.add(e)` and `JVMStabilityInspector.inspectThrowable(e)` do not. The statement must dominate the throw: same block or an enclosing block, not under an `if`, in a nested try or in a lambda. Logging only `e.getMessage()` does not.
+- Logging also counts through a cast (`log.error("m", (Throwable) e)`), Log4j2's fluent `.withThrowable(e)`/`.setCause(e)`, and an earlier statement in the same old-style `switch` group as the throw. `throw new X("x", (Throwable) e)`, `unwrap(e)` and `Throwables.getRootCause(e)` as direct constructor arguments count as carrying the cause.
 - A comment (or run of consecutive comments) directly above the throw counts only if it states intent: it must contain one of intentional/deliberate/purpose/design/wrap/cause/rethrow/trace/caught/exception/original (whole words). `// TODO`, `// cleanup` and `/* */` do not.
 - A local counts as carrying the cause only if it is the exception, `getCause()`, `getSuppressed()[i]` (casts and parentheses peeled), or a call taking the exception whose name is unwrap-style (`unwrap`, `root`, `cause`, `abort`, `wrap`) or whose local is declared `..Exception`/`..Error`/`..Throwable`. `int code = classify(e)`, `boolean r = isRetryable(e)` and `String m = describe(e)` do not.
 - A cause inside a nested wrapper counts only when the wrapper's type name ends in `Exception`/`Error`/`Throwable` (`new FSReadError(new IOException("..", e), f)`); `new Foo(e)` does not.
@@ -32,7 +33,7 @@ Most true findings follow cassandra's deliberate pattern of translating to a cli
 ## Known limits
 
 - No type resolution: whether the thrown type even has a cause constructor is unknown.
-- Comment intent is a word list, so a comment that explains the rewrite without any listed word does not exempt, and one that merely contains a listed word does.
+- Comment intent is a word list (known limit, not fixed: it is a mechanical check), so a comment that explains the rewrite without any listed word does not exempt, and one that merely contains a listed word does.
 - Recall: catches that log the exception and then throw a message-only exception are no longer reported. A log of `e.getCause().getMessage()` is not a record of the exception.
 - Recount on `apache/cassandra` at `c103032` after the independent review's fixes: 260 (before 276, previous head 257). The 3 findings that came back were read: `UnbootstrapAndLeave.java:206` is a real loss (`inspectThrowable(e)` then a log and a throw of `e.getCause().getMessage()`); `StorageProxy.java:659,776` translate a `WriteTimeoutException` into a `CasWriteTimeoutException` copying its fields under a comment that explains the translation, not the cause, so they are low-value true findings by S1166. Kafka was not recounted for this revision; the kafka figures above are from the previous build.
 
@@ -48,6 +49,8 @@ Work needed before re-promotion (not fixed in this PR):
 - (2) A derived or aliased cause variable is not always recognized (`e = writer.abort(t)` at `SSTableSimpleWriter:152`, `targetException` at `AbstractReplicationStrategy:264`).
 
 ## Enable
+
+`kibitzer check enable java-lost-exception-cause` writes the entry below. Or add it by hand:
 
 ```json
 { "checks": [ { "name": "java-lost-exception-cause", "checker": "java-lost-exception-cause", "severity": "advisory", "scope": ["**/*.java"] } ] }
