@@ -278,6 +278,7 @@ class RealBinaryTests(unittest.TestCase):
             self.assertEqual(inject.run_trial(REAL, "go-error-context", mutate, self.SRC, random.Random(1), tmp)[0], "miss")
 
 
+inject_langs = inject.langs
 PY = inject.LANGS["python"]
 TS = inject.LANGS["typescript"]
 PY_SRC = ('"""mod"""\nimport os\n\n\ndef top(a, b=2):\n    """doc"""\n    return a + b\n\n\n'
@@ -302,7 +303,7 @@ class PythonTests(unittest.TestCase):
 
     def test_body_index_and_indent_are_taken_from_the_first_statement(self):
         top, method, _ = self.funcs()
-        self.assertEqual((top[4], top[5]), ("    ", 5))        # before the docstring
+        self.assertEqual((top[4], top[5]), ("    ", 6))        # after the docstring, so it stays the docstring
         self.assertEqual(method[4], "        ")
 
     def test_every_python_mutation_yields_valid_python_or_declines(self):
@@ -323,6 +324,49 @@ class PythonTests(unittest.TestCase):
         self.assertEqual(apply("control-deep-nesting").count("if True:"), 3)
         self.assertEqual(apply("control-replace-magic-literal").count("31536000"), 2)
         self.assertIn("_ = verbose", apply("control-flag-argument"))
+
+    def test_a_mutation_leaves_the_docstring_a_docstring(self):
+        import ast as _ast
+        out = PY.mutations["deep-nesting"](PY_SRC.splitlines(), self.funcs()[0])
+        top = [n for n in _ast.parse(out).body if isinstance(n, _ast.FunctionDef) and n.name == "top"][0]
+        self.assertEqual(_ast.get_docstring(top), "doc")
+
+    def test_an_empty_parameter_list_gets_no_leading_comma(self):
+        src = "def nop():\n    return 0\n"
+        fn = PY.discover(src)[0]
+        out = PY.mutations["long-parameter-list"](src.splitlines(), fn)
+        self.assertTrue(out.startswith("def nop(extra1: int = 0, "), out)
+
+    def test_a_clashing_parameter_name_is_not_mutated(self):
+        src = "def h(verbose, extra1):\n    return 0\n"
+        fn = PY.discover(src)[0]
+        for rule in ("flag-argument", "control-flag-argument", "long-parameter-list"):
+            self.assertIsNone(PY.mutations[rule](src.splitlines(), fn), rule)
+
+    def test_the_parameter_control_stops_at_exactly_five(self):
+        src = "def h(a, b):\n    return 0\n"
+        out = PY.mutations["control-long-parameter-list"](src.splitlines(), PY.discover(src)[0])
+        self.assertEqual(inject_langs._param_count(out.splitlines()[0].split("(", 1)[1].rsplit(")", 1)[0]), 5)
+        five = "def h(a, b, c, d, e):\n    return 0\n"
+        self.assertIsNone(PY.mutations["control-long-parameter-list"](five.splitlines(), PY.discover(five)[0]))
+
+    def test_the_function_control_pads_to_exactly_forty_lines(self):
+        fn = self.funcs()[0]
+        out = PY.mutations["control-long-function"](PY_SRC.splitlines(), fn)
+        grown = next(f for f in PY.discover(out) if out.splitlines()[f[0]].startswith("def top"))
+        self.assertEqual(grown[1] - grown[0] + 1, 40)
+        long_src = "def big(a):\n" + "    _ = 1\n" * 45
+        self.assertIsNone(PY.mutations["control-long-function"](long_src.splitlines(), PY.discover(long_src)[0]))
+
+    def test_python_control_strengths_are_pinned(self):
+        top = self.funcs()[0]
+        apply = lambda n: PY.mutations[n](PY_SRC.splitlines(), top)
+        self.assertIn("if 1 < 2 and 3 < 4 or 5 < 6 and 7 < 8 or 9 < 10:", apply("control-decompose-conditional"))
+        self.assertIn("a(b(c(1))) > 0", apply("control-extract-variable"))
+        self.assertEqual(apply("decompose-conditional").count(" and ") + apply("decompose-conditional").count(" or "), 5)
+
+    def test_py_normalise_always_ends_with_a_newline(self):
+        self.assertEqual(PY.normalise("x = 1"), "x = 1\n")
 
     def test_noop_adds_only_a_comment(self):
         out = PY.mutations["noop"](PY_SRC.splitlines(), self.funcs()[0])
@@ -381,6 +425,40 @@ class TypeScriptTests(unittest.TestCase):
     def test_control_flow_headers_are_not_functions(self):
         src = "function f(a: number): void {\n  if (a) {\n    void 1;\n  }\n  for (const x of y) {\n    void x;\n  }\n}\n"
         self.assertEqual([f[0] for f in TS.discover(src)], [0])
+
+    def test_a_nested_block_closer_does_not_end_a_column_zero_function(self):
+        src = "export function z(a: number): void {\n  if (a) {\n    void 1;\n  }\n  void 2;\n}\n"
+        self.assertEqual([(f[0], f[1]) for f in TS.discover(src)], [(0, 5)])
+
+    def test_rest_parameters_are_not_targeted(self):
+        self.assertEqual(TS.discover("export function r(...args: number[]): void {\n  void 1;\n}\n"), [])
+
+    def test_a_clashing_parameter_name_is_not_mutated(self):
+        src = "export function h(verbose: boolean): void {\n  void 1;\n}\n"
+        fn = TS.discover(src)[0]
+        for rule in ("flag-argument", "control-flag-argument"):
+            self.assertIsNone(TS.mutations[rule](src.splitlines(), fn), rule)
+
+    def test_typescript_controls_have_the_pinned_shapes(self):
+        src = "export function h(a: number, b: Array<string, number>): void {\n  void 1;\n}\n"
+        fn = TS.discover(src)[0]
+        out = TS.mutations["control-long-parameter-list"](src.splitlines(), fn)
+        self.assertEqual(inject_langs._param_count(out.splitlines()[0].split("(", 1)[1].rsplit(")", 1)[0]), 5)
+        self.assertIn("a(b(c(1))) > 0", TS.mutations["control-extract-variable"](src.splitlines(), fn))
+        padded = TS.mutations["control-long-function"](src.splitlines(), fn)
+        self.assertEqual(len(padded.splitlines()), 40)
+
+    def test_a_broken_tsc_is_an_error_not_zero_syntax_errors(self):
+        done = type("D", (), dict(returncode=1, stdout="error TS5023: Unknown compiler option '--bogus'.", stderr=""))
+        orig = inject_langs.subprocess.run
+        inject_langs.subprocess.run = lambda *a, **k: done
+        try:
+            if not HAS_TSC:
+                self.skipTest("tsc not installed")
+            with self.assertRaises(RuntimeError):
+                inject_langs.ts_syntax_errors("let x = 1;\n")
+        finally:
+            inject_langs.subprocess.run = orig
 
     def test_indent_comes_from_the_first_body_line(self):
         top, method, _ = self.funcs()
@@ -446,6 +524,28 @@ class RealBinaryLanguageTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             L = inject.LANGS[lang]
             return inject.run_trial(REAL, rule, L.mutations[rule], self.SAMPLES[lang], random.Random(1), tmp, L)[0]
+
+    PLACEMENT = {
+        "python": ("import functools\n\n\n@functools.cache\ndef decorated(a, b=dict(x=(1, 2)), *, c=None) -> int:\n"
+                   '    """Doc."""\n    # comment\n    return a\n\n\nclass K:\n    async def run(self, v: int = f(1)):\n'
+                   "        return v\n"),
+        "typescript": ("export class K<T> {\n  /** doc */\n  static async s<U extends keyof T>(t: U, n?: number): Promise<U> {\n"
+                       "    // comment\n    return t;\n  }\n}\n"),
+    }
+
+    def test_mutations_hit_on_decorated_documented_and_generic_functions(self):
+        for lang, src in self.PLACEMENT.items():
+            L = inject.LANGS[lang]
+            if lang == "typescript" and not HAS_TSC:
+                continue
+            for rule in L.mutations:
+                if rule == "noop" or rule.startswith("control-"):
+                    continue
+                with tempfile.TemporaryDirectory() as tmp:
+                    got = inject.run_trial(REAL, rule, L.mutations[rule], src, random.Random(1), tmp, L)[0]
+                self.assertIn(got, ("hit", "skip"), f"{lang} {rule}")
+                if rule in ("long-parameter-list", "deep-nesting", "extract-variable"):
+                    self.assertEqual(got, "hit", f"{lang} {rule}")
 
     def test_mutations_hit_and_their_near_misses_miss(self):
         for lang in ("python", "typescript"):
@@ -520,6 +620,31 @@ class RunTests(unittest.TestCase):
             rc, _, _ = run_main("run", "--lang", "python", "--repos", str(repo), "--bin", fake_binary(tmp, script),
                                 "--rules", "control-flag-argument")
         self.assertEqual(rc, 2)
+
+    def test_the_default_rules_follow_the_language(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "repo"
+            repo.mkdir()
+            (repo / "ok.py").write_text("def f(a):\n    return a\n" + "x = 1\n" * 30)
+            out_json = Path(tmp) / "o.json"
+            run_main("run", "--lang", "python", "--repos", str(repo), "--bin", fake_binary(tmp, "exit 0\n"),
+                     "--json", str(out_json))
+            rules = set(json.loads(out_json.read_text())["rules"])
+        self.assertEqual(rules, set(PY.mutations))
+        self.assertNotIn("remove-control-flag", rules)
+
+    def test_typescript_without_tsc_is_refused(self):
+        original = inject.shutil.which
+        inject.shutil.which = lambda name: None if name == "tsc" else original(name)
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                repo = Path(tmp) / "repo"
+                repo.mkdir()
+                rc, _, err = run_main("run", "--lang", "typescript", "--repos", str(repo),
+                                      "--bin", fake_binary(tmp, "exit 0\n"))
+        finally:
+            inject.shutil.which = original
+        self.assertIn("tsc", str(rc) + err)
 
     def test_a_noop_hit_exits_two(self):
         rc, _, _, _ = self.run_cli(finder("kibitzer-inject-noop", "x"), rules="noop")

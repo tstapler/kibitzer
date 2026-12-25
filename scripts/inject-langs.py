@@ -29,6 +29,40 @@ def _insert_at(lines, at, snippet, indent):
     return NL.join(lines[:at] + _block(snippet, indent) + lines[at:]) + NL
 
 
+def _param_count(params):
+    """Top-level comma-separated parameters, or None when brackets or arrows make a split unreliable."""
+    if "=>" in params:
+        return None
+    depth, count, seen = 0, 0, False
+    for ch in params:
+        if ch in "([{<":
+            depth += 1
+        elif ch in ")]}>":
+            depth -= 1
+        elif ch == "," and depth == 0:
+            count += seen
+            seen = False
+            continue
+        seen = seen or not ch.isspace()
+    return count + seen if depth == 0 else None
+
+
+def _fill_params(lines, fn, make_extra):
+    """Grow the parameter list to exactly five (the rule fires on six); decline if already five or more."""
+    have = _param_count(fn[2])
+    if have is None or have >= 5 or re.search(r"\bextra\d", fn[2]):
+        return None
+    return NL.join(_grow_header(lines, fn[0], fn[2], ", ".join(make_extra(k) for k in range(1, 6 - have)))) + NL
+
+
+def _pad_to_forty(lines, fn, statement):
+    """Pad the function to exactly 40 lines, header to closing line (the rule fires on 41)."""
+    pad = 40 - (fn[1] - fn[0] + 1)
+    if pad < 1:
+        return None
+    return _insert_at(lines, fn[5], NL.join(statement(k) for k in range(1, pad + 1)), fn[4])
+
+
 def _grow_header(lines, i, params, extra):
     sep = ", " if params.strip() else ""
     header = lines[i].replace(f"({params})", f"({params}{sep}{extra})", 1)
@@ -61,8 +95,11 @@ def py_discover(source):
         m = PY_DEF.match(lines[node.lineno - 1])
         if not m or first.lineno == node.lineno or "*" in m.group(1):
             continue
+        is_doc = isinstance(first, ast.Expr) and isinstance(getattr(first, "value", None), ast.Constant) \
+            and isinstance(first.value.value, str)
+        # Insert after a docstring so it stays the docstring.
         out.append((node.lineno - 1, node.end_lineno - 1, m.group(1), (m.group(2) or "").strip(),
-                    " " * first.col_offset, first.lineno - 1))
+                    " " * first.col_offset, first.end_lineno if is_doc else first.lineno - 1))
     return out
 
 
@@ -83,10 +120,14 @@ def py_noop(lines, fn):
 
 
 def py_long_parameter_list(lines, fn):
+    if re.search(r"\bextra\d", fn[2]):
+        return None
     return NL.join(_grow_header(lines, fn[0], fn[2], ", ".join(f"extra{k}: int = 0" for k in range(1, 8)))) + NL
 
 
 def py_flag_argument(lines, fn):
+    if re.search(r"\bverbose\b", fn[2]):
+        return None
     grown = _grow_header(lines, fn[0], fn[2], "verbose: bool = False")
     return _insert_at(grown, fn[5], "if verbose:\n    _ = 1\nelse:\n    _ = 2", fn[4])
 
@@ -103,13 +144,15 @@ PY_MUTATIONS = {
     "extract-variable": _py_body("if a(b(c(d(e(f(1)))))) > 0:\n    _ = 1"),
     # Near misses: each sits just under its rule's threshold or shape, and must score 0 hits. (deep-nesting
     # counts the function body as a level, so three nested ifs are the near miss, not four.)
-    "control-flag-argument": lambda lines, fn: _insert_at(
+    "control-flag-argument": lambda lines, fn: None if re.search(r"\bverbose\b", fn[2]) else _insert_at(
         _grow_header(lines, fn[0], fn[2], "verbose: bool = False"), fn[5], "_ = verbose", fn[4]),
+    "control-long-parameter-list": lambda lines, fn: _fill_params(lines, fn, lambda k: f"extra{k}: int = 0"),
+    "control-long-function": lambda lines, fn: _pad_to_forty(lines, fn, lambda k: f"_ = {k}"),
     "control-deep-nesting": _py_body("\n".join("    " * k + "if True:" for k in range(3)) + "\n" + "    " * 3 + "_ = 1"),
     "control-unreachable-code": _py_body("if True:\n    return\n_ = 0"),
     "control-replace-magic-literal": _py_body("_ = 31536000\n_ = 31536000"),
     "control-decompose-conditional": _py_body("if 1 < 2 and 3 < 4 or 5 < 6 and 7 < 8 or 9 < 10:\n    _ = 1"),
-    "control-extract-variable": _py_body("if a(b(1)) > 0:\n    _ = 1"),
+    "control-extract-variable": _py_body("if a(b(c(1))) > 0:\n    _ = 1"),
 }
 
 
@@ -163,7 +206,10 @@ def ts_syntax_errors(source):
         target = Path(tmp) / "code.ts"
         target.write_text(source)
         done = subprocess.run([tsc, "--noEmit", "--noResolve", "--skipLibCheck", "--types", "", "--target", "esnext",
-                               str(target)], capture_output=True, text=True, cwd=tmp)
+                               str(target)], capture_output=True, text=True, cwd=tmp, timeout=120)
+    # TS5xxx/TS6xxx are option and tool errors: a broken tsc must not read as "no syntax errors".
+    if done.returncode not in (0, 1, 2) or re.search(r"error TS[56]\d{3}", done.stdout + done.stderr):
+        raise RuntimeError(f"tsc failed (exit {done.returncode}): {(done.stdout + done.stderr).strip()[:200]}")
     return len(TS_SYNTAX_ERROR.findall(done.stdout))
 
 
@@ -180,10 +226,14 @@ def ts_noop(lines, fn):
 
 
 def ts_long_parameter_list(lines, fn):
+    if re.search(r"\bextra\d", fn[2]):
+        return None
     return NL.join(_grow_header(lines, fn[0], fn[2], ", ".join(f"extra{k}?: number" for k in range(1, 8)))) + NL
 
 
 def ts_flag_argument(lines, fn):
+    if re.search(r"\bverbose\b", fn[2]):
+        return None
     grown = _grow_header(lines, fn[0], fn[2], "verbose?: boolean")
     return _insert_at(grown, fn[5], "if (verbose) {\n  void 1;\n} else {\n  void 2;\n}", fn[4])
 
@@ -198,13 +248,15 @@ TS_MUTATIONS = {
     "replace-magic-literal": _ts_body("void 31536000;\nvoid 31536000;\nvoid 31536000;"),
     "decompose-conditional": _ts_body("if (1 < 2 && 3 < 4 || 5 < 6 && 7 < 8 || 9 < 10 && 11 < 12) {\n  void 1;\n}"),
     "extract-variable": _ts_body("if (a(b(c(d(e(f(1))))))> 0) {\n  void 1;\n}"),
-    "control-flag-argument": lambda lines, fn: _insert_at(
+    "control-flag-argument": lambda lines, fn: None if re.search(r"\bverbose\b", fn[2]) else _insert_at(
         _grow_header(lines, fn[0], fn[2], "verbose?: boolean"), fn[5], "void verbose;", fn[4]),
+    "control-long-parameter-list": lambda lines, fn: _fill_params(lines, fn, lambda k: f"extra{k}?: number"),
+    "control-long-function": lambda lines, fn: _pad_to_forty(lines, fn, lambda k: f"void {k};"),
     "control-deep-nesting": _ts_body(("if (true) {\n" * 3 + "void 1;\n" + "}\n" * 3).rstrip(NL)),
     "control-unreachable-code": _ts_body("if (true) {\n  return;\n}\nvoid 0;"),
     "control-replace-magic-literal": _ts_body("void 31536000;\nvoid 31536000;"),
     "control-decompose-conditional": _ts_body("if (1 < 2 && 3 < 4 || 5 < 6 && 7 < 8 || 9 < 10) {\n  void 1;\n}"),
-    "control-extract-variable": _ts_body("if (a(b(1)) > 0) {\n  void 1;\n}"),
+    "control-extract-variable": _ts_body("if (a(b(c(1))) > 0) {\n  void 1;\n}"),
 }
 
 
