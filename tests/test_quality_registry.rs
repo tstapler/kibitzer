@@ -1,5 +1,6 @@
-//! Registry-only exposure of the test-quality checkers (Story 1.1.5): reachable by name,
-//! off by default, opt-in through `.kibitzer/inspect.json`, typos fail at config load.
+//! Exposure of the test-quality checkers (Story 1.1.5): reachable by name, `test-no-assertion-go`
+//! on by default (docs/test-no-assertion-promotion.md), the other languages opt-in through
+//! `.kibitzer/inspect.json`, typos fail at config load.
 #![allow(non_snake_case)]
 
 #[path = "../src/test_dir.rs"]
@@ -47,9 +48,26 @@ fn write_config(dir: &Path, json: &str) {
 }
 
 #[test]
-fn default_checks_should_NotContainTestQualityEntries_When_BeforeG1() {
-    let dir = temp_dir("nodefault");
+fn default_checks_should_FlagVacuousGoTestWithoutConfig_When_NoInspectJson() {
+    let dir = temp_dir("default-on");
     std::fs::write(dir.join("a_test.go"), VACUOUS_GO).unwrap();
+    let stdout = run(&dir);
+    assert!(stdout.contains("[test-no-assertion] TestA"), "{stdout}");
+}
+
+#[test]
+fn default_checks_should_NotFlagVacuousPythonTest_When_NoInspectJson() {
+    let dir = temp_dir("py-opt-in");
+    std::fs::write(dir.join("test_a.py"), "def test_a():\n    pass\n").unwrap();
+    let stdout = run(&dir);
+    assert!(!stdout.contains("[test-no-assertion]"), "{stdout}");
+}
+
+#[test]
+fn default_checks_should_StaySilentOnGo_When_TestNoAssertionGoDisabled() {
+    let dir = temp_dir("go-disabled");
+    std::fs::write(dir.join("a_test.go"), VACUOUS_GO).unwrap();
+    write_config(&dir, r#"{"disabled":["test-no-assertion-go"]}"#);
     let stdout = run(&dir);
     assert!(!stdout.contains("[test-no-assertion]"), "{stdout}");
 }
@@ -71,7 +89,7 @@ fn kibitzer_run_should_ReportFinding_When_InspectJsonEnablesTestNoAssertion() {
 }
 
 #[test]
-fn s6_check_list_should_ShowDefaultOff_When_BeforeG1() {
+fn s6_check_list_should_ShowGoOnAndOthersOff_When_NoConfig() {
     let dir = temp_dir("list-off");
     let out = kibitzer(&dir, &["check", "list"]);
     let stdout = String::from_utf8_lossy(&out.stdout);
@@ -80,7 +98,7 @@ fn s6_check_list_should_ShowDefaultOff_When_BeforeG1() {
         .find(|l| l.starts_with("test-no-assertion-go:"))
         .unwrap_or_else(|| panic!("{stdout}"));
     assert!(go.contains("language: Go"), "{go}");
-    assert!(go.ends_with("state: off)"), "{go}");
+    assert!(go.ends_with("state: on)"), "{go}");
     let py = stdout
         .lines()
         .find(|l| l.starts_with("test-no-assertion-python:"))
@@ -89,7 +107,7 @@ fn s6_check_list_should_ShowDefaultOff_When_BeforeG1() {
         py.contains("language: Python") && py.ends_with("state: off)"),
         "{py}"
     );
-    // Rust is off too: 1/24 false is below ADR-006's sample floor (docs/rust-parity.md).
+    // Rust is off too: 77.5% false positives on the corpus (docs/test-no-assertion-promotion.md).
     let rust = stdout
         .lines()
         .find(|l| l.starts_with("test-no-assertion-rust:"))
@@ -104,7 +122,7 @@ fn s6_check_list_should_ShowDefaultOff_When_BeforeG1() {
         .unwrap_or_else(|| panic!("{stdout}"));
     assert_eq!(
         summary,
-        "test-no-assertion (rule): languages: Go, Python, Kotlin, Rust (state: off)"
+        "test-no-assertion (rule): languages: Go, Python, Kotlin, Rust (state: on)"
     );
 }
 

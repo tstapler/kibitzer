@@ -111,6 +111,12 @@ Stays opt-in.
 | kubernetes `example_test.go:30` TestTimeout | TP | FP (build tag) | needs_discussion |
 | nowinandroid `TopicScreenTest.kt:121`, ktor `LoggingTest.kt:399`, `BaseTestTest.kt:38` | mixed | mixed | needs_discussion |
 
+## Backtest of the default-on change
+
+`kibitzer run --config scripts/corpus-config.json <repo>` counting `[test-no-assertion]` lines, baseline a7c8705 vs this PR (release builds):
+caddy 0 to 2, etcd 0 to 8 (the same 2 and 8 findings the per-file runs above report). The compile-time-check change is the per-repo
+baseline-versus-head table in the Go section. Transcript backtest (`kibitzer check backtest`) was not run for this change.
+
 ## Reproducing
 
 ```sh
