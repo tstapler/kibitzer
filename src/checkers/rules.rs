@@ -1614,7 +1614,13 @@ impl Checker for SyntaxRulesChecker {
         if kind.generated {
             return Ok(findings);
         }
-        walk_dense_expressions(tree.root_node(), &cfg, src, kind.test, &mut findings);
+        walk_dense_expressions(
+            tree.root_node(),
+            &cfg,
+            src,
+            file.to_string_lossy().ends_with("_test.go"),
+            &mut findings,
+        );
         // After the generated-file guard on purpose: generated Go is full of repeated returns.
         if self.lang == Language::Go {
             conditional_smells::walk_go_conditional_smells(
@@ -2164,6 +2170,14 @@ fn has_logic_descendants(node: Node, cfg: &LangRuleConfig) -> bool {
         .any(|child| has_logic_descendants(child, cfg))
 }
 
+/// A body at least half of whose lines are call-free literal data, with the rest fitting
+/// the limit. Without the half-body guard a few small literals pull a 42-45 line function
+/// of real logic under the threshold (PPV review: 5 of 16 sampled removals were logic).
+fn is_data_dominated(body: Node, body_lines: usize, cfg: &LangRuleConfig) -> bool {
+    let data = data_literal_lines(body, cfg);
+    data * 2 >= body_lines && body_lines - data <= LONG_FUNCTION_LINES
+}
+
 /// Lines strictly inside outermost data-only composite literals (no calls or control flow inside, like the single-`return` exemption) of
 /// `node`: table-test cases and fixtures, which Extract Function cannot reduce. The
 /// literal's first and last line are kept as logic.
@@ -2184,8 +2198,7 @@ fn check_declaration(decl: Node, cfg: &LangRuleConfig, src: &[u8], findings: &mu
         let body_lines = body.end_position().row - body.start_position().row + 1;
         if body_lines > LONG_FUNCTION_LINES
             && !is_flat_data_literal_body(body, cfg)
-            && !(cfg.precision_exemptions
-                && body_lines - data_literal_lines(body, cfg) <= LONG_FUNCTION_LINES)
+            && !(cfg.precision_exemptions && is_data_dominated(body, body_lines, cfg))
         {
             findings.push(Finding {
                 line,
@@ -3941,6 +3954,22 @@ mod tests {
     }
 
     #[test]
+    fn long_function_fires_when_literal_data_is_under_half_the_body() {
+        // 4 data lines + 38 statements = 44-line body: under the limit once the literal is
+        // subtracted, but data is not the bulk, so it still fires.
+        let mut src = String::from("package main\nfunc f() {\n\ttests := []T{\n");
+        for _ in 0..3 {
+            src.push_str("\t\t{name: \"case\", input: 1},\n");
+        }
+        src.push_str("\t}\n");
+        for _ in 0..38 {
+            src.push_str("\tprintln(\"line\")\n");
+        }
+        src.push_str("}\n");
+        assert!(has_long_function(&check_source(&src).unwrap()));
+    }
+
+    #[test]
     fn long_function_still_fires_when_logic_lines_alone_exceed_limit() {
         let mut src = String::from("package main\nfunc f() {\n\ttests := []T{\n");
         for _ in 0..10 {
@@ -3972,14 +4001,14 @@ mod tests {
     }
 
     #[test]
-    fn long_function_does_not_exempt_multi_statement_body() {
-        let src = go_table_fn(&vec![r#"{name: "case", input: g(), want: 2}"#; 45]).replacen(
+    fn long_function_exempts_go_data_dominated_multi_statement_body() {
+        let src = go_table_fn(&vec![r#"{name: "case", input: 1, want: 2}"#; 45]).replacen(
             "\treturn []tc{",
             "\tx := 1\n\t_ = x\n\treturn []tc{",
             1,
         );
         let findings = check_source(&src).unwrap();
-        assert!(has_long_function(&findings));
+        assert!(!has_long_function(&findings));
     }
 
     #[test]
@@ -4056,12 +4085,12 @@ mod tests {
     }
 
     #[test]
-    fn long_function_does_not_exempt_go_multi_value_return() {
-        let src = go_table_fn(&vec![r#"{name: "case", input: g(), want: 2}"#; 45])
+    fn long_function_exempts_go_data_dominated_multi_value_return() {
+        let src = go_table_fn(&vec![r#"{name: "case", input: 1, want: 2}"#; 45])
             .replacen("return []tc{", "return 1, []tc{", 1)
             .replacen("[]tc {", "(int, []tc) {", 1);
         let findings = check_source(&src).unwrap();
-        assert!(has_long_function(&findings));
+        assert!(!has_long_function(&findings));
     }
 
     #[test]
