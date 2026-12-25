@@ -81,6 +81,9 @@ def cmd_sample(args):
         if not repos[slug].is_dir():
             sys.exit(f"repo path not found: {path}")
     rules = args.rules.split(",")
+    for rule in rules:
+        if rule_definition(args.docs, rule) is None:
+            sys.exit(f"no catalog row for rule {rule!r} in {args.docs}")
     pool = defaultdict(list)
     for slug, repo_dir in repos.items():
         for f in triage.run_checker(repo_dir, args.checker, args.glob, args.bin):
@@ -128,7 +131,10 @@ def load_labels(directory, rule, ids):
     if not path.exists():
         sys.exit(f"missing labels: {path}")
     labels = {}
-    items = json.loads(path.read_text())
+    try:
+        items = json.loads(path.read_text())
+    except json.JSONDecodeError as err:
+        sys.exit(f"{path}: not valid JSON ({err})")
     if not isinstance(items, list):
         sys.exit(f"{path}: expected a JSON array of {{id, verdict, reason}}")
     for item in items:
@@ -173,6 +179,8 @@ def score_rule(rule, ids, labelers):
 
 def cmd_score(args):
     out = Path(args.dir)
+    if len(set(args.labelers)) != len(args.labelers):
+        sys.exit("--labelers must be distinct names")
     rows = []
     for packet_path in sorted((out / "packets").glob("*.json")):
         rule = packet_path.stem
