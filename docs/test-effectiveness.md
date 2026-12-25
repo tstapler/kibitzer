@@ -216,6 +216,70 @@ are not listed here; they are in the next section.
 | simonrozsival (maintainer) | 2026 | GitHub issue, dotnet/android | [issue 13012](https://github.com/dotnet/android/issues/13012) | Practitioner low-value test pruning rules | VERIFIED (GitHub API record); practitioner, not peer reviewed |
 | alexey-milovidov | 2026 | GitHub PR, ClickHouse | [PR 122485](https://github.com/ClickHouse/ClickHouse/pull/122485) | Removed 111 low-value integration test files; cost-driven | VERIFIED (GitHub API record); practitioner, not peer reviewed |
 
+## `test-no-assertion-go` strict mode
+
+`strict_only` reports only the findings that are likely defects: tagged `empty-stub` (empty or
+TODO-only body) or `discarded-result` (a mismatch that is only logged, or a name that promises an
+outcome over a result assigned to `_`). It is off by default, Go only, and the check itself stays
+opt-in:
+
+```json
+{"checks": [{"name": "test-no-assertion-go", "checker": "test-no-assertion-go",
+  "severity": "advisory", "scope": ["**/*.go"], "options": {"strict_only": true}}]}
+```
+
+Each strict finding ends with `[tag=empty-stub]` or `[tag=discarded-result]`; no environment
+variable is needed.
+
+### Backtest (2026-12-24)
+
+Labels are by the implementing agent, who wrote the detector. They are not independent and were not
+blind to the tag, so they cannot justify default-on. Per-finding labels:
+[author-labels.jsonl](backtest-triage/test-no-assertion-strict/author-labels.jsonl). False positive
+here means the test is not a likely defect: it has an oracle, or its author chose to have none. A
+test that states a no-panic intent counts as false even when its name also suggests an outcome.
+
+| Set | Strict findings | All findings | False | FP rate | Wilson 95% |
+|---|---|---|---|---|---|
+| Corpus: kubernetes `0ba07e08`, prometheus `c052a79d`, stapler-squad `d320c038` | 11 | 66 | 6 | 54.5% | 28.0-78.7% |
+| 130 repos not used for tuning ([list](backtest-triage/test-no-assertion-strict/unseen-repos.txt)) | 47 | 810 | 20 | 42.6% | 29.5-56.7% |
+| Pooled, all triaged | 58 | 876 | 26 | 44.8% | 32.7-57.5% |
+| `empty-stub` only, pooled | 21 | - | 2 | 9.5% | 2.7-28.9% |
+| `discarded-result` only, pooled | 37 | - | 24 | 64.9% | 48.8-78.2% |
+
+- The unseen list is the first 130, by GitHub stars, of the Go repos under 250 MB that were neither
+  cloned locally nor named in an earlier round. It was fixed and the detector committed before any
+  count was seen. 42,083 test files; 20 repos had a strict finding.
+- 18 of the 47 unseen findings come from one repo (`infiniflow/ragflow`). Without it: 13 of 29
+  false (44.8%, 28.4-62.5%). Findings cluster, so the intervals are optimistic.
+- Counting the six name-promises-but-comment-says-no-panic tests as defects instead gives 20 of 58
+  false (34.5%, 23.6-47.3%), still over the bar.
+- On the labelled rounds 1-10 (tuning data, not evidence of accuracy) the two tags match 86 of 99
+  strict labels, with 2 wrong tags.
+- `kibitzer check backtest test-no-assertion-go`: 1,910 transcripts, 23 snapshots, 0 findings.
+  This says nothing about precision.
+- With `strict_only` unset and no `KIBITZER_ORACLE_TAGS`, output is identical to `master`
+  (`6eb8c09`) on the corpus and the 130 repos. With the variable set, output can now carry
+  `[tag=discarded-result]`.
+- Recall against all likely defects in the unseen repos was not measured.
+
+### Default-on recommendation
+
+**Keep opt-in.** The rule for `test-no-assertion-*` (owner, 2026-12-24) is: hand-built positives and
+negatives behave, every corpus finding is triaged, the Wilson 95% upper bound of the false-positive
+rate is at most 40%, and an independent labeler's sample confirms it.
+
+| Condition | Strict mode |
+|---|---|
+| Hand-built positives and negatives | Pass (`testdata/test-quality/go/oracle/`) |
+| Every corpus finding triaged | Done, by the author (11 of 11) |
+| Upper bound at most 40% | **Fail**: 57.5% pooled |
+| Independent labeler confirms | Not done |
+
+`discarded-result` is the cause: most of what it matches are deliberate no-panic tests and tolerated
+errors. `empty-stub` alone is under the bar on these labels (upper bound 28.9%) and is the candidate
+to send to an independent labeler, if a narrower mode is wanted.
+
 ## Unverified / not relied on
 
 These sources and claims are UNVERIFIED in the research. They appear in no
