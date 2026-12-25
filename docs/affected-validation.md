@@ -218,6 +218,10 @@ package set and can print an empty set. Not covered, and not widened by PR #248:
   file's directory) and the targets of its own refs belong to the including crate. It does not own its directory. A
   `build = "../x/build.rs"` script outside the crate directory is followed the same way. A virtual workspace root is never
   reported as an owner of a referenced file.
+- A package nested in another crate's directory that is in no workspace and that nobody path-depends on is treated as a
+  fixture: edits to it print only the enclosing crate (the same rule as `docs/rust-parity.md`).
+- Two `[[bin]]` targets of one crate sharing the same `path` seed that crate for any change in the root file's directory.
+  Over-report only; not fixed.
 - An absolute `#[path]` or `include_str!` into an in-repo file, and an include through a symlinked directory, are not
   resolved: editing the data file can print 0 packages. Not fixed.
 - A `build.rs` `cargo:rerun-if-changed=` pointing into a nested crate's data file does not seed the crate that owns the
@@ -240,13 +244,13 @@ measured in round 4 and not re-run.
 Round 6-7: any change under a `vendor/` directory (a `.go` file, `modules.txt`, and also a `.s`/`.h`/`.c`, embedded data or
 licence file; add, edit, delete or rename out) prints `__ALL__` when Go is in scope, since the model does not read `vendor/` and
 cannot name its importers (Rust sources and Cargo files under `vendor/` stay ignored: that is `cargo vendor` output). A `--base` of the form `:/<message>` resolves again: the ref is resolved first and the resulting
-SHA is then peeled to a commit. A file loaded by `#[path]` (or named as a crate root) owns its whole directory, because rustc
-resolves its `mod bar;` to `<dir>/bar.rs`. A `--base` starting with `-` is rejected (git would read it as an
+SHA is then peeled to a commit. A `#[path]`-loaded file owns its `mod` children and the targets of its own refs, transitively; only a loaded
+`lib.rs`/`main.rs`/`mod.rs` (or an unreadable root) owns its whole directory (see the Known limits ownership bullets). A `--base` starting with `-` is rejected (git would read it as an
 option, for example `--output=<path>`), and the base is resolved with `rev-parse --verify --end-of-options <base>`.
 `KIBITZER_GIT_TIMEOUT_SECS` (whole seconds, default 120) bounds each `git` call `affected` makes; a non-numeric value is
 an error. A crate referencing a file that sits in a nested crate's directory (`a` reading `a/inner/d.txt`) is affected
-by it; a `#[path]` inside an inline `mod x { .. }` is treated as unresolvable (rustc adds `x/` to the base directory),
-so the crate is seeded by any non-Rust change outside it.
+by it; a `#[path]` inside an inline `mod x { .. }` is resolved below `x/` (and `<dir>/<stem>/` for a non-`mod.rs` file) as well as
+relative to the file, and the crate is also marked opaque, so any non-Rust change outside it seeds the crate.
 
 Changed in the round-4 fixes (PR #248):
 

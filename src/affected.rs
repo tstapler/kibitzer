@@ -1371,6 +1371,10 @@ mod tests {
         fn run(dir: &Path, args: &[&str]) -> std::process::Output {
             let output = Command::new("git")
                 .args(args)
+                .env("GIT_AUTHOR_NAME", "test")
+                .env("GIT_AUTHOR_EMAIL", "test@example.com")
+                .env("GIT_COMMITTER_NAME", "test")
+                .env("GIT_COMMITTER_EMAIL", "test@example.com")
                 .current_dir(dir)
                 .output()
                 .unwrap();

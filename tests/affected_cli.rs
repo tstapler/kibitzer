@@ -28,6 +28,10 @@ impl TempRepo {
     fn run(dir: &std::path::Path, args: &[&str]) {
         let status = Command::new("git")
             .args(args)
+            .env("GIT_AUTHOR_NAME", "test")
+            .env("GIT_AUTHOR_EMAIL", "test@example.com")
+            .env("GIT_COMMITTER_NAME", "test")
+            .env("GIT_COMMITTER_EMAIL", "test@example.com")
             .current_dir(dir)
             .status()
             .unwrap();
@@ -1707,4 +1711,24 @@ fn affected_cli_an_inline_mod_path_in_a_non_mod_rs_file_resolves_below_its_stem(
     let base = repo.head_sha();
     edit_prints(&repo, &base, "b/t.rs", "a\nb\n");
     edit_prints(&repo, &base, "b/narrow.rs", "b\n");
+}
+
+#[test]
+fn affected_cli_an_inline_mod_path_does_not_seed_a_sibling_crate_through_the_shared_parent() {
+    let repo = TempRepo::new("inline-path-sibling");
+    for m in ["a", "b"] {
+        repo.write(
+            &format!("crates/{m}/Cargo.toml"),
+            &format!("[package]\nname = \"{m}\"\nversion = \"0.1.0\"\n"),
+        );
+    }
+    repo.write("crates/a/src/lib.rs", "pub fn f() {}\n");
+    repo.write(
+        "crates/b/src/lib.rs",
+        "mod i {\n    #[path = \"../f.rs\"]\n    mod m;\n}\n",
+    );
+    repo.write("crates/b/src/f.rs", "\n");
+    repo.commit_all("init");
+    let base = repo.head_sha();
+    edit_prints(&repo, &base, "crates/a/src/lib.rs", "a\n");
 }
