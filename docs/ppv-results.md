@@ -207,8 +207,10 @@ exhausted (35 findings in eight repos).
 
 `kibitzer` 0.1.34 release build of `master` at f2d9cea (includes #286, #287, #291 closure handling, #293 Go precision fixes),
 `syntax-rules` on `*.go`, default config. The same eight repos as the seed-7 re-measure. Seed 11, up to 40 findings per
-rule, two new `general-purpose` labelers (E, F) who saw neither the earlier labels nor the fixes; each labeler
-covered four rules in two agents. The `deep-nesting` packet also carried the six gold items from
+rule, two new `general-purpose` labelers (E, F) who were told not to read the earlier labels or the fixes; each labeler
+labeled all eight rules, split across two agent runs per labeler. Both are the same model family as the author of the
+checks, and blinding was by instruction only (not enforced), so "independent" here means fresh labelers with no
+shared context, not a different labeler population. The `deep-nesting` packet also carried the six gold items from
 `testdata/ppv-gold/go-deep-nesting.json`; both labelers got 6 of 6. Data (packets, key, both labelers' labels, repo
 paths made relative) is under `testdata/ppv/remeasure-s11/`;
 `python3 -I scripts/ppv-label.py score --dir testdata/ppv/remeasure-s11 --labelers E F` reproduces the table.
@@ -241,6 +243,13 @@ What it says:
 - Agreement (Cohen's kappa, classification): consolidate-conditional 0.68, decompose-conditional 0.48, deep-nesting 0.50,
   extract-variable 0.37, flag-argument 0.54, long-function 0.21, long-parameter-list 0.54, replace-magic-literal 0.72.
   `long-function` agreement is weak: most of its "useful" calls are "disputed".
+- The match axis is close to vacuous: apart from the gold items, only 3 of about 300 findings were marked
+  no-match (E: 1 `flag-argument`, 2 `replace-magic-literal`; F: 2 `replace-magic-literal`), so "passes" there says little.
+  The gold items sit together under one source root and may be recognizable as synthetic.
+- E and F disagree systematically on the actionable axis: E marks more findings actionable (`long-function` 17 vs 5,
+  `decompose-conditional` 18 vs 12, `deep-nesting` 23 vs 15). E's reasons are templated (`deep-nesting`: 5 distinct
+  reasons over 46 items), consistent with its script-based counting.
+- `extract-variable` has 23 findings now against 35 in the seed-7 re-measure; that drop is after the #293 exemptions.
 - Labeler caveats: E counted `deep-nesting` levels with its own small Go-AST script (it did not run kibitzer) and,
   for `decompose-conditional` and `extract-variable`, counted operators by eye on a sample. Neither labeler's
   output was audited by a third party here, unlike the seed-7 round. `extract-variable` is exhausted (23 findings).
