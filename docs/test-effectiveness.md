@@ -242,8 +242,8 @@ test that states a no-panic intent counts as false even when its name also sugge
 | Set | Strict findings | All findings | False | FP rate | Wilson 95% |
 |---|---|---|---|---|---|
 | Corpus: kubernetes `0ba07e08`, prometheus `c052a79d`, stapler-squad `d320c038` | 11 | 66 | 6 | 54.5% | 28.0-78.7% |
-| 130 repos not used for tuning ([list](backtest-triage/test-no-assertion-strict/unseen-repos.txt)) | 47 | 810 | 20 | 42.6% | 29.5-56.7% |
-| Pooled, all triaged | 58 | 876 | 26 | 44.8% | 32.7-57.5% |
+| 130 repos not used for tuning ([list](backtest-triage/test-no-assertion-strict/unseen-repos.txt)) | 47 | 1,430 | 20 | 42.6% | 29.5-56.7% |
+| Pooled, all triaged | 58 | 1,496 | 26 | 44.8% | 32.7-57.5% |
 | `empty-stub` only, pooled | 21 | - | 2 | 9.5% | 2.7-28.9% |
 | `discarded-result` only, pooled | 37 | - | 24 | 64.9% | 48.8-78.2% |
 
