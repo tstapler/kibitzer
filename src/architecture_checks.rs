@@ -399,9 +399,28 @@ impl ArchitectureChecker for PackageSizeChecker {
 
 const RUST_PACKAGE_SIZE: &str = "package-size-rust";
 
+/// A Rust module directory is reported only above this many production lines. Rust crates keep
+/// flat, multi-thousand-line directories as a matter of course (65 of 223 nushell directories,
+/// 92 of 259 bevy directories exceed 2000), so the Go bar of 2000 flagged routine code; 6000 is
+/// the top 7-20% of directories across the backtest corpus (docs/package-size-rust-false-positives.md).
+const RUST_MAX_MODULE_LINES: usize = 6000;
+/// A module needs at least this many files over `file-size`'s bar: the shape the Go check's
+/// own threshold comment calls "several oversized files, not just one".
+const RUST_MIN_OVERSIZED_FILES: usize = 3;
+/// At or above this share of the module in one file, the problem is that file (`rust-file-size`
+/// reports it), not the directory.
+const RUST_MAX_LARGEST_SHARE_PERCENT: usize = 60;
+/// A directory of at least this many files whose median file is under `RUST_REGISTRY_MEDIAN`
+/// lines is a one-item-per-file registry (commands, DOM interfaces, ops), not a tangle.
+const RUST_REGISTRY_MIN_FILES: usize = 12;
+const RUST_REGISTRY_MEDIAN: usize = 300;
+
 /// Rust sibling of [`PackageSizeChecker`]: the "package" is a module directory, the direct `.rs`
 /// files of one directory inside a Cargo crate, plus the `foo.rs` that roots `foo/`. Test and
-/// generated code is not counted (docs/package-size-rust-false-positives.md).
+/// generated code is not counted. Only a sprawling module is reported: over
+/// [`RUST_MAX_MODULE_LINES`], several oversized files, no file dominating, not a flat registry
+/// of small files (docs/package-size-rust-false-positives.md). Findings are anchored to the
+/// module's root file (else its largest file) so `scope` and `kibitzer:ignore` apply.
 pub struct PackageSizeRustChecker;
 
 impl ArchitectureChecker for PackageSizeRustChecker {
@@ -417,16 +436,16 @@ impl ArchitectureChecker for PackageSizeRustChecker {
     ) -> Vec<ArchFinding> {
         rust_module_dirs(graph)
             .into_values()
-            .filter(|d| d.lines > MAX_PACKAGE_LINES)
+            .filter(ModuleDir::is_sprawling)
             .map(|d| ArchFinding {
                 related_files: Vec::new(),
-                file: None,
-                line: None,
+                file: Some(d.anchor.clone()),
+                line: Some(1),
                 message: format!(
                     "[{RUST_PACKAGE_SIZE}] module `{}` totals {} non-test lines across {} files \
-                     ({} > {MAX_PACKAGE_LINES}); split it into submodules in their own \
+                     (largest {}; {} > {RUST_MAX_MODULE_LINES}); split it into submodules in their own \
                      directories (kibitzer explain {RUST_PACKAGE_SIZE})",
-                    d.module, d.lines, d.files, d.lines
+                    d.module, d.lines, d.files, d.largest(), d.lines
                 ),
                 severity_override: None,
                 operation: None,
@@ -440,6 +459,37 @@ struct ModuleDir {
     module: String,
     lines: usize,
     files: usize,
+    /// Production lines of each file, in discovery order.
+    sizes: Vec<usize>,
+    /// The module's root file, else its largest file: where `scope` and `kibitzer:ignore` apply.
+    anchor: std::path::PathBuf,
+    anchor_is_root: bool,
+}
+
+impl ModuleDir {
+    fn largest(&self) -> usize {
+        self.sizes.iter().copied().max().unwrap_or(0)
+    }
+
+    fn median(&self) -> usize {
+        let mut sorted = self.sizes.clone();
+        sorted.sort_unstable();
+        sorted.get(sorted.len() / 2).copied().unwrap_or(0)
+    }
+
+    fn is_sprawling(&self) -> bool {
+        let oversized = self
+            .sizes
+            .iter()
+            .filter(|&&n| n > crate::checkers::file_size::MAX_FILE_LINES)
+            .count();
+        let registry =
+            self.files >= RUST_REGISTRY_MIN_FILES && self.median() < RUST_REGISTRY_MEDIAN;
+        self.lines > RUST_MAX_MODULE_LINES
+            && oversized >= RUST_MIN_OVERSIZED_FILES
+            && self.largest() * 100 < self.lines * RUST_MAX_LARGEST_SHARE_PERCENT
+            && !registry
+    }
 }
 
 /// Built from `graph.files`, not `file_packages`: many crates keep `lib.rs` beside `Cargo.toml`
@@ -491,7 +541,8 @@ fn rust_module_dirs(graph: &ImportGraph) -> BTreeMap<std::path::PathBuf, ModuleD
         // `foo.rs` roots `foo/` when that directory holds modules, so both layouts measure alike.
         // Each `src/bin/x.rs` is its own binary crate.
         let is_bin = file.parent() == Some(&crate_dir.join("src/bin"));
-        let dir = if is_bin || !is_dir_root && dirs.contains(own_dir.as_path()) {
+        let roots_own_dir = is_bin || !is_dir_root && dirs.contains(own_dir.as_path());
+        let dir = if roots_own_dir {
             own_dir
         } else {
             file.parent().map(Into::into).unwrap_or_default()
@@ -502,6 +553,17 @@ fn rust_module_dirs(graph: &ImportGraph) -> BTreeMap<std::path::PathBuf, ModuleD
         });
         entry.lines += lines;
         entry.files += 1;
+        let is_root = is_dir_root || roots_own_dir;
+        let better = if is_root {
+            !entry.anchor_is_root
+        } else {
+            !entry.anchor_is_root && *lines > entry.largest()
+        };
+        if better || entry.anchor.as_os_str().is_empty() {
+            entry.anchor = (*file).clone();
+            entry.anchor_is_root = is_root;
+        }
+        entry.sizes.push(*lines);
     }
     totals
 }
@@ -2984,81 +3046,248 @@ mod package_size_rust_tests {
 
     const CARGO: (&str, &str) = ("Cargo.toml", "[package]\nname = \"app\"\n");
 
-    fn run(files: &[(&str, &str)]) -> Vec<String> {
+    fn findings(files: &[(&str, &str)]) -> Vec<ArchFinding> {
         let repo = TempRepo::new("package-size-rust", files);
         repo.run_registry_entry(RUST_PACKAGE_SIZE, &ArchitectureConfig::default())
             .unwrap()
-            .into_iter()
-            .map(|f| f.message)
-            .collect()
+    }
+
+    fn run(files: &[(&str, &str)]) -> Vec<String> {
+        findings(files).into_iter().map(|f| f.message).collect()
     }
 
     fn lines(n: usize) -> String {
         "pub struct S;\n".repeat(n)
     }
 
+    /// One module directory `src/big/` holding a `f{i}.rs` of each size, behind `mod big;`.
+    fn module_of(sizes: &[usize]) -> Vec<(String, String)> {
+        let mut files = vec![
+            (
+                "Cargo.toml".to_string(),
+                "[package]\nname = \"app\"\n".to_string(),
+            ),
+            ("src/lib.rs".to_string(), "mod big;\n".to_string()),
+        ];
+        files.extend(
+            sizes
+                .iter()
+                .enumerate()
+                .map(|(i, n)| (format!("src/big/f{i}.rs"), lines(*n))),
+        );
+        files
+    }
+
+    fn run_module(sizes: &[usize]) -> Vec<String> {
+        let owned = module_of(sizes);
+        let files: Vec<(&str, &str)> = owned
+            .iter()
+            .map(|(p, c)| (p.as_str(), c.as_str()))
+            .collect();
+        run(&files)
+    }
+
     #[test]
-    fn package_size_rust_flags_a_module_directory_over_the_threshold() {
-        let half = lines(1001);
-        let found = run(&[
-            CARGO,
-            ("src/lib.rs", "mod big;\n"),
-            ("src/big/a.rs", &half),
-            ("src/big/b.rs", &half),
-        ]);
+    fn flags_a_module_of_several_oversized_files_over_the_threshold() {
+        let found = run_module(&[1600, 1600, 1600, 1600]);
         assert_eq!(found.len(), 1, "{found:?}");
         assert!(found[0].contains("module `app::big`"), "{found:?}");
-        assert!(found[0].contains("2002 > 2000"), "{found:?}");
-        assert!(found[0].contains("across 2 files"), "{found:?}");
+        assert!(found[0].contains("6400 non-test lines"), "{found:?}");
+        assert!(found[0].contains("across 4 files"), "{found:?}");
+        assert!(found[0].contains("largest 1600; 6400 > 6000"), "{found:?}");
     }
 
     #[test]
-    fn package_size_rust_counts_the_sibling_root_file_with_its_directory() {
-        let root = lines(1500);
-        let child = lines(600);
-        let found = run(&[CARGO, ("src/big.rs", &root), ("src/big/a.rs", &child)]);
+    fn the_threshold_is_strictly_over_6000_lines() {
+        assert!(run_module(&[2000, 2000, 2000]).is_empty());
+        assert_eq!(run_module(&[2000, 2000, 2001]).len(), 1);
+    }
+
+    #[test]
+    fn needs_three_files_over_the_file_size_bar() {
+        // Two oversized files: a big pair is not "several oversized files".
+        assert!(run_module(&[2000, 2000, 500, 500, 500, 500, 100]).is_empty());
+        // Exactly 500 lines is not oversized; 501 is.
+        assert!(run_module(&[2000, 2000, 500, 500, 500, 500, 500]).is_empty());
+        assert_eq!(run_module(&[2000, 2000, 501, 500, 500, 500, 100]).len(), 1);
+    }
+
+    #[test]
+    fn a_dominant_file_is_left_to_rust_file_size() {
+        // 3660 of 6100 is exactly 60%: the file is the problem, not the directory.
+        assert!(run_module(&[3660, 800, 800, 840]).is_empty());
+        assert_eq!(run_module(&[3650, 800, 800, 850]).len(), 1);
+        assert!(run_module(&[5000, 700, 700, 700]).is_empty());
+    }
+
+    #[test]
+    fn a_flat_registry_of_small_files_is_not_a_tangle() {
+        // 12 files, median 200: one item per file (commands, DOM interfaces, ops).
+        let mut registry = vec![1500, 1500, 1500];
+        registry.extend([200; 9]);
+        assert!(run_module(&registry).is_empty());
+        // One file fewer is under the registry size.
+        registry.pop();
+        assert_eq!(registry.len(), 11);
+        assert_eq!(run_module(&registry).len(), 1);
+        // A median of exactly 300 is not a registry.
+        let mut mid = vec![1500, 1500, 1500];
+        mid.extend([300; 9]);
+        assert_eq!(run_module(&mid).len(), 1);
+    }
+
+    #[test]
+    fn counts_the_sibling_root_file_with_its_directory() {
+        let big = lines(1700);
+        let found = findings(&[
+            CARGO,
+            ("src/big.rs", &big),
+            ("src/big/a.rs", &big),
+            ("src/big/b.rs", &big),
+            ("src/big/c.rs", &big),
+        ]);
         assert_eq!(found.len(), 1, "{found:?}");
-        assert!(
-            found[0].contains("module `app::big` totals 2100"),
-            "{found:?}"
-        );
+        assert!(found[0].message.contains("module `app::big` totals 6800"));
+        assert!(found[0].file.as_ref().unwrap().ends_with("src/big.rs"));
     }
 
     #[test]
-    fn package_size_rust_skips_a_file_declared_as_a_test_module() {
-        let helpers = lines(3000);
+    fn measures_a_crate_without_a_src_directory() {
+        let big = lines(1600);
         let found = run(&[
             CARGO,
-            ("src/lib.rs", "#[cfg(test)]\nmod testutil;\n"),
-            ("src/testutil.rs", &helpers),
+            ("lib.rs", &big),
+            ("a.rs", &big),
+            ("b.rs", &big),
+            ("c.rs", &big),
+        ]);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(found[0].contains("module `app` totals 6400"), "{found:?}");
+    }
+
+    #[test]
+    fn anchors_the_finding_at_line_one_of_the_root_file_else_the_largest() {
+        let big = lines(1600);
+        let with_root = findings(&[
+            CARGO,
+            ("src/lib.rs", "mod big;\n"),
+            ("src/big/a.rs", &lines(1700)),
+            ("src/big/mod.rs", &big),
+            ("src/big/b.rs", &big),
+            ("src/big/c.rs", &big),
+        ]);
+        let anchor = with_root[0].file.as_ref().unwrap();
+        assert!(anchor.ends_with("src/big/mod.rs"), "{anchor:?}");
+        assert_eq!(with_root[0].line, Some(1));
+
+        let without_root = findings(&[
+            CARGO,
+            ("src/lib.rs", "mod big;\n"),
+            ("src/big/a.rs", &big),
+            ("src/big/b.rs", &lines(1700)),
+            ("src/big/c.rs", &big),
+            ("src/big/d.rs", &big),
+        ]);
+        let anchor = without_root[0].file.as_ref().unwrap();
+        assert!(anchor.ends_with("src/big/b.rs"), "{anchor:?}");
+    }
+
+    #[test]
+    fn flags_a_binary_target_and_a_workspace_member_separately() {
+        let big = lines(1600);
+        let found = run(&[
+            ("Cargo.toml", "[workspace]\nmembers = [\"a\", \"b\"]\n"),
+            ("a/Cargo.toml", "[package]\nname = \"a\"\n"),
+            ("a/src/main.rs", &big),
+            ("a/src/x.rs", &big),
+            ("a/src/y.rs", &big),
+            ("a/src/z.rs", &big),
+            ("b/Cargo.toml", "[package]\nname = \"b\"\n"),
+            ("b/src/lib.rs", &big),
+            ("b/src/u.rs", &big),
+            ("b/src/v.rs", &big),
+            ("b/src/w.rs", &big),
+        ]);
+        assert_eq!(found.len(), 2, "{found:?}");
+        assert!(found.iter().any(|m| m.contains("module `a` totals 6400")));
+        assert!(found.iter().any(|m| m.contains("module `b` totals 6400")));
+    }
+
+    #[test]
+    fn a_src_bin_file_is_its_own_module_not_part_of_the_library() {
+        let big = lines(1600);
+        let found = run(&[
+            CARGO,
+            ("src/lib.rs", &big),
+            ("src/a.rs", &big),
+            ("src/b.rs", &big),
+            ("src/bin/tool.rs", &big),
         ]);
         assert!(found.is_empty(), "{found:?}");
     }
 
     #[test]
-    fn package_size_rust_measures_a_crate_without_a_src_directory() {
-        let half = lines(1001);
-        let found = run(&[CARGO, ("lib.rs", &half), ("ops.rs", &half)]);
-        assert_eq!(found.len(), 1, "{found:?}");
-        assert!(found[0].contains("module `app` totals 2002"), "{found:?}");
-    }
-
-    #[test]
-    fn package_size_rust_ignores_test_generated_and_child_directory_lines() {
+    fn test_generated_and_child_directory_lines_do_not_count() {
         let inline_tests = format!(
             "{}#[cfg(test)]\nmod tests {{\n{}}}\n",
-            lines(900),
+            lines(1400),
             lines(2000)
         );
         let generated = format!("// @generated\n{}", lines(3000));
         let big = lines(1500);
+        // Production code is 4 x 1400 = 5600, under the bar; each excluded item would push it over.
         let found = run(&[
             CARGO,
+            ("src/lib.rs", "#[cfg(test)]\nmod testutil;\n"),
             ("src/a.rs", &inline_tests),
+            ("src/b.rs", &lines(1400)),
+            ("src/c.rs", &lines(1400)),
+            ("src/d.rs", &lines(1400)),
             ("src/gen.rs", &generated),
             ("src/tests.rs", &big),
-            ("src/sub/b.rs", &big),
+            ("src/testutil.rs", &big),
+            ("src/sub/e.rs", &big),
         ]);
         assert!(found.is_empty(), "{found:?}");
+    }
+
+    #[test]
+    fn test_trees_benches_examples_and_build_scripts_never_count() {
+        let big = lines(3000);
+        let found = run(&[
+            CARGO,
+            ("src/lib.rs", "pub fn f() {}\n"),
+            ("tests/a.rs", &big),
+            ("tests/b.rs", &big),
+            ("tests/c.rs", &big),
+            ("benches/b.rs", &big),
+            ("examples/e.rs", &big),
+            ("build.rs", &big),
+        ]);
+        assert!(found.is_empty(), "{found:?}");
+    }
+
+    #[test]
+    fn a_crate_split_into_small_modules_is_quiet() {
+        let mut files = vec![CARGO, ("src/lib.rs", "pub mod m0;\n")];
+        let body = lines(900);
+        let paths: Vec<String> = (0..10).map(|i| format!("src/m{i}/leaf.rs")).collect();
+        files.extend(paths.iter().map(|p| (p.as_str(), body.as_str())));
+        let found = run(&files);
+        assert!(found.is_empty(), "{found:?}");
+    }
+
+    #[test]
+    fn a_feature_gated_module_is_still_measured() {
+        let big = lines(1600);
+        let found = run(&[
+            CARGO,
+            ("src/lib.rs", "#[cfg(feature = \"x\")]\nmod god;\n"),
+            ("src/god/a.rs", &big),
+            ("src/god/b.rs", &big),
+            ("src/god/c.rs", &big),
+            ("src/god/d.rs", &big),
+        ]);
+        assert_eq!(found.len(), 1, "{found:?}");
     }
 }
