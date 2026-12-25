@@ -1,6 +1,6 @@
 # `java-lost-exception-cause`: backtest and known false positives
 
-Opt-in (off by default), advisory, `**/*.java`. Flags `throw new XException(..)` inside a `catch` that does not pass the caught exception (or `e.getCause()`) as a constructor argument (SonarQube S1166).
+Opt-in (off by default; re-measured 2026-12-25, still over the bar), advisory, `**/*.java`. Flags `throw new XException(..)` inside a `catch` that does not pass the caught exception (or `e.getCause()`) as a constructor argument (SonarQube S1166).
 
 ## Method
 
@@ -30,6 +30,9 @@ Most true findings follow cassandra's deliberate pattern of translating to a cli
 - A local counts as carrying the cause only if it is the exception, `getCause()`, `getSuppressed()[i]` (casts and parentheses peeled), or a call taking the exception whose name is unwrap-style (`unwrap`, `root`, `cause`, `abort`, `wrap`) or whose local is declared `..Exception`/`..Error`/`..Throwable`. `int code = classify(e)`, `boolean r = isRetryable(e)` and `String m = describe(e)` do not.
 - A cause inside a nested wrapper counts only when the wrapper's type name ends in `Exception`/`Error`/`Throwable` (`new FSReadError(new IOException("..", e), f)`); `new Foo(e)` does not.
 
+- Root cause of false class (1): the check treated every caught type as carrying a diagnostic cause. A catch whose every alternative is a value-conversion failure (`NumberFormatException`, `ClassCastException`, `UnknownHostException`, `ClassNotFoundException`, `Buffer{Under,Over}flowException`, `*IndexOutOfBoundsException`, `DateTimeParseException`, `ParseException`, `PatternSyntaxException`, `URISyntaxException`, `MalformedURLException`, `CharacterCodingException`, `MarshalException`), or a lone `IllegalArgumentException` around a `valueOf`/`parse*` call, is skipped. Types match by simple name, no type resolution.
+- Root cause of false class (2): cause-carrying recognition covered only a few syntactic shapes. A conditional (`Throwable e = w == null ? t : w.abort(t)`) now counts when either branch carries the exception, and `getTargetException()`/`getException()` count like `getCause()`.
+
 ## Known limits
 
 - No type resolution: whether the thrown type even has a cause constructor is unknown.
@@ -41,12 +44,21 @@ Most true findings follow cassandra's deliberate pattern of translating to a cli
 
 A fresh independent labeler sampled the post-fix build on `apache/cassandra` only (the kafka clone was not available to them), with strict labeling: a borderline site counts as false. Result: 36 of 40 false = 90.0% (Wilson 95%: 76.9%-96.0%); with borderlines flipped to true, 80.0% (65.2%-89.5%). These numbers supersede the author-labeled rates above for the default-on decision. The labeler's per-site labels are not available here; the classes below are summarized from their report. Over the 40% bar, so the check is **opt-in** as of this change.
 
+## Re-measure after the class (1)/(2) fix (2026-12-25)
+
+Build: master `a7c8705` plus the fix. Same corpus, pre-change build vs this build, one `kibitzer check native` run per non-test `.java` file: cassandra (`c103032`) 260 -> 145, kafka (shallow clone of trunk, `36e4530`) 198 -> 126; no finding is new. All 271 findings were labeled blind by four fresh independent labelers (none saw the author's labels or the fix; per-site verdicts in `docs/backtest-triage/apache-cassandra/java-lost-exception-cause.jsonl` and `docs/backtest-triage/apache-kafka/java-lost-exception-cause.jsonl`).
+
+| Scope | Findings | true | false | borderline | FP, borderline=false (Wilson 95%) | FP, borderline=true (Wilson 95%) |
+|---|---|---|---|---|---|---|
+| cassandra | 145 | 32 | 104 | 9 | 77.9% (70.5%-83.9%) | 71.7% (63.9%-78.4%) |
+| kafka | 126 | 17 | 102 | 7 | 86.5% (79.5%-91.4%) | 81.0% (73.2%-86.9%) |
+| all | 271 | 49 | 206 | 16 | 81.9% (76.9%-86.0%) | 76.0% (70.6%-80.7%) |
+
+The author blind-labeled a random 36 sites across the three Java checks (22 of them for this check) before reading the independent labels and agreed on 24 of 36; 9 of the 12 disagreements are borderline-vs-clear splits. The rate stays far over the 40% bar, so the check **stays opt-in**.
+
 ## Known false classes
 
-Work needed before re-promotion (not fixed in this PR):
-
-- (1) Parse and validation errors rethrown as a user-facing message: `NumberFormatException`, `ClassCastException`, `UnknownHostException`, `Enum.valueOf`, `MarshalException`, `BufferUnderflowException`. About 30 of the 40 sampled findings. The original exception carries nothing the new message does not.
-- (2) A derived or aliased cause variable is not always recognized (`e = writer.abort(t)` at `SSTableSimpleWriter:152`, `targetException` at `AbstractReplicationStrategy:264`).
+Remaining after the fix (labelers' classes): a rethrow whose new message already embeds `e.getMessage()` or `e.toString()` (CLI/argument validation, JSON decode errors), user-input translation to a client-facing exception, and same-type rethrows that only improve the message (Kafka `TimeoutException`, `InvalidStateStoreException`). These are by-design S1166 hits that maintainers keep, not a mechanical misparse; excluding them needs a decision about what the check is for, not another exemption list.
 
 ## Enable
 

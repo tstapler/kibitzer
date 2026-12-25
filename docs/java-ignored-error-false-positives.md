@@ -34,6 +34,10 @@ All 15 remaining findings were read. None is false under this definition: an emp
 
 A fresh independent labeler sampled the post-fix build on `apache/cassandra` only (the kafka clone was not available to them), with strict labeling: a borderline site counts as false. Result: 13 of 14 false = 92.9% (68.5%-98.7%); with borderlines flipped, 57.1% (32.6%-78.6%). These numbers supersede the author-labeled rates above for the default-on decision. The labeler's per-site labels are not available here; the classes below are summarized from their report. Over the 40% bar, so the check is **opt-in** as of this change.
 
+## Re-measure (2026-12-25, unchanged checker)
+
+No checker change. All 15 findings (cassandra 14 at `c103032`, kafka 1 at `36e4530`) were labeled blind by fresh independent labelers (verdicts in `docs/backtest-triage/apache-cassandra/java-ignored-error.jsonl` and `docs/backtest-triage/apache-kafka/java-ignored-error.jsonl`): 1 true, 12 false, 2 borderline. FP 14/15 = 93.3% (Wilson 95% 70.2%-98.8%) with borderline=false; 12/15 = 80.0% (54.8%-93.0%) with borderline=true. With 15 findings even 2 false would not clear the bar's upper bound by much; stays **opt-in**.
+
 ## Known false classes
 
 Work needed before re-promotion (not fixed in this PR):

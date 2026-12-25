@@ -35,6 +35,10 @@ The 42 remaining findings were all read. Four are borderline and counted false: 
 
 A fresh independent labeler sampled the post-fix build on `apache/cassandra` only (the kafka clone was not available to them), with strict labeling: a borderline site counts as false. Result: 6 of 11 false = 54.5% (28.0%-78.7%); with borderlines flipped, 0% (0%-25.9%). The result hinges on 6 borderline sites where the interrupt becomes a returned status or abort. These numbers supersede the author-labeled rates above for the default-on decision. The labeler's per-site labels are not available here; the classes below are summarized from their report. Over the 40% bar, so the check is **opt-in** as of this change.
 
+## Re-measure (2026-12-25, unchanged checker)
+
+No checker change. All 53 findings (cassandra 11 at `c103032`, kafka 42 at `36e4530`) were labeled blind by fresh independent labelers (verdicts in `docs/backtest-triage/apache-*/java-swallowed-interrupt.jsonl`). Cassandra: 3 true, 5 false, 3 borderline. Kafka: 6 true, 22 false, 14 borderline. All: 9 true, 27 false, 17 borderline. FP borderline=false 44/53 = 83.0% (Wilson 95% 70.8%-90.8%); borderline=true 27/53 = 50.9% (37.9%-63.9%). Even the lenient reading is above 40% (lower bound 37.9% but point estimate 50.9%), so the check stays **opt-in**. The borderlines are interrupts turned into a returned status or a printed error; whether those count is the open question, not a mechanical bug.
+
 ## Known false classes
 
 Work needed before re-promotion (not fixed in this PR):
