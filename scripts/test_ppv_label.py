@@ -144,25 +144,25 @@ class EndToEnd(unittest.TestCase):
             gold = [{"rule": "r", "file": "a/b.go", "line": 7, "code": "func F() {\n\tx()\n}\n",
                      "message": "m", "match": "no"}]
             (root / "gold.json").write_text(json.dumps(gold))
+            (root / "docs.md").write_text("| `r` | smell | advisory | n/a | a rule |\n")
             repo = root / "repo"
             repo.mkdir()
             args = ppv.argparse.Namespace(repos=[f"x={repo}"], checker="c", glob="*.go", rules="r", per_rule=3, seed=1,
-                                          out=str(root / "out"), bin="none", docs=str(root / "none.md"),
+                                          out=str(root / "out"), bin="none", docs=str(root / "docs.md"),
                                           gold=str(root / "gold.json"), gold_from_triage=0)
-            orig = ppv.triage.run_checker
+            orig = (ppv.triage.run_checker, ppv.triage.commit_sha)
             ppv.triage.run_checker = lambda *a, **k: []
             ppv.triage.commit_sha = lambda d: "sha"
-            ppv.rule_definition = lambda d, r: None
             try:
                 ppv.cmd_sample(args)
             finally:
-                ppv.triage.run_checker = orig
+                ppv.triage.run_checker, ppv.triage.commit_sha = orig
             packet = json.loads((root / "out/packets/r.json").read_text())
             key = json.loads((root / "out/key/r.json").read_text())
             self.assertEqual(len(packet["findings"]), 1)
             self.assertNotIn("gold", json.dumps(packet["findings"]))
             self.assertEqual(key["r-001"]["gold"]["match"], "no")
-            self.assertEqual(packet["findings"][0]["code"][0].split()[1], "func")
+            self.assertEqual(packet["findings"][0]["code"][0].split()[2], "func")  # [">", "7", "func", ...]
 
 
 if __name__ == "__main__":
