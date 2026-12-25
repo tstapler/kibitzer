@@ -1,0 +1,2 @@
+crates/ignore/src/walk.rs:38: [remove-middle-man-rust] ignore::walk::DirEntry delegates 10/11 methods through field 'dent' — consider removing this middle man and letting callers talk to 'dent' directly (Fowler, Remove Middle Man)
+crates/searcher/src/line_buffer.rs:233: [remove-middle-man-rust] grep-searcher::line_buffer::LineBufferReader delegates 4/5 methods through field 'line_buffer' — consider removing this middle man and letting callers talk to 'line_buffer' directly (Fowler, Remove Middle Man)
