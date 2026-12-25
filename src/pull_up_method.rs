@@ -598,7 +598,7 @@ mod rust_tests {
             imp("A"),
             imp("B")
         );
-        assert_eq!(run(&same).len(), 1, "one macro in one module");
+        assert!(run(&same).is_empty(), "any non-std macro is coarse silence");
     }
 
     #[test]
@@ -823,7 +823,10 @@ mod rust_tests {
         let after = format!("{SHAPE}{mac}{}{}", imp("A"), imp("B"));
         assert!(run(&after).is_empty(), "macro after the trait");
         let before = format!("{mac}{SHAPE}{}{}", imp("A"), imp("B"));
-        assert_eq!(run(&before).len(), 1, "macro before the trait is in scope");
+        assert!(
+            run(&before).is_empty(),
+            "any non-std macro is coarse silence"
+        );
     }
 
     #[test]
@@ -1940,6 +1943,72 @@ mod rust_tests {
             run(&split_modules("", "", PLAIN)).len(),
             1,
             "neighbour: no item"
+        );
+    }
+
+    #[test]
+    fn pull_up_method_rust_is_silent_for_crate_local_macros_hiding_expansions() {
+        let defs = [
+            "macro_rules! cur { () => { Self::NAME } }\n",
+            "macro_rules! cur { () => { std::mem::size_of::<Self>() } }\n",
+            "macro_rules! cur { () => { line!() } }\n",
+            "macro_rules! cur { () => { { static c: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0); c.fetch_add(1, std::sync::atomic::Ordering::SeqCst) } } }\n",
+        ];
+        let body = "        let s = cur!();\n        format!(\"{s}{}\", 1)\n";
+        let imp = |ty: &str| {
+            format!(
+                "pub struct {ty};\nimpl {ty} {{ const NAME: u32 = 1; }}\nimpl Shape for {ty} {{\n    fn name(&self) -> String {{\n{body}    }}\n}}\n"
+            )
+        };
+        for def in defs {
+            let src = format!("{def}{SHAPE}{}{}", imp("A"), imp("B"));
+            assert!(run(&src).is_empty(), "{def}");
+        }
+        let unknown = format!("{SHAPE}{}{}", imp("A"), imp("B"));
+        assert!(run(&unknown).is_empty(), "an unknown macro name");
+        let std_only = "        let s = 1u32 + 1;\n        format!(\"{s}{}\", 1)\n";
+        let imp = |ty: &str| {
+            format!(
+                "pub struct {ty};\nimpl Shape for {ty} {{\n    fn name(&self) -> String {{\n{std_only}    }}\n}}\n"
+            )
+        };
+        assert_eq!(
+            run(&format!("{SHAPE}{}{}", imp("A"), imp("B"))).len(),
+            1,
+            "std macros fire"
+        );
+    }
+
+    #[test]
+    fn pull_up_method_rust_is_silent_for_private_tuple_fields_named_inside_macros() {
+        // `W.0` is private to `m`; the impls sit below `m`, the trait at the root.
+        let bodies = [
+            "        format!(\"{}\", w.0)\n",
+            "        let v = vec![w.0, 1];\n        format!(\"{:?}\", v)\n",
+            "        let t = ((1u8, 2u8), 3u8);\n        format!(\"{}{}\", t.0.1, w.0)\n",
+        ];
+        let imp = |ty: &str, body: &str| {
+            format!(
+                "pub mod {} {{\nuse crate::Shape;\npub struct {ty};\nimpl Shape for {ty} {{\n    fn name(&self, w: &crate::m::W) -> String {{\n{body}    }}\n}}\n}}\n",
+                ty.to_lowercase()
+            )
+        };
+        let build = |body: &str| {
+            format!(
+                "pub trait Shape {{ fn name(&self, w: &crate::m::W) -> String; }}\npub mod m {{\npub struct W(u8);\n{}{}}}\n",
+                imp("A", body),
+                imp("B", body)
+            )
+        };
+        for body in bodies {
+            let found = run(&build(body));
+            assert!(found.is_empty(), "{body}: {found:?}");
+        }
+        let tuple = "        let t = 1u8 + 1;\n        format!(\"{}\", t)\n";
+        assert_eq!(
+            run(&build(tuple)).len(),
+            1,
+            "no private member named: still fires"
         );
     }
 

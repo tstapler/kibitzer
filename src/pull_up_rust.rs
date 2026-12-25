@@ -35,6 +35,8 @@ pub(crate) struct MethodFacts {
     /// Macros the body invokes by bare name (`mine!(..)`, `vec!(..)`), std-named ones included:
     /// a module can define its own `vec!`.
     pub invoked_macros: BTreeSet<String>,
+    /// A macro that is not a std one is invoked (a `macro_rules!` of the crate, or any unknown\n    /// name): its expansion is never read.
+    pub unknown_macro: bool,
     /// Names after `crate::` in the body's paths (`crate::a::helper` gives `a`, `helper`): they
     /// stay reachable from a default method only if every module on the way is visible there.
     pub crate_path_names: BTreeSet<String>,
@@ -1256,6 +1258,7 @@ fn method_facts(
     };
     let mut callees: HashSet<String> = HashSet::new();
     let mut declares_item = false;
+    let mut unknown_macro = false;
 
     let mut sig_leaves = Vec::new();
     {
@@ -1391,6 +1394,7 @@ fn method_facts(
                         || STD_ROOTS.contains(&name.split("::").next().unwrap_or(""));
                     if !(root_ok && STD_MACROS.contains(&last)) {
                         names_free_item = true;
+                        unknown_macro = true;
                     }
                     if RustKind::of(mac) == RustKind::Identifier {
                         invoked_macros.insert(name.to_string());
@@ -1488,6 +1492,7 @@ fn method_facts(
         called_methods,
         members_used,
         invoked_macros,
+        unknown_macro,
         crate_path_names,
         uses_write_macro,
         module_imports: BTreeSet::new(),
@@ -1570,7 +1575,26 @@ fn token_tree_members(
     let mut cur = tt.walk();
     let kids: Vec<Node> = tt.children(&mut cur).collect();
     for (i, k) in kids.iter().enumerate() {
-        if RustKind::of(*k) != RustKind::Identifier || i == 0 || text(kids[i - 1], src) != "." {
+        if i == 0 || text(kids[i - 1], src) != "." {
+            continue;
+        }
+        // `w.0` and, lexed as one float, `w.0.1`: tuple-field indices.
+        if matches!(
+            RustKind::of(*k),
+            RustKind::IntegerLiteral | RustKind::FloatLiteral
+        ) {
+            let t = text(*k, src);
+            let digits = t
+                .split('.')
+                .map(|d| d.trim_end_matches(|c: char| c.is_alphabetic() || c == '_'));
+            used.extend(
+                digits
+                    .filter(|d| !d.is_empty() && d.chars().all(|c| c.is_ascii_digit()))
+                    .map(str::to_string),
+            );
+            continue;
+        }
+        if RustKind::of(*k) != RustKind::Identifier {
             continue;
         }
         let name = text(*k, src).to_string();

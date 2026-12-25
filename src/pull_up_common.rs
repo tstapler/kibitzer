@@ -1525,6 +1525,15 @@ fn group_is_pullable(
         }
     }
     let invoked = &first.facts.invoked_macros;
+    // The expansion of a macro that is not a std one is not read: it may name `Self`, a location
+    // or a static.
+    if first.facts.unknown_macro
+        || invoked
+            .iter()
+            .any(|mac| !crate::pull_up_rust::STD_MACROS.contains(&mac.as_str()))
+    {
+        return false;
+    }
     if invoked
         .iter()
         .any(|mac| trait_home.late_macros.contains(mac))
