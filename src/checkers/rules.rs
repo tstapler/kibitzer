@@ -2023,7 +2023,8 @@ fn terminal_of(stmt: Node, cfg: &LangRuleConfig, src: &[u8]) -> Option<(&'static
 fn is_go_template_source(root: Node, src: &[u8]) -> bool {
     let mut found = false;
     crate::tree_walk::walk_preorder(root, &mut |n| {
-        found |= n.kind() == "comment" && n.utf8_text(src).is_ok_and(|t| t.starts_with("// {{"));
+        found |= GoKind::of(n) == GoKind::Comment
+            && n.utf8_text(src).is_ok_and(|t| t.starts_with("// {{"));
         !found
     });
     found
@@ -2032,7 +2033,7 @@ fn is_go_template_source(root: Node, src: &[u8]) -> bool {
 /// True for a Go `labeled_statement` whose label is the operand of some `goto` in the
 /// enclosing function: control can jump there, so it (and what follows) is reachable.
 fn is_goto_target_label(stmt: Node, src: &[u8]) -> bool {
-    if stmt.kind() != "labeled_statement" {
+    if GoKind::of(stmt) != GoKind::LabeledStatement {
         return false;
     }
     let Some(label) = stmt
@@ -2056,7 +2057,7 @@ fn is_goto_target_label(stmt: Node, src: &[u8]) -> bool {
 }
 
 fn has_goto_to(node: Node, label: &str, src: &[u8]) -> bool {
-    if node.kind() == "goto_statement" {
+    if GoKind::of(node) == GoKind::GotoStatement {
         return node
             .named_child(0)
             .and_then(|n| n.utf8_text(src).ok())
