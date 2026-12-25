@@ -1,0 +1,1 @@
+components/net/cookie_storage.rs:169: [encapsulate-variable] components/net/cookie_storage.rs::CookieStorage::push writes ServoCookie.creation_time (declared in components/net/cookie.rs) from outside its module — consider adding a setter.

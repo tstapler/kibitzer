@@ -1272,10 +1272,11 @@ fn optin_snippet_should_EnableCheck_When_AppliedToTempRepo() {
             *t == Table::NonDefault
                 && matches!(r.parity, RustParity::Supported { .. })
                 && status_label(*t, &r.parity) == STATUS_LABELS[2]
+                && alias_of(r.name).is_none()
         })
         .map(|(_, r)| r.name)
         .collect();
-    assert_eq!(rows, expected, "every opt-in row has a snippet");
+    assert_eq!(rows, expected, "every own-name opt-in row has a snippet");
     for name in rows {
         let snippet = optin_snippet(name).unwrap();
         assert!(DOC.contains(&snippet), "doc lacks the snippet for `{name}`");

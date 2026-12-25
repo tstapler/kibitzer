@@ -1,0 +1,3 @@
+cli/lsp/path_to_regex.rs:393: struct `Boundary` has 3 fields that are all raw primitives — consider newtypes/value objects for the ones with domain meaning
+cli/tools/pm/audit.rs:27: struct `FixableAction` has 3 fields that are all raw primitives — consider newtypes/value objects for the ones with domain meaning
+runtime/cpu_profiler/cpuprof.rs:49: struct `FunctionStats` has 7 fields that are all raw primitives — consider newtypes/value objects for the ones with domain meaning

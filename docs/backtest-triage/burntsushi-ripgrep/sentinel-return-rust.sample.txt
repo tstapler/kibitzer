@@ -1,0 +1,4 @@
+crates/globset/src/glob.rs:847: explicit `return Err(..)` in `pop_alternate`, which also propagates with `?` — use one exit style (e.g. `.ok_or(..)?`) so the error path reads uniformly
+crates/searcher/src/searcher/core.rs:489: explicit `return Err(..)` in `find_by_line_fast`, which also propagates with `?` — use one exit style (e.g. `.ok_or(..)?`) so the error path reads uniformly
+crates/searcher/src/searcher/glue.rs:66: explicit `return Err(..)` in `fill`, which also propagates with `?` — use one exit style (e.g. `.ok_or(..)?`) so the error path reads uniformly
+crates/searcher/src/searcher/mod.rs:1010: explicit `return Err(..)` in `fill_multi_line_buffer_from_reader`, which also propagates with `?` — use one exit style (e.g. `.ok_or(..)?`) so the error path reads uniformly

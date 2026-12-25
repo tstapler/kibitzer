@@ -34,7 +34,7 @@ pub(crate) fn comment_kinds(lang: Language) -> &'static [&'static str] {
 ///
 /// `visit` returns whether to descend into that node's children — `false` lets a caller
 /// that needs to thread extra per-subtree state (e.g.
-/// `java_lost_exception_cause.rs`'s `enclosing_catch_name`, which changes when entering
+/// `java_lost_exception_cause.rs`'s `enclosing_catch`, which changes when entering
 /// a nested `catch_clause`) recurse into that subtree itself with a fresh closure, then
 /// tell this walker not to also visit it generically. A caller with no such state just
 /// returns `true` unconditionally.

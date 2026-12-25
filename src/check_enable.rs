@@ -211,6 +211,11 @@ pub fn plan_in(
     text: Option<&str>,
     langs: RepoLangs,
 ) -> Outcome {
+    if let Some(entry) = crate::config::java_opt_in_entry(name)
+        && !(action == Action::Disable && rust)
+    {
+        return plan_java_opt_in(action, name, entry, text);
+    }
     let mut lines = Vec::new();
     let resolved = match resolve(name, action, rust, &mut lines) {
         Ok(r) => r,
@@ -239,6 +244,57 @@ pub fn plan_in(
         Step::NoOp => Outcome::done(lines, None),
         Step::Write => Outcome::done(lines, Some(render(&map))),
     }
+}
+
+/// `enable|disable` for an opt-in Java check: it acts on the Java check itself (never a Rust
+/// sibling) by adding or removing its scoped `checks` entry.
+fn plan_java_opt_in(action: Action, name: &str, entry: Value, text: Option<&str>) -> Outcome {
+    let mut map = match parse(text) {
+        Ok(m) => m,
+        Err(e) => {
+            return Outcome::fail(
+                EXIT_UNREADABLE,
+                format!("cannot edit .kibitzer/inspect.json: {e}"),
+            );
+        }
+    };
+    let mut lines = Vec::new();
+    let changed = match action {
+        Action::Enable if has_check(&map, name) => {
+            lines.push(format!("{name}: already enabled"));
+            false
+        }
+        Action::Enable => {
+            remove_name(&mut map, "disabled", name);
+            let Some(arr) = map
+                .entry("checks")
+                .or_insert_with(|| json!([]))
+                .as_array_mut()
+            else {
+                return Outcome::fail(EXIT_UNREADABLE, "\"checks\" is not an array".to_string());
+            };
+            arr.push(entry);
+            lines.push(format!("{name}: enabled (added to \"checks\")"));
+            true
+        }
+        Action::Disable => {
+            let removed = map
+                .get_mut("checks")
+                .and_then(Value::as_array_mut)
+                .is_some_and(|arr| {
+                    let before = arr.len();
+                    arr.retain(|c| c["name"] != name);
+                    arr.len() != before
+                });
+            lines.push(if removed {
+                format!("{name}: disabled (removed from \"checks\")")
+            } else {
+                format!("{name}: already off")
+            });
+            removed
+        }
+    };
+    Outcome::done(lines, changed.then(|| render(&map)))
 }
 
 enum Step {
@@ -585,6 +641,48 @@ mod tests {
 
     fn text_of(o: &Outcome) -> &str {
         o.new_text.as_deref().expect("a write")
+    }
+
+    #[test]
+    fn enable_should_AddScopedJavaEntry_When_CheckIsAnOptInJavaCheck() {
+        for (name, scope) in crate::config::JAVA_OPT_IN {
+            let o = plan(Action::Enable, name, false, None);
+            assert_eq!(o.code, EXIT_OK, "{name}");
+            assert!(
+                o.lines.iter().all(|l| !l.contains("interpreting as")),
+                "{name}"
+            );
+            let v: Value = serde_json::from_str(text_of(&o)).unwrap();
+            assert_eq!(v["checks"][0]["name"], *name);
+            assert_eq!(v["checks"][0]["checker"], *name);
+            assert_eq!(v["checks"][0]["scope"], json!(scope));
+            let again = plan(Action::Enable, name, false, Some(text_of(&o)));
+            assert_eq!(again.new_text, None);
+            assert!(again.lines[0].contains("already enabled"), "{name}");
+            let off = plan(Action::Disable, name, false, Some(text_of(&o)));
+            let v: Value = serde_json::from_str(text_of(&off)).unwrap();
+            assert_eq!(v["checks"], json!([]), "{name}");
+        }
+    }
+
+    #[test]
+    fn enable_should_ExcludeTests_When_EnablingJavaIgnoredError() {
+        let o = plan(Action::Enable, "java-ignored-error", false, None);
+        let v: Value = serde_json::from_str(text_of(&o)).unwrap();
+        assert_eq!(v["checks"][0]["scope"], json!(["**/*.java", "!**/test/**"]));
+    }
+
+    #[test]
+    fn enable_should_RemoveFromDisabled_When_JavaCheckWasDisabled() {
+        let o = plan(
+            Action::Enable,
+            "java-lost-exception-cause",
+            false,
+            Some(r#"{"disabled":["java-lost-exception-cause"]}"#),
+        );
+        let v: Value = serde_json::from_str(text_of(&o)).unwrap();
+        assert_eq!(v["disabled"], json!([]));
+        assert_eq!(v["checks"][0]["name"], "java-lost-exception-cause");
     }
 
     #[test]

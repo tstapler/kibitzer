@@ -1,0 +1,50 @@
+cli/file_fetcher.rs:1149: 6-line block repeated 3 times (lines 1084, 1104, 1149) — consider extracting a shared function
+cli/graph_util.rs:384: 6-line block repeated 3 times (lines 348, 363, 384) — consider extracting a shared function
+cli/lsp/completions.rs:1912: 6-line block repeated 3 times (lines 1521, 1605, 1912) — consider extracting a shared function
+cli/lsp/completions.rs:1952: 6-line block repeated 17 times (lines 1374, 1397, 1457, 1480, 1503, 1564, 1587, 1647, 1701, 1724, 1747, 1770, 1825, 1848, 1871, 1894, 1952) — consider extracting a shared function
+cli/lsp/completions.rs:838: 6-line block repeated 6 times (lines 589, 639, 679, 750, 798, 838) — consider extracting a shared function
+cli/lsp/completions.rs:852: 6-line block repeated 3 times (lines 764, 812, 852) — consider extracting a shared function
+cli/lsp/registries.rs:1786: 6-line block repeated 3 times (lines 1485, 1709, 1786) — consider extracting a shared function
+cli/ops/jupyter.rs:284: 6-line block repeated 4 times (lines 197, 216, 234, 284) — consider extracting a shared function
+cli/tools/coverage/merge.rs:770: 6-line block repeated 4 times (lines 518, 592, 686, 770) — consider extracting a shared function
+cli/tools/fmt.rs:1580: 6-line block repeated 3 times (lines 1330, 1527, 1580) — consider extracting a shared function
+cli/tools/installer/global.rs:2254: 6-line block repeated 6 times (lines 1596, 2027, 2057, 2127, 2210, 2254) — consider extracting a shared function
+cli/tsc/dts/lib.deno_webgpu.d.ts:1478: 6-line block repeated 3 times (lines 1276, 1330, 1478) — consider extracting a shared function
+cli/tsc/dts/lib.es2023.array.d.ts:528: 6-line block repeated 4 times (lines 192, 256, 392, 528) — consider extracting a shared function
+cli/tsc/dts/lib.es5.d.ts:4155: 6-line block repeated 9 times (lines 1902, 2184, 2466, 2748, 3029, 3310, 3592, 3873, 4155) — consider extracting a shared function
+cli/tsc/dts/lib.webworker.d.ts:13081: 6-line block repeated 3 times (lines 11576, 12503, 13081) — consider extracting a shared function
+cli/tsc/dts/lib.webworker.d.ts:13147: 6-line block repeated 3 times (lines 11642, 12569, 13147) — consider extracting a shared function
+ext/crypto/subtle_encrypt.rs:185: 6-line block repeated 3 times (lines 135, 160, 185) — consider extracting a shared function
+ext/napi/js_native_api.rs:1943: 6-line block repeated 6 times (lines 1261, 1308, 1355, 1845, 1896, 1943) — consider extracting a shared function
+ext/napi/js_native_api.rs:3024: 6-line block repeated 4 times (lines 2955, 2974, 2995, 3024) — consider extracting a shared function
+ext/net/ops.rs:995: 6-line block repeated 3 times (lines 906, 947, 995) — consider extracting a shared function
+ext/node/ops/tls_wrap.rs:2731: 6-line block repeated 3 times (lines 2656, 2709, 2731) — consider extracting a shared function
+ext/node/ops/wasi.rs:1559: 6-line block repeated 3 times (lines 1505, 1532, 1559) — consider extracting a shared function
+ext/node/polyfills/01_require.js:1564: 6-line block repeated 3 times (lines 1442, 1458, 1564) — consider extracting a shared function
+ext/node/polyfills/_fs/_fs_write.d.ts:82: 6-line block repeated 4 times (lines 37, 54, 69, 82) — consider extracting a shared function
+ext/node/polyfills/internal/buffer.d.ts:1395: 6-line block repeated 3 times (lines 1333, 1369, 1395) — consider extracting a shared function
+ext/node/polyfills/internal/crypto/diffiehellman.ts:1047: 6-line block repeated 6 times (lines 494, 547, 616, 717, 850, 1047) — consider extracting a shared function
+ext/node/polyfills/internal/crypto/diffiehellman.ts:1091: 6-line block repeated 4 times (lines 660, 761, 894, 1091) — consider extracting a shared function
+ext/node_crypto/lib.rs:507: 6-line block repeated 3 times (lines 395, 435, 507) — consider extracting a shared function
+ext/telemetry/lib.rs:2808: 6-line block repeated 6 times (lines 2666, 2685, 2704, 2766, 2787, 2808) — consider extracting a shared function
+ext/web/06_streams.js:7795: 6-line block repeated 3 times (lines 631, 4492, 7795) — consider extracting a shared function
+ext/web/css_value.rs:2037: 6-line block repeated 3 times (lines 1790, 2004, 2037) — consider extracting a shared function
+libs/cli_parser/src/tests.rs:558: 6-line block repeated 3 times (lines 336, 425, 558) — consider extracting a shared function
+libs/cli_parser/src/tests.rs:606: 6-line block repeated 5 times (lines 218, 337, 426, 559, 606) — consider extracting a shared function
+libs/config/glob/collector.rs:352: 6-line block repeated 3 times (lines 299, 324, 352) — consider extracting a shared function
+libs/config/workspace/mod.rs:4135: 6-line block repeated 3 times (lines 3977, 4049, 4135) — consider extracting a shared function
+libs/core/async_cell.rs:616: 6-line block repeated 3 times (lines 219, 591, 616) — consider extracting a shared function
+libs/core/uv_compat.rs:1356: 6-line block repeated 3 times (lines 1240, 1298, 1356) — consider extracting a shared function
+libs/core/uv_compat.rs:416: 6-line block repeated 7 times (lines 362, 371, 380, 389, 398, 407, 416) — consider extracting a shared function
+libs/core/uv_compat/pipe.rs:1186: 6-line block repeated 4 times (lines 1136, 1163, 1172, 1186) — consider extracting a shared function
+libs/core/uv_compat/tests.rs:1864: 6-line block repeated 4 times (lines 706, 1610, 1680, 1864) — consider extracting a shared function
+libs/core/webidl.rs:1100: 6-line block repeated 7 times (lines 234, 283, 583, 659, 691, 1058, 1100) — consider extracting a shared function
+libs/core/webidl.rs:446: 6-line block repeated 4 times (lines 337, 351, 434, 446) — consider extracting a shared function
+libs/http_h1/conn.rs:2756: 6-line block repeated 7 times (lines 1908, 2224, 2559, 2605, 2658, 2707, 2756) — consider extracting a shared function
+libs/http_h1/write.rs:750: 6-line block repeated 3 times (lines 533, 664, 750) — consider extracting a shared function
+libs/npm/resolution/graph.rs:4227: 6-line block repeated 4 times (lines 3869, 3953, 4039, 4227) — consider extracting a shared function
+libs/npm/resolution/graph.rs:7804: 6-line block repeated 4 times (lines 4277, 4870, 6490, 7804) — consider extracting a shared function
+libs/npm/resolution/overrides.rs:1975: 6-line block repeated 3 times (lines 1726, 1739, 1975) — consider extracting a shared function
+libs/resolver/workspace.rs:3589: 6-line block repeated 3 times (lines 3461, 3539, 3589) — consider extracting a shared function
+runtime/ops/desktop.rs:2553: 6-line block repeated 3 times (lines 2525, 2540, 2553) — consider extracting a shared function
+tools/lint.js:238: 6-line block repeated 3 times (lines 57, 157, 238) — consider extracting a shared function

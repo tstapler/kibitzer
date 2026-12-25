@@ -1,0 +1,10 @@
+{
+  "checker": "java-error-context",
+  "mode": "native",
+  "target": "SessionStore.java",
+  "smell": "Preserve Exception Context",
+  "expect": "fire",
+  "severity": "moderate",
+  "why": "catch block only rethrows with bare throw e while the class elsewhere wraps with message and cause.",
+  "excluded": "a narrow rethrow ahead of a broader wrapping catch is the idiom that exempts the narrow type from wrapping, not a lost-context rethrow; the checker now skips it on purpose"
+}

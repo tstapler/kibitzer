@@ -1,0 +1,50 @@
+components/background_hang_monitor/sampler_linux.rs:225: bare `.unwrap()` panics on error — propagate with `?`, or use `.expect("why this cannot fail")`
+components/canvas/vello_backend.rs:226: bare `.unwrap()` panics on error — propagate with `?`, or use `.expect("why this cannot fail")`
+components/devtools/actors/inspector/node.rs:217: bare `.unwrap()` panics on error — propagate with `?`, or use `.expect("why this cannot fail")`
+components/devtools/actors/inspector/walker.rs:459: bare `.unwrap()` panics on error — propagate with `?`, or use `.expect("why this cannot fail")`
+components/devtools/actors/stylesheets.rs:164: bare `.unwrap()` panics on error — propagate with `?`, or use `.expect("why this cannot fail")`
+components/devtools/actors/timeline.rs:205: bare `.unwrap()` panics on error — propagate with `?`, or use `.expect("why this cannot fail")`
+components/devtools/actors/timeline.rs:259: bare `.unwrap()` panics on error — propagate with `?`, or use `.expect("why this cannot fail")`
+components/layout/query.rs:523: bare `.unwrap()` panics on error — propagate with `?`, or use `.expect("why this cannot fail")`
+components/media/backends/gstreamer/media_stream.rs:264: bare `.unwrap()` panics on error — propagate with `?`, or use `.expect("why this cannot fail")`
+components/media/backends/gstreamer/player.rs:647: bare `.unwrap()` panics on error — propagate with `?`, or use `.expect("why this cannot fail")`
+components/media/backends/gstreamer/webrtc.rs:692: bare `.unwrap()` panics on error — propagate with `?`, or use `.expect("why this cannot fail")`
+components/net/cookie.rs:544: bare `.unwrap()` panics on error — propagate with `?`, or use `.expect("why this cannot fail")`
+components/script/dom/bluetooth/bluetoothremotegattdescriptor.rs:170: bare `.unwrap()` panics on error — propagate with `?`, or use `.expect("why this cannot fail")`
+components/script/dom/canvas/2d/canvas_state.rs:291: bare `.unwrap()` panics on error — propagate with `?`, or use `.expect("why this cannot fail")`
+components/script/dom/characterdata/characterdata.rs:61: bare `.unwrap()` panics on error — propagate with `?`, or use `.expect("why this cannot fail")`
+components/script/dom/css/css.rs:41: bare `.unwrap()` panics on error — propagate with `?`, or use `.expect("why this cannot fail")`
+components/script/dom/element/element.rs:1994: bare `.unwrap()` panics on error — propagate with `?`, or use `.expect("why this cannot fail")`
+components/script/dom/event/toggleevent.rs:138: bare `.unwrap()` panics on error — propagate with `?`, or use `.expect("why this cannot fail")`
+components/script/dom/html/embedded_content/htmliframeelement.rs:886: bare `.unwrap()` panics on error — propagate with `?`, or use `.expect("why this cannot fail")`
+components/script/dom/html/grouping_content/htmlhrelement.rs:156: bare `.unwrap()` panics on error — propagate with `?`, or use `.expect("why this cannot fail")`
+components/script/dom/html/grouping_content/htmlpreelement.rs:59: bare `.unwrap()` panics on error — propagate with `?`, or use `.expect("why this cannot fail")`
+components/script/dom/html/interactive/htmldetailselement.rs:505: bare `.unwrap()` panics on error — propagate with `?`, or use `.expect("why this cannot fail")`
+components/script/dom/mutationobserver/mutationobserver.rs:127: bare `.unwrap()` panics on error — propagate with `?`, or use `.expect("why this cannot fail")`
+components/script/dom/node/node.rs:816: bare `.unwrap()` panics on error — propagate with `?`, or use `.expect("why this cannot fail")`
+components/script/dom/node/virtualmethods.rs:302: bare `.unwrap()` panics on error — propagate with `?`, or use `.expect("why this cannot fail")`
+components/script/dom/range/range.rs:1220: bare `.unwrap()` panics on error — propagate with `?`, or use `.expect("why this cannot fail")`
+components/script/dom/servoparser/mod.rs:1263: bare `.unwrap()` panics on error — propagate with `?`, or use `.expect("why this cannot fail")`
+components/script/dom/storage/storage.rs:79: bare `.unwrap()` panics on error — propagate with `?`, or use `.expect("why this cannot fail")`
+components/script/dom/stream/readablebytestreamcontroller.rs:504: bare `.unwrap()` panics on error — propagate with `?`, or use `.expect("why this cannot fail")`
+components/script/dom/webgl/webglbuffer.rs:145: bare `.unwrap()` panics on error — propagate with `?`, or use `.expect("why this cannot fail")`
+components/script/dom/webgl/webglprogram.rs:717: bare `.unwrap()` panics on error — propagate with `?`, or use `.expect("why this cannot fail")`
+components/script/dom/webgpu/gpucanvascontext.rs:341: bare `.unwrap()` panics on error — propagate with `?`, or use `.expect("why this cannot fail")`
+components/script/dom/window/windowproxy.rs:1395: bare `.unwrap()` panics on error — propagate with `?`, or use `.expect("why this cannot fail")`
+components/script/engine/handle.rs:21: bare `.unwrap()` panics on error — propagate with `?`, or use `.expect("why this cannot fail")`
+components/script/messaging.rs:487: bare `.unwrap()` panics on error — propagate with `?`, or use `.expect("why this cannot fail")`
+components/script/messaging.rs:546: bare `.unwrap()` panics on error — propagate with `?`, or use `.expect("why this cannot fail")`
+components/script_bindings/proxyhandler.rs:974: bare `.unwrap()` panics on error — propagate with `?`, or use `.expect("why this cannot fail")`
+components/script_webgpu/build.rs:30: bare `.unwrap()` panics on error — propagate with `?`, or use `.expect("why this cannot fail")`
+components/shared/net/lib.rs:556: bare `.unwrap()` panics on error — propagate with `?`, or use `.expect("why this cannot fail")`
+components/shared/net/mime_classifier.rs:1092: bare `.unwrap()` panics on error — propagate with `?`, or use `.expect("why this cannot fail")`
+components/storage/indexeddb/engines/sqlite.rs:663: bare `.unwrap()` panics on error — propagate with `?`, or use `.expect("why this cannot fail")`
+components/storage/indexeddb/engines/sqlite.rs:739: bare `.unwrap()` panics on error — propagate with `?`, or use `.expect("why this cannot fail")`
+components/storage/indexeddb/engines/sqlite.rs:782: bare `.unwrap()` panics on error — propagate with `?`, or use `.expect("why this cannot fail")`
+components/storage/webstorage/engines/sqlite.rs:39: `let _ = conn.execute(pragma, [])` discards a possible error — handle it, log it, or comment why it is safe to ignore
+components/webdriver_server/lib.rs:648: `let _ = self.wait_document_ready(Some(DEFAULT_PAGE_LOAD_TIMEOUT))` discards a possible error — handle it, log it, or comment why it is safe to ignore
+components/webgl/webgl_thread.rs:1101: bare `.unwrap()` panics on error — propagate with `?`, or use `.expect("why this cannot fail")`
+components/webgl/webgl_thread.rs:1104: bare `.unwrap()` panics on error — propagate with `?`, or use `.expect("why this cannot fail")`
+components/webxr/openxr/input.rs:230: bare `.unwrap()` panics on error — propagate with `?`, or use `.expect("why this cannot fail")`
+components/webxr/surfman_layer_manager.rs:122: `let _ = self.swap_chains.destroy(layer_id, &device, context)` discards a possible error — handle it, log it, or comment why it is safe to ignore
+… 11 more line(s) truncated — see everything, run: kibitzer check native rust-ignored-error components/script/dom/html/form_controls/htmlformelement.rs

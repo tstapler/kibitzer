@@ -1,0 +1,9 @@
+{
+  "checker": "java-lost-exception-cause",
+  "mode": "native",
+  "target": "ReportRunner.java",
+  "smell": "Lost Exception Cause",
+  "expect": "quiet",
+  "twin_of": "java-lost-exception-cause__exception-handling__04",
+  "why": "Caught exception is passed as the cause of the new exception."
+}

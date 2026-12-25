@@ -1,0 +1,10 @@
+{
+  "checker": "java-ignored-error",
+  "mode": "native",
+  "target": "SocketProbe.java",
+  "smell": "Empty Catch Block",
+  "expect": "fire",
+  "severity": "moderate",
+  "why": "catch block is empty (no statements or comment) and silently swallows the exception.",
+  "excluded": "an empty catch around close() inside a finally block is best-effort cleanup while an error is already propagating; the checker now skips it on purpose"
+}

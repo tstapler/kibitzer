@@ -1,0 +1,9 @@
+{
+  "checker": "java-swallowed-interrupt",
+  "mode": "native",
+  "target": "StartupBarrier.java",
+  "smell": "Swallowed InterruptedException",
+  "expect": "fire",
+  "severity": "moderate",
+  "why": "InterruptedException is caught but the interrupt flag is neither restored nor the exception rethrown."
+}
