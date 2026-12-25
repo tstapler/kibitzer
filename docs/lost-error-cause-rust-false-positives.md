@@ -8,22 +8,31 @@ a useful `source`:
 
 - channels, locks and cells: `try_unwrap`, `timeout`, `downcast`, `into_inner`, `into_string`, an awaited
   `..rx` oneshot receiver; argument-less `read`/`write` (with arguments they are I/O); `u8::try_from(x)` and
-  `let a: u8 = x.try_into()?` into a primitive, `NonZero*` or array type, `buf[..n].try_into()` and
-  `x.as_slice().try_into()` (`TryFromIntError`/`TryFromSliceError` are unit structs), and
+  `let a: u8 = x.try_into()?` into a primitive, `NonZero*` or array type, `buf[..32].try_into()` (a range
+  whose length is a literal, `i..i + 4` included; `buf[a..b]` and `x.as_slice().try_into()` into an unknown
+  type fire) (`TryFromIntError`/`TryFromSliceError` are unit structs), `u8::try_from` and
+  `std::num::NonZeroU32::try_from` by the whole path (`mycrate::NonZeroU32::try_from` and `other::u8::try_from`
+  fire), `v8::Local::<T>::try_from` and `let o: v8::Local<T> = v.try_into()` (a `DataError` that the
+  replacement message usually restates; borderline, see Round 6), rustls `ServerName::try_from`, and
   `Signature`/`SigningKey`/`VerifyingKey`/`SecretKey`/`PublicKey`/`EncodedPoint::try_from` (opaque
   `signature::Error`) unless a foreign crate imports the type; `Config::try_from`, `Url::try_from`,
-  `Duration::try_from`, `v8::Local::<T>::try_from` and an untyped `try_into()` fire. `try_send`, `try_lock` on a file, `try_recv`,
+  `Duration::try_from` and an untyped `try_into()` fire. `try_send`, `try_lock` on a file, `try_recv`,
   `recv_timeout(d)` and `env::var` fire (their enums tell full from closed, poisoned from busy, and so on).
   `JoinHandle::join`'s `Err` is a panic payload (`Box<dyn Any + Send>`), which is not an `Error`.
 - receiver- or argument-gated (the name alone is not enough; without the shape they fire). Receiver text is
-  split into whole-word tokens on `_` and camelCase (`hsm_signing_key` is `hsm`, `signing`, `key`), so a hint
-  is a word, not a substring (`recv` is not `cv`, `monkey_patch` is not `key`); "last identifier" below means
-  the identifier the receiver ends in, ignoring a trailing `?`, `.await` or call arguments:
-  - `send` with at most one argument on a last identifier of `tx`/`sender`/`chan`/`channel` (`req.send()`,
-    `mailer.send(msg)`, `socket.send(buf)` fire); `set` with one argument on `once`/`cell`/`oncecell`/
-    `oncelock`; zero-argument `lock` unless the receiver names `file`/`fd`/`flock`;
-  - zero-argument `join` on a last identifier naming `handle`/`thread`/`worker`/`jh` (`pool.join()` fires);
-  - zero-argument `recv` on a last identifier naming `rx`/`receiver`, unless the receiver names `broadcast`/
+  split into whole-word tokens on `_`, camelCase, acronym ends and letter/digit boundaries (`hsm_signing_key`
+  is `hsm`, `signing`, `key`; `HKDF_SHA256` is `hkdf`, `sha`, `256`; `tx1` is `tx`, `1`), so a hint is a word,
+  not a substring (`recv` is not `cv`, `monkey_patch` is not `key`); "last identifier" below means the nearest
+  named place of the receiver, found on the syntax tree by walking back through parentheses, `*`, `&`, `?`,
+  `.await`, indexing and the pass-through methods `unwrap`/`expect`/`clone`/`lock`/`borrow`/`borrow_mut`/
+  `as_ref`/`as_mut`/`take`/`read`/`write`/`deref` (`self.rx.lock().await.recv()`, `self.rxs[0].recv()` and
+  `self.thread.take().unwrap().join()` name `rx`, `rxs` and `thread`; `thread::spawn(f).join()` names `spawn`;
+  any other call names its callee, so `private_key.expanded_key()` names `expanded_key`):
+  - `send` with at most one argument on a last identifier of `tx`/`sender`/`chan`/`channel` or their plurals, unless the
+    receiver names `ipc` (`req.send()`, `mailer.send(msg)`, `socket.send(buf)`, `ipc_tx.send(v)` fire); `set`
+    with one argument on `once`/`cell`/`oncecell`/`oncelock` or a `SCREAMING_CASE` static; zero-argument `lock` unless the receiver names `file`/`fd`/`flock`;
+  - zero-argument `join` on a last identifier naming `handle`/`thread`/`worker`/`jh`/`spawn` (`pool.join()` fires);
+  - zero-argument `recv` on a last identifier naming `rx`/`receiver` (or their plurals), unless the receiver names `broadcast`/
     `bcast`/`ipc`/`zmq`/`sock`/`socket` (`ipc_rx.recv()` and `sock.recv()` fire);
   - `Condvar::wait(guard)` and `wait_timeout`/`wait_while`/`wait_timeout_while` (two or more arguments) on a
     receiver naming `cond`/`cv` (`proc.wait(flags)` and `child.wait()` fire);
@@ -35,7 +44,7 @@ a useful `source`:
     `getrandom` (a bare `rng` may hold an `OsRng`, so it fires; so do `getrandom::fill(..)` and `reader.fill(..)`);
   - `expand(info, okm)` with exactly two arguments on `hkdf`/`hk`/`kdf`/`prk` or as `Hkdf::expand` (HKDF
     `InvalidLength`; `tmpl.expand(a, b)` fires);
-  - `to_str` on a receiver naming `header`/`hdr` (`CStr::to_str`'s `Utf8Error` has an offset; `value.to_str()` fires);
+  - `to_str` on a receiver naming `header(s)`/`hdr(s)` anywhere in the chain (`parts.headers.get(K).unwrap().to_str()`, `res.headers()["x"].to_str()`; `CStr::to_str`'s `Utf8Error` has an offset, and `value.to_str()` fires);
   - `Url` setters (`set_username`/`set_password`/`set_ip_host`/`set_port`/`set_scheme`/`path_segments_mut`) on a
     receiver naming `url`; GStreamer `set_state` on `pipeline`/`element`/`playbin`/`pipe`/`bin`, and `link_many`
     as `Element::link_many`;
@@ -137,6 +146,12 @@ error" as intentional should treat those as false too: 16 of 30.
   `io::Error`: a known false negative.
 - `reqwest`'s `.send().await.map_err(|_| ..)` is missed because `send` is exempt for channels.
 - A closure that uses the error only inside a `tracing` call counts as keeping it.
+- Literals and `use` items are scanned by a small tokenizer, not the parser: char literals (`'"'`), lifetimes,
+  raw strings (`r#".."#`) and nested block comments are handled, but a macro that builds a `use` or a string
+  from tokens is not seen. A `use` glob from a foreign key crate (`use secp256k1::*;`) marks every key type in
+  the file as foreign, and a glob from `crate::cron` counts as importing `Schedule`.
+- `Cow::Borrowed(..)`/`Cow::Owned(..)` replacements are exempt (the rejected input becomes the error); a
+  real cause can hide there, which is the same borderline class as `v8::Local` below.
 - Exemptions match the callee by name only, so a user type whose method collides (a custom
   `set`, `send`, `get`/`take` on a `resource_table`-named field, `expand`, `lock`) is silenced even
   when its error carries a cause; not fixed.
@@ -413,3 +428,52 @@ that sample, so it is no longer out-of-sample for them: `rsa` is no longer a for
 `Signature::try_from` is the opaque `signature::Error`), and `.as_slice()`/`.as_bytes()`/`.as_ref()`
 receivers count as slices for `try_into`. After them 35 of the 40 still fire, and the 5 that went silent were
 all labeled false, leaving 10 of 35 false (28.6%, in-sample). The 123 are not otherwise labeled.
+
+## Round 6 (2026-12-24): third independent review; stays opt-in
+
+Fixed after the third review (each has a unit test and a neighbour that stays flagged):
+
+- Receiver hints are read from the syntax tree through pass-through adapters, so the 13 chain shapes the
+  review listed (`self.thread.take().unwrap().join()`, `rx.lock().unwrap().recv()`, `self.rxs[0].recv()`,
+  `self.tx.clone().send(v)`, `self.pipeline.lock().unwrap().set_state(s)`, `thread::spawn(f).join()`, ...) are
+  exempt again; the same walk recovers the `path`/`canvas` hint for `arc`/`ellipse`.
+- `to_str` accepts `headers`/`hdrs` and a `.headers()` ancestor anywhere in the chain.
+- Tokens: all-caps names no longer split letter by letter (`TX`, `CHANNEL`, `HKDF_SHA256`), and digits are
+  boundaries (`tx1`, `rx2`, `cv1`, `pipeline1`, `handle1`).
+- `mentions`/`variables` share one scanner that handles `'"'`, lifetimes and raw strings with backslashes
+  (`r"C:\"`) or hashes. The `use` scanner blanks comments and strings first (so `"**/*.rs"` no longer opens a
+  block comment and a raw string holding `use ..;` does not count), matches `use` as a whole word at the start
+  of an item (`let in_use = 1; use ..;` works), and requires the exact path: `crate::cron::other::Schedule`
+  and `{X, other::Schedule}` no longer count as `crate::cron::Schedule`.
+- Recall: `ipc` receivers keep `send` findings; `try_into` is exempt only for a primitive/`NonZero`/array/
+  `v8::Local` target or a literal-length range (an `.as_slice()`/`.as_bytes()`/`.as_ref()` source into an unknown
+  type fires again); `try_from` checks the full type path; a `use secp256k1::*;` glob counts as foreign.
+- Exempt, and borderline (the replacement already restates the cause or the rejected input becomes the error):
+  `v8::Local<T>` `try_from`/`try_into`, `Cow::Borrowed`/`Cow::Owned` replacements. Also exempt: `SCREAMING_CASE`
+  `.set(v)` (a `OnceLock` static) and rustls `ServerName::try_from` (unit `InvalidDnsNameError`).
+
+**Round 6 corpus recount** (release builds, same checkouts and method, keyed by `file:line`):
+
+| Build | deno | servo | nushell | bevy | kibitzer | total |
+|---|---|---|---|---|---|---|
+| round 4 (`132a49a`) | 281 | 167 | 101 | 50 | 1 | 600 |
+| round 5 (`2d625b6`) | 371 | 189 | 112 | 50 | 1 | 723 |
+| round 6 | 297 | 190 | 104 | 50 | 1 | 642 |
+
+Against `132a49a`: 0 disappear and 42 appear (servo 23, deno 16, nushell 3). Against `2d625b6`: 91 disappear
+(deno 74, servo 9, nushell 8: the `v8::Local` shapes, `Cow` echoes, chain-hinted receivers) and 10 appear (servo
+`.as_slice().try_into()` into an inferred type, which the review asked to flag again).
+
+**Labels** (author, not independent; borderline and uncertain counted as false). A seeded random 40 (seed
+20261228) of the 48 findings new since `132a49a` in the first round-6 build: **32 of 40 false, 80.0%, Wilson 95%
+interval 65.2% to 89.5%**. False: slice-to-array `try_into`/`Key::try_from(slice)` (the unit `TryFromSliceError`,
+16), `Sender::send`/`OnceLock::set` rejected values (7), rustls `ServerName::try_from` (2), `HeaderValue::
+to_str` through a receiver named `value` (2), `Duration` into a `quinn` timeout, `V8Arg::try_from` (a `strum` unit
+error), `AbsolutePathBuf::try_from(pwd)` with `pwd` echoed, `v8` key conversion, `GenericSender::send` (uncertain).
+True (8): `der`/`spki`/`pkcs8` decoders (`SubjectPublicKeyInfoRef::try_from`, `PrivateKeyInfo::try_from`,
+`SecretDocument` encoding, a `BitStringRef` conversion). After the `SCREAMING_CASE` `set` and `ServerName` tweaks
+(made after labeling, so no longer out of sample) 6 of the 48 went silent, all labeled false, leaving 42. I labeled
+the 8 unsampled findings too, so the final 42 are a census: **31 of 42 false, 73.8%, Wilson 95% interval 58.9% to
+84.7%** (11 true: 8 above plus 3 `der` decoders). This is the `try_from`/`try_into` gating's fire class, not the
+whole check: round-5 samples of the rest were 35% to 38% false, and a count-weighted point estimate over all 642
+is about 38%, which is an estimate and not an interval. The upper bounds stay above 40%, so the check stays opt-in.

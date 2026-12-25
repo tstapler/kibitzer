@@ -90,6 +90,7 @@ fn dropped_cause(call: Node, source: &str) -> Option<(usize, String)> {
     let receiver = strip_await(func.child_by_field_name("value")?);
     if declares_no_cause(arg, source)
         || surfaces_existing_error(arg, source)
+        || echoes_rejected_input(arg, source)
         || carries_no_cause(receiver, arg, call, source)
     {
         return None;
@@ -114,6 +115,20 @@ fn surfaces_existing_error(closure: Node, source: &str) -> bool {
     closure
         .child_by_field_name("body")
         .is_some_and(|b| b.kind() == "identifier" && ERROR_NAMES.contains(&text(b, source)))
+}
+
+/// `.map_err(|_| Cow::Borrowed(path))` makes the rejected input the error; there is no cause to chain.
+fn echoes_rejected_input(closure: Node, source: &str) -> bool {
+    closure
+        .child_by_field_name("body")
+        .filter(|b| b.kind() == "call_expression")
+        .and_then(|b| b.child_by_field_name("function"))
+        .is_some_and(|f| {
+            matches!(
+                text(f, source).replace("std::borrow::", "").as_str(),
+                "Cow::Borrowed" | "Cow::Owned"
+            )
+        })
 }
 
 /// A closure that returns `()`/`{}` or `unreachable!()` is a declared decision to carry nothing.
@@ -166,33 +181,111 @@ fn ignores_parameter(closure: Node, source: &str) -> bool {
         && !mentions(text(body, source), name)
 }
 
-/// Whole-word search outside string literals, plus inline captures inside them
+/// Whole-word search outside comments and literals, plus inline captures inside string literals
 /// (`format!("{e}")`), so the text `"error parsing config"` is not a use of `error`.
 fn mentions(body: &str, name: &str) -> bool {
-    let bytes = body.as_bytes();
-    let mut code = String::new();
+    let scanned = scan(body);
+    scanned
+        .strings
+        .iter()
+        .any(|lit| format_captures(lit).iter().any(|c| c == name))
+        || scanned
+            .code
+            .split(|c: char| !(c.is_alphanumeric() || c == '_'))
+            .any(|word| word == name)
+}
+
+/// Source with comments, string literals (plain, raw, byte), and char literals blanked to spaces
+/// (byte offsets are preserved), plus the inner text of each string literal. A lifetime (`'a`) is
+/// code, and so is a `'"'` char literal's quote, which is not the start of a string.
+struct Scanned {
+    code: String,
+    strings: Vec<String>,
+}
+
+fn scan(src: &str) -> Scanned {
+    let b = src.as_bytes();
+    let is_ident = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
+    let mut code = String::with_capacity(src.len());
+    let mut strings = Vec::new();
+    let blank = |code: &mut String, n: usize| code.extend(std::iter::repeat_n(' ', n));
     let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'"' {
-            let start = i + 1;
-            i += 1;
-            while i < bytes.len() && bytes[i] != b'"' {
-                i += if bytes[i] == b'\\' { 2 } else { 1 };
+    while i < b.len() {
+        let prev_ident = i > 0 && is_ident(b[i - 1]);
+        let raw_start =
+            b[i] == b'r' && (!prev_ident || (b[i - 1] == b'b' && (i < 2 || !is_ident(b[i - 2]))));
+        if b[i] == b'/' && b.get(i + 1) == Some(&b'/') {
+            let end = src[i..].find('\n').map_or(b.len(), |n| i + n);
+            blank(&mut code, end - i);
+            i = end;
+        } else if b[i] == b'/' && b.get(i + 1) == Some(&b'*') {
+            let (mut depth, mut j) = (0usize, i);
+            while j < b.len() {
+                if b[j..].starts_with(b"/*") {
+                    depth += 1;
+                    j += 2;
+                } else if b[j..].starts_with(b"*/") {
+                    depth -= 1;
+                    j += 2;
+                    if depth == 0 {
+                        break;
+                    }
+                } else {
+                    j += 1;
+                }
             }
-            let lit = body.get(start..i.min(body.len())).unwrap_or("");
-            if format_captures(lit).iter().any(|c| c == name) {
-                return true;
+            blank(&mut code, j - i);
+            i = j;
+        } else if b[i] == b'"' {
+            let mut j = i + 1;
+            while j < b.len() && b[j] != b'"' {
+                j += if b[j] == b'\\' { 2 } else { 1 };
             }
-            code.push(' ');
-            i += 1;
+            let j = j.min(b.len());
+            strings.push(src[i + 1..j].to_string());
+            let end = (j + 1).min(b.len());
+            blank(&mut code, end - i);
+            i = end;
+        } else if raw_start
+            && let hashes = b[i + 1..].iter().take_while(|c| **c == b'#').count()
+            && b.get(i + 1 + hashes) == Some(&b'"')
+        {
+            let open = i + 2 + hashes;
+            let mut close = vec![b'"'];
+            close.extend(std::iter::repeat_n(b'#', hashes));
+            let (inner_end, end) = match b[open..].windows(close.len()).position(|w| w == close) {
+                Some(n) => (open + n, open + n + close.len()),
+                None => (b.len(), b.len()),
+            };
+            strings.push(src[open..inner_end].to_string());
+            blank(&mut code, end - i);
+            i = end;
+        } else if b[i] == b'\'' {
+            let literal_end = if b.get(i + 1) == Some(&b'\\') {
+                let mut j = i + 3;
+                while j < b.len() && b[j] != b'\'' {
+                    j += 1;
+                }
+                Some((j + 1).min(b.len()))
+            } else {
+                src[i + 1..].chars().next().and_then(|c| {
+                    (b.get(i + 1 + c.len_utf8()) == Some(&b'\'')).then_some(i + 2 + c.len_utf8())
+                })
+            };
+            if let Some(end) = literal_end {
+                blank(&mut code, end - i);
+                i = end;
+            } else {
+                code.push('\'');
+                i += 1;
+            }
         } else {
-            let ch = body[i..].chars().next().unwrap_or(' ');
+            let ch = src[i..].chars().next().unwrap_or(' ');
             code.push(ch);
             i += ch.len_utf8();
         }
     }
-    code.split(|c: char| !(c.is_alphanumeric() || c == '_'))
-        .any(|word| word == name)
+    Scanned { code, strings }
 }
 
 /// Callees whose error type cannot be a useful `source`: a unit struct or `()`, an opaque
@@ -285,21 +378,49 @@ const RNG_NAMES: &[&str] = &[
 ];
 const RNG_WRAPPING_HINTS: &[&str] = &["osrng", "getrandom"];
 
-/// A call receiver's text split into lowercase identifier tokens (`hsm_signing_key`, `HsmSigningKey`
-/// and `hsmSigningKey` all give `hsm`, `signing`, `key`), so a hint matches a whole word and not a
-/// substring (`recv` is not `cv`, `monkey_patch` is not `key`, `combiner` is not `bin`).
+/// A call receiver split into lowercase identifier tokens (`hsm_signing_key`, `HsmSigningKey`
+/// and `hsmSigningKey` all give `hsm`, `signing`, `key`; `HKDF_SHA256` gives `hkdf`, `sha`, `256`),
+/// so a hint matches a whole word and not a substring (`recv` is not `cv`, `monkey_patch` is not
+/// `key`, `combiner` is not `bin`).
 struct Receiver {
     /// Tokens of the whole receiver text.
     all: Vec<String>,
-    /// Tokens of the last identifier (`self.state.lock` gives `lock`'s receiver `state`).
+    /// Tokens of the nearest named place (`self.thread.take().unwrap()` gives `thread`).
     last: Vec<String>,
+    /// The nearest name is a `SCREAMING_CASE` item, which is a `static` (a `OnceLock` when `set`).
+    screaming: bool,
 }
 
+/// Methods that hand back (a guard on) the same value, so the receiver's name is the one before them.
+const PASS_THROUGH_METHODS: &[&str] = &[
+    "unwrap",
+    "expect",
+    "clone",
+    "lock",
+    "borrow",
+    "borrow_mut",
+    "as_ref",
+    "as_mut",
+    "take",
+    "read",
+    "write",
+    "deref",
+    "deref_mut",
+];
+
 impl Receiver {
-    fn new(text: &str) -> Self {
+    fn new(node: Option<Node>, source: &str) -> Self {
         Receiver {
-            all: tokens(text),
-            last: tokens(last_identifier(text)),
+            all: node.map_or_else(Vec::new, |n| tokens(text(n, source))),
+            last: node.map_or_else(Vec::new, |n| tokens(nearest_name(n, source))),
+            screaming: node.is_some_and(|n| {
+                let name = nearest_name(n, source);
+                name.len() > 1
+                    && name.chars().any(|c| c.is_ascii_uppercase())
+                    && name
+                        .chars()
+                        .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
+            }),
         }
     }
 
@@ -311,49 +432,71 @@ impl Receiver {
         self.all.iter().any(|t| hints.contains(&t.as_str()))
     }
 
-    /// The last identifier as a whole equals one of `names` (`key_pair` is `keypair`).
+    /// The nearest name as a whole equals one of `names` (`key_pair` is `keypair`).
     fn last_is(&self, names: &[&str]) -> bool {
         names.contains(&self.last.concat().as_str())
     }
 }
 
-/// The identifier a receiver ends in, ignoring a trailing `?`, `.await` or call arguments:
-/// `self.signing_key` and `private_key.expanded_key()` give `signing_key` and `expanded_key`.
-fn last_identifier(text: &str) -> &str {
-    let mut t = text.trim().trim_end_matches('?');
-    t = t.strip_suffix(".await").unwrap_or(t);
-    while t.ends_with(')') {
-        let mut depth = 0usize;
-        let mut cut = None;
-        for (i, c) in t.char_indices().rev() {
-            match c {
-                ')' => depth += 1,
-                '(' => {
-                    depth -= 1;
-                    if depth == 0 {
-                        cut = Some(i);
-                        break;
-                    }
-                }
-                _ => {}
+/// The name a receiver expression stands for, walking through parentheses, `*`, `&`, `?`, `.await`,
+/// indexing and [`PASS_THROUGH_METHODS`]: `self.rxs[0]`, `(*rx)` and `self.rx.lock().await` give
+/// `rxs`, `rx` and `rx`; `thread::spawn(f)` and `key.expanded_key()` give `spawn` and `expanded_key`.
+fn nearest_name<'a>(node: Node, source: &'a str) -> &'a str {
+    let mut node = node;
+    loop {
+        let next = match node.kind() {
+            "parenthesized_expression"
+            | "try_expression"
+            | "await_expression"
+            | "unary_expression"
+            | "reference_expression"
+            | "index_expression" => node.named_child(0),
+            "field_expression" => {
+                return node
+                    .child_by_field_name("field")
+                    .map_or("", |f| text(f, source));
             }
+            "scoped_identifier" => {
+                return node
+                    .child_by_field_name("name")
+                    .map_or("", |f| text(f, source));
+            }
+            "generic_function" => node.child_by_field_name("function"),
+            "call_expression" => {
+                let Some(func) = node.child_by_field_name("function") else {
+                    return "";
+                };
+                let func_value = (func.kind() == "field_expression")
+                    .then(|| {
+                        let name = func
+                            .child_by_field_name("field")
+                            .map_or("", |f| text(f, source));
+                        PASS_THROUGH_METHODS
+                            .contains(&name)
+                            .then(|| func.child_by_field_name("value"))
+                            .flatten()
+                    })
+                    .flatten();
+                match func_value {
+                    Some(v) => Some(v),
+                    None => Some(func),
+                }
+            }
+            _ => return text(node, source),
+        };
+        match next {
+            Some(n) if n.id() != node.id() => node = n,
+            _ => return text(node, source),
         }
-        let Some(i) = cut else { break };
-        t = &t[..i];
-        t = t.trim_end_matches("::<").trim_end();
     }
-    let start = t
-        .char_indices()
-        .rev()
-        .find(|(_, c)| !(c.is_alphanumeric() || *c == '_'))
-        .map_or(0, |(i, c)| i + c.len_utf8());
-    &t[start..]
 }
 
+/// Lowercase word tokens of `text`, split at non-alphanumerics, `camelCase` and acronym ends
+/// (`HTTPServer` is `http`, `server`) and letter/digit boundaries (`tx1` is `tx`, `1`).
 fn tokens(text: &str) -> Vec<String> {
+    let chars: Vec<char> = text.chars().collect();
     let mut out: Vec<String> = Vec::new();
     let mut cur = String::new();
-    let chars: Vec<char> = text.chars().collect();
     for (i, &c) in chars.iter().enumerate() {
         if !c.is_alphanumeric() {
             if !cur.is_empty() {
@@ -361,14 +504,18 @@ fn tokens(text: &str) -> Vec<String> {
             }
             continue;
         }
-        let boundary = c.is_uppercase()
-            && !cur.is_empty()
-            && (cur.ends_with(char::is_lowercase)
-                || chars.get(i + 1).is_some_and(|n| n.is_lowercase()));
-        if boundary {
-            out.push(std::mem::take(&mut cur));
+        if let Some(&prev) = i.checked_sub(1).and_then(|p| chars.get(p))
+            && prev.is_alphanumeric()
+        {
+            let next_lower = chars.get(i + 1).is_some_and(|n| n.is_lowercase());
+            let boundary = (c.is_uppercase()
+                && (prev.is_lowercase() || (prev.is_uppercase() && next_lower)))
+                || (c.is_ascii_digit() != prev.is_ascii_digit());
+            if boundary {
+                out.push(std::mem::take(&mut cur));
+            }
         }
-        cur.push(c.to_ascii_lowercase());
+        cur.extend(c.to_lowercase());
     }
     if !cur.is_empty() {
         out.push(cur);
@@ -376,76 +523,147 @@ fn tokens(text: &str) -> Vec<String> {
     out
 }
 
-/// Whether `source` has a `use` item whose path starts at one of `roots` and names `ty`
-/// (`use secp256k1::PublicKey;`, `use bitcoin::secp256k1::{PublicKey, Secp256k1};`).
+/// Whether `source` has a `use` item whose path starts at one of `roots` and ends in `ty` or a glob
+/// (`use secp256k1::PublicKey;`, `use bitcoin::secp256k1::{PublicKey, Secp256k1};`, `use secp256k1::*;`).
 fn imported_from(source: &str, ty: &str, roots: &[&str]) -> bool {
-    uses(source).any(|stmt| {
-        let toks: Vec<&str> = stmt
-            .split(|c: char| !(c.is_alphanumeric() || c == '_'))
-            .filter(|t| !t.is_empty())
-            .collect();
-        toks.first().is_some_and(|r| roots.contains(r)) && toks.contains(&ty)
+    use_paths(source).iter().any(|path| {
+        let mut segs = path.split("::");
+        segs.next().is_some_and(|r| roots.contains(&r))
+            && path
+                .rsplit("::")
+                .next()
+                .is_some_and(|last| last == ty || last == "*")
     })
 }
 
-/// Whether `source` has a `use` item that imports `name` from the exact module path `module`
-/// (`use crate::cron::Schedule;` and `use crate::cron::{Schedule, X};`, not a commented-out copy).
+/// Whether `source` has a `use` item that imports `name` from exactly the module `module`
+/// (`use crate::cron::Schedule;`, `use crate::cron::{Schedule, X};` or `use crate::cron::*;`, not
+/// `crate::cron::other::Schedule` and not a commented-out copy).
 fn imports_from_module(source: &str, module: &str, name: &str) -> bool {
-    uses(source).any(|stmt| {
-        stmt.strip_prefix(module)
+    use_paths(source).iter().any(|path| {
+        path.strip_prefix(module)
             .and_then(|rest| rest.strip_prefix("::"))
-            .is_some_and(|rest| {
-                rest.split(|c: char| !(c.is_alphanumeric() || c == '_'))
-                    .any(|t| t == name)
-            })
+            .is_some_and(|rest| rest == name || rest == "*")
     })
 }
 
-/// The body of each `use` item (between `use` and `;`), whitespace-stripped, comments removed.
-fn uses(source: &str) -> impl Iterator<Item = String> {
-    let mut clean = String::with_capacity(source.len());
-    let mut chars = source.chars().peekable();
+/// Every path a `use` item in `source` imports, with groups expanded and aliases dropped
+/// (`use a::{b, c::d as e};` gives `a::b` and `a::c::d`). Comments and string literals are
+/// ignored, and `use` must be a whole word at the start of an item.
+fn use_paths(source: &str) -> Vec<String> {
+    let code = scan(source).code;
+    let bytes = code.as_bytes();
+    let is_ident = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
+    let mut out = Vec::new();
+    let mut from = 0;
+    while let Some(n) = code[from..].find("use") {
+        let at = from + n;
+        from = at + 3;
+        let word = (at == 0 || !is_ident(bytes[at - 1]))
+            && bytes.get(at + 3).is_none_or(|c| !is_ident(*c));
+        if !word {
+            continue;
+        }
+        let before = code[..at].trim_end();
+        let item_start = before.is_empty()
+            || before.ends_with([';', '{', '}', ']', ')'])
+            || before.ends_with("pub")
+                && !before[..before.len() - 3].ends_with(|c: char| c.is_alphanumeric() || c == '_');
+        let Some(end) = code[from..].find(';') else {
+            break;
+        };
+        if item_start {
+            let toks = use_tokens(&code[from..from + end]);
+            let mut pos = 0;
+            parse_use_tree(&toks, &mut pos, "", &mut out);
+        }
+        from += end + 1;
+    }
+    out
+}
+
+fn use_tokens(body: &str) -> Vec<String> {
+    let mut toks = Vec::new();
+    let mut cur = String::new();
+    let mut chars = body.chars().peekable();
     while let Some(c) = chars.next() {
-        match (c, chars.peek()) {
-            ('/', Some('/')) => {
-                for n in chars.by_ref() {
-                    if n == '\n' {
-                        clean.push('\n');
-                        break;
-                    }
-                }
-            }
-            ('/', Some('*')) => {
+        if c.is_alphanumeric() || c == '_' {
+            cur.push(c);
+            continue;
+        }
+        if !cur.is_empty() {
+            toks.push(std::mem::take(&mut cur));
+        }
+        match c {
+            ':' if chars.peek() == Some(&':') => {
                 chars.next();
-                let mut prev = ' ';
-                for n in chars.by_ref() {
-                    if prev == '*' && n == '/' {
-                        break;
-                    }
-                    prev = n;
-                }
-                clean.push(' ');
+                toks.push("::".into());
             }
-            _ => clean.push(c),
+            '{' | '}' | ',' | '*' => toks.push(c.to_string()),
+            _ => {}
         }
     }
-    clean
-        .split(';')
-        .filter_map(|chunk| {
-            let t = chunk.trim_start();
-            let at = t.find("use ")?;
-            let before = &t[..at];
-            (before.is_empty() || before.ends_with(|c: char| c.is_whitespace() || c == '}')).then(
-                || {
-                    t[at + 4..]
-                        .chars()
-                        .filter(|c| !c.is_whitespace())
-                        .collect::<String>()
-                },
-            )
-        })
-        .collect::<Vec<_>>()
-        .into_iter()
+    if !cur.is_empty() {
+        toks.push(cur);
+    }
+    toks
+}
+
+fn parse_use_tree(t: &[String], pos: &mut usize, prefix: &str, out: &mut Vec<String>) {
+    let join = |path: &str, seg: &str| {
+        if path.is_empty() {
+            seg.to_string()
+        } else {
+            format!("{path}::{seg}")
+        }
+    };
+    let mut path = prefix.to_string();
+    loop {
+        match t.get(*pos).map(String::as_str) {
+            Some("::") => *pos += 1,
+            Some("{") => {
+                *pos += 1;
+                loop {
+                    let before = *pos;
+                    parse_use_tree(t, pos, &path, out);
+                    match t.get(*pos).map(String::as_str) {
+                        Some(",") => *pos += 1,
+                        Some("}") => {
+                            *pos += 1;
+                            break;
+                        }
+                        _ if *pos == before => break,
+                        _ => {}
+                    }
+                }
+                return;
+            }
+            Some("*") => {
+                *pos += 1;
+                out.push(join(&path, "*"));
+                return;
+            }
+            Some(id) if id != "," && id != "}" => {
+                *pos += 1;
+                if !(id == "self" && !path.is_empty()) {
+                    path = join(&path, id);
+                }
+                match t.get(*pos).map(String::as_str) {
+                    Some("::") => {}
+                    Some("as") => {
+                        *pos += 2;
+                        out.push(path);
+                        return;
+                    }
+                    _ => {
+                        out.push(path);
+                        return;
+                    }
+                }
+            }
+            _ => return,
+        }
+    }
 }
 
 /// Callees exempt only when the receiver text, argument count or type path shows the
@@ -463,19 +681,28 @@ fn gated_exemption(
         }
         "try_fill_bytes" | "fill" => recv.last_is(RNG_NAMES) && !recv.all_have(RNG_WRAPPING_HINTS),
         // Zero-argument `join` is `JoinHandle::join` (a panic payload, not an `Error`).
-        "join" => recv.last_has(&["handle", "thread", "worker", "jh"]),
+        "join" => recv.last_has(&["handle", "thread", "worker", "jh", "spawn"]),
         // `Receiver::recv()` fails with the unit `RecvError`; broadcast's `Lagged`, `ipc-channel`'s
         // `IpcError` and a socket's I/O error are not unit.
         "recv" => {
             arg_count == 0
-                && recv.last_has(&["rx", "receiver"])
+                && recv.last_has(&["rx", "rxs", "receiver", "receivers"])
                 && !recv.all_have(&["broadcast", "bcast", "ipc", "zmq", "sock", "socket"])
         }
         // `Sender::send` fails with `SendError(value)` (the rejected value); `request.send()`,
         // `mailer.send(msg)` and `socket.send(buf)` do not.
-        "send" => arg_count <= 1 && recv.last_has(&["tx", "sender", "chan", "channel"]),
+        "send" => {
+            arg_count <= 1
+                && recv.last_has(&[
+                    "tx", "txs", "sender", "senders", "chan", "chans", "channel", "channels",
+                ])
+                && !recv.all_have(&["ipc"])
+        }
         // `OnceCell::set(v)` fails with the rejected value.
-        "set" => arg_count == 1 && recv.last_has(&["once", "cell", "oncecell", "oncelock"]),
+        "set" => {
+            arg_count == 1
+                && (recv.screaming || recv.last_has(&["once", "cell", "oncecell", "oncelock"]))
+        }
         // `Mutex::lock()` fails with a poison error; `File::lock()` fails with an enum.
         "lock" => arg_count == 0 && !recv.all_have(&["file", "fd", "flock"]),
         // `Condvar::wait*` fails with a `PoisonError`; `proc.wait(flags)` and `job.wait(1)` do not.
@@ -493,7 +720,7 @@ fn gated_exemption(
                 && (recv.last_has(&["hkdf", "hk", "kdf", "prk"]) || type_name == Some("Hkdf"))
         }
         // `http::HeaderValue::to_str`; `CStr::to_str`'s `Utf8Error` has an offset.
-        "to_str" => recv.all_have(&["header", "hdr"]),
+        "to_str" => recv.all_have(&["header", "headers", "hdr", "hdrs"]),
         "set_username" | "set_password" | "set_ip_host" | "set_port" | "set_scheme"
         | "path_segments_mut" => recv.all_have(&["url"]),
         "set_state" => recv.last_has(&["pipeline", "element", "playbin", "pipe", "bin"]),
@@ -529,6 +756,24 @@ fn foreign_key_type(callee: &str, ty: &str, source: &str) -> bool {
         .split("::")
         .any(|seg| NON_RUSTCRYPTO_KEY_CRATES.contains(&seg.trim()))
         || imported_from(source, ty, NON_RUSTCRYPTO_KEY_CRATES)
+}
+
+/// `..32`, `4..8`, `..=7` and `i..i + 4`: a range whose length is a literal.
+fn fixed_size_range(index: &str) -> bool {
+    let compact: String = index.chars().filter(|c| !c.is_whitespace()).collect();
+    let Some((start, end)) = compact.split_once("..") else {
+        return false;
+    };
+    let end = end.strip_prefix('=').unwrap_or(end);
+    let int = |t: &str| !t.is_empty() && t.chars().all(|c| c.is_ascii_digit() || c == '_');
+    if int(end) && (start.is_empty() || int(start)) {
+        return true;
+    }
+    !start.is_empty()
+        && end
+            .strip_prefix(start)
+            .and_then(|r| r.strip_prefix('+'))
+            .is_some_and(int)
 }
 
 /// `[u8; 32]`, `&[u8; 32]`.
@@ -607,7 +852,8 @@ fn carries_no_cause(receiver: Node, closure: Node, call: Node, source: &str) -> 
     let name = callee_last_segment(ftext);
     let args = receiver.child_by_field_name("arguments");
     let arg_count = args.map_or(0, |a| a.named_child_count());
-    let value = method_value(func).map_or("", |v| text(v, source));
+    let value_node = method_value(func);
+    let value = value_node.map_or("", |v| text(v, source));
     // `read`/`write`/`join` are a lock, a pipe or a thread only without arguments; with them
     // they are I/O or `Url::join`, whose `ParseError` is real. `JoinHandle::join`'s `Err` is a
     // panic payload (`Box<dyn Any + Send>`), which is not an `Error` and cannot be a `source`.
@@ -618,30 +864,42 @@ fn carries_no_cause(receiver: Node, closure: Node, call: Node, source: &str) -> 
     // `TryFromIntError` is a unit struct; `Config::try_from`, `Url::try_from` and the like are not.
     match name {
         "try_from" => {
-            return type_name.is_some_and(|t| {
-                PRIMITIVE_PARSE_TARGETS.contains(&t)
-                    || (OPAQUE_KEY_TYPES.contains(&t) && !foreign_key_type(ftext, t, source))
-            });
+            // `v8::Local::<T>::try_from(v)` fails with a `DataError` the replacement usually restates.
+            if ftext.starts_with("v8::Local") || ftext.starts_with("Local") {
+                return true;
+            }
+            let full_type = ftext.strip_suffix("::try_from").unwrap_or("");
+            return primitive_target(full_type)
+                // rustls' `ServerName::try_from` fails with the unit `InvalidDnsNameError`.
+                || type_name == Some("ServerName")
+                || type_name.is_some_and(|t| {
+                    OPAQUE_KEY_TYPES.contains(&t) && !foreign_key_type(ftext, t, source)
+                });
         }
-        // `[u8; N]::try_from(slice)` fails with the unit `TryFromSliceError`, as does a range
-        // index (`buf[..32].try_into()`); an integer target fails with the unit `TryFromIntError`.
+        // `[u8; N]::try_from(slice)` fails with the unit `TryFromSliceError`, as does a fixed-size
+        // range index (`buf[..32].try_into()`); an integer target fails with the unit
+        // `TryFromIntError`. A `v8::Local` target fails with a restated `DataError`.
         "try_into" => {
             let slice_source = method_value(func).is_some_and(|v| {
-                let t = text(v, source);
-                (v.kind() == "index_expression" && t.contains(".."))
-                    || [".as_slice()", ".as_bytes()", ".as_ref()"]
-                        .iter()
-                        .any(|m| t.ends_with(m))
+                v.kind() == "index_expression"
+                    && v.named_child(1)
+                        .is_some_and(|i| fixed_size_range(text(i, source)))
             });
             let target = direct_receiver_is_call
                 .then(|| direct_let_type(call))
                 .flatten()
                 .map(|t| text(t, source).trim());
-            return slice_source || target.is_some_and(|t| primitive_target(t) || is_array_type(t));
+            return slice_source
+                || target.is_some_and(|t| {
+                    primitive_target(t)
+                        || is_array_type(t)
+                        || t.starts_with("v8::Local")
+                        || t.starts_with("Local<")
+                });
         }
         _ => {}
     }
-    let recv = Receiver::new(value);
+    let recv = Receiver::new(value_node, source);
     if let Some(exempt) = gated_exemption(name, arg_count, &recv, type_name) {
         return exempt;
     }
@@ -939,22 +1197,13 @@ fn without_index_brackets(expr: &str) -> String {
 fn variables(expr: &str, captures: bool) -> Vec<String> {
     const KEYWORDS: &[&str] = &["mut", "as", "ref", "crate", "super", "true", "false"];
     const SIZE_PROJECTIONS: &[&str] = &[".len(", ".is_empty(", ".capacity("];
+    let scanned = scan(expr);
+    let expr = scanned.code.as_str();
     let bytes = expr.as_bytes();
     let mut out = Vec::new();
     let mut i = 0;
     while i < bytes.len() {
-        if bytes[i] == b'"' {
-            let start = i + 1;
-            i += 1;
-            while i < bytes.len() && bytes[i] != b'"' {
-                i += if bytes[i] == b'\\' { 2 } else { 1 };
-            }
-            if captures {
-                let lit = &expr[start.min(expr.len())..i.min(expr.len())];
-                out.extend(format_captures(lit));
-            }
-            i += 1;
-        } else if bytes[i].is_ascii_alphabetic() || bytes[i] == b'_' {
+        if bytes[i].is_ascii_alphabetic() || bytes[i] == b'_' {
             let start = i;
             while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
                 i += 1;
@@ -987,6 +1236,9 @@ fn variables(expr: &str, captures: bool) -> Vec<String> {
         } else {
             i += 1;
         }
+    }
+    if captures {
+        out.extend(scanned.strings.iter().flat_map(|lit| format_captures(lit)));
     }
     out
 }
@@ -1626,7 +1878,6 @@ mod tests {
                 "fn f() { let a: u8 = x.try_into().map_err(|_| E::X)?; }",
                 "fn f() { let a: [u8; 32] = s.try_into().map_err(|_| E::X)?; }",
                 "fn f() { let a = buf[..32].try_into().map_err(|_| E::X)?; }",
-                "fn f() { let a = Key(x.as_slice().try_into().map_err(|_| E::X)?); }",
                 "fn f() { rsa::pkcs1v15::Signature::try_from(b).map_err(|_| E::X); }",
                 "fn f() { Signature::try_from(b).map_err(|_| E::X); }",
                 "fn f() { p256::ecdsa::VerifyingKey::try_from(b).map_err(|_| E::X); }",
@@ -1653,7 +1904,7 @@ mod tests {
                 "fn f() { let a = s.try_into().map_err(|_| E::X)?; }",
                 "fn f() { let a = s.as_str().try_into().map_err(|_| E::X)?; }",
                 "fn f() { v.get(1).try_into().map_err(|_| E::X); }",
-                "fn f() { v8::Local::<v8::Object>::try_from(x).map_err(|_| E::X); }",
+                "fn f() { let a = Key(x.as_slice().try_into().map_err(|_| E::X)?); }",
                 "use secp256k1::PublicKey;\nfn f() { PublicKey::try_from(b).map_err(|_| E::X); }",
             ],
             false,
@@ -1737,5 +1988,193 @@ mod tests {
         silent("fn f() { g().map_err(|error| E::Msg(format!(\"bad: {error}\"))); }");
         silent("fn f() { g().map_err(|e| E::from(e)); }");
         silent("fn f() { g().map_err(|e| E::Msg(\"x\".into(), e)); }");
+    }
+    fn m(recv_call: &str) -> String {
+        format!("fn f() {{ {recv_call}.map_err(|_| E::X); }}")
+    }
+
+    #[test]
+    fn lost_error_cause_receiver_hints_walk_through_chains() {
+        let silent_calls = [
+            "self.thread.take().unwrap().join()",
+            "rx.lock().unwrap().recv()",
+            "self.rx.borrow_mut().recv()",
+            "self.rx.lock().await.recv()",
+            "(*rx).recv()",
+            "self.rxs[0].recv()",
+            "receivers[i].recv()",
+            "self.tx.clone().send(v)",
+            "self.tx.lock().unwrap().send(v)",
+            "self.txs[0].send(v)",
+            "self.pipeline.lock().unwrap().set_state(s)",
+            "self.key_pair.lock().unwrap().sign(m)",
+            "thread::spawn(f).join()",
+            "path.arc(a, b, c, d, e)",
+            "self.canvas.borrow().ellipse(a, b, c, d, e, f, g)",
+        ];
+        for c in silent_calls {
+            silent(&m(c));
+        }
+        let flagged_calls = [
+            "self.client.lock().unwrap().send(v)",
+            "self.sock.lock().unwrap().recv()",
+            "self.mailer.clone().send(v)",
+            "self.items.lock().unwrap().join()",
+            "self.table[0].send(v)",
+            "self.state.lock().unwrap().set_state(s)",
+            "self.key_ring.lock().unwrap().sign(m)",
+            "self.doc.borrow().arc(a, b, c, d, e)",
+        ];
+        for c in flagged_calls {
+            flagged(&m(c));
+        }
+    }
+
+    #[test]
+    fn lost_error_cause_to_str_accepts_plural_and_ancestor_headers() {
+        for c in [
+            "headers.get(K).unwrap().to_str()",
+            "hdrs.get(K).unwrap().to_str()",
+            "parts.headers.get(K).unwrap().to_str()",
+            "res.headers()[\"x\"].to_str()",
+        ] {
+            silent(&m(c));
+        }
+        for c in ["cstr.to_str()", "parts.uri.to_str()", "heading.to_str()"] {
+            flagged(&m(c));
+        }
+    }
+
+    #[test]
+    fn lost_error_cause_tokens_split_acronyms_and_digits() {
+        assert_eq!(tokens("TX"), ["tx"]);
+        assert_eq!(tokens("HKDF_SHA256"), ["hkdf", "sha", "256"]);
+        assert_eq!(tokens("HTTPServer"), ["http", "server"]);
+        assert_eq!(tokens("tx1"), ["tx", "1"]);
+        assert_eq!(tokens("pipeline1"), ["pipeline", "1"]);
+        assert_eq!(tokens("hsmSigningKey"), ["hsm", "signing", "key"]);
+        for c in [
+            "TX.send(v)",
+            "CHANNEL.send(v)",
+            "SENDER.send(v)",
+            "tx1.send(v)",
+            "rx2.recv()",
+            "ONCE.set(v)",
+            "COND.wait(g)",
+            "cv1.wait(g)",
+            "HKDF.expand(a, b)",
+            "hk2.expand(a, b)",
+            "PIPELINE.set_state(s)",
+            "pipeline1.set_state(s)",
+            "handle1.join()",
+        ] {
+            silent(&m(c));
+        }
+        for c in [
+            "TXN.send(v)",
+            "monkey1.sign(m)",
+            "RECVR.recv()",
+            "cvs.wait(g)",
+        ] {
+            flagged(&m(c));
+        }
+    }
+
+    #[test]
+    fn lost_error_cause_literals_are_not_code() {
+        flagged("fn f() { g().map_err(|e| E::Msg('\"', \"e\")); }");
+        silent("fn f() { g().map_err(|e| E::Msg('\"', e)); }");
+        flagged("fn f() { g().map_err(|e| E::Msg(r\"C:\\\", \"e\")); }");
+        silent("fn f() { g().map_err(|e| E::Msg(r\"C:\\\", e)); }");
+        flagged("fn f<'a>() { g().map_err(|e| E::Msg(r#\"say \"e\"\"#)); }");
+        silent("fn f<'a>() { g().map_err(|e| E::Msg(r#\"x\"#, e)); }");
+        silent("fn f() { g().map_err(|e| E::Msg(format!(r#\"{e}\"#))); }");
+    }
+
+    #[test]
+    fn lost_error_cause_use_scanner_is_strict() {
+        let call = "fn f() { s.parse::<Schedule>().map_err(|_| E::X); }";
+        silent(&format!("use crate::cron::Schedule as S;\n{call}"));
+        silent(&format!("pub use crate::cron::Schedule;\n{call}"));
+        silent(&format!("use crate::cron::*;\n{call}"));
+        silent(&format!(
+            "let in_use = 1; use crate::cron::Schedule;\n{call}"
+        ));
+        silent(&format!(
+            "const G: &str = \"**/*.rs\";\nuse crate::cron::Schedule;\n{call}"
+        ));
+        flagged(&format!(
+            "const G: &str = r#\"\nuse crate::cron::Schedule;\n\"#;\n{call}"
+        ));
+        flagged(&format!(
+            "const G: &str = \"use crate::cron::Schedule;\";\n{call}"
+        ));
+        flagged(&format!("use crate::cron::other::Schedule;\n{call}"));
+        flagged(&format!("use crate::cron::{{X, other::Schedule}};\n{call}"));
+        flagged(&format!("use crate::cronx::Schedule;\n{call}"));
+        let key = "fn f() { PublicKey::from_slice(b).map_err(|_| E::X); }";
+        flagged(&format!("use secp256k1::*;\n{key}"));
+        flagged(&format!(
+            "use bitcoin::secp256k1::{{self, PublicKey}};\n{key}"
+        ));
+        silent(&format!("use p256::*;\n{key}"));
+    }
+
+    #[test]
+    fn lost_error_cause_send_excludes_ipc() {
+        flagged(&m("ipc_sender.send(v)"));
+        flagged(&m("self.ipc_tx.send(v)"));
+        silent(&m("self.tx.send(v)"));
+    }
+
+    #[test]
+    fn lost_error_cause_static_set_and_server_name_are_exempt() {
+        silent(&m("TERMINATE_CALLBACK.set(f)"));
+        silent(&m("OTEL_GLOBALS.set(g)"));
+        silent(&m("ServerName::try_from(host.to_string())"));
+        flagged(&m("Config.set(f)"));
+        flagged(&m("CONFIG.set(a, b)"));
+        flagged(&m("settings.set(f)"));
+        flagged(&m("Name::try_from(host.to_string())"));
+    }
+
+    #[test]
+    fn lost_error_cause_try_into_needs_a_fixed_size_or_primitive_target() {
+        silent("fn f() { let a = buf[..32].try_into().map_err(|_| E::X)?; }");
+        silent("fn f() { let a = buf[4..8].try_into().map_err(|_| E::X)?; }");
+        silent("fn f() { let a = buf[i..i + 4].try_into().map_err(|_| E::X)?; }");
+        silent("fn f() { let a = buf[..=7].try_into().map_err(|_| E::X)?; }");
+        flagged("fn f() { let a = buf[a..b].try_into().map_err(|_| E::X)?; }");
+        flagged("fn f() { let a = Key(x.as_slice().try_into().map_err(|_| E::X)?); }");
+        flagged("fn f() { let a = Key(x.as_bytes().try_into().map_err(|_| E::X)?); }");
+        flagged("fn f() { let a = Key(x.as_ref().try_into().map_err(|_| E::X)?); }");
+        silent("fn f() { let a: [u8; 4] = x.as_slice().try_into().map_err(|_| E::X)?; }");
+        silent("fn f() { let a: u32 = x.as_ref().try_into().map_err(|_| E::X)?; }");
+        flagged("fn f() { let a: Key = x.as_slice().try_into().map_err(|_| E::X)?; }");
+    }
+
+    #[test]
+    fn lost_error_cause_try_from_checks_the_whole_type_path() {
+        silent(&m("std::num::NonZeroU32::try_from(x)"));
+        silent(&m("core::num::NonZeroU8::try_from(x)"));
+        flagged(&m("mycrate::NonZeroU32::try_from(x)"));
+        flagged(&m("other::u8::try_from(x)"));
+        silent(&m("u8::try_from(x)"));
+    }
+
+    #[test]
+    fn lost_error_cause_v8_local_conversions_are_exempt() {
+        silent(&m("v8::Local::<v8::Object>::try_from(x)"));
+        silent("fn f() { let o: v8::Local<v8::Object> = v.try_into().map_err(|_| E::X)?; }");
+        flagged(&m("Value::<v8::Object>::try_from(x)"));
+        flagged("fn f() { let o: Object = v.try_into().map_err(|_| E::X)?; }");
+    }
+
+    #[test]
+    fn lost_error_cause_cow_echo_of_the_rejected_input_is_exempt() {
+        silent("fn f() { g().map_err(|_| Cow::Borrowed(path)); }");
+        silent("fn f() { g().map_err(|_| Cow::Owned(path.to_owned())); }");
+        flagged("fn f() { g().map_err(|_| Cow::from(path)); }");
+        flagged("fn f() { g().map_err(|_| Other::Borrowed(path)); }");
     }
 }
