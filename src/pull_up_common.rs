@@ -414,6 +414,21 @@ pub(crate) fn find_rust_trait_candidates(model: &ArchModel) -> Vec<ArchFinding> 
                 );
                 lint_blocked |= at.iter().any(|l| l.contains("no_implicit_prelude"))
                     || !trait_lints.is_subset(&at);
+                // Under `no_std`, `to_string`, `format!` and `vec!` exist only through `alloc`
+                // imports that differ per module: only call-, macro- and type-free bodies are safe.
+                let no_std = |set: &std::collections::BTreeSet<String>| {
+                    set.iter().any(|l| l.contains("no_std"))
+                };
+                lint_blocked |= (no_std(&at) || no_std(&trait_lints))
+                    && (!m.facts.called_methods.is_empty()
+                        || m.facts
+                            .invoked_macros
+                            .iter()
+                            .any(|n| !CORE_PRELUDE_MACROS.contains(&n.as_str()))
+                        || m.facts
+                            .body_mentions
+                            .iter()
+                            .any(|n| n.starts_with(|c: char| c.is_uppercase())));
             }
             if lint_blocked {
                 continue;
@@ -1351,6 +1366,24 @@ fn crate_facts(model: &ArchModel, root: &std::path::Path) -> CrateFacts {
     }
 }
 
+/// Macros `core` puts in every crate's prelude, `no_std` or not (`format!`, `vec!` and `println!`
+/// are not among them).
+const CORE_PRELUDE_MACROS: &[&str] = &[
+    "assert",
+    "assert_eq",
+    "assert_ne",
+    "debug_assert",
+    "debug_assert_eq",
+    "debug_assert_ne",
+    "matches",
+    "panic",
+    "unreachable",
+    "unimplemented",
+    "todo",
+    "concat",
+    "stringify",
+];
+
 /// The lint-level attributes in effect at an item: the crate root's, every ancestor module's
 /// (inner and outer, in the file that declares it), the item file's own and its inline
 /// modules', and `extra` (the item's and its impl's outer attributes).
@@ -1468,12 +1501,12 @@ fn group_is_pullable(
             m.as_str(),
             "line" | "column" | "file" | "module_path" | "dbg"
         )
-    }) || first
-        .facts
-        .body_mentions
-        .iter()
-        .any(|n| matches!(n.as_str(), "type_name_of_val" | "type_name"))
-    {
+    }) || first.facts.body_mentions.iter().any(|n| {
+        matches!(
+            n.as_str(),
+            "type_name_of_val" | "type_name" | "Location" | "caller"
+        )
+    }) {
         return false;
     }
     let tags: Vec<Option<String>> = members

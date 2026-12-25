@@ -218,8 +218,11 @@ fn has_inner_allow(body: Node, src: &str) -> bool {
 /// `no_implicit_prelude`, normalized to `#[..]`.
 fn lint_attr_text(t: &str) -> Option<String> {
     let c: String = t.split_whitespace().collect();
-    (c.contains("deny(") || c.contains("forbid(") || c.contains("no_implicit_prelude"))
-        .then(|| c.replacen("#!", "#", 1))
+    (c.contains("deny(")
+        || c.contains("forbid(")
+        || c.contains("no_implicit_prelude")
+        || c.contains("no_std"))
+    .then(|| c.replacen("#!", "#", 1))
 }
 
 fn lint_attrs_above(node: Node, src: &str) -> BTreeSet<String> {
@@ -1252,6 +1255,7 @@ fn method_facts(
             && (params.contains(name) || top_lets.iter().any(|(n, end)| n == name && *end <= pos))
     };
     let mut callees: HashSet<String> = HashSet::new();
+    let mut nested_fn = false;
 
     let mut sig_leaves = Vec::new();
     {
@@ -1409,6 +1413,7 @@ fn method_facts(
                     members_used.insert(text(f, src).to_string());
                 }
             }
+            RustKind::FunctionItem => nested_fn = true,
             RustKind::TokenTree => {
                 for name in format_captures(n, src) {
                     mentions.insert(name.clone());
@@ -1446,7 +1451,8 @@ fn method_facts(
     }
     let casts_fn_pointer = body_leaves
         .windows(2)
-        .any(|w| text(w[0], src) == "as" && text(w[1], src) == "fn");
+        .any(|w| text(w[0], src) == "as" && text(w[1], src) == "fn")
+        || nested_fn;
     let local_name_uses: BTreeSet<String> = body_leaves
         .iter()
         .filter(|l| RustKind::of(**l) == RustKind::Identifier && locals.contains(text(**l, src)))

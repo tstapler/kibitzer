@@ -97,8 +97,10 @@ would not compile or would change behavior.
 | The impl's signature text differs from the trait's declaration (a renamed or underscore parameter, `mut n`, a pattern parameter, differing generic or lifetime names, `where` versus inline bounds) | The default body takes the trait's parameter names and generics: `fn run(&self, count: u32)` in the trait and `n` in the body is E0425. Compared token by token with whitespace removed; an extra trailing `where` clause on the trait is accepted. |
 | The impl, its method, or an enclosing module carries `#[allow(..)]`/`#[expect(..)]`, and a `deny`/`forbid` is written in the manifest (`[lints]`) or in any file of the package (a coarse approximation: it is treated as crate-wide, so it over-skips) | The lint attribute is lost when the body moves into the trait, so a denied lint (`unused_variables`, `deprecated`, `unsafe_code`) fails the build. A crate with no deny, or an impl with no allow, still fires. A `cfg_attr(.., deny(..))` at the root also counts. |
 | A `deny(..)`/`forbid(..)` in effect at the trait (crate root, every ancestor `mod` declaration and file, the trait's own module and the trait item, including `#![forbid(unsafe_code)]` inside `pub mod t { .. }` and `cfg_attr`) that is not also in effect at every impl | A default method is checked under the trait's levels: `unsafe { .. }`, an unused variable or an unused `Result` that passes at the impl fails at the trait. Only the lint levels written in source are compared; `RUSTFLAGS` and CI `-D warnings` are not read. |
-| An impl or an impl method carries an attribute other than `#[inline]`, `#[inline(always)]`, `#[must_use]`, `#[doc]`, `#[cfg]`, `#[allow]`, `#[expect]` (`#[track_caller]`, `#[cfg_attr(.., track_caller)]`, `#[tracing::instrument]`, `#[mycrate::hook]`) | The attribute changes behavior (panic locations, spans, wrappers) and would be lost or applied to every implementor. The finding text tells the author to carry `#[inline]`/`#[must_use]` over. |
+| An impl or an impl method carries an attribute other than any `#[inline(..)]` form (`#[inline]`, `#[inline(always)]`, `#[inline(never)]`), `#[must_use]`, `#[doc]`, `#[cfg]`, `#[allow]`, `#[expect]` (`#[track_caller]`, `#[cfg_attr(.., track_caller)]`, `#[tracing::instrument]`, `#[mycrate::hook]`) | The attribute changes behavior (panic locations, spans, wrappers) and would be lost or applied to every implementor. The finding text tells the author to carry `#[inline]`/`#[must_use]` over. |
 | `#![no_implicit_prelude]` on the trait's module, an impl's module or any ancestor | Prelude names resolve differently across the moved body. |
+| `no_std` in the crate root's attribute chain (`#![no_std]`, `#![cfg_attr(<any condition>, no_std)]`) or in an impl module's chain, and the body has any method call, any macro outside `core`'s prelude (`assert*`, `debug_assert*`, `matches`, `panic`, `unreachable`, `unimplemented`, `todo`, `concat`, `stringify`) or any capitalized name (`m.to_string()`, `format!(..)`, `String::new()`); the core-macro exemption keeps the cranelift `page_size_align_log2` finding (a `debug_assert_eq!` and a literal in a `no_std` crate) | In a `no_std` crate `to_string`, `format!`, `vec!` and `String` exist only through per-module `use alloc::..` imports, which the check cannot attribute to a call; moved to the trait's module the call is E0599 or "cannot find macro". Coarse by design, no name matching. Recall cost: under `no_std` only bodies of literals, operators, keywords, parameters, `let`s and core prelude macros fire. A std crate, a feature-gated std crate without `no_std`, and the wasmtime `write_gc_ref` shape (std-only impls) are unaffected. |
+| Body mentions `Location` or `caller` (`std::panic::Location::caller().line()`), or declares a nested `fn` item (cast or called) | `Location::caller()` reports where the code is written, like `line!`; a nested `fn` has a code address and a name that move with the body. |
 | Body invokes `line!`, `column!`, `file!` or `module_path!`, or mentions `type_name`/`type_name_of_val` | These report where the code is written; the moved body reports the trait's position or type. No compile error, different output. Recall cost: a body whose impls and trait share one file and module is skipped too. |
 | Files with an `@generated` / `Code generated` header or under a `generated/` directory (below the scanned root only: a checkout that itself lives under `generated/` or `linux/` is ordinary) | fearless_simd `src/generated/*.rs` made 51 of the 55 registry hits. |
 
@@ -277,5 +279,21 @@ a `log::warn!` stub whose signatures also differ through `Self::SourceSurface`) 
      only (std-only impls in a feature-gated module still fire).
    - Known gaps: panic locations observed through hooks or `catch_unwind`; `RUSTFLAGS`/CI
      `-D warnings`; lint levels set by `--cap-lints` or in `.cargo/config.toml`.
-9. **Cost**: the check was unscoped and built the whole model even with no Rust (62 s on
+9. **Round 8: `no_std` and location probes** (an independent reviewer's 567 pairs against be2940c,
+   clean apart from one class and one probe).
+   - Defects: `#![no_std]` / `#![cfg_attr(.., no_std)]` was never read, so an `alloc::` import
+     was treated as an unknown external crate whose methods are prelude-only, and `to_string`,
+     `format!` or a prelude glob (`use crate::prelude::*;` re-exporting `alloc::..`) broke the
+     moved body (8 pairs fired and broke, E0599 / "cannot find macro"). `Location::caller().line()`
+     fired and printed different lines after the move.
+   - Fix: `no_std` is collected with the lint chain; see the table rows. `Location`/`caller` join
+     the `line!`/`file!` skip list; any nested `fn` item is silent.
+   - Results (kib-r8): the reviewer's 9 fired-and-broke pairs (8 `no_std`, 1 `Location`) are now
+     silent; rv8 f1-f14 (624): 221 fire, 0 break; with edition/strictness variants (2,262): 641 fire,
+     0 break. rv7: 51 fire, 1 break (x16). rv6: 128 fire, 2 break (x21, x22). rv5: 80 fire
+     (one fewer than round 7, a nested `fn`), 0 break. Round-4 set: 62 fire, 0 bad. Corpus and
+     registry: 1 finding, cranelift `page_size_align_log2`.
+   - A first cut that treated every macro as unsafe under `no_std` silenced that cranelift finding
+     (`debug_assert_eq!` is in `core`'s prelude); the core prelude macros are now exempt.
+10. **Cost**: the check was unscoped and built the whole model even with no Rust (62 s on
    kubernetes). With `scope = ["**/*.rs"]` the run short-circuits through `no_file_in_scope`.

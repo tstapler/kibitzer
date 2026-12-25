@@ -1861,6 +1861,52 @@ mod rust_tests {
     }
 
     #[test]
+    fn pull_up_method_rust_is_silent_for_calls_and_macros_under_no_std() {
+        let call = "        let m = 1u32 + 1;\n        m.to_string()\n";
+        let mac = "        let m = 1u32 + 1;\n        format!(\"{}\", m)\n";
+        let uses = "use alloc::string::{String, ToString};\nuse alloc::format;\n";
+        for head in [
+            "#![no_std]\nextern crate alloc;\n",
+            "#![cfg_attr(not(feature = \"std\"), no_std)]\nextern crate alloc;\n",
+        ] {
+            for body in [call, mac] {
+                let found = run(&format!("{head}{}", split_modules("", uses, body)));
+                assert!(found.is_empty(), "{head}{body}: {found:?}");
+            }
+        }
+        let inner = format!(
+            "{}{SHAPE}",
+            modules("", uses, call).replace("pub mod b {", "pub mod b {\n#![no_std]")
+        );
+        assert!(run(&inner).is_empty(), "no_std on one impl module");
+        let plain = "        let m = 1u32 + 1;\n        m + 1\n";
+        let src = format!(
+            "#![no_std]\n{}",
+            split_modules("", "", plain).replace("String", "u32")
+        );
+        assert_eq!(
+            run(&src).len(),
+            1,
+            "no_std with literals and operators only"
+        );
+        assert_eq!(
+            run(&split_modules("", uses, call)).len(),
+            1,
+            "std crate: unchanged"
+        );
+    }
+
+    #[test]
+    fn pull_up_method_rust_is_silent_for_location_probes_and_nested_fns() {
+        let loc = "        let m = 1u32 + 1;\n        let l = std::panic::Location::caller().line();\n        format!(\"{m}{l}\")\n";
+        let found = run(&split_modules("", "", loc));
+        assert!(found.is_empty(), "{found:?}");
+        let nested = "        fn loc() -> u32 { 1 }\n        let m = 1u32 + 1;\n        (loc as usize + m as usize).to_string()\n";
+        assert!(run(&split_modules("", "", nested)).is_empty(), "nested fn");
+        assert_eq!(run(&split_modules("", "", PLAIN)).len(), 1, "neighbour");
+    }
+
+    #[test]
     fn pull_up_method_rust_is_silent_for_dbg_and_function_pointer_casts() {
         let dbg = "        let m = 1u32 + 1;\n        dbg!(m);\n        m.to_string()\n";
         assert!(
