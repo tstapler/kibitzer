@@ -273,6 +273,36 @@ header (Go-style marker only; other languages' generated-file headers aren't rec
 Known remaining false-positive shape: a `return` of one call with many nested-call
 arguments (e.g. a multi-argument factory call) can still reach the threshold.
 
+### Go precision exemptions
+
+Backed by the 32-finding-per-rule double-labeled PPV samples (`docs/ppv-results.md` on `feat/ppv-labeling`;
+rule counts below are findings where both labelers said false positive). Go only.
+
+- **`decompose-conditional`**: skipped in `_test.go` files (10 of 10 test-file findings in the labeled sample were
+  false positive or needs-discussion, 0 true positive by either labeler) and for a flat run of one
+  operator with no call in it (`a || !b || c ...`; a list of facts, not nested logic). A run that has
+  calls (`create_table.go`: six method-call terms, labeled true positive by both) and any condition
+  mixing `&&` with `||` still fire.
+- **`long-function`**: a body is measured without the lines strictly inside outermost call-free
+  composite literals (table-test cases, fixtures; a literal that contains a call is not subtracted itself,
+  but its call-free inner literals are). The exemption applies only when those literal lines are at least
+  half the body and the remaining lines fit within 40; without the half-body guard, a few small literals
+  pulled 42-45 line functions of real logic under the limit.
+- **`replace-magic-literal`**: a Go rune literal (`'['`) and a one-character string written as an escape
+  (`"\n"`) are exempt, extending the existing one-character-string rule.
+
+Backtest (per-file `check native syntax-rules` over prometheus, vault, consul, nomad, raft; 30k Go files;
+new build vs a build of `master`; 0 findings added, 1,284 removed): `decompose-conditional` 48 -> 37,
+`long-function` 15,165 -> 13,977 (-7.8%), `replace-magic-literal` 2,846 -> 2,761. An earlier version
+without the half-body guard removed 15.8% of `long-function` findings; a reviewer reading 16 of those found
+5 were real logic in 42-45 line functions, which is why the guard exists. Smell injection (`scripts/inject-smells.py`, seed 1, 40 per repo, etcd/consul/nomad/prometheus/vault, final build): `long-function` 164/164, `decompose-conditional` 190/190, `replace-magic-literal` 188/188, `noop` 0/191. The earlier kubernetes/etcd/helm/terraform backtest (74 -> 29, 26,284 -> 22,159, 3,710 -> 3,579) predates the guard.
+
+Declined, with the evidence: generated-file skipping for `long-function` (1 labeled example, below the
+3-example bar); recognizing `testing.go` and `mock/` as test code (2 + 1 examples in two different
+patterns, and `is_test_file` is shared with four other checks); a table-driven carve-out when entries
+contain calls or closures (`key_index_test.go`, `main_test.go`: the data is real but so is the logic
+risk).
+
 ## Wiring into `.kibitzer/inspect.json`
 
 ```json
