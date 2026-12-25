@@ -1,0 +1,9 @@
+{
+  "checker": "java-lost-exception-cause",
+  "mode": "native",
+  "target": "PluginRegistry.java",
+  "smell": "Lost Exception Cause",
+  "expect": "quiet",
+  "twin_of": "java-lost-exception-cause__exception-handling__05",
+  "why": "Caught exception is passed as the cause of the new exception."
+}
