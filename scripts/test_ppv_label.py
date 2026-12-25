@@ -38,6 +38,17 @@ class FunctionContext(unittest.TestCase):
     def test_multiline_signature_is_not_cut_short(self):
         self.assertEqual(ppv.function_span(GO.splitlines(), 10), (10, 15))
 
+    def test_one_line_function_does_not_swallow_the_next_lines(self):
+        text = ["package p", "func one() { return }", "var y = 2", "var z = 3"]
+        self.assertEqual(ppv.function_span(text, 2), (2, 2))
+        self.assertIsNone(ppv.function_span(text, 3))
+
+    def test_line_past_end_of_file_yields_no_excerpt(self):
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "x.go").write_text("package p\n")
+            lines, ctx = ppv.excerpt(d, "x.go", 99)
+        self.assertEqual((lines, ctx["kind"]), ([], "missing"))
+
     def test_no_function_falls_back_to_window(self):
         with tempfile.TemporaryDirectory() as d:
             (Path(d) / "x.txt").write_text("\n".join(f"l{k}" for k in range(300)))
@@ -104,6 +115,19 @@ class Scoring(unittest.TestCase):
         row = ppv.score_rule_v2("r", self.ids, [a, b], {})
         self.assertEqual((row["cannot_judge"], row["match"]["disputed"]), (6, 6))
 
+    def test_cannot_judge_is_not_a_definite_not_useful(self):
+        a = self.labels([lab("r-001", "yes", "no")])
+        b = self.labels([lab("r-001", "cannot_judge", reason="callers not visible")])
+        row = ppv.score_rule_v2("r", ["r-001"], [a, b], {})
+        self.assertEqual(row["useful"], {"yes": 0, "no": 0, "disputed": 1})
+
+    def test_gold_only_packet_scores_without_crashing(self):
+        ids = ["r-001", "r-002"]
+        key = {"r-001": {"gold": {"match": "yes", "actionable": "yes"}}, "r-002": {"gold": {"match": "no"}}}
+        a = self.labels([lab("r-001", "yes", "yes"), lab("r-002", "no")])
+        row = ppv.score_rule_v2("r", ids, [a, a], key)
+        self.assertEqual((row["n"], row["not_match_axis"]["status"]), (0, "NO_DATA"))
+
     def test_cannot_judge_requires_reason(self):
         with self.assertRaises(SystemExit):
             ppv.label_class({"id": "x", "match": "cannot_judge", "reason": " "}, "t")
@@ -138,6 +162,15 @@ class EndToEnd(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 ppv.main(["score", "--dir", t, "--labelers", "A", "B"])
 
+    def test_empty_label_list_is_reported_as_empty(self):
+        with tempfile.TemporaryDirectory() as t:
+            d = Path(t) / "labels-A"
+            d.mkdir()
+            (d / "r.json").write_text("[]")
+            with self.assertRaises(SystemExit) as cm:
+                ppv.load_labels(d, "r", ["r-001"])
+        self.assertIn("empty", str(cm.exception))
+
     def test_gold_is_seeded_and_hidden_in_packet(self):
         with tempfile.TemporaryDirectory() as t:
             root = Path(t)
@@ -161,6 +194,8 @@ class EndToEnd(unittest.TestCase):
             key = json.loads((root / "out/key/r.json").read_text())
             self.assertEqual(len(packet["findings"]), 1)
             self.assertNotIn("gold", json.dumps(packet["findings"]))
+            self.assertNotIn("synthetic", json.dumps(packet["findings"]))
+            self.assertRegex(packet["findings"][0]["repo_dir"], r"/src/r\d+$")
             self.assertEqual(key["r-001"]["gold"]["match"], "no")
             self.assertEqual(packet["findings"][0]["code"][0].split()[2], "func")  # [">", "7", "func", ...]
 

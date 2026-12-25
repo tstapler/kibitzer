@@ -107,7 +107,10 @@ def function_span(text, line):
         return None
     base = _indent(text[start - 1])
     end = start
-    opened = text[start - 1].rstrip().endswith(("{", ":"))
+    first = text[start - 1].rstrip()
+    if "{" in first and first.endswith("}") and first.count("{") == first.count("}"):
+        return (start, start) if start >= line else None  # one-line function
+    opened = first.endswith(("{", ":"))
     for k in range(start + 1, len(text) + 1):
         row = text[k - 1]
         if not row.strip():
@@ -130,6 +133,8 @@ def excerpt(repo_dir, rel_file, line):
     tell a complete function from a truncated one.
     """
     text = (Path(repo_dir) / rel_file).read_text(errors="replace").split("\n")
+    if line > len(text):
+        return [], {"kind": "missing", "start": line, "end": line, "truncated": False}
     span = function_span(text, line)
     if span:
         lo, hi = span
@@ -212,6 +217,21 @@ def cmd_sample(args):
     out = Path(args.out)
     (out / "packets").mkdir(parents=True, exist_ok=True)
     (out / "key").mkdir(exist_ok=True)
+    links = {}
+
+    def neutral(path):
+        """A numbered symlink standing in for a repo path, so a packet does not show whether a finding
+        came from a real checkout or a gold fixture."""
+        path = Path(path).resolve()
+        if path not in links:
+            link = out / "src" / f"r{len(links) + 1}"
+            link.parent.mkdir(exist_ok=True)
+            if link.is_symlink():
+                link.unlink()
+            link.symlink_to(path)
+            links[path] = link
+        return links[path]
+
     for rule in rules:
         definition = rule_definition(args.docs, rule)
         if definition is None:
@@ -220,11 +240,11 @@ def cmd_sample(args):
         chosen = pick(remaining, args.per_rule, args.seed, rule)
         entries = [(f, repos[f["repo"]], None) for f in chosen]
         entries += [(f, repos[f["repo"]], {"match": m, "source": "triage"}) for f, m in gold_found]
-        gold_repo = out / "synthetic-src"  # neutral name: the path is visible to labelers
+        gold_repo = out / "src-gold"
         for g in (g for g in gold_items if g["rule"] == rule):
             target = gold_repo / g["file"]
             target.parent.mkdir(parents=True, exist_ok=True)
-            pad = "\n" * (g["line"] - 1)
+            pad = (f"package {Path(g['file']).parent.name}\n" + "\n" * (g["line"] - 2)) if g["line"] > 1 else ""
             target.write_text(pad + g["code"].rstrip("\n") + "\n")
             entries.append(({"repo": "gold", "file": g["file"], "line": g["line"], "message": g["message"]},
                             gold_repo, {"match": g["match"], "actionable": g.get("actionable"), "source": "synthetic"}))
@@ -233,7 +253,10 @@ def cmd_sample(args):
         for k, (f, repo_dir, gold) in enumerate(entries, 1):
             pid = f"{rule}-{k:03d}"
             lines, context = excerpt(repo_dir, f["file"], f["line"])
-            packets.append({"id": pid, "repo_dir": str(repo_dir), "file": f["file"], "line": f["line"],
+            if not lines:
+                print(f"warning: {f['file']}:{f['line']} is past the end of the file; skipped", file=sys.stderr)
+                continue
+            packets.append({"id": pid, "repo_dir": str(neutral(repo_dir)), "file": f["file"], "line": f["line"],
                             "message": f["message"], "context": context, "code": lines})
             key[pid] = {"repo": f["repo"], "file": f["file"], "line": f["line"],
                         "commit": triage.commit_sha(repo_dir) if gold is None or gold["source"] == "triage" else None}
@@ -310,6 +333,8 @@ def load_labels(directory, rule, ids):
                 sys.exit(f"{path}: bad verdict {item.get('verdict')!r} for {item['id']}")
             labels[item["id"]] = item["verdict"]
             versions.add(1)
+    if not versions:
+        sys.exit(f"{path}: empty label list")
     if len(versions) != 1:
         sys.exit(f"{path}: mixes v1 verdicts and v2 match/actionable labels")
     if set(labels) != set(ids):
@@ -348,6 +373,9 @@ def axis(sure_fail, disputed, n):
     """Strict/lenient failure bounds for one question. A disputed item (labelers split, or one could
     not judge) is a failure under strict and a non-failure under lenient; the verdict is decisive only
     if both readings agree."""
+    if not n:
+        return {"fail": 0, "disputed": 0, "strict_upper": 0.0, "lenient_upper": 0.0, "lenient_lower": 0.0,
+                "status": "NO_DATA", "n_needed": None}
     strict_k, lenient_k = sure_fail + disputed, sure_fail
     strict_up = triage.wilson_upper(strict_k, n)
     lenient_lo = wilson_lower(lenient_k, n)
@@ -376,7 +404,7 @@ def score_rule_v2(rule, ids, labelers, key):
     m_yes = sum(both(i, is_match) for i in real)
     m_no = sum(both(i, lambda c: c == "not_match") for i in real)
     u_yes = sum(both(i, is_useful) for i in real)
-    u_no = sum(none(i, is_useful) for i in real)
+    u_no = sum(all(lab[i] in ("low_value", "not_match") for lab in labelers) for i in real)  # a definite "no", not a cannot_judge
     row = {"rule": rule, "n": n, "protocol": 2,
            "match": {"yes": m_yes, "no": m_no, "disputed": n - m_yes - m_no},
            "useful": {"yes": u_yes, "no": u_no, "disputed": n - u_yes - u_no},

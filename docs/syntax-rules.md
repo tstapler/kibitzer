@@ -275,7 +275,7 @@ arguments (e.g. a multi-argument factory call) can still reach the threshold.
 
 ### Go precision exemptions
 
-Backed by the 32-finding-per-rule double-labeled PPV samples (`docs/ppv-results.md` on `feat/ppv-labeling`;
+Backed by the 32-finding-per-rule double-labeled PPV samples (`docs/ppv-results.md`;
 rule counts below are findings where both labelers said false positive). Go only.
 
 - **`decompose-conditional`**: skipped in `_test.go` files (10 of 10 test-file findings in the labeled sample were
