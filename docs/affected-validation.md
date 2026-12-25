@@ -206,8 +206,13 @@ package set and can print an empty set. Not covered, and not widened by PR #248:
 - Any file under a `vendor/` path other than Rust sources and Cargo manifests (`.rs`, `Cargo.toml`,
   `Cargo.lock`, `.cargo-checksum.json`) bails to `__ALL__` when Go is in scope: a sound over-report, since the
   importing packages are not modelled. `.rs` and Cargo files inside a Go vendor dependency stay ignored.
-- A `#[path]`-loaded or `[lib]`/`[[bin]] path` root not named `lib.rs`/`main.rs`/`mod.rs` owns only the files its own
-  `mod x;` declarations resolve to; an unreadable one falls back to its whole directory.
+- A `#[path]`-loaded or `[lib]`/`[[bin]] path` root not named `lib.rs`/`main.rs`/`mod.rs` is owned by the loading crate
+  together with its `mod x;` children (`<dir>/x.rs`, `<dir>/x/**`) and, transitively, the targets of its own and its
+  children's `#[path]`, `cfg_attr(.., path = ..)`, `include!`, `include_str!` and `include_bytes!` refs; it does not own
+  the rest of its directory. A candidate path that does not exist is dropped when another candidate does. A root named
+  `lib.rs`/`main.rs`/`mod.rs`, or one that cannot be read, keeps its whole directory (never the repo root: a root-level
+  one makes the crate opaque instead). A `#[path]` inside an inline `mod` is resolved below the inline directories as
+  well as relative to the file, and marks the crate opaque.
 - A `build.rs` `cargo:rerun-if-changed=` pointing into a nested crate's data file does not seed the crate that owns the
   `build.rs` (only the nested crate). Not fixed.
 - `//go:generate` inputs (a changed template or schema the generator reads): not a `.go` file, so the set is empty.

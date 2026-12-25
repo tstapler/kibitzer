@@ -402,9 +402,10 @@ directories) did not move any corpus output; the new behaviours rest on the fixt
 `tests/affected_cli.rs`. A first round-6 draft that made any `path = <expr>` after a comma opaque did change ripgrep
 output (16 commits gained `grep` and `grep-printer`, from `write!(.., path = p.display())`); it was narrowed before landing.
 
-Round 8 (`e425d42` before, `132e931` after; same method): kibitzer 120 non-merge commits, 0 differences, 3 / 3
-`__ALL__`; ripgrep 60 commits, 0 differences, 22 / 22 `__ALL__`. The narrower `#[path]` ownership rests on the
-fixtures in `tests/affected_cli.rs`.
+Rounds 8 and 9 (`e425d42` before, round-9 head `HEADSHA` after; same method): kibitzer 120 non-merge commits, 0
+differences, 3 / 3 `__ALL__`; ripgrep 60 commits, 0 differences, 22 / 22 `__ALL__`. Neither corpus uses `#[path]`, so
+this shows no regression only for the code paths it can reach; the `#[path]` ownership (module children, transitive
+refs, in-crate paths, loaded files outside any crate) is covered by the CLI tests in `tests/affected_cli.rs`.
 
 Every difference is one of the earlier explained ones, so the round-2 changes did not move any corpus
 output: kibitzer `7f6208e` (fixture `go.mod` no longer fires the glob); ripgrep `fuzz` in the 3 commits

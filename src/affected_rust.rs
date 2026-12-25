@@ -599,8 +599,7 @@ fn collect_source_refs(repo_root: &Path, crates: &mut [CrateDir]) {
         crates[idx].manifest.opaque_includes |= refs.opaque;
         let own_dir = crates[idx].dir.clone();
         for (lit, wide) in refs.literals {
-            for base in [&file_dir, &own_dir] {
-                let target = join_normalized(base, lit.trim_start_matches('/'));
+            for target in candidates(repo_root, &file_dir, &own_dir, &lit) {
                 // A target inside a nested crate's directory is another crate's file.
                 if !same_crate(&dirs, &own_dir, &target) {
                     crates[idx].manifest.source_refs.push((target, wide));
@@ -609,48 +608,164 @@ fn collect_source_refs(repo_root: &Path, crates: &mut [CrateDir]) {
         }
     }
     for krate in crates.iter_mut() {
-        narrow_module_roots(repo_root, krate);
+        follow_loaded_files(repo_root, &dirs, krate);
     }
 }
 
-/// A crate-root or `#[path]`-loaded file that is not named `lib.rs`/`main.rs`/`mod.rs` owns only
-/// what its own `mod x;` declarations resolve to (`<dir>/x.rs`, `<dir>/x/`), not the rest of its
-/// directory. Replaces the whole-directory claim on such a root; an unreadable root keeps it.
-fn narrow_module_roots(repo_root: &Path, krate: &mut CrateDir) {
-    let own = krate.dir.clone();
-    let expand = |target: &Path| -> Option<Vec<(PathBuf, bool)>> {
-        let stem = target.file_stem().and_then(|s| s.to_str()).unwrap_or("");
-        if matches!(stem, "lib" | "main" | "mod") {
-            return None;
-        }
-        let bytes = std::fs::read(repo_root.join(target)).ok()?;
-        let dir = target.parent().unwrap_or(Path::new(""));
-        let mut owned = vec![(target.to_path_buf(), false)];
-        for chain in crate::affected_rust_refs::module_decls(&String::from_utf8_lossy(&bytes)) {
-            let (last, parents) = chain.split_last()?;
-            let mut base = dir.to_path_buf();
-            base.extend(parents);
-            owned.push((base.join(format!("{last}.rs")), false));
-            owned.push((base.join(last).join("mod.rs"), true));
-        }
-        Some(owned)
+/// One file a crate loads from outside its own directory, with the directory its `mod x;`
+/// children resolve against (`None`: not a module file, e.g. an `include!`d fragment).
+struct Loaded {
+    path: PathBuf,
+    wide: bool,
+    mod_dir: Option<PathBuf>,
+}
+
+#[derive(Default)]
+struct LoadState {
+    seen: std::collections::HashSet<(PathBuf, bool)>,
+    queue: Vec<Loaded>,
+    out: Vec<(PathBuf, bool)>,
+    opaque: bool,
+}
+
+/// Candidate targets of a literal: against the file's directory and the crate's. rustc reads only
+/// the one that exists, so existing candidates win; when none exists (a deleted file) all are kept.
+fn candidates(repo_root: &Path, file_dir: &Path, own: &Path, lit: &str) -> Vec<PathBuf> {
+    let lit = lit.trim_start_matches('/');
+    let all = [join_normalized(file_dir, lit), join_normalized(own, lit)];
+    let existing: Vec<PathBuf> = all
+        .iter()
+        .filter(|c| repo_root.join(c).exists())
+        .cloned()
+        .collect();
+    if existing.is_empty() {
+        all.to_vec()
+    } else {
+        existing
+    }
+}
+
+/// Reads a file the crate loads from outside its directory: records what it owns, queues the
+/// targets of its own `#[path]`/`include!` refs and its `mod x;` children. Returns whether a wide
+/// (`#[path]`-style) root was narrowed to its declared children.
+fn load_file(
+    repo_root: &Path,
+    dirs: &[PathBuf],
+    own: &Path,
+    item: Loaded,
+    st: &mut LoadState,
+) -> bool {
+    let Loaded {
+        path,
+        wide,
+        mod_dir,
+    } = item;
+    if !st.seen.insert((path.clone(), wide)) {
+        return false;
+    }
+    let bytes = if is_rust_source(&path) {
+        std::fs::read(repo_root.join(&path)).ok()
+    } else {
+        None
     };
-    let mut extra = Vec::new();
-    for (path, wide) in &mut krate.manifest.target_paths {
-        if *wide && let Some(owned) = expand(&join_normalized(&own, path)) {
-            extra.extend(owned);
-            *wide = false;
+    let dir = path.parent().unwrap_or(Path::new("")).to_path_buf();
+    let Some(bytes) = bytes else {
+        // Unreadable: a wide root keeps its directory, which must not be the whole repo.
+        if wide && dir.as_os_str().is_empty() {
+            st.opaque = true;
+        }
+        st.out.push((path, wide));
+        return false;
+    };
+    let text = String::from_utf8_lossy(&bytes);
+    let refs = crate::affected_rust_refs::scan(&text);
+    st.opaque |= refs.opaque;
+    for (lit, w) in refs.literals {
+        for t in candidates(repo_root, &dir, own, &lit) {
+            if !same_crate(dirs, own, &t) {
+                st.queue.push(Loaded {
+                    mod_dir: (w && is_rust_source(&t))
+                        .then(|| t.parent().unwrap_or(Path::new("")).to_path_buf()),
+                    path: t,
+                    wide: w,
+                });
+            }
         }
     }
-    let mut kept = Vec::new();
-    for (target, wide) in std::mem::take(&mut krate.manifest.source_refs) {
-        match wide.then(|| expand(&target)).flatten() {
-            Some(owned) => extra.extend(owned),
-            None => kept.push((target, wide)),
+    let stem = path.file_stem().and_then(|x| x.to_str()).unwrap_or("");
+    let dir_root = matches!(stem, "lib" | "main" | "mod");
+    let narrowed = wide && !dir_root;
+    if wide && dir_root && dir.as_os_str().is_empty() {
+        st.opaque = true;
+    }
+    st.out.push((path.clone(), wide && !narrowed));
+    if let Some(base_dir) = mod_dir {
+        for chain in crate::affected_rust_refs::module_decls(&text) {
+            let Some((last, parents)) = chain.split_last() else {
+                continue;
+            };
+            let mut base = base_dir.clone();
+            base.extend(parents);
+            let child_dir = base.join(last);
+            for (child, child_wide) in [
+                (base.join(format!("{last}.rs")), false),
+                (child_dir.join("mod.rs"), true),
+            ] {
+                if child_wide && narrowed {
+                    st.out.push((child.clone(), true));
+                }
+                st.queue.push(Loaded {
+                    path: child,
+                    wide: false,
+                    mod_dir: Some(child_dir.clone()),
+                });
+            }
         }
     }
-    kept.extend(extra);
-    krate.manifest.source_refs = kept;
+    narrowed
+}
+
+/// Follows every file the crate loads from outside its directory (`#[path]`, `[lib]`/`[[bin]]`
+/// paths, `include!`), transitively: a loaded `#[path]` root that is not `lib.rs`/`main.rs`/
+/// `mod.rs` owns its `mod x;` children (not its directory), and each loaded file's own path and
+/// include targets belong to the crate too. A root that cannot be read keeps its directory.
+fn follow_loaded_files(repo_root: &Path, dirs: &[PathBuf], krate: &mut CrateDir) {
+    let own = krate.dir.clone();
+    let mut st = LoadState::default();
+    let mut narrowed_paths = Vec::new();
+    for (i, (path, wide)) in krate.manifest.target_paths.iter().enumerate() {
+        if *wide {
+            let target = join_normalized(&own, path);
+            let item = Loaded {
+                mod_dir: is_rust_source(&target)
+                    .then(|| target.parent().unwrap_or(Path::new("")).to_path_buf()),
+                path: target,
+                wide: true,
+            };
+            if load_file(repo_root, dirs, &own, item, &mut st) {
+                narrowed_paths.push(i);
+            }
+        }
+    }
+    for i in narrowed_paths {
+        krate.manifest.target_paths[i].1 = false;
+    }
+    let mut pending: Vec<Loaded> = std::mem::take(&mut krate.manifest.source_refs)
+        .into_iter()
+        .map(|(path, wide)| Loaded {
+            mod_dir: (wide && is_rust_source(&path))
+                .then(|| path.parent().unwrap_or(Path::new("")).to_path_buf()),
+            path,
+            wide,
+        })
+        .collect();
+    loop {
+        pending.append(&mut st.queue);
+        let Some(item) = pending.pop() else { break };
+        load_file(repo_root, dirs, &own, item, &mut st);
+    }
+    krate.manifest.opaque_includes |= st.opaque;
+    krate.manifest.source_refs = st.out;
 }
 
 /// `.rs` files that may reference another file by path: a `git grep` prefilter, falling back to
@@ -841,7 +956,8 @@ fn workspace_members(all: Vec<CrateDir>) -> Vec<CrateDir> {
 /// `mod.rs` (or one whose declarations could not be read, see [`narrow_module_roots`]): the whole
 /// directory.
 fn owns_module_tree(root: &Path, path: &Path) -> bool {
-    root.parent().is_some_and(|dir| path.starts_with(dir))
+    root.parent()
+        .is_some_and(|dir| !dir.as_os_str().is_empty() && path.starts_with(dir))
 }
 
 /// Crates that own `path` without it sitting in their directory: through a `[lib]`/`[[bin]]`

@@ -1548,3 +1548,86 @@ fn affected_cli_a_path_loaded_file_owns_only_its_declared_children() {
     let (code, stdout) = repo.run_affected_env(&base, "rust", &[]);
     assert_eq!((code, stdout.as_str()), (0, "b\n"), "nested crate");
 }
+
+fn edit_prints(repo: &TempRepo, base: &str, rel: &str, expect: &str) {
+    let original = std::fs::read_to_string(repo.dir.join(rel)).unwrap();
+    repo.write(rel, &format!("{original}// edit\n"));
+    let (code, stdout) = repo.run_affected_env(base, "rust", &[]);
+    assert_eq!((code, stdout.as_str()), (0, expect), "{rel}");
+    repo.write(rel, &original);
+}
+
+#[test]
+fn affected_cli_a_path_loaded_files_own_refs_belong_to_the_loading_crate() {
+    let repo = TempRepo::new("loaded-file-refs");
+    independent_members(&repo, &["a", "b"]);
+    repo.write("a/src/lib.rs", "#[path = \"../../b/foo.rs\"]\nmod foo;\n");
+    repo.write(
+        "b/foo.rs",
+        "#[path = \"sub/z.rs\"]\nmod z;\n#[cfg_attr(all(), path = \"alt/w.rs\")]\nmod w;\nmod inl {\n    #[path = \"../up.rs\"]\n    mod up;\n}\nconst D: &str = include_str!(\"data.txt\");\ninclude!(\"part.rs\");\n",
+    );
+    for f in [
+        "b/sub/z.rs",
+        "b/alt/w.rs",
+        "b/up.rs",
+        "b/part.rs",
+        "b/data.txt",
+    ] {
+        repo.write(f, "\n");
+    }
+    repo.commit_all("init");
+    let base = repo.head_sha();
+    for f in [
+        "b/sub/z.rs",
+        "b/alt/w.rs",
+        "b/up.rs",
+        "b/part.rs",
+        "b/data.txt",
+    ] {
+        edit_prints(&repo, &base, f, "a\nb\n");
+    }
+}
+
+#[test]
+fn affected_cli_a_loaded_file_outside_any_crate_still_attributes_its_includes() {
+    let repo = TempRepo::new("loaded-file-shared-include");
+    independent_members(&repo, &["a", "b"]);
+    repo.write("a/src/lib.rs", "#[path = \"../../shared/s.rs\"]\nmod s;\n");
+    repo.write(
+        "shared/s.rs",
+        "const D: &str = include_str!(\"data.txt\");\n",
+    );
+    repo.write("shared/data.txt", "1\n");
+    repo.commit_all("init");
+    let base = repo.head_sha();
+    edit_prints(&repo, &base, "shared/data.txt", "a\n");
+}
+
+#[test]
+fn affected_cli_an_in_crate_path_attribute_does_not_claim_the_repo() {
+    let repo = TempRepo::new("in-crate-path");
+    independent_members(&repo, &["a", "b"]);
+    repo.write("a/src/lib.rs", "#[path = \"../x.rs\"]\nmod x;\n");
+    repo.write("a/x.rs", "pub fn x() {}\n");
+    repo.write("vendor/m.txt", "1\n");
+    repo.commit_all("init");
+    let base = repo.head_sha();
+    edit_prints(&repo, &base, "b/src/lib.rs", "b\n");
+    edit_prints(&repo, &base, "vendor/m.txt", "");
+}
+
+#[test]
+fn affected_cli_a_path_loaded_file_loading_another_crates_file_is_transitive() {
+    let repo = TempRepo::new("loaded-transitive");
+    independent_members(&repo, &["a", "b", "c"]);
+    repo.write("a/src/lib.rs", "#[path = \"../../b/foo.rs\"]\nmod foo;\n");
+    repo.write("b/foo.rs", "#[path = \"../c/g.rs\"]\nmod g;\nmod bar;\n");
+    repo.write("b/bar.rs", "\n");
+    repo.write("c/g.rs", "mod h;\n");
+    repo.write("c/h.rs", "\n");
+    repo.commit_all("init");
+    let base = repo.head_sha();
+    edit_prints(&repo, &base, "c/g.rs", "a\nb\nc\n");
+    edit_prints(&repo, &base, "c/h.rs", "a\nb\nc\n");
+    edit_prints(&repo, &base, "b/bar.rs", "a\nb\n");
+}

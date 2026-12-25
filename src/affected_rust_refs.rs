@@ -352,7 +352,7 @@ pub(crate) fn scan(text: &str) -> Refs {
     let mut i = 0;
     let mut depth = 0usize;
     // Brace depths at which an inline `mod name {` body was opened.
-    let mut inline_mods: Vec<usize> = Vec::new();
+    let mut inline_mods: Vec<(usize, String)> = Vec::new();
     while i < toks.len() {
         match &toks[i] {
             Tok::Punct('{') => {
@@ -360,12 +360,12 @@ pub(crate) fn scan(text: &str) -> Refs {
                 let is_mod = i >= 2
                     && matches!(&toks[i - 1], Tok::Ident(_))
                     && toks[i - 2] == Tok::Ident("mod".into());
-                if is_mod {
-                    inline_mods.push(depth);
+                if let (true, Tok::Ident(n)) = (is_mod, &toks[i.saturating_sub(1)]) {
+                    inline_mods.push((depth, n.clone()));
                 }
             }
             Tok::Punct('}') => {
-                if inline_mods.last() == Some(&depth) {
+                if inline_mods.last().is_some_and(|(d, _)| *d == depth) {
                     inline_mods.pop();
                 }
                 depth = depth.saturating_sub(1);
@@ -419,6 +419,13 @@ pub(crate) fn scan(text: &str) -> Refs {
             // rustc resolves a `#[path]` inside an inline `mod x { .. }` against `<dir>/x/`.
             if !inline_mods.is_empty() && (attr_start || after_sep) {
                 refs.opaque = true;
+                // The literal as written is relative to the file; also report it below the
+                // inline directories (right for a crate root or `#[path]`-loaded file).
+                if let Some(Tok::Str(Some(v))) = toks.get(i + 2) {
+                    let chain: Vec<&str> = inline_mods.iter().map(|(_, n)| n.as_str()).collect();
+                    refs.literals
+                        .push((format!("{}/{v}", chain.join("/")), true));
+                }
             }
         }
         i += 1;
