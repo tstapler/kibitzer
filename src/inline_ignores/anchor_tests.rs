@@ -55,6 +55,10 @@ const ANCHOR_FIXTURES: &[(&str, &str, Source)] = &[
     ("rust-ignored-error", "x.rs", || {
         "fn f() {\n    let _ = std::fs::remove_file(\"x\");\n}\n".into()
     }),
+    ("sentinel-return-rust", "x.rs", || {
+        "fn f() -> Option<i32> {\n    let a = g()?;\n    let Some(b) = h(a) else { return None };\n    Some(b)\n}\n"
+            .into()
+    }),
     ("bulk-fetch-linear-scan-rust", "x.rs", || {
         "fn f(id: u64) {\n    let xs = list_users();\n    xs.iter().find(|u| u.id == id);\n}\n"
             .into()

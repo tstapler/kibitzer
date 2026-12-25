@@ -408,6 +408,7 @@ pub const PROMOTED_IN: &[(&str, &str)] = &[
     ("isp-fat-interface-rust", "v0.1.34"),
     ("remove-middle-man-rust", "v0.1.34"),
     ("remove-setting-method-rust", "v0.1.34"),
+    ("sentinel-return-rust", "v0.1.35"),
     ("single-call-site-delegation-rust", "v0.1.34"),
 ];
 
