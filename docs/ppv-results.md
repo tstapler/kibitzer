@@ -24,6 +24,28 @@ fires on a planted smell; this says whether what it fires on in real code is a r
   Lenient is a floor: it treats every `needs_discussion` as not false, so it is not a neutral
   alternative to strict. Both are produced by `scripts/ppv-label.py score`.
 
+## Protocol v2 (`ppv-label.py` as of this change)
+
+The numbers below were measured under the v1 protocol above. v2 changes how the next run is labeled;
+the v1 `score` path is unchanged and still reads v1 label files.
+
+- **Two questions, not one verdict.** `match`: is it what the rule defines at the stated threshold
+  (yes / no / cannot_judge)? `actionable`, asked only of matches: would a maintainer want it fixed?
+  Reported separately as match precision and useful precision, each with strict and lenient Wilson
+  bounds and a PASS / FAIL / INCONCLUSIVE status. In v1, 73 of 187 `needs_discussion` reasons said
+  "mechanical / low value / marginal / debatable", 58 cited test code and 52 "idiomatic/readable":
+  a match plus a taste judgment, which v2 forces the labeler to decide. `cannot_judge` needs a named
+  missing fact.
+- **Whole-function context.** Packets carry the full enclosing function (capped at 400 lines, with a
+  `truncated` flag) instead of a fixed 75-line excerpt.
+- **Sizing.** `ppv-label.py size --p RATE` gives the n at which an observed failure rate is decisive
+  against the 40% bar; `score` prints it for INCONCLUSIVE rows (about 34 at a 25% rate, 88 at 30%).
+- **Calibration.** `sample --gold FILE` seeds synthetic items with known answers
+  (`testdata/ppv-gold/`), `--gold-from-triage K` seeds findings already judged in `docs/backtest-triage/`.
+  They are shuffled in, excluded from precision, and scored per labeler.
+
+Pilot (deep-nesting, Go, seed 2, 32 findings plus 4 gold, two fresh labelers): see the end of this page.
+
 ## Results
 
 | rule | n | TP | FP | ND | strict FP upper | both-FP | lenient FP upper | κ |
@@ -70,7 +92,8 @@ it is full agreement, not a missing measurement.
 
 ## Limits
 
-- Go only; Python and TypeScript are not measured.
+- Go only; Python and TypeScript are not measured. (v2 tooling is language-agnostic; the function
+  finder is indentation-based and untested outside Go.)
 - Two labelers who are the same model family. Independent of the author, but not of each other's
   blind spots. Several labelers said in their chat reports (not stored in the label files) that they judged from
   the excerpt without opening the file, which
@@ -84,6 +107,27 @@ it is full agreement, not a missing measurement.
 - The labeler prompt defined `needs_discussion` as "matches but reasonable reviewers disagree". A
   stricter prompt would move findings out of it in either direction.
 - No check was promoted or demoted from this.
+
+## Protocol v2 pilot: deep-nesting
+
+Same four repos, seed 2, 32 findings + 4 gold; v1 numbers from the table above (seed 1).
+
+| | v1 (seed 1) | v2 (seed 2) |
+|---|---|---|
+| consensus needs_discussion / cannot_judge | 17 of 32 | 0 of 32 |
+| items where labelers split | 15 of 32 (disagree) | 3 of 32 (match axis) |
+| κ | 0.62 | 0.63 (4 classes) |
+| gold items correct, A / B | n/a | 4 of 4 / 4 of 4 |
+| match yes / disputed / no | n/a | 3 / 3 / 26 |
+| useful yes / disputed / no | n/a | 2 / 0 / 30 |
+
+ND disappeared and agreement held. But 26 of 32 were judged `no match`, because both labelers counted
+nesting differently from the checker (message "5 levels" where they counted 4; the checker appears to
+count the function body, closures and `case` clauses). The rule's catalog text does not define the
+counting convention, so this measures definition ambiguity, not checker precision. Do not read
+"match 3 of 32" as the checker being wrong; fix the rubric/definition (state what is counted) and
+re-run before drawing a precision number. The 2 useful-and-matching findings are real guard-clause
+candidates; 4 of 6 agreed matches were test-table or closure nesting judged not actionable.
 
 ## Reproducing
 
