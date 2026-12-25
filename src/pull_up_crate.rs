@@ -115,11 +115,8 @@ fn name_dependent_lint(l: &str) -> bool {
 
 pub(crate) fn denies_unused_imports(root_source: &str) -> bool {
     let attr = regex::Regex::new(r"#!\[[^\]]*?\b(?:deny|forbid)\(([^)]*)\)").expect("static regex");
-    attr.captures_iter(root_source).any(|c| {
-        c[1].split(',')
-            .map(str::trim)
-            .any(|l| name_dependent_lint(l))
-    })
+    attr.captures_iter(root_source)
+        .any(|c| c[1].split(',').map(str::trim).any(name_dependent_lint))
 }
 
 /// The directory of the nearest `Cargo.toml` with a `[package]` above `file`.
@@ -190,10 +187,7 @@ pub(crate) fn source_denies(source: &str) -> (bool, bool) {
     let (mut unused, mut any) = (false, false);
     for c in attr.captures_iter(source) {
         any = true;
-        unused |= c[1]
-            .split(',')
-            .map(str::trim)
-            .any(|l| name_dependent_lint(l));
+        unused |= c[1].split(',').map(str::trim).any(name_dependent_lint);
     }
     (unused, any)
 }
