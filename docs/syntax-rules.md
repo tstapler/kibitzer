@@ -44,7 +44,7 @@ each grammar's real `to_sexp()` output:
 
 - **Go**: function-like — `function_declaration`, `method_declaration`.
   Nesting — `if_statement`, `for_statement`, `expression_switch_statement`,
-  `type_switch_statement`, `select_statement`, `func_literal`. Chained
+  `type_switch_statement`, `select_statement`, `func_literal` (a nesting kind only past `closure_free_levels`, see [Closures](#closures-and-deep-nesting)). Chained
   `else if` is a bare `if_statement` directly in the `alternative` field.
   Parameters are counted per name under `parameter_declaration`/
   `variadic_parameter_declaration` (grouped names like `func f(a, b string)`
@@ -315,7 +315,7 @@ A closure, lambda or callback does not add a nesting level until it is itself ne
 | TypeScript/TSX/JavaScript | `arrow_function`, `function_expression` | 3 |
 | Python | `lambda` | 2 (a lambda holds one expression, so this is rarely reachable) |
 | Java | `lambda_expression` | 2 |
-| Kotlin | `lambda_literal`, `anonymous_function` | 3 |
+| Kotlin | `lambda_literal`, `anonymous_function` | 2 |
 | Bash | none | 0 (no closures; `subshell` still counts) |
 
 Override per check in `.kibitzer/inspect.json`: `{"options": {"closure_free_levels": 0}}` restores the old count-every-closure behavior; a larger number is more lenient. Like the other options, it is read from `syntax-rules-<lang>`'s `options`.
@@ -327,9 +327,11 @@ Research on how other tools and style guides treat closures (VERIFIED = page ope
 - ESLint `max-nested-callbacks` defaults to 10, and counts only callbacks nested in callbacks: [eslint.org/docs/latest/rules/max-nested-callbacks](https://eslint.org/docs/latest/rules/max-nested-callbacks) (VERIFIED). Callback depth is treated as a separate, far more generous budget than block depth.
 - ESLint `max-depth` defaults to 4 and counts nested blocks: [eslint.org/docs/latest/rules/max-depth](https://eslint.org/docs/latest/rules/max-depth) (VERIFIED). The page does not say whether a function boundary resets depth; that it does is INFERRED.
 - gocognit increments nesting for a function literal but adds no complexity point for it: [github.com/uudashr/gocognit](https://github.com/uudashr/gocognit) (VERIFIED). So Go tooling counts closures as nesting, which is the behavior the pilot found unhelpful here.
-- Kotlin's own guide says scope functions make code concise but advises against nesting them: [kotlinlang.org/docs/scope-functions.html](https://kotlinlang.org/docs/scope-functions.html) (VERIFIED). One or two levels of `let`/`apply`/`run` are idiomatic; deeper is discouraged, which motivates a small free count rather than unlimited.
+- Kotlin's own guide says scope functions make code concise but advises against nesting them: [kotlinlang.org/docs/scope-functions.html](https://kotlinlang.org/docs/scope-functions.html) (VERIFIED). The page gives no one-or-two-levels allowance; it argues for restraint, so the Kotlin default is kept small (2) rather than generous.
 - Pylint `too-many-nested-blocks` (`max-nested-blocks`, default 5) counts `if`/`for`/`while`/`try`/`with` blocks; lambdas and comprehensions are not blocks: [pylint docs](https://pylint.readthedocs.io/en/stable/user_guide/messages/refactor/too-many-nested-blocks.html) (INFERRED: the page fetched had no content on the check).
 - Sonar S134 (default 3) and the Cognitive Complexity paper count nested lambdas/functions as nesting increments: [sonarsource.com/docs/CognitiveComplexity.pdf](https://www.sonarsource.com/docs/CognitiveComplexity.pdf) (INFERRED: PDF unreadable via fetch). Clippy's `cognitive_complexity` is similar (INFERRED, [clippy lint list](https://rust-lang.github.io/rust-clippy/master/index.html#cognitive_complexity), not read).
+
+**The defaults are judgment calls, not measurements.** The only ecosystem figure found is ESLint's `max-nested-callbacks` of 10; no source was found for Go, Rust or Java closure-depth idioms. The numbers above are a compromise motivated by the labeler pilot and the backtest below. `closure_free_levels` is a per-nesting-path budget: sibling closures each get their own free levels; only enclosing closures count against it. Python's lambda holds a single expression, so its setting is effectively inert, and Python nested `def`s and Java/Kotlin anonymous-class members are not closure kinds (they are unchanged).
 
 Backtest (`syntax-rules-<lang>` `deep-nesting` findings per file, master build vs this change, same corpus; findings added = 0 in every language):
 
@@ -342,7 +344,7 @@ Backtest (`syntax-rules-<lang>` `deep-nesting` findings per file, master build v
 | Python | django | 169 | 165 | 4 |
 | Kotlin | ktor, nowinandroid | 1600 | 51 | 1549 |
 
-Every removed finding is closure-dependent by construction (its extra level came from a closure within the free levels). A read of 12 removed findings per major language found them dominated by `t.Run`/`go func`/benchmark/`suite()`/DSL wrapper callbacks; a minority (for example bevy `ui_node.rs` `GridTemplateAreas::parse`) have substantial real control flow plus one closure and are now missed. Kotlin drops 97% because trailing-lambda DSLs (ktor `testApplication { routing { get { ... } } }`, Compose) put whole bodies in lambdas; if that is too lenient for a codebase, set `closure_free_levels` lower. Re-run on the 36 pilot Go findings at their original commits: all 17 labeled "no match" by both labelers stop firing, and all 15 labeled "match yes" by both still fire (4 synthetic gold items not rerun).
+Every removed finding is closure-dependent by construction (its extra level came from a closure within the free levels). A read of 12 removed findings per major language found them dominated by `t.Run`/`go func`/benchmark/`suite()`/DSL wrapper callbacks; a minority (for example bevy `ui_node.rs` `GridTemplateAreas::parse`) have substantial real control flow plus one closure and are now missed. Kotlin dropped 97% at 3 free levels (ktor + nowinandroid: 1600 -> 51), because trailing-lambda DSLs (ktor `testApplication { routing { get { ... } } }`, Compose) put whole bodies in lambdas. A reviewer measured ktor alone at 0/1/2/3 free levels: 1553 / 605 / 170 / 49 findings, with 15 left when only control flow counts; 1381 of the 1504 findings removed at 3 were in test files. The shipped default is 2 (about 11% of the baseline remains). The Kotlin row in the table above was measured at 3; re-running ktor alone at the shipped default of 2 gives 170 findings (before: 1553). Note `try` is not a Kotlin nesting kind, a separate gap. Re-run on the 36 pilot Go findings at their original commits: all 17 labeled "no match" by both labelers stop firing, and all 15 labeled "match yes" by both still fire (4 synthetic gold items not rerun).
 
 Defaults are a judgment call from this evidence plus the corpus backtest below, not a measured optimum: Go/Rust/Java use 2 (a test-table callback inside a spawned goroutine or a `thread::spawn(move || iter.map(|x| ..))` is routine), TS/JS and Kotlin use 3 because callbacks and scope functions are the dominant control structure there.
 

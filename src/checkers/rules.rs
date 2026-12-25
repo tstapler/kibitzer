@@ -1238,7 +1238,7 @@ fn kotlin_lang_config() -> LangRuleConfig {
             "anonymous_function",
         ],
         closure_kinds: &["lambda_literal", "anonymous_function"],
-        closure_free_levels: 3,
+        closure_free_levels: 2,
         else_wrapper_kinds: &[],
         chain_kinds: &[],
         param_counter: kotlin_param_count,
@@ -5465,9 +5465,18 @@ mod tests {
         }
 
         #[test]
-        fn python_lambda_free_but_statements_still_count() {
-            let src = "def f():\n    g = lambda: 1\n    if a:\n        if b:\n            if c:\n                if d:\n                    pass\n";
-            assert!(deep(check_py_source(src).unwrap()));
+        fn ts_three_nested_callbacks_are_free_and_a_fourth_counts() {
+            let ifs = "if (a) { if (b) { if (c) { x(); } } }";
+            let nest = |n: usize| {
+                let mut src = String::from("function f() {\n");
+                src.push_str(&"  g(() => {\n".repeat(n));
+                src.push_str(ifs);
+                src.push_str(&"\n  });".repeat(n));
+                src.push_str("\n}\n");
+                src
+            };
+            assert!(!deep(check_ts_source(&nest(3)).unwrap()));
+            assert!(deep(check_ts_source(&nest(4)).unwrap()));
         }
     }
 
