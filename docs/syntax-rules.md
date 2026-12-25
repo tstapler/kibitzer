@@ -289,7 +289,7 @@ three rules in every other language, are unchanged. Turn them back on per repo w
 ```
 
 An unknown name, or any `enable_rules` on a non-Go `syntax-rules-<lang>`, is rejected at config load. Opt-in findings
-are dropped by rule id after the checker runs, so `kibitzer:ignore` comments for them are still accepted.
+are dropped by rule id after the checker runs, so an existing `kibitzer:ignore <rule>` comment for one of them is reported as `[unused-ignore]` (it suppresses nothing) until the rule is enabled again; keep it if you plan to enable the rule.
 
 ### Go precision exemptions
 

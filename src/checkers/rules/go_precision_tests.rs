@@ -246,6 +246,26 @@ mod opt_in {
     }
 
     #[test]
+    fn every_go_opt_in_rule_is_off_by_default_and_on_with_the_all_rules_checker() {
+        let consolidate = "package m\nfunc f(a, b int) bool {\n\tif a == 1 {\n\t\treturn false\n\t}\n\tif b == 2 {\n\t\treturn false\n\t}\n\treturn true\n}\n";
+        let magic = "package m\nfunc F() int {\n\treturn 4242 + 4242 + 4242 + 4242\n}\nfunc G() int {\n\treturn 4242 + 4242 + 4242 + 4242\n}\n";
+        for (rule, src) in [
+            ("consolidate-conditional", consolidate),
+            ("flag-argument", FLAG_FN),
+            ("replace-magic-literal", magic),
+        ] {
+            assert!(fires("a.go", src, rule), "{rule}: fixture must fire");
+            let tag = format!("[{rule}]");
+            assert!(
+                !default_findings(src)
+                    .iter()
+                    .any(|f| f.message.starts_with(&tag)),
+                "{rule} must be off by default"
+            );
+        }
+    }
+
+    #[test]
     fn other_go_rules_stay_on_by_default() {
         let long = func("f()", &long_body());
         assert!(
