@@ -1,0 +1,839 @@
+//! The daemon's resident architecture models (plan Epic 4): one slot per repo root, holding a
+//! [`ModelState`] kept current by a full worktree stat sweep before every query.
+//!
+//! Every query sweeps, so a finding never comes from a tree older than the query's own start;
+//! ADR-003's rate-limited sweep and staleness bound exist for a per-write hook path, which
+//! does not exist (ADR-004, D-1(a)).
+
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
+use std::time::{Duration, Instant, SystemTime};
+
+use anyhow::{Context, Result};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+use crate::arch_assemble::{path_ordered, read_files};
+use crate::arch_model::{ArchModel, PruneConfig};
+use crate::arch_query::ArchQuery;
+use crate::arch_state::{ApplyOutcome, FileChange, MANIFEST_NAMES, ModelState, RebuildReason};
+use crate::arch_telemetry::{DisableCause, Markers};
+use crate::config::ResidentConfig;
+
+/// Why the resident model did not answer. The caller uses the batch path.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "reason", rename_all = "snake_case")]
+pub(crate) enum SkipReason {
+    Disabled {
+        cause: String,
+    },
+    WarmupBusy,
+    TooLarge {
+        files: usize,
+        est_mb: usize,
+    },
+    OverBudget,
+    DeadlineExceeded,
+    BuildFailed {
+        error: String,
+    },
+    /// The repo configures a SCIP overlay, which the resident path does not apply (plan Task
+    /// 3.3.1d's sanctioned fallback).
+    OverlayCovered,
+    Untrusted {
+        cause: String,
+    },
+    Panicked,
+}
+
+impl SkipReason {
+    pub(crate) fn label(&self) -> &'static str {
+        match self {
+            Self::Disabled { .. } => "disabled",
+            Self::WarmupBusy => "warmup_busy",
+            Self::TooLarge { .. } => "too_large",
+            Self::OverBudget => "over_budget",
+            Self::DeadlineExceeded => "deadline_exceeded",
+            Self::BuildFailed { .. } => "build_failed",
+            Self::OverlayCovered => "overlay_covered",
+            Self::Untrusted { .. } => "untrusted",
+            Self::Panicked => "panicked",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Lookup<T> {
+    Answer(T),
+    /// The slot is warming in the background.
+    NoAnswerYet,
+    Skipped(SkipReason),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Limits {
+    pub budget_bytes: usize,
+    pub idle: Duration,
+    pub deadline: Duration,
+    pub warmup_concurrency: usize,
+    pub sample_every: usize,
+    pub shadow_updates: usize,
+    pub bulk_fraction: f64,
+}
+
+impl Limits {
+    pub(crate) fn from_config(config: &ResidentConfig) -> Self {
+        Self {
+            budget_bytes: config.resident_budget_mb.saturating_mul(1 << 20),
+            idle: Duration::from_secs(config.resident_idle_minutes.saturating_mul(60)),
+            deadline: Duration::from_millis(config.query_deadline_ms),
+            warmup_concurrency: config.warmup_concurrency,
+            sample_every: config.oracle_sample_every,
+            shadow_updates: config.oracle_shadow_updates,
+            bulk_fraction: config.sweep_bulk_fraction,
+        }
+    }
+}
+
+/// Peak heap a warm slot needs per byte of supported-language source. Calibrated in
+/// `docs/arch-model-incremental.md` ("Resident memory"); used only to refuse a build early.
+const EST_BYTES_PER_SOURCE_BYTE: usize = 14;
+/// Below this many changed files a sweep always applies them one by one.
+const BULK_MIN_FILES: usize = 50;
+const MAX_SLOTS: usize = 8;
+const BREAKER_LIMIT: usize = 3;
+const BREAKER_WINDOW: Duration = Duration::from_secs(600);
+/// A file modified this recently may change again within the same timestamp tick.
+const RACY_WINDOW: Duration = Duration::from_secs(2);
+
+type ContentHash = [u8; 32];
+
+fn content_hash(bytes: &[u8]) -> ContentHash {
+    Sha256::digest(bytes).into()
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Stamp {
+    modified: SystemTime,
+    len: u64,
+    /// Unix change time and inode: catch a rewrite that restores the mtime.
+    changed: (i64, i64, u64),
+}
+
+fn stamp_of(path: &Path) -> Option<Stamp> {
+    use std::os::unix::fs::MetadataExt;
+    let meta = std::fs::metadata(path).ok()?;
+    Some(Stamp {
+        modified: meta.modified().ok()?,
+        len: meta.len(),
+        changed: (meta.ctime(), meta.ctime_nsec(), meta.ino()),
+    })
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Tracked {
+    stamp: Stamp,
+    hash: ContentHash,
+    /// The stamp was captured within [`RACY_WINDOW`] of the write: re-hash next time.
+    racy: bool,
+}
+
+fn tracked(stamp: Stamp, bytes: &[u8]) -> Tracked {
+    let racy = SystemTime::now()
+        .duration_since(stamp.modified)
+        .map_or(true, |age| age < RACY_WINDOW);
+    Tracked {
+        stamp,
+        hash: content_hash(bytes),
+        racy,
+    }
+}
+
+/// Stamps of every manifest that could decide a walked file's package key, ignored ones too.
+fn manifest_stamps(repo_root: &Path, files: &[PathBuf]) -> BTreeMap<PathBuf, Stamp> {
+    let mut dirs: BTreeSet<&Path> = BTreeSet::from([repo_root]);
+    for file in files {
+        for dir in file.ancestors().skip(1) {
+            if !dir.starts_with(repo_root) || !dirs.insert(dir) {
+                break;
+            }
+        }
+    }
+    let mut out = BTreeMap::new();
+    for dir in dirs {
+        for name in MANIFEST_NAMES {
+            let path = dir.join(name);
+            if let Some(mut stamp) = stamp_of(&path) {
+                // `__init__.py` content never changes package keys; only its presence does.
+                if name == "__init__.py" {
+                    stamp = Stamp {
+                        modified: SystemTime::UNIX_EPOCH,
+                        len: 0,
+                        changed: (0, 0, 0),
+                    };
+                }
+                out.insert(path, stamp);
+            }
+        }
+    }
+    out
+}
+
+fn walk(repo_root: &Path) -> Result<Vec<PathBuf>> {
+    let files = crate::check::walk_and_collect_files(repo_root)
+        .with_context(|| format!("walking {}", repo_root.display()))?;
+    Ok(path_ordered(repo_root, &files))
+}
+
+/// Total size of the walked files the model parses.
+fn source_bytes(files: &[PathBuf]) -> usize {
+    files
+        .iter()
+        .filter(|f| crate::arch_model::language_for_path(f).is_some())
+        .filter_map(|f| std::fs::metadata(f).ok())
+        .map(|m| usize::try_from(m.len()).unwrap_or(usize::MAX))
+        .sum()
+}
+
+/// One repo's state plus what the sweep compares the worktree against.
+pub(crate) struct Worktree {
+    repo_root: PathBuf,
+    pub(crate) state: ModelState,
+    stamps: HashMap<PathBuf, Tracked>,
+    manifests: BTreeMap<PathBuf, Stamp>,
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Swept {
+    pub changed: usize,
+}
+
+#[derive(Debug)]
+pub(crate) enum SweepError {
+    Rebuild(RebuildReason),
+    Io(String),
+}
+
+impl Worktree {
+    pub(crate) fn build(repo_root: &Path) -> Result<Self> {
+        let files = walk(repo_root)?;
+        // Stamped before reading, so a write during the read is seen by the next sweep.
+        let pre: HashMap<&PathBuf, Stamp> = files
+            .iter()
+            .filter_map(|f| Some((f, stamp_of(f)?)))
+            .collect();
+        let manifests = manifest_stamps(repo_root, &files);
+        let read = read_files(&files)?;
+        let stamps = read
+            .readable
+            .iter()
+            .filter_map(|(p, s)| Some((p.clone(), tracked(*pre.get(p)?, s.as_bytes()))))
+            .chain(
+                read.unreadable_js
+                    .iter()
+                    .filter_map(|p| Some((p.clone(), tracked(*pre.get(p)?, &[])))),
+            )
+            .collect();
+        let state = ModelState::load(repo_root, &read.readable, &read.unreadable_js)
+            .map_err(|reason| anyhow::anyhow!("{reason:?}"))?;
+        // Rust cap skips are thread-local notes for the batch CLI; drop them here.
+        let _ = crate::rust_syntax::drain_skip_caps();
+        Ok(Self {
+            repo_root: repo_root.to_path_buf(),
+            state,
+            stamps,
+            manifests,
+        })
+    }
+
+    /// Brings the state up to date with the worktree: stat every walked file, re-read the ones
+    /// that moved, drop the ones that are gone.
+    pub(crate) fn sweep(&mut self, bulk_fraction: f64) -> Result<Swept, SweepError> {
+        let files = walk(&self.repo_root).map_err(|e| SweepError::Io(format!("{e:#}")))?;
+        if manifest_stamps(&self.repo_root, &files) != self.manifests {
+            return Err(SweepError::Rebuild(RebuildReason::ManifestChanged));
+        }
+        let mut present: HashSet<&PathBuf> = HashSet::with_capacity(files.len());
+        let mut suspects = Vec::new();
+        for file in &files {
+            let Some(stamp) = stamp_of(file) else {
+                continue;
+            };
+            present.insert(file);
+            match self.stamps.get(file) {
+                Some(t) if t.stamp == stamp && !t.racy => {}
+                _ => suspects.push((file.clone(), stamp)),
+            }
+        }
+        let gone: Vec<PathBuf> = self
+            .stamps
+            .keys()
+            .filter(|p| !present.contains(p))
+            .cloned()
+            .collect();
+        let new_or_moved = suspects
+            .iter()
+            .filter(|(p, s)| self.stamps.get(p).is_none_or(|t| t.stamp != *s))
+            .count();
+        let limit = BULK_MIN_FILES.max((files.len() as f64 * bulk_fraction) as usize);
+        if new_or_moved + gone.len() > limit {
+            return Err(SweepError::Rebuild(RebuildReason::BulkChange));
+        }
+
+        let mut swept = Swept::default();
+        for path in gone {
+            self.stamps.remove(&path);
+            self.apply(&path, FileChange::Deleted)?;
+            swept.changed += 1;
+        }
+        for (path, stamp) in suspects {
+            swept.changed += usize::from(self.refresh(&path, stamp)?);
+        }
+        Ok(swept)
+    }
+
+    /// Re-reads one suspect file; `true` when its content changed the state.
+    fn refresh(&mut self, path: &Path, stamp: Stamp) -> Result<bool, SweepError> {
+        let read = read_files(std::slice::from_ref(&path.to_path_buf()))
+            .map_err(|e| SweepError::Io(format!("{e:#}")))?;
+        let (change, bytes) = match read.readable.into_iter().next() {
+            Some((_, source)) => (FileChange::Upserted(source.clone()), source.into_bytes()),
+            None if !read.unreadable_js.is_empty() => (FileChange::Unreadable, Vec::new()),
+            // Unreadable and not graph-relevant: the full build drops it.
+            None => (FileChange::Unreadable, Vec::new()),
+        };
+        let next = tracked(stamp, &bytes);
+        let same = self.stamps.get(path).is_some_and(|t| t.hash == next.hash);
+        self.stamps.insert(path.to_path_buf(), next);
+        if same {
+            return Ok(false);
+        }
+        self.apply(path, change)?;
+        Ok(true)
+    }
+
+    fn apply(&mut self, path: &Path, change: FileChange) -> Result<(), SweepError> {
+        match self.state.apply_file_change(path, change) {
+            ApplyOutcome::Applied { .. } => Ok(()),
+            ApplyOutcome::RebuildRequired(reason) => Err(SweepError::Rebuild(reason)),
+        }
+    }
+}
+
+struct Resident {
+    tree: Worktree,
+    /// Sweeps that changed something, since this slot was built.
+    updates: usize,
+}
+
+enum Cell {
+    Warming,
+    Ready(Box<Resident>),
+    Failed(String),
+}
+
+struct Slot {
+    cell: Mutex<Cell>,
+    bytes: AtomicUsize,
+    last_used: Mutex<Instant>,
+}
+
+#[derive(Default)]
+struct Inner {
+    slots: HashMap<PathBuf, Arc<Slot>>,
+    over_budget: HashSet<PathBuf>,
+    strikes: HashMap<PathBuf, VecDeque<Instant>>,
+    last_idle: Duration,
+}
+
+/// Counters the daemon reports to `kibitzer status`.
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
+pub(crate) struct ResidentReport {
+    pub slots: Vec<SlotReport>,
+    pub oracle_runs: usize,
+    pub oracle_divergences: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct SlotReport {
+    pub repo: PathBuf,
+    pub state: String,
+    pub approx_mb: usize,
+}
+
+#[derive(Default)]
+pub(crate) struct ArchRegistry {
+    inner: Mutex<Inner>,
+    markers: Markers,
+    warming: AtomicUsize,
+    oracle_busy: AtomicBool,
+    oracle_runs: AtomicUsize,
+    oracle_divergences: AtomicUsize,
+    janitor: AtomicBool,
+    #[cfg(test)]
+    pub(crate) panic_next: AtomicBool,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Polls `try_lock` until `deadline`; `None` when the slot stayed busy.
+fn lock_by<T>(mutex: &Mutex<T>, deadline: Instant) -> Option<MutexGuard<'_, T>> {
+    loop {
+        match mutex.try_lock() {
+            Ok(guard) => return Some(guard),
+            Err(TryLockError::Poisoned(e)) => return Some(e.into_inner()),
+            Err(TryLockError::WouldBlock) if Instant::now() >= deadline => return None,
+            Err(TryLockError::WouldBlock) => std::thread::sleep(Duration::from_millis(1)),
+        }
+    }
+}
+
+/// The repo root must be an absolute git worktree root owned by this user.
+fn trust_repo_root(repo_root: &Path) -> Result<(), String> {
+    use std::os::unix::fs::MetadataExt;
+    if !repo_root.is_absolute() {
+        return Err("repo root is not absolute".to_string());
+    }
+    if !repo_root.join(".git").exists() {
+        return Err("repo root is not a git worktree root".to_string());
+    }
+    let meta = std::fs::metadata(repo_root).map_err(|e| format!("repo root: {e}"))?;
+    if meta.uid() != crate::daemon_lock::current_uid() {
+        return Err("repo root is owned by another user".to_string());
+    }
+    Ok(())
+}
+
+impl ArchRegistry {
+    pub(crate) fn new(markers: Markers) -> Self {
+        Self {
+            markers,
+            ..Self::default()
+        }
+    }
+
+    /// Runs `query` against the resident model of `repo_root`, after sweeping the worktree.
+    /// A cold slot answers `NoAnswerYet` and builds in the background.
+    pub(crate) fn lookup<T>(
+        self: &Arc<Self>,
+        repo_root: &Path,
+        include_private: bool,
+        config: &ResidentConfig,
+        query: impl FnOnce(&ArchModel) -> T,
+    ) -> Lookup<T> {
+        if !config.incremental {
+            lock(&self.inner).slots.remove(repo_root);
+            return Lookup::Skipped(SkipReason::Disabled {
+                cause: "architecture.incremental is false".to_string(),
+            });
+        }
+        if let Err(cause) = trust_repo_root(repo_root) {
+            return Lookup::Skipped(SkipReason::Untrusted { cause });
+        }
+        if let Some(marker) = self.markers.get(repo_root) {
+            return Lookup::Skipped(SkipReason::Disabled {
+                cause: marker.cause.describe().to_string(),
+            });
+        }
+        if !crate::scip_overlay::configured_artifacts(repo_root).is_empty() {
+            return Lookup::Skipped(SkipReason::OverlayCovered);
+        }
+        let limits = Limits::from_config(config);
+        self.start_janitor(limits.idle);
+        let slot = match self.slot_or_warm(repo_root, limits) {
+            Ok(slot) => slot,
+            Err(early) => return early,
+        };
+        let deadline = Instant::now() + limits.deadline;
+        let Some(mut cell) = lock_by(&slot.cell, deadline) else {
+            self.strike(repo_root);
+            return Lookup::Skipped(SkipReason::DeadlineExceeded);
+        };
+        *lock(&slot.last_used) = Instant::now();
+        let resident = match &mut *cell {
+            Cell::Warming => return Lookup::NoAnswerYet,
+            Cell::Failed(error) => {
+                let error = error.clone();
+                drop(cell);
+                lock(&self.inner).slots.remove(repo_root);
+                return Lookup::Skipped(SkipReason::BuildFailed { error });
+            }
+            Cell::Ready(resident) => resident,
+        };
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            #[cfg(test)]
+            assert!(!self.panic_next.swap(false, Ordering::SeqCst), "injected");
+            let swept = resident.tree.sweep(limits.bulk_fraction)?;
+            let model = resident.tree.state.model(include_private);
+            let answer = query(&model);
+            Ok::<_, SweepError>((swept, model, answer))
+        }));
+        match outcome {
+            Ok(Ok((swept, model, answer))) => {
+                slot.bytes
+                    .store(resident.tree.state.approx_bytes(), Ordering::SeqCst);
+                if swept.changed > 0 {
+                    resident.updates += 1;
+                    let updates = resident.updates;
+                    if sample_due(updates, limits) {
+                        self.check_against_full_build(repo_root, include_private, model);
+                    }
+                }
+                drop(cell);
+                self.enforce_budget(repo_root, limits.budget_bytes);
+                Lookup::Answer(answer)
+            }
+            Ok(Err(SweepError::Rebuild(reason))) => {
+                eprintln!(
+                    "[kibitzer] arch: rebuilding {}: {reason:?}",
+                    repo_root.display()
+                );
+                *cell = Cell::Warming;
+                drop(cell);
+                self.start_warmup(repo_root, Arc::clone(&slot));
+                Lookup::NoAnswerYet
+            }
+            Ok(Err(SweepError::Io(error))) => {
+                drop(cell);
+                lock(&self.inner).slots.remove(repo_root);
+                Lookup::Skipped(SkipReason::BuildFailed { error })
+            }
+            Err(_) => {
+                drop(cell);
+                lock(&self.inner).slots.remove(repo_root);
+                eprintln!(
+                    "[kibitzer] arch: update panicked, dropped {}",
+                    repo_root.display()
+                );
+                self.strike(repo_root);
+                Lookup::Skipped(SkipReason::Panicked)
+            }
+        }
+    }
+
+    /// The repo's slot, or the early answer when there is none to use yet.
+    fn slot_or_warm<T>(
+        self: &Arc<Self>,
+        repo_root: &Path,
+        limits: Limits,
+    ) -> Result<Arc<Slot>, Lookup<T>> {
+        {
+            let inner = lock(&self.inner);
+            if let Some(slot) = inner.slots.get(repo_root) {
+                return Ok(Arc::clone(slot));
+            }
+            if inner.over_budget.contains(repo_root) {
+                return Err(Lookup::Skipped(SkipReason::OverBudget));
+            }
+        }
+        let skip = |reason| Err(Lookup::Skipped(reason));
+        let files = match walk(repo_root) {
+            Ok(files) => files,
+            Err(e) => {
+                return skip(SkipReason::BuildFailed {
+                    error: format!("{e:#}"),
+                });
+            }
+        };
+        let estimate = source_bytes(&files).saturating_mul(EST_BYTES_PER_SOURCE_BYTE);
+        if estimate > limits.budget_bytes {
+            return skip(SkipReason::TooLarge {
+                files: files.len(),
+                est_mb: estimate >> 20,
+            });
+        }
+        let slot = {
+            let mut inner = lock(&self.inner);
+            if let Some(slot) = inner.slots.get(repo_root) {
+                return Ok(Arc::clone(slot));
+            }
+            if self.warming.load(Ordering::SeqCst) >= limits.warmup_concurrency {
+                return skip(SkipReason::WarmupBusy);
+            }
+            if inner.slots.len() >= MAX_SLOTS {
+                evict_oldest(&mut inner, repo_root);
+            }
+            let slot = Arc::new(Slot {
+                cell: Mutex::new(Cell::Warming),
+                bytes: AtomicUsize::new(0),
+                last_used: Mutex::new(Instant::now()),
+            });
+            inner
+                .slots
+                .insert(repo_root.to_path_buf(), Arc::clone(&slot));
+            slot
+        };
+        self.start_warmup(repo_root, slot);
+        Err(Lookup::NoAnswerYet)
+    }
+
+    fn start_warmup(self: &Arc<Self>, repo_root: &Path, slot: Arc<Slot>) {
+        self.warming.fetch_add(1, Ordering::SeqCst);
+        let registry = Arc::clone(self);
+        let root = repo_root.to_path_buf();
+        let spawned = std::thread::Builder::new()
+            .name("arch-warmup".to_string())
+            .stack_size(8 << 20)
+            .spawn(move || {
+                // Lower priority so a warm-up does not peg a laptop (Linux niceness is
+                // per thread).
+                // SAFETY: `nice` has no memory-safety preconditions.
+                #[cfg(target_os = "linux")]
+                unsafe {
+                    libc::nice(10);
+                }
+                let built = std::panic::catch_unwind(|| Worktree::build(&root));
+                let next = match built {
+                    Ok(Ok(tree)) => {
+                        slot.bytes
+                            .store(tree.state.approx_bytes(), Ordering::SeqCst);
+                        Cell::Ready(Box::new(Resident { tree, updates: 0 }))
+                    }
+                    Ok(Err(e)) => Cell::Failed(format!("{e:#}")),
+                    Err(_) => {
+                        registry.strike(&root);
+                        Cell::Failed("warm-up panicked".to_string())
+                    }
+                };
+                *lock(&slot.cell) = next;
+                registry.warming.fetch_sub(1, Ordering::SeqCst);
+            });
+        if spawned.is_err() {
+            self.warming.fetch_sub(1, Ordering::SeqCst);
+            lock(&self.inner).slots.remove(repo_root);
+        }
+    }
+
+    /// Records a panic or deadline miss; three within ten minutes disable the repo.
+    fn strike(&self, repo_root: &Path) {
+        let open = {
+            let mut inner = lock(&self.inner);
+            let now = Instant::now();
+            let strikes = inner.strikes.entry(repo_root.to_path_buf()).or_default();
+            strikes.push_back(now);
+            while strikes
+                .front()
+                .is_some_and(|t| now.duration_since(*t) > BREAKER_WINDOW)
+            {
+                strikes.pop_front();
+            }
+            let open = strikes.len() >= BREAKER_LIMIT;
+            if open {
+                inner.strikes.remove(repo_root);
+                inner.slots.remove(repo_root);
+            }
+            open
+        };
+        if open {
+            self.markers
+                .set(repo_root, DisableCause::CircuitOpen, "repeated failures");
+        }
+    }
+
+    fn enforce_budget(&self, current: &Path, budget: usize) {
+        let mut inner = lock(&self.inner);
+        let size = |s: &Arc<Slot>| s.bytes.load(Ordering::SeqCst);
+        if inner.slots.get(current).is_some_and(|s| size(s) > budget) {
+            inner.slots.remove(current);
+            inner.over_budget.insert(current.to_path_buf());
+            eprintln!(
+                "[kibitzer] architecture model skipped for {}: over budget ({} MB budget); raise \
+                 architecture.resident_budget_mb or set architecture.incremental=false",
+                current.display(),
+                budget >> 20
+            );
+            return;
+        }
+        while inner.slots.values().map(size).sum::<usize>() > budget {
+            if !evict_oldest(&mut inner, current) {
+                break;
+            }
+        }
+    }
+
+    /// Drops slots unused for `idle`.
+    pub(crate) fn evict_idle(&self, idle: Duration) {
+        lock(&self.inner)
+            .slots
+            .retain(|_, slot| lock(&slot.last_used).elapsed() < idle);
+    }
+
+    fn start_janitor(self: &Arc<Self>, idle: Duration) {
+        lock(&self.inner).last_idle = idle;
+        if self.janitor.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let registry = Arc::downgrade(self);
+        std::thread::spawn(move || {
+            loop {
+                std::thread::sleep(Duration::from_secs(60));
+                let Some(registry) = registry.upgrade() else {
+                    break;
+                };
+                let idle = lock(&registry.inner).last_idle;
+                registry.evict_idle(idle);
+            }
+        });
+    }
+
+    /// Off-path oracle: a from-scratch build compared with the model just served. Discarded if
+    /// the worktree moved meanwhile.
+    fn check_against_full_build(
+        self: &Arc<Self>,
+        repo_root: &Path,
+        include_private: bool,
+        served: Arc<ArchModel>,
+    ) {
+        if self.oracle_busy.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let registry = Arc::clone(self);
+        let root = repo_root.to_path_buf();
+        let spawned = std::thread::Builder::new()
+            .name("arch-oracle".to_string())
+            .stack_size(8 << 20)
+            .spawn(move || {
+                registry.compare_with_full_build(&root, include_private, &served);
+                registry.oracle_busy.store(false, Ordering::SeqCst);
+            });
+        if spawned.is_err() {
+            self.oracle_busy.store(false, Ordering::SeqCst);
+        }
+    }
+
+    pub(crate) fn compare_with_full_build(
+        &self,
+        repo_root: &Path,
+        include_private: bool,
+        served: &ArchModel,
+    ) {
+        let stamps = |files: &[PathBuf]| -> Vec<(PathBuf, Option<Stamp>)> {
+            files.iter().map(|f| (f.clone(), stamp_of(f))).collect()
+        };
+        let Ok(files) = walk(repo_root) else { return };
+        let before = stamps(&files);
+        let prune = PruneConfig { include_private };
+        let Ok(full) = crate::arch_model::build_model_from_files(repo_root, &files, &prune) else {
+            return;
+        };
+        let unchanged = walk(repo_root).is_ok_and(|after| stamps(&after) == before);
+        if !unchanged {
+            return;
+        }
+        self.oracle_runs.fetch_add(1, Ordering::SeqCst);
+        if let Some(detail) = divergence(&full, served) {
+            self.oracle_divergences.fetch_add(1, Ordering::SeqCst);
+            eprintln!(
+                "[kibitzer] arch: oracle divergence in {}: {detail}",
+                repo_root.display()
+            );
+            lock(&self.inner).slots.remove(repo_root);
+            self.markers
+                .set(repo_root, DisableCause::Divergence, &detail);
+        }
+    }
+
+    pub(crate) fn report(&self) -> ResidentReport {
+        let inner = lock(&self.inner);
+        let slots = inner
+            .slots
+            .iter()
+            .map(|(repo, slot)| SlotReport {
+                repo: repo.clone(),
+                state: match slot.cell.try_lock().as_deref() {
+                    Ok(Cell::Ready(_)) => "ready",
+                    Ok(Cell::Warming) => "warming",
+                    Ok(Cell::Failed(_)) => "failed",
+                    Err(_) => "busy",
+                }
+                .to_string(),
+                approx_mb: slot.bytes.load(Ordering::SeqCst) >> 20,
+            })
+            .collect();
+        ResidentReport {
+            slots,
+            oracle_runs: self.oracle_runs.load(Ordering::SeqCst),
+            oracle_divergences: self.oracle_divergences.load(Ordering::SeqCst),
+        }
+    }
+}
+
+/// The daemon's answer to one `ArchQuery` or `ArchStatus` request.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(tag = "reply", rename_all = "snake_case")]
+pub(crate) enum ArchReply {
+    Answer { body: String },
+    NoAnswerYet,
+    Skipped { skip: SkipReason },
+    Status { report: ResidentReport },
+}
+
+/// Reads the repo's config and answers `query` from its slot.
+pub(crate) fn serve(
+    registry: &Arc<ArchRegistry>,
+    repo_root: &Path,
+    query: &ArchQuery,
+) -> ArchReply {
+    let config = match crate::config::find_config(repo_root) {
+        Ok(Some((config, _))) => config.architecture.resident,
+        Ok(None) => ResidentConfig::default(),
+        Err(e) => {
+            return ArchReply::Skipped {
+                skip: SkipReason::Disabled {
+                    cause: format!("config: {e:#}"),
+                },
+            };
+        }
+    };
+    match registry.lookup(repo_root, query.include_private(), &config, |m| {
+        query.answer(m)
+    }) {
+        Lookup::Answer(body) => ArchReply::Answer { body },
+        Lookup::NoAnswerYet => ArchReply::NoAnswerYet,
+        Lookup::Skipped(skip) => ArchReply::Skipped { skip },
+    }
+}
+
+/// Evicts the least recently used slot other than `keep`.
+fn evict_oldest(inner: &mut Inner, keep: &Path) -> bool {
+    let oldest = inner
+        .slots
+        .iter()
+        .filter(|(repo, _)| repo.as_path() != keep)
+        .min_by_key(|(_, slot)| *lock(&slot.last_used))
+        .map(|(repo, _)| repo.clone());
+    oldest.is_some_and(|repo| inner.slots.remove(&repo).is_some())
+}
+
+/// Every update in the early window, then one in `sample_every` (0: never after the window).
+fn sample_due(updates: usize, limits: Limits) -> bool {
+    updates <= limits.shadow_updates
+        || (limits.sample_every > 0 && updates.is_multiple_of(limits.sample_every))
+}
+
+/// The first field where the resident model differs from the full build.
+fn divergence(full: &ArchModel, served: &ArchModel) -> Option<String> {
+    if full == served {
+        return None;
+    }
+    let field = if full.packages != served.packages {
+        "packages"
+    } else if full.call_edges != served.call_edges {
+        "call_edges"
+    } else if full.import_edges != served.import_edges {
+        "import_edges"
+    } else if full.type_edges != served.type_edges {
+        "type_edges"
+    } else {
+        "other fields"
+    };
+    Some(format!("{field} differ from a full build"))
+}
+
+#[cfg(test)]
+#[path = "arch_resident_tests.rs"]
+mod tests;

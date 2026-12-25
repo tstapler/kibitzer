@@ -8,6 +8,8 @@ use std::time::{Duration, SystemTime};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
+use crate::arch_query::ArchQuery;
+use crate::arch_resident::{ArchRegistry, ArchReply, ResidentReport};
 use crate::cache::{Cache, Stamps, default_cache_path};
 use crate::check::{CheckResult, run_checks_for_trigger};
 use crate::config::{find_effective_config, locate_config_path};
@@ -25,6 +27,11 @@ enum Request {
         #[serde(default)]
         unlocated_deletion: bool,
     },
+    ArchQuery {
+        repo_root: PathBuf,
+        query: ArchQuery,
+    },
+    ArchStatus,
     Ping,
     Shutdown,
 }
@@ -32,6 +39,10 @@ enum Request {
 /// The kibitzer version a daemon answers with. A daemon started before an upgrade keeps
 /// running the old code, so the client compares this to its own and retires a mismatch.
 const DAEMON_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// Raised when the wire format grows within one crate version. A daemon that reports less
+/// (or nothing) cannot answer `ArchQuery` and is retired.
+const PROTOCOL: u32 = 1;
 
 #[derive(Debug, Serialize, Deserialize)]
 struct Response {
@@ -43,6 +54,30 @@ struct Response {
     results: Option<Vec<CheckResult>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     error: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    protocol: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    arch: Option<ArchReply>,
+}
+
+impl Response {
+    fn new(ok: bool) -> Self {
+        Self {
+            ok,
+            version: Some(DAEMON_VERSION.to_string()),
+            results: None,
+            error: None,
+            protocol: Some(PROTOCOL),
+            arch: None,
+        }
+    }
+
+    fn failed(error: String) -> Self {
+        Self {
+            error: Some(error),
+            ..Self::new(false)
+        }
+    }
 }
 
 pub(crate) use crate::daemon_lock::DirRejected;
@@ -103,13 +138,15 @@ pub fn run_daemon(socket_path: &Path) -> Result<()> {
 
     let cache_path = default_cache_path();
     let cache = Arc::new(Mutex::new(Cache::load(&cache_path)));
+    let registry = Arc::new(ArchRegistry::new(Default::default()));
 
     for stream in listener.incoming() {
         let stream = stream?;
+        let registry = Arc::clone(&registry);
         let cache = Arc::clone(&cache);
         let cache_path = cache_path.clone();
         std::thread::spawn(move || {
-            if let Err(e) = handle_conn(stream, &cache, &cache_path) {
+            if let Err(e) = handle_conn(stream, &cache, &cache_path, &registry) {
                 eprintln!("[kibitzer] daemon connection error: {e}");
             }
         });
@@ -198,7 +235,12 @@ fn clear_unlocked_daemon(socket_path: &Path) -> bool {
     false
 }
 
-fn handle_conn(stream: UnixStream, cache: &Arc<Mutex<Cache>>, cache_path: &Path) -> Result<()> {
+fn handle_conn(
+    stream: UnixStream,
+    cache: &Arc<Mutex<Cache>>,
+    cache_path: &Path,
+    registry: &Arc<ArchRegistry>,
+) -> Result<()> {
     let mut reader = BufReader::new(stream.try_clone()?);
     let mut writer = stream;
     let mut line = String::new();
@@ -209,19 +251,9 @@ fn handle_conn(stream: UnixStream, cache: &Arc<Mutex<Cache>>, cache_path: &Path)
             break;
         }
         let response = match serde_json::from_str::<Request>(&line) {
-            Ok(Request::Ping) => Response {
-                ok: true,
-                version: Some(DAEMON_VERSION.to_string()),
-                results: None,
-                error: None,
-            },
+            Ok(Request::Ping) => Response::new(true),
             Ok(Request::Shutdown) => {
-                let ack = Response {
-                    ok: true,
-                    version: Some(DAEMON_VERSION.to_string()),
-                    results: None,
-                    error: None,
-                };
+                let ack = Response::new(true);
                 writeln!(writer, "{}", serde_json::to_string(&ack)?)?;
                 writer.flush()?;
                 crate::scratch::exit(0);
@@ -242,24 +274,22 @@ fn handle_conn(stream: UnixStream, cache: &Arc<Mutex<Cache>>, cache_path: &Path)
                 cache_path,
             ) {
                 Ok(results) => Response {
-                    ok: true,
-                    version: Some(DAEMON_VERSION.to_string()),
                     results: Some(results),
-                    error: None,
+                    ..Response::new(true)
                 },
-                Err(e) => Response {
-                    ok: false,
-                    version: Some(DAEMON_VERSION.to_string()),
-                    results: None,
-                    error: Some(e.to_string()),
-                },
+                Err(e) => Response::failed(e.to_string()),
             },
-            Err(e) => Response {
-                ok: false,
-                version: Some(DAEMON_VERSION.to_string()),
-                results: None,
-                error: Some(format!("bad request: {e}")),
+            Ok(Request::ArchQuery { repo_root, query }) => Response {
+                arch: Some(crate::arch_resident::serve(registry, &repo_root, &query)),
+                ..Response::new(true)
             },
+            Ok(Request::ArchStatus) => Response {
+                arch: Some(ArchReply::Status {
+                    report: registry.report(),
+                }),
+                ..Response::new(true)
+            },
+            Err(e) => Response::failed(format!("bad request: {e}")),
         };
         writeln!(writer, "{}", serde_json::to_string(&response)?)?;
         writer.flush()?;
@@ -439,6 +469,81 @@ fn request(socket_path: &Path, req: &Request) -> Option<Response> {
     match exchange(socket_path, req, PROBE_TIMEOUT) {
         Probe::Answered(response) => Some(response),
         Probe::Dead | Probe::Wedged => None,
+    }
+}
+
+/// The socket is this user's and nobody else can use it.
+fn socket_is_private(socket_path: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::metadata(socket_path).is_ok_and(|m| {
+        m.uid() == crate::daemon_lock::current_uid() && m.mode() & 0o077 == 0
+    })
+}
+
+/// Asks the daemon to answer `query` from its resident model. `Err` is the reason to use the
+/// batch path, as the query log records it.
+pub(crate) fn query_resident_model(
+    repo_root: &Path,
+    query: &ArchQuery,
+) -> Result<String, String> {
+    // Unit tests never reach a user's real daemon.
+    if cfg!(test) {
+        return Err("test".to_string());
+    }
+    let socket = socket_path().map_err(|_| "untrusted_runtime_dir".to_string())?;
+    let request = Request::ArchQuery {
+        repo_root: repo_root.to_path_buf(),
+        query: query.clone(),
+    };
+    match arch_exchange(&socket, &request) {
+        Ok(ArchReply::Answer { body }) => Ok(body),
+        Ok(ArchReply::NoAnswerYet) => Err("no_answer_yet".to_string()),
+        Ok(ArchReply::Skipped { skip }) => Err(skip.label().to_string()),
+        Ok(ArchReply::Status { .. }) => Err("bad_reply".to_string()),
+        Err(reason) => {
+            if matches!(reason, "daemon_not_running" | "daemon_too_old") {
+                maybe_spawn_daemon();
+            }
+            Err(reason.to_string())
+        }
+    }
+}
+
+/// The running daemon's resident slots, if there is one that knows about them.
+pub(crate) fn resident_report() -> Option<ResidentReport> {
+    match arch_exchange(&socket_path().ok()?, &Request::ArchStatus) {
+        Ok(ArchReply::Status { report }) => Some(report),
+        _ => None,
+    }
+}
+
+fn arch_exchange(socket_path: &Path, req: &Request) -> Result<ArchReply, &'static str> {
+    if !socket_path.exists() {
+        return Err("daemon_not_running");
+    }
+    if !socket_is_private(socket_path) {
+        eprintln!(
+            "[kibitzer] not querying {}: the socket is not private to this user",
+            socket_path.display()
+        );
+        return Err("untrusted_socket");
+    }
+    match exchange(socket_path, &Request::Ping, PROBE_TIMEOUT) {
+        Probe::Dead => return Err("daemon_not_running"),
+        Probe::Wedged => return Err("daemon_wedged"),
+        Probe::Answered(pong)
+            if pong.version.as_deref() != Some(DAEMON_VERSION)
+                || pong.protocol.unwrap_or(0) < PROTOCOL =>
+        {
+            retire_stale_daemon(socket_path);
+            return Err("daemon_too_old");
+        }
+        Probe::Answered(_) => {}
+    }
+    match exchange(socket_path, req, CHECK_TIMEOUT) {
+        Probe::Answered(response) => response.arch.ok_or("bad_reply"),
+        Probe::Wedged => Err("daemon_wedged"),
+        Probe::Dead => Err("daemon_not_running"),
     }
 }
 
@@ -1059,6 +1164,62 @@ mod stale_daemon_tests {
     }
 
     #[test]
+    fn arch_query_should_RetireSameVersionDaemon_When_ProtocolIsMissing() {
+        let dir = temp_dir("old-protocol");
+        let socket = dir.join("k.sock");
+        // `current_reply` predates the `protocol` field.
+        let (handle, saw_shutdown) = fake_daemon(&socket, current_reply);
+        std::fs::set_permissions(
+            &socket,
+            std::os::unix::fs::PermissionsExt::from_mode(0o600),
+        )
+        .unwrap();
+        let out = arch_exchange(&socket, &Request::ArchStatus);
+        handle.join().unwrap();
+        assert_eq!(out.err(), Some("daemon_too_old"));
+        assert!(saw_shutdown.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn arch_query_should_SendNothing_When_SocketIsWorldAccessible() {
+        let dir = temp_dir("open-socket");
+        let socket = dir.join("k.sock");
+        let _listener = UnixListener::bind(&socket).unwrap();
+        std::fs::set_permissions(
+            &socket,
+            std::os::unix::fs::PermissionsExt::from_mode(0o666),
+        )
+        .unwrap();
+        let out = arch_exchange(&socket, &Request::ArchStatus);
+        assert_eq!(out.err(), Some("untrusted_socket"));
+    }
+
+    #[test]
+    fn arch_query_should_AnswerFromTheSlot_When_SentOverTheSocket() {
+        let dir = temp_dir("arch-query");
+        let socket = dir.join("k.sock");
+        let listener = UnixListener::bind(&socket).unwrap();
+        std::fs::set_permissions(
+            &socket,
+            std::os::unix::fs::PermissionsExt::from_mode(0o600),
+        )
+        .unwrap();
+        let cache = Arc::new(Mutex::new(Cache::default()));
+        let cache_path = dir.join("cache.json");
+        let server = std::thread::spawn(move || {
+            let registry = Arc::default();
+            // One ping and one query per client exchange.
+            for _ in 0..2 {
+                let (stream, _) = listener.accept().unwrap();
+                handle_conn(stream, &cache, &cache_path, &registry).unwrap();
+            }
+        });
+        let report = arch_exchange(&socket, &Request::ArchStatus).unwrap();
+        server.join().unwrap();
+        assert!(matches!(report, ArchReply::Status { .. }));
+    }
+
+    #[test]
     fn ping_reply_should_CarryVersion_When_DaemonAnswers() {
         let dir = temp_dir("ping");
         let socket = dir.join("k.sock");
@@ -1067,10 +1228,11 @@ mod stale_daemon_tests {
         let cache_path = dir.join("cache.json");
         let server = std::thread::spawn(move || {
             let (stream, _) = listener.accept().unwrap();
-            handle_conn(stream, &cache, &cache_path).unwrap();
+            handle_conn(stream, &cache, &cache_path, &Default::default()).unwrap();
         });
         let response = request(&socket, &Request::Ping).unwrap();
         assert_eq!(response.version.as_deref(), Some(DAEMON_VERSION));
+        assert_eq!(response.protocol, Some(PROTOCOL));
         server.join().unwrap();
         let _ = std::fs::remove_dir_all(&dir);
     }

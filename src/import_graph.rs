@@ -448,7 +448,7 @@ fn collect_go_imports(node: Node, src: &[u8], out: &mut Vec<(String, usize)>) {
 /// `pkg.Type`-qualified local's package back to a real import path (see
 /// `arch_model`'s `file_import_aliases`), which requires knowing whether the alias was
 /// written explicitly or must fall back to the imported package's own declared name.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(crate) struct GoImportSpec {
     pub path: String,
     pub alias: Option<String>,
