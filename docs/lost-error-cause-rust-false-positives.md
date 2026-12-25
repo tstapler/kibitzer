@@ -6,37 +6,52 @@ is a judgement about the common callee with that name. Skipped: test code, `test
 generated files, a `()`, `{}` or `unreachable!()` replacement, and receivers whose error cannot be
 a useful `source`:
 
-- channels, locks and cells: `try_from`, `try_into`, `try_unwrap`, `set`, `send`, `try_send`, `lock`, `try_lock`, `timeout`, `downcast`, `into_inner`, `into_string`,
-  an awaited `..rx` oneshot receiver; argument-less `recv` (the unit `RecvError`); `Condvar::wait(guard)`
-  (one argument), `wait_timeout`/`wait_while`/`wait_timeout_while` (two or more; `PoisonError`; a zero-argument
-  `child.wait()` is I/O and fires); argument-less `read`/`write`/`join` (with arguments
-  they are I/O or `Url::join`, whose `ParseError` is real, so they fire). `try_recv`, `recv_timeout` and
-  `env::var` are no longer exempt (round 3): their fieldless enums tell empty/timed out from disconnected
-  and unset from non-Unicode, which the owner ruled is a real cause. `JoinHandle::join`'s `Err` is
+- channels, locks and cells: `try_from`, `try_into`, `try_unwrap`, `set`, `send`, `lock`, `timeout`,
+  `downcast`, `into_inner`, `into_string`, an awaited `..rx` oneshot receiver; argument-less `read`/`write`
+  (with arguments they are I/O). `try_send` and `try_lock` fire (`TrySendError`/`TryLockError` tell full from
+  closed and poisoned from busy), like `try_recv`, `recv_timeout(d)` and `env::var`. `JoinHandle::join`'s `Err` is
   a panic payload (`Box<dyn Any + Send>`), which is not an `Error` and cannot be a `source`.
-- opaque crypto errors: RustCrypto `new_from_slice(s)`, `*_padded_*`, `*_in_place*`, `try_apply_keystream`,
-  `expand` (`InvalidLength`); `ring`/`aws-lc` `open_in_place`, `seal_in_place_*`,
-  `try_assume_unique_for_key`, `encapsulate`/`decapsulate(_slice)`; `try_sign`, `sign_prehash`,
-  `sign_prehash_with_rng`, `sign_ctx`, `try_fill_bytes` and a method-call `fill` on an RNG-named receiver, unless the receiver
-  text (case and underscores ignored: `os_rng` = `OsRng`) mentions `rsa`, `pss`, `pkcs1`, `osrng` or
-  `getrandom` (those wrap a real `rsa::Error` / OS error); a path call `getrandom::fill(..)` and
-  `reader.fill(..)` fire, like `getrandom::getrandom(..)`;
-  `sign`/`sign_randomized` under the same receiver hints (`ring`, `aws-lc` and `ml-dsa` fail opaquely);
+- receiver- or argument-gated (the name alone is not enough; without the shape they fire). Receiver
+  text is matched case-insensitively with underscores dropped:
+  - zero-argument `join` on a receiver naming `handle`/`thread`/`worker`/`jh` (`pool.join()` fires);
+  - zero-argument `recv` on a receiver naming `rx`/`receiver`/`chan`, not `broadcast` (`sock.recv()` fires);
+  - `Condvar::wait(guard)` and `wait_timeout`/`wait_while`/`wait_timeout_while` (two or more arguments) on a
+    receiver naming `cond`/`cv` (`proc.wait(flags)` and `child.wait()` fire);
+  - zero-argument `take()` on a receiver naming `reflect`, zero-argument `encoded()` on `stream`/`media`;
+  - `sign`, `try_sign`, `sign_randomized`, `sign_prehash(_with_rng)`, `sign_ctx` on a receiver naming
+    `keypair`/`signingkey`/`privatekey`/`secretkey`/`expandedkey`/`ecdsa`, unless it also names `rsa`/`pss`/
+    `pkcs1` (`kms.sign(m)`, `signer.sign(m)`, `key.sign(a, b, c, d)` fire);
+  - `try_fill_bytes`/`fill` on a receiver naming `threadrng`/`stdrng`/`smallrng`/`chacha`, not `osrng`/
+    `getrandom` (a bare `rng` may hold an `OsRng`, so it fires; so do `getrandom::fill(..)` and `reader.fill(..)`);
+  - `expand(info, okm)` with exactly two arguments (HKDF `InvalidLength`; `tmpl.expand(ctx)` fires);
+  - `to_str` on a receiver naming `header`/`hdr`/`value` (`CStr::to_str`'s `Utf8Error` has an offset);
+  - `Url` setters (`set_username`/`set_password`/`set_ip_host`/`set_port`/`set_scheme`/`path_segments_mut`) on a
+    receiver naming `url`; GStreamer `set_state` on `pipeline`/`element`/`playbin`/`pipe`/`bin`, and `link_many`
+    as `Element::link_many`;
+  - `encapsulate`/`decapsulate(_slice)` on a receiver naming `key`, or `ek`/`dk`;
+  - Servo canvas `arc`/`arc_to`/`ellipse` on `path`/`canvas`/`ctx`/`context`; SpiderMonkey
+    `has_own_property(cx, obj, name)` with three arguments.
+- opaque crypto errors: RustCrypto `new_from_slice(s)`, `*_padded_*`, `*_in_place*`, `try_apply_keystream`;
+  `ring`/`aws-lc` `open_in_place`, `seal_in_place_*`, `try_assume_unique_for_key`;
   every non-`*_der`/`*_pem` method on `UnboundKey`, `EncapsulationKey`, `DecapsulationKey`, `Ed25519KeyPair`,
   `EcdsaKeyPair`, `RsaKeyPair` (`Unspecified`/`KeyRejected`); `from_components` on `dsa`'s `Components`/
   `VerifyingKey`/`SigningKey` (not `RsaPrivateKey::from_components`, whose `rsa::Error` is real);
   `to_sec1_der`; `Signature::from_der` (`signature::Error`);
   `validate_public_key`, `from_sec1_bytes`, and `from_bytes`/`from_slice` only on an
-  `EncodedPoint`/`SecretKey`/`PublicKey`/`SigningKey`/`VerifyingKey`/`Signature` path
-  (`postcard::from_bytes`, `serde_json::from_slice` and `BitString::from_bytes` still fire).
-- unit or message-only errors: `Url::from_file_path`/`from_directory_path`/`to_file_path`,
-  `set_username`/`set_password`/`set_ip_host`/`set_port`/`set_scheme`, `path_segments_mut`;
-  `http` `to_str`; GStreamer `pull_sample`/`pull_preroll`/`link_many`/`sync_state_with_parent`/
-  `set_state`/`into_mapped_buffer_readable` (`BoolError`, `StateChangeError`); Servo canvas `arc`/
-  `arc_to`/`ellipse` (unit `IndexSizeError`) and SpiderMonkey `get_typed_array`/`create_buffer_source`/
-  `define_dictionary_property`/`has_own_property`/`from_jsval` (`Result<_, ()>`); `or_cancel` (unit
-  `Canceled`); `ResourceTable` `get`/`take`/`take_any`/`close` when the receiver text contains
-  `resource_table` (variant-only `ResourceError`).
+  `EncodedPoint`/`SecretKey`/`PublicKey`/`SigningKey`/`VerifyingKey`/`Signature` path that does not go through
+  `secp256k1`/`openssl`/`bitcoin`/`rsa`/`libp2p`/`ssh_key`/`pgp` (`secp256k1::PublicKey::from_slice` returns a
+  distinguishing enum; `postcard::from_bytes`, `serde_json::from_slice` and `BitString::from_bytes` also fire).
+- unit or message-only errors: `Url::from_file_path`/`from_directory_path`/`to_file_path`;
+  GStreamer `pull_sample`/`pull_preroll`/`sync_state_with_parent`/`into_mapped_buffer_readable` (`BoolError`,
+  `StateChangeError`); SpiderMonkey `get_typed_array`/`create_buffer_source`/`define_dictionary_property`/
+  `from_jsval` (`Result<_, ()>`); `or_cancel` (unit `Canceled`); `ResourceTable` `get`/`take`/`take_any`/`close`
+  when the receiver text contains `resource_table` (variant-only `ResourceError`); `.parse::<Schedule>()` and
+  `Schedule::from_str` only in a file that has `use crate::cron::Schedule;` (deno's unit-struct error; the
+  `cron` crate's is richer).
+- surfaced errors: `.map_err(|_| err)` where the body is exactly `e`, `err`, `error`, `cause`, `source`,
+  `original`, `first_err` or `first_error` (an earlier error already in hand replaces a fallback's; `msg`,
+  `message` and `default_err` fire); a `()`, `{}`, comment-only or `unreachable!()` body in any of its forms
+  (bare, braced, path-qualified).
 - `.parse::<Ipv4Addr|Ipv6Addr|IpAddr|SocketAddr|SocketAddrV4|SocketAddrV6>()`, `IpAddr::from_str(s)`,
   or `let x: IpAddr = s.parse()?` where the annotation's top-level type is the address and this
   `parse` is what the `let` initializes (through `?`/`.await` only). A nested argument
@@ -47,7 +62,11 @@ a useful `source`:
   value (the closure's tail expression, not an earlier statement) names the input variable
   (`.map_err(|_| E::Port(s.to_string()))`, `"{s}"` in a format string). `.len()`, string-literal text,
   slice bounds (`buf[..n]`) and unrelated variables do not count; `parser.parse(input)`,
-  `DateTime::parse(s)`, `parse::<Uuid>()` and `parse::<UserType>()` fire.
+  `DateTime::parse(s)`, `parse::<Uuid>()` and `parse::<UserType>()` fire. `NonZero*` counts only bare or
+  under `std::num`/`core::num` (`other::NonZeroU32` fires). Judgment call: `ParseIntError` has an
+  `IntErrorKind` (empty, invalid digit, overflow), so under the fieldless-enum ruling these echo
+  exemptions also hide a real cause; they stay because the replacement names the input and the kind is
+  rarely what a reader needs.
 - rejected values and surfaced errors: zero-argument `take()` (`Err(Box<dyn Reflect>)`, not an `Error`);
   `.map_err(|_| err)` with a lowercase variable (an earlier error already in hand replaces a fallback's);
   `get_entity`, `get_entity_mut`, `get_by_id`, `get_mut_by_id`, `get_mut_assume_mutable_by_id` when the
@@ -231,8 +250,9 @@ false of 102 by my labels, against their 49), so the "after" rate is probably un
 
 **Changes.** Exemptions added for the false classes the reviewer named (opaque `signature::Error`,
 `Unspecified`, `KeyRejected`; unit-struct errors; rejected values; same-info replacements for key lookups;
-`Condvar::wait` poison), plus a `.map_err(|_| err)` rule. Exemptions removed because they hid real causes:
-`try_recv()`, `recv_timeout(d)`, `env::var`. Nits fixed: trailing comment after the closure tail, comment-only
+`Condvar::wait` poison), plus a `.map_err(|_| err)` rule. Exemptions removed because they hid real causes, relative to PR head `804ac27`:
+`try_recv()`, `recv_timeout(d)`, `env::var`. On master `try_recv` and `recv_timeout` already fired; only
+`env::var` changed against master. Nits fixed: trailing comment after the closure tail, comment-only
 block, `self.field` input, path-qualified `NonZero*`. One kibitzer self-hit (`src/plugin.rs:203`) was fixed
 in the source (the error is now interpolated) instead of exempted. A first cut of two exemptions was too wide and
 was caught by the corpus diff: an any-method rule on `EncapsulationKey`/`DecapsulationKey` hid 6 servo
@@ -300,3 +320,49 @@ and `mime`, all of which are true under the ruling.
 `.unwrap_or*` and `?`-less forms are not handled (the check covers `map_err` only). `try_send`, `try_lock`
 and `recv()` were left exempt although `TrySendError`/`TryLockError` also distinguish variants; the
 reviewer did not name them. Replayed transcripts were not re-run for this round.
+
+## Round 4 (2026-12-24): reviewer defects fixed; stays opt-in
+
+An independent reviewer found round-3 exemptions that hid real causes under the fieldless-enum ruling.
+Fixed, each with a unit test and a neighbour that stays flagged:
+
+- The key-lookup exemption (`get_entity`, `get_entity_mut`, `get_by_id`, `get_mut_by_id`,
+  `get_mut_assume_mutable_by_id` plus an echoed key) is removed. In bevy these return `EntityNotSpawnedError`,
+  `EntityMutableFetchError` and `GetEntityMutByIdError`, fieldless enums that distinguish failures the
+  replacement collapses, and the rule also silenced `repo.get_by_id(id)` on any type. The round-3 text calling
+  these "same-info replacements" was wrong for them. 14 bevy findings return.
+- The `sign` family and `fill`/`try_fill_bytes` were exempt on any receiver without an RSA or OS-RNG hint
+  (`kms.sign(m)`, `signer.sign(m)`, `let rng = OsRng; rng.fill(..)`). They now need a key-like or
+  thread/std/small/ChaCha-RNG receiver.
+- Name-only exemptions now need a receiver or argument shape (listed above): `expand`, `to_str`, the `Url`
+  setters, `set_state`, `encapsulate`/`decapsulate`, `link_many`, `arc*`/`ellipse`, `has_own_property`,
+  `take`, `encoded`, `wait*`, `join`, `recv`. `Schedule` needs deno's import. Foreign key crates are excluded
+  from the `from_bytes`/`from_slice` exemption. `try_send` and `try_lock` fire. The surfaced-error rule takes
+  only error-like names. `unreachable!()` is handled the same bare, braced and path-qualified, and a
+  `NonZero*` target needs a `std::num`/`core::num` path.
+
+**Corpus counts** (release builds, same checkouts and method as round 3, before = PR head `31c8c39`):
+
+| Build | deno | servo | nushell | bevy | kibitzer | total |
+|---|---|---|---|---|---|---|
+| round 3 (`31c8c39`) | 273 | 165 | 101 | 36 | 1 | 576 |
+| round 4 | 281 | 167 | 101 | 50 | 1 | 600 |
+
+By `file:line`, 0 findings disappear and 24 appear. I opened and labeled all 24 (author's labels, not
+independent): 16 true, 8 false.
+
+- True under the ruling (16): the 14 bevy lookups above, a tokio `try_send` whose closure inspects the exit
+  error (`cron/socket.rs:506`), and `CStr::to_str` (`zlib/mod.rs:572`).
+- False (8): two `aws_lc_rs::rand::SystemRandom::fill` (`Unspecified`, the receiver is `rng`), two
+  `HeaderValue::to_str` through a receiver named `hval`, `rand::rng().try_fill_bytes` (`Infallible`), a std
+  `recv.recv()` whose receiver is named `recv`, and two `try_lock` calls (`std_fs.rs:1178`,
+  `file_system.rs:613`; probably tokio's unit `TryLockError`, not opened). These are the cost of requiring a
+  shape; I did not add `hval`/`recv` hints so as not to tune on what I just measured.
+
+**Earlier fresh sample.** The 16 of 45 (35.6%, 23.2% to 50.2%) from round 3 was drawn from the `31c8c39`
+output. Round 4 removes no finding, so those 45 are still a valid sample of those 576 findings, but the
+population is now 600. Treating the 24 new findings as a fully labeled stratum, the pooled estimate is about
+(0.356 x 576 + 8) / 600 = 35.5%, with an approximate normal interval from the 45-site sample of 22% to 49%
+(a hand calculation, not a Wilson interval). It stays above 40% at the upper end, so the check stays
+opt-in. The 102-site figures above predate round 4 and are stale for the same reason. No new independent
+sample was drawn.
