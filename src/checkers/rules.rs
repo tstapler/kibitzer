@@ -2462,6 +2462,14 @@ fn condition_decision_count(node: Node, cfg: &LangRuleConfig) -> usize {
         .sum::<usize>()
 }
 
+/// An `if`/`elif`/ternary node, i.e. one carrying its own `condition` field that
+/// `walk_dense_expressions` checks independently.
+fn is_branching_node(node: Node, cfg: &LangRuleConfig) -> bool {
+    node.kind() == cfg.if_kind
+        || cfg.chain_kinds.contains(&node.kind())
+        || Some(node.kind()) == cfg.ternary_kind
+}
+
 fn contains_call(node: Node, cfg: &LangRuleConfig) -> bool {
     cfg.call_kinds.contains(&node.kind()) || {
         let mut cursor = node.walk();
@@ -2490,14 +2498,6 @@ fn mixes_logical_operators(node: Node, cfg: &LangRuleConfig) -> bool {
     let mut seen = Vec::new();
     collect(node, cfg, &mut seen);
     seen.len() > 1
-}
-
-/// An `if`/`elif`/ternary node, i.e. one carrying its own `condition` field that
-/// `walk_dense_expressions` checks independently.
-fn is_branching_node(node: Node, cfg: &LangRuleConfig) -> bool {
-    node.kind() == cfg.if_kind
-        || cfg.chain_kinds.contains(&node.kind())
-        || Some(node.kind()) == cfg.ternary_kind
 }
 
 /// Logical-operator tokens whose same-operator runs (`a && b && c`) read as one flat list.
