@@ -608,6 +608,49 @@ fn collect_source_refs(repo_root: &Path, crates: &mut [CrateDir]) {
             }
         }
     }
+    for krate in crates.iter_mut() {
+        narrow_module_roots(repo_root, krate);
+    }
+}
+
+/// A crate-root or `#[path]`-loaded file that is not named `lib.rs`/`main.rs`/`mod.rs` owns only
+/// what its own `mod x;` declarations resolve to (`<dir>/x.rs`, `<dir>/x/`), not the rest of its
+/// directory. Replaces the whole-directory claim on such a root; an unreadable root keeps it.
+fn narrow_module_roots(repo_root: &Path, krate: &mut CrateDir) {
+    let own = krate.dir.clone();
+    let expand = |target: &Path| -> Option<Vec<(PathBuf, bool)>> {
+        let stem = target.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+        if matches!(stem, "lib" | "main" | "mod") {
+            return None;
+        }
+        let bytes = std::fs::read(repo_root.join(target)).ok()?;
+        let dir = target.parent().unwrap_or(Path::new(""));
+        let mut owned = vec![(target.to_path_buf(), false)];
+        for chain in crate::affected_rust_refs::module_decls(&String::from_utf8_lossy(&bytes)) {
+            let (last, parents) = chain.split_last()?;
+            let mut base = dir.to_path_buf();
+            base.extend(parents);
+            owned.push((base.join(format!("{last}.rs")), false));
+            owned.push((base.join(last).join("mod.rs"), true));
+        }
+        Some(owned)
+    };
+    let mut extra = Vec::new();
+    for (path, wide) in &mut krate.manifest.target_paths {
+        if *wide && let Some(owned) = expand(&join_normalized(&own, path)) {
+            extra.extend(owned);
+            *wide = false;
+        }
+    }
+    let mut kept = Vec::new();
+    for (target, wide) in std::mem::take(&mut krate.manifest.source_refs) {
+        match wide.then(|| expand(&target)).flatten() {
+            Some(owned) => extra.extend(owned),
+            None => kept.push((target, wide)),
+        }
+    }
+    kept.extend(extra);
+    krate.manifest.source_refs = kept;
 }
 
 /// `.rs` files that may reference another file by path: a `git grep` prefilter, falling back to
@@ -794,8 +837,9 @@ fn workspace_members(all: Vec<CrateDir>) -> Vec<CrateDir> {
         .collect()
 }
 
-/// Whether `path` is a child module file of the module root `root`: rustc treats a crate root or
-/// a `#[path]`-loaded file like a `mod.rs`, so its `mod bar;` is `<dir>/bar.rs` whatever the stem.
+/// Whether `path` is a child module file of the module root `root` named `lib.rs`/`main.rs`/
+/// `mod.rs` (or one whose declarations could not be read, see [`narrow_module_roots`]): the whole
+/// directory.
 fn owns_module_tree(root: &Path, path: &Path) -> bool {
     root.parent().is_some_and(|dir| path.starts_with(dir))
 }
@@ -1829,6 +1873,7 @@ mod tests {
             got("a/build.rs").unwrap().into_iter().collect::<Vec<_>>(),
             ["a", "d"]
         );
+        // No file on disk to read `mod x;` from: the whole directory, sound but coarse.
         assert_eq!(
             got("a/src/other.rs")
                 .unwrap()
@@ -1898,8 +1943,8 @@ mod tests {
         };
         assert_eq!(got("a/src/shared.rs"), ["a", "b"]);
         assert_eq!(got("a/data.txt"), ["a", "c"]);
-        // A `#[path]`-loaded file owns its whole directory (rustc reads its `mod x;` from there).
-        assert_eq!(got("a/src/lib.rs"), ["a", "b"]);
+        // `a/src/shared.rs` declares no `mod x;`, so `a/src/lib.rs` is not one of its children.
+        assert_eq!(got("a/src/lib.rs"), ["a"]);
     }
 
     #[test]

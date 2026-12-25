@@ -179,9 +179,14 @@ impl std::fmt::Display for BailOutReason {
                 )
             }
             BailOutReason::VendorChanged { path } => {
+                let kind = if path.extension().is_some_and(|e| e == "go") {
+                    "vendored Go"
+                } else {
+                    "a vendored file under vendor/"
+                };
                 write!(
                     f,
-                    "{} is vendored Go; the packages importing it are not modelled",
+                    "{} is {kind}; the packages importing it are not modelled",
                     path.display()
                 )
             }

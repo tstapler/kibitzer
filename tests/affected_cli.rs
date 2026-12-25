@@ -1483,3 +1483,68 @@ fn affected_cli_a_commit_message_search_base_resolves() {
         (0, "ex.com/m/a\nex.com/m/b\nex.com/m/c\nex.com/m/cmd/x\n")
     );
 }
+
+fn independent_members(repo: &TempRepo, members: &[&str]) {
+    let list = members
+        .iter()
+        .map(|m| format!("\"{m}\""))
+        .collect::<Vec<_>>()
+        .join(", ");
+    repo.write("Cargo.toml", &format!("[workspace]\nmembers = [{list}]\n"));
+    for m in members {
+        repo.write(
+            &format!("{m}/Cargo.toml"),
+            &format!("[package]\nname = \"{m}\"\nversion = \"0.1.0\"\n"),
+        );
+        repo.write(&format!("{m}/src/lib.rs"), "pub fn f() {}\n");
+    }
+}
+
+#[test]
+fn affected_cli_a_path_loaded_file_does_not_own_its_directory_siblings() {
+    let repo = TempRepo::new("path-loaded-siblings");
+    independent_members(&repo, &["a", "b", "c"]);
+    repo.write(
+        "a/src/lib.rs",
+        "#[path = \"../../common.rs\"]\nmod common;\n",
+    );
+    repo.write("common.rs", "pub fn c() {}\n");
+    repo.commit_all("init");
+    let base = repo.head_sha();
+    repo.write("c/src/lib.rs", "pub fn f() { let _ = 1; }\n");
+    let (code, stdout) = repo.run_affected_env(&base, "rust", &[]);
+    assert_eq!((code, stdout.as_str()), (0, "c\n"));
+}
+
+#[test]
+fn affected_cli_a_path_loaded_file_owns_only_its_declared_children() {
+    let repo = TempRepo::new("path-loaded-children-only");
+    independent_members(&repo, &["a", "b"]);
+    repo.write("a/src/lib.rs", "#[path = \"../../b/foo.rs\"]\nmod foo;\n");
+    repo.write("b/foo.rs", "mod bar;\n");
+    repo.write("b/bar.rs", "pub fn g() {}\n");
+    repo.write("b/src/other.rs", "pub fn o() {}\n");
+    repo.write(
+        "b/inner/Cargo.toml",
+        "[package]\nname = \"inner\"\nversion = \"0.1.0\"\n",
+    );
+    repo.write("b/inner/src/lib.rs", "pub fn i() {}\n");
+    repo.commit_all("init");
+    let base = repo.head_sha();
+    for rel in ["b/src/lib.rs", "b/src/other.rs"] {
+        repo.write(rel, "pub fn f() { let _ = 1; }\n");
+        let (code, stdout) = repo.run_affected_env(&base, "rust", &[]);
+        assert_eq!((code, stdout.as_str()), (0, "b\n"), "{rel}");
+        repo.write(
+            rel,
+            if rel.ends_with("lib.rs") {
+                "pub fn f() {}\n"
+            } else {
+                "pub fn o() {}\n"
+            },
+        );
+    }
+    repo.write("b/inner/src/lib.rs", "pub fn i() { let _ = 1; }\n");
+    let (code, stdout) = repo.run_affected_env(&base, "rust", &[]);
+    assert_eq!((code, stdout.as_str()), (0, "b\n"), "nested crate");
+}

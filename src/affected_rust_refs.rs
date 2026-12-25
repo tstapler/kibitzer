@@ -302,6 +302,48 @@ fn eval_include_args(args: &[Tok]) -> Include {
     }
 }
 
+/// The out-of-line `mod x;` declarations in `text`, each as the chain of enclosing inline module
+/// names plus the declared name (`mod a { mod b; }` gives `["a", "b"]`): rustc resolves a child
+/// module file below one directory per inline module.
+pub(crate) fn module_decls(text: &str) -> Vec<Vec<String>> {
+    let toks = lex(text);
+    let mut decls = Vec::new();
+    let mut stack: Vec<(String, usize)> = Vec::new();
+    let mut depth = 0usize;
+    let mut i = 0;
+    while i < toks.len() {
+        match &toks[i] {
+            Tok::Punct('{') => depth += 1,
+            Tok::Punct('}') => {
+                if stack.last().is_some_and(|(_, d)| *d == depth) {
+                    stack.pop();
+                }
+                depth = depth.saturating_sub(1);
+            }
+            Tok::Ident(kw) if kw == "mod" => {
+                if let (Some(Tok::Ident(name)), Some(next)) = (toks.get(i + 1), toks.get(i + 2)) {
+                    match next {
+                        Tok::Punct(';') => {
+                            let mut chain: Vec<String> =
+                                stack.iter().map(|(n, _)| n.clone()).collect();
+                            chain.push(name.clone());
+                            decls.push(chain);
+                        }
+                        Tok::Punct('{') => {
+                            // The `{` is counted on the next iteration; its depth is `depth + 1`.
+                            stack.push((name.clone(), depth + 1));
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    decls
+}
+
 /// Every file reference in `text`, as written (callers drop the ones that stay inside the
 /// referencing crate).
 pub(crate) fn scan(text: &str) -> Refs {
@@ -597,5 +639,22 @@ pub const D:&str=include_str!("../../shared/data.txt");"#,
         );
         assert!(!scan("mod x { fn f() {} }\n#[path = \"../m.rs\"] mod m;").opaque);
         assert!(!scan("#[path = \"../m.rs\"] mod m; mod y { }").opaque);
+    }
+
+    #[test]
+    fn module_decls_follow_inline_module_nesting() {
+        let src =
+            "mod a;\nmod b { mod c; mod d { mod e; } fn f() { } mod g; }\nmod h;\n// mod no;\n";
+        assert_eq!(
+            module_decls(src),
+            [
+                vec!["a"],
+                vec!["b", "c"],
+                vec!["b", "d", "e"],
+                vec!["b", "g"],
+                vec!["h"]
+            ]
+        );
+        assert!(module_decls("fn main() {}").is_empty());
     }
 }

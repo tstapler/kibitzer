@@ -203,6 +203,11 @@ package set and can print an empty set. Not covered, and not widened by PR #248:
   in `affected.extra_bail_out_globs`.
 - Cargo member globs with a character class (`members = ["crates/[ab]"]`) are not matched, so those crates are
   dropped as unclaimed nested fixtures. Not fixed.
+- Any file under a `vendor/` path other than Rust sources and Cargo manifests (`.rs`, `Cargo.toml`,
+  `Cargo.lock`, `.cargo-checksum.json`) bails to `__ALL__` when Go is in scope: a sound over-report, since the
+  importing packages are not modelled. `.rs` and Cargo files inside a Go vendor dependency stay ignored.
+- A `#[path]`-loaded or `[lib]`/`[[bin]] path` root not named `lib.rs`/`main.rs`/`mod.rs` owns only the files its own
+  `mod x;` declarations resolve to; an unreadable one falls back to its whole directory.
 - A `build.rs` `cargo:rerun-if-changed=` pointing into a nested crate's data file does not seed the crate that owns the
   `build.rs` (only the nested crate). Not fixed.
 - `//go:generate` inputs (a changed template or schema the generator reads): not a `.go` file, so the set is empty.
