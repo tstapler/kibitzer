@@ -28,6 +28,7 @@ A Rust project gets these checks with no configuration, because their scope incl
   (`docs/god-class-false-positives.md`). Whole-repo, batch run; the default is scoped to `**/*.rs`,
   so the Go arm of the same name (anchored to `.go` files) stays opt-in.
 - `bulk-fetch-linear-scan-rust`: a `list*`/`get_all*`/`fetch_all*` result searched with `.find`/`.position` (or a returning `for` loop) for one parameter match ([false-positive record](bulk-fetch-linear-scan-rust-false-positives.md)).
+- `sentinel-return-rust`: an explicit `return None`/`return Err(..)` that hand-propagates a failure in a function that also uses `?` ([false-positive record](sentinel-return-rust-false-positives.md)).
 - `remove-middle-man-rust`: a type whose inherent methods nearly all forward to one field
   (`docs/remove-middle-man-false-positives.md`). It is a whole-repo check, so it runs in batch
   mode, not per edit; turn it off with `kibitzer check disable remove-middle-man-rust`.
@@ -107,23 +108,6 @@ registry and compared with this page by a test, so it cannot drift:
     {
       "name": "primitive-obsession-rust",
       "checker": "primitive-obsession-rust",
-      "severity": "advisory",
-      "scope": [
-        "**/*.rs"
-      ]
-    }
-  ]
-}
-```
-
-#### `sentinel-return-rust`
-
-```json
-{
-  "checks": [
-    {
-      "name": "sentinel-return-rust",
-      "checker": "sentinel-return-rust",
       "severity": "advisory",
       "scope": [
         "**/*.rs"
@@ -617,9 +601,9 @@ that still needs the owner's approval.
 | `java-error-context` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `java-swallowed-interrupt` | Not applicable for Rust | (reason: Rust has no checked thread interruption, so there is no swallowed interrupt to flag.) | n/a |
 | `java-lost-exception-cause` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
-| `sentinel-return-java` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
-| `sentinel-return-kotlin` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
-| `sentinel-return-javascript` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
+| `sentinel-return-java` | Supported |  | n/a |
+| `sentinel-return-kotlin` | Supported |  | n/a |
+| `sentinel-return-javascript` | Supported |  | n/a |
 | `go-file-size` | Not applicable for Rust | (reason: Applies to Go files only; Rust files use `rust-file-size`.) | n/a |
 | `go-package-size` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `parameter-object` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
@@ -717,7 +701,7 @@ count and date here).
 | `unwrap-expect-context` | Not applicable for Rust | (reason: Unwrap and expect misuse is already covered by the clippy `unwrap_used` and `expect_used` lints.) | n/a |
 | `primitive-obsession-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `file-complexity-rust` | Supported |  | n/a |
-| `sentinel-return-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
+| `sentinel-return-rust` | Supported |  | n/a |
 | `rust-ignored-error` | Supported |  | n/a |
 | `feature-envy-rust` | Supported |  | n/a |
 | `remove-middle-man-rust` | Supported |  | n/a |
@@ -854,9 +838,9 @@ check serves every language.
 | `java-error-context` | `rust-error-context` | opt-in |
 | `java-swallowed-interrupt` | (no Rust equivalent) | not yet available |
 | `java-lost-exception-cause` | `lost-error-cause-rust` | opt-in |
-| `sentinel-return-java` | `sentinel-return-rust` | opt-in |
-| `sentinel-return-kotlin` | `sentinel-return-rust` | opt-in |
-| `sentinel-return-javascript` | `sentinel-return-rust` | opt-in |
+| `sentinel-return-java` | `sentinel-return-rust` | default |
+| `sentinel-return-kotlin` | `sentinel-return-rust` | default |
+| `sentinel-return-javascript` | `sentinel-return-rust` | default |
 | `go-package-size` | `package-size-rust` | opt-in |
 | `parameter-object` | `parameter-object-rust` | opt-in |
 | `rust-file-size` | same name | default |
@@ -889,7 +873,7 @@ check serves every language.
 | `go-package-focus` | (no Rust equivalent) | not yet available |
 | `primitive-obsession-rust` | same name | opt-in |
 | `file-complexity-rust` | same name | default |
-| `sentinel-return-rust` | same name | opt-in |
+| `sentinel-return-rust` | same name | default |
 | `rust-ignored-error` | same name | default |
 | `feature-envy-rust` | same name | default |
 | `remove-middle-man-rust` | same name | default |
@@ -1066,6 +1050,12 @@ One dated entry per check turned on by default for Rust, newest first.
   [remove-middle-man-false-positives.md](remove-middle-man-false-positives.md).
 - **Turn it off**: `kibitzer check disable remove-middle-man-rust`, or a `!glob` in its `scope`.
 - **Promotion commit**: `feat(rust): add remove-middle-man-rust as a Rust default`.
+
+### 2026-12-25: `sentinel-return-rust` is now on by default for Rust (v0.1.35)
+
+- **What changed**: it was demoted to opt-in on 2026-12-22; it now runs on every Rust run again, after a precision pass.
+- **Why**: independent blind labeler, 75 findings sampled from 583 on 13 public repos: 6 false and 8 needs_discussion (14 of 75, 18.7%, Wilson 95% upper bound 28.9%). Details and the earlier lax-rubric 0/22 are in [docs/sentinel-return-rust-false-positives.md](sentinel-return-rust-false-positives.md).
+- **Turn it off**: `kibitzer check disable sentinel-return-rust`, or `// kibitzer:ignore sentinel-return-rust -- <why>` at one site.
 
 ### 2026-12-23: `go-encapsulate-variable` is now on by default for Rust (v0.1.34)
 

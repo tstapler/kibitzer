@@ -136,6 +136,7 @@ const LCOM_NOISE: &str = "Shared-field cohesion does not separate responsibiliti
 pub static DEFAULT_PARITY: &[ParityRow] = &[
     supported("file-complexity-rust", Reach::ScopeGlob),
     supported("rust-ignored-error", Reach::ScopeGlob),
+    supported("sentinel-return-rust", Reach::ScopeGlob),
     supported("isp-fat-interface-rust", Reach::ScopeGlob),
     supported("feature-envy-rust", Reach::ScopeGlob),
     supported("bulk-fetch-linear-scan-rust", Reach::ScopeGlob),
@@ -215,16 +216,19 @@ pub static DEFAULT_PARITY: &[ParityRow] = &[
     )
     .rust("table-driven-test-candidate-rust"),
     supported("java-error-context", Reach::OptIn("rust-error-context")).rust("rust-error-context"),
-    supported("sentinel-return-java", Reach::OptIn("sentinel-return-rust"))
-        .rust("sentinel-return-rust"),
+    supported(
+        "sentinel-return-java",
+        Reach::Sibling("sentinel-return-rust"),
+    )
+    .rust("sentinel-return-rust"),
     supported(
         "sentinel-return-kotlin",
-        Reach::OptIn("sentinel-return-rust"),
+        Reach::Sibling("sentinel-return-rust"),
     )
     .rust("sentinel-return-rust"),
     supported(
         "sentinel-return-javascript",
-        Reach::OptIn("sentinel-return-rust"),
+        Reach::Sibling("sentinel-return-rust"),
     )
     .rust("sentinel-return-rust"),
     other_language(
@@ -353,7 +357,6 @@ pub static NON_DEFAULT_PARITY: &[ParityRow] = &[
     supported("duplicate-code-fuzzy", Reach::ScopeGlob),
     supported("split-loop-rust", Reach::ScopeGlob),
     supported("primitive-obsession-rust", Reach::ScopeGlob),
-    supported("sentinel-return-rust", Reach::ScopeGlob),
     supported("rust-error-context", Reach::ScopeGlob),
     supported("test-no-assertion-rust", Reach::ScopeGlob),
     supported("lost-error-cause-rust", Reach::ScopeGlob),
