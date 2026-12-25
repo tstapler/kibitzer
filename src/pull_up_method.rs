@@ -2185,6 +2185,217 @@ mod rust_tests {
         assert_eq!(run(&unusual).len(), 1, "an ordinary local trait name");
     }
 
+    /// `lib` plus modules `a` and `b` (files) holding one impl each of trait `tn`, each file
+    /// starting with `uses`.
+    fn trait_resolution_files(lib: &str, tn: &str, uses: &str) -> Vec<ArchFinding> {
+        let imp = |ty: &str| {
+            format!(
+                "{uses}pub struct {ty};\nimpl {tn} for {ty} {{\n    fn name(&self) -> String {{\n        let m = 1 + 2;\n        m.to_string()\n    }}\n}}\n"
+            )
+        };
+        let (a, b) = (imp("A"), imp("B"));
+        run_files(&[("src/lib.rs", lib), ("src/a.rs", &a), ("src/b.rs", &b)])
+    }
+
+    #[test]
+    fn pull_up_method_rust_follows_import_chains_to_the_module_that_defines_the_trait() {
+        let def = |tn: &str| format!("pub trait {tn} {{ fn name(&self) -> String; }}\n");
+        let local = |tn: &str| format!("pub mod local {{ {} }}\n", def(tn));
+        let tails = "pub mod a;\npub mod b;\n";
+        // A foreign trait that reaches the impls through a local path.
+        let silent = [
+            (
+                format!("use std::hash::Hasher;\n{}{tails}", local("Hasher")),
+                "Hasher",
+                "use super::Hasher;\n",
+            ),
+            (
+                format!("pub use std::hash::Hasher;\n{}{tails}", local("Hasher")),
+                "Hasher",
+                "use crate::Hasher;\n",
+            ),
+            (
+                format!("use std::hash::Hasher;\n{}{tails}", local("Hasher")),
+                "Hasher",
+                "use super::*;\n",
+            ),
+            (
+                format!(
+                    "pub mod prelude {{ pub use std::hash::Hasher; }}\n{}{tails}",
+                    local("Hasher")
+                ),
+                "Hasher",
+                "use crate::prelude::Hasher;\n",
+            ),
+            (
+                format!("use std::io::Seek;\n{}{tails}", local("Seek")),
+                "Seek",
+                "use super::Seek;\n",
+            ),
+            (
+                format!("pub use serde::Visitor;\n{}{tails}", local("Visitor")),
+                "Visitor",
+                "use crate::Visitor;\n",
+            ),
+            (
+                format!(
+                    "pub mod re {{ pub use super::local::Hasher; }}\n{}{tails}",
+                    local("Hasher")
+                ),
+                "Hasher",
+                "use crate::re::Hasher;\n",
+            ),
+            (
+                format!(
+                    "pub mod re {{ pub use super::local::Hasher; }}\n{}{tails}",
+                    local("Hasher")
+                ),
+                "Hasher",
+                "use crate::re::*;\n",
+            ),
+        ];
+        for (lib, tn, uses) in silent {
+            let found = trait_resolution_files(&lib, tn, uses);
+            assert!(found.is_empty(), "{uses}: {found:?}");
+        }
+        // Prelude traits need no `use`, so a bare impl is the std one.
+        for tn in [
+            "ExactSizeIterator",
+            "Extend",
+            "ToOwned",
+            "DoubleEndedIterator",
+            "FromIterator",
+            "Unpin",
+        ] {
+            let lib = format!("{}{tails}", local(tn));
+            let found = trait_resolution_files(&lib, tn, "");
+            assert!(found.is_empty(), "{tn}: {found:?}");
+        }
+        // The trait is the local one: a resolved import, or the same module.
+        let fires = [
+            (
+                format!("{}{tails}", local("Hasher")),
+                "Hasher",
+                "use crate::local::Hasher;\n",
+            ),
+            (
+                format!("{}{tails}", local("Hasher")),
+                "Hasher",
+                "use crate::local::*;\n",
+            ),
+            (
+                format!("{}{tails}", local("Hasher")),
+                "Hasher",
+                "use super::local::Hasher;\n",
+            ),
+            (
+                format!("{}{tails}", def("Hasher")),
+                "Hasher",
+                "use super::Hasher;\n",
+            ),
+            (
+                format!("{}{tails}", def("Hasher")),
+                "Hasher",
+                "use super::*;\n",
+            ),
+            (format!("{}{tails}", local("Visitor")), "Visitor", ""),
+        ];
+        for (lib, tn, uses) in fires {
+            let found = trait_resolution_files(&lib, tn, uses);
+            assert_eq!(found.len(), 1, "{tn} {uses}: {found:?}");
+        }
+        let same = format!(
+            "{}pub struct A;\npub struct B;\nimpl Hasher for A {{\n    fn name(&self) -> String {{\n        let m = 1 + 2;\n        m.to_string()\n    }}\n}}\nimpl Hasher for B {{\n    fn name(&self) -> String {{\n        let m = 1 + 2;\n        m.to_string()\n    }}\n}}\n",
+            def("Hasher")
+        );
+        assert_eq!(
+            run(&same).len(),
+            1,
+            "a well-known name defined in the impls' own module"
+        );
+    }
+
+    #[test]
+    fn pull_up_method_rust_is_silent_when_the_trait_is_declared_in_generated_code() {
+        let tr = "pub trait Tr { fn name(&self) -> String; }\n";
+        let imp = |ty: &str| {
+            format!(
+                "use crate::Tr;\npub struct {ty};\nimpl Tr for {ty} {{\n    fn name(&self) -> String {{\n        let m = 1 + 2;\n        m.to_string()\n    }}\n}}\n"
+            )
+        };
+        let (a, b) = (imp("A"), imp("B"));
+        let cases: [(&str, String); 6] = [
+            (
+                "src/gen.rs",
+                format!("// This file is @generated by prost-build.\n{tr}"),
+            ),
+            (
+                "src/gen.rs",
+                format!("/* automatically generated by rust-bindgen */\n{tr}"),
+            ),
+            (
+                "src/gen.rs",
+                format!("// Code generated by tonic-build. DO NOT EDIT.\n{tr}"),
+            ),
+            ("src/generated/mod.rs", tr.to_string()),
+            ("src/out/gen.rs", tr.to_string()),
+            ("third_party/dep/src/lib.rs", tr.to_string()),
+        ];
+        for (path, text) in cases {
+            let lib = "pub mod gen;\npub use gen::Tr;\npub mod a;\npub mod b;\n";
+            let lib = if path.contains("generated") {
+                "pub mod generated;\npub use generated::Tr;\npub mod a;\npub mod b;\n"
+            } else if path.contains("out") {
+                "pub mod out;\npub use out::gen::Tr;\npub mod a;\npub mod b;\n"
+            } else {
+                lib
+            };
+            let mut files = vec![
+                ("src/lib.rs", lib.to_string()),
+                ("src/a.rs", a.clone()),
+                ("src/b.rs", b.clone()),
+            ];
+            if path == "src/out/gen.rs" {
+                files.push(("src/out/mod.rs", "pub mod gen;\n".to_string()));
+            }
+            if path == "third_party/dep/src/lib.rs" {
+                files = vec![
+                    (
+                        "third_party/dep/src/lib.rs",
+                        format!("{tr}pub mod a;\npub mod b;\n"),
+                    ),
+                    (
+                        "third_party/dep/src/a.rs",
+                        a.replace("crate::Tr", "super::Tr"),
+                    ),
+                    (
+                        "third_party/dep/src/b.rs",
+                        b.replace("crate::Tr", "super::Tr"),
+                    ),
+                ];
+            } else {
+                files.push((path, text));
+            }
+            let refs: Vec<(&str, &str)> = files.iter().map(|(p, t)| (*p, t.as_str())).collect();
+            let found = run_files(&refs);
+            assert!(found.is_empty(), "{path}: {found:?}");
+        }
+        let plain = run_files(&[
+            (
+                "src/lib.rs",
+                "pub mod gen;\npub use gen::Tr;\npub mod a;\npub mod b;\n",
+            ),
+            ("src/gen.rs", &format!("// An ordinary header.\n{tr}")),
+            ("src/a.rs", &a),
+            ("src/b.rs", &b),
+        ]);
+        assert_eq!(
+            plain.len(),
+            1,
+            "an ordinary trait file still fires: {plain:?}"
+        );
+    }
+
     #[test]
     fn pull_up_method_rust_is_silent_for_dbg_and_function_pointer_casts() {
         let dbg = "        let m = 1u32 + 1;\n        dbg!(m);\n        m.to_string()\n";

@@ -197,7 +197,23 @@ fn platform_tag(root: &std::path::Path, file: &std::path::Path) -> Option<String
 
 fn in_generated_dir(root: &std::path::Path, file: &std::path::Path) -> bool {
     let file = file.strip_prefix(root).unwrap_or(file);
-    file.components().any(|c| c.as_os_str() == "generated")
+    file.components().any(|c| {
+        matches!(
+            c.as_os_str().to_str(),
+            Some(
+                "generated"
+                    | "gen"
+                    | "out"
+                    | "OUT_DIR"
+                    | "third_party"
+                    | "thirdparty"
+                    | "external"
+                    | "deps"
+                    | "vendored"
+                    | "vendor"
+            )
+        )
+    })
 }
 
 /// A method kept for grouping, with what the group-level guards need.
@@ -280,6 +296,7 @@ pub(crate) fn find_rust_trait_candidates(model: &ArchModel) -> Vec<ArchFinding> 
         }
     }
     let mut messages = MessageBuilder::default();
+    let mut foreign_use_names: Option<std::collections::HashSet<String>> = None;
     let mut findings = Vec::new();
     for (trait_id, mut subs) in implementors {
         subs.sort_unstable();
@@ -289,6 +306,7 @@ pub(crate) fn find_rust_trait_candidates(model: &ArchModel) -> Vec<ArchFinding> 
         }
         let (trait_pkg, tr) = symbols[trait_id];
         let (assoc_types, trait_module) = match rust_facts.file(model, &tr.file) {
+            Some(f) if f.generated || in_generated_dir(&model.repo_root, &tr.file) => continue,
             Some(f) => match f.traits.get(&tr.name) {
                 Some(t) => (
                     t.associated_types.clone(),
@@ -320,19 +338,21 @@ pub(crate) fn find_rust_trait_candidates(model: &ArchModel) -> Vec<ArchFinding> 
                 {
                     continue;
                 }
+                if impl_is_of_a_foreign_trait(
+                    &mut rust_facts,
+                    model,
+                    (&m.file, &m.name, m.line),
+                    (&trait_module.file, &trait_module.module, &tr.name),
+                    &mut foreign_use_names,
+                ) {
+                    continue;
+                }
                 let Some(file) = rust_facts.file(model, &m.file) else {
                     continue;
                 };
                 let Some(f) = file.methods.get(&(m.name.clone(), m.line)) else {
                     continue;
                 };
-                if impl_names_a_foreign_trait(file, &f.module, &tr.name)
-                    || (WELL_KNOWN_TRAITS.contains(&tr.name.as_str())
-                        && !(m.file == trait_module.file && f.module == trait_module.module)
-                        && !imports_name_locally(file, &f.module, &tr.name))
-                {
-                    continue;
-                }
                 if file.generated
                     || !f.body_is_substantial
                     || f.names_self
@@ -1383,52 +1403,199 @@ fn crate_facts(model: &ArchModel, root: &std::path::Path) -> CrateFacts {
     }
 }
 
-/// Std and core trait names (prelude and `fmt`/`error`/`ops`/`iter` ones) that real code reuses for
-/// its own traits: an impl of one of these without a local import is the std trait.
+/// Std, core and alloc trait names (the prelude, and `fmt`, `io`, `hash`, `ops`, `iter`, `convert`,
+/// `borrow`, `marker`, `cmp`, `str`, `string`, `error`, `any`, `default`, `clone`, `future`,
+/// `task`, `sync`, `ptr`, `mem`, `num`, `path`, `process`, `os`, `net`, `time`, `collections`,
+/// `rc`, `cell` ones) that real code reuses for its own traits. Deliberately generous.
 const WELL_KNOWN_TRAITS: &[&str] = &[
-    "Display",
-    "Debug",
-    "Error",
-    "Iterator",
-    "IntoIterator",
-    "Default",
-    "Clone",
+    // prelude
     "Copy",
-    "From",
-    "Into",
-    "TryFrom",
-    "TryInto",
-    "Drop",
-    "Deref",
-    "DerefMut",
-    "Add",
-    "Sub",
-    "Mul",
-    "Div",
-    "Neg",
-    "Not",
-    "Index",
-    "IndexMut",
-    "PartialEq",
-    "Eq",
-    "PartialOrd",
-    "Ord",
-    "Hash",
-    "Hasher",
-    "Write",
-    "Read",
-    "AsRef",
-    "AsMut",
-    "Borrow",
-    "ToString",
-    "FromStr",
     "Send",
+    "Sized",
     "Sync",
+    "Unpin",
+    "Drop",
     "Fn",
     "FnMut",
     "FnOnce",
+    "AsMut",
+    "AsRef",
+    "From",
+    "Into",
+    "DoubleEndedIterator",
+    "ExactSizeIterator",
+    "Extend",
+    "IntoIterator",
+    "Iterator",
+    "Option",
+    "Result",
+    "Clone",
+    "Default",
+    "Eq",
+    "Ord",
+    "PartialEq",
+    "PartialOrd",
+    "ToOwned",
+    "ToString",
+    "TryFrom",
+    "TryInto",
+    "FromIterator",
+    // fmt, error, any, default, clone
+    "Display",
+    "Debug",
+    "Error",
+    "Write",
+    "Binary",
+    "LowerExp",
+    "LowerHex",
+    "Octal",
+    "Pointer",
+    "UpperExp",
+    "UpperHex",
+    "Any",
+    "Formatter",
+    // io
+    "Read",
+    "BufRead",
+    "Seek",
+    "IsTerminal",
+    "Hash",
+    "Hasher",
+    "BuildHasher",
+    // ops
+    "Add",
+    "AddAssign",
+    "Sub",
+    "SubAssign",
+    "Mul",
+    "MulAssign",
+    "Div",
+    "DivAssign",
+    "Rem",
+    "RemAssign",
+    "Neg",
+    "Not",
+    "BitAnd",
+    "BitAndAssign",
+    "BitOr",
+    "BitOrAssign",
+    "BitXor",
+    "BitXorAssign",
+    "Shl",
+    "ShlAssign",
+    "Shr",
+    "ShrAssign",
+    "Deref",
+    "DerefMut",
+    "Index",
+    "IndexMut",
+    "RangeBounds",
+    "Try",
+    "FromResidual",
+    "Coroutine",
+    "CoerceUnsized",
+    // iter, convert, borrow, marker, cmp, str, string
+    "Sum",
+    "Product",
+    "FusedIterator",
+    "TrustedLen",
+    "Borrow",
+    "BorrowMut",
+    "Cow",
+    "Freeze",
+    "PhantomData",
+    "StructuralPartialEq",
+    "Pattern",
+    "FromStr",
+    "ToSocketAddrs",
+    "Infallible",
+    // future, task, sync, ptr, mem, num, path, process, os, net, time, collections, rc, cell
     "Future",
+    "IntoFuture",
+    "Wake",
+    "Stream",
+    "Termination",
+    "Step",
+    "Allocator",
+    "GlobalAlloc",
+    "Pointee",
+    "AsRawFd",
+    "AsFd",
+    "FromRawFd",
+    "IntoRawFd",
+    "AsRawHandle",
+    "AsRawSocket",
+    "OsStrExt",
+    "OsStringExt",
+    "PermissionsExt",
+    "FileExt",
+    "MetadataExt",
+    "CommandExt",
+    "ExitStatusExt",
+    "FileTypeExt",
+    "Zeroable",
+    "Float",
+    "Integer",
+    "Unsigned",
+    "Signed",
+    "Bounded",
+    "One",
+    "Zero",
+    "AsPath",
+    "Wrapping",
+    "Duration",
+    "Instant",
+    "Entry",
+    "Cell",
+    "RefCell",
+    "Rc",
+    "Arc",
+    "Mutex",
+    "RwLock",
+    "Once",
+    "Lazy",
 ];
+
+/// Whether an impl method's trait is, despite the bare-name match, not the local trait: its
+/// module imports the name from outside the crate, or does not provably reach the local trait
+/// while the name is a well-known std name or is imported from outside the crate somewhere.
+fn impl_is_of_a_foreign_trait(
+    rust_facts: &mut RustFacts,
+    model: &ArchModel,
+    (file, method, line): (&std::path::Path, &str, usize),
+    (trait_file, trait_module, name): (&std::path::Path, &[String], &str),
+    foreign_names: &mut Option<std::collections::HashSet<String>>,
+) -> bool {
+    let Some(module) = rust_facts.file(model, file).and_then(|f| {
+        f.methods
+            .get(&(method.to_string(), line))
+            .map(|m| m.module.clone())
+    }) else {
+        return false;
+    };
+    if rust_facts
+        .file(model, file)
+        .is_some_and(|f| impl_names_a_foreign_trait(f, &module, name))
+    {
+        return true;
+    }
+    if file == trait_file && module == trait_module {
+        return false;
+    }
+    if trait_import_proven_local(
+        rust_facts,
+        model,
+        (file, &module),
+        (trait_file, trait_module),
+        name,
+    ) {
+        return false;
+    }
+    WELL_KNOWN_TRAITS.contains(&name)
+        || foreign_names
+            .get_or_insert_with(|| crate_foreign_use_names(model, rust_facts))
+            .contains(name)
+}
 
 /// The module `use`s the bare trait name from outside the crate: a path that is not `crate::`,
 /// `self::` or `super::`, a rename to that name, or a glob from such a path.
@@ -1437,26 +1604,131 @@ fn impl_names_a_foreign_trait(
     module: &[String],
     name: &str,
 ) -> bool {
-    file.foreign_reexports.contains(name)
-        || file.use_paths.get(module).is_some_and(|paths| {
-            paths.iter().any(|p| {
-                crate::pull_up_rust::path_is_foreign(p)
-                    && (p.ends_with('*') || crate::pull_up_rust::import_leaf(p) == name)
-            })
-        })
-}
-
-/// The module `use`s the bare trait name through a `crate::`/`self::`/`super::` path.
-fn imports_name_locally(
-    file: &crate::pull_up_rust::FileFacts,
-    module: &[String],
-    name: &str,
-) -> bool {
     file.use_paths.get(module).is_some_and(|paths| {
         paths.iter().any(|p| {
+            crate::pull_up_rust::path_is_foreign(p)
+                && (p.ends_with('*') || crate::pull_up_rust::import_leaf(p) == name)
+        })
+    })
+}
+
+/// Leaves of every `use` path that starts outside the crate, in every Rust file of the model
+/// (`use std::hash::Hasher;`, `pub use serde::Serialize;`, a rename to the name).
+fn crate_foreign_use_names(
+    model: &ArchModel,
+    rust_facts: &mut RustFacts,
+) -> std::collections::HashSet<String> {
+    let files: Vec<std::path::PathBuf> = model
+        .packages
+        .values()
+        .flat_map(|p| p.files.iter())
+        .filter(|f| f.extension().is_some_and(|e| e == "rs"))
+        .cloned()
+        .collect();
+    let mut local_mods = std::collections::HashSet::new();
+    for file in &files {
+        if let Some(facts) = rust_facts.file(model, file) {
+            local_mods.extend(facts.mod_decls.keys().cloned());
+            local_mods.extend(facts.child_mods.values().flatten().cloned());
+        }
+    }
+    let mut names = std::collections::HashSet::new();
+    for file in &files {
+        if let Some(facts) = rust_facts.file(model, file) {
+            for p in facts.use_paths.values().flatten() {
+                let root = p.split("::").next().unwrap_or("");
+                if crate::pull_up_rust::path_is_foreign(p)
+                    && !local_mods.contains(root)
+                    && !p.ends_with('*')
+                {
+                    names.insert(crate::pull_up_rust::import_leaf(p).to_string());
+                }
+            }
+        }
+    }
+    names
+}
+
+/// The module path from the crate root of an inline-module path in `file`.
+fn abs_module(
+    rust_facts: &mut RustFacts,
+    model: &ArchModel,
+    file: &std::path::Path,
+    inline: &[String],
+) -> Vec<String> {
+    let mut segs: Vec<String> = inline.iter().rev().cloned().collect();
+    let mut cur = file.to_path_buf();
+    for _ in 0..32 {
+        let (name, candidates) = parent_candidates(&cur);
+        let Some((parent, home)) = candidates.into_iter().find_map(|p| {
+            let f = rust_facts.file(model, &p)?;
+            f.mod_decls.contains_key(&name).then(|| {
+                (
+                    p.clone(),
+                    f.mod_decl_homes.get(&name).cloned().unwrap_or_default(),
+                )
+            })
+        }) else {
+            break;
+        };
+        segs.push(name);
+        segs.extend(home.iter().rev().cloned());
+        cur = parent;
+    }
+    segs.reverse();
+    segs
+}
+
+/// Whether the impl's module reaches the trait through a `use` that resolves, by walking
+/// `crate::`/`self::`/`super::` paths, to the module that declares it (a glob counts only when its
+/// target is that module itself, not a re-exporter).
+fn trait_import_proven_local(
+    rust_facts: &mut RustFacts,
+    model: &ArchModel,
+    (impl_file, impl_module): (&std::path::Path, &[String]),
+    (trait_file, trait_module): (&std::path::Path, &[String]),
+    name: &str,
+) -> bool {
+    let Some(paths) = rust_facts
+        .file(model, impl_file)
+        .and_then(|f| f.use_paths.get(impl_module).cloned())
+    else {
+        return false;
+    };
+    let candidates: Vec<&String> = paths
+        .iter()
+        .filter(|p| {
             !crate::pull_up_rust::path_is_foreign(p)
                 && (p.ends_with('*') || crate::pull_up_rust::import_leaf(p) == name)
         })
+        .collect();
+    if candidates.is_empty() {
+        return false;
+    }
+    let here = abs_module(rust_facts, model, impl_file, impl_module);
+    let there = abs_module(rust_facts, model, trait_file, trait_module);
+    candidates.iter().any(|p| {
+        let bare = p.split(" as ").next().unwrap_or(p);
+        let mut segs: Vec<&str> = bare.split("::").collect();
+        segs.pop();
+        let (mut base, skip) = match segs.first() {
+            Some(&"crate") => (Vec::new(), 1),
+            Some(&"self") => (here.clone(), 1),
+            Some(&"super") => {
+                let mut b = here.clone();
+                let mut n = 0;
+                while segs.get(n) == Some(&"super") {
+                    if b.pop().is_none() {
+                        return false;
+                    }
+                    n += 1;
+                }
+                (b, n)
+            }
+            _ => return false,
+        };
+        base.extend(segs[skip..].iter().map(|s| s.to_string()));
+        base == there
     })
 }
 
