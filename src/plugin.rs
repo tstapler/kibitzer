@@ -200,8 +200,8 @@ pub fn parse_plain_version(s: &str) -> Result<(u64, u64, u64)> {
         anyhow::bail!("invalid version string (expected MAJOR.MINOR.PATCH): {s:?}");
     };
     let parse_component = |part: &str| {
-        part.parse::<u64>().map_err(|_| {
-            anyhow::anyhow!("invalid version string (expected MAJOR.MINOR.PATCH): {s:?}")
+        part.parse::<u64>().map_err(|e| {
+            anyhow::anyhow!("invalid version string (expected MAJOR.MINOR.PATCH): {s:?}: {e}")
         })
     };
     Ok((

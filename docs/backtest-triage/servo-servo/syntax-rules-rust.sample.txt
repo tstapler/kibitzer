@@ -1,0 +1,50 @@
+components/bluetooth/bluetooth.rs:479: [replace-magic-literal] string literal "Error! Test functions are not supported on real devices!" appears 4 times (also lines 644, 781, 878) — consider extracting a named constant
+components/canvas/canvas_paint_thread.rs:416: [long-parameter-list] parameter list names 6 identifiers (over 5) — consider a config struct
+components/devtools/actors/breakpoint.rs:43: [long-function] body spans 84 lines (over 40) — consider Fowler's Extract Function (https://refactoring.com/catalog/extractFunction.html)
+components/devtools/actors/inspector/walker.rs:439: [long-function] body spans 47 lines (over 40) — consider Fowler's Extract Function (https://refactoring.com/catalog/extractFunction.html)
+components/devtools/actors/timeline.rs:195: [long-function] body spans 90 lines (over 40) — consider Fowler's Extract Function (https://refactoring.com/catalog/extractFunction.html)
+components/devtools/actors/watcher.rs:244: [deep-nesting] body nests 5 levels deep (over 4) — consider Fowler's Replace Nested Conditional with Guard Clauses (https://refactoring.com/catalog/replaceNestedConditionalWithGuardClauses.html)
+components/devtools/actors/worker.rs:78: [long-function] body spans 50 lines (over 40) — consider Fowler's Extract Function (https://refactoring.com/catalog/extractFunction.html)
+components/layout/display_list/mod.rs:521: [long-function] body spans 107 lines (over 40) — consider Fowler's Extract Function (https://refactoring.com/catalog/extractFunction.html)
+components/layout/flow/mod.rs:940: [long-function] body spans 68 lines (over 40) — consider Fowler's Extract Function (https://refactoring.com/catalog/extractFunction.html)
+components/layout/layout_impl.rs:613: [long-function] body spans 50 lines (over 40) — consider Fowler's Extract Function (https://refactoring.com/catalog/extractFunction.html)
+components/layout/table/construct.rs:795: [long-function] body spans 168 lines (over 40) — consider Fowler's Extract Function (https://refactoring.com/catalog/extractFunction.html)
+components/media/backends/gstreamer/audio_decoder.rs:37: [deep-nesting] body nests 8 levels deep (over 4) — consider Fowler's Replace Nested Conditional with Guard Clauses (https://refactoring.com/catalog/replaceNestedConditionalWithGuardClauses.html)
+components/script/dom/bindings/structuredclone.rs:812: [long-function] body spans 74 lines (over 40) — consider Fowler's Extract Function (https://refactoring.com/catalog/extractFunction.html)
+components/script/dom/canvas/2d/canvas_state.rs:1557: [long-function] body spans 79 lines (over 40) — consider Fowler's Extract Function (https://refactoring.com/catalog/extractFunction.html)
+components/script/dom/canvas/2d/canvas_state.rs:768: [long-function] body spans 136 lines (over 40) — consider Fowler's Extract Function (https://refactoring.com/catalog/extractFunction.html)
+components/script/dom/canvas/2d/canvasrenderingcontext2d.rs:582: [long-parameter-list] parameter list names 8 identifiers (over 5) — consider a config struct
+components/script/dom/canvas/imagedata.rs:313: [long-parameter-list] parameter list names 7 identifiers (over 5) — consider a config struct
+components/script/dom/clipboard/clipboard.rs:128: [long-function] body spans 53 lines (over 40) — consider Fowler's Extract Function (https://refactoring.com/catalog/extractFunction.html)
+components/script/dom/console.rs:306: [long-function] body spans 168 lines (over 40) — consider Fowler's Extract Function (https://refactoring.com/catalog/extractFunction.html)
+components/script/dom/document/document_event_handler.rs:2247: [long-function] body spans 68 lines (over 40) — consider Fowler's Extract Function (https://refactoring.com/catalog/extractFunction.html)
+components/script/dom/element/element.rs:2269: [long-parameter-list] parameter list names 7 identifiers (over 5) — consider a config struct
+components/script/dom/event/submitevent.rs:46: [long-parameter-list] parameter list names 7 identifiers (over 5) — consider a config struct
+components/script/dom/fullscreen/lib.rs:291: [long-function] body spans 41 lines (over 40) — consider Fowler's Extract Function (https://refactoring.com/catalog/extractFunction.html)
+components/script/dom/html/embedded_content/htmlmediaelement.rs:1379: [long-function] body spans 72 lines (over 40) — consider Fowler's Extract Function (https://refactoring.com/catalog/extractFunction.html)
+components/script/dom/indexeddb/idbfactory.rs:258: [long-function] body spans 136 lines (over 40) — consider Fowler's Extract Function (https://refactoring.com/catalog/extractFunction.html)
+components/script/dom/indexeddb/idbobjectstore.rs:165: [long-parameter-list] parameter list names 7 identifiers (over 5) — consider a config struct
+components/script/dom/intersectionobserver/intersectionobserver.rs:342: [long-parameter-list] parameter list names 10 identifiers (over 5) — consider a config struct
+components/script/dom/selection.rs:1078: [long-function] body spans 41 lines (over 40) — consider Fowler's Extract Function (https://refactoring.com/catalog/extractFunction.html)
+components/script/dom/servoparser/async_html.rs:295: [long-function] body spans 58 lines (over 40) — consider Fowler's Extract Function (https://refactoring.com/catalog/extractFunction.html)
+components/script/dom/servoparser/mod.rs:1203: [long-function] body spans 66 lines (over 40) — consider Fowler's Extract Function (https://refactoring.com/catalog/extractFunction.html)
+components/script/dom/stream/byteteereadintorequest.rs:118: [long-function] body spans 83 lines (over 40) — consider Fowler's Extract Function (https://refactoring.com/catalog/extractFunction.html)
+components/script/dom/stream/defaultteereadrequest.rs:124: [long-function] body spans 81 lines (over 40) — consider Fowler's Extract Function (https://refactoring.com/catalog/extractFunction.html)
+components/script/dom/stream/readablestreamdefaultcontroller.rs:620: [long-function] body spans 86 lines (over 40) — consider Fowler's Extract Function (https://refactoring.com/catalog/extractFunction.html)
+components/script/dom/testing/accessibilityupdateresult.rs:37: [long-parameter-list] parameter list names 6 identifiers (over 5) — consider a config struct
+components/script/dom/webcrypto/subtlecrypto/aes_common.rs:555: [replace-magic-literal] string literal "The key handle is not representing an AES key" appears 3 times (also lines 573, 598) — consider extracting a named constant
+components/script/dom/webcrypto/subtlecrypto/aes_ocb_operation.rs:87: [replace-magic-literal] numeric literal 13 appears 18 times (also lines 98, 109, 129, 140, 151, 171, 182, 193, 316, 327, 338, 358, 369, 380, 400, 411, 422) — consider extracting a named constant
+components/script/dom/webcrypto/subtlecrypto/aes_ocb_operation.rs:88: [replace-magic-literal] numeric literal 14 appears 18 times (also lines 99, 110, 130, 141, 152, 172, 183, 194, 317, 328, 339, 359, 370, 381, 401, 412, 423) — consider extracting a named constant
+components/script/dom/webcrypto/subtlecrypto/x25519_operation.rs:208: [long-function] body spans 332 lines (over 40) — consider Fowler's Extract Function (https://refactoring.com/catalog/extractFunction.html)
+components/script/dom/webgl/webgl2renderingcontext.rs:920: [long-parameter-list] parameter list names 12 identifiers (over 5) — consider a config struct
+components/script/dom/webgpu/gpudevice.rs:113: [long-parameter-list] parameter list names 9 identifiers (over 5) — consider a config struct
+components/script/dom/window/useractivation.rs:39: [long-function] body spans 42 lines (over 40) — consider Fowler's Extract Function (https://refactoring.com/catalog/extractFunction.html)
+components/script/dom/xmlhttprequest/xmlhttprequest.rs:566: [deep-nesting] body nests 7 levels deep (over 4) — consider Fowler's Replace Nested Conditional with Guard Clauses (https://refactoring.com/catalog/replaceNestedConditionalWithGuardClauses.html)
+components/script/fetch/body.rs:409: [long-function] body spans 73 lines (over 40) — consider Fowler's Extract Function (https://refactoring.com/catalog/extractFunction.html)
+components/shared/base/generic_channel/mod.rs:122: [replace-magic-literal] string literal "Crossbeam channel found in multiprocess mode!" appears 4 times (also lines 168, 500, 543) — consider extracting a named constant
+components/shared/canvas/canvas.rs:136: [long-function] body spans 82 lines (over 40) — consider Fowler's Extract Function (https://refactoring.com/catalog/extractFunction.html)
+components/storage/indexeddb/mod.rs:2191: [deep-nesting] body nests 6 levels deep (over 4) — consider Fowler's Replace Nested Conditional with Guard Clauses (https://refactoring.com/catalog/replaceNestedConditionalWithGuardClauses.html)
+components/webdriver_server/session.rs:137: [long-function] body spans 131 lines (over 40) — consider Fowler's Extract Function (https://refactoring.com/catalog/extractFunction.html)
+components/webvtt/src/lib.rs:675: [replace-magic-literal] numeric literal 60_f64 appears 3 times (also lines 675, 675) — consider extracting a named constant
+ports/servoshell/desktop/gui.rs:370: [long-function] body spans 292 lines (over 40) — consider Fowler's Extract Function (https://refactoring.com/catalog/extractFunction.html)
+ports/servoshell/egl/android/mod.rs:87: [long-function] body spans 148 lines (over 40) — consider Fowler's Extract Function (https://refactoring.com/catalog/extractFunction.html)
