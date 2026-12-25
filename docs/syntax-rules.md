@@ -292,15 +292,65 @@ rule counts below are findings where both labelers said false positive). Go only
 - **`replace-magic-literal`**: a Go rune literal (`'['`) and a one-character string written as an escape
   (`"\n"`) are exempt, extending the existing one-character-string rule.
 
-Backtest (per-file `check native syntax-rules` over prometheus, vault, consul, nomad, raft; 30k Go files;
+Second round, from the independent two-labeler re-measure (`testdata/ppv/remeasure-s7/` on branch
+`docs/ppv-remeasure`; "actionable" axis, no Go rule passed the 40% false-positive bound). Each item below
+is a cause the labelers' reasons clustered on; the `precision_exemptions` flag gates all of them.
+
+- **Test and generated code** (`long-function`, `deep-nesting`, `long-parameter-list`, `flag-argument`):
+  skipped in `_test.go`, test directories and Go's importable test-helper files (`testing.go`, `test.go`,
+  `test_*.go`, `testing_*.go`, `*_testing.go`) and in `Code generated` files. The per-function pass used to run
+  before the generated-file check, so generated `.pb.go`/`deepcopy.go` code still got findings. Among the findings both labelers judged not useful: `long-function` 28 (15 in `_test.go`, 1 helper
+  file, 3 generated), `flag-argument` 37 (10 and 2), `deep-nesting` 8 (3 test, 2 generated),
+  `replace-magic-literal` 26 (5 and 7 helper files), `long-parameter-list` 28 (5 and 2). `extract-variable`, `decompose-conditional`, `consolidate-conditional` skip test code
+  too, and `replace-magic-literal` gives test-helper files the test-file threshold (10).
+- **`long-parameter-list`**: Go flags 7+ names (the limit stays 5 elsewhere), and blank `_` parameters do not
+  count. 22 of 40 labeled findings had exactly 6 names; one was useful to a single labeler, none to both. The
+  `_` cases were interface or CE/enterprise stubs. (Checkstyle's `ParameterNumber` default is 7.)
+- **`decompose-conditional`**: `len(x)`/`cap(x)` calls no longer make a flat single-operator chain "have calls";
+  a flat chain inside an equality method (name contains `equal`/`equivalent`) is exempt even with calls
+  (`!strings.EqualFold`, `!reflect.DeepEqual`); a condition made only of comparisons against numeric or rune
+  literals joined by `&&`/`||`/`!` is exempt (character classes, `1 <= b && b <= 9`). Mixed `&&`/`||`
+  conditions over variables, and flat chains of ordinary calls, still fire.
+- **`consolidate-conditional`**: a run made only of `if a.X != b.X { return false }` guards (two non-constant
+  operands, no call) is an `Equal` method's body and is not reported; a run that also holds any other guard
+  still is.
+- **`extract-variable`**: a call to a predeclared type (`int(x)`, `float64(x)`, `string(b)`) is a conversion and
+  adds no nesting level.
+- **`replace-magic-literal`**: exempt are import paths (the `import` line counted as an occurrence), strings
+  holding a printf verb (`"%w while parsing: %q"`), the message argument of `fmt.Errorf`/`errors.New`/`Sprintf`/
+  `log.*`/logger `Debug|Info|Warn|Error` (second argument for `Fprintf`), and three-digit octal file modes
+  (`0o755`, `0644`). The message exemption is the broadest: a repeated `errors.New("not found")` that really
+  wants a sentinel error is no longer reported.
+
+Remaining after these, with no cause the checker can see: `flag-argument` (0 of 40 useful to either labeler on
+non-test code: the flag chooses a small internal path or mirrors an interface), linear production bodies in
+`long-function`, `UnmarshalJSON` and select-loop nesting in `deep-nesting`, builder-DSL nesting in
+`extract-variable` (`compile.go` x6), and `"path"`-style field-name repetition in `replace-magic-literal`.
+
+Backtest of the second round (same corpus, per-file output written atomically, master build `e99e3ec` vs this
+change; 19,955 -> 8,984 findings, 10,975 removed): `long-function` 13,977 -> 5,017, `long-parameter-list`
+645 -> 190, `flag-argument` 1,113 -> 836, `deep-nesting` 1,311 -> 878, `replace-magic-literal` 2,761 -> 1,964,
+`consolidate-conditional` 99 -> 62, `decompose-conditional` 37 -> 27, `extract-variable` 11 -> 9. 0 findings
+were added except 4 `replace-magic-literal` findings that moved: the import line was the first occurrence and
+the finding re-anchored on the next one (same literal, still over threshold). Removals read: every
+non-test `long-function`/`deep-nesting`/`flag-argument` removal (91/59/37) is in a `Code generated` file;
+the 8 non-test `decompose-conditional` removals are `len(...) == 0` lists, a heartbeat-detection `&&` list and
+character-class tests; 8 sampled `consolidate-conditional` removals were `Equal` guard chains, and a first
+version that dropped every equality guard also removed two filter-predicate runs (`node_pool_endpoint.go`,
+`api_gateway.go`), which is why only all-guard runs are exempt now; sampled `long-parameter-list` removals were
+6-name lists and blank-parameter interface methods; 200 sampled `replace-magic-literal` removals split
+131 format strings, 65 message strings, 4 file modes, none real logic.
+
+First round: backtest (per-file `check native syntax-rules` over prometheus, vault, consul, nomad, raft; 30k Go files;
 new build vs a build of `master`; 0 findings added, 1,284 removed): `decompose-conditional` 48 -> 37,
 `long-function` 15,165 -> 13,977 (-7.8%), `replace-magic-literal` 2,846 -> 2,761. An earlier version
 without the half-body guard removed 15.8% of `long-function` findings; a reviewer reading 16 of those found
 5 were real logic in 42-45 line functions, which is why the guard exists. Smell injection (`scripts/inject-smells.py`, seed 1, 40 per repo, etcd/consul/nomad/prometheus/vault, final build): `long-function` 164/164, `decompose-conditional` 190/190, `replace-magic-literal` 188/188, `noop` 0/191. The earlier kubernetes/etcd/helm/terraform backtest (74 -> 29, 26,284 -> 22,159, 3,710 -> 3,579) predates the guard.
 
-Declined, with the evidence: generated-file skipping for `long-function` (1 labeled example, below the
-3-example bar); recognizing `testing.go` and `mock/` as test code (2 + 1 examples in two different
-patterns, and `is_test_file` is shared with four other checks); a table-driven carve-out when entries
+Declined in the first round, with the evidence (generated-file skipping and `testing.go` recognition were
+adopted in the second round, above, once the labeled examples reached 3 generated `long-function` and 12
+helper-file findings across rules; `is_test_file` itself is unchanged,
+the Go helper-file names live in `go_precision.rs`; `mock/` is still not treated as test code): a table-driven carve-out when entries
 contain calls or closures (`key_index_test.go`, `main_test.go`: the data is real but so is the logic
 risk).
 
