@@ -7,7 +7,8 @@ file. A *hit* is a finding for the target rule located inside the mutated functi
 that had no such finding before. A function that already carried the rule cannot show a gain, so
 that trial is counted as `saturated` and left out of the recall denominator.
 
-A `noop` mutation (a trailing comment on the header line) is the control: it must show 0 hits or the harness is counting
+The `go-*` mutations are judged differently: a hit must be on a line the mutation inserted (see MARKER).
+Controls (`noop`, and a near miss per go-* rule) must show 0 hits or the harness is counting
 something else.
 
   inject-smells.py run --repos ~/code/github.com/etcd-io/etcd ... [--per-repo 40] [--seed 1]
@@ -31,10 +32,12 @@ _spec = importlib.util.spec_from_file_location(
 recall = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(recall)
 
-CHECKER = "syntax-rules"
+SYNTAX_RULES = "syntax-rules"
 # Params may not contain parentheses: a func-typed parameter would be cut at its first `)`.
 FUNC_RE = re.compile(r"^func (?:\([^)]*\) )?\w+\(([^()]*)\)([^{\n]*)\{$")
 FINDING_LINE_RE = re.compile(r"^.+?:(\d+): \[([^\]]+)\]")
+# The go-* checkers print `path:line: message` with no `[rule]`; their rule is the checker name.
+PLAIN_FINDING_RE = re.compile(r"^.+?:(\d+): \S")
 MIN_LINES, MAX_LINES = 30, 600
 GENERATED_RE = re.compile(r"^// Code generated .* DO NOT EDIT\.?$", re.M)
 SKIP_DIRS = {".git", "vendor", "testdata", "node_modules", "third_party"}
@@ -120,6 +123,51 @@ def m_extract_variable(lines, fn):
     return _with_body(lines, fn, "if a(b(c(d(e(f(1)))))) > 0 {\n_ = 1\n}")
 
 
+def m_go_ignored_error(lines, fn):
+    return _with_body(lines, fn, "kibitzerInjected, _ := kibitzerInjectedLookup(1)\n_ = kibitzerInjected")
+
+
+def m_go_error_context(lines, fn):
+    """The checker stays silent unless the file shows a wrapping convention (two %w sites), so add two,
+    on other names so the passthrough is not treated as already wrapped."""
+    wraps = "\n".join(f'_ = fmt.Errorf("kibitzerInjected: %w", kibitzerInjectedCause{k})' for k in (1, 2))
+    return _with_body(lines, fn, f"{wraps}\nif kibitzerInjectedErr != nil {{\nreturn kibitzerInjectedErr\n}}")
+
+
+def m_go_type_switch_density(lines, fn):
+    cases = "".join(f"case {t}:\n_ = kibitzerInjected\n" for t in ("int", "string", "bool", "float64", "[]byte"))
+    return _with_body(lines, fn, f"switch kibitzerInjected := anything.(type) {{\n{cases}}}")
+
+
+def m_go_blank_imports(lines, fn):
+    """File-level: a blank import with no comment, right after the package clause."""
+    at = next((k for k, line in enumerate(lines) if line.startswith("package ")), None)
+    if at is None:
+        return None
+    return NL.join(lines[: at + 1] + ["", 'import _ "example.invalid/kibitzerInjected"'] + lines[at + 1:]) + NL
+
+
+def m_control_go_ignored_error(lines, fn):
+    """Near miss: the blank is in the first slot, which the rule leaves alone."""
+    return _with_body(lines, fn, "_, kibitzerInjected := kibitzerInjectedLookup(1)\n_ = kibitzerInjected")
+
+
+def m_control_go_error_context(lines, fn):
+    """Near miss: the convention is established and the error is wrapped, not passed through bare."""
+    wraps = "\n".join(f'_ = fmt.Errorf("kibitzerInjected: %w", kibitzerInjectedCause{k})' for k in (1, 2))
+    return _with_body(lines, fn, f'{wraps}\nif kibitzerInjectedErr != nil {{\nreturn fmt.Errorf("kibitzerInjected: %w", kibitzerInjectedErr)\n}}')
+
+
+def m_control_go_type_switch_density(lines, fn):
+    cases = "".join(f"case {t}:\n_ = kibitzerInjected\n" for t in ("int", "string", "bool"))
+    return _with_body(lines, fn, f"switch kibitzerInjected := anything.(type) {{\n{cases}}}")
+
+
+def m_control_go_blank_imports(lines, fn):
+    mutated = m_go_blank_imports(lines, fn)
+    return None if mutated is None else mutated.replace('"example.invalid/kibitzerInjected"', '"example.invalid/kibitzerInjected" // registers handlers', 1)
+
+
 MUTATIONS = {
     "noop": m_noop,
     "long-parameter-list": m_long_parameter_list,
@@ -132,7 +180,25 @@ MUTATIONS = {
     "decompose-conditional": m_decompose_conditional,
     "remove-control-flag": m_remove_control_flag,
     "extract-variable": m_extract_variable,
+    "go-ignored-error": m_go_ignored_error,
+    "go-error-context": m_go_error_context,
+    "go-type-switch-density": m_go_type_switch_density,
+    "go-blank-imports": m_go_blank_imports,
+    "control-go-ignored-error": m_control_go_ignored_error,
+    "control-go-error-context": m_control_go_error_context,
+    "control-go-type-switch-density": m_control_go_type_switch_density,
+    "control-go-blank-imports": m_control_go_blank_imports,
 }
+# Mutations whose rule belongs to another checker; everything else is a syntax-rules rule.
+GO_RULES = ("go-ignored-error", "go-error-context", "go-type-switch-density", "go-blank-imports")
+# A near-miss control is scored against the rule it must NOT trigger; it must show 0 hits.
+TARGET_RULE = {**{r: r for r in GO_RULES}, **{f"control-{r}": r for r in GO_RULES}}
+CHECKER_FOR = dict(TARGET_RULE)
+# Token that appears on the lines of a go-* mutation that matter and nowhere in the corpus source
+# (run_trial skips a file that contains it). A hit must be on such a line, so a finding the mutation
+# merely unmasked elsewhere in the function (e.g. by opening a checker's gate) is not one.
+MARKER = dict.fromkeys(GO_RULES, "kibitzerInjected")
+CONTROLS = ("noop",) + tuple(f"control-{r}" for r in GO_RULES)
 
 
 def gofmt(source):
@@ -141,11 +207,11 @@ def gofmt(source):
     return done.stdout if done.returncode == 0 else None
 
 
-def findings(binary, source, scratch):
+def findings(binary, source, scratch, checker=SYNTAX_RULES):
     """([(line, rule)], None) for `source`, or (None, error)."""
     target = Path(scratch) / "code.go"
     target.write_text(source)
-    spec = {"checker": CHECKER, "mode": "native", "target": "code.go", "dir": str(scratch)}
+    spec = {"checker": checker, "mode": "native", "target": "code.go", "dir": str(scratch)}
     stdout, err = recall.run_case_output(binary, spec)
     if err:
         return None, err
@@ -154,6 +220,8 @@ def findings(binary, source, scratch):
         m = FINDING_LINE_RE.match(line)
         if m:
             found.append((int(m.group(1)), m.group(2)))
+        elif checker != SYNTAX_RULES and (m := PLAIN_FINDING_RE.match(line)):
+            found.append((int(m.group(1)), checker))
     return found, None
 
 
@@ -191,12 +259,23 @@ def judge(rule, before, after, span_before, span_after):
     return HIT if in_span(after, rule, *span_after) else MISS
 
 
+def on_marked_lines(found, source, marker):
+    """Findings located on a line of `source` that contains `marker`."""
+    text = source.splitlines()
+    return [f for f in found if 0 < f[0] <= len(text) and marker in text[f[0] - 1]]
+
+
 def run_trial(binary, rule, mutate, original, rng, scratch):
     """-> (verdict, detail); verdict is hit/miss/skip/saturated/error."""
+    target = TARGET_RULE.get(rule, rule)
     lines = original.splitlines()
     funcs = top_level_funcs(lines)
     rng.shuffle(funcs)
-    before, err = findings(binary, original, scratch)
+    checker = CHECKER_FOR.get(rule, SYNTAX_RULES)
+    marker = MARKER.get(target)
+    if marker and marker in original:
+        return SKIP, "file already contains the injection marker"
+    before, err = findings(binary, original, scratch, checker)
     if err:
         return "error", err
     for fn in funcs:
@@ -204,10 +283,13 @@ def run_trial(binary, rule, mutate, original, rng, scratch):
         formatted = gofmt(mutated) if mutated is not None else None
         if formatted is None:
             continue
-        after, err = findings(binary, formatted, scratch)
+        after, err = findings(binary, formatted, scratch, checker)
         if err:
             return "error", err
         grown = len(formatted.splitlines()) - len(lines)
+        if marker:
+            marked = on_marked_lines(after, formatted, marker)
+            return (HIT if any(f[1] == target for f in marked) else MISS), ""
         return judge(rule, before, after, (fn[0] + 1, fn[1] + 1), (fn[0] + 1, fn[1] + 1 + grown)), ""
     return SKIP, "no applicable function"
 
@@ -291,7 +373,7 @@ def cmd_run(args):
         print(f"no trials were measured for: {', '.join(unmeasured)} (no usable Go files, every trial "
               "skipped or saturated, or a mutation that never yields valid Go)", file=sys.stderr)
         return 2
-    return 2 if errors or report.get("noop", {}).get("hit", 0) else 0
+    return 2 if errors or any(report.get(c, {}).get("hit", 0) for c in CONTROLS) else 0
 
 
 def main(argv=None):

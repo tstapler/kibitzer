@@ -96,6 +96,22 @@ class MutationTests(unittest.TestCase):
         self.assertIn("for !done {", self.apply("remove-control-flag"))
         self.assertIn("a(b(c(d(e(f(1))))))", self.apply("extract-variable"))
 
+    def test_go_checker_mutation_strengths_are_pinned(self):
+        self.assertIn("kibitzerInjected, _ := ", self.apply("go-ignored-error"))
+        ctx = self.apply("go-error-context")
+        self.assertEqual(ctx.count("%w"), 2)
+        self.assertIn("return kibitzerInjectedErr", ctx)
+        self.assertEqual(self.apply("go-type-switch-density").count("case "), 5)
+        self.assertIn('import _ "example.invalid/kibitzerInjected"', self.apply("go-blank-imports"))
+
+    def test_the_blank_import_goes_right_after_the_package_clause(self):
+        out = self.apply("go-blank-imports").splitlines()
+        self.assertEqual(out[0], "package p")
+        self.assertEqual(out[2], 'import _ "example.invalid/kibitzerInjected"')
+
+    def test_blank_import_mutation_declines_a_file_without_a_package_clause(self):
+        self.assertIsNone(inject.m_go_blank_imports(["func A() {", "}"], (0, 1, "", "")))
+
     def test_return_mutations_decline_functions_with_results(self):
         for name in ("unreachable-code", "consolidate-conditional"):
             self.assertIsNone(self.apply(name, 0), name)
@@ -119,6 +135,59 @@ class TrialTests(unittest.TestCase):
     def test_a_finding_in_a_different_function_is_a_miss(self):
         script = "echo 'code.go:99: [long-parameter-list] m'; exit 1\n"
         self.assertEqual(self.trial(script), "miss")
+
+    def test_plain_findings_are_attributed_to_the_checker_named_by_the_rule(self):
+        script = ("n=$(grep -n 'kibitzerInjected, _' code.go | head -1 | cut -d: -f1)\n"
+                  "[ \"$3\" = go-ignored-error ] && [ -n \"$n\" ] && { echo \"code.go:$n: discards it\"; exit 1; }\nexit 0\n")
+        self.assertEqual(self.trial(script, rule="go-ignored-error"), "hit")
+
+    def test_a_file_level_finding_outside_any_function_is_a_hit(self):
+        script = "n=$(grep -n 'kibitzerInjected' code.go | cut -d: -f1)\n[ -n \"$n\" ] && { echo \"code.go:$n: blank\"; exit 1; }\nexit 0\n"
+        self.assertEqual(self.trial(script, rule="go-blank-imports"), "hit")
+
+    def test_a_finding_the_mutation_only_unmasked_elsewhere_is_not_a_hit(self):
+        # Reported on a line that does not carry the injected text: e.g. a gate opened by the mutation.
+        script = "echo 'code.go:1: unmasked'; exit 1\n"
+        for rule in inject.GO_RULES:
+            self.assertEqual(self.trial(script, rule=rule), "miss", rule)
+
+    def test_each_go_rule_runs_its_own_checker(self):
+        for rule in inject.GO_RULES:
+            marker = inject.MARKER[rule]
+            script = (f'[ "$3" = {rule} ] || exit 0\n'
+                      f"n=$(grep -n '{marker}' code.go | head -1 | cut -d: -f1)\n"
+                      '[ -n "$n" ] && { echo "code.go:$n: m"; exit 1; }\nexit 0\n')
+            self.assertEqual(self.trial(script, rule=rule), "hit", rule)
+
+    def test_a_control_scores_a_hit_if_the_checker_fires_on_its_near_miss(self):
+        marker = inject.MARKER["go-ignored-error"]
+        script = f"n=$(grep -n '{marker}' code.go | head -1 | cut -d: -f1)\n" '[ -n "$n" ] && { echo "code.go:$n: m"; exit 1; }\nexit 0\n'
+        self.assertEqual(self.trial(script, rule="control-go-ignored-error"), "hit")
+        self.assertEqual(self.trial("exit 0\n", rule="control-go-ignored-error"), "miss")
+
+    def test_the_controls_are_near_misses_of_their_rule(self):
+        src = GO
+        ctrl = lambda n: inject.MUTATIONS[n](src.splitlines(), inject.top_level_funcs(src.splitlines())[0])
+        self.assertIn("_, kibitzerInjected :=", ctrl("control-go-ignored-error"))
+        self.assertEqual(ctrl("control-go-type-switch-density").count("case "), 3)
+        self.assertIn("// registers handlers", ctrl("control-go-blank-imports"))
+        wrapped = ctrl("control-go-error-context")
+        self.assertIn('return fmt.Errorf("kibitzerInjected: %w", kibitzerInjectedErr)', wrapped)
+        self.assertEqual(wrapped.count("%w"), 3)
+
+    def test_a_finding_on_the_line_before_the_marker_is_a_miss(self):
+        script = ("n=$(grep -n 'kibitzerInjected' code.go | head -1 | cut -d: -f1)\n"
+                  '[ -n "$n" ] && { echo "code.go:$((n-1)): m"; exit 1; }\nexit 0\n')
+        self.assertEqual(self.trial(script, rule="go-error-context"), "miss")
+
+    def test_a_marked_line_finding_from_another_rule_is_a_miss(self):
+        script = ("n=$(grep -n 'kibitzerInjected' code.go | head -1 | cut -d: -f1)\n"
+                  '[ -n "$n" ] && { echo "code.go:$n: [other-rule] m"; exit 1; }\nexit 0\n')
+        self.assertEqual(self.trial(script, rule="go-type-switch-density"), "miss")
+
+    def test_a_file_that_already_contains_the_marker_is_skipped(self):
+        src = GO + "\n// kibitzerInjected\n"
+        self.assertEqual(self.trial("exit 0\n", rule="go-ignored-error", source=src), "skip")
 
     def test_a_different_rule_firing_is_a_miss(self):
         self.assertEqual(self.trial(finder("extra7 int", "other-rule")), "miss")
@@ -161,6 +230,54 @@ class TrialTests(unittest.TestCase):
         self.assertNotEqual(a, inject.trial_rng(2, "x.go", "deep-nesting").random())
 
 
+if os.environ.get("KIBITZER_BIN") and not Path(os.environ["KIBITZER_BIN"]).exists():
+    raise SystemExit(f"KIBITZER_BIN does not exist: {os.environ['KIBITZER_BIN']}")
+# KIBITZER_BIN, else a kibitzer on PATH (any version), else this checkout's debug build.
+REAL = next((c for c in (os.environ.get("KIBITZER_BIN"), shutil.which("kibitzer"),
+                         str(Path(__file__).resolve().parents[1] / "target/debug/kibitzer")) if c and Path(c).exists()), None)
+
+
+@unittest.skipUnless(REAL and shutil.which("gofmt"), "needs a kibitzer binary (KIBITZER_BIN) and gofmt")
+class RealBinaryTests(unittest.TestCase):
+    """Pins that each mutation really triggers its checker and each near miss does not."""
+    SRC = "package p\n\nfunc A(a int) {\n\tprintln(a)\n}\n\nfunc B(b int) int {\n\treturn b\n}\n"
+
+    def verdict(self, rule, source=None):
+        with tempfile.TemporaryDirectory() as tmp:
+            return inject.run_trial(REAL, rule, inject.MUTATIONS[rule], source or self.SRC, random.Random(1), tmp)[0]
+
+    def test_mutations_hit_and_controls_miss(self):
+        for rule in inject.GO_RULES:
+            self.assertEqual(self.verdict(rule), "hit", rule)
+            self.assertEqual(self.verdict(f"control-{rule}"), "miss", f"control-{rule}")
+
+    def test_other_near_misses_of_the_checkers_do_not_fire(self):
+        near = {
+            "go-ignored-error": "v, _ := m[k]\n_ = v",
+            "go-type-switch-density": "switch kibitzerInjected := x.(type) {\ncase int:\n_ = kibitzerInjected\ncase string:\n_ = kibitzerInjected\n"
+                                      "case bool:\n_ = kibitzerInjected\ndefault:\n_ = kibitzerInjected\n}",
+        }
+        for rule, body in near.items():
+            mutate = lambda lines, fn, body=body: inject._with_body(lines, fn, body)
+            with tempfile.TemporaryDirectory() as tmp:
+                got = inject.run_trial(REAL, rule, mutate, self.SRC, random.Random(1), tmp)[0]
+            self.assertEqual(got, "miss", rule)
+
+    def test_a_same_variable_wrapped_earlier_is_not_a_passthrough(self):
+        body = ('kibitzerInjectedErr = fmt.Errorf("kibitzerInjected: %w", kibitzerInjectedErr)\nkibitzerInjectedErr = fmt.Errorf("kibitzerInjected: %w", kibitzerInjectedErr)\n'
+                "if kibitzerInjectedErr != nil {\nreturn kibitzerInjectedErr\n}")
+        mutate = lambda lines, fn: inject._with_body(lines, fn, body)
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(inject.run_trial(REAL, "go-error-context", mutate, self.SRC, random.Random(1), tmp)[0], "miss")
+
+    def test_a_single_wrap_with_extra_bare_returns_stays_silent(self):
+        body = ('_ = fmt.Errorf("kibitzerInjected: %w", kibitzerInjectedCause1)\n'
+                "if kibitzerInjectedErr != nil {\nreturn kibitzerInjectedErr\n}\nif kibitzerInjectedErr != nil {\nreturn kibitzerInjectedErr\n}")
+        mutate = lambda lines, fn: inject._with_body(lines, fn, body)
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(inject.run_trial(REAL, "go-error-context", mutate, self.SRC, random.Random(1), tmp)[0], "miss")
+
+
 @unittest.skipIf(shutil.which("gofmt") is None, "gofmt not installed")
 class RunTests(unittest.TestCase):
     def run_cli(self, script, *extra, rules="long-parameter-list"):
@@ -198,6 +315,11 @@ class RunTests(unittest.TestCase):
 
     def test_a_noop_hit_exits_two(self):
         rc, _, _, _ = self.run_cli(finder("kibitzer-inject-noop", "x"), rules="noop")
+        self.assertEqual(rc, 2)
+
+    def test_a_go_control_hit_exits_two(self):
+        script = "n=$(grep -n 'kibitzerInjected' code.go | head -1 | cut -d: -f1)\n[ -n \"$n\" ] && { echo \"code.go:$n: m\"; exit 1; }\nexit 0\n"
+        rc, _, _, _ = self.run_cli(script, rules="control-go-ignored-error")
         self.assertEqual(rc, 2)
 
     def test_a_rule_that_measured_nothing_exits_two_even_if_others_did(self):
