@@ -30,32 +30,72 @@ fn built(state: &mut ModelState, include_private: bool) -> Result<Built> {
     })
 }
 
-/// Feeds each announced change to `apply_file_change`; reloads when told to.
+/// Feeds each announced change to `apply_file_change`; reloads when told to. The forced sweep
+/// announces out-of-band writes (ops that report no change).
 #[derive(Default)]
 struct Announced {
     state: Option<ModelState>,
+    seen: BTreeMap<String, String>,
+}
+
+impl Announced {
+    fn state(&mut self, ws: &Workspace) -> &mut ModelState {
+        if self.state.is_none() {
+            self.seen = ws.files.clone();
+        }
+        self.state
+            .get_or_insert_with(|| load(ws.root(), &ws.paths()))
+    }
+
+    fn announce(&mut self, ws: &Workspace, rel: &str, kind: ChangeKind) {
+        let path = ws.root().join(rel);
+        let change = match kind {
+            ChangeKind::Deleted => {
+                self.seen.remove(rel);
+                FileChange::Deleted
+            }
+            ChangeKind::Upserted => {
+                let source = std::fs::read_to_string(&path).unwrap();
+                self.seen.insert(rel.to_string(), source.clone());
+                FileChange::Upserted(source)
+            }
+        };
+        if let ApplyOutcome::RebuildRequired(_) = self.state(ws).apply_file_change(&path, change) {
+            self.state = None;
+        }
+    }
 }
 
 impl Applier for Announced {
+    fn prime(&mut self, ws: &Workspace) {
+        self.state(ws);
+    }
     fn apply(&mut self, ws: &Workspace, changes: &[AppliedChange]) {
-        let state = self.state.get_or_insert_with(|| load(ws.root(), &ws.paths()));
+        if self.state.is_none() {
+            // Rebuilt from the current tree, so the changes are already in it.
+            self.state(ws);
+            return;
+        }
         for change in changes {
-            let path = ws.root().join(&change.rel);
-            let file_change = match change.kind {
-                ChangeKind::Deleted => FileChange::Deleted,
-                ChangeKind::Upserted => {
-                    FileChange::Upserted(std::fs::read_to_string(&path).unwrap())
-                }
-            };
-            if let ApplyOutcome::RebuildRequired(_) = state.apply_file_change(&path, file_change) {
-                *state = load(ws.root(), &ws.paths());
-                break;
+            if self.state.is_none() {
+                return;
             }
+            self.announce(ws, &change.rel, change.kind);
+        }
+    }
+    fn sweep(&mut self, ws: &Workspace) {
+        let missed: Vec<String> = ws
+            .files
+            .iter()
+            .filter(|(rel, content)| self.seen.get(*rel) != Some(content))
+            .map(|(rel, _)| rel.clone())
+            .collect();
+        for rel in missed {
+            self.announce(ws, &rel, ChangeKind::Upserted);
         }
     }
     fn build(&mut self, ws: &Workspace, include_private: bool) -> Result<Built> {
-        let state = self.state.get_or_insert_with(|| load(ws.root(), &ws.paths()));
-        built(state, include_private)
+        built(self.state(ws), include_private)
     }
 }
 
@@ -65,6 +105,9 @@ struct Swept {
 }
 
 impl Applier for Swept {
+    fn prime(&mut self, ws: &Workspace) {
+        self.tree = Some(Worktree::build(ws.root()).unwrap());
+    }
     fn apply(&mut self, _ws: &Workspace, _changes: &[AppliedChange]) {}
     fn sweep(&mut self, ws: &Workspace) {
         let tree = self
@@ -102,8 +145,6 @@ fn announced() -> Box<dyn Applier> {
 }
 
 fn swept() -> Box<dyn Applier> {
-    // The initial build happens before the first op reaches the applier, so build lazily on
-    // the first sweep, after that op: the sweep path is exercised from the second op on.
     Box::new(Swept { tree: None })
 }
 

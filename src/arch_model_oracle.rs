@@ -591,6 +591,8 @@ pub struct Built {
 
 /// The incremental side of the oracle. Epic 3 supplies the real `apply_file_change` adapter.
 pub trait Applier {
+    /// Called once with the untouched fixture, so every op after it is an update.
+    fn prime(&mut self, _ws: &Workspace) {}
     fn apply(&mut self, ws: &Workspace, changes: &[AppliedChange]);
     /// Forces a worktree sweep (out-of-band writes); the oracle calls it before comparing.
     fn sweep(&mut self, _ws: &Workspace) {}
@@ -690,6 +692,7 @@ fn first_divergence(
     applier: &mut dyn Applier,
 ) -> Option<Vec<String>> {
     let mut ws = Workspace::from_fixture(dialect);
+    applier.prime(&ws);
     for op in ops {
         let changes = ws.apply(*op);
         applier.apply(&ws, &changes);
