@@ -15,7 +15,7 @@ The Rust parity project proved the checks are worth porting, and it left a cost 
 
    | Pair | Non-test lines (Go or Java / Rust) | Same-named `fn`s beyond the trait methods |
    |---|---|---|
-   | `split_loop.rs` / `split_loop_rust.rs` | 608 / 535 | 13 (18 same-named in total) |
+   | `split_loop.rs` / `split_loop_rust.rs` | 608 / 535 | 13 (18 same-named in total; 1 identical, see below) |
    | `go_error_context.rs` / `rust_error_context.rs` | 324 / 271 | 0 |
    | `go_ignored_error.rs` / `rust_ignored_error.rs` | 148 / 203 | 0 |
    | `java_lost_exception_cause.rs` / `lost_error_cause_rust.rs` | 447 / 1300 | 0 |
@@ -24,7 +24,7 @@ The Rust parity project proved the checks are worth porting, and it left a cost 
    | `remove_setting_method.rs` / `remove_setting_method/rust.rs` | 178 / 393 | 1 (`needs_private_symbols`, an `ArchModelChecker` method) |
    | `refactor_split.rs` / `refactor_split_rust.rs` | 1353 / 1634 | 0 |
 
-   `split_loop` is a literal copy (the same accumulator and guard scan written twice). The others are independent implementations that happen to share a trait shape. Adding Python, TypeScript, JavaScript, Java and Kotlin the same way multiplies that by five.
+   `split_loop` is one algorithm written twice and then diverged. Of the 13 same-named non-trait functions, one (`commit_update`) is identical and two (`scan_children`, `expand_deps`) are 0.92 to 0.94 similar by `difflib` ratio; the rest diverge (0.04 to 0.74, for example `scan_statements` 0.04, `accumulator_target` 0.19, `record_assignment` 0.21) (VERIFIED by `difflib.SequenceMatcher` on each function body). Folding it into one core is therefore a real merge of diverged logic, not a deletion. The others are independent implementations that happen to share a trait shape. Adding Python, TypeScript, JavaScript, Java and Kotlin the same way multiplies that by five.
 2. **The model checks are language-neutral in design but Go-bound in code.** `feature_envy.rs`, `god_class.rs`, `isp_fat_interface.rs`, `encapsulate_variable.rs`, `extract_superclass.rs` and `remove_setting_method.rs` re-walk Go source, or filter on `extension == "go"`/`"rs"`, or branch into a Rust `Arm` (`parameter_object.rs:111`, `single_call_site_delegation.rs:175`, `middle_man.rs:62`). Which languages feed them is decided by scattered capability functions in `symbol_extract.rs` and `import_graph.rs` (see plan section 2.3).
 3. **Nothing forces a non-Rust classification.** `src/rust_parity.rs` guards Rust only. A new check can ship with no decision about Python, Java or Kotlin, and the gap is invisible. `docs/rust-parity.md` documents that the `RustParity` enum name was kept language-neutral for exactly this future use (Rust `ADR-002`).
 

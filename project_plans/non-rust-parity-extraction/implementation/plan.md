@@ -17,7 +17,7 @@ Plan only. Nothing here is built until the owner approves it. Task IDs are `T<ep
 - **Rows** are check families: the non-Rust-only and Go-origin rows of `docs/rust-parity.md` ("Default checks", "Non-default checks", "Features"), grouped by what a language would have to supply, plus the language-neutral families that already cover every language.
 - **Per-file cells** (rows 1 to 23) come from the registry: `kibitzer check list` from a debug build of `a7c8705` (`CARGO_TARGET_DIR` under `~/.cache/kibitzer-wave/extraction/`), the `(language: X, ... state: on|off)` field of each line, saved and parsed by a script. Whole-repo and model checks (rows 24 to 44) come from reading each checker's language gate plus the extractor capability functions (section 2.2). Model-check cells are therefore **INFERRED from source, not from a run**; each model-check cell is confirmed with a one-file fixture in Task T0.3g before any port is scheduled, and the table is corrected where the fixture disagrees.
 - **Columns**: Go, TypeScript (TypeScript and TSX share a grammar family; each registers its own names, so one column covers both), JavaScript, Python, Java, Kotlin. Rust is done (`docs/rust-parity.md`). Bash is excluded: it has `syntax-rules-bash`, `comment-quality-bash`, `bash-file-size` and `duplicate-code` and no types or error idiom, so every other family is `N` (open question Q3).
-- **Cell codes**: `D` default on; `O` registered, off by default; `G` a port of an existing Go or Rust check whose idiom exists in that language and is not built; `E` an analogue of an existing check that needs an evidence gate before anyone builds it (`docs/check-ideas.md` bar); `N` proposed not applicable (reason recorded in the guard; owner may overrule).
+- **Cell codes**: `D` default on; `O` registered, off by default; `G` a port of an existing Go or Rust check whose idiom exists in that language and is not built (for rows 26 and 36 to 42 the extractor change is itself the port: it makes a default-on whole-repo check fire on the language, so it ships gated off, ADR-001 point 5, and the evidence task lifts the gate); `E` an analogue of an existing check that needs an evidence gate before anyone builds it (`docs/check-ideas.md` bar); `N` proposed not applicable (reason recorded in the guard; owner may overrule).
 
 ### 1.2 The table
 
@@ -161,17 +161,18 @@ Class weights: XS < 30k, S 30 to 80k, M 80 to 180k raw tokens per worker run; no
 |---|---|---|---|---|
 | T0.2a | `LanguageProfile` (test-path predicate, generated-header predicate, comment kinds, function kinds) built on the `TestCodeProfile::for_language` pattern; used by new cores only, no old detector touched | `language_profile.rs`, `scope.rs` | S | - |
 | T0.2b | Audit the 12 test-file and 8 generated-file detectors listed in `docs/ast-helpers.md`; migrate the ones proven identical; record the rest with the input that differs (Q4) | up to 5 files | M | T0.2a |
+| T0.2c | Registry diff gate for the T0.2b migrations (each migrated detector is a behavior change unless proven identical), expected-diff file | gate files | S | T0.2b, T0.4a |
 
 #### Story 0.3 Generalized parity guard (ADR-002)
 
 | ID | Task | Files | Class | After |
 |---|---|---|---|---|
 | T0.3a | `language_parity.rs`: `LangParity`, `FamilyRow`, both-direction tests, `Language::ALL` iteration, reason-quality test reused from `rust_parity` | `language_parity.rs`, `main.rs` | M | T0.1a |
-| T0.3b | Seed the 44 rows of section 1.2 with registered names, plus the exemption list for language-agnostic and Rust-only names (ADR-002 point 3); `NotApplicable` reasons for the 19 `N` cells; `Planned` rows cite the umbrella issue until Story 5.5 splits them | `language_parity.rs` | M | T0.3a |
+| T0.3b | Seed the 44 rows of section 1.2 with registered names, plus the exemption list for language-agnostic and Rust-only names (ADR-002 point 3); `NotApplicable` reasons for the 19 `N` cells; `Planned` rows cite the umbrella issue until Task T5.4 splits them | `language_parity.rs` | M | T0.3a |
 | T0.3c | `LANG_FIXTURES` harness: positive fixture per new `Supported` cell, reusing the `PerFile`/`TempRepo` harness enum in `rust_parity/fixtures.rs` | `language_parity/fixtures.rs` | M | T0.3a |
 | T0.3d | `docs/language-parity.md` generated from the table plus a drift test (precedent: `doc_matrix_should_ContainEveryRow_When_ParityTablesRendered`) | `docs/language-parity.md`, tests | S | T0.3b |
 | T0.3e | Extend the per-check coverage section of `kibitzer check list` (`--language` already filters; the coverage section is Rust-only) to non-Rust languages and group output by family | `check.rs`, `rust_parity/coverage.rs` neighbors | M | T0.3b |
-| T0.3f | `check enable` and `check disable` for non-Rust opt-ins: replace `JAVA_OPT_IN` (`config.rs:1256`) with a registry-driven table; alias rows per Rust ADR-001 5a | `config.rs`, `check_enable.rs` | M | T0.3b |
+| T0.3f | `check enable` and `check disable` for non-Rust opt-ins: replace `JAVA_OPT_IN` (`config.rs:1256`) with a registry-driven table; alias rows per Rust ADR-001 5a; remove the Go/Rust hard-coding in `check_enable.rs` (`RepoLangs{go,rust}`, `enable_god_class`, `GOD_CLASS_GO_ENTRY`, about `:353-401`) so `check enable god-class` cannot enable a ported check for every language unscoped | `config.rs`, `check_enable.rs` | M | T0.3b |
 | T0.3g | Confirm every model-check cell (rows 24 to 43) with a one-file fixture per language through `kibitzer check architecture`; correct section 1.2 where the fixture disagrees with the source reading | fixtures, plan table | M | T0.1b |
 | T0.3h | Change the `rust_parity` validators to exempt registered names whose `Checker::language()` is non-Rust and that a `LANGUAGE_PARITY` row covers; existing rows, the doc text, the golden file and `wording_pins.rs` stay unchanged and are re-checked | `rust_parity/tests.rs`, `language_parity.rs`, `rust_parity/wording_pins.rs`, `docs/rust-parity.md` | M | T0.3b |
 
@@ -182,6 +183,7 @@ Class weights: XS < 30k, S 30 to 80k, M 80 to 180k raw tokens per worker run; no
 | T0.4a | `--lang` presets for `scripts/registry-diff-gate.sh` and `scripts/rust-backtest.sh` (go: kubernetes, prometheus; python: django, home-assistant; jvm: cassandra, spring-framework, ktor, nowinandroid; ts: vscode, angular, deno) plus self-tests | the two scripts, `corpus-config.json` | M | - |
 | T0.4b | File-cap manifests per repo and a `df` guard in `scripts/clone-backtest-repos.sh` (VERIFIED `/home` 89% used, 220G free; docs record it at 96% when the six repos were added) | clone script, manifest | S | - |
 | T0.4c | `scripts/inject-smells.py`: JavaScript, Java, Kotlin catalogs (today Go, Python, TypeScript per `docs/smell-injection.md`) and a mutation per Tier 1 rule | script + its test | M | - |
+| T0.4e | Add a JavaScript corpus repo to `docs/backtest-repos.md` (none exists today: the JS columns would otherwise have no corpus; the owner picks the repo, candidate selection and pin recorded in the doc) | docs, clone script | S | T0.4b |
 | T0.4d | Timing budget: baseline-vs-baseline noise on the five presets, per-check threshold = max(5%, 2x noise) (precedent: Rust Task 1.7a) | scripts, doc | S | T0.4a |
 
 #### Story 0.5 Independent-labeler protocol
@@ -195,49 +197,49 @@ Class weights: XS < 30k, S 30 to 80k, M 80 to 180k raw tokens per worker run; no
 
 Pattern per story: **a** extract the core from Go (and fold the Rust copy in) with an empty registry diff; **b..** add languages as separate PRs; **last** backtest, independent label, guard rows, FP doc.
 
-#### Story 1.1 `split-loop` (Go 608, Rust 535 non-test lines; 13 duplicated helpers)
+#### Story 1.1 `split-loop` (Go 608, Rust 535 non-test lines; 13 same-named helpers, 1 identical, the rest diverged; the calibration story for the extraction method)
 
 | ID | Task | Files | Class | After |
 |---|---|---|---|---|
-| T1.1a | Extract `split_loop_core` and `SplitLoopSpec` from `checkers/split_loop.rs`; Go as the first spec; empty registry diff | `split_loop.rs`, `split_loop_core.rs` | M | T0.3a |
-| T1.1b | Fold `split_loop_rust.rs` into the core as the Rust spec, delete the 13 duplicated functions; empty registry diff on ripgrep, servo, deno | `split_loop_rust.rs` | M | T1.1a |
+| T1.1a | Extract `split_loop_core` and `SplitLoopSpec` from `checkers/split_loop.rs`; Go as the first spec; empty registry diff (run with `--repos` from the Go preset; the default corpus has no Go) | `split_loop.rs`, `split_loop_core.rs` | M | T0.3a, T0.4a |
+| T1.1b | Fold `split_loop_rust.rs` into the core as the Rust spec, merge the 13 same-named helpers (one identical, two near-identical, ten diverged: reconcile each against both corpora's behavior, not a deletion); empty registry diff on ripgrep, servo, deno | `split_loop_rust.rs` | M | T1.1a |
 | T1.1c | `split-loop-typescript`, `split-loop-javascript` specs (`for`/`for-of`/`while`, `let` accumulators, `+=`/`push`) | 2 spec files | S | T1.1b |
 | T1.1d | `split-loop-python` spec (`for`/`while`, augmented assignment, `append`) | spec file | S | T1.1b |
 | T1.1e | `split-loop-java`, `split-loop-kotlin` specs | 2 spec files | M | T1.1b |
-| T1.1f | Corpus run (vscode, angular, django, home-assistant, cassandra, spring, ktor), independent label, rows, `docs/split-loop-<lang>-false-positives.md` | docs | M | T1.1c-e, T0.5a |
+| T1.1f | Corpus run (vscode, angular, django, home-assistant, cassandra, spring, ktor), independent label, rows, `docs/split-loop-<lang>-false-positives.md` | docs | M | T1.1c-e, T0.5a, T0.3b |
 
 #### Story 1.2 `file-complexity`
 
 | ID | Task | Files | Class | After |
 |---|---|---|---|---|
-| T1.2a | Extract `ComplexitySpec` from `checkers/complexity.rs` (400 lines; Go) and re-point `file-complexity-rust` (reads `rules.rs` `nesting_kinds`) at it; empty registry diff | `complexity.rs`, `rules.rs` | M | T0.3a |
+| T1.2a | Extract `ComplexitySpec` from `checkers/complexity.rs` (400 lines; Go) and re-point `file-complexity-rust` (reads `rules.rs` `nesting_kinds`) at it; empty registry diff (run with `--repos` from the Go preset; the default corpus has no Go) | `complexity.rs`, `rules.rs` | M | T0.3a, T0.4a |
 | T1.2b | `file-complexity-typescript`, `-javascript`, `-python` specs from each language's `LangRuleConfig` kinds | 3 spec files | S | T1.2a |
 | T1.2c | `file-complexity-java`, `-kotlin` specs | 2 spec files | S | T1.2a |
-| T1.2d | Corpus run, independent label, rows, FP doc (note issue #274 asks for per-function cyclomatic/cognitive complexity; align wording, do not widen scope) | docs | M | T1.2b-c |
+| T1.2d | Corpus run, independent label, rows, FP doc (note issue #274 asks for per-function cyclomatic/cognitive complexity; align wording, do not widen scope) | docs | M | T1.2b-c, T0.3b |
 
 #### Story 1.3 `primitive-obsession`
 
 | ID | Task | Files | Class | After |
 |---|---|---|---|---|
-| T1.3a | Extract `PrimitiveSpec` (struct/field/parameter kinds and primitive type names) from `primitive_obsession.rs` and `primitive_obsession_rust.rs` | both files + core | S | T0.3a |
+| T1.3a | Extract `PrimitiveSpec` (struct/field/parameter kinds and primitive type names) from `primitive_obsession.rs` and `primitive_obsession_rust.rs`; empty-diff gate with `--repos` from the Go preset | both files + core | S | T0.3a, T0.4a |
 | T1.3b | `primitive-obsession-typescript`, `-java`, `-kotlin` specs (JavaScript is `N`; Python waits on gate T4.1b) | 3 spec files | M | T1.3a |
-| T1.3c | Corpus run, independent label, rows, FP doc | docs | M | T1.3b |
+| T1.3c | Corpus run, independent label, rows, FP doc | docs | M | T1.3b, T0.3b |
 
 #### Story 1.4 `bulk-fetch-linear-scan`
 
 | ID | Task | Files | Class | After |
 |---|---|---|---|---|
-| T1.4a | Extract `BulkFetchSpec` (list-call name prefixes, find/position shapes, loop kinds) from `go_bulk_fetch_linear_scan.rs` and `bulk_fetch_linear_scan_rust.rs` | both + core | M | T0.3a |
+| T1.4a | Extract `BulkFetchSpec` (list-call name prefixes, find/position shapes, loop kinds) from `go_bulk_fetch_linear_scan.rs` and `bulk_fetch_linear_scan_rust.rs`; empty-diff gate with `--repos` from the Go preset | both + core | M | T0.3a, T0.4a |
 | T1.4b | Specs for TypeScript, JavaScript, Python, Java, Kotlin | 5 spec files (2 PRs) | M | T1.4a |
-| T1.4c | Corpus run, independent label, rows, FP doc | docs | M | T1.4b |
+| T1.4c | Corpus run, independent label, rows, FP doc | docs | M | T1.4b, T0.3b |
 
 #### Story 1.5 `syntax-rules` conditional smells (`consolidate-conditional`, `remove-control-flag`)
 
 | ID | Task | Files | Class | After |
 |---|---|---|---|---|
-| T1.5a | Turn `rules/conditional_smells.rs` `walk_go_conditional_smells` into a spec-driven walk; the `self.lang == Language::Go` gate (`rules.rs:1655`) stays until T1.5b; empty diff | `conditional_smells.rs`, `rules.rs` | M | T0.3a |
+| T1.5a | Turn `rules/conditional_smells.rs` `walk_go_conditional_smells` into a spec-driven walk; the `self.lang == Language::Go` gate (`rules.rs:1655`) stays until T1.5b; empty diff (run with `--repos` from the Go preset; the default corpus has no Go) | `conditional_smells.rs`, `rules.rs` | M | T0.3a, T0.4a |
 | T1.5b | Specs for the five languages; lift the gate behind a per-language flag, default off | `rules.rs`, specs | M | T1.5a |
-| T1.5c | Corpus run, independent label, per-rule default-or-off decision per language | docs | M | T1.5b |
+| T1.5c | Corpus run, independent label, per-rule default-or-off decision per language | docs | M | T1.5b, T0.3b |
 
 #### Story 1.6 `test-no-assertion` for TypeScript, JavaScript, Java
 
@@ -245,15 +247,16 @@ Pattern per story: **a** extract the core from Go (and fold the Rust copy in) wi
 |---|---|---|---|---|
 | T1.6a | Add TypeScript, JavaScript to `SUPPORTED` using `test_code/ts.rs`; register `test-no-assertion-typescript`, `-javascript`; fixtures | `test_no_assertion.rs`, `config.rs` | S | T0.1b |
 | T1.6b | Same for Java via `test_code/java.rs` (`@Test`, JUnit, AssertJ vocabulary) | same | S | T0.1b |
-| T1.6c | Corpus run per language, independent label under the owner's 2026-12-24 rule (not the old G1 gate), rows | docs | M | T1.6a-b |
+| T1.6c | Corpus run per language, independent label under the owner's 2026-12-24 rule (not the old G1 gate), rows | docs | M | T1.6a-b, T0.3b |
 
 #### Story 1.7 `api-compat` Java and Kotlin
 
 | ID | Task | Files | Class | After |
 |---|---|---|---|---|
-| T1.7a | Java public-symbol extraction (access modifiers) | `api_compat/` | M | T0.1b |
-| T1.7b | Kotlin public-symbol extraction (default-public visibility) | `api_compat/` | M | T0.1b |
-| T1.7c | `scripts/api-compat-backtest.sh` runs on cassandra, spring, ktor, nowinandroid; rows | docs | S | T1.7a-b |
+| T1.7d | Decouple `api_compat::supports(lang)` from default registration: the test `default_checks_register_api_compat_for_every_supported_language_as_advisory` (`config.rs:2032`) forces a default entry for every supported language, so first allow a supported-but-opt-in state | `config.rs`, `api_compat/mod.rs` | S | T0.1b |
+| T1.7a | Java public-symbol extraction (access modifiers); registered opt-in | `api_compat/` | M | T1.7d |
+| T1.7b | Kotlin public-symbol extraction (default-public visibility); registered opt-in | `api_compat/` | M | T1.7d |
+| T1.7c | Full evidence rule for Java and Kotlin: `scripts/api-compat-backtest.sh` on cassandra, spring, ktor, nowinandroid, every finding triaged, Wilson bound, independent labeler, rows; promotion to default only if it passes | docs | M | T1.7a-b, T0.3b |
 
 ### Epic 2: Tier 2 Idiom core (error-handling family)
 
@@ -261,7 +264,7 @@ Pattern per story: **a** extract the core from Go (and fold the Rust copy in) wi
 
 | ID | Task | Files | Class | After |
 |---|---|---|---|---|
-| T2.0a | Define `ErrorIdiom` (recognizer returning `Site`s), shared scan driver, exemption lists, finding builder; migrate Go `ignored-error` onto it; empty diff | `error_idiom.rs`, `go_ignored_error.rs` | M | T0.3a |
+| T2.0a | Define `ErrorIdiom` (recognizer returning `Site`s), shared scan driver, exemption lists, finding builder; migrate Go `ignored-error` onto it; empty diff (run with `--repos` from the Go preset; the default corpus has no Go) | `error_idiom.rs`, `go_ignored_error.rs` | M | T0.3a, T0.4a |
 | T2.0b | Migrate Java and Rust `ignored-error` onto the driver; empty diff | 2 files | M | T2.0a |
 | T2.0c | Migrate `error-context` for Go, Java, Rust; empty diff | 3 files | M | T2.0a |
 | T2.0d | Share only the finding builder with `java_lost_exception_cause.rs` and `lost_error_cause_rust.rs` (1,300 lines, mostly Rust-specific); empty diff | 2 files | S | T2.0a |
@@ -273,7 +276,7 @@ Pattern per story: **a** extract the core from Go (and fold the Rust copy in) wi
 | T2.1a | TypeScript and JavaScript recognizer (empty `catch`, `.catch(() => {})`, unhandled floating promise excluded) | 2 files | S | T2.0b |
 | T2.1b | Python recognizer (bare `except: pass`, `except Exception: pass`, `contextlib.suppress` allow-list) | file | S | T2.0b |
 | T2.1c | Kotlin recognizer (empty `catch`, `runCatching` result dropped) | file | S | T2.0b |
-| T2.1d | Corpus run per language, independent label, rows (the Java trio stayed opt-in at the 40% bar, so start these `O`) | docs | M | T2.1a-c |
+| T2.1d | Corpus run per language, independent label, rows (the Java trio stayed opt-in at the 40% bar, so start these `O`) | docs | M | T2.1a-c, T0.3b |
 
 #### Story 2.2 `error-context`
 
@@ -282,7 +285,7 @@ Pattern per story: **a** extract the core from Go (and fold the Rust copy in) wi
 | T2.2a | TypeScript, JavaScript (`throw e` or `return Promise.reject(e)` without wrapping or `cause`) | 2 files | S | T2.0c |
 | T2.2b | Python (`raise` without `from`, `raise X(str(e))`) | file | S | T2.0c |
 | T2.2c | Kotlin (`throw e` in `catch` without cause) | file | S | T2.0c |
-| T2.2d | Corpus run, independent label, rows | docs | M | T2.2a-c |
+| T2.2d | Corpus run, independent label, rows | docs | M | T2.2a-c, T0.3b |
 
 #### Story 2.3 `lost-exception-cause`
 
@@ -291,7 +294,7 @@ Pattern per story: **a** extract the core from Go (and fold the Rust copy in) wi
 | T2.3a | TypeScript, JavaScript recognizer | 2 files | S | T2.0d |
 | T2.3b | Python recognizer | file | S | T2.0d |
 | T2.3c | Kotlin recognizer | file | S | T2.0d |
-| T2.3d | Corpus run, independent label, rows | docs | M | T2.3a-c |
+| T2.3d | Corpus run, independent label, rows | docs | M | T2.3a-c, T0.3b |
 
 ### Epic 3: Tier 3 extractor data and model checks
 
@@ -306,9 +309,9 @@ Pattern per story: **a** extract the core from Go (and fold the Rust copy in) wi
 
 | ID | Task | Files | Class | After |
 |---|---|---|---|---|
-| T3.1a | `extract_params` arms for JavaScript and Python (positional, defaults, `*args`/`**kwargs`, destructuring placeholders per the Rust `<pattern#N>` precedent) | `symbol_extract.rs` | S | T0.1b |
-| T3.1b | Arms for Java and Kotlin | `symbol_extract.rs` | S | T0.1b |
-| T3.1c | `parameter-object` corpus run for the four languages, independent label, rows | docs | M | T3.1a-b |
+| T3.1a | `extract_params` arms for JavaScript and Python (positional, defaults, `*args`/`**kwargs`, destructuring placeholders per the Rust `<pattern#N>` precedent); ships with `parameter-object` excluded for those languages (default-on whole-repo check, `config.rs:1317`) | `symbol_extract.rs` | S | T0.1b |
+| T3.1b | Arms for Java and Kotlin; same exclusion | `symbol_extract.rs` | S | T0.1b |
+| T3.1c | `parameter-object` corpus run for the four languages, independent label, rows; lifts the exclusion per language that passes | docs | M | T3.1a-b, T0.3b, T3.0a |
 
 #### Story 3.2 Field data (spike-gated, as Rust Story 7.3)
 
@@ -326,16 +329,16 @@ Pattern per story: **a** extract the core from Go (and fold the Rust copy in) wi
 |---|---|---|---|---|
 | T3.3a | Spike Python: 50 manual call samples, GO at 70% correct resolution, unresolved reported as unresolved | spike report | M | T0.1b |
 | T3.3b | Spike Java and Kotlin, same bar | spike report | M | T0.1b |
-| T3.3c | Python call edges into `call_graph_supports` | `symbol_extract.rs` | M* | T3.3a GO |
-| T3.3d | Java call edges | same | M* | T3.3b GO |
-| T3.3e | Kotlin call edges | same | M* | T3.3b GO |
+| T3.3c | Python call edges into `call_graph_supports`; ships with the call-edge consumers (rows 31, 32, 39, 43) excluded for Python | `symbol_extract.rs` | M* | T3.3a GO |
+| T3.3d | Java call edges; same exclusion | same | M* | T3.3b GO |
+| T3.3e | Kotlin call edges; same exclusion | same | M* | T3.3b GO |
 | T3.3f | NO-GO alternative: `Planned(#issue)` rows with the report as reason | `language_parity.rs` | S* | T3.3a or b NO-GO |
 
 #### Story 3.4 Python type relations
 
 | ID | Task | Files | Class | After |
 |---|---|---|---|---|
-| T3.4a | Class-base extraction for `type_relation_supports` (`class A(B, C)`; `Protocol` and `ABC` as interfaces) | `symbol_extract.rs` | M | T0.1b |
+| T3.4a | Class-base extraction for `type_relation_supports` (`class A(B, C)`; `Protocol` and `ABC` as interfaces); ships with the hierarchy checks (`hierarchy_checks()`, `config.rs:1132-1141`, default-on) excluded for Python | `symbol_extract.rs` | M | T0.1b |
 | T3.4b | Audit every `type_edges` consumer with and without Python edges (precedent: the type_edges consumer audit test in `docs/rust-parity.md`) | tests | S | T3.4a |
 
 #### Story 3.5 Local-type resolution adapter
@@ -344,7 +347,7 @@ Pattern per story: **a** extract the core from Go (and fold the Rust copy in) wi
 
 | ID | Task | Files | Class | After |
 |---|---|---|---|---|
-| T3.5a | Extract the Go walker behind a `LocalTypes` adapter; Go output unchanged; empty diff | `god_class.rs`, `feature_envy.rs`, `isp_fat_interface.rs` | M | T3.0a |
+| T3.5a | Extract the Go walker behind a `LocalTypes` adapter; Go output unchanged; empty diff (run with `--repos` from the Go preset; the default corpus has no Go) | `god_class.rs`, `feature_envy.rs`, `isp_fat_interface.rs` | M | T3.0a, T0.4a |
 | T3.5b | TypeScript and JavaScript adapter | adapter | M* | T3.5a, T3.2b |
 | T3.5c | Python adapter | adapter | M* | T3.5a, T3.2c |
 | T3.5d | Java adapter | adapter | M* | T3.5a, T3.2d |
@@ -358,22 +361,23 @@ Each port removes the `go`/`rs` filter in favor of the capability gate and adds 
 |---|---|---|---|---|
 | T3.6a | `feature-envy` for TS/JS/Py/Java/Kt | 27 | M* | T3.5b-e |
 | T3.6b | `god-class` | 28 | M* | T3.5b-e |
-| T3.6c | `extract-superclass`, `pull-up-field`, `push-down-field` (field data) | 35, 38, 40 | M* | T3.2b-d |
+| T3.6c | `extract-superclass`, `pull-up-field`, `push-down-field` (field data) | 35, 38, 40 | M* | T3.2b-d, T3.0a |
 | T3.6d | `isp-fat-interface` (TS, Java, Kotlin; JavaScript `N`, Python `E`) | 30 | M* | T3.5b, d, e, T3.3d-e |
-| T3.6e | `remove-setting-method`, `go-encapsulate-variable` | 33, 34 | M* | T3.2b-d |
-| T3.6f | `remove-middle-man`, `single-call-site-delegation`, `unreferenced-private-symbol` for Python, Java, Kotlin | 31, 32, 43 | M* | T3.3c-e |
-| T3.6g | Java and Kotlin hierarchy checks (`is_constant_return`, the `.java`/`.kt` skips in `collapse-hierarchy`, `push-down-method`) | 39, 41, 42 | M* | T3.3d-e |
-| T3.6h | Python hierarchy checks (`pull-up-method`, `pull-up-constructor-body`, `remove-subclass`, `collapse-hierarchy`, `push-down-method`) | 36, 37, 39, 41, 42 | M* | T3.4a, T3.3c |
+| T3.6e | `remove-setting-method`, `go-encapsulate-variable` | 33, 34 | M* | T3.2b-d, T3.0a |
+| T3.6f | `remove-middle-man`, `single-call-site-delegation`, `unreferenced-private-symbol` for Python, Java, Kotlin | 31, 32, 43 | M* | T3.3c-e, T3.0a |
+| T3.6g | Java and Kotlin hierarchy checks (`is_constant_return`, the `.java`/`.kt` skips in `collapse-hierarchy`, `push-down-method`); evidence, then lifts the exclusion | 39, 41, 42 | M* | T3.3d-e, T3.0a |
+| T3.6h | Python hierarchy checks (`pull-up-method`, `pull-up-constructor-body`, `remove-subclass`, `collapse-hierarchy`, `push-down-method`); evidence, then lifts the Python exclusion | 36, 37, 39, 41, 42 | M* | T3.4a, T3.3c, T3.0a |
 | T3.6i | Package-size for TS/JS/Py/Java/Kt over the import-graph package key | 24 | M | T0.1b |
+| T3.6j | Package-size corpus run, independent label, rows (row 24) | 24 | M | T3.6i, T0.3b |
 
 #### Story 3.7 Backtest and label (one per language group)
 
 | ID | Task | Files | Class | After |
 |---|---|---|---|---|
-| T3.7a | Go-arm model checks on non-Go corpora: registry diff gate, expected-diff file, triage store | docs | M* | T3.6a-b |
-| T3.7b | JVM group (cassandra, spring, ktor, nowinandroid) | docs | M* | T3.6a-h |
-| T3.7c | Python group (django, home-assistant) | docs | M* | T3.6a-h |
-| T3.7d | TS/JS group (vscode, angular, deno) | docs | M* | T3.6a-h |
+| T3.7a | Go-arm model checks on non-Go corpora: registry diff gate, expected-diff file, triage store; lifts the per-language gates (ADR-001 point 5) for the rows it covers | docs | M* | T3.6a-b, T0.3b |
+| T3.7b | JVM group (cassandra, spring, ktor, nowinandroid) | docs | M* | T3.6a-h, T3.6i, T3.1c |
+| T3.7c | Python group (django, home-assistant) | docs | M* | T3.6a-h, T3.6i, T3.1c |
+| T3.7d | TS/JS group (vscode, angular, deno) | docs | M* | T3.6a-h, T3.6i, T3.1c |
 
 ### Epic 4: Evidence-gated analogues (`E` cells)
 
@@ -413,7 +417,7 @@ Each build is a Tier 1 or Tier 3 core extraction plus languages, sized as a unit
 
 | ID | Task | Files | Class | After |
 |---|---|---|---|---|
-| T5.1 | `docs/language-parity.md` complete; `CLAUDE.md` "Default check catalog" gets the per-language entries; roadmap theme T6 | docs | S | all |
+| T5.1 | `docs/language-parity.md` complete; `CLAUDE.md` "Default check catalog" gets the per-language entries; a new roadmap theme T6 (`docs/roadmap.md` has T1 to T5 today) | docs | S | all |
 | T5.2 | Per-check `docs/<check>-<lang>-false-positives.md` pages and the default/opt-in decision per cell under the promotion rule | docs | M | all |
 | T5.3 | Measure S4 (adapter size per language) and S2 (open cells) and record in the plan | docs | S | all |
 | T5.4 | Remove the temporary `Planned`-to-umbrella rows; split into per-epic issues | `language_parity.rs` | XS | all |
@@ -473,12 +477,12 @@ flowchart TD
 | Wave | What runs concurrently | Serializes on |
 |---|---|---|
 | 0 | T0.1a-c, T0.2a, T0.4a-d, T0.5a-b (three agents) | T0.3 waits on T0.1a only |
-| 1 | The six no-op extractions (T1.1a, T1.2a, T1.3a, T1.4a, T1.5a, T2.0a), T3.0a, T1.6a-b, T1.7a-b, spikes T3.2a, T3.3a-b, gates T4.1a-h | One PR per extraction; shared files `config.rs`, `checkers/mod.rs`, `rules.rs` serialize the merges, so each story adds its own `<family>_checks()` function in `config.rs` (the existing convention) and merges rebase in order |
+| 1 | The six no-op extractions (T1.1a, T1.2a, T1.3a, T1.4a, T1.5a, T2.0a), T3.0a, T1.6a-b, T1.7d then T1.7a-b, spikes T3.2a, T3.3a-b, gates T4.1a, c, d, e, f, g (T4.1b waits on T1.3a, T4.1h on T3.5c, so they run in Waves 2 and 3) | One PR per extraction; shared files `config.rs`, `checkers/mod.rs`, `rules.rs` serialize the merges, so each story adds its own `<family>_checks()` function in `config.rs` (the existing convention) and merges rebase in order |
 | 2 | Language specs of Epics 1 and 2 (about 30 small PRs), T3.1, T3.4, extractor work whose spike said GO | The Wilson/label step of each family |
 | 3 | Local-type adapters, ports, model backtests | T3.5 before T3.6a, b, d; T3.2/T3.3 GO before their ports |
 | 4 | Gated builds that passed their gate | Gate results |
 
-Critical path in agent waves: T0.1a, T0.3a, T1.1a, T1.1b, T1.1c-e, T1.1f (the longest Tier 1 chain, six dependent runs); for Tier 3, T0.1b, T3.2a, T3.2b-d, T3.5a, T3.5b-e, T3.6a-b, T3.7 (eight dependent runs). The calendar is set by the blockers in section 9, not by these chains.
+Critical path in agent waves: T0.1a, T0.3a, T1.1a, T1.1b, T1.1c-e, T1.1f (the longest Tier 1 chain, six dependent runs); for Tier 3, T0.1a, T0.1b, T3.2a, T3.2b, T3.5b, T3.6a, T3.7b (seven dependent runs; T3.5a depends on T3.0a, not on T3.2, so the chain through T3.0a is equally long: T0.1a, T0.1b, T3.0a, T3.5a, T3.5b, T3.6a, T3.7b). The calendar is set by the blockers in section 9, not by these chains.
 
 ---
 
@@ -502,6 +506,8 @@ Critical path in agent waves: T0.1a, T0.3a, T1.1a, T1.1b, T1.1c-e, T1.1f (the lo
 | Extractor data change (Tier 3) | Whole-registry diff gate plus a stale-cache test (an old-schema cached model is discarded) | gate script, unit test |
 | Timing | Per-checker timing, threshold max(5%, 2x noise) | T0.4d |
 
+JavaScript has no corpus repo today; JS evidence comes from the repo added by T0.4e, and until it exists JS cells are judged on the TypeScript corpus only where the shared grammar family justifies it, stated per row.
+
 Corpus presets (all in `docs/backtest-repos.md`): Go kubernetes, prometheus; Python django, home-assistant; Java cassandra, spring-framework; Kotlin ktor, nowinandroid; TypeScript vscode, angular, deno. Disk: `/home` has 220G free (VERIFIED `df -h /home`), and `docs/backtest-repos.md` records the six repos as about 0.8 GB; the repos are clones outside this repo.
 
 ### 6.3 Promotion rule (owner, 2026-12-24)
@@ -516,7 +522,7 @@ Applies to every task that changes product code. One PR per story step, no PR ov
 
 1. **Worktree.** Worker agent in its own git worktree off `origin/master`; cargo with `CARGO_TARGET_DIR`, `XDG_CACHE_HOME`, `KIBITZER_DUPLICATE_INDEX_DIR` under `~/.cache/kibitzer-wave/<task>/`; stage explicit files only.
 2. **Red first.** Fixtures (positive, negative, edge) before code.
-3. **Local gates in CI order**: `cargo fmt --check`, `cargo clippy`, `cargo build` (a test that shells out to `target/debug/kibitzer` needs the explicit build, `repo_conventions` memory), `cargo test`, then `cargo test rust_parity` and `cargo test language_parity`.
+3. **Local gates in CI order**: `cargo fmt --check`, `cargo clippy`, `cargo build` (a test that shells out to `target/debug/kibitzer` needs the explicit build, `repo_conventions` memory), `cargo test`, then `cargo test rust_parity` and `cargo test language_parity`. Definition of done for any task that adds a default-on name or promotes `O` to `D`: the test `anchor_conformance_should_HaveFixtureOrExemption_When_DefaultCheckerAdded` (`src/inline_ignores/anchor_tests.rs:520`) passes, which needs an `ANCHOR_FIXTURES`, `ANCHOR_EXEMPT` or `ANCHOR_PENDING` entry, and the `TRAILING_EXEMPT` list and the `RULES` table in `src/inline_ignores/rules.rs` are updated where they apply.
 4. **Evidence gate.** The row of section 6.2 for the change type; numbers and commands recorded in the PR or the check's `docs/` page. An unexplained changed result is a blocker.
 5. **Independent labeler** for any new default-on candidate: a different agent, given findings plus code and a rubric written first, never the author's rationale.
 6. **Draft PR**, then Gate 2: the full `code:review` skill (five reviewers plus the skeptic pass), not a single subagent read (`pr_ship_ordering` memory). Then `github:pr-ship` for CI and review comments. The PR stays draft until both are done.
@@ -557,9 +563,9 @@ At close-out the project is considered a failure. The likely story: Tier 3 was s
 | Story | Name | Tasks | Classes | Raw k (certain) | Raw k (cond.) | CU k (all) | Verified CU k (all) | Wall-clock blocker |
 |---|---|---|---|---|---|---|---|---|
 | 0.1 | Capability table | 3 (0 cond.) | 3 S | 165 | 0 | 244 | 427 |  |
-| 0.2 | Language profile | 2 (0 cond.) | 1 S, 1 M | 185 | 0 | 274 | 479 | Q4 (owner) |
+| 0.2 | Language profile | 3 (0 cond.) | 2 S, 1 M | 240 | 0 | 355 | 622 | Q4 (owner) |
 | 0.3 | Generalized parity guard | 8 (0 cond.) | 1 S, 7 M | 965 | 0 | 1,428 | 2,499 |  |
-| 0.4 | Gates and corpus presets | 4 (0 cond.) | 2 S, 2 M | 370 | 0 | 548 | 958 | corpus clones, disk |
+| 0.4 | Gates and corpus presets | 5 (0 cond.) | 3 S, 2 M | 425 | 0 | 629 | 1,101 | corpus clones, disk |
 | 0.5 | Independent-labeler protocol | 2 (0 cond.) | 2 S | 110 | 0 | 163 | 285 |  |
 | 1.1 | split-loop | 6 (0 cond.) | 2 S, 4 M | 630 | 0 | 932 | 1,632 | independent label |
 | 1.2 | file-complexity | 4 (0 cond.) | 2 S, 2 M | 370 | 0 | 548 | 958 | independent label |
@@ -567,7 +573,7 @@ At close-out the project is considered a failure. The likely story: Tier 3 was s
 | 1.4 | bulk-fetch-linear-scan | 3 (0 cond.) | 3 M | 390 | 0 | 577 | 1,010 | independent label |
 | 1.5 | syntax-rules conditional smells | 3 (0 cond.) | 3 M | 390 | 0 | 577 | 1,010 | independent label |
 | 1.6 | test-no-assertion TS/JS/Java | 3 (0 cond.) | 2 S, 1 M | 240 | 0 | 355 | 622 | independent label |
-| 1.7 | api-compat Java/Kotlin | 3 (0 cond.) | 1 S, 2 M | 315 | 0 | 466 | 816 | corpus run |
+| 1.7 | api-compat Java/Kotlin | 4 (0 cond.) | 1 S, 3 M | 445 | 0 | 659 | 1,153 | corpus run |
 | 2.0 | Idiom core and migrations | 4 (0 cond.) | 1 S, 3 M | 445 | 0 | 659 | 1,153 |  |
 | 2.1 | ignored-error | 4 (0 cond.) | 3 S, 1 M | 295 | 0 | 437 | 764 | independent label |
 | 2.2 | error-context | 4 (0 cond.) | 3 S, 1 M | 295 | 0 | 437 | 764 | independent label |
@@ -578,20 +584,20 @@ At close-out the project is considered a failure. The likely story: Tier 3 was s
 | 3.3 | Call edges (spike-gated) | 6 (4 cond.) | 1 S, 5 M | 260 | 445 | 1,043 | 1,826 | spike result |
 | 3.4 | Python type relations | 2 (0 cond.) | 1 S, 1 M | 185 | 0 | 274 | 479 |  |
 | 3.5 | Local-type adapters | 5 (4 cond.) | 5 M | 130 | 520 | 962 | 1,684 |  |
-| 3.6 | Model-check ports | 9 (8 cond.) | 9 M | 130 | 1040 | 1,732 | 3,030 |  |
+| 3.6 | Model-check ports | 10 (8 cond.) | 10 M | 260 | 1040 | 1,924 | 3,367 |  |
 | 3.7 | Model backtests | 4 (4 cond.) | 4 M | 0 | 520 | 770 | 1,347 | independent label |
 | 4.1 | Evidence gates | 8 (0 cond.) | 8 S | 440 | 0 | 651 | 1,140 | occurrence counts |
 | 4.2 | Conditional builds | 10 (10 cond.) | 10 M | 0 | 1300 | 1,924 | 3,367 |  |
 | 5 | Close-out | 6 (0 cond.) | 2 XS, 3 S, 1 M | 345 | 0 | 511 | 894 |  |
 
-Total: 120 task rows. Certain raw 7,820k, conditional raw 4,270k (the conditional figure includes T3.3f, 55k, the NO-GO alternative).
+Total: 124 task rows. Certain raw 8,190k, conditional raw 4,270k (the conditional figure includes T3.3f, 55k, the NO-GO alternative).
 
 | Scenario | Raw k | CU k (x1.48) | Verified CU k (x1.75) | Size band (`ESTIMATION.md`, CU incl. verification) |
 |---|---|---|---|---|
-| Certain tasks only (every spike NO-GO, no gate passes; T3.3f runs) | 7,875 | 11,655 | 20,396 | XL (>15M) |
-| Every spike GO and every gate passes (T3.3f does not run) | 12,035 | 17,812 | 31,171 | XL (>15M) |
+| Certain tasks only (every spike NO-GO, no gate passes; T3.3f runs) | 8,245 | 12,203 | 21,355 | XL (>15M) |
+| Every spike GO and every gate passes (T3.3f does not run) | 12,405 | 18,359 | 32,129 | XL (>15M) |
 
-Both scenarios land in the XL band, which is larger than a single feature request implies; the plan proceeds on the full scope (`ESTIMATION.md` "Scope default"). Per-epic raw k, certain / conditional: E0 1,795 / 0; E1 2,650 / 0; E2 1,330 / 0; E3 1,260 / 2,970; E4 440 / 1,300; E5 345 / 0.
+Both scenarios land in the XL band, which is larger than a single feature request implies; the plan proceeds on the full scope (`ESTIMATION.md` "Scope default"). Per-epic raw k, certain / conditional: E0 1,905 / 0; E1 2,780 / 0; E2 1,330 / 0; E3 1,390 / 2,970; E4 440 / 1,300; E5 345 / 0.
 
 **Overrun checkpoint**: if spend on completed stories runs more than 25% over the CU column, pause and report the delta and its cause; informational, not a cut line. The first checkpoint is after Story 1.1, the first full extraction-plus-languages story, where the S4 adapter-size target is also recalibrated.
 
@@ -624,7 +630,7 @@ All run on the worktree of `a7c8705`; outputs were checked by hand against the t
 | Gap-table cell counts | a script over the section 1.2 table rows, six columns | D 74, O 36, G 107, E 28, N 19; 264 cells; 44 rows |
 | Rows with at least one `G` / `E` | same script | 28 / 8 |
 | `docs/rust-parity.md` table rows | rows starting `| \`` in the three sections | Default checks 66, Non-default checks 36, Features 27 |
-| Go/Rust duplicate-helper counts | `fn` names before the first test-module attribute, set intersection per pair | `split_loop`: 18 same-named, 13 beyond the five trait methods; every other pair 0 beyond trait methods (`requirements.md` table) |
+| Go/Rust duplicate-helper counts | `fn` names before the first test-module attribute, set intersection per pair | `split_loop`: 18 same-named, 13 beyond the five trait methods (similarity per function by `difflib`: 1 identical, 2 at 0.92 to 0.94, 10 at 0.04 to 0.74); every other pair 0 beyond trait methods (`requirements.md` table) |
 | `LangRuleConfig` size | lines 264-386 of `src/checkers/rules.rs`, field lines counted | 123 lines, 30 fields |
-| Task rows | grep for task-table rows whose first cell starts with T and a digit; conditional rows are those whose class ends in an asterisk | 120 rows, 34 conditional (32 M, 2 S), 86 certain |
+| Task rows | grep for task-table rows whose first cell starts with T and a digit; conditional rows are those whose class ends in an asterisk | 124 rows, 34 conditional (32 M, 2 S), 90 certain |
 | Disk | `df -h /home` | 1.9T size, 220G available, 89% used |
