@@ -95,12 +95,30 @@ fn workspace_edition(repo_root: &Path, member: &Path) -> u32 {
 
 /// Whether the crate root's inner attributes deny (or forbid) `warnings`, `unused` or
 /// `unused_imports`, so an import the move leaves unused fails the build.
+/// Lints whose result depends on which names a module has in scope (or on its paths), so moving
+/// a body into another module can turn a pass into an error.
+fn name_dependent_lint(l: &str) -> bool {
+    matches!(
+        l,
+        "warnings"
+            | "unused"
+            | "unused_imports"
+            | "unused_qualifications"
+            | "unreachable_pub"
+            | "unused_results"
+            | "single_use_lifetimes"
+            | "elided_lifetimes_in_paths"
+            | "explicit_outlives_requirements"
+            | "rust_2018_idioms"
+    )
+}
+
 pub(crate) fn denies_unused_imports(root_source: &str) -> bool {
     let attr = regex::Regex::new(r"#!\[[^\]]*?\b(?:deny|forbid)\(([^)]*)\)").expect("static regex");
     attr.captures_iter(root_source).any(|c| {
         c[1].split(',')
             .map(str::trim)
-            .any(|l| matches!(l, "warnings" | "unused" | "unused_imports"))
+            .any(|l| name_dependent_lint(l))
     })
 }
 
@@ -152,7 +170,7 @@ pub(crate) fn manifest_denies(repo_root: &Path, file: &Path) -> (bool, bool) {
                     key
                 };
                 any = true;
-                unused |= matches!(key, "warnings" | "unused" | "unused_imports");
+                unused |= name_dependent_lint(key);
             }
         }
         if d == repo_root {
@@ -175,7 +193,7 @@ pub(crate) fn source_denies(source: &str) -> (bool, bool) {
         unused |= c[1]
             .split(',')
             .map(str::trim)
-            .any(|l| matches!(l, "warnings" | "unused" | "unused_imports"));
+            .any(|l| name_dependent_lint(l));
     }
     (unused, any)
 }

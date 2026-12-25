@@ -216,6 +216,42 @@ fn has_inner_allow(body: Node, src: &str) -> bool {
         .any(|c| RustKind::of(c) == RustKind::InnerAttributeItem && is_allow_attr(text(c, src)))
 }
 
+/// Marker in a trait's `lints` set: the trait has a where clause (a predicate such as
+/// `u8: Into<Self>` can steer inference of the default body).
+pub(crate) const WHERE_TRAIT: &str = "#where-trait";
+/// Markers in an impl method's `lints` set: the impl has a where clause / one whose subject is
+/// not a bare type parameter.
+pub(crate) const WHERE_IMPL: &str = "#where-impl";
+pub(crate) const WHERE_COMPLEX: &str = "#where-complex";
+
+fn has_where_clause(item: Node) -> bool {
+    let mut cur = item.walk();
+    item.children(&mut cur)
+        .any(|c| RustKind::of(c) == RustKind::WhereClause)
+}
+
+fn impl_where_markers(impl_item: Node, src: &str, generics: &HashSet<String>) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    let mut cur = impl_item.walk();
+    let Some(clause) = impl_item
+        .children(&mut cur)
+        .find(|c| RustKind::of(*c) == RustKind::WhereClause)
+    else {
+        return out;
+    };
+    out.insert(WHERE_IMPL.to_string());
+    let mut c2 = clause.walk();
+    for pred in clause.named_children(&mut c2) {
+        let bare = pred.child_by_field_name("left").is_some_and(|l| {
+            RustKind::of(l) == RustKind::TypeIdentifier && generics.contains(text(l, src))
+        });
+        if !bare {
+            out.insert(WHERE_COMPLEX.to_string());
+        }
+    }
+    out
+}
+
 /// Lint-level attributes among `attrs` (`deny`, `forbid`, also inside `cfg_attr`) and
 /// `no_implicit_prelude`, normalized to `#[..]`.
 fn lint_attr_text(t: &str) -> Option<String> {
@@ -709,6 +745,9 @@ fn trait_facts(item: Node, src: &str, module: Vec<String>) -> TraitFacts {
         lints: lint_attrs_above(item, src),
         ..TraitFacts::default()
     };
+    if has_where_clause(item) {
+        facts.lints.insert(WHERE_TRAIT.to_string());
+    }
     let Some(body) = item.child_by_field_name("body") else {
         return facts;
     };
@@ -832,7 +871,8 @@ fn impl_facts(
         .cloned()
         .collect();
     let impl_allows = mod_cfgs.iter().any(|c| c == ALLOW_MARK) || allow_attr_above(impl_item, src);
-    let impl_lints = lint_attrs_above(impl_item, src);
+    let mut impl_lints = lint_attrs_above(impl_item, src);
+    impl_lints.extend(impl_where_markers(impl_item, src, &generics));
     cfg_attrs_above(impl_item, src, &mut impl_cfgs);
     let mut cur = body.walk();
     for m in body.named_children(&mut cur) {
@@ -1396,9 +1436,7 @@ fn method_facts(
                         names_free_item = true;
                         unknown_macro = true;
                     }
-                    if RustKind::of(mac) == RustKind::Identifier {
-                        invoked_macros.insert(name.to_string());
-                    }
+                    invoked_macros.insert(last.to_string());
                     uses_write_macro |= matches!(last, "write" | "writeln");
                 }
             }

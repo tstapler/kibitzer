@@ -2013,6 +2013,97 @@ mod rust_tests {
     }
 
     #[test]
+    fn pull_up_method_rust_is_silent_for_path_qualified_position_macros() {
+        let forms = ["", "std::", "core::", "alloc::", "::std::", "::core::"];
+        for name in ["line", "column", "file", "module_path", "dbg"] {
+            let args = if name == "dbg" { "m" } else { "" };
+            for form in forms {
+                let body = format!(
+                    "        let m = 1u32 + 1;\n        let d = {form}{name}!({args});\n        format!(\"{{:?}}{{}}\", d, m)\n"
+                );
+                let found = run(&split_modules("", "", &body));
+                assert!(found.is_empty(), "{form}{name}: {found:?}");
+            }
+        }
+        let body = "        let m = 1u32 + 1;\n        let d = std::concat!(\"a\", \"b\");\n        format!(\"{}{}\", d, m)\n";
+        assert_eq!(
+            run(&split_modules("", "", body)).len(),
+            1,
+            "a qualified std macro with no position"
+        );
+    }
+
+    #[test]
+    fn pull_up_method_rust_is_silent_when_a_where_clause_steers_inference() {
+        let imp = |ty: &str, wh: &str, body: &str| {
+            format!(
+                "pub struct {ty}<T>(T);\nimpl<T> Tr for {ty}<T> {wh} {{\n    fn run(&self) -> String {{\n{body}    }}\n}}\n"
+            )
+        };
+        let tr = |wh: &str| format!("pub trait Tr {wh} {{ fn run(&self) -> String; }}\n");
+        let infer = "        let y = 5u8.into();\n        format!(\"{:?}\", y)\n";
+        let plain = "        let y = 5u8 + 1;\n        format!(\"{:?}\", y)\n";
+        let w = "where u8: Into<T>, T: std::fmt::Debug";
+        let src = |t: &str, wh: &str, body: &str| {
+            format!("{t}{}{}", imp("W", wh, body), imp("V", wh, body))
+        };
+        assert!(run(&src(&tr(""), w, infer)).is_empty(), "concrete subject");
+        assert!(
+            run(&src(&tr(""), w, plain)).is_empty(),
+            "concrete subject, no inference call"
+        );
+        assert!(
+            run(&src(&tr("where u8: Into<Self>"), "", plain)).is_empty(),
+            "trait-level predicate"
+        );
+        assert!(
+            run(&src(&tr(""), "where T: std::fmt::Debug", infer)).is_empty(),
+            "a plain clause and an inference-driven call"
+        );
+        assert_eq!(
+            run(&src(&tr(""), "where T: std::fmt::Debug", plain)).len(),
+            1,
+            "a plain clause, no inference call"
+        );
+        assert_eq!(run(&src(&tr(""), "", plain)).len(), 1, "no clause");
+    }
+
+    #[test]
+    fn pull_up_method_rust_is_silent_when_a_name_dependent_deny_meets_a_destination_import() {
+        let body = "        let k = std::cmp::max(n, 3);\n        k.to_string()\n";
+        let imp = |m: &str, ty: &str| {
+            format!(
+                "pub mod {m} {{\nuse crate::tr::Shape;\npub struct {ty};\nimpl Shape for {ty} {{\n    fn name(&self, n: u32) -> String {{\n{body}    }}\n}}\n}}\n"
+            )
+        };
+        let build = |attr: &str, trait_use: &str| {
+            format!(
+                "{attr}pub mod tr {{\n{trait_use}pub trait Shape {{ fn name(&self, n: u32) -> String; }}\n}}\n{}{}",
+                imp("a", "A"),
+                imp("b", "B")
+            )
+        };
+        for lint in [
+            "unused_qualifications",
+            "unreachable_pub",
+            "unused_results",
+            "single_use_lifetimes",
+            "elided_lifetimes_in_paths",
+            "explicit_outlives_requirements",
+        ] {
+            let attr = format!("#![deny({lint})]\n");
+            let found = run(&build(&attr, "use std::cmp::max;\n"));
+            assert!(found.is_empty(), "{lint}: {found:?}");
+            assert_eq!(
+                run(&build(&attr, "")).len(),
+                1,
+                "{lint}: nothing imported there"
+            );
+        }
+        assert_eq!(run(&build("", "use std::cmp::max;\n")).len(), 1, "no deny");
+    }
+
+    #[test]
     fn pull_up_method_rust_is_silent_for_dbg_and_function_pointer_casts() {
         let dbg = "        let m = 1u32 + 1;\n        dbg!(m);\n        m.to_string()\n";
         assert!(

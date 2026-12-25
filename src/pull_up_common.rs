@@ -419,6 +419,16 @@ pub(crate) fn find_rust_trait_candidates(model: &ArchModel) -> Vec<ArchFinding> 
                 let no_std = |set: &std::collections::BTreeSet<String>| {
                     set.iter().any(|l| l.contains("no_std"))
                 };
+                // A where clause on the trait, or one on an impl with a subject that is not a bare
+                // type parameter, steers inference differently in the default body; a plain
+                // clause on an impl blocks inference-driven calls (`.into()`, `.parse()`).
+                lint_blocked |= trait_lints.contains(crate::pull_up_rust::WHERE_TRAIT)
+                    || at.contains(crate::pull_up_rust::WHERE_COMPLEX)
+                    || (at.contains(crate::pull_up_rust::WHERE_IMPL)
+                        && m.facts
+                            .called_methods
+                            .iter()
+                            .any(|c| INFERENCE_CALLS.contains(&c.as_str())));
                 lint_blocked |= (no_std(&at) || no_std(&trait_lints))
                     && (!m.facts.called_methods.is_empty()
                         || m.facts
@@ -1366,6 +1376,19 @@ fn crate_facts(model: &ArchModel, root: &std::path::Path) -> CrateFacts {
     }
 }
 
+/// Calls whose result type comes from inference, which an impl's where clause can fix.
+const INFERENCE_CALLS: &[&str] = &[
+    "into",
+    "try_into",
+    "from",
+    "parse",
+    "collect",
+    "sum",
+    "product",
+    "default",
+    "unwrap_or_default",
+];
+
 /// Macros `core` puts in every crate's prelude, `no_std` or not (`format!`, `vec!` and `println!`
 /// are not among them).
 const CORE_PRELUDE_MACROS: &[&str] = &[
@@ -1559,6 +1582,16 @@ fn group_is_pullable(
         }) {
             return false;
         }
+    }
+    // A name the destination module already has in scope (an import, a function) that the body
+    // spells out as a path turns `unused_qualifications` and its kin into errors.
+    if cf.denies_unused
+        && trait_home
+            .module_items
+            .iter()
+            .any(|n| first.facts.body_mentions.contains(n))
+    {
+        return false;
     }
     if cf.denies_unused
         && members
