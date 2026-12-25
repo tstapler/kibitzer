@@ -222,17 +222,42 @@ pub struct ArchitectureConfig {
     pub scip: Vec<String>,
 }
 
-/// Hardcoded, portable Go-ecosystem bail-out globs `affected.rs` always checks, on top
-/// of `AffectedConfig::extra_bail_out_globs`. Each uses a `**/` prefix rather than a bare
-/// filename: `glob.rs`'s `glob_to_regex` anchors every pattern with `^...$` and has no
-/// implicit path-prefix wildcarding, so `"go.mod"` alone would only match a root-level
-/// file — missing e.g. `tools/scanner/go.mod` in a multi-module repo.
+/// Bail-out globs that apply only when Go is in scope (`affected`'s `--lang`/detection).
+pub const GO_BAIL_OUT_GLOBS: &[&str] = &[
+    "**/go.mod",
+    "**/go.sum",
+    "**/go.work",
+    "**/go.work.sum",
+    "**/vendor.mod",
+    "**/vendor.sum",
+];
+
+/// Bail-out globs that apply only when Rust is in scope.
+pub const RUST_BAIL_OUT_GLOBS: &[&str] = &[
+    "**/Cargo.lock",
+    "**/rust-toolchain",
+    "**/rust-toolchain.toml",
+    "**/.cargo/config.toml",
+    "**/.cargo/config",
+];
+
+/// Language-neutral bail-out globs (codegen inputs both ecosystems consume).
+pub const COMMON_BAIL_OUT_GLOBS: &[&str] = &["**/*.proto"];
+
+/// Every hardcoded bail-out glob `affected` can check, on top of
+/// `AffectedConfig::extra_bail_out_globs`; [`AffectedConfig::bail_out_globs_for`] narrows them
+/// to the languages in scope. Each uses a `**/` prefix rather than a bare filename:
+/// `glob.rs`'s `glob_to_regex` anchors every pattern with `^...$` and has no implicit
+/// path-prefix wildcarding, so `"go.mod"` alone would only match a root-level file — missing
+/// e.g. `tools/scanner/go.mod` in a multi-module repo.
+#[cfg(test)]
 pub fn default_bail_out_globs() -> Vec<String> {
-    vec![
-        "**/go.mod".to_string(),
-        "**/go.sum".to_string(),
-        "**/*.proto".to_string(),
-    ]
+    GO_BAIL_OUT_GLOBS
+        .iter()
+        .chain(COMMON_BAIL_OUT_GLOBS)
+        .chain(RUST_BAIL_OUT_GLOBS)
+        .map(|g| g.to_string())
+        .collect()
 }
 
 /// `kibitzer architecture affected`'s repo-configurable blast-radius surface.
@@ -240,22 +265,30 @@ pub fn default_bail_out_globs() -> Vec<String> {
 pub struct AffectedConfig {
     /// Extra glob patterns (matched via `glob::matches_scope`, `**` supported) that
     /// trigger `affected`'s `__ALL__` bail-out sentinel, in addition to the hardcoded
-    /// [`default_bail_out_globs`] (`**/go.mod`, `**/go.sum`, `**/*.proto`) — never a
+    /// defaults (`**/*.proto`; `**/go.mod`/`**/go.sum`/`**/go.work`/`**/go.work.sum` and
+    /// `**/vendor.mod`/`**/vendor.sum` when Go is in scope; the Rust
+    /// `Cargo.lock`, toolchain and `.cargo/config*` files when Rust is) — never a
     /// replacement for them. Use this to protect repo-specific codegen inputs or build
     /// config `affected` can't otherwise know are unbounded-blast-radius (e.g.
-    /// `"Makefile"`, `".golangci.yml"`). See [`AffectedConfig::effective_bail_out_globs`].
+    /// `"Makefile"`, `".golangci.yml"`). See [`AffectedConfig::bail_out_globs_for`].
     #[serde(default)]
     pub extra_bail_out_globs: Vec<String>,
 }
 
 impl AffectedConfig {
-    /// The full set of globs `affected` actually checks changed files against:
-    /// [`default_bail_out_globs`] unioned with `extra_bail_out_globs` — additive, never
-    /// replace-on-set, so a repo adding its own glob can never silently lose the
-    /// hardcoded `go.mod`/`go.sum`/`*.proto` protection it never re-typed.
-    pub fn effective_bail_out_globs(&self) -> Vec<String> {
-        default_bail_out_globs()
-            .into_iter()
+    /// The globs `affected` checks changed files against when Go and/or Rust is in scope:
+    /// the language-neutral defaults, each in-scope language's manifest/lock/toolchain globs,
+    /// and `extra_bail_out_globs` — additive, never replace-on-set, so a repo adding its own
+    /// glob can never silently lose the protection it never re-typed. A Cargo.lock change in
+    /// a Go-only repo (or go.sum in a Rust-only one) cannot affect what the tests cover.
+    pub fn bail_out_globs_for(&self, go: bool, rust: bool) -> Vec<String> {
+        let go_globs: &[&str] = if go { GO_BAIL_OUT_GLOBS } else { &[] };
+        let rust_globs: &[&str] = if rust { RUST_BAIL_OUT_GLOBS } else { &[] };
+        COMMON_BAIL_OUT_GLOBS
+            .iter()
+            .chain(go_globs)
+            .chain(rust_globs)
+            .map(|g| g.to_string())
             .chain(self.extra_bail_out_globs.iter().cloned())
             .collect()
     }
@@ -2487,6 +2520,13 @@ mod tests {
     }
 
     #[test]
+    fn default_bail_out_globs_matches_legacy_extensionless_cargo_config() {
+        let globs = default_bail_out_globs();
+        assert!(crate::glob::matches_scope(".cargo/config", &globs));
+        assert!(crate::glob::matches_scope("app/.cargo/config.toml", &globs));
+    }
+
+    #[test]
     fn default_bail_out_globs_does_not_match_an_unrelated_go_source_file() {
         let globs = default_bail_out_globs();
         assert!(!crate::glob::matches_scope(
@@ -2504,21 +2544,29 @@ mod tests {
     }
 
     #[test]
-    fn effective_bail_out_globs_equals_defaults_exactly_when_no_override_is_configured() {
-        let config = parse("{}").unwrap();
-        assert_eq!(
-            config.affected.effective_bail_out_globs(),
-            default_bail_out_globs()
-        );
+    fn bail_out_globs_follow_the_languages_in_scope() {
+        let affected = parse("{}").unwrap().affected;
+        let has = |globs: &[String], g: &str| globs.iter().any(|x| x == g);
+        let go = affected.bail_out_globs_for(true, false);
+        assert!(has(&go, "**/go.mod") && has(&go, "**/*.proto") && !has(&go, "**/Cargo.lock"));
+        // GOPATH-style repos (docker/cli) pin dependencies in vendor.mod/vendor.sum, not go.mod.
+        assert!(has(&go, "**/vendor.mod") && has(&go, "**/vendor.sum"));
+        let rust = affected.bail_out_globs_for(false, true);
+        assert!(has(&rust, "**/Cargo.lock") && !has(&rust, "**/go.sum"));
+        let mut both = affected.bail_out_globs_for(true, true);
+        let mut all = default_bail_out_globs();
+        both.sort();
+        all.sort();
+        assert_eq!(both, all);
     }
 
     #[test]
-    fn effective_bail_out_globs_unions_extra_globs_with_defaults_instead_of_replacing_them() {
+    fn extra_bail_out_globs_are_added_to_the_defaults_for_every_language_mix() {
         let config = parse(r#"{"affected": {"extra_bail_out_globs": ["proto/**"]}}"#).unwrap();
-        let effective = config.affected.effective_bail_out_globs();
-        assert_eq!(effective.len(), default_bail_out_globs().len() + 1);
-        assert!(effective.contains(&"**/go.mod".to_string()));
-        assert!(effective.contains(&"proto/**".to_string()));
+        let none = config.affected.bail_out_globs_for(false, false);
+        assert_eq!(none, vec!["**/*.proto".to_string(), "proto/**".to_string()]);
+        let go = config.affected.bail_out_globs_for(true, false);
+        assert!(go.contains(&"**/go.mod".to_string()) && go.contains(&"proto/**".to_string()));
     }
 
     #[test]
