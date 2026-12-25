@@ -19,8 +19,8 @@ All 22 before-findings were the same idiom: `catch (Narrow e) { throw e; } catch
 
 ## Fixes
 
-- A bare rethrow followed by a later `catch` of the same `try` is skipped.
-- The wrapping-convention test now accepts a concatenated or `String.format(..)` message, not only a literal. The old test missed `throw new X("read " + path, e)`, so the check was silent in files that clearly wrap (seeded recall 0/6 before, 5/6 after).
+- A bare rethrow followed by a later `catch` of the same `try` that has a non-empty body is skipped. A later catch with an empty body just swallows, so it does not explain the rethrow and the check fires. Recount on `apache/cassandra` at `c103032`: 0 findings. A stricter rule (only a later `throw new ..` exempts) brought 4 findings back (`DatabaseDescriptor.java:1871`, `AsyncProfilerService.java:247,294`, `LocalLog.java:571`); all 4 were read and are the narrow-then-log idiom, so the stricter rule was not kept.
+- The wrapping-convention test now accepts a concatenated or `String.format(..)` message, not only a literal. The old test missed `throw new X("read " + path, e)`, so the check was silent in files that clearly wrap (seeded recall 0/5 before, 5/5 after, with case 03 retired; the earlier 0/6 to 5/6 counted case 03, which now sits in `RETIRED.md`).
 
 ## Known limits
 

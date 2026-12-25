@@ -72,6 +72,15 @@ fn looks_like_throwable_type(type_node: Node, src: &[u8]) -> bool {
         .unwrap_or(false)
 }
 
+/// A nested wrapper only carries the cause when it is itself a throwable: `new Foo(e)` for
+/// an arbitrary `Foo` (a context holder, a DTO) does not chain anything.
+fn looks_like_wrapper_type(type_node: Node, src: &[u8]) -> bool {
+    looks_like_throwable_type(type_node, src)
+        || type_node
+            .utf8_text(src)
+            .is_ok_and(|t| t.ends_with("Throwable"))
+}
+
 /// True if `node` is `<caught_name>.getCause()` — unwrapping one level to chain the
 /// caught exception's own cause instead of the exception itself, e.g. rethrowing an
 /// `IOError`'s wrapped `IOException`. Recognized as cause-preserving alongside a bare
@@ -111,6 +120,9 @@ fn preserves_cause(object_creation: Node, src: &[u8], caught_names: &[&str]) -> 
         }
         // `throw new FSReadError(new IOException("..", e), f)`: the cause rides in a nested wrapper.
         if JavaKind::of(arg) == JavaKind::ObjectCreationExpression
+            && arg
+                .child_by_field_name("type")
+                .is_some_and(|t| looks_like_wrapper_type(t, src))
             && preserves_cause(arg, src, caught_names)
         {
             return true;
@@ -190,16 +202,31 @@ fn is_identifier_named(node: Node, src: &[u8], names: &[&str]) -> bool {
         && node.utf8_text(src).is_ok_and(|name| names.contains(&name))
 }
 
-/// True if `value` carries the caught exception itself: the exception, its `getCause()`, or a
-/// call such as `writer.abort(t)` / `unwrap(e)` that takes the exception as an argument
-/// (not a call on it, so `e.getMessage()` does not count).
-fn carries_caught_exception(value: Node, src: &[u8], names: &[&str]) -> bool {
+/// Method-name fragments of helpers that return the exception (or an inner one) rather than
+/// a classification of it: `unwrap(e)`, `Throwables.getRootCause(e)`, `writer.abort(t)`.
+const UNWRAP_STYLE_NAMES: &[&str] = &["unwrap", "root", "cause", "abort", "wrap"];
+
+/// True if `value` can plausibly be the caught exception itself: the exception, its
+/// `getCause()`, `getSuppressed()[i]`, or a call taking the exception as an argument that is
+/// either unwrap-style named or assigned to a throwable-typed local (`throwable_typed`).
+/// `int code = classify(e)` and `boolean r = isRetryable(e)` are classifications, not causes.
+fn carries_caught_exception(
+    value: Node,
+    src: &[u8],
+    names: &[&str],
+    throwable_typed: bool,
+) -> bool {
     let value = strip_casts_and_parens(value);
     if is_identifier_named(value, src, names) || is_get_cause_call(value, src, names) {
         return true;
     }
+    if JavaKind::of(value) == JavaKind::ArrayAccess
+        && let Some(array) = value.child_by_field_name("array")
+    {
+        return is_get_suppressed_call(array, src, names);
+    }
     JavaKind::of(value) == JavaKind::MethodInvocation
-        && !is_string_forming_call(value, src)
+        && (throwable_typed || has_unwrap_style_name(value, src))
         && value
             .child_by_field_name("object")
             .and_then(|object| object.utf8_text(src).ok())
@@ -211,20 +238,23 @@ fn carries_caught_exception(value: Node, src: &[u8], names: &[&str]) -> bool {
         })
 }
 
-/// `String.format(.., e)`, `String.valueOf(e)`, `x.toString()`-style calls turn the exception
-/// into text, so a local holding their result is a message, not a chained cause.
-fn is_string_forming_call(call: Node, src: &[u8]) -> bool {
-    let name = call
-        .child_by_field_name("name")
-        .and_then(|n| n.utf8_text(src).ok());
-    let object = call
-        .child_by_field_name("object")
-        .and_then(|o| o.utf8_text(src).ok());
-    object == Some("String")
-        || matches!(
-            name,
-            Some("format" | "valueOf" | "toString" | "formatted" | "join" | "concat")
-        )
+fn is_get_suppressed_call(node: Node, src: &[u8], caught_names: &[&str]) -> bool {
+    JavaKind::of(node) == JavaKind::MethodInvocation
+        && node
+            .child_by_field_name("object")
+            .and_then(|o| o.utf8_text(src).ok())
+            .is_some_and(|object| caught_names.contains(&object))
+        && node
+            .child_by_field_name("name")
+            .and_then(|n| n.utf8_text(src).ok())
+            == Some("getSuppressed")
+}
+
+fn has_unwrap_style_name(call: Node, src: &[u8]) -> bool {
+    call.child_by_field_name("name")
+        .and_then(|n| n.utf8_text(src).ok())
+        .map(str::to_ascii_lowercase)
+        .is_some_and(|name| UNWRAP_STYLE_NAMES.iter().any(|part| name.contains(part)))
 }
 
 /// The caught name plus locals declared in the catch body before `before` that carry the
@@ -238,7 +268,7 @@ fn caught_aliases<'a>(caught: Caught<'a>, before: usize, src: &'a [u8]) -> Vec<&
                 .child_by_field_name("name")
                 .and_then(|nm| nm.utf8_text(src).ok())
             && let Some(value) = n.child_by_field_name("value")
-            && carries_caught_exception(value, src, &names)
+            && carries_caught_exception(value, src, &names, has_throwable_declared_type(n, src))
         {
             names.push(name);
         }
@@ -247,53 +277,107 @@ fn caught_aliases<'a>(caught: Caught<'a>, before: usize, src: &'a [u8]) -> Vec<&
     names
 }
 
+fn has_throwable_declared_type(declarator: Node, src: &[u8]) -> bool {
+    declarator
+        .parent()
+        .and_then(|declaration| declaration.child_by_field_name("type"))
+        .and_then(|t| t.utf8_text(src).ok())
+        .is_some_and(|t| {
+            t.ends_with("Exception") || t.ends_with("Error") || t.ends_with("Throwable")
+        })
+}
+
+/// Words that make a comment a statement of intent about the exception being rewrapped.
+const INTENT_WORDS: &[&str] = &[
+    "intentional",
+    "intentionally",
+    "deliberate",
+    "deliberately",
+    "purpose",
+    "design",
+    "wrap",
+    "wrapped",
+    "wrapping",
+    "rewrap",
+    "cause",
+    "causes",
+    "rethrow",
+    "rethrown",
+    "trace",
+    "caught",
+    "exception",
+    "original",
+];
+
+/// True if the comment text explains the rewrite. A bare `// TODO`, `// cleanup` or `/* */`
+/// says nothing about the dropped cause and does not exempt the throw.
+fn comment_states_intent(comment: Node, src: &[u8]) -> bool {
+    comment.utf8_text(src).is_ok_and(|text| {
+        text.to_ascii_lowercase()
+            .split(|c: char| !c.is_ascii_alphabetic())
+            .any(|word| INTENT_WORDS.contains(&word))
+    })
+}
+
 /// True if the throw is explained or backed by a record of the exception: a comment directly
-/// above the throw (the author's stated intent, as in `java-ignored-error`) or, earlier in
-/// the catch body, a statement-level call that takes the exception as an argument
-/// (`log.error("...", e)`, `e.printStackTrace()`), which keeps its stack trace in the logs
-/// even though the new exception drops it. A comment elsewhere in the catch does not count.
+/// above the throw that states intent (see `comment_states_intent`) or an earlier logging
+/// statement that dominates the throw (same block or an enclosing one, so not under an `if`,
+/// in a nested try, or in a lambda) and takes the exception as an argument
+/// (`log.error("...", e)`), or `e.printStackTrace()`. Either keeps the stack trace even though
+/// the new exception drops it. Arbitrary calls (`cleanup(e)`, `list.add(e)`) are not records.
 fn cause_recorded_before(caught: Caught, throw: Node, src: &[u8]) -> bool {
-    let limit = throw.start_byte();
-    if throw.prev_named_sibling().is_some_and(|previous| {
-        matches!(
-            JavaKind::of(previous),
+    let mut above = throw.prev_named_sibling();
+    while let Some(comment) = above
+        && matches!(
+            JavaKind::of(comment),
             JavaKind::LineComment | JavaKind::BlockComment
         )
-    }) {
-        return true;
+    {
+        if comment_states_intent(comment, src) {
+            return true;
+        }
+        above = comment.prev_named_sibling();
     }
     let mut recorded = false;
     crate::tree_walk::walk_preorder(caught.body, &mut |n| {
-        if n.end_byte() > limit {
-            return n.start_byte() < limit;
+        if n.end_byte() > throw.start_byte() {
+            return n.start_byte() < throw.start_byte();
         }
-        match JavaKind::of(n) {
-            JavaKind::MethodInvocation
-                if n.parent()
-                    .is_some_and(|p| JavaKind::of(p) == JavaKind::ExpressionStatement) =>
-            {
-                let names = [caught.name];
-                let on_caught = n
-                    .child_by_field_name("object")
-                    .and_then(|object| object.utf8_text(src).ok())
-                    == Some(caught.name);
-                let as_arg = n.child_by_field_name("arguments").is_some_and(|args| {
-                    let mut cursor = args.walk();
-                    args.named_children(&mut cursor).any(|arg| {
-                        is_identifier_named(arg, src, &names) || is_get_cause_call(arg, src, &names)
-                    })
-                });
-                recorded |= as_arg
-                    || (on_caught
-                        && n.child_by_field_name("name")
-                            .and_then(|name| name.utf8_text(src).ok())
-                            == Some("printStackTrace"));
-            }
-            _ => {}
+        if JavaKind::of(n) == JavaKind::ExpressionStatement
+            && n.parent().is_some_and(|block| {
+                JavaKind::of(block) == JavaKind::Block
+                    && block.start_byte() <= throw.start_byte()
+                    && throw.end_byte() <= block.end_byte()
+            })
+            && let Some(call) = n.named_child(0)
+            && JavaKind::of(call) == JavaKind::MethodInvocation
+        {
+            recorded |= is_logging_record(call, src, caught.name);
         }
         !recorded
     });
     recorded
+}
+
+fn is_logging_record(call: Node, src: &[u8], caught_name: &str) -> bool {
+    let method = call
+        .child_by_field_name("name")
+        .and_then(|name| name.utf8_text(src).ok());
+    let on_caught = call
+        .child_by_field_name("object")
+        .and_then(|object| object.utf8_text(src).ok())
+        == Some(caught_name);
+    if on_caught {
+        return method == Some("printStackTrace");
+    }
+    let names = [caught_name];
+    method.is_some_and(|m| crate::checkers::java_swallowed_interrupt::LOGGING_METHODS.contains(&m))
+        && call.child_by_field_name("arguments").is_some_and(|args| {
+            let mut cursor = args.walk();
+            args.named_children(&mut cursor).any(|arg| {
+                is_identifier_named(arg, src, &names) || is_get_cause_call(arg, src, &names)
+            })
+        })
 }
 
 fn check_throw_statement(
@@ -577,6 +661,122 @@ mod tests {
         )
         .unwrap();
         assert_eq!(findings.len(), 1);
+    }
+
+    fn flagged(catch_body: &str) -> usize {
+        let src = format!(
+            "class Foo {{ void bar() {{ try {{ a(); }} catch (IOException e) {{ {catch_body} }} }} }}"
+        );
+        check_source(&src).unwrap().len()
+    }
+
+    #[test]
+    fn still_flags_when_an_arbitrary_call_merely_takes_the_exception() {
+        for body in [
+            "cleanup(e); throw new RuntimeException(\"failed\");",
+            "list.add(e); throw new RuntimeException(\"failed\");",
+            "JVMStabilityInspector.inspectThrowable(e); throw new RuntimeException(\"failed\");",
+        ] {
+            assert_eq!(flagged(body), 1, "{body}");
+        }
+    }
+
+    #[test]
+    fn still_flags_when_the_logging_does_not_dominate_the_throw() {
+        for body in [
+            "if (x) { log.error(\"a\", e); } throw new RuntimeException(\"failed\");",
+            "if (x) log.error(\"a\", e); throw new RuntimeException(\"failed\");",
+            "try { b(); } catch (Exception x) { log.error(\"a\", e); } throw new RuntimeException(\"failed\");",
+            "Runnable r = () -> { log.error(\"a\", e); }; throw new RuntimeException(\"failed\");",
+        ] {
+            assert_eq!(flagged(body), 1, "{body}");
+        }
+    }
+
+    #[test]
+    fn allows_logging_in_an_enclosing_block_of_the_throw() {
+        for body in [
+            "log.error(\"a\", e); if (x) { throw new RuntimeException(\"failed\"); }",
+            "System.err.format(\"%s\", e); throw new RuntimeException(\"failed\");",
+        ] {
+            assert_eq!(flagged(body), 0, "{body}");
+        }
+    }
+
+    #[test]
+    fn still_flags_a_local_that_only_classifies_the_exception() {
+        for body in [
+            "int code = classify(e); throw new RuntimeException(code);",
+            "boolean r = isRetryable(e); throw new RuntimeException(\"failed\", r);",
+            "String m = describe(e); throw new RuntimeException(m);",
+            "String s = e.toString(); throw new RuntimeException(s);",
+        ] {
+            assert_eq!(flagged(body), 1, "{body}");
+        }
+    }
+
+    #[test]
+    fn allows_aliases_that_can_be_the_exception() {
+        for body in [
+            "Throwable c = unwrap(e); throw new RuntimeException(c);",
+            "var c = Throwables.getRootCause(e); throw new RuntimeException(c);",
+            "Throwable c = e.getSuppressed()[0]; throw new RuntimeException(c);",
+            "Throwable c = (e.getCause()); throw new RuntimeException(c);",
+            "Exception c = (Exception) e; throw new RuntimeException(c);",
+        ] {
+            assert_eq!(flagged(body), 0, "{body}");
+        }
+    }
+
+    #[test]
+    fn a_call_made_on_the_exception_is_a_read_not_an_alias() {
+        assert_eq!(
+            flagged("Throwable c = e.describeWith(e); throw new RuntimeException(c);"),
+            1
+        );
+    }
+
+    #[test]
+    fn still_flags_a_nested_non_throwable_wrapper() {
+        assert_eq!(
+            flagged("throw new RuntimeException(\"failed\", new Foo(e));"),
+            1
+        );
+        assert_eq!(
+            flagged("throw new RuntimeException(new Context(e.getMessage()));"),
+            1
+        );
+    }
+
+    #[test]
+    fn nested_wrapper_must_be_named_like_a_throwable() {
+        assert_eq!(
+            flagged("throw new RuntimeException(\"failed\", new Wrapper(e));"),
+            1
+        );
+        assert_eq!(
+            flagged("throw new RuntimeException(\"failed\", new ExecutionError(e));"),
+            0
+        );
+    }
+
+    #[test]
+    fn only_a_comment_stating_intent_exempts_the_throw() {
+        for body in [
+            "// TODO\n throw new RuntimeException(\"failed\");",
+            "/* */ throw new RuntimeException(\"failed\");",
+            "/* cleanup */ throw new RuntimeException(\"failed\");",
+            "// because the disk is full\n throw new RuntimeException(\"failed\");",
+        ] {
+            assert_eq!(flagged(body), 1, "{body}");
+        }
+        for body in [
+            "// intentional: do not leak internals\n throw new RuntimeException(\"failed\");",
+            "/* deliberately not wrapped */ throw new RuntimeException(\"failed\");",
+            "// the caught exception has the wrong CL\n // (CASSANDRA-7947)\n throw new RuntimeException(\"failed\");",
+        ] {
+            assert_eq!(flagged(body), 0, "{body}");
+        }
     }
 
     #[test]

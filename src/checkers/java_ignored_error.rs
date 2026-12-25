@@ -4,6 +4,7 @@ use anyhow::{Context, Result};
 use tree_sitter::Node;
 
 use crate::checker::{CheckContext, Checker, Finding, Language};
+use crate::checkers::java_swallowed_interrupt::LOGGING_METHODS;
 use crate::node_kind::JavaKind;
 
 /// Flags a Java `catch` block with no statements and no comment explaining why the
@@ -78,24 +79,81 @@ fn has_justified_name(catch_clause: Node, src: &[u8]) -> bool {
         })
 }
 
-/// True if the catch sits inside another `catch` body or a `finally` block of the same
-/// method: a last-resort best-effort call (reporting or cleanup) while an error is already
-/// being handled, where a second failure has nowhere further to go.
-fn is_nested_in_error_handling(node: Node) -> bool {
-    let mut child = node;
+/// Method-name prefixes of cleanup/report calls: a failure of these while an error is already
+/// being handled has nowhere further to go.
+const BEST_EFFORT_PREFIXES: &[&str] = &[
+    "close",
+    "release",
+    "cleanup",
+    "abort",
+    "rollback",
+    "delete",
+    "discard",
+    "cancel",
+    "shutdown",
+    "stop",
+    "unlock",
+    "dispose",
+    "destroy",
+    "report",
+    "log",
+    "addsuppressed",
+    "onexception",
+    "onerror",
+    "inspect",
+];
+
+/// True if every statement of the try body is a call to a cleanup/report-like method
+/// (`close()`, `release()`, `addSuppressed(..)`, `onException(..)`, `log*(..)`, `abort()`,
+/// `delete*()`), or the try has resources and an empty body (an implicit `close()`).
+fn is_best_effort_try(try_statement: Node, src: &[u8]) -> bool {
+    let Some(body) = try_statement.child_by_field_name("body") else {
+        return false;
+    };
+    let mut cursor = body.walk();
+    let statements: Vec<Node> = body
+        .named_children(&mut cursor)
+        .filter(|n| !is_comment(*n))
+        .collect();
+    if statements.is_empty() {
+        return try_statement.child_by_field_name("resources").is_some();
+    }
+    statements.iter().all(|statement| {
+        JavaKind::of(*statement) == JavaKind::ExpressionStatement
+            && statement
+                .named_child(0)
+                .filter(|call| JavaKind::of(*call) == JavaKind::MethodInvocation)
+                .and_then(|call| call.child_by_field_name("name"))
+                .and_then(|name| name.utf8_text(src).ok())
+                .map(str::to_ascii_lowercase)
+                .is_some_and(|name| {
+                    BEST_EFFORT_PREFIXES
+                        .iter()
+                        .any(|prefix| name.starts_with(prefix))
+                        || LOGGING_METHODS.contains(&name.as_str())
+                })
+    })
+}
+
+/// True if the empty `catch` guards a best-effort cleanup/report call (see
+/// `is_best_effort_try`) and sits inside another `catch` body or a `finally` block of the same
+/// method: a last-resort call while an error is already being handled, where a second failure
+/// has nowhere further to go. Any other call there (`writeData()`, `commit()`) is a real
+/// failure that is lost, so it still fires.
+fn is_nested_in_error_handling(node: Node, src: &[u8]) -> bool {
+    let Some(try_statement) = node.parent() else {
+        return false;
+    };
+    if !is_best_effort_try(try_statement, src) {
+        return false;
+    }
+    let mut child = try_statement;
     while let Some(parent) = child.parent() {
         match JavaKind::of(parent) {
             JavaKind::MethodDeclaration
             | JavaKind::ConstructorDeclaration
             | JavaKind::LambdaExpression => return false,
-            JavaKind::FinallyClause => return true,
-            JavaKind::CatchClause
-                if parent
-                    .child_by_field_name("body")
-                    .is_some_and(|body| body.id() == child.id()) =>
-            {
-                return true;
-            }
+            JavaKind::FinallyClause | JavaKind::CatchClause => return true,
             _ => {}
         }
         child = parent;
@@ -130,7 +188,7 @@ fn check_catch_clause(node: Node, src: &[u8], findings: &mut Vec<Finding>) {
     if statement_count == 0
         && !has_comment
         && !has_justified_name(node, src)
-        && !is_nested_in_error_handling(node)
+        && !is_nested_in_error_handling(node, src)
     {
         findings.push(Finding {
             line: node.start_position().row + 1,
@@ -165,6 +223,52 @@ mod tests {
         )
         .unwrap();
         assert!(findings.is_empty());
+    }
+
+    #[test]
+    fn flags_empty_catch_around_a_real_call_nested_in_error_handling() {
+        for src in [
+            "class Foo { void bar() { try { a(); } finally { try { writeData(); } catch (IOException e) { } } } }",
+            "class Foo { void bar() { try { a(); } catch (E e) { try { commit(); } catch (SQLException x) { } } } }",
+            "class Foo { void bar() { try { a(); } finally { try { close(); writeData(); } catch (IOException e) { } } } }",
+        ] {
+            assert_eq!(check_source(src).unwrap().len(), 1, "{src}");
+        }
+    }
+
+    #[test]
+    fn allows_empty_catch_around_cleanup_calls_nested_in_error_handling() {
+        for body in [
+            "release();",
+            "t.addSuppressed(x);",
+            "listener.onException(t);",
+            "log.warn(\"x\", t);",
+            "abort();",
+            "deleteTempFile();",
+        ] {
+            let src = format!(
+                "class Foo {{ void bar() {{ try {{ a(); }} catch (Throwable t) {{ try {{ {body} }} catch (Throwable x) {{ }} }} }} }}"
+            );
+            assert!(check_source(&src).unwrap().is_empty(), "{body}");
+        }
+    }
+
+    #[test]
+    fn allows_empty_catch_of_try_with_resources_in_a_finally() {
+        let findings = check_source(
+            "class Foo { void bar() { try { a(); } finally { try (Res r = open()) { } catch (IOException e) { } } } }",
+        )
+        .unwrap();
+        assert!(findings.is_empty());
+    }
+
+    #[test]
+    fn flags_empty_catch_in_a_constructor_of_a_class_declared_in_a_finally() {
+        let findings = check_source(
+            "class Foo { void bar() { try { a(); } finally { class L { L() { try { close(); } catch (IOException e) { } } } } } }",
+        )
+        .unwrap();
+        assert_eq!(findings.len(), 1);
     }
 
     #[test]

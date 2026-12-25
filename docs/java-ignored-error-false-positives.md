@@ -17,15 +17,17 @@ The author labels below are not an independent judgment; the independent labeler
 
 The 3 removed findings were all `try { agent.onException(t); } catch (Throwable t2) { }` inside another catch body (`AbstractLockLoop.java:240,313`, `Task.java:557`): a last-resort report while an error is already being handled, where a second failure has nowhere to go.
 
-All 15 remaining findings were read. None is false under this definition: an empty catch that a reader cannot tell is intentional, which is what the message asks the author to fix with a comment. **0 of 15 false, Wilson 95% upper bound 20%** (author-labeled). Three of them swallow a self-describing expected exception (`AlreadyExistsException` in `StressProfile.java:277,290,307`) and could be argued either way; counting them false gives 3 of 15 (20%, upper bound 43%).
+All 15 remaining findings were read. None is false under this definition: an empty catch that a reader cannot tell is intentional, which is what the message asks the author to fix with a comment. **0 of 15 false, Wilson 95% upper bound 20%** (author-labeled). Three of them swallow a self-describing expected exception (`AlreadyExistsException` in `StressProfile.java:277,290,307`) and could be argued either way; counting them false gives 3 of 15 (20%, Wilson 95% upper bound 45.2%).
 
 ## Fixes
 
-- An empty catch nested in another `catch` body or in a `finally` block of the same method is skipped. A lambda or method boundary stops the search.
+- An empty catch nested in another `catch` body or in a `finally` block of the same method is skipped only when its `try` body is made of cleanup/report calls (`close*`, `release*`, `cleanup*`, `abort*`, `rollback*`, `delete*`, `discard*`, `cancel*`, `shutdown*`, `stop*`, `unlock*`, `dispose*`, `destroy*`, `report*`, `log*`/`warn`/`error`/.., `addSuppressed`, `onException`, `onError`, `inspect*`), or is a try-with-resources with an empty body. `finally { try { writeData(); } catch (IOException e) { } }` and `catch (E e) { try { commit(); } catch (SQLException x) { } }` still fire. A lambda, method or constructor boundary stops the search.
+- Recount on `apache/cassandra` at `c103032` after the narrowing: still 14, the same 14 sites; the 3 last-resort `agent.onException(t)` removals stay removed.
 
 ## Known limits
 
-- Recall: empty `catch` around `close()` in a `finally` (the classic best-effort cleanup) is no longer reported. Seeded case `java-ignored-error__exception-handling__04` is excluded for this reason.
+- Recall: empty `catch` around `close()` in a `finally` (the classic best-effort cleanup) is no longer reported, by design: it is the best-effort idiom, so the narrowing to cleanup/report calls does not restore it. Seeded case `java-ignored-error__exception-handling__04` stays excluded as a documented known limit (`testdata/seeded-recall/RETIRED.md`).
+- The cleanup-name list is textual: a cleanup call under an unlisted name still fires, and a listed name that does real work (`deleteAllRows()`) is exempted.
 - Empty catches of `InterruptedException` are reported by both this check and `java-swallowed-interrupt`.
 
 ## Independent labeling (apache/cassandra, PR head d590a22)

@@ -108,19 +108,37 @@ fn collect_bare_rethrows(node: Node, src: &[u8], findings: &mut Vec<Finding>) {
     });
 }
 
-/// True if a later `catch` of the same `try` follows. A thrown exception is not caught by
-/// its sibling catches, so `catch (Narrow e) { throw e; } catch (Exception e) { throw new
-/// W(.., e); }` is the idiom for exempting `Narrow` from the wrapping below it, not a
-/// bare rethrow that forgot to add context.
+/// True if a later `catch` of the same `try` does something with what it catches. A thrown
+/// exception is not caught by its sibling catches, so `catch (Narrow e) { throw e; }
+/// catch (Exception e) { throw new W(.., e); }` (or `{ logger.error(..); }`) is the idiom for
+/// keeping `Narrow` out of a catch-all below it, not a bare rethrow that forgot to add
+/// context. A later catch with an empty body just swallows, so the rethrow is not explained
+/// by it. Measured on `apache/cassandra`: three such narrow-then-log sites are the idiom
+/// (`DatabaseDescriptor`, `AsyncProfilerService` twice), so only an empty later catch is held
+/// against the rethrow.
 fn has_later_catch(catch_clause: Node) -> bool {
     let mut sibling = catch_clause.next_named_sibling();
     while let Some(next) = sibling {
-        if JavaKind::of(next) == JavaKind::CatchClause {
+        if JavaKind::of(next) == JavaKind::CatchClause && has_statements(next) {
             return true;
         }
         sibling = next.next_named_sibling();
     }
     false
+}
+
+fn has_statements(catch_clause: Node) -> bool {
+    catch_clause
+        .child_by_field_name("body")
+        .is_some_and(|body| {
+            let mut cursor = body.walk();
+            body.named_children(&mut cursor).any(|n| {
+                !matches!(
+                    JavaKind::of(n),
+                    JavaKind::LineComment | JavaKind::BlockComment
+                )
+            })
+        })
 }
 
 /// Matches exactly `catch (X <name>) { throw <name>; }` — a catch body whose only
@@ -250,11 +268,29 @@ mod tests {
     }
 
     #[test]
+    fn does_not_flag_rethrow_that_precedes_a_logging_catch_all() {
+        let src = format!(
+            "class Foo {{ {WRAPPING_CONVENTION} void g() {{ try {{ a(); }} catch (IOException e) {{ throw e; }} catch (Throwable t) {{ logger.error(\"failed\", t); }} }} }}"
+        );
+        assert!(check_source(&src).unwrap().is_empty());
+    }
+
+    #[test]
     fn does_not_flag_multi_catch_rethrow_that_precedes_another_catch() {
         let src = format!(
             "class Foo {{ {WRAPPING_CONVENTION} void g() {{ try {{ a(); }} catch (IOException | SQLException e) {{ throw e; }} catch (Throwable t) {{ throw new RuntimeException(\"g failed\", t); }} }} }}"
         );
         assert!(check_source(&src).unwrap().is_empty());
+    }
+
+    #[test]
+    fn flags_bare_rethrow_when_the_later_catch_is_empty() {
+        for later in ["", "// nothing to do"] {
+            let src = format!(
+                "class Foo {{ {WRAPPING_CONVENTION} void g() {{ try {{ a(); }} catch (IOException e) {{ throw e; }} catch (Throwable t) {{ {later} }} }} }}"
+            );
+            assert_eq!(check_source(&src).unwrap().len(), 1, "{later}");
+        }
     }
 
     #[test]

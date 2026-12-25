@@ -21,12 +21,13 @@ The 42 remaining findings were all read. Four are borderline and counted false: 
 
 ## Fixes
 
-- A body that assigns `true` to a local whose name contains "interrupt" is skipped (deferred restore).
-- A body that passes the caught exception to a non-logging call or constructor, assigns it, or returns it is skipped. Logging calls (`warn`, `error`, `println`, ...) and reading from it (`e.getMessage()`) do not count.
+- A body that assigns `true` to a local whose name contains "interrupt" is skipped (deferred restore) only when that flag is read somewhere else in the file (`if (interrupted) Thread.currentThread().interrupt()`, a loop condition). An assignment nothing reads, or one inside a lambda or anonymous class in the catch, does not count.
+- A body that forwards the caught exception as a value is skipped: `return e;`, `x = e;` where `x` is read elsewhere, or passing it (bare or inside a new `..Exception`/`..Error`) to a failure sink (`fail`, `tryFailure`, `completeExceptionally`, `setException`, `onError`, `onFailure`, `reject`, or a non-logging call on a receiver whose name contains fail/error/exception/throwable/cause, such as `failed.put(g, e)`). `list.add(e)`, `ignore(e)`, `Objects.requireNonNull(e)`, `String.valueOf(e)`, a never-read `lastError = e`, code under `if (false)` and code in a lambda still fire. Logging calls and reading from the exception do not count.
+- Recount on `apache/cassandra` at `c103032` after the tightening: still 11, the same sites.
 
 ## Known limits
 
-- The flag idiom is matched by name only; the later `interrupt()` call is not verified.
+- The flag idiom is matched by name plus a read of the flag; that the read leads to `interrupt()` is not verified.
 - `catch (ExecutionException | InterruptedException e) { x = e.getCause(); }` is still flagged: the cause of an interrupt is null, so the interrupt is lost.
 - Recall: forwarding the exception to a handler that ignores it is now missed.
 
