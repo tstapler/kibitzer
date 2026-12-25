@@ -76,7 +76,7 @@ everything except what it excludes — equivalent to starting from `**/*`.
 Whole-repo model checks (`parameter-object`, `pull-up-method`, `lcom`, `god-class`,
 `extract-superclass`, and the other `architecture_checker` entries) still see every file, but
 `run_architecture_check` (`src/check.rs`) drops findings whose file the check's `scope`
-excludes. The Rust variants `parameter-object-rust`, `pull-up-method-rust` and
+excludes. The Rust opt-ins `parameter-object-rust`, `pull-up-method-rust` and
 `extract-superclass-rust` are separate names, so disabling one leaves the Go check on. So `"scope": ["!**/*.rs"]` on `god-class` silences Rust findings and keeps Go
 ones; the default `god-class` entry uses `"**/*.rs"`, so Go findings (anchored to `.go` files) are off unless a `god-class` entry without that scope exists: `kibitzer check enable god-class` adds one when the repo has `.go` files, and `kibitzer check disable god-class` removes it again; on a Go-only repo with no entry `disable` is a no-op, and adding `.rs` files later turns the Rust arm on (list `god-class` in `disabled` yourself to keep it off everywhere). A finding with no file is repo-level and is always kept.
 

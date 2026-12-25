@@ -31,10 +31,6 @@ A Rust project gets these checks with no configuration, because their scope incl
 - `remove-middle-man-rust`: a type whose inherent methods nearly all forward to one field
   (`docs/remove-middle-man-false-positives.md`). It is a whole-repo check, so it runs in batch
   mode, not per edit; turn it off with `kibitzer check disable remove-middle-man-rust`.
-- `pull-up-method-rust`: two or more `impl Trait for X` blocks of one local trait carry the same method
-  with an identical body that never touches `self` or `Self`
-  ([pull-up-method-false-positives](pull-up-method-false-positives.md)). It is a whole-repo check, so
-  it runs in batch mode; turn it off with `kibitzer check disable pull-up-method-rust`.
 
 <a id="opt-in"></a>
 
@@ -362,6 +358,20 @@ a module may import only later layers. Rust modules match by `::` segment.
 }
 ```
 
+#### `pull-up-method-rust`
+
+```json
+{
+  "checks": [
+    {
+      "name": "pull-up-method-rust",
+      "architecture_checker": "pull-up-method-rust",
+      "severity": "advisory"
+    }
+  ]
+}
+```
+
 ## Where the notes appear
 
 The `note:` and `warning:` lines travel on the same channel as the findings on every path:
@@ -501,11 +511,9 @@ Which to use: `kibitzer:ignore` when this one site is acceptable; `report_false_
 the check is wrong in general (the report feeds the false-positive docs and does not silence
 anything); `disabled` only when you never want the check.
 
-A `kibitzer:ignore <rule> -- <why>` comment also dismisses a finding of a whole-repo model check, at
-the `file:line` the finding prints (`docs/suppressing-checks.md`, "Whole-repo model checks and `scope`";
-a finding with no file or line cannot be dismissed inline). The Rust opt-in `parameter-object-rust`,
-the opt-in `extract-superclass-rust` and the default `pull-up-method-rust` have their own names, so
-`kibitzer check disable <name>` turns off the
+Whole-repo model checks cannot take `kibitzer:ignore` (a comment is reported as an unknown
+rule). The Rust opt-ins `parameter-object-rust`, `pull-up-method-rust` and
+`extract-superclass-rust` have their own names, so `kibitzer check disable <name>` turns off the
 Rust side alone. `god-class` keeps one name for every language and is on by default only for
 Rust: `kibitzer check disable god-class` turns it off, and a `scope` entry such as `"!**/*.rs"`
 skips Rust (findings in excluded files are dropped). Details in `docs/suppressing-checks.md`, "Whole-repo
@@ -592,7 +600,7 @@ that still needs the owner's approval.
 | `collapse-hierarchy` | Not applicable for Rust | (reason: Rust has no class inheritance; traits cannot carry fields or constructors, so there is no hierarchy to refactor.) | n/a |
 | `push-down-method` | Not applicable for Rust | (reason: Trait methods cannot be pushed down into implementors the way class methods move to subclasses.) | n/a |
 | `push-down-field` | Not applicable for Rust | (reason: Rust has no class inheritance; traits cannot carry fields or constructors, so there is no hierarchy to refactor.) | n/a |
-| `pull-up-method` | Supported |  | n/a |
+| `pull-up-method` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `pull-up-constructor-body` | Not applicable for Rust | (reason: Rust has no class inheritance; traits cannot carry fields or constructors, so there is no hierarchy to refactor.) | n/a |
 | `pull-up-field` | Not applicable for Rust | (reason: Rust has no class inheritance; traits cannot carry fields or constructors, so there is no hierarchy to refactor.) | n/a |
 | `go-blank-imports` | Not applicable for Rust | (reason: Rust has no blank-import pitfall; `use x as _` is the required form for trait-only imports.) | n/a |
@@ -670,7 +678,7 @@ Registered checks that no default entry runs.
 | `lcom` | Not applicable for Rust | (reason: Shared-field cohesion does not separate responsibilities in Rust data types, newtypes, handles and facade structs: 2 of 26 prototype findings on ripgrep, deno and servo were worth acting on.) | n/a |
 | `extract-superclass-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `parameter-object-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
-| `pull-up-method-rust` | Supported |  | n/a |
+| `pull-up-method-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `isp-fat-interface` | Supported |  | n/a |
 | `single-call-site-delegation` | Supported |  | n/a |
 | `remove-middle-man` | Supported |  | n/a |
@@ -829,7 +837,7 @@ check serves every language.
 | `collapse-hierarchy` | (no Rust equivalent) | not yet available |
 | `push-down-method` | (no Rust equivalent) | not yet available |
 | `push-down-field` | (no Rust equivalent) | not yet available |
-| `pull-up-method` | `pull-up-method-rust` | default |
+| `pull-up-method` | `pull-up-method-rust` | opt-in |
 | `pull-up-constructor-body` | (no Rust equivalent) | not yet available |
 | `pull-up-field` | (no Rust equivalent) | not yet available |
 | `go-blank-imports` | (no Rust equivalent) | not yet available |
@@ -871,7 +879,7 @@ check serves every language.
 | `lcom` | (no Rust equivalent) | not yet available |
 | `extract-superclass-rust` | same name | opt-in |
 | `parameter-object-rust` | same name | opt-in |
-| `pull-up-method-rust` | same name | default |
+| `pull-up-method-rust` | same name | opt-in |
 | `isp-fat-interface` | `isp-fat-interface-rust` | default |
 | `single-call-site-delegation` | `single-call-site-delegation-rust` | default |
 | `remove-middle-man` | `remove-middle-man-rust` | default |
@@ -1047,19 +1055,6 @@ One dated entry per check turned on by default for Rust, newest first.
   ADR-006's 30-finding sample was not applied.
 - **Turn it off**: `kibitzer check disable remove-setting-method-rust`, or a `!glob` in its `scope`.
 - **Promotion commit**: `feat(rust): add remove-setting-method-rust, on by default`.
-
-### 2026-12-24: `pull-up-method-rust` is now on by default for Rust (v0.1.35)
-
-- **What changed**: `pull-up-method-rust` was opt-in and now runs on every Rust run. Go, Java, Kotlin
-  and TS/JS `pull-up-method` is unchanged.
-- **Why**: owner approval 2026-12-24 (the ADR-006 30-finding bar is waived because public corpora
-  have had their defects removed in review). The hand-built examples, the corpus and registry
-  findings, and every false-positive class the independent review found (and its guard) are in
-  [pull-up-method-false-positives.md](pull-up-method-false-positives.md). v0.1.34 shipped without
-  this change.
-- **Turn it off**: `kibitzer check disable pull-up-method-rust`, a `!glob` in
-  its `scope`, or `disabled: ["pull-up-method-rust"]`.
-- **Promotion commit**: `feat(rust): promote pull-up-method-rust to a Rust default`.
 
 ### 2026-12-23: `remove-middle-man-rust` is now on by default for Rust (v0.1.34)
 

@@ -1,8 +1,8 @@
-//! End-to-end: `kibitzer run` over a Rust crate with no `.kibitzer/inspect.json` reports a
-//! duplicated trait-impl body (the check is on by default), a `kibitzer:ignore` comment above
-//! the flagged method suppresses it, and `disabled` turns it off. (The no-Rust-files skip is
-//! the `scope = ["**/*.rs"]` short-circuit, covered by `config::tests::default_pull_up_method_rust_is_scoped_to_rust_files` and
-//! `check::tests::no_file_in_scope_only_when_scoped_and_nothing_matches`.)
+//! End-to-end: `kibitzer run` over a Rust crate with no `.kibitzer/inspect.json` is silent (the
+//! check is opt-in, `docs/pull-up-method-false-positives.md`); once enabled (`kibitzer check
+//! enable pull-up-method-rust` or an `inspect.json` entry) it reports a duplicated trait-impl
+//! body, a `kibitzer:ignore` comment above the flagged method suppresses it, and `disabled`
+//! turns it off again.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -50,13 +50,45 @@ fn run(dir: &Path) -> String {
     )
 }
 
+/// `kibitzer check enable pull-up-method-rust` run from the crate directory.
+fn enable(dir: &Path) {
+    let out = Command::new(env!("CARGO_BIN_EXE_kibitzer"))
+        .args(["check", "enable", "pull-up-method-rust"])
+        .current_dir(dir)
+        .output()
+        .expect("spawn kibitzer");
+    assert!(out.status.success(), "{out:?}");
+}
+
 #[test]
-fn reports_duplicated_impl_bodies_with_no_config_file() {
-    let output = {
-        let (_guard, dir) = crate_dir("pumr-flagged", &lib(""));
-        run(&dir)
-    };
-    assert!(output.contains(FINDING), "{output}");
+fn is_silent_with_no_config_file_and_fires_once_enabled() {
+    let (_guard, dir) = crate_dir("pumr-optin", &lib(""));
+    let default = run(&dir);
+    assert!(!default.contains(FINDING), "{default}");
+    enable(&dir);
+    let enabled = run(&dir);
+    assert_eq!(
+        enabled.matches("make it a default method").count(),
+        1,
+        "{enabled}"
+    );
+}
+
+#[test]
+fn an_inspect_json_entry_enables_it() {
+    let (_guard, dir) = crate_dir("pumr-json", &lib(""));
+    std::fs::create_dir_all(dir.join(".kibitzer")).unwrap();
+    std::fs::write(
+        dir.join(".kibitzer/inspect.json"),
+        r#"{"checks": [{"name": "pull-up-method-rust", "architecture_checker": "pull-up-method-rust", "severity": "advisory"}]}"#,
+    )
+    .unwrap();
+    let output = run(&dir);
+    assert_eq!(
+        output.matches("make it a default method").count(),
+        1,
+        "{output}"
+    );
 }
 
 #[test]
@@ -64,6 +96,7 @@ fn ignore_directive_above_the_flagged_method_suppresses_the_finding() {
     let ignore = "    // kibitzer:ignore pull-up-method-rust -- kept per implementor\n";
     let output = {
         let (_guard, dir) = crate_dir("pumr-ignored", &lib(ignore));
+        enable(&dir);
         run(&dir)
     };
     assert!(!output.contains(FINDING), "{output}");
@@ -73,7 +106,7 @@ fn ignore_directive_above_the_flagged_method_suppresses_the_finding() {
 #[test]
 fn disabled_list_turns_the_check_off() {
     let (_guard, dir) = crate_dir("pumr-disabled", &lib(""));
-    std::fs::create_dir_all(dir.join(".kibitzer")).unwrap();
+    enable(&dir);
     std::fs::write(
         dir.join(".kibitzer/inspect.json"),
         r#"{"disabled": ["pull-up-method-rust"]}"#,
@@ -88,6 +121,7 @@ fn disabled_list_turns_the_check_off() {
 #[test]
 fn directory_names_above_the_scanned_root_do_not_mark_files_generated_or_platform_specific() {
     let (_g1, gen_dir) = crate_dir("generated/pumr-root", &lib(""));
+    enable(&gen_dir);
     let generated = run(&gen_dir);
     assert!(generated.contains(FINDING), "{generated}");
 
@@ -101,6 +135,7 @@ fn directory_names_above_the_scanned_root_do_not_mark_files_generated_or_platfor
     );
     std::fs::write(dir.join("src/unix.rs"), imp("A")).unwrap();
     std::fs::write(dir.join("src/windows.rs"), imp("B")).unwrap();
+    enable(&dir);
     let platform = run(&dir);
     assert!(!platform.contains(FINDING), "{platform}");
 }
