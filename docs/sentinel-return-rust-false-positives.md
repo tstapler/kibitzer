@@ -21,21 +21,21 @@ functions (their own exit scope). The fix is `?` with `.ok_or(..)` / `.map_err(.
 
 ## Backtest record (2026-12-25)
 
-- **Baseline / head**: baseline `a7c8705` (origin/master), head = this PR.
+- **Baseline / head**: baseline = origin/master at `a7c8705` (the build before the first pass; the merge base is now `0cb6801`), head = this PR's final commit.
 - **Command**: `scripts/corpus-backtest.sh sentinel-return-rust --lang rust --repos <13 repos>`, run from an empty
   directory (the harness glob bug is fixed in PR 294), isolated HOME/XDG per repo.
 - **Corpus (13 public repos, pinned commits)**: ripgrep `3fce3b5`, servo `7821ec2`, deno `60e01b1`, bevy `d2fc315`,
   nushell `ec48483`, uv `26bb5c7`, wasmtime `2984ebe`, fd `d5e5384`, helix `ffcec2e`, zellij `f9f665b`, atuin `1c0ee69`,
   cargo `02e765c`, zed `653d9b9`. The eight repos beyond the documented five were shallow-cloned for this run.
 - **Before/after findings** (baseline -> head): ripgrep 4 -> 3, servo 53 -> 50, deno 182 -> 120, bevy 53 -> 41, nushell
-  117 -> 96, uv 279 -> 113, wasmtime 47 -> 37, fd 0 -> 0, helix 9 -> 3, zellij 38 -> 26, atuin 113 -> 34, cargo 29 -> 19,
-  zed 74 -> 41: **998 -> 583, 415 removed, 0 added** (per-repo `comm` of sorted `path:line` lines).
+  117 -> 93, uv 279 -> 112, wasmtime 47 -> 34, fd 0 -> 0, helix 9 -> 3, zellij 38 -> 25, atuin 113 -> 32, cargo 29 -> 18,
+  zed 74 -> 40: **998 -> 571, 427 removed, 0 added** (583 before the `!x.is_none()` and refutable-pattern fixes) (per-repo `comm` of sorted `path:line` lines).
 - **Why findings left**: matches whose other arms special-case errors (`Err(e) if e.kind() == NotFound => ..` followed by
   `Err(e) => return Err(e)`), specific-variant arms, failure arms with a conditional fallback, `if` conditions with a
   nested `.is_none()`, and returns in `async` blocks. Unit fixtures for each are in `src/checkers/sentinel_return_rust.rs`.
 - **Sample**: 80 findings drawn with a seeded shuffle (seed 20261225) from the 998-finding baseline set. Five were
   removed by the fixes (author and independent labeler both called all five false), leaving 75. The head set is a subset
-  of the baseline set, so the 75 survivors are a uniform sample of the 583 head findings. This is 75 of 583, not a census.
+  of the baseline set, so the 75 survivors are a uniform sample of the 583 head findings. The labelled sample predates the last two fixes (12 further findings left), so it is 75 of 583 on the earlier build, not a census of the 571.
 - **Judges and rubric**: the rubric was written before judging. The independent labeler is a separate agent that never saw
   the author's labels, had to open the whole enclosing function for each finding, and did (80 of 80). The author labeled
   separately. Both sets of labels are in `docs/backtest-triage/<repo>/sentinel-return-rust.jsonl` (verdict = the independent
@@ -69,6 +69,13 @@ fallback, `.is_none()` inside a closure in the condition, `async` block, closure
 function, side effects before the return.
 
 ## Known limits
+
+- A `!x.is_none()` / `!x.is_err()` test is no longer read as the failure branch; `!x.is_ok()` and `!x.is_some()` are
+  not recognised either way (they are failure branches but are not flagged).
+- A refutable inner pattern in a `let` (`let Some(Enum::V(p)) = x else { return None }`) is skipped, since `ok_or(..)?`
+  cannot replace it. Tuple patterns of plain bindings still fire.
+- A `None` arm that has specific `Some(A)` / `Some(B)` siblings is still flagged; the checker does not require the
+  other arm to be one catch-all `Some(x)`, and the independent census found these to be `needs_discussion`.
 
 - The `?`-presence gate is per function, so a function whose only `?` is far from the flagged
   return still fires.

@@ -173,7 +173,7 @@ fn is_propagation_site(ret: Node, source: &str) -> bool {
                 let pat = n
                     .child_by_field_name("pattern")
                     .map_or("", |p| text(p, source));
-                return in_else && (pat.starts_with("Some(") || pat.starts_with("Ok("));
+                return in_else && is_plain_unwrap_pattern(pat);
             }
             "if_expression" => {
                 let in_consequence = n
@@ -187,6 +187,10 @@ fn is_propagation_site(ret: Node, source: &str) -> bool {
                         return false;
                     }
                     let cond = cond.trim();
+                    // `!x.is_none()` fails on the other branch.
+                    if cond.starts_with('!') {
+                        return false;
+                    }
                     return cond.contains("Err(") && cond.contains("let ")
                         || cond.contains("let None")
                         || cond.ends_with(".is_none()")
@@ -202,6 +206,33 @@ fn is_propagation_site(ret: Node, source: &str) -> bool {
         cur = n.parent();
     }
     false
+}
+
+/// `Some(x)` / `Ok(x)` / `Some((a, b))` with only plain bindings inside: a refutable inner pattern
+/// (`Some(Enum::V(p))`) cannot be replaced by `ok_or(..)?`.
+fn is_plain_unwrap_pattern(pat: &str) -> bool {
+    let pat = pat.trim();
+    let Some(inner) = ["Some(", "Ok("]
+        .iter()
+        .find_map(|p| pat.strip_prefix(p))
+        .and_then(|r| r.strip_suffix(')'))
+    else {
+        return false;
+    };
+    let inner = inner
+        .trim()
+        .trim_start_matches("mut ")
+        .trim_start_matches("ref ");
+    !inner.is_empty()
+        && inner.chars().all(|c| {
+            c == '_'
+                || c == ','
+                || c == ' '
+                || c == '('
+                || c == ')'
+                || c.is_ascii_lowercase()
+                || c.is_ascii_digit()
+        })
 }
 
 /// A bare binding or `_`: matches every value, so it is a catch-all when it is an arm pattern.
@@ -396,5 +427,30 @@ mod tests {
                 "{e}"
             ),
         }
+    }
+
+    #[test]
+    fn negated_is_none_and_refutable_inner_patterns_are_not_flagged() {
+        let wrap = |body: &str| format!("fn f(x: Option<i32>) -> Option<i32> {{ {body} Some(1) }}");
+        let fires = |body: &str| {
+            !crate::test_support::check_rust_source(&SentinelReturnRustChecker, &wrap(body))
+                .unwrap()
+                .is_empty()
+        };
+        assert!(
+            fires("let a = x?; if x.is_none() { return None; }"),
+            "control"
+        );
+        assert!(!fires("let a = x?; if !x.is_none() { return None; }"));
+        assert!(
+            fires("let a = x?; let Some(b) = g(a) else { return None };"),
+            "control"
+        );
+        assert!(!fires(
+            "let a = x?; let Some(E::V(b)) = g(a) else { return None };"
+        ));
+        assert!(fires(
+            "let a = x?; let Some((b, c)) = g(a) else { return None };"
+        ));
     }
 }
