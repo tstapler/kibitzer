@@ -70,10 +70,89 @@ lowercased, e.g. `kubernetes-kubernetes`, `apache-cassandra`,
 
 ## Rust parity backtest records and independent judging
 
-Each Rust-enabled checker gets `docs/backtest-triage/{burntsushi-ripgrep,servo-servo,denoland-deno}/<check>.jsonl`
-(verdicts, written by `mark`) and `<check>.sample.txt` (the seeded sample written by
-`scripts/rust-backtest.sh`). Create the entries as the checker lands; the three directories
-already exist.
+Each Rust check has `docs/backtest-triage/{burntsushi-ripgrep,servo-servo,denoland-deno}/<check>.sample.txt`
+(a seeded sample of up to 50 findings from a single-check `kibitzer run`, written by
+`scripts/rust-backtest.sh`; an empty file means the check found nothing there) and, where a
+`docs/<check>-false-positives.md` records a verdict for an individual finding,
+`<check>.jsonl` (verdicts, keyed `(file, line, rule)`). Sample lines come from the script's
+snapshot, which leaves out any directory named `tests`, so a count can be lower than a
+whole-clone `backtest-triage.py run` for test-focused checks (for example `test-no-assertion-rust`).
+A check's store shard is named after the rule id it prints, which can differ from the check name
+(`test-no-assertion-rust` writes rule `test-no-assertion`, so `--rule test-no-assertion-rust` loads an empty shard: pass `--rule test-no-assertion`).
+
+### Rust backfill status (2026-12-24)
+
+Findings come from `kibitzer check native|architecture <check>` over the full clones at the pinned
+commits: ripgrep `3fce3b5`, servo `7821ec2`, deno `60e01b1`. A `*` is a count from the
+single-check `kibitzer run` instead (the check has no per-file or architecture entry point that
+reproduces it, or the per-file pass did not finish). "Triaged" counts stored verdicts that still match
+a current finding; "Unknown" is everything else. The upper bound is Wilson 95% on (false positive +
+needs_discussion) over triaged findings (the `gate` subcommand defaults to Clopper-Pearson, `--max-fp 0.30 --min-n 32`; Wilson is opt-in via `--method wilson`); it is a number, not a verdict: most
+triaged sets are tiny (n of 1 to 4 gives an uninformative bound) and judged by the check's author, not independently.
+Every verdict is copied from the quoted doc; none was made for this table.
+
+| Check | Mode | Findings rg/servo/deno | Total | Triaged | TP | FP | ND | Unknown | Wilson 95% upper (FP+ND / triaged) | Source |
+|---|---|---|---|---|---|---|---|---|---|---|
+| `rust-file-size` | default | 32/289/353 | 674 | 0 | 0 | 0 | 0 | 674 | n/a | no doc |
+| `syntax-rules-rust` | default | 177/3474/5156 | 8807 | 46 | 35 | 6 | 5 | 8761 | 38% | no doc |
+| `comment-quality-rust` | default | 250/455/303 | 1008 | 0 | 0 | 0 | 0 | 1008 | n/a | [comment-quality-false-positives.md](../comment-quality-false-positives.md) |
+| `duplicate-code` | default | 67/353/1269 | 1689 | 0 | 0 | 0 | 0 | 1689 | n/a | no doc |
+| `duplicate-code-cross-file` | default | 35/818*/701* | 1554 | 0 | 0 | 0 | 0 | 1554 | n/a | no doc |
+| `inline-ignore` | default | 0/0/0 | 0 | 0 | 0 | 0 | 0 | 0 | n/a | [suppressing-checks.md](../suppressing-checks.md) |
+| `file-complexity-rust` | default | 19/292/492 | 803 | 19 | 19 | 0 | 0 | 784 | 17% | [file-complexity-rust-false-positives.md](../file-complexity-rust-false-positives.md) |
+| `rust-ignored-error` | default | 69/2217/2334 | 4620 | 0 | 0 | 0 | 0 | 4620 | n/a | [rust-ignored-error-false-positives.md](../rust-ignored-error-false-positives.md) |
+| `isp-fat-interface-rust` | default | 0/0/0 | 0 | 0 | 0 | 0 | 0 | 0 | n/a | [isp-fat-interface-false-positives.md](../isp-fat-interface-false-positives.md) |
+| `encapsulate-variable` | default | 0/1/10 | 11 | 11 | 0 | 4 | 7 | 0 | 100% | [go-encapsulate-variable-false-positives.md](../go-encapsulate-variable-false-positives.md) |
+| `single-call-site-delegation-rust` | default | 0/2/4 | 6 | 6 | 5 | 1 | 0 | 0 | 56% | [single-call-site-delegation-false-positives.md](../single-call-site-delegation-false-positives.md) |
+| `feature-envy-rust` | default | 0/10/29 | 39 | 35 | 30 | 0 | 5 | 4 | 29% | [feature-envy-false-positives.md](../feature-envy-false-positives.md) |
+| `remove-middle-man-rust` | default | 2/2/0 | 4 | 4 | 3 | 1 | 0 | 0 | 70% | [remove-middle-man-false-positives.md](../remove-middle-man-false-positives.md) |
+| `remove-setting-method-rust` | default | 0/0/0 | 0 | 0 | 0 | 0 | 0 | 0 | n/a | [remove-setting-method-false-positives.md](../remove-setting-method-false-positives.md) |
+| `bulk-fetch-linear-scan-rust` | default | 0/1/0 | 1 | 1 | 0 | 1 | 0 | 0 | 100% | [bulk-fetch-linear-scan-rust-false-positives.md](../bulk-fetch-linear-scan-rust-false-positives.md) |
+| `god-class` | default | 0/0/2 | 2 | 2 | 2 | 0 | 0 | 0 | 66% | [god-class-false-positives.md](../god-class-false-positives.md) |
+| `primitive-obsession-rust` | opt-in | 0/1/3 | 4 | 3 | 2 | 1 | 0 | 1 | 79% | [primitive-obsession-rust-false-positives.md](../primitive-obsession-rust-false-positives.md) |
+| `sentinel-return-rust` | opt-in | 4/53/182 | 239 | 4 | 4 | 0 | 0 | 235 | 49% | [sentinel-return-rust-false-positives.md](../sentinel-return-rust-false-positives.md) |
+| `rust-error-context` | opt-in | 1/0/12 | 13 | 13 | 13 | 0 | 0 | 0 | 23% | [rust-error-context-false-positives.md](../rust-error-context-false-positives.md) |
+| `lost-error-cause-rust` | opt-in | 0/248/409 | 657 | 0 | 0 | 0 | 0 | 657 | n/a | [lost-error-cause-rust-false-positives.md](../lost-error-cause-rust-false-positives.md) |
+| `package-size-rust` | opt-in | 6*/77*/62* | 145 | 0 | 0 | 0 | 0 | 145 | n/a | [package-size-rust-false-positives.md](../package-size-rust-false-positives.md) |
+| `table-driven-test-candidate-rust` | opt-in | 13/26/78 | 117 | 0 | 0 | 0 | 0 | 117 | n/a | [table-driven-test-candidate-rust-false-positives.md](../table-driven-test-candidate-rust-false-positives.md) |
+| `split-loop-rust` | opt-in | 0/0/0 | 0 | 0 | 0 | 0 | 0 | 0 | n/a | [split-loop-rust-false-positives.md](../split-loop-rust-false-positives.md) |
+| `test-no-assertion-rust` | opt-in | 5/19/229 | 253 | 24 | 23 | 1 | 0 | 229 | 20% | [test-no-assertion-rust-false-positives.md](../test-no-assertion-rust-false-positives.md) |
+| `parameter-object-rust` | opt-in | 27/1004/869 | 1900 | 0 | 0 | 0 | 0 | 1900 | n/a | [parameter-object-false-positives.md](../parameter-object-false-positives.md) |
+| `pull-up-method-rust` | opt-in | 0/0/0 | 0 | 0 | 0 | 0 | 0 | 0 | n/a | [pull-up-method-false-positives.md](../pull-up-method-false-positives.md) |
+| `extract-superclass-rust` | opt-in | 1/14/6 | 21 | 0 | 0 | 0 | 0 | 21 | n/a | [extract-superclass-false-positives.md](../extract-superclass-false-positives.md) |
+| `duplicate-code-fuzzy` | opt-in | 7*/237*/540* | 784 | 0 | 0 | 0 | 0 | 784 | n/a | no doc |
+
+Gaps, by cause (a gap is stated rather than filled with an invented verdict):
+
+- **Counts only, no per-finding verdicts in the doc.** `rust-file-size`, `comment-quality-rust`,
+  `duplicate-code`, `duplicate-code-cross-file`, `duplicate-code-fuzzy`, `inline-ignore`,
+  `parameter-object-rust`, `pull-up-method-rust`, `extract-superclass-rust`,
+  `table-driven-test-candidate-rust`, `remove-setting-method-rust` (0 findings), `split-loop-rust` (0
+  findings; its only documented findings are in `libm`, outside the corpus), `isp-fat-interface-rust` (0
+  findings; the 5 raw findings the doc judged no longer fire).
+- **Sampled but not listed.** `rust-ignored-error` (52 sampled), `lost-error-cause-rust`
+  (30 sampled, seed 2), `sentinel-return-rust` servo (18 of 53 sampled), `file-complexity-rust` servo (20 of the
+  then-299, seed 1), `syntax-rules-rust` (only the older `replace-magic-literal` and `flag-argument` records exist). The
+  doc gives the rate but not which findings were read, so no record is written.
+- **Not keyable.** `package-size-rust` findings name a module, with no `file:line`, and
+  `backtest-triage.py run --mode architecture` prints none for this check (0 findings, against
+  145 from `kibitzer run`), so the 6 false and 3 named true crates in the doc cannot be stored
+  under the `(file, line, rule)` key.
+- **Outside the corpus.** The god-class verdicts for bevy, nushell, zed and wasmtime, the
+  `split-loop-rust` `libm` findings, and the registry-crate `primitive-obsession-rust` findings have no
+  store directory here.
+- **Partly labelled.** `feature-envy-rust` (4 of 39 unread), `primitive-obsession-rust` (1 of 4: deno `Boundary`),
+  `sentinel-return-rust` (49 of 53 servo and all 182 deno unlabelled). The 4 feature-envy "mapper or unpacker" findings
+  and the "unclear" one are stored as `needs_discussion`, because the doc gives no verdict word for them.
+- **Triage data that predates this table.** The `syntax-rules-rust` row's 46 triaged findings are earlier
+  `replace-magic-literal` and `flag-argument` records, not Rust-doc backfill.
+
+Round trip, for the checks whose findings are all triaged (`backtest-triage.py run`, exit 0, `NEW (untriaged): 0`):
+`single-call-site-delegation-rust` (deno 4, servo 2), `encapsulate-variable` (deno 10, servo 1),
+`remove-middle-man-rust` (ripgrep 2), `god-class` (deno 2), `bulk-fetch-linear-scan-rust` (servo 1),
+`file-complexity-rust` (ripgrep 19), and the opt-in `rust-error-context`, `sentinel-return-rust` (ripgrep) and
+`test-no-assertion-rust`. `run --mode architecture` strips the leading `./` the architecture checkers print, so
+those keys match the store.
 
 ### Backtest-record template
 

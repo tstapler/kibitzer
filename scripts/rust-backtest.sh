@@ -230,6 +230,8 @@ def load(path):
         if line.startswith("note: "):
             notes.append(line)
             continue
+        if line.startswith("hint: "):
+            continue
         m = pat.match(line)
         if m:
             current = m.group(1)
@@ -275,7 +277,7 @@ PY
 # bt_check_counts <check> <out-file> -> number of findings the file holds for <check>
 # Defaults are disabled in single-check mode, so every non-trailer line belongs to the check
 # (continuation lines of a multi-finding header carry no check name).
-bt_check_counts() { grep -vc "^\[kibitzer\]" "$2" || true; }
+bt_check_counts() { grep -vcE "^(\[kibitzer\]|note: |hint: |[[:space:]])" "$2" || true; }
 
 bt_slug() { echo "${1//\//-}" | tr '[:upper:]' '[:lower:]'; }
 
@@ -286,7 +288,7 @@ import random, sys
 check, path, snap, seed, n, dest = sys.argv[1:7]
 import re
 header = re.compile(r"^\[[^\]]+\] .*? — " + re.escape(check) + r": ")
-lines = sorted({header.sub("", l.rstrip("\n").replace(snap + "/", "")) for l in open(path, encoding="utf-8", errors="replace") if not l.startswith("[kibitzer]")})
+lines = sorted({header.sub("", l.rstrip("\n").replace(snap + "/", "")) for l in open(path, encoding="utf-8", errors="replace") if not l.startswith(("[kibitzer]", "note: ", "hint: ", " ", "\t"))})
 picked = sorted(random.Random(int(seed)).sample(lines, min(int(n), len(lines))))
 open(dest, "w").write("".join(l + "\n" for l in picked))
 print(f"sample {len(picked)}/{len(lines)} (seed {seed}) -> {dest}", file=sys.stderr)
