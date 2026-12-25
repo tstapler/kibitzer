@@ -102,8 +102,9 @@ cb_usage() { sed -n '2,/^set -euo/p' "${BASH_SOURCE[0]}" | sed '$d; s/^# \{0,1\}
 
 # cb_files <repo-dir> <globs> -> NUL-separated repo-relative file list on stdout.
 cb_files() {
-  local dir=$1 globs=$2 pathspecs=() g
-  for g in $globs; do pathspecs+=("$g"); done
+  local dir=$1 globs=$2 pathspecs=()
+  # read -a, not an unquoted `for g in $globs`: that expands `*.rs` against the cwd.
+  read -ra pathspecs <<<"$globs"
   git -C "$dir" -c core.fsmonitor=false ls-files -z --cached -- "${pathspecs[@]}" \
     | python3 -I -c '
 import os, sys
