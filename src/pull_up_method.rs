@@ -1907,6 +1907,43 @@ mod rust_tests {
     }
 
     #[test]
+    fn pull_up_method_rust_is_silent_when_the_body_declares_any_item() {
+        let items = [
+            "use super::*;",
+            "use std::fmt::Write;",
+            "static c: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);",
+            "static mut _c: u32 = 0;",
+            "thread_local! { static c: std::cell::Cell<u32> = const { std::cell::Cell::new(0) }; }",
+            "struct P;",
+            "enum Cnt { X }",
+            "union Ünit { a: u32 }",
+            "type T = u32;",
+            "trait Q {}",
+            "mod inner { pub static c: u32 = 0; }",
+            "const k: u32 = 1;",
+            "fn loc() {}",
+        ];
+        for item in items {
+            let body =
+                format!("        {item}\n        let m = 1u32 + 1;\n        m.to_string()\n");
+            let found = run(&split_modules("", "", &body));
+            assert!(found.is_empty(), "{item}: {found:?}");
+            let inner = format!(
+                "        if true {{ {item} }}\n        let m = 1u32 + 1;\n        m.to_string()\n"
+            );
+            assert!(
+                run(&split_modules("", "", &inner)).is_empty(),
+                "block: {item}"
+            );
+        }
+        assert_eq!(
+            run(&split_modules("", "", PLAIN)).len(),
+            1,
+            "neighbour: no item"
+        );
+    }
+
+    #[test]
     fn pull_up_method_rust_is_silent_for_dbg_and_function_pointer_casts() {
         let dbg = "        let m = 1u32 + 1;\n        dbg!(m);\n        m.to_string()\n";
         assert!(

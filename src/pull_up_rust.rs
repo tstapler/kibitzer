@@ -1255,7 +1255,7 @@ fn method_facts(
             && (params.contains(name) || top_lets.iter().any(|(n, end)| n == name && *end <= pos))
     };
     let mut callees: HashSet<String> = HashSet::new();
-    let mut nested_fn = false;
+    let mut declares_item = false;
 
     let mut sig_leaves = Vec::new();
     {
@@ -1413,7 +1413,17 @@ fn method_facts(
                     members_used.insert(text(f, src).to_string());
                 }
             }
-            RustKind::FunctionItem => nested_fn = true,
+            RustKind::FunctionItem
+            | RustKind::StaticItem
+            | RustKind::ConstItem
+            | RustKind::StructItem
+            | RustKind::EnumItem
+            | RustKind::UnionItem
+            | RustKind::TypeItem
+            | RustKind::TraitItem
+            | RustKind::ImplItem
+            | RustKind::ModItem
+            | RustKind::UseDeclaration => declares_item = true,
             RustKind::TokenTree => {
                 for name in format_captures(n, src) {
                     mentions.insert(name.clone());
@@ -1452,7 +1462,8 @@ fn method_facts(
     let casts_fn_pointer = body_leaves
         .windows(2)
         .any(|w| text(w[0], src) == "as" && text(w[1], src) == "fn")
-        || nested_fn;
+        || declares_item
+        || invoked_macros.contains("thread_local");
     let local_name_uses: BTreeSet<String> = body_leaves
         .iter()
         .filter(|l| RustKind::of(**l) == RustKind::Identifier && locals.contains(text(**l, src)))
