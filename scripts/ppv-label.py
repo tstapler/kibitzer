@@ -5,7 +5,9 @@
 findings per rule, spread over the repos. It writes blinded packets for labelers (rule definition,
 message, code excerpt; no verdict, no other labeler's answer) and a key that maps packet ids back to
 repo, file and line. `score` reads one or two labelers' answers per rule and reports precision, a
-Clopper-Pearson upper bound on the false-positive rate (the ship bar is <= 40%), and agreement.
+Wilson upper bound (z=1.96) on the false-positive rate (the ship bar is <= 40%, ADR-006) read two
+ways, and agreement. Strict counts needs_discussion and labeler disagreement as false; lenient counts
+only findings every labeler called false_positive, so it is a floor, not a neutral alternative.
 
   ppv-label.py sample --repos etcd=~/code/github.com/etcd-io/etcd ... --checker syntax-rules \\
       --glob '*.go' --rules flag-argument,long-function --per-rule 32 --seed 1 --out DIR --bin B
@@ -65,9 +67,10 @@ def pick(findings, n, seed, rule):
 
 
 def excerpt(repo_dir, rel_file, line):
-    text = (Path(repo_dir) / rel_file).read_text(errors="replace").splitlines()
+    # split on "\n" only: str.splitlines also splits on \f and U+2028, which drifts line numbers.
+    text = (Path(repo_dir) / rel_file).read_text(errors="replace").split("\n")
     lo, hi = max(1, line - BEFORE), min(len(text), line + AFTER)
-    return [f"{k:5} {text[k - 1]}" for k in range(lo, hi + 1)]
+    return [f"{'>' if k == line else ' '}{k:5} {text[k - 1]}" for k in range(lo, hi + 1)]
 
 
 def cmd_sample(args):
@@ -88,6 +91,8 @@ def cmd_sample(args):
     (out / "key").mkdir(exist_ok=True)
     for rule in rules:
         definition = rule_definition(args.docs, rule)
+        if definition is None:
+            sys.exit(f"no catalog row for rule {rule!r} in {args.docs}")
         chosen = pick(pool[rule], args.per_rule, args.seed, rule)
         packets, key = [], {}
         for k, f in enumerate(chosen, 1):
@@ -123,7 +128,12 @@ def load_labels(directory, rule, ids):
     if not path.exists():
         sys.exit(f"missing labels: {path}")
     labels = {}
-    for item in json.loads(path.read_text()):
+    items = json.loads(path.read_text())
+    if not isinstance(items, list):
+        sys.exit(f"{path}: expected a JSON array of {{id, verdict, reason}}")
+    for item in items:
+        if not isinstance(item, dict) or "id" not in item or "verdict" not in item:
+            sys.exit(f"{path}: every entry needs an id and a verdict, got {item!r}")
         if item["verdict"] not in VERDICTS:
             sys.exit(f"{path}: bad verdict {item['verdict']!r} for {item['id']}")
         if item["id"] in labels:
@@ -145,7 +155,10 @@ def score_rule(rule, ids, labelers):
     n = len(ids)
     counts = {v: sum(x == v for x in final.values()) for v in VERDICTS}
     fp = counts["false_positive"] + counts["needs_discussion"]
+    unanimous_fp = sum(all(lab[i] == "false_positive" for lab in labelers) for i in ids)
     row = {"rule": rule, "n": n, **counts, "precision": counts["true_positive"] / n if n else None,
+           "unanimous_fp": unanimous_fp,
+           "fp_upper_lenient": triage.wilson_upper(unanimous_fp, n) if n else None,
            "fp_upper": triage.wilson_upper(fp, n) if n else None,
            "fp_upper_cp": triage.clopper_pearson_upper(fp, n) if n else None,
            "labelers": {}, "kappa": None, "pass": None}
@@ -166,11 +179,13 @@ def cmd_score(args):
         ids = [f["id"] for f in json.loads(packet_path.read_text())["findings"]]
         labelers = [load_labels(out / f"labels-{name}", rule, ids) for name in args.labelers]
         rows.append(score_rule(rule, ids, labelers))
-    print(f"{'rule':24} {'n':>3} {'TP':>3} {'FP':>3} {'ND':>3} {'precision':>9} {'FP upper 95%':>12} {'kappa':>6}  bar")
+    print(f"{'rule':24} {'n':>3} {'TP':>3} {'FP':>3} {'ND':>3} {'precision':>9} {'strict UB':>9} {'lenient UB':>10} {'kappa':>6}  bar(strict)")
     for r in rows:
         k = "n/a" if r["kappa"] is None else f"{r['kappa']:.2f}"
+        pct = lambda v: "n/a" if v is None else f"{v:.0%}"
         print(f"{r['rule']:24} {r['n']:3} {r['true_positive']:3} {r['false_positive']:3} {r['needs_discussion']:3} "
-              f"{r['precision']:9.0%} {r['fp_upper']:12.0%} {k:>6}  {'PASS' if r['pass'] else 'FAIL'}")
+              f"{pct(r['precision']):>9} {pct(r['fp_upper']):>9} {pct(r['fp_upper_lenient']):>10} {k:>6}  "
+              f"{'PASS' if r['pass'] else 'FAIL'}")
     if args.json:
         Path(args.json).write_text(json.dumps(rows, indent=2))
 
