@@ -49,6 +49,21 @@ fn lex(text: &str) -> Vec<Tok> {
                 i += 1;
             }
             let word: String = chars[start..i].iter().collect();
+            if word == "r"
+                && chars.get(i) == Some(&'#')
+                && chars
+                    .get(i + 1)
+                    .is_some_and(|c| c.is_alphabetic() || *c == '_')
+            {
+                // A raw identifier (`r#path`): the same name for our purposes.
+                let start = i + 1;
+                i = start;
+                while i < chars.len() && (chars[i].is_alphanumeric() || chars[i] == '_') {
+                    i += 1;
+                }
+                out.push(Tok::Ident(chars[start..i].iter().collect()));
+                continue;
+            }
             let raw_capable = matches!(word.as_str(), "r" | "br" | "cr");
             let cooked_capable = matches!(word.as_str(), "b" | "c");
             match chars.get(i) {
@@ -104,7 +119,9 @@ fn skip_block_comment(chars: &[char], start: usize) -> usize {
 fn skip_char_or_lifetime(chars: &[char], at: usize, out: &mut Vec<Tok>) -> usize {
     match (chars.get(at + 1), chars.get(at + 2)) {
         (Some('\\'), _) => {
-            let mut i = at + 2;
+            // Skip the escaped character itself (it may be the quote: `'\''`), then run to the
+            // closing quote (`'\u{41}'`, `'\x41'`).
+            let mut i = at + 3;
             while i < chars.len() && chars[i] != '\'' {
                 i += 1;
             }
@@ -285,12 +302,34 @@ fn eval_include_args(args: &[Tok]) -> Include {
     }
 }
 
-/// Every external file reference in `text`.
+/// Every file reference in `text`, as written (callers drop the ones that stay inside the
+/// referencing crate).
 pub(crate) fn scan(text: &str) -> Refs {
     let toks = lex(text);
     let mut refs = Refs::default();
     let mut i = 0;
+    let mut depth = 0usize;
+    // Brace depths at which an inline `mod name {` body was opened.
+    let mut inline_mods: Vec<usize> = Vec::new();
     while i < toks.len() {
+        match &toks[i] {
+            Tok::Punct('{') => {
+                depth += 1;
+                let is_mod = i >= 2
+                    && matches!(&toks[i - 1], Tok::Ident(_))
+                    && toks[i - 2] == Tok::Ident("mod".into());
+                if is_mod {
+                    inline_mods.push(depth);
+                }
+            }
+            Tok::Punct('}') => {
+                if inline_mods.last() == Some(&depth) {
+                    inline_mods.pop();
+                }
+                depth = depth.saturating_sub(1);
+            }
+            _ => {}
+        }
         let Tok::Ident(name) = &toks[i] else {
             i += 1;
             continue;
@@ -330,17 +369,16 @@ pub(crate) fn scan(text: &str) -> Refs {
                     refs.literals.push((v.clone(), true));
                 }
                 Some(Tok::Str(None)) if attr_start || after_sep => refs.opaque = true,
-                Some(_) if attr_start => refs.opaque = true,
+                Some(_) if attr_start || after_sep => refs.opaque = true,
                 _ => {}
+            }
+            // rustc resolves a `#[path]` inside an inline `mod x { .. }` against `<dir>/x/`.
+            if !inline_mods.is_empty() && (attr_start || after_sep) {
+                refs.opaque = true;
             }
         }
         i += 1;
     }
-    refs.literals.retain(|(lit, _)| {
-        std::path::Path::new(lit)
-            .components()
-            .any(|c| c.as_os_str() == "..")
-    });
     refs
 }
 
@@ -362,10 +400,7 @@ mod tests {
         );
         assert!(got.contains(&("../../a/data.txt".into(), false)), "{got:?}");
         assert!(got.contains(&("/../a/b.bin".into(), false)), "{got:?}");
-        assert!(
-            !got.iter().any(|(l, _)| l == "inner.rs" || l == "../nope"),
-            "{got:?}"
-        );
+        assert!(!got.iter().any(|(l, _)| l == "../nope"), "{got:?}");
         assert!(!scan(src).opaque);
     }
 
@@ -453,13 +488,104 @@ mod tests {
         assert_eq!(got, [("../x".to_string(), false)]);
         assert_eq!(
             lits("include_str!(\"after ../ the close\"); \"../nope\""),
-            []
+            [("after ../ the close".to_string(), false)]
         );
     }
 
     #[test]
     fn literals_after_the_macro_close_are_not_part_of_it() {
         let got = lits("include_str!(\"a.txt\"); let p = \"../nope\";");
-        assert!(got.is_empty(), "{got:?}");
+        assert_eq!(got, [("a.txt".to_string(), false)]);
+    }
+
+    #[test]
+    fn char_literals_with_escapes_do_not_swallow_the_next_string() {
+        // Every pair/triple of char, lifetime and string fragments, with several separators,
+        // followed by a real include: the include must always be found and nothing opaque.
+        let fragments = [
+            "'\\''",
+            "'\"'",
+            "'a'",
+            "<'a>",
+            "b'\\''",
+            "'\\\\'",
+            "'\\u{41}'",
+            "'\\x41'",
+            "'\\n'",
+            "\"s\"",
+            "r\"x\"",
+            "'static",
+            "b'x'",
+            "'\u{e9}'",
+        ];
+        for sep in [" ", ",", "|", ""] {
+            for a in fragments {
+                for b in fragments {
+                    for c in fragments {
+                        if sep.is_empty() && (a.ends_with('a') || a == "'static" || b == "'static")
+                        {
+                            continue;
+                        }
+                        let src = format!(
+                            "x = [{a}{sep}{b}{sep}{c}]; pub const D: &str = include_str!(\"../../shared/data.txt\");"
+                        );
+                        let got = scan(&src);
+                        assert!(
+                            got.literals
+                                .contains(&("../../shared/data.txt".into(), false)),
+                            "{src}: {got:?}"
+                        );
+                        assert!(!got.opaque, "{src}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_reported_char_literal_shapes() {
+        for src in [
+            r#"matches!(c,'\''|'"') ;
+pub const D:&str=include_str!("../../shared/data.txt");"#,
+            r#"let t = ['\'','"'];
+pub const D:&str=include_str!("../../shared/data.txt");"#,
+        ] {
+            assert!(
+                lits(src).contains(&("../../shared/data.txt".into(), false)),
+                "{src}"
+            );
+        }
+    }
+
+    #[test]
+    fn raw_identifier_path_attributes_and_cfg_attr_are_read() {
+        for src in [
+            "#[r#path = \"../x.rs\"] mod m;",
+            "#[cfg_attr(unix, r#path = \"../x.rs\")] mod m;",
+        ] {
+            assert!(lits(src).contains(&("../x.rs".into(), true)), "{src}");
+        }
+    }
+
+    #[test]
+    fn an_unresolvable_path_after_a_cfg_attr_separator_is_opaque() {
+        assert!(
+            scan("macro_rules! m { ($p:literal) => { #[cfg_attr(unix, path = $p)] mod x; } }")
+                .opaque
+        );
+        assert!(scan("#[path = $p] mod x;").opaque);
+    }
+
+    #[test]
+    fn a_path_attribute_inside_an_inline_module_is_opaque_but_a_plain_one_is_not() {
+        let inline = scan("mod x { #[path = \"../../../shared/m.rs\"] mod m; }");
+        assert!(inline.opaque);
+        assert!(
+            inline
+                .literals
+                .contains(&("../../../shared/m.rs".into(), true))
+        );
+        assert!(!scan("mod x { fn f() {} }\n#[path = \"../m.rs\"] mod m;").opaque);
+        assert!(!scan("#[path = \"../m.rs\"] mod m; mod y { }").opaque);
     }
 }

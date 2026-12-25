@@ -20,6 +20,8 @@ impl TempRepo {
         Self::run(&dir, &["init", "-q", "-b", "main"]);
         Self::run(&dir, &["config", "user.email", "test@example.com"]);
         Self::run(&dir, &["config", "user.name", "test"]);
+        // A user-global ignore file must not hide fixture files.
+        Self::run(&dir, &["config", "core.excludesFile", "/dev/null"]);
         Self { dir }
     }
 
@@ -953,6 +955,31 @@ fn affected_cli_include_and_path_spellings_all_reach_the_referencing_crate() {
             "const D: &str = include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/../shared/d.txt\"));\n",
         ),
         (
+            "include-bytes",
+            "a/src/deep/inner.rs",
+            "const D: &[u8] = include_bytes!(\"../../../shared/d.txt\");\n",
+        ),
+        (
+            "raw-ident-path",
+            "a/src/m.rs",
+            "#[r#path = \"../../shared/d.txt\"]\nmod m;\n",
+        ),
+        (
+            "cfg-attr-opaque",
+            "a/src/m.rs",
+            "macro_rules! m { ($p:literal) => { #[cfg_attr(unix, path = $p)] mod x; } }\n",
+        ),
+        (
+            "inline-mod-path",
+            "a/src/m.rs",
+            "mod x {\n    #[path = \"../../../shared/d.txt\"]\n    mod m;\n}\n",
+        ),
+        (
+            "char-literal-escapes",
+            "a/src/deep/inner.rs",
+            "fn q(c: char) -> bool { matches!(c, '\\''|'\"') }\nconst L: [char; 2] = ['\\'', '\"'];\npub const D:&str=include_str!(\"../../../shared/d.txt\");\n",
+        ),
+        (
             "macro-param",
             "a/src/m.rs",
             "macro_rules! inc { ($p:literal) => { include_str!($p) } }\nconst D: &str = inc!(\"../../shared/d.txt\");\n",
@@ -1213,4 +1240,207 @@ fn affected_cli_a_changed_go_work_comment_bails_out() {
     repo.write("go.work", "go 1.20\n\nuse .\n// c\n");
     let (_, stdout) = repo.run_affected_env(&base, "go", &[]);
     assert_eq!(stdout, "__ALL__\n");
+}
+
+fn nested_crate_workspace(repo: &TempRepo) {
+    repo.write(
+        "Cargo.toml",
+        "[workspace]\nmembers = [\"a\", \"a/inner\"]\n",
+    );
+    repo.write(
+        "a/Cargo.toml",
+        "[package]\nname = \"a\"\nversion = \"0.1.0\"\n",
+    );
+    repo.write(
+        "a/inner/Cargo.toml",
+        "[package]\nname = \"inner\"\nversion = \"0.1.0\"\n",
+    );
+    repo.write("a/src/lib.rs", "pub fn f() {}\n");
+    repo.write("a/inner/src/lib.rs", "pub fn g() {}\n");
+    repo.write("a/inner/src/x.rs", "pub fn x() {}\n");
+    repo.write("a/inner/d.txt", "1\n");
+}
+
+#[test]
+fn affected_cli_a_crate_reading_a_file_of_its_nested_crate_is_affected() {
+    for (name, file, src, edit) in [
+        (
+            "no-dotdot",
+            "a/m.rs",
+            "const D: &str = include_str!(\"inner/d.txt\");\n",
+            "a/inner/d.txt",
+        ),
+        (
+            "path",
+            "a/src/m.rs",
+            "#[path = \"../inner/src/x.rs\"]\nmod x;\n",
+            "a/inner/src/x.rs",
+        ),
+        (
+            "include",
+            "a/src/m.rs",
+            "const D: &str = include_str!(\"../inner/d.txt\");\n",
+            "a/inner/d.txt",
+        ),
+    ] {
+        let repo = TempRepo::new(&format!("nested-{name}"));
+        nested_crate_workspace(&repo);
+        repo.write(file, src);
+        repo.commit_all("init");
+        let base = repo.head_sha();
+        repo.write(edit, "changed\n");
+        let (code, stdout) = repo.run_affected_env(&base, "rust", &[]);
+        assert_eq!((code, stdout.as_str()), (0, "a\ninner\n"), "{name}");
+    }
+}
+
+/// Switches `repo` to a non-cone sparse checkout that leaves out exactly `excluded`.
+fn sparse_excluding(repo: &TempRepo, excluded: &str) {
+    TempRepo::run(&repo.dir, &["sparse-checkout", "init", "--no-cone"]);
+    TempRepo::run(
+        &repo.dir,
+        &[
+            "sparse-checkout",
+            "set",
+            "--no-cone",
+            "/*",
+            &format!("!/{excluded}"),
+        ],
+    );
+    assert!(
+        !repo.dir.join(excluded).exists(),
+        "{excluded} still on disk"
+    );
+}
+
+#[test]
+fn affected_cli_a_sparse_checkout_missing_only_one_manifest_or_source_bails_out() {
+    for (name, excluded, lang) in [
+        ("toml", "Cargo.toml", "rust"),
+        ("rs", "b/src/lib.rs", "rust"),
+        ("mod", "go.mod", "go"),
+        ("work", "go.work", "go"),
+        ("go", "cmd/x/x.go", "go"),
+    ] {
+        let repo = TempRepo::new(&format!("sparse-one-{name}"));
+        if lang == "rust" {
+            abc_workspace(&repo);
+        } else {
+            go_chain(&repo);
+            repo.write("go.work", "go 1.20\n\nuse .\n");
+        }
+        repo.commit_all("init");
+        let base = repo.head_sha();
+        let edited = if lang == "rust" {
+            "a/src/lib.rs"
+        } else {
+            "a/a.go"
+        };
+        repo.write(edited, "// changed\n");
+        repo.commit_all("edit");
+        sparse_excluding(&repo, excluded);
+        let (code, stdout) = repo.run_affected_env(&base, lang, &[]);
+        assert_eq!((code, stdout.as_str()), (0, "__ALL__\n"), "{name}");
+    }
+}
+
+#[test]
+fn affected_cli_a_gitlink_added_or_removed_without_gitmodules_bails_out() {
+    let repo = TempRepo::new("gitlink");
+    go_chain(&repo);
+    repo.commit_all("init");
+    let before = repo.head_sha();
+    TempRepo::run(
+        &repo.dir,
+        &[
+            "update-index",
+            "--add",
+            "--cacheinfo",
+            "160000,1111111111111111111111111111111111111111,vendored-sub",
+        ],
+    );
+    TempRepo::run(&repo.dir, &["commit", "-q", "-m", "add gitlink"]);
+    let (_, stdout) = repo.run_affected_env(&before, "go", &[]);
+    assert_eq!(stdout, "__ALL__\n", "new gitlink");
+    let with_link = repo.head_sha();
+    TempRepo::run(&repo.dir, &["rm", "-q", "--cached", "vendored-sub"]);
+    TempRepo::run(&repo.dir, &["commit", "-q", "-m", "drop gitlink"]);
+    let (_, stdout) = repo.run_affected_env(&with_link, "go", &[]);
+    assert_eq!(stdout, "__ALL__\n", "removed gitlink");
+}
+
+#[test]
+fn affected_cli_go_work_only_repo_and_fixture_dirs() {
+    // Go detected from a `go.work` alone.
+    let repo = TempRepo::new("gowork-only");
+    repo.write("go.work", "go 1.20\n\nuse ./m\n");
+    repo.write("m/go.mod", "module ex.com/w\n\ngo 1.20\n");
+    repo.write("m/m.go", "package m\n");
+    repo.commit_all("init");
+    let base = repo.head_sha();
+    repo.write("m/m.go", "package m\n\nvar V = 1\n");
+    let (code, stdout) = repo.run_affected_env(&base, "auto", &[]);
+    assert_eq!((code, stdout.as_str()), (0, "ex.com/w\n"));
+
+    // A `go.mod` under `target/` and Go under `node_modules/` are never the repo's own.
+    let repo = TempRepo::new("go-skip-dirs");
+    go_chain(&repo);
+    repo.write("target/x/go.mod", "module ex.com/ghost\n\ngo 1.20\n");
+    repo.write("node_modules/p/p.go", "package p\n");
+    repo.commit_all("init");
+    let base = repo.head_sha();
+    repo.write("target/x/go.mod", "module ex.com/ghost2\n\ngo 1.20\n");
+    let (code, stdout) = repo.run_affected_env(&base, "go", &[]);
+    assert_eq!((code, stdout.as_str()), (0, ""), "target/x/go.mod");
+    repo.commit_all("edit");
+    let base = repo.head_sha();
+    repo.write("node_modules/p/p.go", "package p\n\nvar V = 1\n");
+    let (code, stdout) = repo.run_affected_env(&base, "go", &[]);
+    assert_eq!((code, stdout.as_str()), (0, ""), "node_modules/p/p.go");
+}
+
+#[test]
+fn affected_cli_vendored_go_edit_bails_out() {
+    let repo = TempRepo::new("vendor-edit");
+    go_chain(&repo);
+    repo.write("vendor/dep/dep.go", "package dep\n");
+    repo.commit_all("init");
+    let base = repo.head_sha();
+    repo.write("vendor/dep/dep.go", "package dep\n\nvar V = 1\n");
+    let (code, stdout) = repo.run_affected_env(&base, "go", &[]);
+    assert_eq!((code, stdout.as_str()), (0, "__ALL__\n"));
+}
+
+#[test]
+fn affected_cli_a_base_that_looks_like_a_git_option_is_rejected_without_side_effects() {
+    let repo = TempRepo::new("option-base");
+    go_chain(&repo);
+    repo.commit_all("init");
+    let out = TestDir::new("kibitzer-affected-cli-optbase-");
+    let target = out.join("created");
+    let base = format!("--output={}", target.display());
+    let (code, stdout) = repo.run_affected_env(&base, "go", &[]);
+    assert_ne!(code, 0);
+    assert_eq!(stdout, "");
+    assert!(!target.exists());
+    assert!(
+        !std::fs::read_dir(&out).unwrap().any(|e| e
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .contains("HEAD")),
+        "a stray `...HEAD` file was created"
+    );
+}
+
+#[test]
+fn affected_cli_a_non_numeric_git_timeout_is_an_error_not_a_default() {
+    let repo = TempRepo::new("bad-timeout");
+    go_chain(&repo);
+    repo.commit_all("init");
+    let base = repo.head_sha();
+    let (code, stdout) =
+        repo.run_affected_env(&base, "go", &[("KIBITZER_GIT_TIMEOUT_SECS", "soon")]);
+    assert_ne!(code, 0);
+    assert_eq!(stdout, "");
 }

@@ -106,6 +106,11 @@ pub enum BailOutReason {
     UnownedTestdata {
         path: PathBuf,
     },
+    /// A vendored Go dependency (or `vendor/modules.txt`) changed: every package importing it is
+    /// affected, and the model deliberately does not read `vendor/`.
+    VendorChanged {
+        path: PathBuf,
+    },
 }
 
 impl std::fmt::Display for BailOutReason {
@@ -173,6 +178,13 @@ impl std::fmt::Display for BailOutReason {
                     path.display()
                 )
             }
+            BailOutReason::VendorChanged { path } => {
+                write!(
+                    f,
+                    "{} is vendored Go; the packages importing it are not modelled",
+                    path.display()
+                )
+            }
             BailOutReason::UnownedTestdata { path } => {
                 write!(
                     f,
@@ -217,7 +229,7 @@ pub enum AffectedResult {
 fn run_git(repo_root: &Path, args: &[&str]) -> Result<std::process::Output> {
     let mut cmd = crate::git_cmd::git_command(repo_root);
     cmd.args(args);
-    let timeout = git_timeout();
+    let timeout = git_timeout()?;
     crate::git_cmd::bounded_output(cmd, timeout).with_context(|| {
         format!(
             "git {} failed to start or ran longer than {}s",
@@ -231,12 +243,19 @@ fn run_git(repo_root: &Path, args: &[&str]) -> Result<std::process::Output> {
 /// change (tens of thousands of files) still diffs well inside this.
 const GIT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
 
-/// [`GIT_TIMEOUT`], or `KIBITZER_GIT_TIMEOUT_SECS` when set (test hook for a hung-git run).
-fn git_timeout() -> std::time::Duration {
-    std::env::var("KIBITZER_GIT_TIMEOUT_SECS")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .map_or(GIT_TIMEOUT, std::time::Duration::from_secs)
+/// [`GIT_TIMEOUT`], or `KIBITZER_GIT_TIMEOUT_SECS` (whole seconds) when set. A value that is not a
+/// number is an error, never a silent fallback.
+fn git_timeout() -> Result<std::time::Duration> {
+    match std::env::var("KIBITZER_GIT_TIMEOUT_SECS") {
+        Err(_) => Ok(GIT_TIMEOUT),
+        Ok(v) => v
+            .trim()
+            .parse()
+            .map(std::time::Duration::from_secs)
+            .with_context(|| {
+                format!("KIBITZER_GIT_TIMEOUT_SECS={v:?} is not a whole number of seconds")
+            }),
+    }
 }
 
 /// Whether `path` has a `.go` extension — the Go-only v1 scope's single-path check, used
@@ -279,7 +298,19 @@ pub fn resolve_base_sha(repo_root: &Path, base: &str) -> Result<String> {
     if base.trim().is_empty() {
         bail!("--base must name a ref, branch or commit, got an empty string");
     }
-    let output = run_git(repo_root, &["rev-parse", base])?;
+    // A leading `-` would be read as a git option (`--output=<path>` writes a file).
+    if base.starts_with('-') {
+        bail!("--base '{base}' starts with '-' and cannot be a ref");
+    }
+    let output = run_git(
+        repo_root,
+        &[
+            "rev-parse",
+            "--verify",
+            "--end-of-options",
+            &format!("{base}^{{commit}}"),
+        ],
+    )?;
     if !output.status.success() {
         bail!(
             "base ref '{base}' did not resolve to a commit: {}",
@@ -972,6 +1003,23 @@ pub fn compute_affected_for(
         }));
     }
 
+    if go.is_some()
+        && let Some(path) = changed
+            .iter()
+            .flat_map(|e| {
+                let old = match &e.status {
+                    ChangeStatus::Renamed { old } => Some(old),
+                    _ => None,
+                };
+                std::iter::once(&e.path).chain(old)
+            })
+            .find(|p| is_vendored_go(p))
+    {
+        return Ok(AffectedResult::BailOut(BailOutReason::VendorChanged {
+            path: path.clone(),
+        }));
+    }
+
     let mut affected = BTreeSet::new();
     if let Some(scope) = &go {
         let modified_paths: Vec<PathBuf> = changed
@@ -1083,6 +1131,12 @@ fn touches_testdata_go(entry: &ChangedFile) -> bool {
     std::iter::once(entry.path.as_path())
         .chain(old)
         .any(|p| testdata_owner(p).is_some() && is_go_artifact(p))
+}
+
+/// A Go source file or `modules.txt` under a `vendor/` directory.
+fn is_vendored_go(path: &Path) -> bool {
+    path.components().any(|c| c.as_os_str() == "vendor")
+        && (is_go_path(path) || path.file_name().is_some_and(|n| n == "modules.txt"))
 }
 
 /// A `.go` file or a Go module/workspace manifest.
@@ -2994,7 +3048,7 @@ mod tests {
     }
 
     #[test]
-    fn go_files_under_vendor_and_testdata_are_not_packages_but_testdata_retests_its_owner() {
+    fn vendored_go_edits_bail_out_and_testdata_edits_retest_their_owner() {
         let files = [
             GO_MOD_X,
             ("a/a.go", "package a\n"),
@@ -3002,15 +3056,30 @@ mod tests {
             ("a/testdata/t/t.go", "package t\n"),
         ];
         let (repo, base) = repo_with_edit(
-            "go-ignored",
+            "go-testdata",
             &files,
-            &[
-                ("vendor/v/v.go", "package v\n// 1\n"),
-                ("a/testdata/t/t.go", "package t\n// 1\n"),
-            ],
+            &[("a/testdata/t/t.go", "package t\n// 1\n")],
         );
-        // `vendor/` stays invisible; the `testdata/` edit names only the package above it.
+        // The `testdata/` edit names only the package above it.
         assert_eq!(packages(run(&repo, &base, AffectedLang::Auto)), ["x/a"]);
+        // Vendored code is not modelled, so what imports it is unknowable.
+        for (rel, text) in [
+            ("vendor/v/v.go", "package v\n// 1\n"),
+            ("vendor/modules.txt", "# v 1\n"),
+        ] {
+            let (repo, base) = repo_with_edit(
+                "go-vendor",
+                &[files.as_slice(), &[("vendor/modules.txt", "# v 0\n")]].concat(),
+                &[(rel, text)],
+            );
+            assert!(
+                matches!(
+                    run(&repo, &base, AffectedLang::Auto),
+                    AffectedResult::BailOut(BailOutReason::VendorChanged { .. })
+                ),
+                "{rel}"
+            );
+        }
     }
 
     fn submodule_repo(name: &str) -> (TempGitRepo, TempGitRepo, String) {

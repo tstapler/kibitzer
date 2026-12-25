@@ -508,6 +508,14 @@ fn cargo_manifest_dirs(repo_root: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
+/// Whether `path` belongs to the crate at `own` (the nearest crate directory above it is `own`).
+fn same_crate(dirs: &[PathBuf], own: &Path, path: &Path) -> bool {
+    dirs.iter()
+        .filter(|d| path.starts_with(d))
+        .max_by_key(|d| d.components().count())
+        .is_some_and(|d| d == own)
+}
+
 /// Repo-relative directories of `crates`.
 pub(crate) fn crate_dirs(crates: &[CrateDir]) -> Vec<PathBuf> {
     crates.iter().map(|c| c.dir.clone()).collect()
@@ -574,6 +582,7 @@ fn collect_source_refs(repo_root: &Path, crates: &mut [CrateDir]) {
     if crates.is_empty() {
         return;
     }
+    let dirs = crate_dirs(crates);
     for rel in rust_files_with_refs(repo_root) {
         let Some(idx) = (0..crates.len())
             .filter(|&i| rel.starts_with(&crates[i].dir))
@@ -588,10 +597,12 @@ fn collect_source_refs(repo_root: &Path, crates: &mut [CrateDir]) {
         let file_dir = rel.parent().unwrap_or(Path::new("")).to_path_buf();
         let refs = crate::affected_rust_refs::scan(&text);
         crates[idx].manifest.opaque_includes |= refs.opaque;
+        let own_dir = crates[idx].dir.clone();
         for (lit, wide) in refs.literals {
-            for base in [&file_dir, &crates[idx].dir.clone()] {
+            for base in [&file_dir, &own_dir] {
                 let target = join_normalized(base, lit.trim_start_matches('/'));
-                if !target.starts_with(&crates[idx].dir) {
+                // A target inside a nested crate's directory is another crate's file.
+                if !same_crate(&dirs, &own_dir, &target) {
                     crates[idx].manifest.source_refs.push((target, wide));
                 }
             }
@@ -800,6 +811,7 @@ fn owns_module_tree(root: &Path, path: &Path) -> bool {
 /// Crates that own `path` without it sitting in their directory: through a `[lib]`/`[[bin]]`
 /// `path`, a `build =` script, or a `#[path]`/`include*!` reference out of the crate dir.
 fn extra_owners<'a>(crates: &'a [CrateDir], path: &Path) -> Vec<&'a CrateDir> {
+    let dirs = crate_dirs(crates);
     crates
         .iter()
         .filter(|c| {
@@ -808,12 +820,13 @@ fn extra_owners<'a>(crates: &'a [CrateDir], path: &Path) -> Vec<&'a CrateDir> {
                 .target_paths
                 .iter()
                 .map(|(p, wide)| (join_normalized(&c.dir, p), *wide));
-            let opaque =
-                c.manifest.opaque_includes && !is_rust_source(path) && !path.starts_with(&c.dir);
+            let opaque = c.manifest.opaque_includes
+                && !is_rust_source(path)
+                && !same_crate(&dirs, &c.dir, path);
             opaque
                 || declared
                     .chain(c.manifest.source_refs.iter().cloned())
-                    .filter(|(target, _)| !target.starts_with(&c.dir))
+                    .filter(|(target, _)| !same_crate(&dirs, &c.dir, target))
                     .any(|(target, wide)| {
                         path == target || (wide && owns_module_tree(&target, path))
                     })
@@ -1630,6 +1643,66 @@ mod tests {
         let mut found = Vec::new();
         walk_files(&dir, Path::new(""), is_manifest, &mut found);
         assert_eq!(found, vec![PathBuf::from("a/Cargo.toml")]);
+    }
+
+    #[test]
+    fn the_reference_prefilter_lists_untracked_sources_and_every_include_spelling() {
+        let dir = crate::test_dir::TestDir::new("kibitzer-affected-rust-prefilter-");
+        let git = |args: &[&str]| {
+            assert!(
+                std::process::Command::new("git")
+                    .args(args)
+                    .current_dir(&dir)
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+        };
+        git(&["init", "-q"]);
+        let tracked = [
+            ("t_str.rs", "const D: &str = include_str!(\"x\");\n"),
+            ("t_bytes.rs", "const D: &[u8] = include_bytes!(\"x\");\n"),
+            ("t_inc.rs", "include!(\"x.rs\");\n"),
+            ("t_path.rs", "#[path = \"../x.rs\"]\nmod m;\n"),
+            ("t_none.rs", "fn main() {}\n"),
+        ];
+        for (name, text) in tracked {
+            std::fs::write(dir.join(name), text).unwrap();
+        }
+        git(&["add", "."]);
+        std::fs::write(
+            dir.join("untracked.rs"),
+            "const D: &str = include_str!(\"x\");\n",
+        )
+        .unwrap();
+        let mut found = rust_files_with_refs(&dir);
+        found.sort();
+        let names: Vec<String> = found.iter().map(|p| p.display().to_string()).collect();
+        assert_eq!(
+            names,
+            [
+                "t_bytes.rs",
+                "t_inc.rs",
+                "t_path.rs",
+                "t_str.rs",
+                "untracked.rs"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_manifest_without_a_trailing_newline_or_with_odd_comments_still_parses() {
+        let m = parse_manifest("[package]\nname = \"a\" # trailing [ comment");
+        assert_eq!(m.package.as_deref(), Some("a"));
+        let m = parse_manifest(
+            "[package]\nname = \"a\"\n[dependencies]\nb = { path = \"../b\" } # c [ {",
+        );
+        assert!(m.deps.contains("b"), "{:?}", m.deps);
+        let m = parse_manifest(
+            "[package]\nname = \"a\"\ndescription = \"say \\\"[dependencies]\\\" now\"\n[dependencies]\nb = \"1\"\n",
+        );
+        assert_eq!(m.package.as_deref(), Some("a"));
+        assert_eq!(m.deps, BTreeSet::from(["b".to_string()]));
     }
 
     #[test]

@@ -201,6 +201,11 @@ package set and can print an empty set. Not covered, and not widened by PR #248:
 - cgo sources (`.c`, `.h`, `.cc`) and Go assembly (`.s`) next to a package.
 - Build inputs outside the module graph (`Makefile`, generator configs, `.golangci.yml`); list those
   in `affected.extra_bail_out_globs`.
+- `//go:generate` inputs (a changed template or schema the generator reads): not a `.go` file, so the set is empty.
+  Repro: `//go:generate go run gen.go schema.json` in `p/`, edit `p/schema.json`.
+- `testdata/` with no Go package above it in a repo with real Go: a root `testdata/f.txt` read through `../../testdata/`,
+  or `internal/testdata/*` where `internal/` holds no `.go` file, prints an empty set (only a repo whose entire Go is
+  under `testdata/` prints `__ALL__`).
 
 Treat an empty result as "skip" only when the diff cannot touch any of these.
 
@@ -210,6 +215,14 @@ logrus (same sample sizes as below); the `cargo metadata --no-deps` oracle on ri
 46 touch Rust files, 22 print `__ALL__`, 24 are compared, 21 equal and 3 (`e7b0f89`, `f55548b`, `068a63e`) differ only
 by `fuzz` (kibitzer lists it, the workspace does not), 0 oracle-only crates. The "before" counts in the next list were
 measured in round 4 and not re-run.
+
+Round 6: an edit to Go under `vendor/` (or `vendor/modules.txt`) prints `__ALL__` when Go is in scope, since the model does
+not read `vendor/` and cannot name its importers. A `--base` starting with `-` is rejected (git would read it as an
+option, for example `--output=<path>`), and the base is resolved with `rev-parse --verify --end-of-options <base>^{commit}`.
+`KIBITZER_GIT_TIMEOUT_SECS` (whole seconds, default 120) bounds each `git` call `affected` makes; a non-numeric value is
+an error. A crate referencing a file that sits in a nested crate's directory (`a` reading `a/inner/d.txt`) is affected
+by it; a `#[path]` inside an inline `mod x { .. }` is treated as unresolvable (rustc adds `x/` to the base directory),
+so the crate is seeded by any non-Rust change outside it.
 
 Changed in the round-4 fixes (PR #248):
 
