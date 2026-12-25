@@ -2040,7 +2040,7 @@ fn check_block_for_unreachable(
             continue;
         }
         // Parse-error debris (e.g. Go 1.26 `new(expr)` unsupported by the grammar) is not a statement.
-        if stmt.is_error() || stmt.is_missing() {
+        if crate::tree_walk::is_error_or_missing(stmt) {
             continue;
         }
         if is_goto_target_label(stmt, src) {

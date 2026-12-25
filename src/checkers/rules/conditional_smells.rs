@@ -3,6 +3,7 @@
 //! `extract-variable` in `walk_dense_expressions`). See `docs/syntax-rules.md`.
 
 use super::*;
+use crate::tree_walk::{ancestor_where, any_descendant};
 
 /// Fewest consecutive same-value `if`-returns that count as a consolidatable run.
 const CONSOLIDATE_CONDITIONAL_MIN_RUN: usize = 2;
@@ -215,23 +216,18 @@ fn exits_iteration_after(write_ident: Node, loop_node: Node) -> bool {
 /// A write inside a `switch`/`select`/inner `for` nested in the loop: a bare `break` there only
 /// leaves that inner construct, so "replace the flag with `break`" would be wrong advice.
 fn inside_nested_breakable(node: Node, loop_node: Node) -> bool {
-    let mut cur = node.parent();
-    while let Some(n) = cur {
-        if n.id() == loop_node.id() {
-            return false;
-        }
-        if matches!(
-            n.kind(),
-            "expression_switch_statement"
-                | "type_switch_statement"
-                | "select_statement"
-                | "for_statement"
-        ) {
-            return true;
-        }
-        cur = n.parent();
-    }
-    false
+    // `loop_node` is itself a `for_statement`, so it must be tested first.
+    ancestor_where(node, |n| {
+        n.id() == loop_node.id()
+            || matches!(
+                n.kind(),
+                "expression_switch_statement"
+                    | "type_switch_statement"
+                    | "select_statement"
+                    | "for_statement"
+            )
+    })
+    .is_some_and(|n| n.id() != loop_node.id())
 }
 
 fn collect_identifier_occurrences<'t, 'n>(
@@ -253,14 +249,7 @@ fn collect_identifier_occurrences<'t, 'n>(
 }
 
 fn enclosing_closure(node: Node) -> Option<usize> {
-    let mut cur = node.parent();
-    while let Some(n) = cur {
-        if n.kind() == "func_literal" {
-            return Some(n.id());
-        }
-        cur = n.parent();
-    }
-    None
+    ancestor_where(node, |n| n.kind() == "func_literal").map(|n| n.id())
 }
 
 /// `x = true` / `x = false` as a whole assignment statement (single target, single value).
@@ -408,20 +397,11 @@ fn single_return_if(stmt: Node, cfg: &LangRuleConfig, src: &[u8]) -> Option<Stri
 
 /// A commented guard documents its own reason, so merging it would lose that explanation.
 fn has_comment(node: Node) -> bool {
-    if is_comment(node) {
-        return true;
-    }
-    let mut cursor = node.walk();
-    node.children(&mut cursor).any(has_comment)
+    any_descendant(node, is_comment)
 }
 
 fn contains_call(node: Node, cfg: &LangRuleConfig) -> bool {
-    if cfg.call_kinds.contains(&node.kind()) {
-        return true;
-    }
-    let mut cursor = node.walk();
-    node.children(&mut cursor)
-        .any(|child| contains_call(child, cfg))
+    any_descendant(node, |n| cfg.call_kinds.contains(&n.kind()))
 }
 
 #[cfg(test)]
