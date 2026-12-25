@@ -24,7 +24,7 @@ use crate::node_kind::{GoKind, PythonKind, RustKind};
 use crate::test_code::{
     AssertionVocabulary, QualityMessage, TestCodeProfile, TestFn, TestKind, line_of, node_text,
 };
-use crate::tree_walk::walk_preorder;
+use crate::tree_walk::{ancestor_where, walk_preorder};
 
 const RULE: &str = "test-no-assertion";
 const SUPPORTED: &[Language] = &[
@@ -1673,7 +1673,7 @@ fn is_guarded_panic(if_node: Node, source: &str) -> bool {
 }
 
 fn inside_go_statement(node: Node) -> bool {
-    std::iter::successors(node.parent(), |n| n.parent()).any(|n| n.kind() == "go_statement")
+    ancestor_where(node, |n| n.kind() == "go_statement").is_some()
 }
 
 /// Parameter names of a Go function or method in order, `""` standing in for an unnamed one.
