@@ -27,7 +27,6 @@ const FOREIGN_FALLIBLE: &[&str] = &[
     "read_exact",
     "write",
     "write_all",
-    "flush",
     "open",
     "create",
     "create_dir",
@@ -79,8 +78,38 @@ const CONTEXT_METHODS: &[&str] = &[
 /// Names shared with project methods (`self.connect()`, `cmd.spawn(state, ..)`): flagged only when
 /// the receiver text looks like an IO object, so an unknown receiver stays silent.
 const NEEDS_IO_RECEIVER: &[&str] = &[
-    "read", "write", "open", "create", "connect", "bind", "accept", "spawn", "output", "status",
-    "wait", "metadata", "copy", "rename",
+    "read",
+    "write",
+    "open",
+    "create",
+    "connect",
+    "bind",
+    "accept",
+    "spawn",
+    "output",
+    "status",
+    "wait",
+    "metadata",
+    "copy",
+    "rename",
+    "remove_file",
+    "remove_dir",
+    "remove_dir_all",
+    "create_dir",
+    "create_dir_all",
+    "read_dir",
+    "write_all",
+    "read_to_string",
+    "read_to_end",
+    "read_line",
+    "read_exact",
+    "set_permissions",
+    "canonicalize",
+    "set_nonblocking",
+    "send_to",
+    "recv_from",
+    "try_into",
+    "try_from",
 ];
 const IO_RECEIVER_HINTS: &[&str] = &[
     "file", "path", "fs", "stream", "socket", "listener", "child", "process", "command", "cmd",
@@ -88,17 +117,19 @@ const IO_RECEIVER_HINTS: &[&str] = &[
 ];
 /// Methods whose std form takes no arguments: `x.parse(arg)` is a project method.
 const NO_ARGS_IN_STD: &[&str] = &["spawn", "output", "status", "wait", "parse"];
-
-/// Errors with no operand to name: serialising an in-memory value, or reading process state.
-const NO_OPERAND_CALLS: &[&str] = &[
-    "to_string",
-    "to_string_pretty",
-    "to_vec",
-    "to_vec_pretty",
-    "to_value",
-    "current_dir",
-    "current_exe",
+/// `s.parse::<T>()` is std's only when `T` is a primitive; a bare `.parse()` is often a project `FromStr`.
+const PRIMITIVE_TYPES: &[&str] = &[
+    "u8", "u16", "u32", "u64", "u128", "usize", "i8", "i16", "i32", "i64", "i128", "isize", "f32",
+    "f64", "bool", "char",
 ];
+/// Receiver words that mean a terminal: failing to write to one needs no "while doing X" context.
+const TERMINAL_WORDS: &[&str] = &["stdout", "stderr", "tty", "term", "terminal"];
+
+/// Errors with no operand to name: serialising an in-memory value (any `to_*` except a writer
+/// sink), or reading process state.
+fn has_no_operand(last: &str) -> bool {
+    (last.starts_with("to_") && !last.starts_with("to_writer")) || last.starts_with("current_")
+}
 
 pub struct RustErrorContextChecker;
 
@@ -130,11 +161,12 @@ impl Checker for RustErrorContextChecker {
         let anyhow_fns = same_file_anyhow_fns(tree.root_node(), ctx.source, imports_result);
         let file_fns = same_file_fns(tree.root_node(), ctx.source);
         // fs_err and walkdir errors already name the path, and the receiver type is unknown.
-        let path_aware = ctx.source.contains("fs_err") || ctx.source.contains("walkdir");
+        let (path_aware, path_aliases) = path_naming_crates(tree.root_node(), ctx.source);
         let known = Known {
             anyhow_fns: &anyhow_fns,
             file_fns: &file_fns,
             path_aware,
+            path_aliases: &path_aliases,
         };
         let mut findings = Vec::new();
         walk_preorder(tree.root_node(), &mut |node| {
@@ -197,6 +229,44 @@ struct Known<'a> {
     anyhow_fns: &'a HashSet<String>,
     file_fns: &'a HashSet<String>,
     path_aware: bool,
+    path_aliases: &'a HashSet<String>,
+}
+
+const PATH_NAMING_CRATES: &[&str] = &["fs_err", "walkdir"];
+
+/// Whether the code (not comments or strings) names `fs_err`/`walkdir`, and any `use .. as alias` for them.
+fn path_naming_crates(root: Node, source: &str) -> (bool, HashSet<String>) {
+    let mut found = false;
+    let mut aliases = HashSet::new();
+    walk_preorder(root, &mut |n| {
+        let kind = n.kind();
+        if matches!(
+            kind,
+            "use_declaration" | "scoped_identifier" | "scoped_type_identifier"
+        ) {
+            let t = text(n, source);
+            let hit = PATH_NAMING_CRATES.iter().any(|c| {
+                t.split(|ch: char| !(ch.is_alphanumeric() || ch == '_'))
+                    .any(|w| w == *c)
+            });
+            if hit {
+                found = true;
+                if kind == "use_declaration" {
+                    let words: Vec<&str> = t
+                        .split(|ch: char| !(ch.is_alphanumeric() || ch == '_'))
+                        .filter(|w| !w.is_empty())
+                        .collect();
+                    for pair in words.windows(2) {
+                        if pair[0] == "as" {
+                            aliases.insert(pair[1].to_string());
+                        }
+                    }
+                }
+            }
+        }
+        true
+    });
+    (found, aliases)
 }
 
 fn check_try(node: Node, source: &str, imports_result: bool, known: &Known) -> Option<Finding> {
@@ -274,6 +344,13 @@ fn is_project_or_path_aware_call(operand: Node, func: Node, source: &str, known:
     if text.contains("stdin()") {
         return true;
     }
+    if known
+        .path_aliases
+        .iter()
+        .any(|a| text.starts_with(&format!("{a}::")))
+    {
+        return true;
+    }
     if known.path_aware && !text.starts_with("std::") && (is_method || !text.contains("::")) {
         return true;
     }
@@ -321,6 +398,12 @@ fn is_foreign_fallible(operand: Node, source: &str) -> bool {
     else {
         return false;
     };
+    // `x.parse::<T>()`: look through the turbofish to the method.
+    let func = if func.kind() == "generic_function" {
+        func.child_by_field_name("function").unwrap_or(func)
+    } else {
+        func
+    };
     let callee = text(func, source);
     let last = callee_last_segment(callee);
     let foreign_path = [
@@ -340,11 +423,12 @@ fn is_foreign_fallible(operand: Node, source: &str) -> bool {
         && (!is_method || plausible_std_method(operand, func, last, source));
     // Failing to write to the terminal needs no "while doing X" context.
     let to_terminal = is_method && {
-        let recv = callee.to_ascii_lowercase();
-        recv.contains("stdout") || recv.contains("stderr")
+        callee
+            .to_ascii_lowercase()
+            .split(|c: char| !c.is_alphanumeric())
+            .any(|w| TERMINAL_WORDS.contains(&w))
     };
-    let no_operand = NO_OPERAND_CALLS.contains(&last)
-        && (callee.starts_with("serde_json::") || last.starts_with("current_"));
+    let no_operand = has_no_operand(last);
     (known_name || foreign_path) && !to_terminal && !no_operand
 }
 
@@ -357,6 +441,14 @@ fn plausible_std_method(call: Node, func: Node, name: &str, source: &str) -> boo
         && !text(func, source).to_ascii_lowercase().contains("thread")
     {
         return false;
+    }
+    if name == "parse" && !text(func, source).is_empty() {
+        let t = text(call, source);
+        let primitive = t
+            .split_once("parse::<")
+            .and_then(|(_, r)| r.split_once('>'))
+            .is_some_and(|(ty, _)| PRIMITIVE_TYPES.contains(&ty.trim()));
+        return primitive;
     }
     if !NEEDS_IO_RECEIVER.contains(&name) {
         return true;
@@ -441,7 +533,7 @@ mod tests {
     fn same_named_project_paths_and_terminal_writes_are_not_flagged() {
         assert!(run("fn f() -> anyhow::Result<()> { index::read(&a)?; stdout.write_all(b\"x\")?; Ok(()) }").is_empty());
         assert_eq!(
-            run("fn f() -> anyhow::Result<()> { out.write_all(b\"x\")?; Ok(()) }").len(),
+            run("fn f() -> anyhow::Result<()> { file.write_all(b\"x\")?; Ok(()) }").len(),
             1
         );
     }
@@ -552,7 +644,7 @@ mod tests {
             "child.wait()?;",
             "cmd.output()?;",
             "listener.accept()?;",
-            "s.parse()?;",
+            "s.parse::<u32>()?;",
         ] {
             assert_eq!(run(&wrap(hit)).len(), 1, "{hit}");
         }
@@ -566,5 +658,67 @@ mod tests {
         ] {
             assert!(run(&wrap(miss)).is_empty(), "{miss}");
         }
+    }
+
+    #[test]
+    fn std_named_methods_on_unknown_receivers_are_project_code() {
+        for miss in [
+            "tx.remove_file(p)?;",
+            "self.fs.remove_dir(p)?;".replace("self.fs", "tx").as_str(),
+            "tx.create_dir_all(p)?;",
+            "lock.read()?;",
+            "lock.write_all(b)?;",
+            "name.parse()?;",
+            "name.parse::<Version>()?;",
+            "x.try_into()?;",
+            "socket.flush()?;",
+        ] {
+            assert!(run(&wrap(miss)).is_empty(), "{miss}");
+        }
+        for hit in [
+            "file.write_all(b)?;",
+            "std::fs::remove_file(p)?;",
+            "path.try_into()?;",
+            "reader.read_to_string(&mut s)?;",
+        ] {
+            assert_eq!(run(&wrap(hit)).len(), 1, "{hit}");
+        }
+    }
+
+    #[test]
+    fn any_in_memory_serialisation_and_terminal_receivers_are_silent() {
+        for miss in [
+            "toml::to_string(&v)?;",
+            "toml::to_string_pretty(&v)?;",
+            "serde_yaml::to_string(&v)?;",
+            "serde_json::to_string(&v)?;",
+            "tty.write_all(b)?;",
+            "self.term.write_all(b)?;",
+            "terminal.flush()?;",
+        ] {
+            assert!(run(&wrap(miss)).is_empty(), "{miss}");
+        }
+        assert_eq!(run(&wrap("serde_json::to_writer(f, &v)?;")).len(), 1);
+    }
+
+    #[test]
+    fn path_naming_crates_are_detected_in_code_only() {
+        let body = "fn f() -> anyhow::Result<()> { file.read_to_string(&mut s)?; Ok(()) }";
+        for quiet in [
+            format!("use fs_err::File;\n{body}"),
+            format!("use walkdir::WalkDir;\n{body}"),
+            format!("use fs_err as fs;\n{body}"),
+        ] {
+            assert!(run(&quiet).is_empty(), "{quiet}");
+        }
+        for loud in [
+            format!("// we do not use fs_err here\n{body}"),
+            format!("const DOC: &str = \"walkdir\";\n{body}"),
+        ] {
+            assert_eq!(run(&loud).len(), 1, "{loud}");
+        }
+        let aliased =
+            "use fs_err as fs;\nfn f() -> anyhow::Result<()> { fs::read(\"x\")?; Ok(()) }";
+        assert!(run(aliased).is_empty());
     }
 }
