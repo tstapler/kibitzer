@@ -54,7 +54,7 @@ The full scope is in scope. No row of the gap table is deferred by this document
 
 ## 5. Constraints (from `CLAUDE.md` and prior decisions)
 
-1. A new per-file checker that needs no repo-specific setup goes in `config::default_checks()` as part of landing it, or is registered opt-in with the measured reason (`CLAUDE.md` "Default check catalog"; ADR-006). This project takes the opt-in branch for every new per-language name and flips to default only through its corpus task, because the owner's promotion rule (section 3) requires the evidence first.
+1. A new per-file checker that needs no repo-specific setup goes in `config::default_checks()` as part of landing it, or is registered opt-in with the measured reason (ADR-006). `CLAUDE.md` "Default check catalog" says a new per-file checker lands in `default_checks()`; this project departs from that for new per-language names, registering them opt-in and flipping to default only through the corpus task, on the basis of the owner's promotion rule (section 3), ADR-006 and the opt-in machinery in plan Task T0.3f.
 2. Every functional change needs a backtest, not only unit tests (`CLAUDE.md` "Backtest every functional change"). A pure extraction that is behavior-identical still needs the before/after diff against a baseline worktree.
 3. A `Checker` has one `language()` (`src/checker.rs`, ADR-001 of the Rust project). The extraction keeps one registered name per (family, language); it does not widen a Go checker to other grammars.
 4. Release is `cargo-dist` on a pushed tag, owned by the owner (`CLAUDE.md` "Cutting a release"). The plan does not tag or release.
@@ -79,3 +79,4 @@ These are decisions only the owner can make; the plan proceeds on the stated def
 6. **Q6 dynamic-language scope.** For JavaScript and untyped Python, checks that need static types (`primitive-obsession`, `isp-fat-interface`) are `N` or `E` in the table. Stated as the plan's position, overridable.
 7. **Q7 guard naming.** Keep `rust_parity.rs` as is and add `language_parity.rs` (plan default), or fold Rust into the new table.
 8. **Q8 PR #289 sequencing.** Should the rule-language decision happen before the Tier 3 model-check work (which is where its fact schema would matter most)?
+9. **Q9 promotion sample size.** Rust ADR-006 requires a pooled n of at least 30 from at least 2 repos that produced findings; the owner waived the 30-finding bar on 2026-12-24 (repo false-positive docs). Does the two-repo requirement still apply? Plan default: report per-repo, do not block on it.

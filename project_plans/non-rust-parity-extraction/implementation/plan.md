@@ -17,7 +17,7 @@ Plan only. Nothing here is built until the owner approves it. Task IDs are `T<ep
 - **Rows** are check families: the non-Rust-only and Go-origin rows of `docs/rust-parity.md` ("Default checks", "Non-default checks", "Features"), grouped by what a language would have to supply, plus the language-neutral families that already cover every language.
 - **Per-file cells** (rows 1 to 23) come from the registry: `kibitzer check list` from a debug build of `a7c8705` (`CARGO_TARGET_DIR` under `~/.cache/kibitzer-wave/extraction/`), the `(language: X, ... state: on|off)` field of each line, saved and parsed by a script. Whole-repo and model checks (rows 24 to 44) come from reading each checker's language gate plus the extractor capability functions (section 2.2). Model-check cells are therefore **INFERRED from source, not from a run**; each model-check cell is confirmed with a one-file fixture in Task T0.3g before any port is scheduled, and the table is corrected where the fixture disagrees.
 - **Columns**: Go, TypeScript (TypeScript and TSX share a grammar family; each registers its own names, so one column covers both), JavaScript, Python, Java, Kotlin. Rust is done (`docs/rust-parity.md`). Bash is excluded: it has `syntax-rules-bash`, `comment-quality-bash`, `bash-file-size` and `duplicate-code` and no types or error idiom, so every other family is `N` (open question Q3).
-- **Cell codes**: `D` default on; `O` registered, off by default; `G` a port of an existing Go or Rust check whose idiom exists in that language and is not built (for rows 26 and 36 to 42 the extractor change is itself the port: it makes a default-on whole-repo check fire on the language, so it ships gated off, ADR-001 point 5, and the evidence task lifts the gate; the filter-lifting ports of rows 24, 34, 35, 38 and 40 likewise ship excluded or under a new opt-in name); `E` an analogue of an existing check that needs an evidence gate before anyone builds it (`docs/check-ideas.md` bar); `N` proposed not applicable (reason recorded in the guard; owner may overrule).
+- **Cell codes**: `D` default on; `O` registered, off by default; `G` a port of an existing Go or Rust check whose idiom exists in that language and is not built (for rows 26 and 36 to 42 the extractor change is itself the port, and the field-data tasks T3.2b-e feed rows 38 and 40: it makes a default-on whole-repo check fire on the language, so it ships gated off, ADR-001 point 5, and the evidence task lifts the gate; the filter-lifting ports of rows 24, 34, 35, 38 and 40 likewise ship excluded or under a new opt-in name); `E` an analogue of an existing check that needs an evidence gate before anyone builds it (`docs/check-ideas.md` bar); `N` proposed not applicable (reason recorded in the guard; owner may overrule).
 
 ### 1.2 The table
 
@@ -138,7 +138,7 @@ This is the scattered state the capability table (Story 0.1) centralizes. `Y` me
 - **Guard** (ADR-002): `language_parity.rs`, family by language, `Language::ALL` iteration, `EvidenceGate` rows that expire.
 - **Names**: one per language in the family's existing prefix or suffix style (ADR-001 point 4). An `N` cell registers nothing; it is a guard row with a reason.
 - **Backtest-first**: no new checker lands before its corpus run (`CLAUDE.md`).
-- **Ship opt-in until evidence**: every new per-language check name is registered opt-in (or excluded by scope) and only its corpus task flips it to default under section 6.3. `CLAUDE.md` allows a new checker in `default_checks()` at landing or opt-in with a measured reason; the owner's evidence rule makes opt-in the plan's default for every spec task, so a worker never adds a new name to `default_checks()` in a spec PR. An all-negative scope such as `!**/*.py` works (`glob::matches_scope`) but must also list `.pyi`, `.jsx`, `.mjs` and `.cjs` explicitly where they apply.
+- **Ship opt-in until evidence**: every new per-language check name is registered opt-in (or excluded by scope) and only its corpus task flips it to default under section 6.3. `CLAUDE.md` says a new per-file checker goes in `default_checks()` as part of landing it; this plan departs from that for new per-language names on the basis of the owner's promotion rule (section 6.3, 2026-12-24), ADR-006 and the opt-in machinery of T0.3f, so a worker never adds a new name to `default_checks()` in a spec PR. An all-negative scope such as `!**/*.py` works (`glob::matches_scope`) but must also list `.pyi`, `.jsx`, `.mjs` and `.cjs` explicitly where they apply.
 
 ---
 
@@ -218,7 +218,7 @@ Pattern per story: **a** extract the core from Go (and fold the Rust copy in) wi
 | T1.2a | Extract `ComplexitySpec` from `checkers/complexity.rs` (400 lines; Go) and re-point `file-complexity-rust` (reads `rules.rs` `nesting_kinds`) at it; empty registry diff (run with `--repos` from the Go preset; the default corpus has no Go) | `complexity.rs`, `rules.rs` | M | T0.3a, T0.4a |
 | T1.2b | `file-complexity-typescript`, `-javascript`, `-python` specs from each language's `LangRuleConfig` kinds; registered opt-in until its corpus task flips it | 3 spec files | S | T1.2a |
 | T1.2c | `file-complexity-java`, `-kotlin` specs; registered opt-in until its corpus task flips it | 2 spec files | S | T1.2a |
-| T1.2d | Corpus run, independent label, rows, FP doc (note issue #274 asks for per-function cyclomatic/cognitive complexity; align wording, do not widen scope); flips opt-in to default only if the promotion rule (section 6.3) passes | docs | M | T1.2b-c, T0.3b |
+| T1.2d | Corpus run, independent label, rows, FP doc (note issue #274 asks for per-function cyclomatic/cognitive complexity; align wording, do not widen scope); flips opt-in to default only if the promotion rule (section 6.3) passes | docs | M | T1.2b-c, T0.3b, T0.5a |
 
 #### Story 1.3 `primitive-obsession`
 
@@ -226,7 +226,7 @@ Pattern per story: **a** extract the core from Go (and fold the Rust copy in) wi
 |---|---|---|---|---|
 | T1.3a | Extract `PrimitiveSpec` (struct/field/parameter kinds and primitive type names) from `primitive_obsession.rs` and `primitive_obsession_rust.rs`; empty-diff gate with `--repos` from the Go preset | both files + core | S | T0.3a, T0.4a |
 | T1.3b | `primitive-obsession-typescript`, `-java`, `-kotlin` specs (JavaScript is `N`; Python waits on gate T4.1b); registered opt-in until its corpus task flips it | 3 spec files | M | T1.3a |
-| T1.3c | Corpus run, independent label, rows, FP doc; flips opt-in to default only if the promotion rule (section 6.3) passes | docs | M | T1.3b, T0.3b |
+| T1.3c | Corpus run, independent label, rows, FP doc; flips opt-in to default only if the promotion rule (section 6.3) passes | docs | M | T1.3b, T0.3b, T0.5a |
 
 #### Story 1.4 `bulk-fetch-linear-scan`
 
@@ -234,7 +234,7 @@ Pattern per story: **a** extract the core from Go (and fold the Rust copy in) wi
 |---|---|---|---|---|
 | T1.4a | Extract `BulkFetchSpec` (list-call name prefixes, find/position shapes, loop kinds) from `go_bulk_fetch_linear_scan.rs` and `bulk_fetch_linear_scan_rust.rs`; empty-diff gate with `--repos` from the Go preset | both + core | M | T0.3a, T0.4a |
 | T1.4b | Specs for TypeScript, JavaScript, Python, Java, Kotlin; registered opt-in until its corpus task flips it | 5 spec files (2 PRs) | M | T1.4a |
-| T1.4c | Corpus run, independent label, rows, FP doc; flips opt-in to default only if the promotion rule (section 6.3) passes | docs | M | T1.4b, T0.3b |
+| T1.4c | Corpus run, independent label, rows, FP doc; flips opt-in to default only if the promotion rule (section 6.3) passes | docs | M | T1.4b, T0.3b, T0.5a |
 
 #### Story 1.5 `syntax-rules` conditional smells (`consolidate-conditional`, `remove-control-flag`)
 
@@ -242,7 +242,7 @@ Pattern per story: **a** extract the core from Go (and fold the Rust copy in) wi
 |---|---|---|---|---|
 | T1.5a | Turn `rules/conditional_smells.rs` `walk_go_conditional_smells` into a spec-driven walk; the `self.lang == Language::Go` gate (`rules.rs:1655`) stays until T1.5b; empty diff (run with `--repos` from the Go preset; the default corpus has no Go) | `conditional_smells.rs`, `rules.rs` | M | T0.3a, T0.4a |
 | T1.5b | Specs for the five languages; lift the gate behind a per-language flag, default off | `rules.rs`, specs | M | T1.5a |
-| T1.5c | Corpus run, independent label, per-rule default-or-off decision per language; flips opt-in to default only if the promotion rule (section 6.3) passes | docs | M | T1.5b, T0.3b |
+| T1.5c | Corpus run, independent label, per-rule default-or-off decision per language; flips opt-in to default only if the promotion rule (section 6.3) passes | docs | M | T1.5b, T0.3b, T0.5a |
 
 #### Story 1.6 `test-no-assertion` for TypeScript, JavaScript, Java
 
@@ -250,7 +250,7 @@ Pattern per story: **a** extract the core from Go (and fold the Rust copy in) wi
 |---|---|---|---|---|
 | T1.6a | Add TypeScript, JavaScript to `SUPPORTED` using `test_code/ts.rs`; register `test-no-assertion-typescript`, `-javascript`; fixtures; registered opt-in until its corpus task flips it | `test_no_assertion.rs`, `config.rs` | S | T0.1b |
 | T1.6b | Same for Java via `test_code/java.rs` (`@Test`, JUnit, AssertJ vocabulary); registered opt-in until its corpus task flips it | same | S | T0.1b |
-| T1.6c | Corpus run per language, independent label under the owner's 2026-12-24 rule (not the old G1 gate), rows; flips opt-in to default only if the promotion rule (section 6.3) passes | docs | M | T1.6a-b, T0.3b |
+| T1.6c | Corpus run per language, independent label under the owner's 2026-12-24 rule (not the old G1 gate), rows; flips opt-in to default only if the promotion rule (section 6.3) passes | docs | M | T1.6a-b, T0.3b, T0.5a |
 
 #### Story 1.7 `api-compat` Java and Kotlin
 
@@ -259,7 +259,7 @@ Pattern per story: **a** extract the core from Go (and fold the Rust copy in) wi
 | T1.7d | Decouple `api_compat::supports(lang)` from default registration: the test `default_checks_register_api_compat_for_every_supported_language_as_advisory` (`config.rs:2032`) forces a default entry for every supported language, so first allow a supported-but-opt-in state | `config.rs`, `api_compat/mod.rs`, `checkers/api_compat.rs` (the hard-coded six-entry spec array filtered by `supports()`, `:143-155`), `api_compat/tests.rs` (`every_language_decides_on_api_compat_coverage`, `:75-83`, fails if `supports(Java)` flips before the registry gains Java and Kotlin entries), `daemon.rs:291` (cache key) | M | T0.1b |
 | T1.7a | Java public-symbol extraction (access modifiers); registered opt-in | `api_compat/` | M | T1.7d, T0.3f |
 | T1.7b | Kotlin public-symbol extraction (default-public visibility); registered opt-in | `api_compat/` | M | T1.7d, T0.3f |
-| T1.7c | Full evidence rule for Java and Kotlin: `scripts/api-compat-backtest.sh` on cassandra, spring, ktor, nowinandroid, every finding triaged, Wilson bound, independent labeler, rows; promotion to default only if it passes | docs | M | T1.7a-b, T0.3b |
+| T1.7c | Full evidence rule for Java and Kotlin: `scripts/api-compat-backtest.sh` on cassandra, spring, ktor, nowinandroid, every finding triaged, Wilson bound, independent labeler, rows; promotion to default only if it passes | docs | M | T1.7a-b, T0.3b, T0.5a |
 
 ### Epic 2: Tier 2 Idiom core (error-handling family)
 
@@ -279,7 +279,7 @@ Pattern per story: **a** extract the core from Go (and fold the Rust copy in) wi
 | T2.1a | TypeScript and JavaScript recognizer (empty `catch`, `.catch(() => {})`, unhandled floating promise excluded); registered opt-in until its corpus task flips it | 2 files | S | T2.0b |
 | T2.1b | Python recognizer (bare `except: pass`, `except Exception: pass`, `contextlib.suppress` allow-list); registered opt-in until its corpus task flips it | file | S | T2.0b |
 | T2.1c | Kotlin recognizer (empty `catch`, `runCatching` result dropped); registered opt-in until its corpus task flips it | file | S | T2.0b |
-| T2.1d | Corpus run per language, independent label, rows; the Java trio stayed opt-in at the 40% bar, so these stay opt-in unless the promotion rule (section 6.3) passes | docs | M | T2.1a-c, T0.3b |
+| T2.1d | Corpus run per language, independent label, rows; the Java trio stayed opt-in at the 40% bar, so these stay opt-in unless the promotion rule (section 6.3) passes | docs | M | T2.1a-c, T0.3b, T0.5a |
 
 #### Story 2.2 `error-context`
 
@@ -288,7 +288,7 @@ Pattern per story: **a** extract the core from Go (and fold the Rust copy in) wi
 | T2.2a | TypeScript, JavaScript (`throw e` or `return Promise.reject(e)` without wrapping or `cause`); registered opt-in until its corpus task flips it | 2 files | S | T2.0c |
 | T2.2b | Python (`raise` without `from`, `raise X(str(e))`); registered opt-in until its corpus task flips it | file | S | T2.0c |
 | T2.2c | Kotlin (`throw e` in `catch` without cause); registered opt-in until its corpus task flips it | file | S | T2.0c |
-| T2.2d | Corpus run, independent label, rows; flips opt-in to default only if the promotion rule (section 6.3) passes | docs | M | T2.2a-c, T0.3b |
+| T2.2d | Corpus run, independent label, rows; flips opt-in to default only if the promotion rule (section 6.3) passes | docs | M | T2.2a-c, T0.3b, T0.5a |
 
 #### Story 2.3 `lost-exception-cause`
 
@@ -297,7 +297,7 @@ Pattern per story: **a** extract the core from Go (and fold the Rust copy in) wi
 | T2.3a | TypeScript, JavaScript recognizer; registered opt-in until its corpus task flips it | 2 files | S | T2.0d |
 | T2.3b | Python recognizer; registered opt-in until its corpus task flips it | file | S | T2.0d |
 | T2.3c | Kotlin recognizer; registered opt-in until its corpus task flips it | file | S | T2.0d |
-| T2.3d | Corpus run, independent label, rows; flips opt-in to default only if the promotion rule (section 6.3) passes | docs | M | T2.3a-c, T0.3b |
+| T2.3d | Corpus run, independent label, rows; flips opt-in to default only if the promotion rule (section 6.3) passes | docs | M | T2.3a-c, T0.3b, T0.5a |
 
 ### Epic 3: Tier 3 extractor data and model checks
 
@@ -314,17 +314,17 @@ Pattern per story: **a** extract the core from Go (and fold the Rust copy in) wi
 |---|---|---|---|---|
 | T3.1a | `extract_params` arms for JavaScript and Python (positional, defaults, `*args`/`**kwargs`, destructuring placeholders per the Rust `<pattern#N>` precedent); ships with `parameter-object` excluded for those languages (default-on whole-repo check, `config.rs:1317`) | `symbol_extract.rs` | S | T0.1b |
 | T3.1b | Arms for Java and Kotlin; same exclusion | `symbol_extract.rs` | S | T0.1b |
-| T3.1c | `parameter-object` corpus run for the four languages, independent label, rows; lifts the exclusion per language that passes | docs | M | T3.1a-b, T0.3b, T3.0a |
+| T3.1c | `parameter-object` corpus run for the four languages, independent label, rows; lifts the exclusion per language that passes | docs | M | T3.1a-b, T0.3b, T3.0a, T0.5a |
 
 #### Story 3.2 Field data (spike-gated, as Rust Story 7.3)
 
 | ID | Task | Files | Class | After |
 |---|---|---|---|---|
 | T3.2a | Spike: hand-check 30 methods per language for the field-access recall (bar 80%) and precision (bar 90%) used in `docs/rust-parity.md` (Story 7.3 gate); report GO or NO-GO per language | spike report | M | T0.1b |
-| T3.2b | (runs on T3.2a GO for TS/JS) TypeScript and JavaScript struct fields and `this.x` accesses (`rust_fields.rs` is the structural precedent) | extractor | M* | T3.2a |
-| T3.2c | (runs on T3.2a GO for Python) Python `self.x` accesses and class attributes | extractor | M* | T3.2a |
-| T3.2d | (runs on T3.2a GO for Java/Kotlin) Java and Kotlin (`this.x`, implicit field reads, Kotlin properties) | extractor | M* | T3.2a |
-| T3.2e | `ArchModel` schema addition, cache-schema stamp discards a stale model (tested), `arch_export` output | `arch_model.rs`, `cache.rs`, `arch_export.rs` | S* | T3.2b |
+| T3.2b | (runs on T3.2a GO for TS/JS) TypeScript and JavaScript struct fields and `this.x` accesses (`rust_fields.rs` is the structural precedent); field data feeds the default-on whole-repo `pull-up-field` and `push-down-field` (`config.rs:1135,1138`, no language filter; they read `struct_field_types`, `struct_field_names`, `field_accesses`), so this task ships with both excluded for the new languages by an all-negative scope listing every extension (`.pyi`, `.jsx`, `.mjs`, `.cjs` where they apply); T3.6c lifts it. It may also change `remove-subclass` for TS/JS (default; its condition "no field read by any method" is vacuously true without field accesses; INFERRED from `docs/hierarchy-cleanup-checks.md`), so the registry diff is expected to list it | extractor | M* | T3.2a |
+| T3.2c | (runs on T3.2a GO for Python) Python `self.x` accesses and class attributes; field data feeds the default-on whole-repo `pull-up-field` and `push-down-field` (`config.rs:1135,1138`, no language filter; they read `struct_field_types`, `struct_field_names`, `field_accesses`), so this task ships with both excluded for the new languages by an all-negative scope listing every extension (`.pyi`, `.jsx`, `.mjs`, `.cjs` where they apply); T3.6c lifts it. It may also change `remove-subclass` for TS/JS (default; its condition "no field read by any method" is vacuously true without field accesses; INFERRED from `docs/hierarchy-cleanup-checks.md`), so the registry diff is expected to list it | extractor | M* | T3.2a |
+| T3.2d | (runs on T3.2a GO for Java/Kotlin) Java and Kotlin (`this.x`, implicit field reads, Kotlin properties); field data feeds the default-on whole-repo `pull-up-field` and `push-down-field` (`config.rs:1135,1138`, no language filter; they read `struct_field_types`, `struct_field_names`, `field_accesses`), so this task ships with both excluded for the new languages by an all-negative scope listing every extension (`.pyi`, `.jsx`, `.mjs`, `.cjs` where they apply); T3.6c lifts it. It may also change `remove-subclass` for TS/JS (default; its condition "no field read by any method" is vacuously true without field accesses; INFERRED from `docs/hierarchy-cleanup-checks.md`), so the registry diff is expected to list it | extractor | M* | T3.2a |
+| T3.2e | `ArchModel` schema addition, cache-schema stamp discards a stale model (tested), `arch_export` output; ships with the same exclusion | `arch_model.rs`, `cache.rs`, `arch_export.rs` | S* | T3.2b |
 
 #### Story 3.3 Call edges (spike-gated, as Rust ADR-004)
 
@@ -364,23 +364,23 @@ Each port removes the `go`/`rs` filter in favor of the capability gate and adds 
 |---|---|---|---|---|
 | T3.6a | `feature-envy` for TS/JS/Py/Java/Kt | 27 | M* | T3.5b-e |
 | T3.6b | `god-class` | 28 | M* | T3.5b-e |
-| T3.6c | `extract-superclass`, `pull-up-field`, `push-down-field` (field data); the three are default whole-repo entries (`config.rs:1135,1138,1141`, `extract_superclass.rs:122,139` filter on `go`/`rs`), so each ships with the new languages excluded by scope and the evidence task lifts it | 35, 38, 40 | M* | T3.2b-d, T3.0a |
+| T3.6c | `extract-superclass`, `pull-up-field`, `push-down-field` (field data); the three are default whole-repo entries (`config.rs:1135,1138,1141`, `extract_superclass.rs:122,139` filter on `go`/`rs`), so each ships with the new languages excluded by scope and the evidence task lifts it; for `pull-up-field` and `push-down-field` this task lifts the exclusion installed by T3.2b-d | 35, 38, 40 | M* | T3.2b-d, T3.0a |
 | T3.6d | `isp-fat-interface` (TS, Java, Kotlin; JavaScript `N`, Python `E`) | 30 | M* | T3.5b, d, e, T3.3d-e |
 | T3.6e | `remove-setting-method`, `go-encapsulate-variable`; `go-encapsulate-variable` is a default whole-repo check (`config.rs:1238`, `encapsulate_variable.rs:110`), so it ships with the new languages excluded and the evidence task lifts it | 33, 34 | M* | T3.2b-d, T3.0a |
 | T3.6f | `remove-middle-man`, `single-call-site-delegation`, `unreferenced-private-symbol` for Python, Java, Kotlin | 31, 32, 43 | M* | T3.3c-e, T3.0a |
 | T3.6g | Java and Kotlin hierarchy checks (`is_constant_return`, the `.java`/`.kt` skips in `collapse-hierarchy`, `push-down-method`); evidence, then lifts the exclusion | 39, 41, 42 | M* | T3.3d-e, T3.0a |
 | T3.6h | Python hierarchy checks (`pull-up-method`, `pull-up-constructor-body`, `remove-subclass`, `collapse-hierarchy`, `push-down-method`); evidence, then lifts the Python exclusion | 36, 37, 39, 41, 42 | M* | T3.4a, T3.3c, T3.0a |
 | T3.6i | Package-size for TS/JS/Py/Java/Kt over the import-graph package key, as new opt-in names `package-size-<lang>` (the `package-size-rust` precedent), because `go-package-size` is a default whole-repo check pinned to `.go` (`config.rs:1310`, `architecture_checks.rs:349`, test `package_size_ignores_non_go_files`) and extending it would report on five languages at merge | 24 | M | T0.1b |
-| T3.6j | Package-size corpus run, independent label, rows (row 24) | 24 | M | T3.6i, T0.3b |
+| T3.6j | Package-size corpus run, independent label, rows (row 24) | 24 | M | T3.6i, T0.3b, T0.5a |
 
 #### Story 3.7 Backtest and label (one per language group)
 
 | ID | Task | Files | Class | After |
 |---|---|---|---|---|
-| T3.7a | Go-arm model checks on non-Go corpora: registry diff gate, expected-diff file, triage store; lifts only the gates that earlier tasks installed (ADR-001 point 5), for the rows it covers | docs | M* | T3.6a-b, T0.3b |
-| T3.7b | JVM group (cassandra, spring, ktor, nowinandroid) | docs | M* | T3.6a-h, T3.6i, T3.1c |
-| T3.7c | Python group (django, home-assistant) | docs | M* | T3.6a-h, T3.6i, T3.1c |
-| T3.7d | TS/JS group (vscode, angular, deno) | docs | M* | T3.6a-h, T3.6i, T3.1c |
+| T3.7a | Go-arm model checks on non-Go corpora: registry diff gate, expected-diff file, triage store; lifts only the gates that earlier tasks installed (ADR-001 point 5), for the rows it covers | docs | M* | T3.6a-b, T0.3b, T0.5a |
+| T3.7b | JVM group (cassandra, spring, ktor, nowinandroid) | docs | M* | T3.6a-h, T3.6i, T3.1c, T0.5a |
+| T3.7c | Python group (django, home-assistant) | docs | M* | T3.6a-h, T3.6i, T3.1c, T0.5a |
+| T3.7d | TS/JS group (vscode, angular, deno) | docs | M* | T3.6a-h, T3.6i, T3.1c, T0.5a |
 
 ### Epic 4: Evidence-gated analogues (`E` cells)
 
@@ -452,7 +452,7 @@ flowchart TD
     E17[1.7 api-compat Java/Kotlin]
     S32[3.2a field spike]
     S33[3.3a/b call spike]
-    G41[4.1 evidence gates]
+    G41[4.1a, c-f evidence gates]
   end
   T03 --> W1
   T04 --> W1
@@ -464,14 +464,18 @@ flowchart TD
     P34[3.4 Python type relations]
     P32[3.2b-e field data - on GO]
     P33[3.3c-f call edges - on GO]
+    G41b[4.1b Python primitive gate]
   end
   W2 --> W3
   subgraph W3[Wave 3 model checks]
     A35[3.5 local-type adapters]
     P36[3.6 ports]
     B37[3.7 model backtests]
+    G41gh[4.1g, 4.1h gates]
   end
   G41 --> W4
+  G41b --> W4
+  G41gh --> W4
   W3 --> W4[Wave 4 gated builds 4.2]
   W4 --> E5[Epic 5 close-out]
   W3 --> E5
@@ -485,7 +489,7 @@ flowchart TD
 | 3 | Local-type adapters, ports, model backtests | T3.5 before T3.6a, b, d; T3.2/T3.3 GO before their ports |
 | 4 | Gated builds that passed their gate | Gate results |
 
-Critical path in agent waves: T0.1a, T0.3a, T1.1a, T1.1b, T1.1c-e, T1.1f (the longest Tier 1 chain, six dependent runs); for Tier 3, T0.1a, T0.1b, T3.2a, T3.2b, T3.5b, T3.6a, T3.7b (seven dependent runs; T3.5a depends on T3.0a, not on T3.2, so the chain through T3.0a is equally long: T0.1a, T0.1b, T3.0a, T3.5a, T3.5b, T3.6a, T3.7b). The calendar is set by the blockers in section 9, not by these chains.
+Critical path in agent waves: T0.1a, T0.3a, T1.1a, T1.1b, T1.1c-e, T1.1f (the longest Tier 1 chain, six dependent runs); for Tier 3, T0.1a, T0.1b, T3.2a, T3.2b, T3.5b, T3.6a, T3.7b (seven dependent runs, and T4.2j has depth seven too: T0.1a, T0.1b, T3.0a, T3.5a, T3.5c, T4.1h, T4.2j; T3.5a depends on T3.0a, not on T3.2, so the chain through T3.0a is equally long: T0.1a, T0.1b, T3.0a, T3.5a, T3.5b, T3.6a, T3.7b). The calendar is set by the blockers in section 9, not by these chains.
 
 ---
 
@@ -516,6 +520,8 @@ Corpus presets (all in `docs/backtest-repos.md`): Go kubernetes, prometheus; Pyt
 ### 6.3 Promotion rule (owner, 2026-12-24)
 
 A check goes default-on only if hand-built examples behave, every corpus finding is triaged, the Wilson 95% upper bound is at most 40%, and a fresh independent labeler confirms. The error-idiom and dynamic-language checks are expected to start `O` (the Java trio and `sentinel-return-typescript`/`-python` did). A promotion flips the guard row from `OptIn` to `ScopeGlob`.
+
+Rust ADR-006 as written also requires a pooled n of at least 30 from at least 2 repos that produced findings. The repo's false-positive docs record the owner's 2026-12-24 waiver of the 30-finding bar (`docs/god-class-false-positives.md:22`, `docs/bulk-fetch-linear-scan-rust-false-positives.md:15`); they do not say whether the two-repo requirement still applies, so it is open question Q9 and the corpus tasks report findings per repo in the meantime.
 
 ---
 
@@ -608,7 +614,7 @@ Both scenarios land in the XL band, which is larger than a single feature reques
 
 | Blocker | Owner | Affects |
 |---|---|---|
-| Approval of this plan and answers to Q1 to Q8 | Owner | Everything; Q1 and Q8 before Wave 3, Q4 before T0.2b |
+| Approval of this plan and answers to Q1 to Q9 | Owner | Everything; Q1 and Q8 before Wave 3, Q4 before T0.2b |
 | Corpus clones and disk headroom for the language presets | Owner (machine) | T0.4a-b onward |
 | CI queue and review latency per PR | CI, reviewers | Every PR |
 | Independent labeler runs | Agent, scheduled after the corpus run | Every default-on candidate |
@@ -618,7 +624,7 @@ Duration is the critical path of waves plus the longest blocker chain; blockers,
 
 ### Open questions for the owner
 
-See `../requirements.md` section 7 (Q1 to Q8). Two bear directly on cost: Q4 (detector consolidation, T0.2b) and Q1/Q8 (rule-language sequencing).
+See `../requirements.md` section 7 (Q1 to Q9). Two bear directly on cost: Q4 (detector consolidation, T0.2b) and Q1/Q8 (rule-language sequencing).
 
 ---
 
