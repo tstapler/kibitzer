@@ -1590,7 +1590,7 @@ impl Checker for SyntaxRulesChecker {
         let kind = FileKind::classify(file, ctx.source);
         // Generated code (e.g. golex lexers: `return x; goto yystate0`) is dead by
         // construction and not editable, so `unreachable-code` skips it.
-        let go_template = self.lang == Language::Go && is_go_template_source(ctx.source);
+        let go_template = self.lang == Language::Go && is_go_template_source(tree.root_node(), src);
         if !kind.generated && !go_template {
             walk_blocks(tree.root_node(), &cfg, src, &mut findings);
         }
@@ -2020,8 +2020,13 @@ fn terminal_of(stmt: Node, cfg: &LangRuleConfig, src: &[u8]) -> Option<(&'static
 
 /// A Go text/template source (cockroach `*_tmpl.go`): `// {{if}}`/`// {{else}}` directives
 /// leave mutually exclusive branches side by side, e.g. two consecutive `return`s.
-fn is_go_template_source(src: &str) -> bool {
-    src.lines().any(|l| l.trim_start().starts_with("// {{"))
+fn is_go_template_source(root: Node, src: &[u8]) -> bool {
+    let mut found = false;
+    crate::tree_walk::walk_preorder(root, &mut |n| {
+        found |= n.kind() == "comment" && n.utf8_text(src).is_ok_and(|t| t.starts_with("// {{"));
+        !found
+    });
+    found
 }
 
 /// True for a Go `labeled_statement` whose label is the operand of some `goto` in the
@@ -2651,6 +2656,17 @@ mod tests {
         };
         assert_eq!(n(src), 0);
         assert_eq!(n(&src.replace("// {{", "// ")), 1);
+    }
+
+    #[test]
+    fn go_template_text_inside_a_raw_string_does_not_skip_the_file() {
+        let src =
+            "package m\nvar t = `\n// {{ .X }}\n`\nfunc f() {\n\treturn\n\tfmt.Println(1)\n}\n";
+        let n = check_full(Language::Go, tree_sitter_go::LANGUAGE.into(), src)
+            .iter()
+            .filter(|f| f.message.contains("[unreachable-code]"))
+            .count();
+        assert_eq!(n, 1);
     }
 
     #[test]
