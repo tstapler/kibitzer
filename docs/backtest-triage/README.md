@@ -196,7 +196,9 @@ The Wilson 95% interval for `k` false positives in `n`:
   and 5 fail); `--method wilson --max-fp 0.40 --min-n 30` is the ADR-006 ship rule above
   (two-sided Wilson 95%; ADR-006 also needs findings in at least 2 repos, which `gate` does not
   check). `needs_discussion` counts as a false positive by default (a borderline finding counts
-  against the check). Example on the stored 5.0.1 triage: `unreferenced-private-symbol` 25/32,
+  against the check). `gate` reads the store only, so a record whose finding no longer appears
+  (`run` reports these as STALE) still counts toward n; clear stale records before gating.
+  Example on the stored 5.0.1 triage: `unreferenced-private-symbol` 25/32,
   upper bound 89.3%, FAIL.
 - `run ... --fail-on-known-fp` is the regression check: exit 1 if a finding already triaged
   `false_positive` is still produced. A fixed false positive shows up as STALE; so does one whose line merely shifted (as NEW plus
