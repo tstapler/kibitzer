@@ -205,3 +205,19 @@ package set and can print an empty set. Not covered, and not widened by PR #248:
   in `affected.extra_bail_out_globs`.
 
 Treat an empty result as "skip" only when the diff cannot touch any of these.
+
+Changed in the round-4 fixes (PR #248):
+
+- A `testdata/` edit used to print an empty set (and `__ALL__` on `master`). It now names the package in the
+  directory above `testdata/` plus its importers: `go test` reads fixtures and golden files from that package, so
+  an empty set could skip real tests. A `testdata/` with no Go package above it, and `vendor/`, still print nothing.
+- Imports of an external test package (`package b_test` in `b/*_test.go`) used to be missing from the reverse graph
+  (the shared architecture graph leaves xtest files out on purpose, to avoid false cycles). `affected` now adds them
+  as edges from the directory's package. `go list -test` as oracle, 15 changed packages sampled per repo (seed 1;
+  zap 15, testify 10, gin 7, logrus 6, cobra 2, chi 2 that had a non-test file to touch): before, zap 13, testify 4 and
+  logrus 15 oracle-reachable packages were missing and 0 once xtest edges were excluded from the oracle; after, 0
+  missing in all six. Extras (chi 19, zap 49) are packages in nested modules, which `affected` lists and the
+  root-module oracle does not.
+- A sparse checkout that leaves a tracked `.go`/`.rs`/manifest file out of the working tree prints `__ALL__`.
+- Macro-built `include_str!` paths: `include_str ! (...)` and a `..` spread over `concat!` pieces are read; a path
+  assembled by `macro_rules!`, `env!`-only arguments, or `include!(concat!(env!("OUT_DIR"), ...))` (build output) is not.

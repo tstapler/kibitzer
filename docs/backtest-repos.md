@@ -229,6 +229,25 @@ non-merge commits at the stated head, `affected --base c~1`, `cmp` stdout. "Old"
 | `docker/cli` (`03a2fd4`, Go, no root `go.mod`) | 40 | 1 / 39 | 11 | 30 / 10 |
 | `tstapler/stapler-squad` (`420584566`, Go; master only) | 12 | n/a | 0 | 3 / 9 |
 
+Round-4 fixes (head `0fe7ff4`), compared per commit (stdout and exit code) against `master` `2b5751d`,
+`5ad00f6` (round 1) and `32924b8` (round 3), debug builds, `affected --base c~1` at each commit `c`:
+
+| Repo | Commits compared | `__ALL__` (master / 5ad00f6 / 32924b8 / new) | New differs from 32924b8 | New differs from 5ad00f6 |
+|---|---|---|---|---|
+| kibitzer (`2fccb27`, Rust) | 40 | 1 / 1 / 1 / 1 | 0 | 0 |
+| `BurntSushi/ripgrep` (`3fce3b5`) | 60 | 0 / 22 / 22 / 22 | 0 | 0 |
+| `docker/cli` (fresh `--depth 45` clone, `5f5cf10`) | 17 of 40 | 0 / 0 / 0 / 0 | 0 | 0 |
+| `go-git/go-git` (fresh `--depth 45` clone) | 8 of 40 | 1 / 1 / 1 / 1 | 6 (all add packages) | 6 |
+| `tstapler/stapler-squad` (`~/code`) | 6 of 12 | 1 / 1 / 1 / 1 | 0 | 0 |
+
+The runs were stopped early on a machine at load average 50+; the `docker/cli`, `go-git` and `stapler-squad`
+rows cover only the newest commits listed. No `__ALL__` count rose and no exit code changed. The 6 go-git
+differences are each a superset of the old output (the new build only adds packages, all reached through
+external-test imports; for `f391538` the `go list -test` reverse closure had 33 packages, none missing from
+the new output, which also lists the `_examples/` packages `go list` skips). The ripgrep output is
+byte-identical to `32924b8` on all 60 commits, so the earlier `cargo metadata` oracle result (24 non-bail-out
+commits matched, `fuzz` the only difference) is unchanged; the oracle itself was not re-run.
+
 Every difference is one of the earlier explained ones, so the round-2 changes did not move any corpus
 output: kibitzer `7f6208e` (fixture `go.mod` no longer fires the glob); ripgrep `fuzz` in the 3 commits
 (standalone crate), and the `cargo metadata --no-deps` reverse-closure oracle over the 46 Rust-touching

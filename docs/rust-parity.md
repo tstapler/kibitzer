@@ -799,7 +799,18 @@ import path; with neither, it prints `__ALL__`. `Cargo.toml` is read by a line s
 multi-line arrays, inline tables and strings, so a multi-line `package` rename is seen; a `name` it cannot read
 (escapes, a multi-line string) leaves the crate unnamed and prints `__ALL__`, never a blank line. The `git diff`
 that looks for `package` clause changes pins `--src-prefix=a/ --dst-prefix=b/ --no-ext-diff`, so `diff.noprefix`,
-`diff.mnemonicPrefix` and external diff drivers do not hide a change.
+`diff.mnemonicPrefix` and external diff drivers do not hide a change, `core.quotepath=false` keeps non-ASCII paths readable, the path is
+read from the header by length so `a b/z.go` is not cut at ` b/`, a header it cannot read (a path with a tab or quote) over-approximates
+to `__ALL__`, and the path list is batched under the OS argument limit, so a mass change cannot fail the call. Every `git` call goes
+through the scrubbed helper (`git_cmd::git_command`), which also drops `GIT_LITERAL_PATHSPECS`, `GIT_GLOB_PATHSPECS`,
+`GIT_NOGLOB_PATHSPECS` and `GIT_ICASE_PATHSPECS` (they change what `'*.go'` matches) next to `GIT_DIR`, `GIT_WORK_TREE` and the other
+repo-redirecting variables; a git failure after the base resolves prints `__ALL__` instead of exiting 1 with empty output.
+The `git grep` prefilter for `include*!`/`path = "..."` runs with `-a`, so a `.gitattributes` `-diff`/`binary` rule on `*.rs` cannot
+hide a reference; `include_str ! (...)` (whitespace before `!`) and a `..` split over `concat!` pieces are read, while a path built by
+another macro or a `macro_rules!` expansion is not (see `docs/affected-validation.md`). With `core.sparseCheckout` on and a tracked
+`.go`/`.rs`/manifest file left out of the working tree, it prints `__ALL__` (the graph is built from files on disk, so importers in
+excluded directories would be missing). Go: imports of an external test package (`package b_test` in `b/`) now make `b` depend on what
+they import; a changed file under `<dir>/testdata/` names the package in `<dir>` and its importers instead of printing an empty set.
 Gaps: module granularity inside a crate, `#[cfg]`/feature-gated dependencies (counted as
 always on), and path dependencies the lexical path normalisation cannot resolve (for example
 through a symlink). `[workspace.dependencies]` renames are modelled.
