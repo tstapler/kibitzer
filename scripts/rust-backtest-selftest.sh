@@ -178,6 +178,14 @@ print("model: Go symbols identical; Rust S.m params", hs["src::S.m"]["params"], 
 PY
 }
 
+test_sample_skips_non_findings() { # note:, hint: and indented explanation lines are not findings
+  local d=$WORK/sample-filter out=$WORK/sample-filter/out.txt
+  mkdir -p "$d"
+  printf '%s\n' '[advisory] /s/a.rs — chk: /s/a.rs:3: chk: msg' '  Likely fix: assert' 'note: Rust: 1 checks ran' 'hint: finding wrong?' '[kibitzer] trailer' >"$out"
+  bt_sample chk "$out" /s 1 50 "$d/sample.txt" 2>/dev/null
+  [ "$(cat "$d/sample.txt")" = "a.rs:3: chk: msg" ] && [ "$(bt_check_counts chk "$out")" = 1 ]
+}
+
 main() {
   local which=${1:-all}
   BIN=${KIBITZER_BIN:-$(bt_build_head)}
@@ -194,6 +202,7 @@ main() {
     expect time_mode_should_Pass_When_DeltaWithinTwiceNoiseFloor "noise floor did not raise the threshold" test_time_noise_raises
     expect time_mode_should_Fail_When_SingleCheckAddsOverBudget "8% single-check addition passed at 5% budget" test_time_check_fails
     expect time_mode_should_ReportSpread_When_NoiseRun "noise spread wrong" test_time_noise_mode
+    expect sample_should_SkipNoteHintAndIndentedLines_When_RunOutputHasThem "non-finding line sampled or counted" test_sample_skips_non_findings
   fi
   if [ "$which" = all ] || [ "$which" = cache ]; then
     expect cache_should_BeDiscardedAndRebuilt_When_OldSchemaCacheMeetsHeadBinary "old-schema cache survived or model not rebuilt" test_old_schema_cache_discarded

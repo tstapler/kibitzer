@@ -1,0 +1,10 @@
+{
+  "checker": "java-error-context",
+  "mode": "native",
+  "target": "SessionStore.java",
+  "smell": "Preserve Exception Context",
+  "expect": "quiet",
+  "twin_of": "java-error-context__exception-handling__03",
+  "why": "rethrow wraps the exception with a message and the original cause.",
+  "excluded": "a narrow rethrow ahead of a broader wrapping catch is the idiom that exempts the narrow type from wrapping, not a lost-context rethrow; the checker now skips it on purpose"
+}

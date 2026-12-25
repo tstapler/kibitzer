@@ -1,0 +1,12 @@
+cli/lib.rs:1341: `tokio::process::Command::new(env::current_exe()?) .arg("depl…?` propagates an anyhow error with no context — add `.context("what failed")` or `.with_context(|| ..)`
+cli/lib.rs:1348: `child.wait().await?` propagates an anyhow error with no context — add `.context("what failed")` or `.with_context(|| ..)`
+cli/lib.rs:1354: `tokio::fs::read(file.path()).await?` propagates an anyhow error with no context — add `.context("what failed")` or `.with_context(|| ..)`
+cli/lsp/trace.rs:87: `filter.parse(directive)?` propagates an anyhow error with no context — add `.context("what failed")` or `.with_context(|| ..)`
+cli/lsp/trace.rs:89: `filter.with_env_var("DENO_LSP_TRACE").from_env()?` propagates an anyhow error with no context — add `.context("what failed")` or `.with_context(|| ..)`
+cli/tools/bundle/html.rs:391: `std::fs::read_to_string(open_path)?` propagates an anyhow error with no context — add `.context("what failed")` or `.with_context(|| ..)`
+cli/tools/publish/mod.rs:452: `std::fs::write( js.specifier.to_file_path().unwrap(), module…?` propagates an anyhow error with no context — add `.context("what failed")` or `.with_context(|| ..)`
+ext/telemetry/lib.rs:819: `cid.parse()?` propagates an anyhow error with no context — add `.context("what failed")` or `.with_context(|| ..)`
+ext/telemetry/lib.rs:820: `port.parse()?` propagates an anyhow error with no context — add `.context("what failed")` or `.with_context(|| ..)`
+libs/core_testing/checkin/runner/testing.rs:118: `File::open(test_dir.join(format!("{test}.out"))) .await? .re…?` propagates an anyhow error with no context — add `.context("what failed")` or `.with_context(|| ..)`
+libs/core_testing/checkin/runner/testing.rs:196: `path.canonicalize()?` propagates an anyhow error with no context — add `.context("what failed")` or `.with_context(|| ..)`
+libs/dcore/src/inspector_server.rs:63: `tcp_listener.set_nonblocking(true)?` propagates an anyhow error with no context — add `.context("what failed")` or `.with_context(|| ..)`
