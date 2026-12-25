@@ -37,7 +37,11 @@ A fresh independent labeler sampled the post-fix build on `apache/cassandra` onl
 
 ## Re-measure (2026-12-25, unchanged checker)
 
-No checker change. All 53 findings (cassandra 11 at `c103032`, kafka 42 at `36e4530`) were labeled blind by fresh independent labelers (verdicts in `docs/backtest-triage/apache-*/java-swallowed-interrupt.jsonl`). Cassandra: 3 true, 5 false, 3 borderline. Kafka: 6 true, 22 false, 14 borderline. All: 9 true, 27 false, 17 borderline. FP borderline=false 44/53 = 83.0% (Wilson 95% 70.8%-90.8%); borderline=true 27/53 = 50.9% (37.9%-63.9%). Even the lenient reading is above 40% (lower bound 37.9% but point estimate 50.9%), so the check stays **opt-in**. The borderlines are interrupts turned into a returned status or a printed error; whether those count is the open question, not a mechanical bug.
+No checker change. All 53 findings (cassandra 11 at `c103032`, kafka 42 at `36e4530`) were labeled blind by LLM labeler agents (rubric written by the author; see the caveat below) (verdicts in `docs/backtest-triage/apache-*/java-swallowed-interrupt.jsonl`). Cassandra: 3 true, 5 false, 3 borderline. Kafka: 6 true, 22 false, 14 borderline. All: 9 true, 27 false, 17 borderline. FP rate with the 17 borderlines counted as false positives: 44 of 53 = 83.0% (Wilson 95% 70.8%-90.8%). FP rate with the 17 borderlines counted as true positives: 27 of 53 = 50.9% (37.9%-63.9%). Even the most lenient reading has a point estimate above 40%, so the check stays **opt-in**. The borderlines are interrupts turned into a returned status or a printed error; whether those count is the open question, not a mechanical bug.
+
+The borderlines are interrupts turned into a returned status or a printed error; whether those count is the open question, not a mechanical bug.
+
+**Labeler caveat:** the four labelers were LLM agents (Sonnet) applying a rubric the author wrote, and the same agents did both the full triage and the confirmation. This is not an independent labeler in the owner's sense (a separate party that never sees the author's rubric or labels), so these rates do not satisfy the promotion rule's independence requirement. No decision depends on it: all three checks stay opt-in. **Kafka clone:** a shallow `git clone --depth 1 https://github.com/apache/kafka.git` of trunk at commit `36e4530`; the kafka counts were not reproduced by the PR reviewer, who had no kafka clone.
 
 ## Known false classes
 

@@ -250,3 +250,8 @@ and the caveat that these are refactors people did, not proof the old placement 
   still belongs in `docs/<checker-name>-false-positives.md` (see
   `.claude/skills/kibitzer-sample-review`) once its root cause is confirmed —
   that's the artifact that actually informs a future fix.
+
+## Java exception-check verdicts (2026-12-25)
+
+The `java-lost-exception-cause`, `java-ignored-error` and `java-swallowed-interrupt` shards under `apache-cassandra/` and `apache-kafka/` were labeled by four LLM agents (Sonnet) applying a rubric the author wrote, and the same agents did the full triage and the confirmation. They are not an independent labeler in the owner's sense. The kafka shards come from a shallow clone of `https://github.com/apache/kafka.git` at commit `36e4530`; the PR reviewer had no kafka clone, so the kafka counts were not reproduced.
+

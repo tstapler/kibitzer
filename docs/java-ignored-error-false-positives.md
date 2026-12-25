@@ -36,7 +36,9 @@ A fresh independent labeler sampled the post-fix build on `apache/cassandra` onl
 
 ## Re-measure (2026-12-25, unchanged checker)
 
-No checker change. All 15 findings (cassandra 14 at `c103032`, kafka 1 at `36e4530`) were labeled blind by fresh independent labelers (verdicts in `docs/backtest-triage/apache-cassandra/java-ignored-error.jsonl` and `docs/backtest-triage/apache-kafka/java-ignored-error.jsonl`): 1 true, 12 false, 2 borderline. FP 14/15 = 93.3% (Wilson 95% 70.2%-98.8%) with borderline=false; 12/15 = 80.0% (54.8%-93.0%) with borderline=true. With 15 findings even 2 false would not clear the bar's upper bound by much; stays **opt-in**.
+No checker change. All 15 findings (cassandra 14 at `c103032`, kafka 1 at `36e4530`) were labeled blind by LLM labeler agents (rubric written by the author; see the caveat below) (verdicts in `docs/backtest-triage/apache-cassandra/java-ignored-error.jsonl` and `docs/backtest-triage/apache-kafka/java-ignored-error.jsonl`): 1 true, 12 false, 2 borderline. FP rate: 14 of 15 = 93.3% (Wilson 95% 70.2%-98.8%) with the 2 borderlines counted as false positives; 12 of 15 = 80.0% (54.8%-93.0%) with them counted as true positives. For the 40% bar to hold on 15 findings, the Wilson upper bound would need at most about 2 false positives; 12 are false, so the check stays **opt-in**.
+
+**Labeler caveat:** the four labelers were LLM agents (Sonnet) applying a rubric the author wrote, and the same agents did both the full triage and the confirmation. This is not an independent labeler in the owner's sense (a separate party that never sees the author's rubric or labels), so these rates do not satisfy the promotion rule's independence requirement. No decision depends on it: all three checks stay opt-in. **Kafka clone:** a shallow `git clone --depth 1 https://github.com/apache/kafka.git` of trunk at commit `36e4530`; the kafka count was not reproduced by the PR reviewer, who had no kafka clone.
 
 ## Known false classes
 

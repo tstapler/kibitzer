@@ -46,13 +46,15 @@ A fresh independent labeler sampled the post-fix build on `apache/cassandra` onl
 
 ## Re-measure after the class (1)/(2) fix (2026-12-25)
 
-Build: master `a7c8705` plus the fix. Same corpus, pre-change build vs this build, one `kibitzer check native` run per non-test `.java` file: cassandra (`c103032`) 260 -> 145, kafka (shallow clone of trunk, `36e4530`) 198 -> 126; no finding is new. All 271 findings were labeled blind by four fresh independent labelers (none saw the author's labels or the fix; per-site verdicts in `docs/backtest-triage/apache-cassandra/java-lost-exception-cause.jsonl` and `docs/backtest-triage/apache-kafka/java-lost-exception-cause.jsonl`).
+Build: master `a7c8705` plus the fix. Same corpus, pre-change build vs this build, one `kibitzer check native` run per non-test `.java` file: cassandra (`c103032`) 260 -> 145, kafka (shallow clone of trunk, `36e4530`) 198 -> 126; no finding is new. All 271 findings were labeled blind by four LLM labeler agents (none saw the author's labels or the fix; see the caveat below; per-site verdicts in `docs/backtest-triage/apache-cassandra/java-lost-exception-cause.jsonl` and `docs/backtest-triage/apache-kafka/java-lost-exception-cause.jsonl`).
 
-| Scope | Findings | true | false | borderline | FP, borderline=false (Wilson 95%) | FP, borderline=true (Wilson 95%) |
+| Scope | Findings | true | false | borderline | FP rate, borderline counted as false positive (Wilson 95%) | FP rate, borderline counted as true positive (Wilson 95%) |
 |---|---|---|---|---|---|---|
 | cassandra | 145 | 32 | 104 | 9 | 77.9% (70.5%-83.9%) | 71.7% (63.9%-78.4%) |
 | kafka | 126 | 17 | 102 | 7 | 86.5% (79.5%-91.4%) | 81.0% (73.2%-86.9%) |
 | all | 271 | 49 | 206 | 16 | 81.9% (76.9%-86.0%) | 76.0% (70.6%-80.7%) |
+
+**Labeler caveat:** the four labelers were LLM agents (Sonnet) applying a rubric the author wrote, and the same agents did both the full triage and the confirmation. This is not an independent labeler in the owner's sense (a separate party that never sees the author's rubric or labels), so these rates do not satisfy the promotion rule's independence requirement. No decision depends on it: all three checks stay opt-in. **Kafka clone:** a shallow `git clone --depth 1 https://github.com/apache/kafka.git` of trunk at commit `36e4530`; the kafka counts (198 to 126 for `java-lost-exception-cause`) were not reproduced by the PR reviewer, who had no kafka clone.
 
 The author blind-labeled a random 36 sites across the three Java checks (22 of them for this check) before reading the independent labels and agreed on 24 of 36; 9 of the 12 disagreements are borderline-vs-clear splits. The rate stays far over the 40% bar, so the check **stays opt-in**.
 
