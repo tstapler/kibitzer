@@ -1,0 +1,1 @@
+/tmp/claude-1000/s/347341253086/scratchpad/w3/cache/snapshots/servo_servo-7821ec2dd43a-x2/components/fonts/platform/freetype/ohos/font_list.rs:563: [test-no-assertion] print_detected_families: no assertion call found in body or same-file helpers.

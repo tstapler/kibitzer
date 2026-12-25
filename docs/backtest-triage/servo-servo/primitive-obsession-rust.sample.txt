@@ -1,0 +1,1 @@
+/tmp/claude-1000/s/347341253086/scratchpad/w3/cache/snapshots/servo_servo-7821ec2dd43a-x2/components/webxr/openxr/mod.rs:108: struct `AppInfo` has 4 fields that are all raw primitives — consider newtypes/value objects for the ones with domain meaning

@@ -129,6 +129,12 @@ class RunnableCheckerTests(unittest.TestCase):
             clean = self._fake(tmp, "exit 0\n")
             self.assertEqual(triage.run_checker(Path(tmp), "x", None, clean, "architecture"), [])
 
+    def test_dot_slash_prefix_is_stripped_so_keys_match_the_store(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fake = self._fake(tmp, "echo './crates/a.rs:3: [r] msg'; exit 1\n")
+            found = triage.run_checker(Path(tmp), "x", None, fake, "architecture")
+            self.assertEqual(found[0]["file"], "crates/a.rs")
+
     def test_exit_one_with_header_before_findings_is_not_an_error(self):
         with tempfile.TemporaryDirectory() as tmp:
             fake = self._fake(tmp, "printf 'header\\na.go:3: [r] msg\\nb.go:4: [r] about no checker named x\\n'; exit 1\n")
