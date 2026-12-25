@@ -32,8 +32,12 @@ pub(crate) struct MethodFacts {
     pub called_methods: BTreeSet<String>,
     /// Every member name the body reads through a dot: calls and fields (`recv.name`).
     pub members_used: BTreeSet<String>,
-    /// Macros the body invokes by bare name (`mine!(..)`), std ones excluded.
+    /// Macros the body invokes by bare name (`mine!(..)`, `vec!(..)`), std-named ones included:
+    /// a module can define its own `vec!`.
     pub invoked_macros: BTreeSet<String>,
+    /// Names after `crate::` in the body's paths (`crate::a::helper` gives `a`, `helper`): they
+    /// stay reachable from a default method only if every module on the way is visible there.
+    pub crate_path_names: BTreeSet<String>,
     /// The body uses `write!`/`writeln!`, which needs `fmt::Write`/`io::Write` in scope.
     pub uses_write_macro: bool,
     /// Import paths of the impl's module (`use` items), for the trait-import comparison.
@@ -49,6 +53,17 @@ pub(crate) struct MethodFacts {
     pub cfgs: String,
     /// Inline `mod` nesting of the impl.
     pub module: Vec<String>,
+}
+
+/// Where a restricted item can be named, relative to the module it was written in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Visibility {
+    /// The module itself and its descendants (private, `pub(self)`).
+    Module(Vec<String>),
+    /// The parent of the module and its descendants (`pub(super)`).
+    Parent(Vec<String>),
+    /// An absolute path below the crate root (`pub(in crate::a)`).
+    Path(Vec<String>),
 }
 
 #[derive(Debug, Default)]
@@ -90,7 +105,18 @@ pub(crate) struct FileFacts {
     pub macros: Vec<MacroDef>,
     /// Methods of inherent impls and fields of structs that are not `pub`/`pub(crate)`, with the
     /// inline module they were written in.
-    pub restricted_members: Vec<(String, Vec<String>)>,
+    pub restricted_members: Vec<(String, Visibility)>,
+    /// Module-level items (functions, types, modules, private `use`s) that are not
+    /// `pub`/`pub(crate)`, with the scope that can name them: what a `crate::a::helper` path
+    /// needs to reach.
+    pub restricted_items: Vec<(String, Visibility)>,
+    /// Inline-module paths holding an item-position macro invocation (`shadow!();`): it can
+    /// expand to any item, so the module's bindings are not fully known.
+    pub item_macro_modules: HashSet<Vec<String>>,
+    /// Variants of every enum declared in the file, by enum name.
+    pub enums: HashMap<String, BTreeSet<String>>,
+    /// Modules declared (inline or out of line) directly in each inline-module path.
+    pub child_mods: HashMap<Vec<String>, HashSet<String>>,
     /// The `pub use` subset of `imports`: what a `use that_module::*` re-exports.
     pub reexports: HashMap<Vec<String>, BTreeSet<String>>,
     /// Per module, names that shadow prelude items (see `MethodFacts::prelude_bindings`).
@@ -144,6 +170,12 @@ fn walk_items(
                 let mut cfgs = mod_cfgs.to_vec();
                 cfg_attrs_above(child, src, &mut cfgs);
                 cfgs.retain(|c| !is_plain_feature_cfg(c));
+                bind_item(out, path, text(name, src));
+                out.child_mods
+                    .entry(path.clone())
+                    .or_default()
+                    .insert(text(name, src).to_string());
+                note_restricted_item(child, src, path, text(name, src), out);
                 if let Some(body) = child.child_by_field_name("body") {
                     path.push(text(name, src).to_string());
                     walk_items(_tree, body, src, (&mut *path, &cfgs), out);
@@ -162,11 +194,14 @@ fn walk_items(
                     use_paths(arg, src, "", &mut paths);
                     for p in &paths {
                         let name = import_leaf(p);
-                        if SHADOWABLE.contains(&name) {
+                        if is_tracked_name(name) {
                             out.bindings
                                 .entry(path.clone())
                                 .or_default()
                                 .insert(name.to_string(), p.clone());
+                        }
+                        if name != "*" && name != "_" {
+                            note_restricted_item(child, src, path, name, out);
                         }
                     }
                     let is_pub = {
@@ -197,6 +232,7 @@ fn walk_items(
                     let name = text(name, src).to_string();
                     let facts = trait_facts(child, src, path.clone());
                     bind_item(out, path, &name);
+                    note_restricted_item(child, src, path, &name, out);
                     match out.traits.entry(name) {
                         std::collections::hash_map::Entry::Vacant(v) => {
                             v.insert(facts);
@@ -215,6 +251,7 @@ fn walk_items(
                 struct_members(child, src, path, out);
                 if let Some(name) = child.child_by_field_name("name") {
                     bind_item(out, path, text(name, src));
+                    note_restricted_item(child, src, path, text(name, src), out);
                 }
             }
             RustKind::MacroDefinition => {
@@ -234,6 +271,43 @@ fn walk_items(
             | RustKind::FunctionItem => {
                 if let Some(name) = child.child_by_field_name("name") {
                     bind_item(out, path, text(name, src));
+                    note_restricted_item(child, src, path, text(name, src), out);
+                    if RustKind::of(child) == RustKind::EnumItem {
+                        out.enums
+                            .entry(text(name, src).to_string())
+                            .or_default()
+                            .extend(enum_variants(child, src));
+                    }
+                }
+            }
+            RustKind::ExternCrateDeclaration => {
+                let bound = child
+                    .child_by_field_name("alias")
+                    .or_else(|| child.child_by_field_name("name"));
+                if let Some(b) = bound
+                    && is_tracked_name(text(b, src))
+                {
+                    out.bindings
+                        .entry(path.clone())
+                        .or_default()
+                        .insert(text(b, src).to_string(), compact(text(child, src)));
+                }
+            }
+            RustKind::MacroInvocation | RustKind::ExpressionStatement => {
+                let mac = if RustKind::of(child) == RustKind::MacroInvocation {
+                    Some(child)
+                } else {
+                    child
+                        .named_child(0)
+                        .filter(|c| RustKind::of(*c) == RustKind::MacroInvocation)
+                };
+                let name = mac
+                    .and_then(|m| m.child_by_field_name("macro"))
+                    .map(|m| text(m, src));
+                if let Some(name) = name
+                    && !ITEM_MACROS_KNOWN_BENIGN.contains(&name)
+                {
+                    out.item_macro_modules.insert(path.clone());
                 }
             }
             _ => {}
@@ -241,9 +315,32 @@ fn walk_items(
     }
 }
 
-/// Records an item declared in a module under a prelude name (`type Result<T> = ..`).
+/// Item-position macros that never declare names the body could see.
+const ITEM_MACROS_KNOWN_BENIGN: &[&str] = &["thread_local", "compile_error"];
+
+/// Names whose resolution a module can change under a body: the std prelude, the crates `std`,
+/// `core` and `alloc`, and the primitive types.
+pub(crate) fn is_tracked_name(name: &str) -> bool {
+    SHADOWABLE.contains(&name)
+        || matches!(name, "std" | "core" | "alloc")
+        || PRIMITIVES.contains(&name)
+}
+
+fn enum_variants(item: Node, src: &str) -> Vec<String> {
+    let Some(body) = item.child_by_field_name("body") else {
+        return Vec::new();
+    };
+    let mut cur = body.walk();
+    body.named_children(&mut cur)
+        .filter(|v| RustKind::of(*v) == RustKind::EnumVariant)
+        .filter_map(|v| v.child_by_field_name("name"))
+        .map(|n| text(n, src).to_string())
+        .collect()
+}
+
+/// Records an item declared in a module under a tracked name (`type Result<T> = ..`).
 fn bind_item(out: &mut FileFacts, path: &[String], name: &str) {
-    if SHADOWABLE.contains(&name) {
+    if is_tracked_name(name) {
         out.bindings
             .entry(path.to_vec())
             .or_default()
@@ -255,14 +352,44 @@ fn compact(s: &str) -> String {
     s.split_whitespace().collect()
 }
 
-/// `pub` or `pub(crate)`: reachable from any module of the crate. Anything else (private,
-/// `pub(super)`, `pub(in ..)`) is tied to its module, and unknown counts as restricted.
-fn is_crate_visible(item: Node, src: &str) -> bool {
+/// The scope that can name an item written in module `path`; `None` for `pub`/`pub(crate)`,
+/// reachable from any module of the crate.
+fn visibility_from_text(vis: Option<&str>, path: &[String]) -> Option<Visibility> {
+    let Some(vis) = vis else {
+        return Some(Visibility::Module(path.to_vec()));
+    };
+    match vis {
+        "pub" | "pub(crate)" => None,
+        "pub(super)" => Some(Visibility::Parent(path.to_vec())),
+        v => match v.strip_prefix("pub(in").and_then(|r| r.strip_suffix(')')) {
+            Some(p) => {
+                let segs: Vec<String> = p.split("::").map(str::to_string).collect();
+                match segs.first().map(String::as_str) {
+                    Some("crate") => Some(Visibility::Path(segs[1..].to_vec())),
+                    Some("super") => Some(Visibility::Parent(path.to_vec())),
+                    Some("self") => Some(Visibility::Module(path.to_vec())),
+                    _ => Some(Visibility::Path(segs)),
+                }
+            }
+            None => Some(Visibility::Module(path.to_vec())),
+        },
+    }
+}
+
+fn visibility_of(item: Node, src: &str, path: &[String]) -> Option<Visibility> {
     let mut cur = item.walk();
     let vis = item
         .children(&mut cur)
-        .find(|c| RustKind::of(*c) == RustKind::VisibilityModifier);
-    vis.is_some_and(|v| matches!(compact(text(v, src)).as_str(), "pub" | "pub(crate)"))
+        .find(|c| RustKind::of(*c) == RustKind::VisibilityModifier)
+        .map(|v| compact(text(v, src)));
+    visibility_from_text(vis.as_deref(), path)
+}
+
+/// Records a module-level item that only part of the crate can name.
+fn note_restricted_item(item: Node, src: &str, path: &[String], name: &str, out: &mut FileFacts) {
+    if let Some(v) = visibility_of(item, src, path) {
+        out.restricted_items.push((name.to_string(), v));
+    }
 }
 
 /// Records the restricted fields of a struct (named fields, and tuple fields by index).
@@ -272,28 +399,23 @@ fn struct_members(item: Node, src: &str, path: &[String], out: &mut FileFacts) {
     };
     let mut cur = body.walk();
     let mut index = 0usize;
-    let mut pending_visible = false;
+    let mut pending: Option<String> = None;
     for c in body.named_children(&mut cur) {
         match RustKind::of(c) {
             RustKind::FieldDeclaration => {
                 if let Some(n) = c.child_by_field_name("name")
-                    && !is_crate_visible(c, src)
+                    && let Some(v) = visibility_of(c, src, path)
                 {
-                    out.restricted_members
-                        .push((text(n, src).to_string(), path.to_vec()));
+                    out.restricted_members.push((text(n, src).to_string(), v));
                 }
             }
-            RustKind::VisibilityModifier => {
-                pending_visible = matches!(compact(text(c, src)).as_str(), "pub" | "pub(crate)");
-            }
+            RustKind::VisibilityModifier => pending = Some(compact(text(c, src))),
             RustKind::AttributeItem | RustKind::LineComment | RustKind::BlockComment => {}
             _ => {
-                if !pending_visible {
-                    out.restricted_members
-                        .push((index.to_string(), path.to_vec()));
+                if let Some(v) = visibility_from_text(pending.take().as_deref(), path) {
+                    out.restricted_members.push((index.to_string(), v));
                 }
                 index += 1;
-                pending_visible = false;
             }
         }
     }
@@ -308,10 +430,9 @@ fn inherent_members(impl_item: Node, src: &str, path: &[String], out: &mut FileF
     for m in body.named_children(&mut cur) {
         if RustKind::of(m) == RustKind::FunctionItem
             && let Some(n) = m.child_by_field_name("name")
-            && !is_crate_visible(m, src)
+            && let Some(v) = visibility_of(m, src, path)
         {
-            out.restricted_members
-                .push((text(n, src).to_string(), path.to_vec()));
+            out.restricted_members.push((text(n, src).to_string(), v));
         }
     }
 }
@@ -744,7 +865,7 @@ const PRIMITIVES: &[&str] = &[
     "i128", "isize", "f32", "f64",
 ];
 
-const STD_MACROS: &[&str] = &[
+pub(crate) const STD_MACROS: &[&str] = &[
     "format",
     "vec",
     "assert",
@@ -903,6 +1024,7 @@ fn method_facts(
     let mut called_methods = BTreeSet::new();
     let mut members_used = BTreeSet::new();
     let mut invoked_macros = BTreeSet::new();
+    let mut crate_path_names = BTreeSet::new();
     let mut uses_write_macro = false;
     for (i, l) in sig_leaves.iter().chain(body_leaves.iter()).enumerate() {
         let in_body = i >= sig_leaves.len();
@@ -917,7 +1039,10 @@ fn method_facts(
         });
         if matches!(
             kind,
-            RustKind::Identifier | RustKind::TypeIdentifier | RustKind::FieldIdentifier
+            RustKind::Identifier
+                | RustKind::TypeIdentifier
+                | RustKind::FieldIdentifier
+                | RustKind::PrimitiveType
         ) {
             mentions.insert(t.to_string());
             if in_body {
@@ -973,6 +1098,19 @@ fn method_facts(
                 {
                     names_free_item = true;
                 }
+                if ls.first().is_some_and(|f| text(*f, src) == "crate") {
+                    crate_path_names.extend(
+                        ls[1..]
+                            .iter()
+                            .filter(|l| {
+                                matches!(
+                                    RustKind::of(**l),
+                                    RustKind::Identifier | RustKind::TypeIdentifier
+                                )
+                            })
+                            .map(|l| text(*l, src).to_string()),
+                    );
+                }
             }
             RustKind::MacroInvocation => {
                 if let Some(mac) = n.child_by_field_name("macro") {
@@ -983,7 +1121,7 @@ fn method_facts(
                     if !(root_ok && STD_MACROS.contains(&last)) {
                         names_free_item = true;
                     }
-                    if RustKind::of(mac) == RustKind::Identifier && !STD_MACROS.contains(&name) {
+                    if RustKind::of(mac) == RustKind::Identifier {
                         invoked_macros.insert(name.to_string());
                     }
                     uses_write_macro |= matches!(last, "write" | "writeln");
@@ -1003,6 +1141,7 @@ fn method_facts(
                 token_tree_names(n, src, &locals, &fn_generics, &mut names_free_item);
                 token_tree_members(n, src, &mut called_methods, &mut members_used);
                 token_tree_macros(n, src, &mut invoked_macros);
+                token_tree_crate_paths(n, src, &mut crate_path_names);
             }
             _ => {}
         }
@@ -1031,6 +1170,7 @@ fn method_facts(
         called_methods,
         members_used,
         invoked_macros,
+        crate_path_names,
         uses_write_macro,
         module_imports: BTreeSet::new(),
         prelude_bindings: BTreeMap::new(),
@@ -1128,11 +1268,30 @@ fn token_tree_macros(tt: Node, src: &str, into: &mut BTreeSet<String>) {
     let kids: Vec<Node> = tt.children(&mut cur).collect();
     for w in kids.windows(2) {
         let name = text(w[0], src);
-        if RustKind::of(w[0]) == RustKind::Identifier
-            && text(w[1], src) == "!"
-            && !STD_MACROS.contains(&name)
-        {
+        if RustKind::of(w[0]) == RustKind::Identifier && text(w[1], src) == "!" {
             into.insert(name.to_string());
+        }
+    }
+}
+
+/// `crate :: a :: b` in a macro's bare tokens.
+fn token_tree_crate_paths(tt: Node, src: &str, into: &mut BTreeSet<String>) {
+    let mut cur = tt.walk();
+    let kids: Vec<Node> = tt.children(&mut cur).collect();
+    for (i, k) in kids.iter().enumerate() {
+        if text(*k, src) != "crate" || kids.get(i + 1).map(|n| text(*n, src)) != Some("::") {
+            continue;
+        }
+        let mut j = i + 2;
+        while let Some(n) = kids.get(j) {
+            if RustKind::of(*n) != RustKind::Identifier {
+                break;
+            }
+            into.insert(text(*n, src).to_string());
+            if kids.get(j + 1).map(|n| text(*n, src)) != Some("::") {
+                break;
+            }
+            j += 2;
         }
     }
 }
@@ -1186,5 +1345,182 @@ fn token_tree_names(
         if free_type || called || bare_value {
             *free = true;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn facts(src: &str) -> FileFacts {
+        analyse(src).expect("parses")
+    }
+
+    fn only_method(f: &FileFacts) -> &MethodFacts {
+        assert_eq!(f.methods.len(), 1);
+        f.methods.values().next().unwrap()
+    }
+
+    #[test]
+    fn visibility_covers_every_restricted_form() {
+        let m = vec!["a".to_string(), "b".to_string()];
+        let v = |t: Option<&str>| visibility_from_text(t, &m);
+        assert_eq!(v(Some("pub")), None);
+        assert_eq!(v(Some("pub(crate)")), None);
+        assert_eq!(v(None), Some(Visibility::Module(m.clone())));
+        assert_eq!(v(Some("pub(self)")), Some(Visibility::Module(m.clone())));
+        assert_eq!(v(Some("pub(super)")), Some(Visibility::Parent(m.clone())));
+    }
+
+    #[test]
+    fn visibility_reads_whitespace_stripped_in_paths() {
+        let m = vec!["a".to_string()];
+        let v = |t: &str| visibility_from_text(Some(t), &m);
+        assert_eq!(
+            v("pub(incrate::x::y)"),
+            Some(Visibility::Path(vec!["x".into(), "y".into()]))
+        );
+        assert_eq!(v("pub(insuper)"), Some(Visibility::Parent(m.clone())));
+        assert_eq!(v("pub(inself)"), Some(Visibility::Module(m.clone())));
+        assert_eq!(
+            v("pub(inx::y)"),
+            Some(Visibility::Path(vec!["x".into(), "y".into()]))
+        );
+    }
+
+    #[test]
+    fn tracked_names_are_the_prelude_the_std_crates_and_primitives() {
+        for n in ["Vec", "drop", "std", "core", "alloc", "u8", "str", "f64"] {
+            assert!(is_tracked_name(n), "{n}");
+        }
+        for n in ["util", "Foo", "crate", "fmt"] {
+            assert!(!is_tracked_name(n), "{n}");
+        }
+    }
+
+    #[test]
+    fn records_bindings_for_items_mods_imports_and_extern_crates() {
+        let f = facts(
+            "pub struct Vec;\npub mod core {}\nuse std::fmt::Result;\nextern crate alloc;\nuse x::y as std;\nmod util;\n",
+        );
+        let b = &f.bindings[&Vec::<String>::new()];
+        assert_eq!(b["Vec"], "<item>");
+        assert_eq!(b["core"], "<item>");
+        assert_eq!(b["Result"], "std::fmt::Result");
+        assert_eq!(b["alloc"], "externcratealloc;");
+        assert_eq!(b["std"], "x::y as std");
+        assert!(!b.contains_key("util"));
+    }
+
+    #[test]
+    fn records_restricted_items_with_their_scope() {
+        let f = facts(
+            "fn a() {}\npub fn b() {}\npub(crate) fn c() {}\npub(super) struct D;\nmod inner {\n    pub(in crate::x) fn e() {}\n    use std::fmt::Write;\n    pub use std::io::Read;\n}\n",
+        );
+        let names: Vec<(&str, &Visibility)> = f
+            .restricted_items
+            .iter()
+            .map(|(n, v)| (n.as_str(), v))
+            .collect();
+        let root = Visibility::Module(vec![]);
+        assert!(names.contains(&("a", &root)));
+        assert!(names.contains(&("D", &Visibility::Parent(vec![]))));
+        assert!(names.contains(&("inner", &root)), "a private module");
+        assert!(names.contains(&("e", &Visibility::Path(vec!["x".into()]))));
+        assert!(
+            names.contains(&("Write", &Visibility::Module(vec!["inner".into()]))),
+            "private use"
+        );
+        for public in ["b", "c", "Read"] {
+            assert!(!names.iter().any(|(n, _)| *n == public), "{public}");
+        }
+    }
+
+    #[test]
+    fn records_restricted_fields_and_inherent_methods_with_their_scope() {
+        let f = facts(
+            "mod m {\n    pub struct P { x: u32, pub(super) y: u32, pub z: u32, pub(crate) w: u32 }\n    pub struct T(u8, pub u8, pub(super) u8);\n    impl P { fn a(&self) {} pub fn b(&self) {} pub(in crate::m) fn c(&self) {} }\n}\n",
+        );
+        let m = vec!["m".to_string()];
+        let has = |n: &str, v: Visibility| f.restricted_members.contains(&(n.to_string(), v));
+        assert!(has("x", Visibility::Module(m.clone())));
+        assert!(has("y", Visibility::Parent(m.clone())));
+        assert!(
+            has("0", Visibility::Module(m.clone())),
+            "private tuple field 0"
+        );
+        assert!(has("2", Visibility::Parent(m.clone())));
+        assert!(has("a", Visibility::Module(m.clone())));
+        assert!(has("c", Visibility::Path(m.clone())));
+        for public in ["z", "w", "1", "b"] {
+            assert!(
+                !f.restricted_members.iter().any(|(n, _)| n == public),
+                "{public}"
+            );
+        }
+    }
+
+    #[test]
+    fn records_item_position_macros_except_known_benign_ones() {
+        let f = facts(
+            "mod a { shadow!(); }\nmod b { thread_local! { static X: u8 = 1; } }\nmod c { compile_error!(\"x\"); }\nfn g() { local!(); }\nimpl_all!(u8);\n",
+        );
+        assert!(f.item_macro_modules.contains(&vec!["a".to_string()]));
+        assert!(
+            f.item_macro_modules.contains(&Vec::<String>::new()),
+            "root `impl_all!`"
+        );
+        assert!(!f.item_macro_modules.contains(&vec!["b".to_string()]));
+        assert!(!f.item_macro_modules.contains(&vec!["c".to_string()]));
+        assert_eq!(
+            f.item_macro_modules.len(),
+            2,
+            "a macro inside a function is not an item"
+        );
+    }
+
+    #[test]
+    fn records_enum_variants_and_child_modules() {
+        let f =
+            facts("pub enum Opt { None, Some(u8), Two { a: u8 } }\nmod x;\nmod y { mod z {} }\n");
+        assert_eq!(
+            f.enums["Opt"].iter().cloned().collect::<Vec<_>>(),
+            ["None", "Some", "Two"]
+        );
+        let root: HashSet<String> = ["x", "y"].into_iter().map(String::from).collect();
+        assert_eq!(f.child_mods[&Vec::<String>::new()], root);
+        assert!(f.child_mods[&vec!["y".to_string()]].contains("z"));
+    }
+
+    #[test]
+    fn collects_crate_path_names_and_macros_from_bodies() {
+        let f = facts(
+            "impl T for A {\n    fn m(&self) -> u32 {\n        let a = crate::x::y::helper(1);\n        let b: crate::x::Ty = Default::default();\n        let c = vec![crate::z::w(2)];\n        let d = other!(3);\n        a + c.len() as u32\n    }\n}\n",
+        );
+        let m = only_method(&f);
+        for n in ["x", "y", "helper", "Ty", "z", "w"] {
+            assert!(
+                m.crate_path_names.contains(n),
+                "{n}: {:?}",
+                m.crate_path_names
+            );
+        }
+        assert!(!m.crate_path_names.contains("crate"));
+        assert!(!m.crate_path_names.contains("other"));
+        assert!(
+            m.invoked_macros.contains("vec"),
+            "std macros are recorded too"
+        );
+        assert!(m.invoked_macros.contains("other"));
+    }
+
+    #[test]
+    fn primitive_types_are_mentions() {
+        let f = facts(
+            "impl T for A {\n    fn m(&self) -> u32 {\n        let x: u8 = 1;\n        x.into()\n    }\n}\n",
+        );
+        let m = only_method(&f);
+        assert!(m.body_mentions.contains("u8"));
+        assert!(m.mentions.contains("u32"), "signature primitives too");
     }
 }

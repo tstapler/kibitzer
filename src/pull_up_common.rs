@@ -207,6 +207,12 @@ struct RustMember<'a> {
     facts: crate::pull_up_rust::MethodFacts,
     /// Methods of the traits declared in the impl's own module: in scope there without a `use`.
     local_trait_methods: std::collections::HashSet<String>,
+    /// Modules declared directly in the impl's module (a bare `use inner::X` means one of them).
+    child_mods: std::collections::HashSet<String>,
+    /// The impl's module invokes an item-position macro, so its bindings are not all known.
+    has_item_macros: bool,
+    /// Names of every `macro_rules!` in the impl's file.
+    file_macros: std::collections::HashSet<String>,
 }
 
 /// Per-file AST facts, parsed once and only for files that declare a trait-impl method.
@@ -340,6 +346,9 @@ pub(crate) fn find_rust_trait_candidates(model: &ArchModel) -> Vec<ArchFinding> 
                             .filter(|t| t.module == f.module)
                             .flat_map(|t| t.methods.iter().cloned())
                             .collect(),
+                        child_mods: file.child_mods.get(&f.module).cloned().unwrap_or_default(),
+                        has_item_macros: file.item_macro_modules.contains(&f.module),
+                        file_macros: file.macros.iter().map(|d| d.name.clone()).collect(),
                         facts: f.clone(),
                     });
             }
@@ -364,7 +373,17 @@ pub(crate) fn find_rust_trait_candidates(model: &ArchModel) -> Vec<ArchFinding> 
             if trait_module.by_value_self.contains(&name) {
                 continue;
             }
-            if members.iter().any(|m| !m.facts.module_imports.is_empty()) {
+            let trait_root = crate_root(&mut rust_facts, model, &trait_module.file);
+            if members
+                .iter()
+                .any(|m| crate_root(&mut rust_facts, model, &m.sym.file) != trait_root)
+            {
+                continue;
+            }
+            let cf = crate_facts(model, &trait_root);
+            if members.iter().any(|m| !m.facts.module_imports.is_empty())
+                || !trait_module.imports.is_empty()
+            {
                 universe.load_methods(&mut rust_facts, model);
             }
             let mut resolver = ScopeResolver {
@@ -379,6 +398,7 @@ pub(crate) fn find_rust_trait_candidates(model: &ArchModel) -> Vec<ArchFinding> 
                 &owner_names,
                 &universe,
                 &mut resolver,
+                cf,
             ) || touches_private_member(&mut rust_facts, model, &members, &trait_module)
             {
                 continue;
@@ -430,6 +450,14 @@ struct TraitHome {
     /// Methods whose by-value `self` rules out a default body.
     by_value_self: std::collections::BTreeSet<String>,
     name: String,
+    /// Every module declared directly in the trait's module, inline or out of line.
+    all_child_mods: std::collections::HashSet<String>,
+    /// The traits the trait's module declares, with their methods: in scope in a default body.
+    local_traits: Vec<(String, std::collections::BTreeSet<String>)>,
+    /// The trait's module invokes an item-position macro (see `RustMember::has_item_macros`).
+    has_item_macros: bool,
+    /// Names of every `macro_rules!` in the trait's file.
+    file_macros: std::collections::HashSet<String>,
 }
 
 impl TraitHome {
@@ -467,17 +495,31 @@ impl TraitHome {
             late_macros,
             by_value_self: t.by_value_self.clone(),
             name: name.to_string(),
+            all_child_mods: f.child_mods.get(&t.module).cloned().unwrap_or_default(),
+            local_traits: f
+                .traits
+                .iter()
+                .filter(|(_, other)| other.module == t.module)
+                .map(|(n, other)| (n.clone(), other.methods.clone()))
+                .collect(),
+            has_item_macros: f.item_macro_modules.contains(&t.module),
+            file_macros: f.macros.iter().map(|d| d.name.clone()).collect(),
         }
     }
 }
 
 /// Traits and types declared in the repo, for deciding what a `use` could bring into scope.
-/// `trait_methods` is filled lazily (it parses every trait-declaring file).
+/// The rest is filled lazily by `load_methods` (it parses every Rust file of the model).
 #[derive(Default)]
 struct TraitUniverse {
     files: std::collections::BTreeSet<std::path::PathBuf>,
     type_names: std::collections::HashSet<String>,
     trait_methods: Option<std::collections::HashMap<String, std::collections::HashSet<String>>>,
+    /// Variants of the repo's enums, by enum name.
+    enums: std::collections::HashMap<String, std::collections::HashSet<String>>,
+    /// Names some repo `pub use` brings in from outside the repo (`pub use std::io::Write`):
+    /// a repo type of the same name does not make an import of that name a plain type.
+    ext_reexported: std::collections::HashSet<String>,
 }
 
 impl TraitUniverse {
@@ -497,7 +539,45 @@ impl TraitUniverse {
             }
         }
         self.trait_methods = Some(all);
+        let mut mod_names = std::collections::HashSet::new();
+        let mut reexports: Vec<String> = Vec::new();
+        for file in rust_files(model) {
+            let Some(facts) = rust_facts.file(model, &file) else {
+                continue;
+            };
+            for (name, variants) in &facts.enums {
+                self.enums
+                    .entry(name.clone())
+                    .or_default()
+                    .extend(variants.iter().cloned());
+            }
+            mod_names.extend(facts.child_mods.values().flatten().cloned());
+            reexports.extend(facts.reexports.values().flatten().cloned());
+        }
+        for path in reexports {
+            let target = import_target(&path);
+            let root = target.split("::").next().unwrap_or(target);
+            let outside = matches!(root, "std" | "core" | "alloc")
+                || (!matches!(root, "crate" | "self" | "super") && !mod_names.contains(root));
+            if outside {
+                let leaf = target.rsplit("::").next().unwrap_or(target);
+                self.ext_reexported.insert(leaf.to_string());
+                self.ext_reexported
+                    .insert(crate::pull_up_rust::import_leaf(&path).to_string());
+            }
+        }
     }
+}
+
+/// Every Rust file that declares a type or trait of the model.
+fn rust_files(model: &ArchModel) -> std::collections::BTreeSet<std::path::PathBuf> {
+    model
+        .packages
+        .values()
+        .flat_map(|p| p.symbols.iter())
+        .filter(|s| s.file.extension().is_some_and(|e| e == "rs"))
+        .map(|s| s.file.clone())
+        .collect()
 }
 
 /// `use a::b::C as D` -> `a::b::C`.
@@ -505,8 +585,26 @@ fn import_target(import: &str) -> &str {
     import.split(" as ").next().unwrap_or(import)
 }
 
-fn is_relative_import(import: &str) -> bool {
-    import.starts_with("self::") || import.starts_with("super::")
+/// What the manifest and root file say about the crate: the edition (`0` when unknown) and
+/// whether the root denies unused imports.
+#[derive(Clone, Copy, Default)]
+struct CrateFacts {
+    edition: u32,
+    denies_unused: bool,
+}
+
+/// Whether `import`, written in the impl's module and in the trait's module, names one item: an
+/// absolute path always does; `self::`/`super::` never; a bare `inner::X` is crate-relative in
+/// edition 2015, and otherwise names a child module when either module declares one of that name.
+fn resolves_alike(import: &str, m: &RustMember, home: &TraitHome, cf: CrateFacts) -> bool {
+    match import.split("::").next().unwrap_or(import) {
+        "crate" | "std" | "core" | "alloc" => true,
+        "self" | "super" => false,
+        first => {
+            cf.edition == 2015
+                || !(m.child_mods.contains(first) || home.all_child_mods.contains(first))
+        }
+    }
 }
 
 /// The methods a body calls, counting `write!` as the `write_fmt` call it expands to.
@@ -547,11 +645,12 @@ fn import_may_change_calls(
     } else if let Some(ms) = repo_trait {
         known = true;
         hazard |= calls.iter().any(|c| ms.contains(*c));
-    } else if universe.type_names.contains(leaf)
-        || matches!(target.split("::").next(), Some("crate" | "self" | "super"))
+    } else if !universe.ext_reexported.contains(leaf)
+        && (universe.type_names.contains(leaf)
+            || matches!(target.split("::").next(), Some("crate" | "self" | "super")))
     {
-        // A repo-local name that is no repo trait is a type (possibly macro-generated). A trait
-        // re-exported from outside the repo under a local path is the known gap.
+        // A repo-local name that is no repo trait is a type (possibly macro-generated), unless
+        // some `pub use` re-exports an outside item under that name (`pub use std::io::Write`).
         known = true;
     }
     if known {
@@ -633,6 +732,7 @@ impl ScopeResolver<'_> {
             &facts.reexports
         };
         let imports = source.get(module).cloned().unwrap_or_default();
+        scope.unresolved = facts.item_macro_modules.contains(module);
         scope.bindings = facts.bindings.get(module).cloned().unwrap_or_default();
         for t in facts.traits.values().filter(|t| t.module == module) {
             scope.trait_methods.extend(t.methods.iter().cloned());
@@ -718,6 +818,53 @@ fn is_type_glob(import: &str, universe: &TraitUniverse) -> bool {
         && crate::std_traits::std_trait_methods(leaf).is_none()
 }
 
+/// Whether the variants a glob over a type brings in are names the body uses: `use Opt::*` makes
+/// `Some` a variant of `Opt`. An enum read from neither the repo nor the std table could bring any
+/// prelude name.
+fn type_glob_hazard(
+    import: &str,
+    f: &crate::pull_up_rust::MethodFacts,
+    universe: &TraitUniverse,
+) -> bool {
+    let head = import.strip_suffix("::*").unwrap_or(import);
+    let leaf = head.rsplit("::").next().unwrap_or(head);
+    let std_variants: &[&str] = match leaf {
+        "Option" => &["Some", "None"],
+        "Result" => &["Ok", "Err"],
+        "Ordering" => &[
+            "Less", "Equal", "Greater", "Relaxed", "Release", "Acquire", "AcqRel", "SeqCst",
+        ],
+        _ => &[],
+    };
+    let known = !std_variants.is_empty() || universe.enums.contains_key(leaf);
+    if !known {
+        return f
+            .body_mentions
+            .iter()
+            .any(|n| crate::pull_up_rust::SHADOWABLE.contains(&n.as_str()));
+    }
+    std_variants.iter().any(|v| f.body_mentions.contains(*v))
+        || universe
+            .enums
+            .get(leaf)
+            .is_some_and(|vs| vs.iter().any(|v| f.body_mentions.contains(v)))
+}
+
+/// What a body can still see wrongly when part of its scope is unknown (a glob that could not be
+/// followed, a macro that expands to items): a prelude, std-crate or primitive name it mentions, a
+/// method that an imported trait could supply, or a field of some type.
+fn unknown_scope_hazard(f: &crate::pull_up_rust::MethodFacts) -> bool {
+    use crate::pull_up_rust::{is_prelude_only_method, is_tracked_name};
+    f.body_mentions.iter().any(|n| is_tracked_name(n))
+        || effective_calls(f)
+            .iter()
+            .any(|c| !is_prelude_only_method(c))
+        || f.members_used
+            .difference(&f.called_methods)
+            .next()
+            .is_some()
+}
+
 /// A name the impl's module binds over a prelude name the body uses, which the trait's module
 /// does not bind the same way.
 fn shadows_prelude(
@@ -731,34 +878,78 @@ fn shadows_prelude(
     })
 }
 
+/// The reverse of `shadows_prelude`: names the trait's module (or a glob in it) binds that the
+/// body uses and the impl's module does not bind the same way.
+fn trait_binds_differently(
+    bindings: &std::collections::BTreeMap<String, String>,
+    m: &RustMember,
+) -> bool {
+    bindings.iter().any(|(name, path)| {
+        m.facts.body_mentions.contains(name)
+            && (path == "<item>" || m.facts.prelude_bindings.get(name) != Some(path))
+    })
+}
+
 /// Whether moving the body into the trait changes what its names and method calls resolve to
-/// because the impl's module has something the trait's module lacks: a trait declared there, an
-/// import that supplies a called method, or one that shadows a prelude name.
+/// because the impl's module has something the trait's module lacks (a trait declared there, an
+/// import that supplies a called method, one that shadows a prelude name), or the other way round.
 fn scope_differs(
     m: &RustMember,
     home: &TraitHome,
     owner_names: &[&str],
     universe: &TraitUniverse,
     resolver: &mut ScopeResolver,
+    cf: CrateFacts,
 ) -> bool {
-    use crate::pull_up_rust::{SHADOWABLE, import_leaf, is_prelude_only_method};
     if same_scope(m, home) {
         return false;
     }
+    impl_scope_differs(m, home, owner_names, universe, resolver, cf)
+        || trait_scope_differs(m, home, universe, resolver, cf)
+}
+
+/// Whether a glob that stands for `scope` (or could not be followed, `None`) changes what the body
+/// resolves to; `own` is judged against the module that wrote the glob.
+fn glob_hazard(
+    scope: Option<&Scope>,
+    f: &crate::pull_up_rust::MethodFacts,
+    differs: &dyn Fn(&std::collections::BTreeMap<String, String>) -> bool,
+    unmatched_import: &dyn Fn(&str) -> bool,
+) -> bool {
+    use crate::pull_up_rust::{is_prelude_only_method, is_tracked_name};
+    let calls = effective_calls(f);
+    let unknown = || {
+        calls.iter().any(|c| !is_prelude_only_method(c))
+            || f.body_mentions.iter().any(|n| is_tracked_name(n))
+    };
+    let Some(scope) = scope else {
+        return unknown();
+    };
+    (scope.unresolved && unknown())
+        || calls.iter().any(|c| scope.trait_methods.contains(*c))
+        || differs(&scope.bindings)
+        || scope.imports.iter().any(|i| unmatched_import(i))
+}
+
+fn impl_scope_differs(
+    m: &RustMember,
+    home: &TraitHome,
+    owner_names: &[&str],
+    universe: &TraitUniverse,
+    resolver: &mut ScopeResolver,
+    cf: CrateFacts,
+) -> bool {
+    use crate::pull_up_rust::import_leaf;
     let f = &m.facts;
     if f.called_methods
         .iter()
         .any(|c| m.local_trait_methods.contains(c))
         || shadows_prelude(&f.prelude_bindings, f, home)
+        || (m.has_item_macros && unknown_scope_hazard(f))
     {
         return true;
     }
-    let matched = |imp: &str| home.imports.contains(imp) && !is_relative_import(imp);
-    let mentions_prelude = || {
-        f.body_mentions
-            .iter()
-            .any(|n| SHADOWABLE.contains(&n.as_str()))
-    };
+    let matched = |imp: &str| home.imports.contains(imp) && resolves_alike(imp, m, home, cf);
     for imp in &f.module_imports {
         let alias = import_leaf(imp);
         if alias == home.name || owner_names.contains(&alias) || matched(imp) {
@@ -770,29 +961,83 @@ fn scope_differs(
             }
             continue;
         }
-        if glob_is_trait_scope(imp, m, home) || is_type_glob(imp, universe) {
+        if glob_is_trait_scope(imp, m, home) {
             continue;
         }
-        let Some(scope) = resolver.glob_scope(&m.sym.file, &f.module, imp, 3) else {
-            if effective_calls(f)
-                .iter()
-                .any(|c| !is_prelude_only_method(c))
-                || mentions_prelude()
-            {
+        if is_type_glob(imp, universe) {
+            if type_glob_hazard(imp, f, universe) {
                 return true;
             }
             continue;
-        };
-        let calls = effective_calls(f);
-        if (scope.unresolved
-            && (calls.iter().any(|c| !is_prelude_only_method(c)) || mentions_prelude()))
-            || calls.iter().any(|c| scope.trait_methods.contains(*c))
-            || shadows_prelude(&scope.bindings, f, home)
-            || scope
-                .imports
-                .iter()
-                .any(|i| !matched(i) && import_may_change_calls(i, f, universe))
-        {
+        }
+        let scope = resolver.glob_scope(&m.sym.file, &f.module, imp, 3);
+        if glob_hazard(scope.as_ref(), f, &|b| shadows_prelude(b, f, home), &|i| {
+            !matched(i) && import_may_change_calls(i, f, universe)
+        }) {
+            return true;
+        }
+    }
+    false
+}
+
+/// What the trait's module has in scope that the impl's module lacks: a tracked name it binds
+/// (`type Result<T>`, `struct Vec`, `mod core`), a trait it declares or imports, a glob, an
+/// item-position macro. A default body sees all of it. An impl module that globs the trait's own
+/// scope (`use super::*`) sees the same names and never differs this way.
+fn trait_scope_differs(
+    m: &RustMember,
+    home: &TraitHome,
+    universe: &TraitUniverse,
+    resolver: &mut ScopeResolver,
+    cf: CrateFacts,
+) -> bool {
+    use crate::pull_up_rust::import_leaf;
+    let f = &m.facts;
+    if f.module_imports
+        .iter()
+        .any(|i| glob_is_trait_scope(i, m, home))
+    {
+        return false;
+    }
+    let imports_trait = |name: &str| {
+        f.module_imports
+            .iter()
+            .any(|i| import_target(i).rsplit("::").next() == Some(name))
+    };
+    let calls = effective_calls(f);
+    if trait_binds_differently(&home.bindings, m)
+        || (home.has_item_macros && unknown_scope_hazard(f))
+        || home.local_traits.iter().any(|(name, methods)| {
+            !imports_trait(name) && calls.iter().any(|c| methods.contains(*c))
+        })
+    {
+        return true;
+    }
+    let same_import =
+        |imp: &str| f.module_imports.contains(imp) && resolves_alike(imp, m, home, cf);
+    for imp in &home.imports {
+        if same_import(imp) || import_leaf(imp) == home.name {
+            continue;
+        }
+        if !imp.ends_with('*') {
+            if import_may_change_calls(imp, f, universe) {
+                return true;
+            }
+            continue;
+        }
+        if is_type_glob(imp, universe) {
+            if type_glob_hazard(imp, f, universe) {
+                return true;
+            }
+            continue;
+        }
+        let scope = resolver.glob_scope(&home.file, &home.module, imp, 3);
+        if glob_hazard(
+            scope.as_ref(),
+            f,
+            &|b| trait_binds_differently(b, m),
+            &|i| !same_import(i) && import_may_change_calls(i, f, universe),
+        ) {
             return true;
         }
     }
@@ -822,47 +1067,60 @@ fn module_key(file: &std::path::Path, inline: &[String]) -> (String, Vec<String>
     (crate_key, segs)
 }
 
-/// A private (or `pub(super)`/`pub(in ..)`) method or field, in a module that contains an impl
-/// but not the trait, whose name the body uses: the body can reach it from the impl but not from
-/// a default method. Matched by name, since the receiver's type is not inferred; the repo's
-/// restricted members are read lazily, only for groups that passed every other guard.
+/// A private (or `pub(super)`/`pub(in ..)`) method, field or item whose name the body uses, that
+/// can be named from an impl's module but not from the trait's: the body can reach it from the
+/// impl but not from a default method. Methods and fields are matched by name against what the
+/// body reads through a dot, items against the names after `crate::` in its paths (the receiver's
+/// type is not inferred). The repo's restricted members are read lazily, only for groups that
+/// passed every other guard.
 fn touches_private_member(
     rust_facts: &mut RustFacts,
     model: &ArchModel,
     members: &[RustMember],
     home: &TraitHome,
 ) -> bool {
+    use crate::pull_up_rust::Visibility;
     let used = &members[0].facts.members_used;
-    if used.is_empty() {
+    let paths = &members[0].facts.crate_path_names;
+    if used.is_empty() && paths.is_empty() {
         return false;
     }
+    type Key = (String, Vec<String>);
     let trait_key = module_key(&home.file, &home.module);
-    let impl_keys: Vec<_> = members
+    let impl_keys: Vec<Key> = members
         .iter()
         .map(|m| module_key(&m.sym.file, &m.facts.module))
         .collect();
-    let inside = |outer: &(String, Vec<String>), inner: &(String, Vec<String>)| {
-        outer.0 == inner.0 && inner.1.starts_with(&outer.1)
+    let inside = |outer: &Key, inner: &Key| outer.0 == inner.0 && inner.1.starts_with(&outer.1);
+    let scope_of = |file: &std::path::Path, vis: &Visibility| -> Key {
+        match vis {
+            Visibility::Module(m) => module_key(file, m),
+            Visibility::Parent(m) => {
+                let (krate, mut segs) = module_key(file, m);
+                segs.pop();
+                (krate, segs)
+            }
+            Visibility::Path(p) => (module_key(file, &[]).0, p.clone()),
+        }
     };
-    let files: std::collections::BTreeSet<std::path::PathBuf> = model
-        .packages
-        .values()
-        .flat_map(|p| p.symbols.iter())
-        .filter(|s| s.file.extension().is_some_and(|e| e == "rs"))
-        .map(|s| s.file.clone())
-        .collect();
-    for file in files {
+    let blocks = |key: &Key| impl_keys.iter().any(|k| inside(key, k)) && !inside(key, &trait_key);
+    for file in rust_files(model) {
         let Some(facts) = rust_facts.file(model, &file) else {
             continue;
         };
-        for (name, module) in &facts.restricted_members {
-            if !used.contains(name) {
-                continue;
-            }
-            let key = module_key(&file, module);
-            if impl_keys.iter().any(|k| inside(&key, k)) && !inside(&key, &trait_key) {
-                return true;
-            }
+        let members_hit = facts
+            .restricted_members
+            .iter()
+            .filter(|(name, _)| used.contains(name));
+        let items_hit = facts
+            .restricted_items
+            .iter()
+            .filter(|(name, _)| paths.contains(name));
+        if members_hit
+            .chain(items_hit)
+            .any(|(_, vis)| blocks(&scope_of(&file, vis)))
+        {
+            return true;
         }
     }
     false
@@ -925,17 +1183,110 @@ fn ancestor_cfgs(rust_facts: &mut RustFacts, model: &ArchModel, file: &std::path
     collected.join(",")
 }
 
+/// The trait whose import a pre-2021 crate needs for `name` (`try_from` needs `TryFrom`).
+fn edition_prelude_traits(f: &crate::pull_up_rust::MethodFacts) -> Vec<&'static str> {
+    [
+        ("TryFrom", "try_from"),
+        ("TryInto", "try_into"),
+        ("FromIterator", "from_iter"),
+    ]
+    .into_iter()
+    .filter(|(t, m)| f.body_mentions.contains(*t) || f.body_mentions.contains(*m))
+    .map(|(t, _)| t)
+    .collect()
+}
+
+/// Whether the impl's module imports `name` the way the trait's module does (or sees the trait's
+/// own scope), so a body that needs it outside the prelude resolves the same in both.
+fn imports_like_trait(m: &RustMember, home: &TraitHome, name: &str) -> bool {
+    same_scope(m, home)
+        || m.facts
+            .module_imports
+            .iter()
+            .any(|i| glob_is_trait_scope(i, m, home))
+        || home
+            .bindings
+            .get(name)
+            .is_some_and(|p| m.facts.prelude_bindings.get(name) == Some(p))
+}
+
+/// Whether a crate that denies unused imports fails once the move leaves an impl-module import
+/// unused: an import the trait's module also has and the body needed.
+fn leaves_denied_unused_import(
+    m: &RustMember,
+    home: &TraitHome,
+    owner_names: &[&str],
+    universe: &TraitUniverse,
+    cf: CrateFacts,
+) -> bool {
+    if same_scope(m, home) {
+        return false;
+    }
+    let f = &m.facts;
+    let by_binding = f
+        .prelude_bindings
+        .iter()
+        .any(|(n, p)| f.body_mentions.contains(n) && home.bindings.get(n) == Some(p));
+    by_binding
+        || f.module_imports.iter().any(|imp| {
+            let alias = crate::pull_up_rust::import_leaf(imp);
+            !imp.ends_with('*')
+                && alias != home.name
+                && !owner_names.contains(&alias)
+                && home.imports.contains(imp)
+                && resolves_alike(imp, m, home, cf)
+                && import_may_change_calls(imp, f, universe)
+        })
+}
+
+/// The root source file of the crate target holding `file` (`lib.rs`, `main.rs`, a `src/bin/x.rs`,
+/// a `tests/x.rs`): found by following `mod x;` declarations upward. A file no declaration can be
+/// found for (a `#[path]` module, a `mod` inside a macro) is its own root, so it never groups with
+/// another target's files.
+fn crate_root(
+    rust_facts: &mut RustFacts,
+    model: &ArchModel,
+    file: &std::path::Path,
+) -> std::path::PathBuf {
+    let mut cur = file.to_path_buf();
+    for _ in 0..32 {
+        let (name, candidates) = parent_candidates(&cur);
+        let Some(parent) = candidates.into_iter().find(|p| {
+            rust_facts
+                .file(model, p)
+                .is_some_and(|f| f.mod_decls.contains_key(&name))
+        }) else {
+            break;
+        };
+        cur = parent;
+    }
+    cur
+}
+
+fn crate_facts(model: &ArchModel, root: &std::path::Path) -> CrateFacts {
+    let source = std::fs::read_to_string(model.repo_root.join(root))
+        .or_else(|_| std::fs::read_to_string(root))
+        .unwrap_or_default();
+    CrateFacts {
+        edition: crate::pull_up_crate::manifest_edition(&model.repo_root, root),
+        denies_unused: crate::pull_up_crate::denies_unused_imports(&source),
+    }
+}
+
 /// Cross-impl guards: cfg-exclusive impls exist one per build; a name a body uses resolves in
 /// the impl's module but would resolve in the trait's after the move (a per-module item, an
-/// import that shadows the prelude, a macro defined after the trait); and a method that may
-/// come from an imported trait needs the trait's module to import the same trait. The import
-/// rules compare `use` path text (not resolved paths).
+/// import that shadows the prelude, a macro defined after the trait or shadowing a std one), the
+/// trait's module binds something the impl's does not, and a method that may come from an
+/// imported trait needs the trait's module to import the same trait. Before edition 2021
+/// `TryFrom`/`TryInto`/`FromIterator` are imports like any other trait. The import rules compare
+/// `use` path text (not resolved paths) except where `resolves_alike` knows better.
 fn group_is_pullable(
     members: &[RustMember],
     trait_home: &TraitHome,
     owner_names: &[&str],
     universe: &TraitUniverse,
     resolver: &mut ScopeResolver,
+    cf: CrateFacts,
 ) -> bool {
     let first = &members[0];
     if members.iter().any(|m| m.facts.cfgs != first.facts.cfgs) {
@@ -956,17 +1307,43 @@ fn group_is_pullable(
             return false;
         }
     }
-    if first
-        .facts
-        .invoked_macros
+    let invoked = &first.facts.invoked_macros;
+    if invoked
         .iter()
         .any(|mac| trait_home.late_macros.contains(mac))
     {
         return false;
     }
+    let std_invoked = || {
+        invoked
+            .iter()
+            .filter(|n| crate::pull_up_rust::STD_MACROS.contains(&n.as_str()))
+    };
+    if std_invoked().any(|n| {
+        trait_home.file_macros.contains(n) || members.iter().any(|m| m.file_macros.contains(n))
+    }) {
+        return false;
+    }
+    if cf.edition < crate::pull_up_crate::PRELUDE_EDITION {
+        let needed = edition_prelude_traits(&first.facts);
+        if needed.iter().any(|t| {
+            members
+                .iter()
+                .any(|m| !imports_like_trait(m, trait_home, t))
+        }) {
+            return false;
+        }
+    }
+    if cf.denies_unused
+        && members
+            .iter()
+            .any(|m| leaves_denied_unused_import(m, trait_home, owner_names, universe, cf))
+    {
+        return false;
+    }
     !members
         .iter()
-        .any(|m| scope_differs(m, trait_home, owner_names, universe, resolver))
+        .any(|m| scope_differs(m, trait_home, owner_names, universe, resolver, cf))
 }
 
 /// `(parameter-list text, normalised body)`. The text is needed because `params` is only

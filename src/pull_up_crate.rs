@@ -1,0 +1,171 @@
+//! What a crate's manifest and root attributes say about moving a body into a default method
+//! (`pull-up-method-rust`, docs/pull-up-method-false-positives.md): its edition decides which
+//! names the prelude provides, and a root `#![deny(warnings)]` turns the impl-module imports the
+//! move leaves unused into errors. Plain text scans; no TOML parser, so unusual manifests read as
+//! unknown (edition `0`), which callers treat as the oldest, most conservative edition.
+
+use std::path::Path;
+
+/// First edition whose prelude has `TryFrom`, `TryInto` and `FromIterator`.
+pub(crate) const PRELUDE_EDITION: u32 = 2021;
+
+fn section_header(line: &str) -> Option<&str> {
+    let t = line.trim();
+    t.strip_prefix('[')?.split(']').next().map(str::trim)
+}
+
+fn quoted_edition(value: &str) -> Option<u32> {
+    let v = value.trim().trim_matches(|c| c == '"' || c == '\'');
+    v.parse().ok().filter(|y| (2015..=2100).contains(y))
+}
+
+/// What a manifest says about `edition` in the section named `section`.
+#[derive(Debug, PartialEq, Eq)]
+enum Edition {
+    Year(u32),
+    Workspace,
+    Absent,
+}
+
+fn edition_in(manifest: &str, section: &str) -> Edition {
+    let mut inside = false;
+    for line in manifest.lines() {
+        if let Some(h) = section_header(line) {
+            inside = h == section;
+            continue;
+        }
+        if !inside {
+            continue;
+        }
+        let t = line.trim();
+        if t.starts_with("edition.workspace")
+            || (t.starts_with("edition") && t.contains("workspace"))
+        {
+            return Edition::Workspace;
+        }
+        if let Some(rest) = t.strip_prefix("edition")
+            && let Some(value) = rest.trim_start().strip_prefix('=')
+            && let Some(y) = quoted_edition(value.split('#').next().unwrap_or(value))
+        {
+            return Edition::Year(y);
+        }
+    }
+    Edition::Absent
+}
+
+/// The edition of the crate holding `file` (relative to `repo_root` or absolute): the nearest
+/// manifest with a `[package]`, following `edition.workspace = true` to a `[workspace.package]`
+/// at or below `repo_root`. `0` when there is no such manifest or the workspace is out of reach.
+pub(crate) fn manifest_edition(repo_root: &Path, file: &Path) -> u32 {
+    let abs = repo_root.join(file);
+    let mut dir = abs.parent();
+    while let Some(d) = dir {
+        if let Ok(text) = std::fs::read_to_string(d.join("Cargo.toml"))
+            && text.lines().any(|l| section_header(l) == Some("package"))
+        {
+            return match edition_in(&text, "package") {
+                Edition::Year(y) => y,
+                Edition::Absent => 2015,
+                Edition::Workspace => workspace_edition(repo_root, d),
+            };
+        }
+        if d == repo_root {
+            break;
+        }
+        dir = d.parent();
+    }
+    0
+}
+
+fn workspace_edition(repo_root: &Path, member: &Path) -> u32 {
+    let mut dir = Some(member);
+    while let Some(d) = dir {
+        if let Ok(text) = std::fs::read_to_string(d.join("Cargo.toml"))
+            && let Edition::Year(y) = edition_in(&text, "workspace.package")
+        {
+            return y;
+        }
+        if d == repo_root {
+            break;
+        }
+        dir = d.parent();
+    }
+    0
+}
+
+/// Whether the crate root's inner attributes deny (or forbid) `warnings`, `unused` or
+/// `unused_imports`, so an import the move leaves unused fails the build.
+pub(crate) fn denies_unused_imports(root_source: &str) -> bool {
+    let attr = regex::Regex::new(r"#!\[[^\]]*?\b(?:deny|forbid)\(([^)]*)\)").expect("static regex");
+    attr.captures_iter(root_source).any(|c| {
+        c[1].split(',')
+            .map(str::trim)
+            .any(|l| matches!(l, "warnings" | "unused" | "unused_imports"))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_dir::TestDir;
+
+    fn edition_of(files: &[(&str, &str)], file: &str) -> u32 {
+        let dir = TestDir::new("pull-up-crate");
+        for (p, t) in files {
+            let path = dir.join(p);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, t).unwrap();
+        }
+        manifest_edition(&dir, Path::new(file))
+    }
+
+    #[test]
+    fn reads_the_package_edition() {
+        let pkg = |ed: &str| format!("[package]\nname = \"a\"\n{ed}\n");
+        let of = |ed: &str| edition_of(&[("Cargo.toml", &pkg(ed))], "src/lib.rs");
+        assert_eq!(of("edition = \"2018\""), 2018);
+        assert_eq!(of("edition=\"2021\" # trailing"), 2021);
+        assert_eq!(of("edition = '2024'"), 2024);
+        assert_eq!(of(""), 2015, "no key is edition 2015");
+    }
+
+    #[test]
+    fn follows_a_workspace_inherited_edition() {
+        let ws = "[workspace]\nmembers = [\"m\"]\n[workspace.package]\nedition = \"2018\"\n";
+        let member = "[package]\nname = \"m\"\nedition.workspace = true\n";
+        let files = [("Cargo.toml", ws), ("m/Cargo.toml", member)];
+        assert_eq!(edition_of(&files, "m/src/lib.rs"), 2018);
+        let table = "[package]\nname = \"m\"\nedition = { workspace = true }\n";
+        let files = [("Cargo.toml", ws), ("m/Cargo.toml", table)];
+        assert_eq!(edition_of(&files, "m/src/lib.rs"), 2018);
+        let lone = [("m/Cargo.toml", member)];
+        assert_eq!(
+            edition_of(&lone, "m/src/lib.rs"),
+            0,
+            "workspace out of reach"
+        );
+    }
+
+    #[test]
+    fn a_workspace_edition_does_not_leak_into_a_package_with_its_own() {
+        let ws = "[workspace]\n[workspace.package]\nedition = \"2018\"\n[package]\nname = \"r\"\nedition = \"2021\"\n";
+        assert_eq!(edition_of(&[("Cargo.toml", ws)], "src/lib.rs"), 2021);
+    }
+
+    #[test]
+    fn no_manifest_is_unknown() {
+        assert_eq!(edition_of(&[("src/lib.rs", "")], "src/lib.rs"), 0);
+    }
+
+    #[test]
+    fn detects_denied_unused_imports() {
+        assert!(denies_unused_imports("#![deny(warnings)]\n"));
+        assert!(denies_unused_imports("#![deny(unused_imports)]\n"));
+        assert!(denies_unused_imports("#![forbid(missing_docs, unused)]\n"));
+        assert!(denies_unused_imports(
+            "#![cfg_attr(test, deny(warnings))]\n"
+        ));
+        assert!(!denies_unused_imports("#![warn(unused_imports)]\n"));
+        assert!(!denies_unused_imports("#![deny(missing_docs)]\n"));
+    }
+}

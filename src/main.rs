@@ -67,6 +67,7 @@ mod parameter_object;
 mod plugin;
 mod pull_up_common;
 mod pull_up_constructor_body;
+mod pull_up_crate;
 mod pull_up_field;
 mod pull_up_method;
 mod pull_up_rust;

@@ -52,7 +52,10 @@ mod rust_tests {
         let repo = TempRepo::new(
             "pull-up-method-rust",
             &[
-                ("Cargo.toml", "[package]\nname = \"app\"\n"),
+                (
+                    "Cargo.toml",
+                    "[package]\nname = \"app\"\nedition = \"2021\"\n",
+                ),
                 ("src/lib.rs", src),
             ],
         );
@@ -144,7 +147,10 @@ mod rust_tests {
             let (x, y) = (module("A"), module(second));
             let lib = format!("mod x;\nmod y;\n{SHAPE}");
             let files = [
-                ("Cargo.toml", "[package]\nname = \"app\"\n"),
+                (
+                    "Cargo.toml",
+                    "[package]\nname = \"app\"\nedition = \"2021\"\n",
+                ),
                 ("src/lib.rs", lib.as_str()),
                 ("src/x/mod.rs", x.as_str()),
                 ("src/y/mod.rs", y.as_str()),
@@ -208,7 +214,10 @@ mod rust_tests {
     }
 
     fn run_files(files: &[(&str, &str)]) -> Vec<ArchFinding> {
-        let mut all = vec![("Cargo.toml", "[package]\nname = \"app\"\n")];
+        let mut all = vec![(
+            "Cargo.toml",
+            "[package]\nname = \"app\"\nedition = \"2021\"\n",
+        )];
         all.extend_from_slice(files);
         TempRepo::new("pull-up-method-rust", &all)
             .run_registry_entry("pull-up-method-rust", &ArchitectureConfig::default())
@@ -845,9 +854,10 @@ mod rust_tests {
         };
         assert!(run_heap("", "h.secret()").is_empty(), "private method");
         assert!(run_heap("", "h.size").is_empty(), "private field");
-        assert!(
-            run_heap("pub(super)", "h.secret()").is_empty(),
-            "pub(super)"
+        assert_eq!(
+            run_heap("pub(super)", "h.secret()").len(),
+            1,
+            "pub(super) from a module whose parent is the crate root is visible everywhere"
         );
         assert_eq!(
             run_heap("pub(crate)", "h.secret()").len(),
@@ -940,6 +950,577 @@ mod rust_tests {
         let hash = "        let mut h = std::collections::hash_map::DefaultHasher::new();\n        1u8.hash(&mut h);\n        h.finish().to_string()\n";
         let std_hash = sig_pair("", SIG, "use std::hash::{Hash, Hasher};\n", hash, ("", ""));
         assert!(run(&std_hash).is_empty(), "Hash and Hasher");
+    }
+    /// `a` and `b` (each `use super::Shape;` plus `uses`) behind `top`, one impl in each; unlike
+    /// `inline_pair` they do not glob the trait's scope.
+    fn modules(top: &str, uses: &str, body: &str) -> String {
+        let imp = |m: &str, ty: &str| {
+            format!(
+                "pub mod {m} {{\nuse super::Shape;\n{uses}pub struct {ty};\nimpl Shape for {ty} {{\n    fn name(&self) -> String {{\n{body}    }}\n}}\n}}\n"
+            )
+        };
+        format!("{top}\n{}{}", imp("a", "A"), imp("b", "B"))
+    }
+
+    fn split_modules(top: &str, uses: &str, body: &str) -> String {
+        format!("{}{SHAPE}", modules(top, uses, body))
+    }
+
+    const PLAIN: &str = "        let m = 1u32 + 1;\n        m.to_string()\n";
+
+    #[test]
+    fn pull_up_method_rust_is_silent_when_the_trait_module_binds_a_name_the_body_uses() {
+        let result = "        let r: Result<u8, std::num::ParseIntError> = \"1\".parse::<u8>();\n        format!(\"{:?}\", r)\n";
+        let borrow = "        let c = std::rc::Rc::new(std::cell::RefCell::new(1u8));\n        let v = *c.borrow();\n        v.to_string()\n";
+        let swap = |root: &str| {
+            format!(
+                "        let mut x = 1;\n        let mut y = 2;\n        {root}::mem::swap(&mut x, &mut y);\n        format!(\"{{x}}{{y}}\")\n"
+            )
+        };
+        let alias = "pub type Result<T> = std::result::Result<T, std::num::ParseIntError>;";
+        let dbl = "pub trait Dbl { fn to_string(&self) -> String; }\nimpl Dbl for u32 { fn to_string(&self) -> String { String::new() } }";
+        let cases = [
+            ("type Result<T>", alias, result.to_string()),
+            ("fmt::Result", "use std::fmt::Result;", result.to_string()),
+            ("io glob", "use std::io::*;", result.to_string()),
+            ("fmt glob", "use std::fmt::*;", result.to_string()),
+            ("Borrow", "use std::borrow::Borrow;", borrow.to_string()),
+            ("Borrow glob", "use std::borrow::*;", borrow.to_string()),
+            (
+                "variant glob",
+                "pub enum Opt { None, Some(u8) }\nuse Opt::*;",
+                "        let o: Option<u8> = Some(1);\n        format!(\"{:?}\", o.is_some())\n"
+                    .to_string(),
+            ),
+            (
+                "struct Vec",
+                "pub struct Vec;",
+                "        let v: Vec<u8> = Vec::new();\n        v.len().to_string()\n".to_string(),
+            ),
+            (
+                "fn drop",
+                "pub fn drop() {}",
+                "        let s = String::new();\n        drop(s);\n        1.to_string()\n"
+                    .to_string(),
+            ),
+            ("mod core", "pub mod core {}", swap("core")),
+            ("mod std", "pub mod std {}", swap("std")),
+            (
+                "type u8",
+                "pub type u8 = u16;",
+                "        let x: u8 = 200;\n        x.wrapping_add(100).to_string()\n".to_string(),
+            ),
+            (
+                "local trait method",
+                dbl,
+                "        let n = 1u32;\n        n.to_string()\n".to_string(),
+            ),
+        ];
+        for (what, top, body) in cases {
+            let found = run(&split_modules(top, "", &body));
+            assert!(found.is_empty(), "{what}: {found:?}");
+        }
+    }
+
+    #[test]
+    fn pull_up_method_rust_is_silent_when_both_modules_declare_their_own_item_of_one_name() {
+        let body = "        let r: Result<u8> = Ok(1);\n        format!(\"{:?}\", r)\n";
+        let alias = |e: &str| format!("pub type Result<T> = std::result::Result<T, {e}>;");
+        let both = split_modules(&alias("u8"), &format!("{}\n", alias("u16")), body);
+        let found = run(&both);
+        assert!(
+            found.is_empty(),
+            "two different `Result` aliases: {found:?}"
+        );
+        let other = split_modules(&alias("u8"), "pub type Other = u8;\n", PLAIN);
+        assert_eq!(
+            run(&other).len(),
+            1,
+            "control: the body names neither alias"
+        );
+    }
+
+    #[test]
+    fn pull_up_method_rust_still_fires_when_the_trait_module_binds_names_the_body_does_not_use() {
+        for top in [
+            "use std::fmt::*;",
+            "use std::borrow::Borrow;",
+            "pub struct Vec;",
+            "pub mod util {}",
+            "use std::fmt::Result as FmtResult;",
+            "pub type Wrapper = Vec<u8>;",
+            "pub trait Dbl { fn dbl(&self) -> u32; }",
+            "pub enum Kind { Left, Right }\nuse Kind::*;",
+        ] {
+            let found = run(&split_modules(top, "", PLAIN));
+            assert_eq!(found.len(), 1, "{top}: {found:?}");
+        }
+        let alias = "pub type Result<T> = std::result::Result<T, ()>;\n";
+        let body = "        let r: Result<u8> = Ok(1);\n        r.map(|x| x.to_string()).unwrap_or_default()\n";
+        let globbing = inline_pair(&format!("{SHAPE}{alias}"), "", body);
+        assert_eq!(
+            run(&globbing).len(),
+            1,
+            "`use super::*` sees the trait module's own alias"
+        );
+        let plain = split_modules(alias, "", body);
+        assert!(run(&plain).is_empty(), "control: without the glob");
+    }
+
+    #[test]
+    fn pull_up_method_rust_reads_glob_variants_from_the_repo_enums() {
+        let body = "        let o: Option<u8> = Some(1);\n        format!(\"{:?}\", o.is_some())\n";
+        let some = "pub enum Kind { None, Some(u8) }\nuse Kind::*;";
+        let other = "pub enum Kind { Left, Right }\nuse Kind::*;";
+        assert!(
+            run(&split_modules(some, "", body)).is_empty(),
+            "variant `Some`"
+        );
+        assert_eq!(
+            run(&split_modules(other, "", body)).len(),
+            1,
+            "unrelated variants"
+        );
+        let unknown = "use extern_enums::Kind::*;";
+        assert!(
+            run(&split_modules(unknown, "", body)).is_empty(),
+            "an enum outside the repo could bring any prelude name"
+        );
+        let ordering = "use std::cmp::Ordering::*;";
+        assert_eq!(
+            run(&split_modules(ordering, "", body)).len(),
+            1,
+            "std Ordering"
+        );
+        let uses_less = "        let o = 1.cmp(&2) == Less;\n        o.to_string()\n";
+        assert!(
+            run(&split_modules(ordering, "", uses_less)).is_empty(),
+            "variant `Less`"
+        );
+        // the same glob on the impl side
+        let impl_side = split_modules(
+            "pub enum Kind { None, Some(u8) }",
+            "use crate::Kind::*;",
+            body,
+        );
+        assert!(run(&impl_side).is_empty(), "impl module globs `Some`");
+    }
+
+    #[test]
+    fn pull_up_method_rust_is_silent_when_a_file_defines_a_macro_named_like_a_std_one() {
+        let vec_body = "        let v = vec![1u32, 2];\n        v.len().to_string()\n";
+        let vec_mac = "macro_rules! vec { ($($x:tt)*) => { Vec::<u32>::new() }; }\n";
+        let imps = modules("", "", vec_body);
+        let before = format!("{vec_mac}{imps}{SHAPE}");
+        let between = format!("{imps}{vec_mac}{SHAPE}");
+        let after = format!("{imps}{SHAPE}{vec_mac}");
+        for (what, src) in [("before", before), ("between", between), ("after", after)] {
+            assert!(run(&src).is_empty(), "{what}");
+        }
+        let fmt_mac = "macro_rules! format { ($($x:tt)*) => { String::from(\"s\") }; }\n";
+        let fmt_body = "        let s = format!(\"{}\", 1u32 + 1);\n        s\n";
+        let src = format!("{}{fmt_mac}{SHAPE}", modules("", "", fmt_body));
+        assert!(run(&src).is_empty(), "format!");
+        let other = format!("{imps}{SHAPE}macro_rules! other {{ () => {{ 1 }}; }}\n");
+        assert_eq!(run(&other).len(), 1, "a macro of another name");
+        let unused_vec = format!("{}{vec_mac}{SHAPE}", modules("", "", PLAIN));
+        assert_eq!(run(&unused_vec).len(), 1, "the body never invokes `vec!`");
+    }
+
+    fn run_tree(files: &[(&str, &str)]) -> Vec<ArchFinding> {
+        TempRepo::new("pull-up-method-rust", files)
+            .run_registry_entry("pull-up-method-rust", &ArchitectureConfig::default())
+            .expect("check runs")
+    }
+
+    #[test]
+    fn pull_up_method_rust_needs_edition_2021_for_the_prelude_conversion_traits() {
+        let cases = [
+            (
+                "convert::TryFrom",
+                "        let v = u8::try_from(1u32);\n        format!(\"{}\", v.is_ok())\n",
+            ),
+            (
+                "convert::TryInto",
+                "        let r: Result<u8, _> = 1u32.try_into();\n        format!(\"{}\", r.is_ok())\n",
+            ),
+            (
+                "iter::FromIterator",
+                "        let s = String::from_iter(vec!['a', 'b']);\n        s.len().to_string()\n",
+            ),
+        ];
+        let manifest = |ed: &str| format!("[package]\nname = \"app\"\n{ed}\n");
+        for (path, body) in cases {
+            let uses = format!("use std::{path};\n");
+            let src = split_modules("", &uses, body);
+            let found = |ed: &str, src: &str| {
+                run_tree(&[("Cargo.toml", &manifest(ed)), ("src/lib.rs", src)]).len()
+            };
+            for ed in ["", "edition = \"2015\"", "edition = \"2018\""] {
+                assert_eq!(found(ed, &src), 0, "{path} in `{ed}`");
+            }
+            for ed in ["edition = \"2021\"", "edition = \"2024\""] {
+                assert_eq!(found(ed, &src), 1, "{path} in `{ed}`");
+            }
+            let imported = format!("{uses}{src}");
+            assert_eq!(
+                found("edition = \"2018\"", &imported),
+                1,
+                "{path}: the trait's module imports it too"
+            );
+            let no_manifest = run_tree(&[("src/lib.rs", &src)]);
+            assert!(no_manifest.is_empty(), "{path}: unknown edition");
+        }
+    }
+
+    #[test]
+    fn pull_up_method_rust_follows_a_workspace_inherited_edition() {
+        let body = "        let v = u8::try_from(1u32);\n        format!(\"{}\", v.is_ok())\n";
+        let src = split_modules("", "use std::convert::TryFrom;\n", body);
+        let ws = |ed: &str| {
+            format!(
+                "[workspace]\nmembers = [\".\"]\n[workspace.package]\nedition = \"{ed}\"\n[package]\nname = \"app\"\nedition.workspace = true\n"
+            )
+        };
+        let found = |ed: &str| run_tree(&[("Cargo.toml", &ws(ed)), ("src/lib.rs", &src)]).len();
+        assert_eq!(found("2018"), 0);
+        assert_eq!(found("2021"), 1);
+    }
+
+    #[test]
+    fn pull_up_method_rust_never_groups_impls_across_crate_targets() {
+        let tr = "pub trait Shape { fn name(&self) -> String; }\n";
+        let imp = |ty: &str| {
+            format!(
+                "use base::Shape;\npub struct {ty};\nimpl Shape for {ty} {{\n    fn name(&self) -> String {{\n{PLAIN}    }}\n}}\n"
+            )
+        };
+        let ws = "[workspace]\nmembers = [\"base\", \"app\"]\n";
+        let pkg =
+            |n: &str, deps: &str| format!("[package]\nname = \"{n}\"\nedition = \"2021\"\n{deps}");
+        let (base, app) = (
+            pkg("base", ""),
+            pkg("app", "[dependencies]\nbase = { path = \"../base\" }\n"),
+        );
+        let a = format!(
+            "pub mod a {{\n{}}}\npub mod b {{\n{}}}\n",
+            imp("A"),
+            imp("B")
+        );
+        let cross = run_tree(&[
+            ("Cargo.toml", ws),
+            ("base/Cargo.toml", &base),
+            ("base/src/lib.rs", tr),
+            ("app/Cargo.toml", &app),
+            ("app/src/lib.rs", &a),
+        ]);
+        assert!(
+            cross.is_empty(),
+            "trait in `base`, impls in `app`: {cross:?}"
+        );
+        let same_a = format!(
+            "{tr}{}",
+            modules("", "", PLAIN).replace("use super::Shape;", "use crate::Shape;")
+        );
+        let same = run_tree(&[
+            ("Cargo.toml", ws),
+            ("base/Cargo.toml", &base),
+            ("base/src/lib.rs", &same_a),
+            ("app/Cargo.toml", &app),
+            ("app/src/lib.rs", "pub fn f() {}\n"),
+        ]);
+        assert_eq!(same.len(), 1, "control: both in `base`: {same:?}");
+        // binaries are crates of their own, whatever the trait's package is
+        let bin = |ty: &str, n: u8| {
+            format!(
+                "use app::Shape;\nfn helper() -> u32 {{ {n} }}\npub struct {ty};\nimpl Shape for {ty} {{\n    fn name(&self) -> String {{\n        let m = helper();\n        m.to_string()\n    }}\n}}\nfn main() {{}}\n"
+            )
+        };
+        let bins = run_tree(&[
+            ("Cargo.toml", &pkg("app", "")),
+            ("src/lib.rs", tr),
+            ("src/bin/a.rs", &bin("A", 1)),
+            ("src/bin/b.rs", &bin("B", 2)),
+        ]);
+        assert!(bins.is_empty(), "{bins:?}");
+        let main = "mod a;\nmod b;\npub trait Shape { fn name(&self) -> String; }\nfn main() {}\n";
+        let body = |ty: &str| {
+            format!(
+                "use crate::Shape;\npub struct {ty};\nimpl Shape for {ty} {{\n    fn name(&self) -> String {{\n{PLAIN}    }}\n}}\n"
+            )
+        };
+        let same_bin = run_tree(&[
+            ("Cargo.toml", &pkg("app", "")),
+            ("src/lib.rs", "pub fn x() {}\n"),
+            ("src/main.rs", main),
+            ("src/a.rs", &body("A")),
+            ("src/b.rs", &body("B")),
+        ]);
+        assert_eq!(
+            same_bin.len(),
+            1,
+            "control: modules of one binary: {same_bin:?}"
+        );
+        let tests = run_tree(&[
+            ("Cargo.toml", &pkg("app", "")),
+            ("src/lib.rs", tr),
+            ("tests/t1.rs", &bin("A", 1).replace("fn main() {}", "")),
+            ("tests/t2.rs", &bin("B", 2).replace("fn main() {}", "")),
+        ]);
+        assert!(
+            tests.is_empty(),
+            "integration tests are separate crates: {tests:?}"
+        );
+    }
+
+    /// Both impls in `mod a`, the trait at the crate root, `extra` declared inside `a`.
+    fn both_in_a(extra: &str, sig: &str, body: &str) -> String {
+        format!(
+            "pub mod a {{\n    use super::Shape;\n{extra}\n    pub struct A;\n    pub struct B;\n    impl Shape for A {{\n        {sig} {{\n{body}        }}\n    }}\n    impl Shape for B {{\n        {sig} {{\n{body}        }}\n    }}\n}}\npub trait Shape {{ {sig}; }}\n"
+        )
+    }
+
+    #[test]
+    fn pull_up_method_rust_is_silent_for_items_only_a_module_around_the_impls_can_name() {
+        let field_sig = "fn name(&self, p: &crate::a::inner::P) -> String";
+        let field = |vis: &str| format!("    pub mod inner {{ pub struct P {{ {vis} x: u32 }} }}");
+        let read_field = "            let v = p.x + 1;\n            v.to_string()\n";
+        let path_body = "            let v = crate::a::helper();\n            v.to_string()\n";
+        let nested = "            let v = crate::a::u::helper();\n            v.to_string()\n";
+        let method_sig = "fn name(&self, p: &crate::a::P) -> String";
+        let call = "            let v = p.secret() + 1;\n            v.to_string()\n";
+        let cases: Vec<(&str, String, &str, &str)> = vec![
+            ("pub(super) field", field("pub(super)"), field_sig, read_field),
+            ("pub(in crate::a) field", field("pub(in crate::a)"), field_sig, read_field),
+            ("private field", "    pub struct P { x: u32 }".into(), method_sig, read_field),
+            ("private method", "    pub struct P;\n    impl P { fn secret(&self) -> u32 { 7 } }".into(), method_sig, call),
+            ("pub(in) method", "    pub struct P;\n    impl P { pub(in crate::a) fn secret(&self) -> u32 { 7 } }".into(), method_sig, call),
+            ("macro impl", "    pub struct P;\n    macro_rules! mk { () => { impl P { fn secret(&self) -> u32 { 7 } } }; }\n    mk!();".into(), method_sig, call),
+            ("private fn path", "    fn helper() -> u32 { 1 }".into(), SIG_NONE, path_body),
+            ("pub(in) fn path", "    pub(in crate::a) fn helper() -> u32 { 1 }".into(), SIG_NONE, path_body),
+            ("pub(self) fn path", "    pub(self) fn helper() -> u32 { 1 }".into(), SIG_NONE, path_body),
+            ("pub(super) fn path", "    pub mod u { pub(super) fn helper() -> u32 { 1 } }".into(), SIG_NONE, nested),
+            ("private mod path", "    mod u { pub fn helper() -> u32 { 1 } }".into(), SIG_NONE, nested),
+            ("private struct path", "    struct Priv;\n    impl Priv { pub fn new() -> u32 { 1 } }".into(), SIG_NONE, "            let v = crate::a::Priv::new();\n            v.to_string()\n"),
+            ("private use path", "    mod u { pub fn helper() -> u32 { 1 } }\n    use u::helper;".into(), SIG_NONE, path_body),
+        ];
+        for (what, extra, sig, body) in cases {
+            let found = run(&both_in_a(&extra, sig, body));
+            assert!(found.is_empty(), "{what}: {found:?}");
+        }
+        let controls: Vec<(&str, String, &str, &str)> = vec![
+            (
+                "pub(crate) field",
+                field("pub(crate)"),
+                field_sig,
+                read_field,
+            ),
+            ("pub field", field("pub"), field_sig, read_field),
+            (
+                "pub method",
+                "    pub struct P;\n    impl P { pub fn secret(&self) -> u32 { 7 } }".into(),
+                method_sig,
+                call,
+            ),
+            (
+                "pub fn path",
+                "    pub fn helper() -> u32 { 1 }".into(),
+                SIG_NONE,
+                path_body,
+            ),
+            (
+                "pub(crate) fn path",
+                "    pub(crate) fn helper() -> u32 { 1 }".into(),
+                SIG_NONE,
+                path_body,
+            ),
+            (
+                "pub mod path",
+                "    pub mod u { pub fn helper() -> u32 { 1 } }".into(),
+                SIG_NONE,
+                nested,
+            ),
+        ];
+        for (what, extra, sig, body) in controls {
+            let found = run(&both_in_a(&extra, sig, body));
+            assert_eq!(found.len(), 1, "{what}: {found:?}");
+        }
+    }
+
+    const SIG_NONE: &str = "fn name(&self) -> String";
+
+    #[test]
+    fn pull_up_method_rust_reads_pub_super_against_the_trait_module() {
+        let body = "            let v = p.x + 1;\n            v.to_string()\n";
+        let sig = "fn name(&self, p: &inner::P) -> String";
+        let src = format!(
+            "pub mod m {{\n    pub mod inner {{ pub struct P {{ pub(super) x: u32 }} }}\n    use inner::P;\n    pub struct A;\n    pub struct B;\n    impl Shape for A {{\n        {sig} {{\n{body}        }}\n    }}\n    impl Shape for B {{\n        {sig} {{\n{body}        }}\n    }}\n    pub trait Shape {{ {sig}; }}\n}}\n"
+        );
+        assert_eq!(run(&src).len(), 1, "trait in the parent of `inner`: {src}");
+    }
+
+    #[test]
+    fn pull_up_method_rust_compares_same_text_imports_by_what_they_name() {
+        let body = "        let v: Vec<u16> = vec![1, 2];\n        v.tw().to_string()\n";
+        let ext = |n: &str| {
+            format!(
+                "mod inner {{ pub trait Ext {{ fn tw(&self) -> usize; }} impl Ext for Vec<{n}> {{ fn tw(&self) -> usize {{ 16 }} }} }}\nuse inner::Ext;\n"
+            )
+        };
+        let top = "pub mod inner { pub trait Ext { fn tw(&self) -> usize; } impl Ext for Vec<u8> { fn tw(&self) -> usize { 8 } } }\nuse inner::Ext;";
+        let src = split_modules(top, &ext("u16"), body);
+        let manifest = |ed: &str| format!("[package]\nname = \"app\"\nedition = \"{ed}\"\n");
+        let found = |ed: &str, src: &str| {
+            run_tree(&[("Cargo.toml", &manifest(ed)), ("src/lib.rs", src)]).len()
+        };
+        assert_eq!(found("2018", &src), 0, "each module has its own `inner`");
+        assert_eq!(found("2021", &src), 0);
+        // in edition 2015 a bare `use` path is relative to the crate root: one `inner`
+        let root_only = split_modules(
+            top,
+            "use inner::Ext;\n",
+            "        let v: Vec<u8> = vec![1, 2];\n        v.tw().to_string()\n",
+        );
+        assert_eq!(
+            found("2015", &root_only),
+            1,
+            "2015: bare paths are crate-relative"
+        );
+        assert_eq!(
+            found("2018", &root_only),
+            0,
+            "2018: `inner` is not a child of `a`"
+        );
+        let absolute = "pub mod ext { pub trait Ext { fn tw(&self) -> usize; } impl Ext for Vec<u8> { fn tw(&self) -> usize { 8 } } }\nuse crate::ext::Ext;";
+        let abs_src = split_modules(
+            absolute,
+            "use crate::ext::Ext;\n",
+            "        let v: Vec<u8> = vec![1, 2];\n        v.tw().to_string()\n",
+        );
+        assert_eq!(
+            found("2018", &abs_src),
+            1,
+            "an absolute path names one item"
+        );
+        let ext_pub =
+            "pub mod prelude { pub use std::io::Write; }\npub mod other { pub struct Write; }";
+        let write = "        let mut v: Vec<u8> = Vec::new();\n        v.write_all(b\"x\").unwrap();\n        v.len().to_string()\n";
+        let reexport = split_modules(ext_pub, "use crate::prelude::Write;\n", write);
+        assert!(
+            run(&reexport).is_empty(),
+            "a repo type named `Write` hides an outside re-export"
+        );
+        let no_type = split_modules(
+            "pub mod prelude { pub use std::io::Write; }",
+            "use crate::prelude::Write;\n",
+            write,
+        );
+        assert!(
+            run(&no_type).is_empty(),
+            "the re-export alone is unknown too"
+        );
+        let plain_type = split_modules(
+            "pub mod shapes { pub struct Write; }\npub use shapes::Write;",
+            "use crate::Write;\n",
+            PLAIN,
+        );
+        assert_eq!(
+            run(&plain_type).len(),
+            1,
+            "a re-exported repo type is still a type"
+        );
+    }
+
+    #[test]
+    fn pull_up_method_rust_does_not_equate_same_text_super_paths() {
+        let imp = |ty: &str, m: &str| {
+            format!(
+                "    pub mod {m} {{\n        use super::Shape;\n        use super::inner::Ext;\n        pub struct {ty};\n        impl Shape for {ty} {{\n            fn name(&self) -> String {{\n                let v: Vec<u16> = vec![1];\n                v.tw().to_string()\n            }}\n        }}\n    }}\n"
+            )
+        };
+        let ext = |n: &str| {
+            format!(
+                "pub mod inner {{ pub trait Ext {{ fn tw(&self) -> usize; }} impl Ext for Vec<{n}> {{ fn tw(&self) -> usize {{ 1 }} }} }}\n"
+            )
+        };
+        let src = format!(
+            "{}pub mod t {{\n    {}    use super::inner::Ext;\n    pub trait Shape {{ fn name(&self) -> String; }}\n{}{}}}\n",
+            ext("u8"),
+            ext("u16"),
+            imp("A", "a"),
+            imp("B", "b"),
+        );
+        let found = run(&src);
+        assert!(
+            found.is_empty(),
+            "`super::inner` is two different modules: {found:?}"
+        );
+    }
+
+    #[test]
+    fn pull_up_method_rust_distrusts_a_module_with_macro_expanded_items() {
+        let shadow =
+            "macro_rules! shadow { () => { pub type Result<T> = std::result::Result<T, ()>; }; }\n";
+        let in_impls = |body: &str| split_modules(shadow, "shadow!();\n", body);
+        let result = "        let r: Result<u8> = Ok(1);\n        format!(\"{:?}\", r)\n";
+        assert!(
+            run(&in_impls(result)).is_empty(),
+            "expands to `type Result`"
+        );
+        let write = "        let mut v: Vec<u8> = Vec::new();\n        v.write_all(b\"x\").unwrap();\n        v.len().to_string()\n";
+        let imports = "macro_rules! imports { () => { use std::io::Write; }; }\n";
+        let src = split_modules(imports, "imports!();\n", write);
+        assert!(run(&src).is_empty(), "expands to a `use`");
+        let in_trait_module = split_modules(
+            &format!("{shadow}shadow!();"),
+            "",
+            "        let r: Result<u8, std::num::ParseIntError> = \"1\".parse::<u8>();\n        format!(\"{:?}\", r)\n",
+        );
+        assert!(
+            run(&in_trait_module).is_empty(),
+            "the trait's module expands it"
+        );
+        let harmless = |top: &str, uses: &str| split_modules(top, uses, PLAIN);
+        assert_eq!(
+            run(&harmless(shadow, "shadow!();\n")).len(),
+            1,
+            "body names nothing it could bind"
+        );
+        let tl = "thread_local! { static X: std::cell::Cell<u32> = std::cell::Cell::new(0); }\n";
+        assert_eq!(
+            run(&split_modules(
+                "",
+                tl,
+                result.replace("Result<u8>", "Option<u8>").as_str()
+            ))
+            .len(),
+            1,
+            "thread_local! declares only statics"
+        );
+    }
+
+    #[test]
+    fn pull_up_method_rust_is_silent_when_the_move_leaves_a_denied_unused_import() {
+        let body = "        let mut s = String::new();\n        write!(s, \"{}\", 1u32).unwrap();\n        s\n";
+        let uses = "use std::fmt::Write;\n";
+        let user = "pub fn r() -> String {\n    let mut s = String::new();\n    write!(s, \"x\").unwrap();\n    s\n}\n";
+        let src = |head: &str| format!("{head}{uses}{user}{}", split_modules("", uses, body));
+        assert!(run(&src("#![deny(unused_imports)]\n")).is_empty());
+        assert!(run(&src("#![deny(warnings)]\n")).is_empty());
+        assert!(run(&src("#![forbid(unused)]\n")).is_empty());
+        assert_eq!(
+            run(&src("#![warn(unused_imports)]\n")).len(),
+            1,
+            "a warning only"
+        );
+        assert_eq!(
+            run(&src("#![deny(missing_docs)]\n")).len(),
+            1,
+            "other lints"
+        );
+        assert_eq!(run(&src("")).len(), 1);
+        let plain = format!("#![deny(unused_imports)]\n{}", split_modules("", "", PLAIN));
+        assert_eq!(run(&plain).len(), 1, "no import that only the body needed");
     }
 }
 
