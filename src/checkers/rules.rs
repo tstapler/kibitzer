@@ -1590,7 +1590,8 @@ impl Checker for SyntaxRulesChecker {
         let kind = FileKind::classify(file, ctx.source);
         // Generated code (e.g. golex lexers: `return x; goto yystate0`) is dead by
         // construction and not editable, so `unreachable-code` skips it.
-        if !kind.generated && !is_go_template_source(ctx.source) {
+        let go_template = self.lang == Language::Go && is_go_template_source(ctx.source);
+        if !kind.generated && !go_template {
             walk_blocks(tree.root_node(), &cfg, src, &mut findings);
         }
         // Generated files (protobuf/openapi/deepcopy codegen, etc.) are dense, mechanical,
