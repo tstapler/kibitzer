@@ -11,7 +11,8 @@
 //!
 //! Options: `assertion_helpers` (extra assertion callee names, trailing `*` is a prefix),
 //! `precision_first` (an unresolved call whose name looks assertion-ish counts as asserting),
-//! `assertion_ish` (extra words for that look). Any other key is a load-time error.
+//! `assertion_ish` (extra words for that look), `strict_only` (Go: report only the findings tagged
+//! `empty-stub` or `discarded-result`). Any other key is a load-time error.
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -80,7 +81,8 @@ const POSITIONAL_FIELD: &str = "#";
 const OPT_HELPERS: &str = "assertion_helpers";
 const OPT_PRECISION: &str = "precision_first";
 const OPT_ISH: &str = "assertion_ish";
-const VALID_OPTIONS: &[&str] = &[OPT_HELPERS, OPT_ISH, OPT_PRECISION];
+const OPT_STRICT: &str = "strict_only";
+const VALID_OPTIONS: &[&str] = &[OPT_HELPERS, OPT_ISH, OPT_PRECISION, OPT_STRICT];
 
 /// Directory components whose files are never runnable tests of the project: Go tooling ignores
 /// `testdata`, and `vendor` / `node_modules` / `third_party` hold someone else's code. Deliberately
@@ -166,6 +168,7 @@ pub struct TestNoAssertionChecker {
     extra_helpers: AssertionVocabulary,
     precision_first: bool,
     assertion_ish: Vec<String>,
+    strict_only: bool,
 }
 
 impl TestNoAssertionChecker {
@@ -178,6 +181,7 @@ impl TestNoAssertionChecker {
                 .iter()
                 .map(|w| w.to_string())
                 .collect(),
+            strict_only: false,
         }
     }
 
@@ -219,6 +223,14 @@ impl TestNoAssertionChecker {
                 }
                 OPT_PRECISION => {
                     next.precision_first = value
+                        .as_bool()
+                        .with_context(|| format!("{name}: option `{key}` must be true or false"))?;
+                }
+                OPT_STRICT => {
+                    if self.lang != Language::Go {
+                        bail!("{name}: option `{key}` is supported for Go only");
+                    }
+                    next.strict_only = value
                         .as_bool()
                         .with_context(|| format!("{name}: option `{key}` must be true or false"))?;
                 }
@@ -733,15 +745,21 @@ impl Checker for TestNoAssertionChecker {
             if self.asserts(&scan, &info.calls, &info.handles, info.class.as_deref(), 0) {
                 continue;
             }
-            let mut message = self.message(test);
-            if self.lang == Language::Go
-                && crate::test_code::oracle_tag::enabled()
-                && let Some(tag) = crate::test_code::oracle_tag::tag_go(
+            let tag = (self.lang == Language::Go
+                && (self.strict_only || crate::test_code::oracle_tag::enabled()))
+            .then(|| {
+                crate::test_code::oracle_tag::tag_go(
                     test,
                     &crate::test_code::oracle_tag::leading_comment(ctx.source, test.line),
                     &|name| scan.helper_source(name, ctx.source),
                 )
-            {
+            })
+            .flatten();
+            if self.strict_only && !tag.is_some_and(|t| t.is_likely_defect()) {
+                continue;
+            }
+            let mut message = self.message(test);
+            if let Some(tag) = tag {
                 message.push_str("\n  ");
                 message.push_str(&tag.annotation());
             }

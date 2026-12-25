@@ -398,3 +398,58 @@ func TestCompile_commentButLogsResult(t *testing.T) {
 	port, token, err := LocalTCPPortAndToken()
 	t.Logf("got %v, %s, %v", port, token, err)
 }
+
+func TestMismatch_loggedOnly(t *testing.T) {
+	for _, tt := range []struct{ in, want string }{{"a", "A"}} {
+		got := strings.ToUpper(tt.in)
+		if got != tt.want {
+			t.Logf("want %q got %q", tt.want, got)
+		}
+	}
+}
+
+func TestMismatch_callbackDuplicate(t *testing.T) {
+	seen := map[string]bool{}
+	visit(func(s string) {
+		if _, ok := seen[s]; ok {
+			t.Logf("callback called twice for %q", s)
+		}
+		seen[s] = true
+	})
+}
+
+func TestMismatch_printedFailureExpectation(t *testing.T) {
+	_, err := retry()
+	if err == nil {
+		fmt.Printf("should fail: %v\n", err)
+	}
+}
+
+func TestMismatch_toleratedError(t *testing.T) {
+	if err := start(); err != nil {
+		t.Logf("start failed, expected in CI: %v", err)
+	}
+}
+
+func TestMismatch_informationalCount(t *testing.T) {
+	got := list()
+	if len(got) > 0 {
+		t.Logf("found %d entries", len(got))
+	}
+}
+
+func TestMismatch_verboseDump(t *testing.T) {
+	got := list()
+	if testing.Verbose() && len(got) != 0 {
+		t.Log("want to see", got)
+	}
+}
+
+func TestParse_ReturnsDefault(t *testing.T) {
+	_ = Parse("x")
+}
+
+func TestShutdown_ShouldCloseCleanly(t *testing.T) {
+	s := newServer()
+	_ = s.Close()
+}

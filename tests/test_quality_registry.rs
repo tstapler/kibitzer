@@ -216,3 +216,21 @@ fn ux_h6_copied_ignore_line_should_Suppress_When_WhyReplaced() {
     let stdout = run(&dir);
     assert!(!stdout.contains("[test-no-assertion]"), "{stdout}");
 }
+
+#[test]
+fn kibitzer_run_should_ReportOnlyLikelyDefects_When_StrictOnlyIsSet() {
+    let source = "package p\n\nimport \"testing\"\n\nfunc TestEmpty(t *testing.T) {}\n\n\
+        func TestSmoke(t *testing.T) {\n\tRun()\n}\n\n\
+        func TestParse_ReturnsDefault(t *testing.T) {\n\t_ = Parse(\"x\")\n}\n";
+    let dir = temp_dir("strict");
+    std::fs::write(dir.join("a_test.go"), source).unwrap();
+    write_config(
+        &dir,
+        r#"{"checks":[{"name":"test-no-assertion-go","checker":"test-no-assertion-go","severity":"advisory","options":{"strict_only":true}}]}"#,
+    );
+    let stdout = run(&dir);
+    assert!(stdout.contains("TestEmpty:"), "{stdout}");
+    assert!(stdout.contains("[tag=empty-stub]"), "{stdout}");
+    assert!(stdout.contains("[tag=discarded-result]"), "{stdout}");
+    assert!(!stdout.contains("TestSmoke"), "{stdout}");
+}

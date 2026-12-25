@@ -1,23 +1,25 @@
 //! Intentional-oracle tagger (prototype): classifies a Go test that has no assertion call by the
 //! mechanical shape of its body. Annotates only; a tag never suppresses a finding (ADR-004).
 //!
-//! Only the three classes that generalized across three held-out rounds are emitted:
-//! `empty-stub`, `race-smoke` and `compile-check`. Lifecycle, no-panic, discarded-result and
-//! liveness classes did not (see `docs/backtest-triage/oracle-tagger/RESULTS.md`), so a body that
-//! matches none of the three gets no tag at all. Signals are text and statement-shape only: no
-//! type information, so "is this call a conversion or a function call" is not decidable here.
+//! Four classes are emitted: `empty-stub`, `race-smoke`, `compile-check` and `discarded-result`.
+//! Lifecycle, no-panic and liveness classes did not generalize across held-out rounds (see
+//! `docs/backtest-triage/oracle-tagger/RESULTS.md`), so a body matching none gets no tag. Signals
+//! are text and statement-shape only: no type information, so "is this call a conversion or a
+//! function call" is not decidable here.
 
 use std::sync::LazyLock;
 
 use regex::Regex;
 
 use super::TestFn;
+use super::discarded_result::{drops_promised_result, logs_mismatch};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OracleTag {
     CompileCheck,
     RaceSmoke,
     EmptyStub,
+    DiscardedResult,
 }
 
 impl OracleTag {
@@ -26,6 +28,7 @@ impl OracleTag {
             Self::CompileCheck => "compile-check",
             Self::RaceSmoke => "race-smoke",
             Self::EmptyStub => "empty-stub",
+            Self::DiscardedResult => "discarded-result",
         }
     }
 
@@ -37,8 +40,16 @@ impl OracleTag {
                 "Smoke-only: race (goroutines and sync primitives, results discarded)"
             }
             Self::EmptyStub => "Stub: empty body or TODO only",
+            Self::DiscardedResult => {
+                "Likely defect: a result is computed but no mismatch can fail the test"
+            }
         };
         format!("{text} [tag={}]", self.label())
+    }
+
+    /// The classes `strict_only` reports: a test that is most likely wrong, not a chosen smoke test.
+    pub fn is_likely_defect(self) -> bool {
+        matches!(self, Self::EmptyStub | Self::DiscardedResult)
     }
 }
 
@@ -97,7 +108,7 @@ static COMPOSITE_RHS: LazyLock<Regex> =
 
 /// What a top-level statement of the test body is, as far as the tagger cares.
 #[derive(Debug, PartialEq)]
-enum Stmt {
+pub(super) enum Stmt {
     BlankDecl,
     BlankAssign(String),
     /// A `:=` binding with at least one named variable.
@@ -106,11 +117,31 @@ enum Stmt {
     Other,
 }
 
-struct Scanned {
+pub(super) struct Scanned {
     /// Body with comments removed and literal contents blanked.
-    code: String,
+    pub(super) code: String,
+    /// The blanked literal contents, in order of appearance in `code`.
+    literals: Vec<String>,
     /// Comment text, concatenated.
     comments: String,
+}
+
+impl Scanned {
+    /// The literal texts between byte offsets `from` and `to` of `code`, joined by newlines.
+    pub(super) fn literals_in(&self, from: usize, to: usize) -> String {
+        // Each literal leaves exactly its two delimiters in `code`.
+        let count = |s: &str| s.matches(['"', '\'', '`']).count() / 2;
+        let skip = count(&self.code[..from]);
+        let take = count(&self.code[from..to]);
+        let found: Vec<&str> = self
+            .literals
+            .iter()
+            .skip(skip)
+            .take(take)
+            .map(String::as_str)
+            .collect();
+        found.join("\n")
+    }
 }
 
 /// Comment lines directly above the 1-based `line` of a declaration, joined; they hold intent
@@ -155,8 +186,12 @@ pub fn tag_go(
         || (COMPILE_INTENT.is_match(&comments) && !logs_results(&stmts))
     {
         Some(OracleTag::CompileCheck)
+    } else if logs_mismatch(&scanned) {
+        Some(OracleTag::DiscardedResult)
     } else if is_race_smoke(&scanned.code, inner, &f.name, &comments) {
         Some(OracleTag::RaceSmoke)
+    } else if drops_promised_result(&f.name, inner) {
+        Some(OracleTag::DiscardedResult)
     } else {
         None
     }
@@ -312,7 +347,7 @@ fn is_race_smoke(code: &str, inner: &str, name: &str, comments: &str) -> bool {
         && (go_count >= 2 || go_in_loop(inner)))
 }
 
-fn last_segment(callee: &str) -> &str {
+pub(super) fn last_segment(callee: &str) -> &str {
     callee.rsplit('.').next().unwrap_or(callee)
 }
 
@@ -322,6 +357,7 @@ fn scan(src: &str) -> Scanned {
     let chars: Vec<char> = src.chars().collect();
     let mut code = String::with_capacity(src.len());
     let mut comments = String::new();
+    let mut literals = Vec::new();
     let mut i = 0;
     while i < chars.len() {
         let c = chars[i];
@@ -347,21 +383,25 @@ fn scan(src: &str) -> Scanned {
             ('"', _) | ('\'', _) => {
                 code.push(c);
                 i += 1;
+                let start = i;
                 while i < chars.len() && chars[i] != c {
                     if chars[i] == '\\' {
                         i += 1;
                     }
                     i += 1;
                 }
+                literals.push(chars[start..i.min(chars.len())].iter().collect());
                 code.push(c);
                 i += 1;
             }
             ('`', _) => {
                 code.push('`');
                 i += 1;
+                let start = i;
                 while i < chars.len() && chars[i] != '`' {
                     i += 1;
                 }
+                literals.push(chars[start..i.min(chars.len())].iter().collect());
                 code.push('`');
                 i += 1;
             }
@@ -371,7 +411,11 @@ fn scan(src: &str) -> Scanned {
             }
         }
     }
-    Scanned { code, comments }
+    Scanned {
+        code,
+        literals,
+        comments,
+    }
 }
 
 /// Text between the function's opening `{` and its final `}`.
@@ -382,7 +426,7 @@ fn inner_body(code: &str) -> &str {
 }
 
 /// Top-level statements: split at newlines or `;` outside any bracket.
-fn split_statements(inner: &str) -> Vec<String> {
+pub(super) fn split_statements(inner: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut cur = String::new();
     let mut depth = 0i32;
@@ -459,7 +503,7 @@ fn is_blank_var_group(s: &str) -> bool {
         })
 }
 
-fn classify(s: &str) -> Stmt {
+pub(super) fn classify(s: &str) -> Stmt {
     let word = first_word(s);
     if s.starts_with("var _ ") || s.starts_with("var _\t") || is_blank_var_group(s) {
         return Stmt::BlankDecl;
@@ -575,8 +619,8 @@ mod tests {
             ("TestAuditHook_nilLogger", None),
             ("TestAddCadvisorFlagsDoesNotPanic", None),
             ("TestEndpointSlice_handlers", None),
-            ("TestDiscarded_nameNoDetection", None),
-            ("TestDiscarded_returnsEmpty", None),
+            ("TestDiscarded_nameNoDetection", Some("discarded-result")),
+            ("TestDiscarded_returnsEmpty", Some("discarded-result")),
             ("TestStub_todoOnly", Some("empty-stub")),
             ("TestStub_empty", Some("empty-stub")),
             ("TestUntagged_logOnly", None),
@@ -621,6 +665,17 @@ mod tests {
             ("TestStub_logToBeImplemented", Some("empty-stub")),
             ("TestUntagged_logWithoutStubWords", None),
             ("TestCompile_commentButLogsResult", None),
+            ("TestMismatch_loggedOnly", Some("discarded-result")),
+            ("TestMismatch_callbackDuplicate", Some("discarded-result")),
+            (
+                "TestMismatch_printedFailureExpectation",
+                Some("discarded-result"),
+            ),
+            ("TestMismatch_toleratedError", None),
+            ("TestMismatch_informationalCount", None),
+            ("TestMismatch_verboseDump", None),
+            ("TestParse_ReturnsDefault", Some("discarded-result")),
+            ("TestShutdown_ShouldCloseCleanly", None),
         ];
         let got = labels();
         for (name, tag) in expected {
@@ -630,7 +685,7 @@ mod tests {
 
     #[test]
     fn dropped_classes_emit_no_tag() {
-        // lifecycle-smoke, no-panic-smoke (cued and uncued), discarded-result and untagged
+        // lifecycle-smoke, no-panic-smoke (cued and uncued) and untagged
         // bodies in the fixture; none of them generalized across held-out rounds.
         let dropped = [
             "TestLifecycle_startStop",
@@ -640,14 +695,17 @@ mod tests {
             "TestAddCadvisorFlagsDoesNotPanic",
             "TestEndpointSlice_handlers",
             "TestStartStop_withSleep",
-            "TestDiscarded_nameNoDetection",
-            "TestDiscarded_returnsEmpty",
         ];
         let got = labels();
         for name in dropped {
             assert_eq!(got.get(name).copied(), Some(None), "{name}");
         }
-        let kept = ["compile-check", "race-smoke", "empty-stub"];
+        let kept = [
+            "compile-check",
+            "race-smoke",
+            "empty-stub",
+            "discarded-result",
+        ];
         assert!(got.values().flatten().all(|l| kept.contains(l)));
     }
 
