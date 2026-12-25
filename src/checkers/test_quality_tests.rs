@@ -291,6 +291,13 @@ fn test_no_assertion_should_ReportZero_When_HelperAssertsViaTFatal() {
 }
 
 #[test]
+fn test_no_assertion_should_AcceptBlankTypedVar_When_GoBodyIsCompileTimeInterfaceCheck() {
+    let src = "package p\n\nimport \"testing\"\n\nfunc TestImpl(t *testing.T) {\n\tvar _ Iface = new(T)\n}\n\nfunc TestDiscard(t *testing.T) {\n\tvar _ = run()\n}\n\nfunc TestNamed(t *testing.T) {\n\tvar x Iface = new(T)\n\t_ = x\n}\n";
+    let got = run_source("test-no-assertion-go", Path::new("impl_test.go"), src, None);
+    assert_eq!(lines(&got), [9, 13]);
+}
+
+#[test]
 fn test_no_assertion_should_ReportOne_When_PythonBodyOnlyCallsParse() {
     let got = run_fixture("test-no-assertion-python", "python", "empty_test.py", None);
     assert_eq!(lines(&got), [1]);

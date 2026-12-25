@@ -24,6 +24,11 @@ const ANCHOR_FIXTURES: &[(&str, &str, Source)] = &[
     ("duplicate-code-cross-file", "c.go", cross_file_block),
     ("introduce-special-case", "x.go", special_case_nil_check),
     ("go-ignored-error", "x.go", go_ignored_error),
+    (
+        "test-no-assertion-go",
+        "x_test.go",
+        go_test_without_assertion,
+    ),
     ("go-error-context", "x.go", go_error_context),
     ("go-type-switch-density", "x.go", go_type_switch),
     ("go-encapsulate-collection", "x.go", go_slice_getter),
@@ -308,6 +313,10 @@ fn special_case_nil_check() -> String {
 
 fn go_ignored_error() -> String {
     "package main\n\nfunc f() (int, error) { return 0, nil }\n\nfunc g() {\n\tresult, _ := f()\n\t_ = result\n}\n".into()
+}
+
+fn go_test_without_assertion() -> String {
+    "package p\n\nimport \"testing\"\n\nfunc TestRun(t *testing.T) {\n\trun()\n}\n".into()
 }
 
 fn go_error_context() -> String {

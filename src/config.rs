@@ -993,6 +993,7 @@ fn assemble_default_checks(rust: Vec<Check>) -> Vec<Check> {
         .chain(syntax_rules_checks())
         .chain(comment_quality_checks())
         .chain(prose_checks())
+        .chain(test_quality_default_checks())
         .chain(claude_kb_checks())
         .chain(rust)
         .chain(api_compat_checks())
@@ -1049,22 +1050,33 @@ fn prose_checks() -> Vec<Check> {
     ]
 }
 
-/// Static test-quality checks, one `Check` per language instance. Registered (via
-/// `inventory::submit!`) and reachable by name, but deliberately NOT chained into
-/// [`default_checks`]: G1 decides default exposure (ADR-004). `test-tautology-<lang>` and
-/// `test-mock-only-<lang>` join here when those checkers land.
-// Nothing chains this by design (ADR-004); tests and a future G1 decision are its callers.
+/// Static test-quality checks, one `Check` per language instance, opt-in and default alike.
+/// Only [`test_quality_default_checks`] is chained into [`default_checks`]; the rest stay
+/// opt-in because their per-language evidence missed the owner's promotion rule
+/// (`docs/test-no-assertion-promotion.md`). `test-tautology-<lang>` and `test-mock-only-<lang>`
+/// join here when those checkers land.
+// Callers are tests; the opt-in instances are reachable by name via `kibitzer check enable`.
 #[allow(dead_code)]
 pub fn test_quality_checks() -> Vec<Check> {
-    vec![
-        native_check("test-no-assertion-go", Severity::Advisory, &["**/*.go"]),
+    let mut checks = test_quality_default_checks();
+    checks.extend([
         native_check("test-no-assertion-python", Severity::Advisory, &["**/*.py"]),
         native_check("test-no-assertion-kotlin", Severity::Advisory, &["**/*.kt"]),
-    ]
+    ]);
+    checks
 }
 
-/// Cap on test-quality findings per file in hook mode. Unset until `G1-decision.md` records a
-/// value (UX-H9): no collapsing happens while this is `None`.
+/// The test-quality instances that passed the owner's per-language evidence rule: Go only.
+fn test_quality_default_checks() -> Vec<Check> {
+    vec![native_check(
+        "test-no-assertion-go",
+        Severity::Advisory,
+        &["**/*.go"],
+    )]
+}
+
+/// Cap on test-quality findings per file in hook mode. Unset (gate G1 was dropped, see
+/// `docs/test-no-assertion-promotion.md`; UX-H9): no collapsing happens while this is `None`.
 pub fn test_quality_hook_cap() -> Option<usize> {
     None
 }

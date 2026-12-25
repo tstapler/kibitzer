@@ -60,6 +60,9 @@ const RERAISED_VALIDATE: &str = "assert";
 /// statement: there `t.Fatal` is available, so the panic is setup-error propagation (nats
 /// `TestSystemAccountWithBadRemoteLatencyUpdate` via `createAccount`), not an oracle.
 const GUARDED_PANIC: &str = "guarded-panic";
+/// Go `var _ Iface = (*T)(nil)`: the build fails when `T` stops implementing `Iface`, so a test
+/// body made of these asserts at compile time (terraform's `Test*_impl` tests).
+const COMPILE_TIME_CHECK: &str = "compile-time-interface-check";
 /// Testing-handle methods that fail the test; passing one as a function value (`apply(t.Errorf)`)
 /// makes the receiving helper an assertion site. `Log*` and `Skip*` do not fail, so are absent.
 const GO_FAILING_METHODS: &[&str] = &["Error", "Errorf", "Fatal", "Fatalf", "Fail", "FailNow"];
@@ -347,6 +350,7 @@ impl TestNoAssertionChecker {
             }
             _ => {
                 call.callee == GUARDED_PANIC
+                    || call.callee == COMPILE_TIME_CHECK
                     || last.starts_with("Assert")
                     || last.starts_with("Fatal")
                     || last.starts_with("Fail")
@@ -1235,6 +1239,8 @@ fn calls_in(lang: Language, root: Node, source: &str, handles: &[String]) -> Vec
             && is_guarded_panic(node, source)
         {
             calls.push(Call::new(GUARDED_PANIC.to_string(), Vec::new()));
+        } else if lang == Language::Go && is_blank_typed_var(node, source) {
+            calls.push(Call::new(COMPILE_TIME_CHECK.to_string(), Vec::new()));
         } else if lang == Language::Go && node.kind() == "composite_literal" {
             calls.extend(handle_holder_calls(node, source, handles));
         } else if lang == Language::Go
@@ -1645,6 +1651,16 @@ fn is_helper_process_mode(func: Node, source: &str, name: &str, env_vars: &[Stri
         && [name, switch]
             .iter()
             .any(|n| n.to_ascii_lowercase().contains("helper"))
+}
+
+/// `var _ Iface = expr`: a blank-named, explicitly typed var spec (an untyped `var _ = f()` only
+/// discards a value and is not an interface check).
+fn is_blank_typed_var(node: tree_sitter::Node, source: &str) -> bool {
+    GoKind::of(node) == GoKind::VarSpec
+        && node.child_by_field_name("type").is_some()
+        && node
+            .child_by_field_name("name")
+            .is_some_and(|n| node_text(n, source) == "_")
 }
 
 /// `if <cond> { ...panic(...)... }` (or its `else`) where the condition tests behaviour, or any

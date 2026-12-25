@@ -143,6 +143,10 @@ pub static DEFAULT_PARITY: &[ParityRow] = &[
     supported("single-call-site-delegation-rust", Reach::ScopeGlob),
     supported("god-class", Reach::ScopeGlob),
     supported("api-compat-rust", Reach::ScopeGlob),
+    other_language(
+        "test-no-assertion-go",
+        "Applies to Go files only; Rust files use `test-no-assertion-rust`.",
+    ),
     other_language("api-compat-go", API_COMPAT_OTHER),
     other_language("api-compat-python", API_COMPAT_OTHER),
     other_language("api-compat-javascript", API_COMPAT_OTHER),
@@ -412,10 +416,6 @@ pub static NON_DEFAULT_PARITY: &[ParityRow] = &[
     other_language(
         "split-loop-go",
         "Applies to Go files only; Rust files use `split-loop-rust`.",
-    ),
-    other_language(
-        "test-no-assertion-go",
-        "Applies to Go files only; Rust files use `test-no-assertion-rust`.",
     ),
     other_language(
         "test-no-assertion-python",
