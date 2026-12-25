@@ -110,6 +110,10 @@ it is full agreement, not a missing measurement.
 
 ## Protocol v2 pilot: deep-nesting
 
+**This validates the protocol, not the rule.** Nothing below is a precision result for `deep-nesting`: one
+rule, one language, n=32, same-model labelers, and the bound is inconclusive. Do not quote "69%" as the rule's
+false-positive rate.
+
 Two runs on the same four repos (nomad, helm, terraform, etcd), 32 findings + 4 synthetic gold items,
 two fresh labelers each time. Run 1 used seed 2 and a catalog row that did not say how nesting is counted;
 run 2 used seed 3 after the row stated that the function body counts as level 1 (checked: 3 nested `if`s
@@ -119,14 +123,15 @@ don't fire, 4 do). v1 numbers are from the table above (seed 1).
 |---|---|---|---|
 | consensus needs_discussion / cannot_judge | 17 of 32 | 0 of 32 | 0 of 32 |
 | items where labelers split | 15 of 32 | 3 of 32 (match axis) | 0 of 32 on match; 2 disputed on actionable |
-| κ | 0.62 | 0.63 | 0.90 (4 classes) |
+| κ | 0.62 (3 classes) | 0.63 (4 classes) | 0.90 (4 classes); 1.00 on the match axis alone |
 | gold items correct, A / B | n/a | 4 of 4 / 4 of 4 | 4 of 4 / 4 of 4 |
 | match yes / disputed / no | n/a | 3 / 3 / 26 | 15 / 0 / 17 |
 | useful yes / disputed / no | n/a | 2 / 0 / 30 | 7 / 2 / 23 |
-| strict FP(def) upper bound (match axis) | n/a | n/a | 69%, INCONCLUSIVE (n~48 needed) |
+| strict upper bound on the share of findings that do not match the rule definition (the tool's `FP(def)` column) | n/a | n/a | 69%, INCONCLUSIVE (n~48 needed) |
 
-Stating the counting convention moved `match yes` from 3 to 15 of 32 and removed the matching splits, so
-run 1's 26 `no match` verdicts were mostly definition ambiguity, as suspected. What remains in run 2:
+Run 2 drew a different sample (seed 3) than run 1 (seed 2), so the rise in `match yes` from 3 to 15 of 32
+is consistent with the stated convention removing definition ambiguity but is not a same-sample comparison;
+rerun seed 2 to isolate it. What remains in run 2:
 17 `no match`, almost all findings whose fifth level exists only if a closure (`t.Run`, `go func`,
 an `Execute…` callback) is counted. The checker counts closures as a nesting level; both labelers read
 "nested control-flow constructs" as excluding them. That is a real definition/behavior gap in `deep-nesting`,
@@ -134,8 +139,19 @@ not labeler noise, and the closure question is the next thing to settle. Only 7 
 judged worth acting on. The two gold negatives that the checker message calls "5 and 6 levels" were
 correctly rejected (they are flat `else if` chains).
 
-Caveats: both labelers are the same model; one rule, one language, n=32; the bound is inconclusive, so
-this validates the protocol (low ND, high agreement, gold recovered), not the rule's precision.
+Caveats: the κ values are not like-for-like (v1 is 3-class on seed 1; run 2's 17 `no match` items are one easy
+pattern, and the rubric asks labelers to commit rather than say "reasonable people disagree", which raises
+agreement). Both labelers are the same model, and the catalog row was edited after run 1 on the same repos.
+The `useful` axis counts every `no match` finding as not useful, so it is not independent of `match`. The
+gold set was weak (two obvious 7-deep, two obvious flat; chance on the match axis alone is about 1 in 16), so
+two boundary items were added (exactly at the threshold, and just under it), each checked against the
+checker; run 2 predates them.
+
+**Which axis gates promotion.** The promotion rule is stated as a false-positive rate on what a user sees,
+so it should gate on the `actionable` (useful) axis, with a Wilson 95% upper bound of at most 40% from a
+fresh, independent labeler's sample. `match` is a necessary diagnostic (it separates a checker bug from a
+taste call) but is not sufficient. Whether closures count as nesting is an owner decision between changing
+the checker and changing the catalog wording; the labelers' reading is not authoritative.
 
 ## Reproducing
 
