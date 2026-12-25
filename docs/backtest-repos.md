@@ -402,7 +402,7 @@ directories) did not move any corpus output; the new behaviours rest on the fixt
 `tests/affected_cli.rs`. A first round-6 draft that made any `path = <expr>` after a comma opaque did change ripgrep
 output (16 commits gained `grep` and `grep-printer`, from `write!(.., path = p.display())`); it was narrowed before landing.
 
-Rounds 8 to 11 (`e425d42` before, round-11 code head `8e85c97` after; same method). The kibitzer window is
+Rounds 8 to 12 (`e425d42` before, round-12 code head `d600e09` after; same method). The kibitzer window is
 `git rev-list --no-merges -n 120 ad44bbb` (master when the compares ran; oldest commit `9fa24f8`), not a window back from
 `2fccb27`: kibitzer 120 commits, 0 differences, 3 / 3 `__ALL__`. ripgrep: `git rev-list --no-merges -n 60 HEAD` of the
 local clone, 60 commits, 0 differences, 22 / 22 `__ALL__`. Neither corpus uses `#[path]`, so this shows no regression only
