@@ -29,10 +29,10 @@ kinds each language's `lang_config()` entry checks against differ:
 | Rule ID               | Category   | Default severity | Threshold             | Description |
 |------------------------|------------|-------------------|------------------------|--------------|
 | `long-function`        | complexity | advisory          | > 40 lines             | Function/method body spans more lines than this — Fowler's *Extract Function*. Exempt: a body that is a single `return` of a flat collection literal (Go composite literal, TS/JS array/object, Python list/dict) with no calls, ternaries, comprehensions or control flow — a table-test case list has nothing to extract. |
-| `deep-nesting`         | complexity | advisory          | > 4 levels             | Function/method body nests control-flow constructs deeper than this — Fowler's *Replace Nested Conditional with Guard Clauses*. An `else if` chain is treated as one flat branch, not added nesting, in every language. |
+| `deep-nesting`         | complexity | advisory          | > 4 levels             | Function/method body nests control-flow constructs deeper than this — Fowler's *Replace Nested Conditional with Guard Clauses*. An `else if` chain is treated as one flat branch, not added nesting, in every language. The function body counts as level 1, so a Go function with four nested `if`s reports "5 levels deep" and fires (verified on `kibitzer check native syntax-rules`: 3 nested `if`s don't fire, 4 do). Closures/lambdas/callbacks are free up to a per-language depth and add a level only when nested deeper; see [Closures and `deep-nesting`](#closures-and-deep-nesting). |
 | `long-parameter-list`  | style      | advisory          | > 5 identifiers        | Function/method parameter list names more identifiers than this. |
 | `flag-argument`        | design     | advisory          | n/a                    | A boolean-typed parameter is branched on directly (an `if`/ternary condition, or an operand of one) inside the function body — Fowler's *Remove Flag Argument*. A parameter only ever forwarded to another call is not flagged. Requires a statically-known boolean type, so it's a no-op on plain JavaScript and on untyped Python parameters. |
-| `unreachable-code`     | dead-code  | advisory          | n/a                    | A statement follows an unconditional `return`/`break`/`continue`/panic-call in the same `{ ... }` block — Fowler's *Remove Dead Code*. Only the first dead statement in a block is flagged (everything after it is dead by construction). Doesn't descend into `switch`/`match`/`when` case bodies. Go's `panic(...)` and Rust's `panic!`/`unreachable!`/`todo!`/`unimplemented!` count as diverging calls; other languages have no such built-in and are return/break/continue-only. Kotlin is return-only — `tree-sitter-kotlin-ng` 1.1.0 has no dedicated node kind for a bare `break`/`continue` (it parses as a plain identifier). |
+| `unreachable-code`     | dead-code  | advisory          | n/a                    | A statement follows an unconditional `return`/`break`/`continue`/panic-call in the same `{ ... }` block — Fowler's *Remove Dead Code*. Only the first dead statement in a block is flagged (everything after it is dead by construction). Doesn't descend into `switch`/`match`/`when` case bodies. Go's `panic(...)` and Rust's `panic!`/`unreachable!`/`todo!`/`unimplemented!` count as diverging calls; other languages have no such built-in and are return/break/continue-only. Kotlin is return-only — `tree-sitter-kotlin-ng` 1.1.0 has no dedicated node kind for a bare `break`/`continue` (it parses as a plain identifier). Skipped whole-file: generated files (`Code generated ... DO NOT EDIT`) and Go text/template sources (a `// {{` comment). Skipped per statement: parse-error nodes (e.g. Go 1.26 `new(expr)`, which tree-sitter-go 0.25 can't parse) and a Go label that some `goto` in the function targets (reachable, and so is what follows it). Backtest: 61 Go findings across 30,812 corpus files before, 1 after (a real `return` followed by dead code in `vault/physical/postgresql/postgresql_test.go`); Rust/TypeScript/Java (25,093 files in ripgrep, bevy, deno, vscode, cassandra): 241 before and after, no file differs. |
 | `replace-magic-literal` | duplication | advisory        | >= 3 occurrences (see [false-positive reductions](#replace-magic-literal-false-positive-reductions)) | A non-trivial numeric or string literal (not `0`, `1`, `-1`, `""`, or an empty collection literal) repeats at least this many times in one file with no bound named constant — Fowler's *Replace Magic Literal*. Excludes a literal that's the direct initializer of a `const`/`final`/`val`-style binding (Python: `SCREAMING_SNAKE_CASE`) referenced elsewhere by name; a `let`/non-const binding does not qualify. Bumped from AC2's literal `2` to `3` per a corpus backtest against a pre-committed 40% false-positive bar — see `project_plans/replace-magic-literal/decisions/ADR-001-magic-literal-exclusion-and-threshold-strategy.md`. |
 | `extract-variable`     | readability | advisory          | nesting depth >= 5 | An `if`/ternary condition, or a `return`'s value, nests binary/logical operators and function calls this deep — Fowler's *Extract Variable* (née Introduce Explaining Variable). The metric is depth, not node count: a flat same-operator `&&`/`||` run and a receiver call chain (`a.b().c().d()`) each count as one level however long, while a call argument or a mixed `&&`/`||` operand adds a level. `user.isActive() && user.hasPermission(p)` (depth 2) is deliberately far under this. Rust tuple-struct/enum-variant constructors (`Some(x)`, `Err(E::A(x))`, an UpperCamelCase callee) are not counted; in other languages an uppercase callee is an exported function and is. The threshold came from a 2026-10-12 corpus backtest: depth 4 fired ~2,000 times on ordinary two-level conditions, depth 5 ~220 times on genuinely nested ones. Closure bodies and struct/map/array literals inside the expression are not counted. A `return` whose entire value is itself an if/ternary expression (Kotlin/Rust's `return if ... else ...`, TS/JS/Java's `return cond ? a : b`) is flagged once, at the nested if/ternary, not twice. |
 | `decompose-conditional` | readability | advisory | 5+ `&&`, `\|\|`, `and`, `or`/ternary in one `if`/ternary condition | Fowler's *Decompose Conditional*. Counts every logical operator (a flat `a && b && c && d && e && f` counts 5, unlike `extract-variable`'s depth metric). `return` values are not checked. Applies to every language in the table, backtested on Go (Kubernetes `pkg`+`cmd`: 12 hits), TypeScript (vscode `workbench/contrib`, first 1,500 files: 41 hits; a 4-hit sample was all long guard/equality chains), Java (cassandra `db`, 533 files: 4 hits) and Rust (ripgrep `crates`, 95 files: 0 hits). Python and Kotlin are covered by unit tests only. It counts decision points with its own walker rather than reusing `cyclomatic_complexity` (#32), which is Go-only and would count a flat chain differently — see `project_plans/conditional-logic-smells/decisions/ADR-001-condition-complexity-helper.md`. Reproduce the backtest: `find <kubernetes>/pkg <kubernetes>/cmd -name '*.go' ! -name '*_test.go'` piped per file into `kibitzer check native syntax-rules <file>`, filtered by rule id (kubernetes @ 0ba07e08). |
@@ -44,7 +44,7 @@ each grammar's real `to_sexp()` output:
 
 - **Go**: function-like — `function_declaration`, `method_declaration`.
   Nesting — `if_statement`, `for_statement`, `expression_switch_statement`,
-  `type_switch_statement`, `select_statement`, `func_literal`. Chained
+  `type_switch_statement`, `select_statement`, `func_literal` (a nesting kind only past `closure_free_levels`, see [Closures](#closures-and-deep-nesting)). Chained
   `else if` is a bare `if_statement` directly in the `alternative` field.
   Parameters are counted per name under `parameter_declaration`/
   `variadic_parameter_declaration` (grouped names like `func f(a, b string)`
@@ -225,7 +225,7 @@ Deliberately not excluded (each cost labeled true positives): map-key strings, m
 strings, and `1024`-style unit math.
 
 Set these per check in `.kibitzer/inspect.json`, on the `syntax-rules-<lang>` check's `options`
-(`options` applies to every rule of that checker; only `replace-magic-literal` reads these):
+(`options` applies to every rule of that checker; `replace-magic-literal` reads most; `deep-nesting` reads `closure_free_levels`):
 
 | Option | Default | Effect |
 |--------|---------|--------|
@@ -234,6 +234,7 @@ Set these per check in `.kibitzer/inspect.json`, on the `syntax-rules-<lang>` ch
 | `skip_test_strings` | `true` | Ignore string literals in test files and Rust `cfg(test)` items entirely, independently of `skip_tests`: `skip_tests: false` alone does not re-enable test-file strings. `false` applies the `skip_tests` rule to them. |
 | `skip_identifier_strings` | `true` | Require >= 6 occurrences for identifier-like strings; `false` uses `min_occurrences`. |
 | `scope_aware` | `false` | When every use of a literal sits in ONE function, require `min_occurrences_local` instead of `min_occurrences`. Uses at module level (top-level tables) or spread over several functions keep `min_occurrences`. Test-file and identifier-string floors still apply via `max`, so locality only ever raises a threshold. The finding message gains "in N function(s)". Rust/Go/Python closures count toward their enclosing function; TS/JS arrow and function expressions, Java lambdas and Kotlin anonymous functions are their own scope. |
+| `closure_free_levels` | per language (see [Closures](#closures-and-deep-nesting)) | `deep-nesting` only: how many outermost closure levels add no depth. `0` counts every closure. |
 | `min_occurrences_local` | `4` | Threshold when `scope_aware` and all uses are in one function (must be >= 2; never lowers below `min_occurrences`). |
 
 **`scope_aware` is off by default.** A hand-labeled backtest found locality is barely better than
@@ -272,6 +273,80 @@ checked separately — so `return (a ? b : c)` reports once, at the ternary. Lik
 header (Go-style marker only; other languages' generated-file headers aren't recognized).
 Known remaining false-positive shape: a `return` of one call with many nested-call
 arguments (e.g. a multi-argument factory call) can still reach the threshold.
+
+### Go precision exemptions
+
+Backed by the 32-finding-per-rule double-labeled PPV samples (`docs/ppv-results.md`;
+rule counts below are findings where both labelers said false positive). Go only.
+
+- **`decompose-conditional`**: skipped in `_test.go` files (10 of 10 test-file findings in the labeled sample were
+  false positive or needs-discussion, 0 true positive by either labeler) and for a flat run of one
+  operator with no call in it (`a || !b || c ...`; a list of facts, not nested logic). A run that has
+  calls (`create_table.go`: six method-call terms, labeled true positive by both) and any condition
+  mixing `&&` with `||` still fire.
+- **`long-function`**: a body is measured without the lines strictly inside outermost call-free
+  composite literals (table-test cases, fixtures; a literal that contains a call is not subtracted itself,
+  but its call-free inner literals are). The exemption applies only when those literal lines are at least
+  half the body and the remaining lines fit within 40; without the half-body guard, a few small literals
+  pulled 42-45 line functions of real logic under the limit.
+- **`replace-magic-literal`**: a Go rune literal (`'['`) and a one-character string written as an escape
+  (`"\n"`) are exempt, extending the existing one-character-string rule.
+
+Backtest (per-file `check native syntax-rules` over prometheus, vault, consul, nomad, raft; 30k Go files;
+new build vs a build of `master`; 0 findings added, 1,284 removed): `decompose-conditional` 48 -> 37,
+`long-function` 15,165 -> 13,977 (-7.8%), `replace-magic-literal` 2,846 -> 2,761. An earlier version
+without the half-body guard removed 15.8% of `long-function` findings; a reviewer reading 16 of those found
+5 were real logic in 42-45 line functions, which is why the guard exists. Smell injection (`scripts/inject-smells.py`, seed 1, 40 per repo, etcd/consul/nomad/prometheus/vault, final build): `long-function` 164/164, `decompose-conditional` 190/190, `replace-magic-literal` 188/188, `noop` 0/191. The earlier kubernetes/etcd/helm/terraform backtest (74 -> 29, 26,284 -> 22,159, 3,710 -> 3,579) predates the guard.
+
+Declined, with the evidence: generated-file skipping for `long-function` (1 labeled example, below the
+3-example bar); recognizing `testing.go` and `mock/` as test code (2 + 1 examples in two different
+patterns, and `is_test_file` is shared with four other checks); a table-driven carve-out when entries
+contain calls or closures (`key_index_test.go`, `main_test.go`: the data is real but so is the logic
+risk).
+
+### Closures and `deep-nesting`
+
+A closure, lambda or callback does not add a nesting level until it is itself nested deeper than the language's `closure_free_levels`. Control flow inside a free closure continues at the enclosing depth. Branches (`if`, loops, `switch`/`match`) always count. Default free levels (the outermost N closures per function):
+
+| Language | Closure kinds | Default `closure_free_levels` |
+|----------|---------------|-------------------------------|
+| Go | `func_literal` | 2 |
+| Rust | `closure_expression` | 2 |
+| TypeScript/TSX/JavaScript | `arrow_function`, `function_expression` | 3 |
+| Python | `lambda` | 2 (a lambda holds one expression, so this is rarely reachable) |
+| Java | `lambda_expression` | 2 |
+| Kotlin | `lambda_literal`, `anonymous_function` | 2 |
+| Bash | none | 0 (no closures; `subshell` still counts) |
+
+Override per check in `.kibitzer/inspect.json`: `{"options": {"closure_free_levels": 0}}` restores the old count-every-closure behavior; a larger number is more lenient. Like the other options, it is read from `syntax-rules-<lang>`'s `options`.
+
+Why: a labeler pilot ([ppv-results.md](ppv-results.md), "Protocol v2 pilot: deep-nesting") judged 17 of 32 sampled Go findings "no match" because the fifth level existed only if a `func` literal (`t.Run`, `go func`, callbacks) counted. Both labelers excluded closures from "control-flow constructs". The owner chose to let closures stop counting until they are deeply nested, configurable per language.
+
+Research on how other tools and style guides treat closures (VERIFIED = page opened and read; INFERRED = from memory or a search snippet, page not read):
+
+- ESLint `max-nested-callbacks` defaults to 10, and counts only callbacks nested in callbacks: [eslint.org/docs/latest/rules/max-nested-callbacks](https://eslint.org/docs/latest/rules/max-nested-callbacks) (VERIFIED). Callback depth is treated as a separate, far more generous budget than block depth.
+- ESLint `max-depth` defaults to 4 and counts nested blocks: [eslint.org/docs/latest/rules/max-depth](https://eslint.org/docs/latest/rules/max-depth) (VERIFIED). The page does not say whether a function boundary resets depth; that it does is INFERRED.
+- gocognit increments nesting for a function literal but adds no complexity point for it: [github.com/uudashr/gocognit](https://github.com/uudashr/gocognit) (VERIFIED). So Go tooling counts closures as nesting, which is the behavior the pilot found unhelpful here.
+- Kotlin's own guide says scope functions make code concise but advises against nesting them: [kotlinlang.org/docs/scope-functions.html](https://kotlinlang.org/docs/scope-functions.html) (VERIFIED). The page gives no one-or-two-levels allowance; it argues for restraint, so the Kotlin default is kept small (2) rather than generous.
+- Pylint `too-many-nested-blocks` (`max-nested-blocks`, default 5) counts `if`/`for`/`while`/`try`/`with` blocks; lambdas and comprehensions are not blocks: [pylint docs](https://pylint.readthedocs.io/en/stable/user_guide/messages/refactor/too-many-nested-blocks.html) (INFERRED: the page fetched had no content on the check).
+- Sonar S134 (default 3) and the Cognitive Complexity paper count nested lambdas/functions as nesting increments: [sonarsource.com/docs/CognitiveComplexity.pdf](https://www.sonarsource.com/docs/CognitiveComplexity.pdf) (INFERRED: PDF unreadable via fetch). Clippy's `cognitive_complexity` is similar (INFERRED, [clippy lint list](https://rust-lang.github.io/rust-clippy/master/index.html#cognitive_complexity), not read).
+
+**The defaults are judgment calls, not measurements.** The only ecosystem figure found is ESLint's `max-nested-callbacks` of 10; no source was found for Go, Rust or Java closure-depth idioms. The numbers above are a compromise motivated by the labeler pilot and the backtest below. `closure_free_levels` is a per-nesting-path budget: sibling closures each get their own free levels; only enclosing closures count against it. Python's lambda holds a single expression, so its setting is effectively inert, and Python nested `def`s and Java/Kotlin anonymous-class members are not closure kinds (they are unchanged).
+
+Backtest (`syntax-rules-<lang>` `deep-nesting` findings per file, master build vs this change, same corpus; findings added = 0 in every language):
+
+| Language | Corpus | Before | After | Removed |
+|----------|--------|-------:|------:|--------:|
+| Go | etcd, nomad, helm, terraform | 1581 | 807 | 774 |
+| Rust | ripgrep, bevy | 440 | 254 | 186 |
+| TypeScript | vscode, deno | 5643 | 2778 | 2865 |
+| Java | cassandra | 806 | 538 | 268 |
+| Python | django | 169 | 165 | 4 |
+| Kotlin | ktor, nowinandroid | 1600 | 51 | 1549 |
+
+Every removed finding is closure-dependent by construction (its extra level came from a closure within the free levels). A read of 12 removed findings per major language found them dominated by `t.Run`/`go func`/benchmark/`suite()`/DSL wrapper callbacks; a minority (for example bevy `ui_node.rs` `GridTemplateAreas::parse`) have substantial real control flow plus one closure and are now missed. Kotlin dropped 97% at 3 free levels (ktor + nowinandroid: 1600 -> 51), because trailing-lambda DSLs (ktor `testApplication { routing { get { ... } } }`, Compose) put whole bodies in lambdas. A reviewer measured ktor alone at 0/1/2/3 free levels: 1553 / 605 / 170 / 49 findings, with 15 left when only control flow counts; 1381 of the 1504 findings removed at 3 were in test files. The shipped default is 2 (about 11% of the baseline remains). The Kotlin row in the table above was measured at 3; re-running ktor alone at the shipped default of 2 gives 170 findings (before: 1553). Note `try` is not a Kotlin nesting kind, a separate gap. Re-run on the 36 pilot Go findings at their original commits: all 17 labeled "no match" by both labelers stop firing, and all 15 labeled "match yes" by both still fire (4 synthetic gold items not rerun).
+
+Defaults are a judgment call from this evidence plus the corpus backtest above, not a measured optimum: Go/Rust/Java/Python/Kotlin use 2 (a test-table callback inside a spawned goroutine or a `thread::spawn(move || iter.map(|x| ..))` is routine; Kotlin's own guide advises restraint with nested scope functions), TS/JS use 3 because callbacks are the dominant control structure there.
 
 ## Wiring into `.kibitzer/inspect.json`
 
