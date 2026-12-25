@@ -97,6 +97,14 @@ carry no `:line:`; `backtest-triage.py run --mode architecture` silently drops s
 `scripts/corpus-backtest-selftest.sh` tests the script's logic on a fixture repo
 (`KIBITZER_BIN=... scripts/corpus-backtest-selftest.sh`).
 
+Environment and exit codes: `KIBITZER_BIN` (binary, default `kibitzer` on `PATH`; `--bin`),
+`CODE_ROOT` (default `~/code/github.com`), `KIBITZER_CORPUS_OUT` (default
+`~/.cache/kibitzer-corpus-backtest`; `--out`), `CORPUS_NO_CLONE=1` (never clone, skip missing
+repos with a warning), `CORPUS_FILE_TIMEOUT` (per-file seconds, default 60; `--timeout`). With
+`HOME` unset, `CODE_ROOT` and `KIBITZER_CORPUS_OUT` must be given. `timeout` (or `gtimeout`) must
+be on `PATH`. Exit 0: every repo ran within the failure limits; 1: a repo was missing or failed
+(see below); 2: a usage error (bad option, unknown check or language, missing binary).
+
 A file whose check exceeds `--timeout` (default 60 s) is killed and counted in the `timeouts`
 column. Excluded: `target third_party vendor node_modules .kibitzer .claude`, symlinks and
 files over `--max-file-bytes` (default 1 MB).
@@ -112,7 +120,9 @@ or timed out (1-2 bad files get a note), on any error or timeout under `--arch`,
 runner itself fails. Numeric options are validated and exit 2 on a bad value (integers of at
 most 15 digits, leading zeros read as decimal, `--timeout` greater than 0). A repeated
 `--repos` entry runs once, a repo with no files of the language warns, and a relative `--out`
-or `--bin` is resolved to an absolute path. A SIGTERM-ignoring process is SIGKILLed 5 s after
+or `--bin` (including a bare name found only in the current directory) is resolved to an
+absolute path. `--repos` entries are normalised (`./x/y/`, any case) before the duplicate check.
+A SIGTERM-ignoring process is SIGKILLed 5 s after
 the timeout. Native mode never reads a repo's `.kibitzer/inspect.json`; `--arch` does read it
 for the architecture config (it does not run its `command` checks).
 

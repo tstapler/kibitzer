@@ -25,7 +25,10 @@
 # A file whose check runs longer than --timeout seconds (default 60, env CORPUS_FILE_TIMEOUT) is
 # killed (SIGTERM, then SIGKILL 5 s later) and counted in the `timeouts` column. An invocation
 # that crashes (exit >= 2) or fails with exit 1 and no findings is counted in `errors`; a repo
-# whose every file errored (any error in --arch mode) fails the run.
+# fails the run when at least 3 files and 5% of the files errored or timed out (1-2 bad files
+# get a note), on any error or timeout in --arch mode, or when the runner itself fails.
+# Exit 2 is a usage error. Environment: KIBITZER_BIN, CODE_ROOT, KIBITZER_CORPUS_OUT,
+# CORPUS_NO_CLONE=1, CORPUS_FILE_TIMEOUT (see docs/backtest-repos.md).
 #
 # The check must apply to --lang: bare `syntax-rules` is the Go catalog, the other languages
 # use `syntax-rules-<lang>`. A check whose registered globs share no extension with the language
@@ -44,8 +47,8 @@
 set -euo pipefail
 
 CB_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-CODE_ROOT=${CODE_ROOT:-$HOME/code/github.com}
-CB_OUT=${KIBITZER_CORPUS_OUT:-$HOME/.cache/kibitzer-corpus-backtest}
+CODE_ROOT=${CODE_ROOT:-${HOME:+$HOME/code/github.com}}
+CB_OUT=${KIBITZER_CORPUS_OUT:-${HOME:+$HOME/.cache/kibitzer-corpus-backtest}}
 CB_BIN=${KIBITZER_BIN:-kibitzer}
 CB_EXCLUDE_DIRS="target third_party vendor node_modules .kibitzer .claude"
 CB_MAX_FILE_BYTES=1000000
@@ -72,7 +75,7 @@ declare -A CB_REPOS=(
 # Findings go to stdout; a timeout, or a crash / failure without findings, is reported on stderr
 # as `corpus-timeout:` / `corpus-error:` lines (exit 1 with findings is the normal "found" status).
 # shellcheck disable=SC2016  # single-quoted on purpose: expanded by the inner bash -c
-CB_WRAP='out=$(timeout -k 5 "$0" "$1" check "$2" "$3" -- "$4"); rc=$?
+CB_WRAP='out=$("${CB_TIMEOUT_BIN:-timeout}" -k 5 "$0" "$1" check "$2" "$3" -- "$4"); rc=$?
 [ -z "$out" ] || printf "%s\n" "$out"
 case $rc in
   0) ;;
@@ -126,7 +129,7 @@ cb_iso() {
   chmod 700 "$iso/run"
   CB_ISO=$iso
   CB_ENV=(env -i PATH="$PATH" HOME="$iso/home" XDG_CACHE_HOME="$iso/cache" XDG_CONFIG_HOME="$iso/config"
-    XDG_DATA_HOME="$iso/data" XDG_RUNTIME_DIR="$iso/run" KIBITZER_DUPLICATE_INDEX_DIR="$iso/dup")
+    XDG_DATA_HOME="$iso/data" XDG_RUNTIME_DIR="$iso/run" KIBITZER_DUPLICATE_INDEX_DIR="$iso/dup" CB_TIMEOUT_BIN="${CB_TIMEOUT_BIN:-timeout}")
 }
 
 cb_require_repo() {
@@ -191,8 +194,8 @@ cb_run_repo() {
   errs=$(grep -c . "$errf" || true)
   ntimeout=$(grep -c "^corpus-timeout: " "$errf" || true)
   nerr=$(grep -c "^corpus-error: " "$errf" || true)
-  [ "$sample" -le 0 ] || cb_sample "$out" "$sample" "$seed"
-  printf '%-34s %8s %9s %8s %7s %9ss  %s\n' "$repo@$(git -C "$dir" rev-parse --short=10 HEAD)" "$nfiles" "$nfind" "$ntimeout" "$nerr" \
+  if [ "$sample" -gt 0 ]; then cb_sample "$out" "$sample" "$seed"; else rm -f "${out%.txt}.sample.txt"; fi
+  printf '%-34s %8s %9s %8s %7s %9ss  %s\n' "$repo@$(git -C "$dir" rev-parse --short=10 HEAD 2>/dev/null || echo no-commits)" "$nfiles" "$nfind" "$ntimeout" "$nerr" \
     "$(awk -v s="$start" -v e="$end" 'BEGIN{printf "%.1f", e-s}')" "$out"
   [ "$errs" -eq 0 ] || cb_log "note: $errs stderr line(s) ($ntimeout timeouts, $nerr errors) for $repo, see $errf"
   # A crashing binary, unparsable config or mass timeouts must not read as "few findings": fail
@@ -266,11 +269,11 @@ cb_main() {
     esac
   done
   CB_JOBS=$(cb_uint --jobs "$CB_JOBS" 1) || exit 2
-  CB_MAX_FILE_BYTES=$(cb_uint --max-file-bytes "$CB_MAX_FILE_BYTES" 0) || exit 2
+  CB_MAX_FILE_BYTES=$(cb_uint --max-file-bytes "$CB_MAX_FILE_BYTES" 1) || exit 2
   sample=$(cb_uint --sample "$sample" 0) || exit 2
   seed=$(cb_uint --seed "$seed" 0) || exit 2
   if ! [[ $CB_FILE_TIMEOUT =~ ^[0-9]{1,6}(\.[0-9]+)?$ ]] || ! awk -v t="$CB_FILE_TIMEOUT" 'BEGIN{exit !(t > 0)}'; then
-    cb_die "--timeout must be a positive number of seconds (0 would disable it), got '$CB_FILE_TIMEOUT'"
+    cb_die "--timeout must be a positive number of seconds with at most 6 integer digits (0 would disable it), got '$CB_FILE_TIMEOUT'"
   fi
   [ -z "$lang" ] || [ -n "${CB_GLOBS[$lang]:-}" ] || cb_die "unknown --lang '$lang' (known: ${!CB_GLOBS[*]})"
   if [ "$list" = 1 ]; then cb_list "$lang"; return 0; fi
@@ -278,10 +281,16 @@ cb_main() {
   [ -n "$lang" ] || cb_die "--lang is required"
   [[ $check =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] || cb_die "invalid check name '$check'"
   command -v "$CB_BIN" >/dev/null || [ -x "$CB_BIN" ] || cb_die "kibitzer binary '$CB_BIN' not found (--bin / KIBITZER_BIN)"
-  CB_BIN=$(command -v "$CB_BIN" || echo "$CB_BIN")
+  local resolved
+  resolved=$(command -v "$CB_BIN" || true)
+  if [ -n "$resolved" ]; then CB_BIN=$resolved; elif [ -f "$CB_BIN" ]; then CB_BIN=$PWD/$CB_BIN; fi
   # Absolute paths: the per-repo runs `cd` into the repo, where a relative one would not resolve.
   [[ $CB_BIN != */* || $CB_BIN == /* ]] || CB_BIN=$(cd "$(dirname "$CB_BIN")" && pwd)/$(basename "$CB_BIN")
   [ -x "$CB_BIN" ] || cb_die "kibitzer binary '$CB_BIN' is not executable"
+  [ -n "$CODE_ROOT" ] && [ -n "$CB_OUT" ] || cb_die "HOME is unset: set CODE_ROOT and KIBITZER_CORPUS_OUT (or --out)"
+  if command -v timeout >/dev/null; then CB_TIMEOUT_BIN=timeout
+  elif command -v gtimeout >/dev/null; then CB_TIMEOUT_BIN=gtimeout
+  else cb_die "neither timeout nor gtimeout is on PATH (install GNU coreutils)"; fi
   mkdir -p "$CB_OUT" || cb_die "cannot create --out '$CB_OUT'"
   CB_OUT=$(cd "$CB_OUT" && pwd)
   [ "$arch" = 1 ] || cb_check_lang "$check" "$lang"
@@ -292,8 +301,9 @@ cb_main() {
   printf '%-34s %8s %9s %8s %7s %10s  %s\n' "repo@commit ($check, $lang)" "files" "findings" "timeouts" "errors" "elapsed" "findings file"
   local seen=" "
   for repo in ${repos//,/ }; do
-    [[ $seen != *" $repo "* ]] || { cb_log "note: $repo listed twice, running it once"; continue; }
-    seen+="$repo "
+    repo=${repo#./}; repo=${repo%/}
+    [[ $seen != *" ${repo,,} "* ]] || { cb_log "note: $repo listed twice, running it once"; continue; }
+    seen+="${repo,,} "
     cb_require_repo "$repo" || { rc=1; continue; }
     cb_run_repo "$check" "$lang" "$repo" "$arch" "$sample" "$seed" || rc=1
   done

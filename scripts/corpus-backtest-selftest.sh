@@ -210,8 +210,30 @@ test_relative_out_and_bin() {
   local d=$WORK/cwd
   mkdir -p "$d"
   cp "$BIN" "$d/kb"
-  (cd "$d" && CB_OUT=relout && cb_main syntax-rules-python --lang python --repos fix/proj --out relout --bin ./kb >"$WORK/stdout" 2>"$WORK/stderr") \
+  (cd "$d" && cb_main syntax-rules-python --lang python --repos fix/proj --out relout --bin ./kb >"$WORK/stdout" 2>"$WORK/stderr") \
     && [ -s "$d/relout/syntax-rules-python/fix-proj.txt" ] && grep -qE '^fix/proj@[0-9a-f]{10} +3 +[0-9]+ +0 +0 ' "$WORK/stdout"
+}
+
+test_bare_bin_in_cwd() {
+  local d=$WORK/cwd2
+  mkdir -p "$d"
+  cp "$BIN" "$d/kb"
+  (cd "$d" && cb_main syntax-rules-python --lang python --repos fix/proj --out out --bin kb >"$WORK/stdout" 2>"$WORK/stderr") \
+    && grep -qE '^fix/proj@[0-9a-f]{10} +3 +[0-9]+ +0 +0 ' "$WORK/stdout"
+}
+
+test_missing_timeout_command_is_clear() {
+  local d=$WORK/nobin rc=0
+  mkdir -p "$d"
+  ln -sf "$(command -v awk)" "$d/awk"
+  PATH=$d run syntax-rules-python --lang python --repos fix/proj --bin "$BIN" >/dev/null || rc=$?
+  [ "$rc" -eq 2 ] && grep -q 'neither timeout nor gtimeout' "$WORK/stderr"
+}
+
+test_stale_sample_removed() {
+  local f=$CB_OUT/syntax-rules-python/fix-proj.sample.txt
+  run syntax-rules-python --lang python --repos fix/proj --sample 1 >/dev/null && [ -f "$f" ] \
+    && run syntax-rules-python --lang python --repos fix/proj >/dev/null && [ ! -e "$f" ]
 }
 
 test_jobs_leading_zeros() {
@@ -237,7 +259,7 @@ test_three_bad_files_fail() { # 3 of 20 (15%) and 3 of 60 (exactly 5%) both fail
 }
 
 test_duplicate_repo_runs_once() {
-  run syntax-rules-python --lang python --repos fix/proj,fix/proj >"$WORK/stdout" \
+  run syntax-rules-python --lang python --repos fix/proj,./fix/proj/,FIX/Proj >"$WORK/stdout" \
     && [ "$(grep -c '^fix/proj@' "$WORK/stdout")" -eq 1 ] && grep -q 'listed twice' "$WORK/stderr"
 }
 
@@ -270,6 +292,9 @@ expect mass_timeouts "timeouts reaching 5% of files fail the repo" test_mass_tim
 expect bad_options "non-numeric or missing option values exit 2" test_bad_options_exit_2
 expect extension_guard "no shared extension is refused; partial overlap scans only the overlap" test_language_extension_guard
 expect relative_paths "a relative --out and --bin work" test_relative_out_and_bin
+expect bare_bin "a bare --bin name found only in the cwd resolves to an absolute path" test_bare_bin_in_cwd
+expect no_timeout_cmd "a PATH without timeout/gtimeout exits 2 with a clear message" test_missing_timeout_command_is_clear
+expect stale_sample "re-running without --sample removes the old sample file" test_stale_sample_removed
 expect jobs_leading_zeros "--jobs 08/09/010 parse as decimal" test_jobs_leading_zeros
 expect small_repo "1 bad file of 3 is a note, not a failure" test_small_repo_one_bad_file_passes
 expect three_bad "3 bad files fail at 15% and at exactly 5%" test_three_bad_files_fail
