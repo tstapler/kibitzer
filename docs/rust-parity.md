@@ -781,8 +781,11 @@ files: 22 bailed out (all on `Cargo.lock` or the workspace manifest), and the ot
 `globset` by path) as the only difference, in 3 commits (`e7b0f89`, `f55548b`, `068a63e`). Before the
 standalone-crate fix, kibitzer did not print `fuzz` in those commits either (the earlier version of
 this sentence said it did); it now does, so there kibitzer lists one more crate than the oracle.
-In auto mode, Go packages under `testdata/` are no longer listed (earlier versions listed them;
-`go test ./...` ignores them); `--lang go` still lists them.
+Go packages under `testdata/` (and `vendor/`) are never listed for any `--lang` (earlier versions listed
+them; `go test ./...` ignores them). An edit under `testdata/` names the package in the directory above it. In a repo whose only Go is a
+standalone `testdata/m` module (which `master` printed as `fx`) and with no Rust crate holding it, the same edit prints `__ALL__`:
+such a module can only be tested by hand, so an empty set would read as "nothing to run". In a repo with real Go, a
+`testdata/` edit with no package above it still prints nothing (listed under Known limits).
 Never-empty rules (an empty set reads as "skip the tests" to a `[ -z "$PKGS" ]` guard): a path
 changed both in a commit and in the working tree keeps both entries, so a later delete or rename is
 not masked; a typechange (file replaced by a symlink) counts as an edit; an unrecognized git status
@@ -806,8 +809,10 @@ through the scrubbed helper (`git_cmd::git_command`), which also drops `GIT_LITE
 `GIT_NOGLOB_PATHSPECS` and `GIT_ICASE_PATHSPECS` (they change what `'*.go'` matches) next to `GIT_DIR`, `GIT_WORK_TREE` and the other
 repo-redirecting variables; a git failure after the base resolves prints `__ALL__` instead of exiting 1 with empty output.
 The `git grep` prefilter for `include*!`/`path = "..."` runs with `-a`, so a `.gitattributes` `-diff`/`binary` rule on `*.rs` cannot
-hide a reference; `include_str ! (...)` (whitespace before `!`) and a `..` split over `concat!` pieces are read, while a path built by
-another macro or a `macro_rules!` expansion is not (see `docs/affected-validation.md`). With `core.sparseCheckout` on and a tracked
+hide a reference. `include*!` and `#[path]` references are read by a small tokenizer (comments, raw strings, line
+continuations, `\u{..}` escapes, `concat!` pieces, `env!("CARGO_MANIFEST_DIR")` as the crate-dir anchor); a reference it cannot
+resolve (a `macro_rules!` parameter, an identifier, an unknown `env!`) marks the crate opaque, and any non-Rust change outside that
+crate's directory then seeds it. Git runs with colour and pager state forced off, so `color.ui=always` cannot wrap listed paths. With `core.sparseCheckout` on and a tracked
 `.go`/`.rs`/manifest file left out of the working tree, it prints `__ALL__` (the graph is built from files on disk, so importers in
 excluded directories would be missing). Go: imports of an external test package (`package b_test` in `b/`) now make `b` depend on what
 they import; a changed file under `<dir>/testdata/` names the package in `<dir>` and its importers instead of printing an empty set.

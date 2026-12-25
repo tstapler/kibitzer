@@ -206,8 +206,8 @@ Every difference, explained:
   edit cannot change which Go packages need testing. In auto mode (Rust in scope) the same
   histories are unchanged, 7 bail-outs.
 
-Not measured: `--lang go` on a repo whose only Go lives under `testdata/` (auto mode now omits those
-packages, `--lang go` still lists them); no corpus repo has standalone crates besides ripgrep's `fuzz`.
+Not measured on a corpus repo: a repo whose only Go lives under `testdata/` (no Go package is listed
+for any `--lang`; an edit there prints `__ALL__` when it is the repo's only Go, see `docs/affected-validation.md`); no corpus repo has standalone crates besides ripgrep's `fuzz`.
 The A1 (excluded/own-workspace crate), A2 (crates under `build/`, `vendor/`, `testdata/` names) and
 `go.mod` removal cases rest on hand-built fixtures in `src/affected.rs`.
 

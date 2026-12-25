@@ -199,8 +199,6 @@ package set and can print an empty set. Not covered, and not widened by PR #248:
 
 - `//go:embed` targets (a changed `.html`, `.sql`, or `.txt` read by a package's embed directive).
 - cgo sources (`.c`, `.h`, `.cc`) and Go assembly (`.s`) next to a package.
-- `go.work` edits that do not change a `go.mod` or `go.sum` (for example the `use` list): the
-  `**/go.mod` and `**/go.sum` globs do not match `go.work`.
 - Build inputs outside the module graph (`Makefile`, generator configs, `.golangci.yml`); list those
   in `affected.extra_bail_out_globs`.
 
@@ -219,5 +217,10 @@ Changed in the round-4 fixes (PR #248):
   missing in all six. Extras (chi 19, zap 49) are packages in nested modules, which `affected` lists and the
   root-module oracle does not.
 - A sparse checkout that leaves a tracked `.go`/`.rs`/manifest file out of the working tree prints `__ALL__`.
-- Macro-built `include_str!` paths: `include_str ! (...)` and a `..` spread over `concat!` pieces are read; a path
-  assembled by `macro_rules!`, `env!`-only arguments, or `include!(concat!(env!("OUT_DIR"), ...))` (build output) is not.
+- `include*!` and `#[path]` references are read by a tokenizer (`src/affected_rust_refs.rs`); `env!("OUT_DIR")` paths
+  are build output and ignored. A reference with no literal path (a `macro_rules!` parameter, an identifier, an unknown
+  `env!`) over-approximates: the crate is seeded by any non-Rust change outside its directory, so such a crate is
+  re-tested more often than strictly needed.
+- A repo whose only Go is under `testdata/` (a standalone `testdata/m` module) prints `__ALL__` for an edit there, for
+  `auto` and `go`; in a repo with real Go such an edit with no package above `testdata/` still prints nothing.
+  `go.work` and `go.work.sum` are bail-out globs (`go.work` comment edits print `__ALL__`).

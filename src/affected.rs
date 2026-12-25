@@ -101,8 +101,8 @@ pub enum BailOutReason {
     SparseCheckout {
         path: PathBuf,
     },
-    /// A Go file or module manifest under `testdata/` that no Go package sits above and no Rust
-    /// crate directory holds: it may be a standalone fixture module someone tests by hand.
+    /// A Go file or module manifest under `testdata/` in a repo whose only Go is under `testdata/`
+    /// (no real module, no Rust crate holding it): a standalone fixture module someone tests by hand.
     UnownedTestdata {
         path: PathBuf,
     },
@@ -176,7 +176,7 @@ impl std::fmt::Display for BailOutReason {
             BailOutReason::UnownedTestdata { path } => {
                 write!(
                     f,
-                    "{} is Go under testdata/ with no package above it, so what tests it is unknown",
+                    "{} is Go under testdata/ in a repo with no other Go, so what tests it is unknown",
                     path.display()
                 )
             }
@@ -1066,7 +1066,10 @@ fn go_scope(
     let has_manifest = scope.tree.has_manifest() || removes_go_manifest(changed);
     // A `.go` file in the diff keeps the GOPATH-style Go model on even beside a crate:
     // dropping it would attribute a real Go change to the enclosing crate or to nothing.
-    let go_in_diff = touches_go_source(changed, &scope) || changed.iter().any(touches_testdata_go);
+    // Go fixtures under `testdata/` only matter on their own: beside a Rust crate they are that
+    // crate's files.
+    let go_in_diff = touches_go_source(changed, &scope)
+        || (!rust_present && changed.iter().any(touches_testdata_go));
     (has_manifest || go_in_diff || (!rust_present && !scope.tree.sources.is_empty()))
         .then_some(scope)
 }
@@ -1203,7 +1206,11 @@ fn go_affected(
             };
             if let Some(pkg) = index.by_dir.get(repo_root.join(&dir).as_path()) {
                 seeds.insert(pkg.to_string());
-            } else if is_go_artifact(path) && !crate_dirs.iter().any(|c| path.starts_with(c)) {
+            } else if is_go_artifact(path)
+                && !crate_dirs.iter().any(|c| path.starts_with(c))
+                && !scope.tree.has_manifest()
+                && scope.tree.sources.is_empty()
+            {
                 return Ok(AffectedResult::BailOut(BailOutReason::UnownedTestdata {
                     path: path.to_path_buf(),
                 }));
@@ -2013,24 +2020,32 @@ mod tests {
     #[test]
     fn fixture_manifests_under_testdata_do_not_make_a_language_present() {
         let fx = crate_manifest("fx", "");
+        let files = [
+            ("testdata/fx/Cargo.toml", fx.as_str()),
+            ("testdata/fx/src/lib.rs", "pub fn f() {}\n"),
+            ("testdata/m/go.mod", "module example.com/m\n\ngo 1.21\n"),
+            ("testdata/m/m.go", "package m\n"),
+            ("README.md", "hi\n"),
+        ];
         let (repo, base) = repo_with_edit(
-            "testdata-go-fixtures",
-            &[
-                ("testdata/fx/Cargo.toml", &fx),
-                ("testdata/fx/src/lib.rs", "pub fn f() {}\n"),
-                ("testdata/m/go.mod", "module example.com/m\n\ngo 1.21\n"),
-                ("testdata/m/m.go", "package m\n"),
-                ("README.md", "hi\n"),
-            ],
-            &[
-                ("testdata/fx/src/lib.rs", "pub fn f() { let _ = 1; }\n"),
-                ("testdata/m/m.go", "package m\n\nvar X = 1\n"),
-            ],
+            "testdata-rust-fixture",
+            &files,
+            &[("testdata/fx/src/lib.rs", "pub fn f() { let _ = 1; }\n")],
         );
         assert_eq!(
             packages(run(&repo, &base, AffectedLang::Auto)),
             Vec::<String>::new()
         );
+        // A repo whose only Go is a fixture module cannot name what tests it: never empty.
+        let (repo, base) = repo_with_edit(
+            "testdata-go-fixture",
+            &files,
+            &[("testdata/m/m.go", "package m\n\nvar X = 1\n")],
+        );
+        assert!(matches!(
+            run(&repo, &base, AffectedLang::Auto),
+            AffectedResult::BailOut(BailOutReason::UnownedTestdata { .. })
+        ));
     }
 
     #[test]
