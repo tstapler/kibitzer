@@ -135,20 +135,36 @@ fn stamp_of(path: &Path) -> Option<Stamp> {
 #[derive(Debug, Clone, Copy)]
 struct Tracked {
     stamp: Stamp,
-    hash: ContentHash,
+    /// `None`: not readable as UTF-8, so it has no facts.
+    hash: Option<ContentHash>,
     /// The stamp was captured within [`RACY_WINDOW`] of the write: re-hash next time.
     racy: bool,
 }
 
-fn tracked(stamp: Stamp, bytes: &[u8]) -> Tracked {
+fn tracked(stamp: Stamp, bytes: Option<&[u8]>) -> Tracked {
     let racy = SystemTime::now()
         .duration_since(stamp.modified)
         .map_or(true, |age| age < RACY_WINDOW);
     Tracked {
         stamp,
-        hash: content_hash(bytes),
+        hash: bytes.map(content_hash),
         racy,
     }
+}
+
+/// The content of every file a model was assembled from.
+pub(crate) type Snapshot = BTreeMap<PathBuf, Option<ContentHash>>;
+
+/// Whether the worktree still holds exactly `snapshot`.
+fn worktree_matches(files: &[PathBuf], snapshot: &Snapshot) -> bool {
+    files.len() == snapshot.len()
+        && files.iter().all(|file| {
+            let hash = std::fs::read(file)
+                .ok()
+                .filter(|bytes| std::str::from_utf8(bytes).is_ok())
+                .map(|bytes| content_hash(&bytes));
+            snapshot.get(file) == Some(&hash)
+        })
 }
 
 /// Stamps of every manifest that could decide a walked file's package key, ignored ones too.
@@ -226,15 +242,15 @@ impl Worktree {
             .collect();
         let manifests = manifest_stamps(repo_root, &files);
         let read = read_files(&files)?;
-        let stamps = read
+        let contents: HashMap<&PathBuf, &[u8]> = read
             .readable
             .iter()
-            .filter_map(|(p, s)| Some((p.clone(), tracked(*pre.get(p)?, s.as_bytes()))))
-            .chain(
-                read.unreadable_js
-                    .iter()
-                    .filter_map(|p| Some((p.clone(), tracked(*pre.get(p)?, &[])))),
-            )
+            .map(|(p, s)| (p, s.as_bytes()))
+            .collect();
+        // Every walked file is tracked, readable or not, so a sweep sees no false "new" file.
+        let stamps = files
+            .iter()
+            .filter_map(|f| Some((f.clone(), tracked(*pre.get(f)?, contents.get(f).copied()))))
             .collect();
         let state = ModelState::load(repo_root, &read.readable, &read.unreadable_js)
             .map_err(|reason| anyhow::anyhow!("{reason:?}"))?;
@@ -246,6 +262,13 @@ impl Worktree {
             stamps,
             manifests,
         })
+    }
+
+    pub(crate) fn snapshot(&self) -> Snapshot {
+        self.stamps
+            .iter()
+            .map(|(path, t)| (path.clone(), t.hash))
+            .collect()
     }
 
     /// Brings the state up to date with the worktree: stat every walked file, re-read the ones
@@ -299,12 +322,13 @@ impl Worktree {
         let read = read_files(std::slice::from_ref(&path.to_path_buf()))
             .map_err(|e| SweepError::Io(format!("{e:#}")))?;
         let (change, bytes) = match read.readable.into_iter().next() {
-            Some((_, source)) => (FileChange::Upserted(source.clone()), source.into_bytes()),
-            None if !read.unreadable_js.is_empty() => (FileChange::Unreadable, Vec::new()),
-            // Unreadable and not graph-relevant: the full build drops it.
-            None => (FileChange::Unreadable, Vec::new()),
+            Some((_, source)) => {
+                let bytes = source.clone().into_bytes();
+                (FileChange::Upserted(source), Some(bytes))
+            }
+            None => (FileChange::Unreadable, None),
         };
-        let next = tracked(stamp, &bytes);
+        let next = tracked(stamp, bytes.as_deref());
         let same = self.stamps.get(path).is_some_and(|t| t.hash == next.hash);
         self.stamps.insert(path.to_path_buf(), next);
         if same {
@@ -480,7 +504,8 @@ impl ArchRegistry {
                     resident.updates += 1;
                     let updates = resident.updates;
                     if sample_due(updates, limits) {
-                        self.check_against_full_build(repo_root, include_private, model);
+                        let served = (model, resident.tree.snapshot());
+                        self.check_against_full_build(repo_root, include_private, served);
                     }
                 }
                 drop(cell);
@@ -680,13 +705,13 @@ impl ArchRegistry {
         });
     }
 
-    /// Off-path oracle: a from-scratch build compared with the model just served. Discarded if
-    /// the worktree moved meanwhile.
+    /// Off-path oracle: a from-scratch build compared with the model just served. Discarded
+    /// unless the worktree still holds what that model was assembled from.
     fn check_against_full_build(
         self: &Arc<Self>,
         repo_root: &Path,
         include_private: bool,
-        served: Arc<ArchModel>,
+        served: (Arc<ArchModel>, Snapshot),
     ) {
         if self.oracle_busy.swap(true, Ordering::SeqCst) {
             return;
@@ -697,7 +722,8 @@ impl ArchRegistry {
             .name("arch-oracle".to_string())
             .stack_size(8 << 20)
             .spawn(move || {
-                registry.compare_with_full_build(&root, include_private, &served);
+                let (model, snapshot) = &served;
+                registry.compare_with_full_build(&root, include_private, model, snapshot);
                 registry.oracle_busy.store(false, Ordering::SeqCst);
             });
         if spawned.is_err() {
@@ -710,18 +736,15 @@ impl ArchRegistry {
         repo_root: &Path,
         include_private: bool,
         served: &ArchModel,
+        snapshot: &Snapshot,
     ) {
-        let stamps = |files: &[PathBuf]| -> Vec<(PathBuf, Option<Stamp>)> {
-            files.iter().map(|f| (f.clone(), stamp_of(f))).collect()
-        };
         let Ok(files) = walk(repo_root) else { return };
-        let before = stamps(&files);
         let prune = PruneConfig { include_private };
         let Ok(full) = crate::arch_model::build_model_from_files(repo_root, &files, &prune) else {
             return;
         };
-        let unchanged = walk(repo_root).is_ok_and(|after| stamps(&after) == before);
-        if !unchanged {
+        // Checked after the build: a write at any time since the model was served shows here.
+        if !walk(repo_root).is_ok_and(|after| worktree_matches(&after, snapshot)) {
             return;
         }
         self.oracle_runs.fetch_add(1, Ordering::SeqCst);

@@ -215,7 +215,8 @@ fn an_injected_divergence_should_disable_the_repo_across_restarts() {
     let registry = repo.registry();
     let mut stale = warm(&registry, &repo);
     stale.call_edges.clear();
-    registry.compare_with_full_build(&repo.root, true, &stale);
+    let snapshot = Worktree::build(&repo.root).unwrap().snapshot();
+    registry.compare_with_full_build(&repo.root, true, &stale, &snapshot);
     assert_eq!(registry.report().oracle_divergences, 1);
     assert!(registry.report().slots.is_empty());
     let got = ask(&repo.registry(), &repo, &on());
@@ -232,13 +233,37 @@ fn the_oracle_should_accept_a_correct_model_and_run_on_early_updates() {
     let repo = Repo::new();
     let registry = repo.registry();
     let model = warm(&registry, &repo);
-    registry.compare_with_full_build(&repo.root, true, &model);
+    let snapshot = Worktree::build(&repo.root).unwrap().snapshot();
+    registry.compare_with_full_build(&repo.root, true, &model, &snapshot);
     let report = registry.report();
     assert_eq!((report.oracle_runs, report.oracle_divergences), (1, 0));
 
     let limits = Limits::from_config(&on());
     assert!(sample_due(1, limits) && sample_due(50, limits));
     assert!(!sample_due(51, limits) && sample_due(100, limits));
+}
+
+#[test]
+fn the_oracle_should_discard_a_comparison_when_the_worktree_moved_on() {
+    let repo = Repo::new();
+    let registry = repo.registry();
+    let model = warm(&registry, &repo);
+    let snapshot = Worktree::build(&repo.root).unwrap().snapshot();
+    repo.write("c/c.go", "package c\n\nfunc Run() {}\n");
+    registry.compare_with_full_build(&repo.root, true, &model, &snapshot);
+    let report = registry.report();
+    assert_eq!((report.oracle_runs, report.oracle_divergences), (0, 0));
+}
+
+#[test]
+fn many_unreadable_files_should_not_look_like_a_bulk_change() {
+    let repo = Repo::new();
+    for i in 0..BULK_MIN_FILES + 10 {
+        std::fs::write(repo.root.join(format!("blob{i}.bin")), [0xff, 0xfe, 0]).unwrap();
+    }
+    let registry = repo.registry();
+    warm(&registry, &repo);
+    assert_eq!(answer(&registry, &repo), repo.full());
 }
 
 #[test]

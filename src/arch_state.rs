@@ -197,12 +197,6 @@ impl ModelState {
         model
     }
 
-    /// Replaces a cached model, so a test can inject a divergence.
-    #[cfg(test)]
-    pub(crate) fn poison_model(&mut self, include_private: bool, model: ArchModel) {
-        self.models[usize::from(include_private)] = Some(Arc::new(model));
-    }
-
     /// Rough heap estimate of the facts and the cached models, for the byte budget. Counts
     /// elements times struct size plus path and name lengths; not an allocator measurement.
     pub(crate) fn approx_bytes(&self) -> usize {
