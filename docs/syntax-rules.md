@@ -292,8 +292,8 @@ rule counts below are findings where both labelers said false positive). Go only
 - **`replace-magic-literal`**: a Go rune literal (`'['`) and a one-character string written as an escape
   (`"\n"`) are exempt, extending the existing one-character-string rule.
 
-Second round, from the independent two-labeler re-measure (`testdata/ppv/remeasure-s7/` on branch
-`docs/ppv-remeasure`; "actionable" axis, no Go rule passed the 40% false-positive bound). Each item below
+Second round, from the independent two-labeler re-measure (`testdata/ppv/remeasure-s7/` (draft PR #290,
+not yet merged); "actionable" axis, no Go rule passed the 40% false-positive bound). Each item below
 is a cause the labelers' reasons clustered on; the `precision_exemptions` flag gates all of them.
 
 - **Test and generated code** (`long-function`, `deep-nesting`, `long-parameter-list`, `flag-argument`):
