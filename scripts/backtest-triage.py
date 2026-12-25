@@ -246,7 +246,8 @@ def run_checker(
                 continue
             findings.append(
                 {
-                    "file": m.group("file"),
+                    # `check architecture ... .` prints `./path`; store keys have no `./`.
+                    "file": m.group("file").removeprefix("./"),
                     "line": int(m.group("line")),
                     # Not every native checker self-prefixes its message with
                     # "[rule-id]" (e.g. go-blank-imports, primitive-obsession) —

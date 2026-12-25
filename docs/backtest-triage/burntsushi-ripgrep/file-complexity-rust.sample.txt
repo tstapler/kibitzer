@@ -1,0 +1,19 @@
+crates/core/flags/hiargs.rs:114: 3 functions exceed cyclomatic complexity 10 (lines 114 (complexity 32), 472 (complexity 13), 885 (complexity 11)) — consider splitting responsibilities into separate files
+crates/core/flags/hiargs.rs:472: 3 functions exceed cyclomatic complexity 10 (lines 114 (complexity 32), 472 (complexity 13), 885 (complexity 11)) — consider splitting responsibilities into separate files
+crates/core/flags/hiargs.rs:885: 3 functions exceed cyclomatic complexity 10 (lines 114 (complexity 32), 472 (complexity 13), 885 (complexity 11)) — consider splitting responsibilities into separate files
+crates/core/main.rs:113: 3 functions exceed cyclomatic complexity 10 (lines 78 (complexity 15), 113 (complexity 11), 166 (complexity 12)) — consider splitting responsibilities into separate files
+crates/core/main.rs:166: 3 functions exceed cyclomatic complexity 10 (lines 78 (complexity 15), 113 (complexity 11), 166 (complexity 12)) — consider splitting responsibilities into separate files
+crates/core/main.rs:78: 3 functions exceed cyclomatic complexity 10 (lines 78 (complexity 15), 113 (complexity 11), 166 (complexity 12)) — consider splitting responsibilities into separate files
+crates/globset/src/glob.rs:353: 4 functions exceed cyclomatic complexity 10 (lines 353 (complexity 11), 692 (complexity 18), 901 (complexity 14), 962 (complexity 11)) — consider splitting responsibilities into separate files
+crates/globset/src/glob.rs:692: 4 functions exceed cyclomatic complexity 10 (lines 353 (complexity 11), 692 (complexity 18), 901 (complexity 14), 962 (complexity 11)) — consider splitting responsibilities into separate files
+crates/globset/src/glob.rs:901: 4 functions exceed cyclomatic complexity 10 (lines 353 (complexity 11), 692 (complexity 18), 901 (complexity 14), 962 (complexity 11)) — consider splitting responsibilities into separate files
+crates/globset/src/glob.rs:962: 4 functions exceed cyclomatic complexity 10 (lines 353 (complexity 11), 692 (complexity 18), 901 (complexity 14), 962 (complexity 11)) — consider splitting responsibilities into separate files
+crates/ignore/src/dir.rs:192: 3 functions exceed cyclomatic complexity 10 (lines 192 (complexity 14), 340 (complexity 19), 548 (complexity 28)) — consider splitting responsibilities into separate files
+crates/ignore/src/dir.rs:340: 3 functions exceed cyclomatic complexity 10 (lines 192 (complexity 14), 340 (complexity 19), 548 (complexity 28)) — consider splitting responsibilities into separate files
+crates/ignore/src/dir.rs:548: 3 functions exceed cyclomatic complexity 10 (lines 192 (complexity 14), 340 (complexity 19), 548 (complexity 28)) — consider splitting responsibilities into separate files
+crates/ignore/src/walk.rs:1190: 3 functions exceed cyclomatic complexity 10 (lines 1190 (complexity 15), 1769 (complexity 21), 1874 (complexity 16)) — consider splitting responsibilities into separate files
+crates/ignore/src/walk.rs:1769: 3 functions exceed cyclomatic complexity 10 (lines 1190 (complexity 15), 1769 (complexity 21), 1874 (complexity 16)) — consider splitting responsibilities into separate files
+crates/ignore/src/walk.rs:1874: 3 functions exceed cyclomatic complexity 10 (lines 1190 (complexity 15), 1769 (complexity 21), 1874 (complexity 16)) — consider splitting responsibilities into separate files
+crates/index/src/literal.rs:153: 3 functions exceed cyclomatic complexity 10 (lines 153 (complexity 12), 205 (complexity 12), 677 (complexity 18)) — consider splitting responsibilities into separate files
+crates/index/src/literal.rs:205: 3 functions exceed cyclomatic complexity 10 (lines 153 (complexity 12), 205 (complexity 12), 677 (complexity 18)) — consider splitting responsibilities into separate files
+crates/index/src/literal.rs:677: 3 functions exceed cyclomatic complexity 10 (lines 153 (complexity 12), 205 (complexity 12), 677 (complexity 18)) — consider splitting responsibilities into separate files
