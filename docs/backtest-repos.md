@@ -394,7 +394,7 @@ Rounds 6 and 7 (heads `e425d42` before, `5538dd4` after; debug builds, stdout an
 
 | Repo | Commits | Differences before/after | `__ALL__` before / after |
 |---|---|---|---|
-| kibitzer own history (`2fccb27` back) | 120 non-merge | 0 | 3 / 3 |
+| kibitzer own history (window below) | 120 non-merge | 0 | 3 / 3 |
 | `BurntSushi/ripgrep` (`3fce3b5`) | 60 | 0 | 22 / 22 |
 
 The round-6 and round-7 changes (char-literal lexing, nested-crate references, `vendor/` bail-out, path-loaded
@@ -402,10 +402,14 @@ directories) did not move any corpus output; the new behaviours rest on the fixt
 `tests/affected_cli.rs`. A first round-6 draft that made any `path = <expr>` after a comma opaque did change ripgrep
 output (16 commits gained `grep` and `grep-printer`, from `write!(.., path = p.display())`); it was narrowed before landing.
 
-Rounds 8 and 9 (`e425d42` before, round-9 code head `decf86f` after (a docs-only commit follows it); same method): kibitzer 120 non-merge commits, 0
-differences, 3 / 3 `__ALL__`; ripgrep 60 commits, 0 differences, 22 / 22 `__ALL__`. Neither corpus uses `#[path]`, so
-this shows no regression only for the code paths it can reach; the `#[path]` ownership (module children, transitive
-refs, in-crate paths, loaded files outside any crate) is covered by the CLI tests in `tests/affected_cli.rs`.
+Rounds 8 to 10 (`e425d42` before, round-10 head `cda5466` after; same method). The kibitzer window is
+`git rev-list --no-merges -n 120 ad44bbb` (master when the compares ran; oldest commit `9fa24f8`), not a window back from
+`2fccb27`: kibitzer 120 commits, 0 differences, 3 / 3 `__ALL__`. ripgrep: `git rev-list --no-merges -n 60 HEAD` of the
+local clone, 60 commits, 0 differences, 22 / 22 `__ALL__`. Neither corpus uses `#[path]`, so this shows no regression only
+for the code paths it can reach; the `#[path]`, `include!` and `build =` ownership (module children, transitive refs,
+in-crate paths, loaded files outside any crate) is covered by the CLI tests in `tests/affected_cli.rs`. The earlier
+"`2fccb27` back, 3 / 3" label for the rounds 6 and 7 table was a different, unmeasured window (a reviewer counts 4
+`__ALL__` for `git log --no-merges -120 2fccb27`); that table's 3 / 3 is the `ad44bbb` window.
 
 Every difference is one of the earlier explained ones, so the round-2 changes did not move any corpus
 output: kibitzer `7f6208e` (fixture `go.mod` no longer fires the glob); ripgrep `fuzz` in the 3 commits
