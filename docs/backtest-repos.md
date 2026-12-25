@@ -20,6 +20,12 @@ into `~/code/github.com/<owner>/<repo>` per the repo-placement convention in
 | `BurntSushi/ripgrep`     | Rust             | Small, famously clean, idiomatic Rust codebase — a useful low-noise counterpoint to `servo`'s size. |
 | `denoland/deno`          | Rust + TypeScript | Covers both a large Rust codebase and its own TS standard library/runtime code in one repo. |
 | `microsoft/vscode`       | TypeScript       | Canonical large-scale, well-regarded TypeScript application codebase — the JS/TS pick requested 2026-09-07. |
+| `prometheus/prometheus`  | Go (+ TS/React UI) | Second Go repo: a different domain (monitoring server, TSDB, PromQL parser) and a leaner, single-module style than `kubernetes`; Apache-2.0. Added 2026-12-24. |
+| `django/django`          | Python           | Large, mature Python library with real modules, class hierarchies and a decade of review; BSD-3-Clause. Added 2026-12-24 (the corpus had no Python application). |
+| `home-assistant/core`    | Python           | Application-scale Python (21k `.py`, async, thousands of small integration packages); Apache-2.0. Added 2026-12-24. |
+| `spring-projects/spring-framework` | Java (+ Kotlin) | Second Java repo: framework code with deep interface/abstract-class hierarchies and heavy use of checked exceptions, unlike `cassandra`'s server style; Apache-2.0. Added 2026-12-24. |
+| `ktorio/ktor`            | Kotlin           | Second Kotlin repo and the first non-Android one: server/client library, coroutines, DSLs, `expect`/`actual` multiplatform source sets; Apache-2.0. Added 2026-12-24. |
+| `angular/angular`        | TypeScript       | Second TS repo: framework/compiler code (decorators, generics, class hierarchies) rather than `vscode`'s application style; MIT. Added 2026-12-24. |
 | `kubernetes/website`     | Markdown (prose) | The k8s docs site source — large, heavily-edited real-world prose corpus (`content/en/docs/`); added 2026-09-21 for backtesting `repetitive-sentence-structure`/`missing-paragraph-break` (issue #92). |
 | `gitlabhq/gitlabhq`      | Markdown (prose) | Enormous, actively-maintained `doc/` tree — the single largest pure-prose corpus in this list. |
 | `docker/docs`            | Markdown (prose) | Docker's docs site source, all markdown. |
@@ -33,8 +39,83 @@ into `~/code/github.com/<owner>/<repo>` per the repo-placement convention in
 `~/Programming/stapler-squad`, or a `~/.stapler-squad/workspaces/*/worktrees/*` worktree
 checkout); point the checker at whichever local checkout is current instead.
 
-No Python exemplar is in this list yet — add one the same way if a checker needs
-backtesting against that language.
+### Pinned commits for the 2026-12-24 additions
+
+Shallow clones (`--depth 1`); `.git` and tree sizes from `du`, file counts from
+`git ls-files '*.<ext>' | wc -l` in each clone. Re-clones track upstream tip, so these SHAs
+are what the numbers in this repo were measured against, not what a fresh clone gets.
+
+| Repo | Commit | Commit date | Tree / `.git` | Tracked files | Language files |
+|---|---|---|---|---|---|
+| `django/django` | `bb4be85f88aa6535bcebf2cf2f7ea5661d8b45b5` | 2026-12-22 | 61 MB / 13 MB | 7,109 | 2,943 `.py` |
+| `home-assistant/core` | `fbfbe487f2be7b3f57ee56e292c9a76cefd2f2d3` | 2026-12-24 | 319 MB / 48 MB | 31,980 | 21,318 `.py` |
+| `spring-projects/spring-framework` | `e10abffd4398bfd17280ced2a992d348c8f0de8a` | 2026-12-24 | 83 MB / 17 MB | 11,477 | 9,305 `.java`, 396 `.kt` |
+| `ktorio/ktor` | `9114b4f6d02a7ada26502525c3a144e9742e5e83` | 2026-12-24 | 82 MB / 23 MB | 3,333 | 2,495 `.kt`, 170 `.kts` |
+| `angular/angular` | `70ea353a47673476d46724308220a7db1747e77d` | 2026-12-23 | 149 MB / 59 MB | 11,817 | 6,294 `.ts`, 30 `.tsx` |
+| `prometheus/prometheus` | `c052a79dc7fd0f2df2219ffe336f510b0d149b72` | 2026-10-16 | 34 MB / 7 MB | 1,707 | 746 `.go`, 100 `.ts`, 148 `.tsx` |
+
+Licences are the `LICENSE` file in each clone (BSD-3-Clause, Apache-2.0, MIT; no copyleft).
+The six add about 0.8 GB on a `/home` that was 96% full, so clone them only where there is
+room (`df -h`); `scripts/clone-backtest-repos.sh <owner/repo>...` clones just the named repos.
+Licence SPDX ids were read from the GitHub API and the `LICENSE` files. Home Assistant is
+the timing-heavy one (21k `.py` files, one process per file); pass `--repos django/django`
+for a quick Python run. No new Rust repo was added: ripgrep, servo and deno already cover it.
+
+## Language-agnostic harness: `scripts/corpus-backtest.sh`
+
+`scripts/rust-backtest.sh` is baseline-vs-head and Rust-only. `scripts/corpus-backtest.sh`
+is the single-build counterpart for any language: one checker, one language, every corpus
+repo of that language.
+
+```sh
+scripts/corpus-backtest.sh --list [--lang kotlin]          # languages, repos, triage slugs
+scripts/corpus-backtest.sh <check> --lang <lang> [--repos a/b,c/d] [--arch] [--jobs N] \
+    [--bin PATH] [--out DIR] [--max-file-bytes N] [--timeout SECS] [--sample N --seed N]
+```
+
+Languages: `go rust python java kotlin typescript javascript`. Default mode runs
+`kibitzer check native <check> <file>` over each tracked file of the language (`--arch` runs
+`kibitzer check architecture <check> <repo>` instead). Each repo gets a wiped `HOME`,
+`XDG_*` and `KIBITZER_DUPLICATE_INDEX_DIR` under `env -i`, so no user config, plugin or cache
+leaks in and a concurrent run cannot share the duplicate index; the repo's own
+`.kibitzer/inspect.json` is never read by `check native` (proved in the self-test by a
+planted `command` check, with `kibitzer run` as the negative control). It prints, per repo,
+files scanned, findings, elapsed seconds and the findings path, and exits 1 if a repo was
+missing, the check is not registered, or it could not run. Findings are written to
+`<out>/<check>/<owner-repo-slug>.txt` (default `~/.cache/kibitzer-corpus-backtest`), sorted,
+as `path:line: [rule] message` with repo-relative paths: the shape
+`scripts/backtest-triage.py` parses, with the slug matching `--repo-slug`.
+`scripts/corpus-backtest-selftest.sh` tests the script's logic on a fixture repo
+(`KIBITZER_BIN=... scripts/corpus-backtest-selftest.sh`).
+
+A file whose check exceeds `--timeout` (default 60 s) is killed and counted in the `timeouts`
+column. Excluded: `target third_party vendor node_modules .kibitzer .claude`, symlinks and
+files over `--max-file-bytes` (default 1 MB).
+
+First runs (2026-12-24, 24 jobs on a busy machine, so times are indicative only), build of
+`2b5751d` plus this change, no checker changes:
+
+| Check | Repo | Files | Findings | Timeouts | Elapsed |
+|---|---|---|---|---|---|
+| `syntax-rules` | `django/django` | 2,943 | 905 | 0 | 48.3 s |
+| `syntax-rules` | `home-assistant/core` | 21,316 | 3,879 | 0 | 80.5 s |
+| `syntax-rules` | `spring-projects/spring-framework` | 9,265 | 1,427 | 1 | 92.2 s |
+| `syntax-rules` | `ktorio/ktor` | 2,665 | 358 | 0 | 20.9 s |
+| `syntax-rules` | `angular/angular` | 6,498 | 1,451 | 0 | 65.7 s |
+| `go-ignored-error` | `prometheus/prometheus` | 746 | 415 | 0 | 6.5 s |
+| `java-swallowed-interrupt` | `spring-projects/spring-framework` | 9,265 | 19 | 0 | 53.6 s |
+| `test-no-assertion-python` | `django/django` | 2,943 | 281 | 0 | 19.0 s |
+
+The one timeout is `syntax-rules` on
+`spring-expression/src/test/java/org/springframework/expression/spel/SpelCompilationCoverageTests.java`,
+which ran for over 690 s before being killed by hand in the first attempt: a checker
+performance problem on that file, not investigated here.
+
+Use a private build and cache when other agents share the machine:
+`CARGO_TARGET_DIR=<private> cargo build --release`, then `--bin <private>/release/kibitzer`.
+The harness is a measurement tool, not a before/after diff: for a change to existing
+behavior still run it with the baseline binary and the head binary and diff the two
+`.txt` files (`diff` or `comm -3`), or use `scripts/rust-backtest.sh` for Rust.
 
 ## Running a checker against the corpus
 
