@@ -230,6 +230,9 @@ package set and can print an empty set. Not covered, and not widened by PR #248:
   resolved: editing the data file can print 0 packages. Not fixed.
 - A `build.rs` `cargo:rerun-if-changed=` pointing into a nested crate's data file does not seed the crate that owns the
   `build.rs` (only the nested crate). Not fixed.
+- A `build.rs` that reads a file no crate owns (for example `fs::copy("../../shared/tpl.in", ..)` into `$OUT_DIR` with a
+  `cargo:rerun-if-changed=` on it) is not detected: editing that file prints `AFFECTED: 0 packages` although the crate
+  breaks. This cannot be fixed statically, and the same holds for absolute-path inputs.
 - `//go:generate` inputs (a changed template or schema the generator reads): not a `.go` file, so the set is empty.
   Repro: `//go:generate go run gen.go schema.json` in `p/`, edit `p/schema.json`.
 - `testdata/` with no Go package above it in a repo with real Go: a root `testdata/f.txt` read through `../../testdata/`,
