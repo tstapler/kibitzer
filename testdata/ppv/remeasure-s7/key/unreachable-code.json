@@ -1,0 +1,8 @@
+{
+ "unreachable-code-001": {
+  "repo": "vault",
+  "file": "physical/postgresql/postgresql_test.go",
+  "line": 228,
+  "commit": "7649ad40d88b4ff0744212c9c682c2b8085b9230"
+ }
+}

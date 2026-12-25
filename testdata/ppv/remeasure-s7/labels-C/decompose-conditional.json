@@ -1,0 +1,242 @@
+[
+ {
+  "id": "decompose-conditional-001",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "mixed &&/|| across three clauses, hard to read"
+ },
+ {
+  "id": "decompose-conditional-002",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "flat equality/field/char-class/OR chain or test mock; readable as is"
+ },
+ {
+  "id": "decompose-conditional-003",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "flat equality/field/char-class/OR chain or test mock; readable as is"
+ },
+ {
+  "id": "decompose-conditional-004",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "nested ordering-rule predicate worth naming"
+ },
+ {
+  "id": "decompose-conditional-005",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "three-way mixed predicate worth a named func"
+ },
+ {
+  "id": "decompose-conditional-006",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "flat equality/field/char-class/OR chain or test mock; readable as is"
+ },
+ {
+  "id": "decompose-conditional-007",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "flat equality/field/char-class/OR chain or test mock; readable as is"
+ },
+ {
+  "id": "decompose-conditional-008",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "mixed &&/|| precedence-dependent condition"
+ },
+ {
+  "id": "decompose-conditional-009",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "flat equality/field/char-class/OR chain or test mock; readable as is"
+ },
+ {
+  "id": "decompose-conditional-010",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "convoluted exactly-one-of-three encoded as boolean; hard to verify"
+ },
+ {
+  "id": "decompose-conditional-011",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "flat equality/field/char-class/OR chain or test mock; readable as is"
+ },
+ {
+  "id": "decompose-conditional-012",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "flat equality/field/char-class/OR chain or test mock; readable as is"
+ },
+ {
+  "id": "decompose-conditional-013",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "mixed &&/|| wrapping policy check; nameable"
+ },
+ {
+  "id": "decompose-conditional-014",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "flat equality/field/char-class/OR chain or test mock; readable as is"
+ },
+ {
+  "id": "decompose-conditional-015",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "flat equality/field/char-class/OR chain or test mock; readable as is"
+ },
+ {
+  "id": "decompose-conditional-016",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "flat equality/field/char-class/OR chain or test mock; readable as is"
+ },
+ {
+  "id": "decompose-conditional-017",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "flat equality/field/char-class/OR chain or test mock; readable as is"
+ },
+ {
+  "id": "decompose-conditional-018",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "flat equality/field/char-class/OR chain or test mock; readable as is"
+ },
+ {
+  "id": "decompose-conditional-019",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "three mixed guard clauses, nameable"
+ },
+ {
+  "id": "decompose-conditional-020",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "mixed short-circuit condition"
+ },
+ {
+  "id": "decompose-conditional-021",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "flat equality/field/char-class/OR chain or test mock; readable as is"
+ },
+ {
+  "id": "decompose-conditional-022",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "flat equality/field/char-class/OR chain or test mock; readable as is"
+ },
+ {
+  "id": "decompose-conditional-023",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "exactly-one-of-three encoded as boolean"
+ },
+ {
+  "id": "decompose-conditional-024",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "nested || and && series-state check, nameable"
+ },
+ {
+  "id": "decompose-conditional-025",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "flat equality/field/char-class/OR chain or test mock; readable as is"
+ },
+ {
+  "id": "decompose-conditional-026",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "flat equality/field/char-class/OR chain or test mock; readable as is"
+ },
+ {
+  "id": "decompose-conditional-027",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "flat equality/field/char-class/OR chain or test mock; readable as is"
+ },
+ {
+  "id": "decompose-conditional-028",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "flat equality/field/char-class/OR chain or test mock; readable as is"
+ },
+ {
+  "id": "decompose-conditional-029",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "flat equality/field/char-class/OR chain or test mock; readable as is"
+ },
+ {
+  "id": "decompose-conditional-030",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "flat equality/field/char-class/OR chain or test mock; readable as is"
+ },
+ {
+  "id": "decompose-conditional-031",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "flat equality/field/char-class/OR chain or test mock; readable as is"
+ },
+ {
+  "id": "decompose-conditional-032",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "flat equality/field/char-class/OR chain or test mock; readable as is"
+ },
+ {
+  "id": "decompose-conditional-033",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "flat equality/field/char-class/OR chain or test mock; readable as is"
+ },
+ {
+  "id": "decompose-conditional-034",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "flat equality/field/char-class/OR chain or test mock; readable as is"
+ },
+ {
+  "id": "decompose-conditional-035",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "long mixed auth exemption check"
+ },
+ {
+  "id": "decompose-conditional-036",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "nested mixed flags; hard to read"
+ },
+ {
+  "id": "decompose-conditional-037",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "duplicated unscheduled-pod predicate for two pods"
+ },
+ {
+  "id": "decompose-conditional-038",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "13-operator key-size validation, nameable"
+ },
+ {
+  "id": "decompose-conditional-039",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "state-transition predicate, nameable"
+ },
+ {
+  "id": "decompose-conditional-040",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "flat equality/field/char-class/OR chain or test mock; readable as is"
+ }
+]

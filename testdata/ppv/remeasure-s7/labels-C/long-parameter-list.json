@@ -1,0 +1,242 @@
+[
+ {
+  "id": "long-parameter-list-001",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "internal constructor 6 params incl. variadic options"
+ },
+ {
+  "id": "long-parameter-list-002",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "9 params, many unrelated scalars; request struct fits"
+ },
+ {
+  "id": "long-parameter-list-003",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test helper"
+ },
+ {
+  "id": "long-parameter-list-004",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "6 TLS config inputs map directly to a config struct"
+ },
+ {
+  "id": "long-parameter-list-005",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "8 params incl. paired TLS/auth fields; options struct fits"
+ },
+ {
+  "id": "long-parameter-list-006",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test helper"
+ },
+ {
+  "id": "long-parameter-list-007",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "8 params, several related (mint,maxt,isOOO) bundle as a query struct"
+ },
+ {
+  "id": "long-parameter-list-008",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test helper"
+ },
+ {
+  "id": "long-parameter-list-009",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "signature fixed by Failpoint interface"
+ },
+ {
+  "id": "long-parameter-list-010",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "public helper with variadic options already"
+ },
+ {
+  "id": "long-parameter-list-011",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "internal graph builder; params are distinct inputs"
+ },
+ {
+  "id": "long-parameter-list-012",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "stdio-style signature; conventional"
+ },
+ {
+  "id": "long-parameter-list-013",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "8 params building a request; options fit"
+ },
+ {
+  "id": "long-parameter-list-014",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "ApplyTo options signature is convention across k8s options"
+ },
+ {
+  "id": "long-parameter-list-015",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test setup helper"
+ },
+ {
+  "id": "long-parameter-list-016",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "counts blank _ identifier(s) (Go identifier); 6th is blank _ (5 named); stable helper"
+ },
+ {
+  "id": "long-parameter-list-017",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "7 params on a 400-line plan method; bundling inputs plausible"
+ },
+ {
+  "id": "long-parameter-list-018",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "public API client method; breaking change unlikely accepted"
+ },
+ {
+  "id": "long-parameter-list-019",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "6 params, internal numeric helper"
+ },
+ {
+  "id": "long-parameter-list-020",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test fixture builder"
+ },
+ {
+  "id": "long-parameter-list-021",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "logging helper, 6 params"
+ },
+ {
+  "id": "long-parameter-list-022",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "internal helper 6 params"
+ },
+ {
+  "id": "long-parameter-list-023",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "serve entrypoint, params distinct deps"
+ },
+ {
+  "id": "long-parameter-list-024",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "constructor 6 params, modest"
+ },
+ {
+  "id": "long-parameter-list-025",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "7 params incl. TLS/auth group; options struct fits"
+ },
+ {
+  "id": "long-parameter-list-026",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test helper"
+ },
+ {
+  "id": "long-parameter-list-027",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "10 constructor params, already assembled into a config struct internally"
+ },
+ {
+  "id": "long-parameter-list-028",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "internal state parser 6 params"
+ },
+ {
+  "id": "long-parameter-list-029",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "constructor of dependencies, idiomatic DI"
+ },
+ {
+  "id": "long-parameter-list-030",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "counts blank _ identifier(s) (Go identifier); stub with 7 blank params to satisfy CE/enterprise signature"
+ },
+ {
+  "id": "long-parameter-list-031",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "6 params, marginal"
+ },
+ {
+  "id": "long-parameter-list-032",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "counts blank _ identifier(s) (Go identifier); test helper with blank param"
+ },
+ {
+  "id": "long-parameter-list-033",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "8 params on finalizePlan, related state/change pairs"
+ },
+ {
+  "id": "long-parameter-list-034",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "signature fixed by AppenderV2 interface"
+ },
+ {
+  "id": "long-parameter-list-035",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test helper"
+ },
+ {
+  "id": "long-parameter-list-036",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "6 params, func-typed callbacks, conventional"
+ },
+ {
+  "id": "long-parameter-list-037",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "7-param handler constructor; config struct plausible"
+ },
+ {
+  "id": "long-parameter-list-038",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "internal reconciler method 6 params"
+ },
+ {
+  "id": "long-parameter-list-039",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "6 params incl. variadic, marginal"
+ },
+ {
+  "id": "long-parameter-list-040",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "6 params, marginal internal helper"
+ }
+]

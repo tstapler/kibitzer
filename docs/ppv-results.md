@@ -177,7 +177,7 @@ Scored with `ppv-label.py score`; bounds are Wilson 95% on the failure rate, bar
 | replace-magic-literal | 40 | 38/0/2 | 6/6/28 | 93% | 82% | FAIL | 0.65 |
 | unreachable-code | 1 (all) | 1/0/0 | 1/0/0 | 79% | 79% | insufficient findings | n/a |
 
-Versus v1 (strict upper bounds 66-100%, none passing): the `match` axis passes the bar for every rule except
+Versus v1 (strict upper bounds 66-100%, none passing; **not the same measure**: v1 `true_positive` asked whether a finding is a real smell, v2 `actionable` asks whether a maintainer would accept the fix, which is why `flag-argument` went from 8 of 32 true positives to 0 of 40 useful, on a different seed and repo set before #286/#287): the `match` axis passes the bar for every rule except
 `deep-nesting` (63% strict; 17 of 40 are `no match`, nearly all closure-only). The gating `actionable` axis
 does not pass anywhere: strict 79-100%, lenient 67-97%. The gap is mostly not checker error (match is 95%+ for
 seven rules); labelers judge most real matches not worth acting on (test code, idiomatic Go, generated
@@ -186,9 +186,16 @@ or table-driven code). `unreachable-code` fires once across the eight repos, so 
 
 Limits: both labelers are the same model; one language; n=35-40, wide intervals; the `useful` axis counts every
 `no match` as not useful, so it is not independent of `match`; `flag-argument` k is uninformative (nearly all "no").
-The batch-2 labelers took about 1.5 minutes each and said they relied on packet messages for most counts, so
-`match` for extract-variable, decompose-conditional, consolidate-conditional and replace-magic-literal is more
-likely overstated than the actionable calls. Labelers C and D split on blank `_` parameters in
+The batch-2 labelers took about 1.5 minutes each and said they relied on packet messages for most counts, so a
+separate audit re-judged 6 findings per rule blind to the labels and recounted 23 of the packet messages
+(literal counts, operator counts, consecutive same-value `if`s): all 23 were accurate. The audit's own
+`actionable` calls agreed with C and D 3-6 of 6 per rule with no systematic bias. Two caveats from it: both
+labelers marked a generated Consul `structs.deepcopy.go` `deep-nesting` finding as matching (generated files
+should be `no match`), so `deep-nesting` match is slightly overstated; and `extract-variable` match rests on the
+tool's depth metric, which the audit could not reproduce exactly (several hits are flat guard chains a person
+would call two levels deep). The headline does not flip under plausible corrections: counting every disputed
+`extract-variable` item as useful gives about 49% useful, still far from the roughly 60% needed for a failure
+bound near 40%. Labelers C and D split on blank `_` parameters in
 long-parameter-list. The sampler is per-repo round-robin, not a uniform draw, and "disputed" counts as failure
 in strict.
 
@@ -204,3 +211,5 @@ python3 -I scripts/ppv-label.py sample --repos etcd=… helm=… --glob '*.go' \
 # a labeler writes DIR/labels-<name>/<rule>.json
 python3 -I scripts/ppv-label.py score --dir DIR --labelers A B
 ```
+
+Data for this section (packets, key, both labelers' labels, repo paths made relative) is committed under `testdata/ppv/remeasure-s7/`; `python3 -I scripts/ppv-label.py score --dir testdata/ppv/remeasure-s7 --labelers C D` reproduces the table.

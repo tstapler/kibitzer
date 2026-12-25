@@ -1,0 +1,39 @@
+{
+ "rule": "unreachable-code",
+ "protocol": 2,
+ "instructions": "Answer two separate questions for each finding. Do not run kibitzer; do not read docs/, src/,\nany triage records or another labeler's file. The packet gives the whole enclosing function; open the\nfile under repo_dir if you need callers or surrounding code.\n\n1. match: is the finding what the rule definition says, at the stated threshold?\n   yes = the code does what the finding claims (count the construct yourself; do not trust the message).\n   no  = it does not (miscounted, wrong construct, generated/unreachable-by-design, rule misread).\n   cannot_judge = you lack a specific fact (say which in `reason`); doubt about taste is NOT a reason.\n2. actionable (only when match is yes, else write na): would a maintainer of this repo want the\n   change the rule suggests, given what the code is for? yes = they would plausibly accept a PR.\n   no = the match is real but the code is fine as is (idiomatic, generated, test table, trivial).\n   Decide; \"reasonable people disagree\" is not an answer, pick the likelier one.\nWrite one line of reason naming the concrete fact that decided it.",
+ "definition": {
+  "rule": "unreachable-code",
+  "threshold": "n/a",
+  "description": "A statement follows an unconditional `return`/`break`/`continue`/panic-call in the same `{ ... }` block \u2014 Fowler's *Remove Dead Code*. Only the first dead statement in a block is flagged (everything after it is dead by construction). Doesn't descend into `switch`/`match`/`when` case bodies. Go's `panic(...)` and Rust's `panic!`/`unreachable!`/`todo!`/`unimplemented!` count as diverging calls; other languages have no such built-in and are return/break/continue-only. Kotlin is return-only \u2014 `tree-sitter-kotlin-ng` 1.1.0 has no dedicated node kind for a bare `break`/`continue` (it parses as a plain identifier). Skipped whole-file: generated files (`Code generated ... DO NOT EDIT`) and Go text/template sources (a `// {{` comment). Skipped per statement: parse-error nodes (e.g. Go 1.26 `new(expr)`, which tree-sitter-go 0.25 can't parse) and a Go label that some `goto` in the function targets (reachable, and so is what follows it). Backtest: 61 Go findings across 30,812 corpus files before, 1 after (a real `return` followed by dead code in `vault/physical/postgresql/postgresql_test.go`); Rust/TypeScript/Java (25,093 files in ripgrep, bevy, deno, vscode, cassandra): 241 before and after, no file differs."
+ },
+ "available": 1,
+ "findings": [
+  {
+   "id": "unreachable-code-001",
+   "repo_dir": "src/r5",
+   "file": "physical/postgresql/postgresql_test.go",
+   "line": 228,
+   "message": "statement is unreachable \u2014 an unconditional `return` on line 226 ends this block first",
+   "context": {
+    "kind": "function",
+    "start": 224,
+    "end": 234,
+    "truncated": false
+   },
+   "code": [
+    "   224 func testPostgresSQLLockTTL(t *testing.T, ha physical.HABackend) {",
+    "   225 \tt.Log(\"Skipping testPostgresSQLLockTTL portion of test.\")",
+    "   226 \treturn",
+    "   227 ",
+    ">  228 \tfor tries := 1; tries <= maxTries; tries++ {",
+    "   229 \t\t// Try this several times.  If the test environment is too slow the lock can naturally lapse",
+    "   230 \t\tif attemptLockTTLTest(t, ha, tries) {",
+    "   231 \t\t\tbreak",
+    "   232 \t\t}",
+    "   233 \t}",
+    "   234 }"
+   ]
+  }
+ ]
+}

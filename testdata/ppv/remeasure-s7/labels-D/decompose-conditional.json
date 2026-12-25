@@ -1,0 +1,242 @@
+[
+ {
+  "id": "decompose-conditional-001",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "mixed &&/|| with three reschedule exit reasons; named predicates would help"
+ },
+ {
+  "id": "decompose-conditional-002",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "8-way strings.Contains chain is better as a list of known error substrings"
+ },
+ {
+  "id": "decompose-conditional-003",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "flat && of empty-flag checks with explanatory error"
+ },
+ {
+  "id": "decompose-conditional-004",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "lexicographic ordering compare, naturally one expression"
+ },
+ {
+  "id": "decompose-conditional-005",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "three short OR clauses, readable"
+ },
+ {
+  "id": "decompose-conditional-006",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "negated four-way OR inside && is hard to read"
+ },
+ {
+  "id": "decompose-conditional-007",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "flat chain of field inequality checks in an equality func; readable as is"
+ },
+ {
+  "id": "decompose-conditional-008",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "mixed || and && without clear grouping, ephemeral volume logic"
+ },
+ {
+  "id": "decompose-conditional-009",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "character-class range test; idiomatic"
+ },
+ {
+  "id": "decompose-conditional-010",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "three-way exactly-one-of boolean expressed as cryptic conjunction"
+ },
+ {
+  "id": "decompose-conditional-011",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "localhost/localdomain checks, short and readable"
+ },
+ {
+  "id": "decompose-conditional-012",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "flat chain of field inequality checks in an equality func; readable as is"
+ },
+ {
+  "id": "decompose-conditional-013",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "nested policy and path conditions, would read better as named bools"
+ },
+ {
+  "id": "decompose-conditional-014",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "six action equality checks better as a slice/helper"
+ },
+ {
+  "id": "decompose-conditional-015",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "character-class range test; idiomatic"
+ },
+ {
+  "id": "decompose-conditional-016",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "flat chain of field inequality checks in an equality func; readable as is"
+ },
+ {
+  "id": "decompose-conditional-017",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "flat && of emptiness checks for early return"
+ },
+ {
+  "id": "decompose-conditional-018",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "character-class range test; idiomatic"
+ },
+ {
+  "id": "decompose-conditional-019",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "three tri-state transition clauses are cryptic"
+ },
+ {
+  "id": "decompose-conditional-020",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "short-circuit guard with comment right after"
+ },
+ {
+  "id": "decompose-conditional-021",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "flat && of empty-field checks with explanatory error"
+ },
+ {
+  "id": "decompose-conditional-022",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "flat equality chain for idempotency check"
+ },
+ {
+  "id": "decompose-conditional-023",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "exactly-one-of boolean written as three negated cases, hard to read"
+ },
+ {
+  "id": "decompose-conditional-024",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "four head-state presence checks, readable"
+ },
+ {
+  "id": "decompose-conditional-025",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "character-class range test; idiomatic"
+ },
+ {
+  "id": "decompose-conditional-026",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "three optional selector field mismatches, symmetric"
+ },
+ {
+  "id": "decompose-conditional-027",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "already uses named predicates"
+ },
+ {
+  "id": "decompose-conditional-028",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "flat chain of field inequality checks in an equality func; readable as is"
+ },
+ {
+  "id": "decompose-conditional-029",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "character-class range test; idiomatic"
+ },
+ {
+  "id": "decompose-conditional-030",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "conditions are already commented line by line"
+ },
+ {
+  "id": "decompose-conditional-031",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "flat && of empty-flag checks with explanatory error"
+ },
+ {
+  "id": "decompose-conditional-032",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "flat chain of field inequality checks in an equality func; readable as is"
+ },
+ {
+  "id": "decompose-conditional-033",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test mock backend"
+ },
+ {
+  "id": "decompose-conditional-034",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "flat chain of field inequality checks in an equality func; readable as is"
+ },
+ {
+  "id": "decompose-conditional-035",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "flat && of request attributes with explanatory comment"
+ },
+ {
+  "id": "decompose-conditional-036",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "nested negation and flags make strategic patch condition hard to follow"
+ },
+ {
+  "id": "decompose-conditional-037",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "symmetric unscheduled-pod checks, readable"
+ },
+ {
+  "id": "decompose-conditional-038",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "13 operators validating key size per type; table-driven is clearer"
+ },
+ {
+  "id": "decompose-conditional-039",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "state-transition rules would be clearer as named conditions"
+ },
+ {
+  "id": "decompose-conditional-040",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "flat chain of field inequality checks in an equality func; readable as is"
+ }
+]
