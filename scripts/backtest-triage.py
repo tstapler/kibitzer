@@ -178,32 +178,47 @@ def corpus_files(repo_dir: Path, glob: str) -> list[str]:
 CHECKER_MISSING_RE = re.compile(r"^(?:Error: )?no (?:architecture )?checker named", re.M)
 
 
-def _require_runnable(result: subprocess.CompletedProcess, checker: str, whole_repo: bool) -> None:
-    """A mistyped checker or a crashed binary must not read as '0 findings, everything fixed'."""
+def _require_runnable(result: subprocess.CompletedProcess, checker: str) -> None:
+    """A mistyped checker or a crashed binary must not read as '0 findings, everything fixed'.
+
+    Applies to the per-file native run as well as the whole-repo run: exit 0 is clean, exit 1 is
+    findings, anything else (or exit 1 with no output) is an error."""
     output = result.stdout + result.stderr
     if CHECKER_MISSING_RE.search(output):
         sys.exit(f"checker {checker!r} is not registered: {output.strip()[:200]}")
-    if whole_repo and result.returncode not in (0, 1):
+    if result.returncode not in (0, 1):
         sys.exit(f"checker {checker!r} failed (exit {result.returncode}): {output.strip()[:200]}")
-    if whole_repo and result.returncode == 1 and not result.stdout.strip():
+    if result.returncode == 1 and not result.stdout.strip():
         sys.exit(f"checker {checker!r} exited 1 with no output: {output.strip()[:200]}")
 
 
 def run_native_outputs(repo_dir: Path, checker: str, glob: str, kibitzer_bin: str) -> list[str]:
     files = corpus_files(repo_dir, glob)
 
-    def check_one(rel_path: str) -> str:
+    def check_one(rel_path: str) -> str | None:
+        """Checker stdout, or None for a file kibitzer could not read."""
         result = subprocess.run(
             [kibitzer_bin, "check", "native", checker, rel_path],
             cwd=repo_dir,
             capture_output=True,
             text=True,
         )
-        _require_runnable(result, checker, whole_repo=False)
+        if (result.returncode == 1 and not result.stdout.strip()
+                and re.match(re.escape(f"Error: reading {rel_path}") + r"(\s|:|$)", result.stderr)):
+            return None
+        _require_runnable(result, checker)
         return result.stdout
 
     with ThreadPoolExecutor(max_workers=os.cpu_count() or 4) as pool:
-        return list(pool.map(check_one, files))
+        outputs = list(pool.map(check_one, files))
+    skipped = [f for f, out in zip(files, outputs) if out is None]  # None, not falsy: clean files give ""
+    for rel_path in skipped:
+        print(f"skipped unreadable file {rel_path}", file=sys.stderr)
+    if skipped:
+        print(f"{len(skipped)} of {len(files)} file(s) were unreadable and not checked", file=sys.stderr)
+    if files and len(skipped) == len(files):
+        sys.exit(f"checker {checker!r}: every one of the {len(files)} file(s) was unreadable; nothing was checked")
+    return [out or "" for out in outputs]
 
 
 def run_checker(
@@ -218,7 +233,7 @@ def run_checker(
             capture_output=True,
             text=True,
         )
-        _require_runnable(result, checker, whole_repo=True)
+        _require_runnable(result, checker)
         outputs = [result.stdout]
     else:
         outputs = run_native_outputs(repo_dir, checker, glob, kibitzer_bin)
