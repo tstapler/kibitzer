@@ -92,6 +92,7 @@ it is full agreement, not a missing measurement.
 
 ## Limits
 
+- Blinding is partial: a numbered `src/rN` link hides the repo name, but `readlink` and the sibling `key/` directory reveal which items are gold, and all gold items share one link. Use a fresh `--out` per sample (re-sampling into an existing directory leaves stale packets and links).
 - The labelers' files are not committed. The results table recomputes from itself, but the counts derived from the labels (the ND reason tallies, the 68 / 51 / 1 breakdown, the `unreachable-code` file concentration, the pilot κ and split numbers) are the author's reported figures, not repo-backed ones.
 - Go only; Python and TypeScript are not measured. (v2 tooling is language-agnostic; the function
   finder is indentation-based and untested outside Go.)

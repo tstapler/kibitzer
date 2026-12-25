@@ -262,12 +262,16 @@ def cmd_sample(args):
                         "commit": triage.commit_sha(repo_dir) if gold is None or gold["source"] == "triage" else None}
             if gold:
                 key[pid]["gold"] = gold
+        if not packets:
+            print(f"{rule:24} no findings sampled; no packet written", file=sys.stderr)
+            continue
         (out / "packets" / f"{rule}.json").write_text(json.dumps(
             {"rule": rule, "protocol": 2, "instructions": RUBRIC, "definition": definition,
              "available": len(pool[rule]), "findings": packets}, indent=1))
         (out / "key" / f"{rule}.json").write_text(json.dumps(key, indent=1))
-        print(f"{rule:24} sampled {len(chosen):3} of {len(pool[rule])} findings "
-              f"({len({f['repo'] for f in chosen})} repos) + {len(entries) - len(chosen)} gold; "
+        n_gold = sum("gold" in v for v in key.values())
+        print(f"{rule:24} wrote {len(packets) - n_gold:3} of {len(pool[rule])} findings "
+              f"({len({v['repo'] for v in key.values() if 'gold' not in v})} repos) + {n_gold} gold; "
               f"{sum(p['context']['truncated'] for p in packets)} truncated")
 
 

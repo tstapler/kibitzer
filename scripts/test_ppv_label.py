@@ -162,6 +162,23 @@ class EndToEnd(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 ppv.main(["score", "--dir", t, "--labelers", "A", "B"])
 
+    def test_rule_with_no_findings_writes_no_packet(self):
+        with tempfile.TemporaryDirectory() as t:
+            root = Path(t)
+            (root / "docs.md").write_text("| `r` | smell | advisory | n/a | a rule |\n")
+            repo = root / "repo"
+            repo.mkdir()
+            args = ppv.argparse.Namespace(repos=[f"x={repo}"], checker="c", glob="*.go", rules="r", per_rule=3, seed=1,
+                                          out=str(root / "out"), bin="none", docs=str(root / "docs.md"),
+                                          gold=None, gold_from_triage=0)
+            orig = ppv.triage.run_checker
+            ppv.triage.run_checker = lambda *a, **k: []
+            try:
+                ppv.cmd_sample(args)
+            finally:
+                ppv.triage.run_checker = orig
+            self.assertFalse((root / "out/packets/r.json").exists())
+
     def test_empty_label_list_is_reported_as_empty(self):
         with tempfile.TemporaryDirectory() as t:
             d = Path(t) / "labels-A"
