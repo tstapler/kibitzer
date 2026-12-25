@@ -14,13 +14,23 @@ const ENABLE: &str = r#"{"checks": [{"name": "package-size-rust", "architecture_
 
 fn sprawling_crate(label: &str, config: Option<&str>, lib_prefix: &str) -> TestDir {
     let dir = TestDir::new(&format!("kibitzer-cli-psr-{label}-"));
-    let body = "pub struct S;\n".repeat(1600);
+    // Distinct lines per file: identical ones make `duplicate-code-cross-file` quadratic and
+    // push `sanitize::in_ranges` past u32::MAX counts, which `covgate` rejects.
+    let body = |file: &str| -> String {
+        (0..1600)
+            .map(|i| format!("pub struct {file}{i};\n"))
+            .collect()
+    };
     std::fs::create_dir_all(dir.join("src/big")).unwrap();
     std::fs::write(dir.join("Cargo.toml"), "[package]\nname = \"app\"\n").unwrap();
     std::fs::write(dir.join("src/lib.rs"), "mod big;\n").unwrap();
-    std::fs::write(dir.join("src/big/mod.rs"), format!("{lib_prefix}{body}")).unwrap();
+    std::fs::write(
+        dir.join("src/big/mod.rs"),
+        format!("{lib_prefix}{}", body("M")),
+    )
+    .unwrap();
     for name in ["a", "b", "c"] {
-        std::fs::write(dir.join(format!("src/big/{name}.rs")), &body).unwrap();
+        std::fs::write(dir.join(format!("src/big/{name}.rs")), body(name)).unwrap();
     }
     if let Some(config) = config {
         std::fs::create_dir_all(dir.join(".kibitzer")).unwrap();
