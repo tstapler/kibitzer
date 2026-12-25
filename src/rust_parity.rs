@@ -214,18 +214,7 @@ pub static DEFAULT_PARITY: &[ParityRow] = &[
         Reach::OptIn("table-driven-test-candidate-rust"),
     )
     .rust("table-driven-test-candidate-rust"),
-    supported("java-ignored-error", Reach::Sibling("rust-ignored-error"))
-        .rust("rust-ignored-error"),
     supported("java-error-context", Reach::OptIn("rust-error-context")).rust("rust-error-context"),
-    not_applicable(
-        "java-swallowed-interrupt",
-        "Rust has no checked thread interruption, so there is no swallowed interrupt to flag.",
-    ),
-    supported(
-        "java-lost-exception-cause",
-        Reach::OptIn("lost-error-cause-rust"),
-    )
-    .rust("lost-error-cause-rust"),
     supported("sentinel-return-java", Reach::OptIn("sentinel-return-rust"))
         .rust("sentinel-return-rust"),
     supported(
@@ -350,6 +339,17 @@ pub static DEFAULT_PARITY: &[ParityRow] = &[
 
 /// One row per registered checker name that no default check runs (and is not a default's engine).
 pub static NON_DEFAULT_PARITY: &[ParityRow] = &[
+    supported("java-ignored-error", Reach::Sibling("rust-ignored-error"))
+        .rust("rust-ignored-error"),
+    not_applicable(
+        "java-swallowed-interrupt",
+        "Rust has no checked thread interruption, so there is no swallowed interrupt to flag.",
+    ),
+    supported(
+        "java-lost-exception-cause",
+        Reach::OptIn("lost-error-cause-rust"),
+    )
+    .rust("lost-error-cause-rust"),
     supported("duplicate-code-fuzzy", Reach::ScopeGlob),
     supported("split-loop-rust", Reach::ScopeGlob),
     supported("primitive-obsession-rust", Reach::ScopeGlob),

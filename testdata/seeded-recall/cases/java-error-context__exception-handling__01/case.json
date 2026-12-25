@@ -1,0 +1,9 @@
+{
+  "checker": "java-error-context",
+  "mode": "native",
+  "target": "ConfigLoader.java",
+  "smell": "Preserve Exception Context",
+  "expect": "fire",
+  "severity": "blatant",
+  "why": "catch block only rethrows with bare throw e while the class elsewhere wraps with message and cause."
+}

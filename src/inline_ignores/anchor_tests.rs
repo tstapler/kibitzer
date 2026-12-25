@@ -33,14 +33,7 @@ const ANCHOR_FIXTURES: &[(&str, &str, Source)] = &[
         "x_test.go",
         go_near_identical_tests,
     ),
-    ("java-ignored-error", "C.java", java_ignored_error),
     ("java-error-context", "C.java", java_error_context),
-    (
-        "java-swallowed-interrupt",
-        "C.java",
-        java_swallowed_interrupt,
-    ),
-    ("java-lost-exception-cause", "C.java", java_lost_cause),
     ("sentinel-return-java", "C.java", || {
         "class Foo {\n  int bar() {\n    try { a(); } catch (Exception e) { return -1; }\n    return 0;\n  }\n}\n".into()
     }),
@@ -347,21 +340,8 @@ fn go_near_identical_tests() -> String {
     )
 }
 
-fn java_ignored_error() -> String {
-    "class Foo {\n  void bar() {\n    try { doThing(); } catch (IOException e) { }\n  }\n}\n".into()
-}
-
 fn java_error_context() -> String {
     "class Foo {\n  void wrap() { try { doThing(); } catch (IOException e) { throw new RuntimeException(\"wrap failed\", e); } }\n  void g() {\n    try { doThing(); } catch (IOException e) { throw e; }\n  }\n}\n".into()
-}
-
-fn java_swallowed_interrupt() -> String {
-    "class Foo {\n  void bar() {\n    try { a(); } catch (InterruptedException e) { }\n  }\n}\n"
-        .into()
-}
-
-fn java_lost_cause() -> String {
-    "class Foo {\n  void bar() {\n    try { a(); } catch (IOException e) { throw new RuntimeException(\"boom\"); }\n  }\n}\n".into()
 }
 
 /// A file one line over the 500-line threshold, built from comment lines in the leader's syntax.
