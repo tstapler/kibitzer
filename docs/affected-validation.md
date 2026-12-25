@@ -220,6 +220,10 @@ package set and can print an empty set. Not covered, and not widened by PR #248:
   reported as an owner of a referenced file.
 - A package nested in another crate's directory that is in no workspace and that nobody path-depends on is treated as a
   fixture: edits to it print only the enclosing crate (the same rule as `docs/rust-parity.md`).
+- A loaded `#[path]` root that is absent or unreadable is treated as owning its directory. Generated, gitignored and
+  uninitialised-submodule files cannot be told from a typo, and dropping the directory would under-report. The cost is an
+  over-report: `crates/b/src/lib.rs` with `mod i { #[path = "../f.rs"] mod m; }` also resolves the as-written literal to
+  the absent `crates/f.rs`, so any change under the shared `crates/` seeds `b`. Not fixed.
 - Two `[[bin]]` targets of one crate sharing the same `path` seed that crate for any change in the root file's directory.
   Over-report only; not fixed.
 - An absolute `#[path]` or `include_str!` into an in-repo file, and an include through a symlinked directory, are not

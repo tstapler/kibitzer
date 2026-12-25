@@ -691,10 +691,7 @@ fn load_file(
         if wide && dir.as_os_str().is_empty() {
             st.opaque = true;
         }
-        // A path that is not on disk (an alternative resolution that rustc did not pick) owns
-        // only itself, never its directory.
-        let present = repo_root.join(&path).exists();
-        st.out.push((path, wide && present));
+        st.out.push((path, wide));
         return false;
     };
     let text = String::from_utf8_lossy(&bytes);
