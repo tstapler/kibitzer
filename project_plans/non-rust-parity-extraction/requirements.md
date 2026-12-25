@@ -2,7 +2,7 @@
 
 **Date**: 2026-12-25
 **Status**: Draft for owner review (plan only; no product code is written until the owner approves `implementation/plan.md`)
-**Base**: `origin/master` at `a7c8705`
+**Base**: `origin/master` at `a7c8705` at the time of writing
 **Predecessor**: `project_plans/rust-check-parity/` (umbrella #184, closed) and `docs/rust-parity.md`
 
 Labels: **VERIFIED** (command run or source opened; cited) and **INFERRED** (reasoned, not run).
@@ -54,7 +54,7 @@ The full scope is in scope. No row of the gap table is deferred by this document
 
 ## 5. Constraints (from `CLAUDE.md` and prior decisions)
 
-1. A new per-file checker that needs no repo-specific setup goes in `config::default_checks()` as part of landing it, or is registered opt-in with the measured reason (`CLAUDE.md` "Default check catalog"; ADR-006).
+1. A new per-file checker that needs no repo-specific setup goes in `config::default_checks()` as part of landing it, or is registered opt-in with the measured reason (`CLAUDE.md` "Default check catalog"; ADR-006). This project takes the opt-in branch for every new per-language name and flips to default only through its corpus task, because the owner's promotion rule (section 3) requires the evidence first.
 2. Every functional change needs a backtest, not only unit tests (`CLAUDE.md` "Backtest every functional change"). A pure extraction that is behavior-identical still needs the before/after diff against a baseline worktree.
 3. A `Checker` has one `language()` (`src/checker.rs`, ADR-001 of the Rust project). The extraction keeps one registered name per (family, language); it does not widen a Go checker to other grammars.
 4. Release is `cargo-dist` on a pushed tag, owned by the owner (`CLAUDE.md` "Cutting a release"). The plan does not tag or release.
