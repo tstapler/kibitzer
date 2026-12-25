@@ -78,6 +78,31 @@ fn has_justified_name(catch_clause: Node, src: &[u8]) -> bool {
         })
 }
 
+/// True if the catch sits inside another `catch` body or a `finally` block of the same
+/// method: a last-resort best-effort call (reporting or cleanup) while an error is already
+/// being handled, where a second failure has nowhere further to go.
+fn is_nested_in_error_handling(node: Node) -> bool {
+    let mut child = node;
+    while let Some(parent) = child.parent() {
+        match JavaKind::of(parent) {
+            JavaKind::MethodDeclaration
+            | JavaKind::ConstructorDeclaration
+            | JavaKind::LambdaExpression => return false,
+            JavaKind::FinallyClause => return true,
+            JavaKind::CatchClause
+                if parent
+                    .child_by_field_name("body")
+                    .is_some_and(|body| body.id() == child.id()) =>
+            {
+                return true;
+            }
+            _ => {}
+        }
+        child = parent;
+    }
+    false
+}
+
 fn walk(node: Node, src: &[u8], findings: &mut Vec<Finding>) {
     crate::tree_walk::walk_preorder(node, &mut |n| {
         check_catch_clause(n, src, findings);
@@ -102,7 +127,11 @@ fn check_catch_clause(node: Node, src: &[u8], findings: &mut Vec<Finding>) {
             statement_count += 1;
         }
     }
-    if statement_count == 0 && !has_comment && !has_justified_name(node, src) {
+    if statement_count == 0
+        && !has_comment
+        && !has_justified_name(node, src)
+        && !is_nested_in_error_handling(node)
+    {
         findings.push(Finding {
             line: node.start_position().row + 1,
             message: "empty catch block silently swallows the exception — handle it, log \
@@ -118,6 +147,42 @@ mod tests {
 
     fn check_source(src: &str) -> Result<Vec<Finding>> {
         crate::test_support::check_java_source(&IgnoredErrorChecker, src)
+    }
+
+    #[test]
+    fn allows_empty_catch_nested_in_a_catch_body() {
+        let findings = check_source(
+            "class Foo { void bar() { try { a(); } catch (Throwable t) { try { report(t); } catch (Throwable t2) { } } } }",
+        )
+        .unwrap();
+        assert!(findings.is_empty());
+    }
+
+    #[test]
+    fn allows_empty_catch_nested_in_a_finally_block() {
+        let findings = check_source(
+            "class Foo { void bar() { try { a(); } finally { try { close(); } catch (IOException e) { } } } }",
+        )
+        .unwrap();
+        assert!(findings.is_empty());
+    }
+
+    #[test]
+    fn flags_empty_catch_in_the_try_body_of_an_outer_catch() {
+        let findings = check_source(
+            "class Foo { void bar() { try { try { a(); } catch (IOException e) { } } catch (Throwable t) { log(t); } } }",
+        )
+        .unwrap();
+        assert_eq!(findings.len(), 1);
+    }
+
+    #[test]
+    fn flags_empty_catch_in_a_lambda_declared_inside_a_catch() {
+        let findings = check_source(
+            "class Foo { void bar() { try { a(); } catch (Throwable t) { run(() -> { try { b(); } catch (IOException e) { } }); } } }",
+        )
+        .unwrap();
+        assert_eq!(findings.len(), 1);
     }
 
     #[test]

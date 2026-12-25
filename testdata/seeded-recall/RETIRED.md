@@ -15,3 +15,5 @@ the checker source; they are judgements, and a reviewer can reverse any of them.
 | `single-call-site-delegation__hash-delegate__03` | the delegate has two statements, so it is not a pure delegation |
 | `parameter-object__page-clump__05-clean` | the 'refactored' twin still repeats an (org, page) parameter group in three functions: a real residual clump |
 | `pull-up-constructor-body__* (12 dirs)` | not applicable to Go: documented that the checker never fires on Go |
+| `java-error-context__exception-handling__03` (+ clean twin) | narrow rethrow ahead of a broader wrapping catch is the exempting idiom (7/7 and 15/15 false on cassandra and kafka), not lost context |
+| `java-ignored-error__exception-handling__04` (+ clean twin) | empty catch around `close()` in a `finally` is best-effort cleanup during failure handling |

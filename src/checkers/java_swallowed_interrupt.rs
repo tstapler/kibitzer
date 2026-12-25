@@ -89,6 +89,77 @@ fn restores_or_propagates_interrupt(node: Node, src: &[u8]) -> bool {
         .any(|child| restores_or_propagates_interrupt(child, src))
 }
 
+/// True if the body assigns `true` to a local whose name mentions "interrupt" (`interrupted =
+/// true;`): the deferred-restore idiom, where a retry loop remembers the interrupt and
+/// calls `Thread.currentThread().interrupt()` or throws after the loop. Only the flag
+/// assignment is checked, not that the restore exists.
+fn sets_interrupt_flag(body: Node, src: &[u8]) -> bool {
+    let mut found = false;
+    crate::tree_walk::walk_preorder(body, &mut |n| {
+        if JavaKind::of(n) == JavaKind::AssignmentExpression
+            && let Some(left) = n.child_by_field_name("left")
+            && JavaKind::of(left) == JavaKind::Identifier
+            && left
+                .utf8_text(src)
+                .is_ok_and(|name| name.to_ascii_lowercase().contains("interrupt"))
+            && n.child_by_field_name("right")
+                .and_then(|right| right.utf8_text(src).ok())
+                == Some("true")
+        {
+            found = true;
+        }
+        !found
+    });
+    found
+}
+
+const LOGGING_METHODS: &[&str] = &[
+    "trace", "debug", "info", "warn", "warning", "error", "fatal", "severe", "log", "print",
+    "println", "printf", "format",
+];
+
+/// True if the body hands the caught exception itself to something other than a logger: a
+/// call or constructor argument (`failed.put(g, ie)`, `new InterruptException(e)`), an
+/// assignment (`cause = e;`) or a `return e;`. The interrupt is then forwarded as a value
+/// for the caller to act on, not dropped. Logging it, or reading from it (`e.getMessage()`),
+/// is not forwarding.
+fn forwards_caught_exception(catch_clause: Node, body: Node, src: &[u8]) -> bool {
+    let Some(name) = catch_clause
+        .named_child(0)
+        .and_then(|param| param.child_by_field_name("name"))
+        .and_then(|name| name.utf8_text(src).ok())
+    else {
+        return false;
+    };
+    let is_caught =
+        |n: Node| JavaKind::of(n) == JavaKind::Identifier && n.utf8_text(src) == Ok(name);
+    let mut found = false;
+    crate::tree_walk::walk_preorder(body, &mut |n| {
+        match JavaKind::of(n) {
+            JavaKind::AssignmentExpression => {
+                found |= n.child_by_field_name("right").is_some_and(is_caught);
+            }
+            JavaKind::ReturnStatement => {
+                found |= n.named_child(0).is_some_and(is_caught);
+            }
+            JavaKind::ArgumentList => {
+                let call = n.parent();
+                let logging = call.is_some_and(|c| {
+                    JavaKind::of(c) == JavaKind::MethodInvocation
+                        && c.child_by_field_name("name")
+                            .and_then(|m| m.utf8_text(src).ok())
+                            .is_some_and(|m| LOGGING_METHODS.contains(&m))
+                });
+                let mut cursor = n.walk();
+                found |= !logging && n.named_children(&mut cursor).any(is_caught);
+            }
+            _ => {}
+        }
+        !found
+    });
+    found
+}
+
 fn has_justifying_comment(body: Node) -> bool {
     let mut cursor = body.walk();
     body.named_children(&mut cursor).any(|child| {
@@ -112,6 +183,8 @@ fn check_catch_clause(node: Node, src: &[u8], findings: &mut Vec<Finding>) {
         && let Some(body) = node.child_by_field_name("body")
         && !restores_or_propagates_interrupt(body, src)
         && !has_justifying_comment(body)
+        && !sets_interrupt_flag(body, src)
+        && !forwards_caught_exception(node, body, src)
     {
         findings.push(Finding {
             line: node.start_position().row + 1,
@@ -189,6 +262,64 @@ mod tests {
         )
         .unwrap();
         assert!(findings.is_empty());
+    }
+
+    #[test]
+    fn allows_deferred_restore_via_interrupted_flag() {
+        let findings = check_source(
+            "class Foo { void bar() { boolean interrupted = false; while (true) { try { a(); break; } catch (InterruptedException e) { interrupted = true; } } if (interrupted) Thread.currentThread().interrupt(); } }",
+        )
+        .unwrap();
+        assert!(findings.is_empty());
+    }
+
+    #[test]
+    fn flags_assignment_of_an_unrelated_flag() {
+        let findings = check_source(
+            "class Foo { void bar() { try { a(); } catch (InterruptedException e) { done = true; } } }",
+        )
+        .unwrap();
+        assert_eq!(findings.len(), 1);
+    }
+
+    #[test]
+    fn allows_forwarding_the_exception_as_a_value() {
+        for body in [
+            "failed.put(g, e);",
+            "firstException.compareAndSet(null, new InterruptException(e));",
+            "cause = e;",
+            "return e;",
+        ] {
+            let src = format!(
+                "class Foo {{ void bar() {{ try {{ a(); }} catch (InterruptedException e) {{ {body} }} }} }}"
+            );
+            assert!(check_source(&src).unwrap().is_empty(), "{body}");
+        }
+    }
+
+    #[test]
+    fn still_flags_logging_or_reading_from_the_exception() {
+        for body in [
+            "log.warn(\"interrupted\", e);",
+            "logger.error(\"x\", e);",
+            "out.println(e);",
+            "record(e.getMessage());",
+            "other = e.getCause();",
+        ] {
+            let src = format!(
+                "class Foo {{ void bar() {{ try {{ a(); }} catch (InterruptedException e) {{ {body} }} }} }}"
+            );
+            assert_eq!(check_source(&src).unwrap().len(), 1, "{body}");
+        }
+    }
+
+    #[test]
+    fn flags_interrupt_flag_set_to_false() {
+        let findings = check_source(
+            "class Foo { void bar() { try { a(); } catch (InterruptedException e) { interrupted = false; } } }",
+        )
+        .unwrap();
+        assert_eq!(findings.len(), 1);
     }
 
     #[test]

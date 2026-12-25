@@ -73,7 +73,12 @@ fn has_wrapping_convention(node: Node) -> bool {
         let mut has_cause = false;
         for arg in args.named_children(&mut cursor) {
             match JavaKind::of(arg) {
-                JavaKind::StringLiteral => has_message = true,
+                // A concatenation or `String.format(..)` is as much a message as a literal.
+                JavaKind::StringLiteral
+                | JavaKind::BinaryExpression
+                | JavaKind::MethodInvocation => {
+                    has_message = true;
+                }
                 JavaKind::Identifier => has_cause = true,
                 _ => {}
             }
@@ -88,7 +93,10 @@ fn has_wrapping_convention(node: Node) -> bool {
 
 fn collect_bare_rethrows(node: Node, src: &[u8], findings: &mut Vec<Finding>) {
     crate::tree_walk::walk_preorder(node, &mut |n| {
-        if JavaKind::of(n) == JavaKind::CatchClause && is_bare_rethrow(n, src) {
+        if JavaKind::of(n) == JavaKind::CatchClause
+            && is_bare_rethrow(n, src)
+            && !has_later_catch(n)
+        {
             findings.push(Finding {
                 line: n.start_position().row + 1,
                 message: "rethrows the caught exception unwrapped despite this file's \
@@ -98,6 +106,21 @@ fn collect_bare_rethrows(node: Node, src: &[u8], findings: &mut Vec<Finding>) {
         }
         true
     });
+}
+
+/// True if a later `catch` of the same `try` follows. A thrown exception is not caught by
+/// its sibling catches, so `catch (Narrow e) { throw e; } catch (Exception e) { throw new
+/// W(.., e); }` is the idiom for exempting `Narrow` from the wrapping below it, not a
+/// bare rethrow that forgot to add context.
+fn has_later_catch(catch_clause: Node) -> bool {
+    let mut sibling = catch_clause.next_named_sibling();
+    while let Some(next) = sibling {
+        if JavaKind::of(next) == JavaKind::CatchClause {
+            return true;
+        }
+        sibling = next.next_named_sibling();
+    }
+    false
 }
 
 /// Matches exactly `catch (X <name>) { throw <name>; }` — a catch body whose only
@@ -160,6 +183,19 @@ mod tests {
     }
 
     #[test]
+    fn concatenated_or_formatted_message_counts_as_a_wrapping_convention() {
+        for wrap in [
+            "throw new RuntimeException(\"read \" + path, e);",
+            "throw new RuntimeException(String.format(\"read %s\", path), e);",
+        ] {
+            let src = format!(
+                "class Foo {{ void f() {{ try {{ a(); }} catch (IOException e) {{ {wrap} }} }} void g() {{ try {{ a(); }} catch (IOException e) {{ throw e; }} }} }}"
+            );
+            assert_eq!(check_source(&src).unwrap().len(), 1, "{wrap}");
+        }
+    }
+
+    #[test]
     fn does_not_flag_when_no_wrapping_convention_in_file() {
         let src =
             "class Foo { void g() { try { doThing(); } catch (IOException e) { throw e; } } }";
@@ -203,6 +239,30 @@ mod tests {
         );
         let findings = check_source(&src).unwrap();
         assert!(findings.is_empty());
+    }
+
+    #[test]
+    fn does_not_flag_rethrow_that_precedes_a_wrapping_catch() {
+        let src = format!(
+            "class Foo {{ {WRAPPING_CONVENTION} void g() {{ try {{ a(); }} catch (IOException e) {{ throw e; }} catch (Exception e) {{ throw new RuntimeException(\"g failed\", e); }} }} }}"
+        );
+        assert!(check_source(&src).unwrap().is_empty());
+    }
+
+    #[test]
+    fn does_not_flag_multi_catch_rethrow_that_precedes_another_catch() {
+        let src = format!(
+            "class Foo {{ {WRAPPING_CONVENTION} void g() {{ try {{ a(); }} catch (IOException | SQLException e) {{ throw e; }} catch (Throwable t) {{ throw new RuntimeException(\"g failed\", t); }} }} }}"
+        );
+        assert!(check_source(&src).unwrap().is_empty());
+    }
+
+    #[test]
+    fn flags_bare_rethrow_in_the_last_catch_even_after_another_catch() {
+        let src = format!(
+            "class Foo {{ {WRAPPING_CONVENTION} void g() {{ try {{ a(); }} catch (IOException e) {{ log(e); }} catch (SQLException e) {{ throw e; }} }} }}"
+        );
+        assert_eq!(check_source(&src).unwrap().len(), 1);
     }
 
     #[test]

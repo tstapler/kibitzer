@@ -17,7 +17,7 @@ this way, alongside `syntax-rules-<lang>` (`docs/syntax-rules.md`),
 malformed `kibitzer:ignore` directives; the directives themselves are applied to
 every checker's findings, see `docs/suppressing-checks.md`), the Go-specific
 `single-call-site-delegation-rust` (`docs/single-call-site-delegation-false-positives.md#rust`), the Go-specific
-`go-blank-imports`/`go-ignored-error`/`go-error-context`, and the type-hierarchy
+`go-blank-imports`/`go-ignored-error`/`go-error-context`, the Java exception checks `java-ignored-error`/`java-error-context`/`java-swallowed-interrupt`/`java-lost-exception-cause` (`docs/<name>-false-positives.md`, each with its measured rate), and the type-hierarchy
 checks `remove-subclass`/`extract-superclass`/`collapse-hierarchy` and
 `push-down-method`/`push-down-field`/`pull-up-method`/`pull-up-constructor-body`/`pull-up-field`
 (`docs/hierarchy-cleanup-checks.md` and each `docs/<name>-false-positives.md`, including their measured false-positive rates), and the mechanical
