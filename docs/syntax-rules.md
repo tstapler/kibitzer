@@ -273,6 +273,37 @@ header (Go-style marker only; other languages' generated-file headers aren't rec
 Known remaining false-positive shape: a `return` of one call with many nested-call
 arguments (e.g. a multi-argument factory call) can still reach the threshold.
 
+### Go precision exemptions
+
+Backed by the 32-finding-per-rule double-labeled PPV samples (`docs/ppv-results.md` on `feat/ppv-labeling`;
+rule counts below are findings where both labelers said false positive). Go only. Each exemption was
+chosen on the odd-numbered findings and confirmed on the even-numbered ones.
+
+- **`decompose-conditional`**: skipped in test files (`is_test_file`; 10 of 10 test-file findings were
+  false positive or needs-discussion, 0 true positive by either labeler) and for a flat run of one
+  operator with no call in it (`a || !b || c ...`; a list of facts, not nested logic). A run that has
+  calls (`create_table.go`: six method-call terms, labeled true positive by both) and any condition
+  mixing `&&` with `||` still fire.
+- **`long-function`**: a body is measured without the lines strictly inside outermost call-free
+  composite literals (table-test cases, fixtures), the same "no calls, no control flow" test as the
+  single-`return` exemption. Fires only if the remaining lines exceed 40.
+- **`replace-magic-literal`**: a Go rune literal (`'['`) and a one-character string written as an escape
+  (`"\n"`) are exempt, extending the existing one-character-string rule.
+
+Backtest (`scripts/corpus-backtest.sh syntax-rules --lang go`, kubernetes, prometheus, etcd, helm, nomad,
+terraform, pre-change vs post-change binary; 0 findings added): `decompose-conditional` 74 -> 29,
+`long-function` 26,284 -> 22,159, `replace-magic-literal` 3,710 -> 3,579. Smell injection (`scripts/inject-smells.py`,
+seed 1, 5 repos): `long-function` 168/168 -> 169/169, `decompose-conditional` 187/187 -> 187/187,
+`replace-magic-literal` 185/185 -> 186/186, `noop` 0/188 both. The `long-function` drop is larger than the
+labeled sample implied (3 of 32); a stratified read of 10 removed findings found them fixture- or
+table-dominated, with the 41-to-45-line ones marginal.
+
+Declined, with the evidence: generated-file skipping for `long-function` (1 labeled example, below the
+3-example bar); recognizing `testing.go` and `mock/` as test code (2 + 1 examples in two different
+patterns, and `is_test_file` is shared with four other checks); a table-driven carve-out when entries
+contain calls or closures (`key_index_test.go`, `main_test.go`: the data is real but so is the logic
+risk).
+
 ## Wiring into `.kibitzer/inspect.json`
 
 ```json
