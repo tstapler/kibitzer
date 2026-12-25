@@ -16,8 +16,10 @@
 #
 # Findings go to <out>/<check>/<owner-repo-slug>.txt (default out:
 # ~/.cache/kibitzer-corpus-backtest), one `path:line: [rule] message` line per finding with
-# repo-relative paths, sorted: the shape scripts/backtest-triage.py parses, so a run can be fed
-# straight into `backtest-triage.py` (use the same <owner-repo-slug>, see --list). --sample N
+# repo-relative paths, sorted: the same line format and repo slug (see --list) that
+# scripts/backtest-triage.py uses. That script re-runs the checker itself and has no
+# findings-file input; it also silently drops architecture findings that carry no `:line:`
+# ("0 findings this run"), so --arch output is for reading and diffing, not triage. --sample N
 # also writes a seeded N-line sample next to it as <slug>.sample.txt.
 #
 # A file whose check runs longer than --timeout seconds (default 60, env CORPUS_FILE_TIMEOUT) is
@@ -26,8 +28,8 @@
 # whose every file errored (any error in --arch mode) fails the run.
 #
 # The check must apply to --lang: bare `syntax-rules` is the Go catalog, the other languages
-# use `syntax-rules-<lang>`. A check whose registered globs do not cover the language is
-# refused unless --force.
+# use `syntax-rules-<lang>`. A check whose registered globs share no extension with the language
+# is refused unless --force; on partial overlap only the overlapping extensions are scanned.
 #
 # Isolation: every repo runs under `env -i` with a freshly wiped HOME, XDG_{CACHE,CONFIG,DATA,
 # RUNTIME} and KIBITZER_DUPLICATE_INDEX_DIR, so no user config, plugin or cached index leaks
@@ -77,7 +79,17 @@ case $rc in
   124 | 137) echo "corpus-timeout: $4" >&2 ;;
   1) [ -n "$out" ] || echo "corpus-error: exit 1 without findings: $4" >&2 ;;
   *) echo "corpus-error: exit $rc: $4" >&2 ;;
-esac'
+esac
+exit 0'
+
+# cb_uint <option> <value> <min>: prints the value as a plain decimal (leading zeros stripped,
+# at most 15 digits) or dies.
+cb_uint() {
+  [[ $2 =~ ^[0-9]{1,15}$ ]] || cb_die "$1 must be a non-negative integer of at most 15 digits, got '$2'"
+  local n=$((10#$2))
+  [ "$n" -ge "$3" ] || cb_die "$1 must be at least $3, got '$2'"
+  echo "$n"
+}
 
 cb_log() { echo "[corpus] $*" >&2; }
 cb_die() { cb_log "ERROR: $*"; exit 2; }
@@ -140,7 +152,7 @@ open(sys.argv[4], "w").write("".join(l + "\n" for l in picked))
 # Returns 1 when the checker is unknown or every invocation failed (any, in --arch mode).
 cb_run_repo() {
   local check=$1 lang=$2 repo=$3 arch=$4 sample=$5 seed=$6
-  local dir=$CODE_ROOT/$repo slug out errf start end nfiles=0 nfind errs ntimeout nerr
+  local dir=$CODE_ROOT/$repo slug out errf start end nfiles=0 nfind errs ntimeout nerr xrc=0
   slug=$(cb_slug "$repo")
   mkdir -p "$CB_OUT/$check"
   out=$CB_OUT/$check/$slug.txt
@@ -150,16 +162,20 @@ cb_run_repo() {
   if [ "$arch" = 1 ]; then
     nfiles=1
     (cd "$dir" && "${CB_ENV[@]}" bash -c "$CB_WRAP" "$CB_FILE_TIMEOUT" "$CB_BIN" architecture "$check" . \
-      >"$out.raw" 2>"$errf") || true
+      >"$out.raw" 2>"$errf") || xrc=$?
   else
     local list=$CB_OUT/iso/$check-$slug/files.lst
-    cb_files "$dir" "${CB_GLOBS[$lang]}" >"$list"
+    cb_files "$dir" "${CB_SCAN_GLOBS:-${CB_GLOBS[$lang]}}" >"$list"
     nfiles=$(tr -cd '\0' <"$list" | wc -c)
     # One process per file: `check native` takes a single FILE. cwd is the repo root so reported
     # paths are repo-relative; stderr is collected for the timeout/error counts below.
     (cd "$dir" && xargs -0 -a "$list" -r -P "$CB_JOBS" -n1 "${CB_ENV[@]}" bash -c "$CB_WRAP" \
-      "$CB_FILE_TIMEOUT" "$CB_BIN" native "$check" >"$out.raw" 2>"$errf") || true
+      "$CB_FILE_TIMEOUT" "$CB_BIN" native "$check" >"$out.raw" 2>"$errf") || xrc=$?
+    [ "$nfiles" -gt 0 ] || cb_log "WARNING: no $lang files (${CB_SCAN_GLOBS:-${CB_GLOBS[$lang]}}) in $repo; wrong --lang for this repo?"
   fi
+  # The wrapper always exits 0, so a nonzero status is xargs itself failing (bad -P, command not
+  # runnable, a child killed): that must not read as "0 findings".
+  [ "$xrc" -eq 0 ] || echo "corpus-error: runner exit $xrc" >>"$errf"
   end=$(date +%s.%N)
   if grep -q "no \(architecture \)\?checker named" "$errf"; then
     cb_log "ERROR: checker '$check' is not registered in $CB_BIN: $(head -1 "$errf")"
@@ -180,28 +196,38 @@ cb_run_repo() {
     "$(awk -v s="$start" -v e="$end" 'BEGIN{printf "%.1f", e-s}')" "$out"
   [ "$errs" -eq 0 ] || cb_log "note: $errs stderr line(s) ($ntimeout timeouts, $nerr errors) for $repo, see $errf"
   # A crashing binary, unparsable config or mass timeouts must not read as "few findings": fail
-  # when errors plus timeouts reach 5% of the files (any, in --arch mode).
+  # when at least 3 invocations and 5% of the files errored or timed out (any, in --arch mode,
+  # or when the runner itself failed); 1-2 bad files in a small repo only get a note.
   local bad=$((nerr + ntimeout))
-  if [ "$bad" -gt 0 ] && { [ "$arch" = 1 ] || [ $((bad * 20)) -ge "$nfiles" ]; }; then
-    cb_log "ERROR: $nerr errors and $ntimeout timeouts in $nfiles invocation(s) for $repo (limit 5%): $(grep -m1 . "$errf")"
+  if [ "$xrc" -ne 0 ] || { [ "$bad" -gt 0 ] && { [ "$arch" = 1 ] || { [ "$bad" -ge 3 ] && [ $((bad * 20)) -ge "$nfiles" ]; }; }; }; then
+    cb_log "ERROR: $nerr errors and $ntimeout timeouts in $nfiles invocation(s) for $repo (limit 3 and 5%): $(grep -m1 . "$errf")"
     return 1
   fi
+  [ "$bad" -eq 0 ] || cb_log "note: $bad of $nfiles invocation(s) errored or timed out for $repo (below the failure limit of 3 and 5%)"
 }
 
-# cb_check_lang <check> <lang>: refuses a check whose registered globs do not cover EVERY extension of <lang>
-# (bare `syntax-rules` is the Go catalog). Checks without globs in `check list` are not judged.
+# cb_check_lang <check> <lang>: sets CB_SCAN_GLOBS to the language globs the check's registered
+# globs cover. No overlap (bare `syntax-rules` is the Go catalog) is refused unless --force; partial
+# overlap warns and scans only the overlap. Checks without globs in `check list` are not judged.
 cb_check_lang() {
-  local check=$1 lang=$2 line globs g want
+  local check=$1 lang=$2 line globs g want registered=" " covered="" missing=""
+  CB_SCAN_GLOBS=""
   cb_iso check-list
   line=$(cd "$CB_ISO/home" && "${CB_ENV[@]}" "$CB_BIN" check list 2>/dev/null | grep -m1 "^$check: " || true)
   globs=$(sed -n 's/.*globs: \([^)]*\), state:.*/\1/p' <<<"$line")
   [ -n "$globs" ] || return 0
-  local registered=" " missing=""
   for g in ${globs//,/ }; do registered+="${g##*.} "; done
-  for want in ${CB_GLOBS[$lang]}; do [[ $registered == *" ${want##*.} "* ]] || missing+=" $want"; done
+  for want in ${CB_GLOBS[$lang]}; do
+    if [[ $registered == *" ${want##*.} "* ]]; then covered+="${covered:+ }$want"; else missing+=" $want"; fi
+  done
   [ -n "$missing" ] || return 0
-  [ "${CB_FORCE:-0}" = 1 ] && { cb_log "WARNING: $check is registered for globs [$globs], not covering$missing; --force given"; return 0; }
-  cb_die "$check is registered for globs [$globs], which do not cover$missing of --lang $lang; use the per-language check (e.g. syntax-rules-$lang) or --force"
+  if [ -n "$covered" ]; then
+    CB_SCAN_GLOBS=$covered
+    cb_log "WARNING: $check is registered for globs [$globs]; scanning only $covered of --lang $lang (not$missing)"
+    return 0
+  fi
+  [ "${CB_FORCE:-0}" = 1 ] && { cb_log "WARNING: $check is registered for globs [$globs], sharing none of --lang $lang; --force given"; return 0; }
+  cb_die "$check is registered for globs [$globs], which do not cover any of --lang $lang ($missing ); use the per-language check (e.g. syntax-rules-$lang) or --force"
 }
 
 cb_list() {
@@ -214,6 +240,7 @@ cb_list() {
 }
 
 cb_main() {
+  CB_SCAN_GLOBS=""
   local check="" lang="" repos="" arch=0 list=0 sample=0 seed=1
   while [ $# -gt 0 ]; do
     case $1 in
@@ -238,11 +265,13 @@ cb_main() {
       *) [ -z "$check" ] || cb_die "unexpected argument $1"; check=$1; shift ;;
     esac
   done
-  [[ $CB_JOBS =~ ^[0-9]+$ && $CB_JOBS -ge 1 ]] || cb_die "--jobs must be a positive integer, got '$CB_JOBS'"
-  [[ $CB_MAX_FILE_BYTES =~ ^[0-9]+$ ]] || cb_die "--max-file-bytes must be a non-negative integer, got '$CB_MAX_FILE_BYTES'"
-  [[ $sample =~ ^[0-9]+$ ]] || cb_die "--sample must be a non-negative integer, got '$sample'"
-  [[ $seed =~ ^[0-9]+$ ]] || cb_die "--seed must be a non-negative integer, got '$seed'"
-  [[ $CB_FILE_TIMEOUT =~ ^[0-9]+(\.[0-9]+)?$ ]] || cb_die "--timeout must be a number of seconds, got '$CB_FILE_TIMEOUT'"
+  CB_JOBS=$(cb_uint --jobs "$CB_JOBS" 1) || exit 2
+  CB_MAX_FILE_BYTES=$(cb_uint --max-file-bytes "$CB_MAX_FILE_BYTES" 0) || exit 2
+  sample=$(cb_uint --sample "$sample" 0) || exit 2
+  seed=$(cb_uint --seed "$seed" 0) || exit 2
+  if ! [[ $CB_FILE_TIMEOUT =~ ^[0-9]{1,6}(\.[0-9]+)?$ ]] || ! awk -v t="$CB_FILE_TIMEOUT" 'BEGIN{exit !(t > 0)}'; then
+    cb_die "--timeout must be a positive number of seconds (0 would disable it), got '$CB_FILE_TIMEOUT'"
+  fi
   [ -z "$lang" ] || [ -n "${CB_GLOBS[$lang]:-}" ] || cb_die "unknown --lang '$lang' (known: ${!CB_GLOBS[*]})"
   if [ "$list" = 1 ]; then cb_list "$lang"; return 0; fi
   [ -n "$check" ] || { cb_usage >&2; return 2; }
@@ -250,13 +279,21 @@ cb_main() {
   [[ $check =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] || cb_die "invalid check name '$check'"
   command -v "$CB_BIN" >/dev/null || [ -x "$CB_BIN" ] || cb_die "kibitzer binary '$CB_BIN' not found (--bin / KIBITZER_BIN)"
   CB_BIN=$(command -v "$CB_BIN" || echo "$CB_BIN")
+  # Absolute paths: the per-repo runs `cd` into the repo, where a relative one would not resolve.
+  [[ $CB_BIN != */* || $CB_BIN == /* ]] || CB_BIN=$(cd "$(dirname "$CB_BIN")" && pwd)/$(basename "$CB_BIN")
+  [ -x "$CB_BIN" ] || cb_die "kibitzer binary '$CB_BIN' is not executable"
+  mkdir -p "$CB_OUT" || cb_die "cannot create --out '$CB_OUT'"
+  CB_OUT=$(cd "$CB_OUT" && pwd)
   [ "$arch" = 1 ] || cb_check_lang "$check" "$lang"
   [ -n "$repos" ] || repos=${CB_REPOS[$lang]// /,}
 
   local rc=0 repo t0
   t0=$(date +%s)
   printf '%-34s %8s %9s %8s %7s %10s  %s\n' "repo@commit ($check, $lang)" "files" "findings" "timeouts" "errors" "elapsed" "findings file"
+  local seen=" "
   for repo in ${repos//,/ }; do
+    [[ $seen != *" $repo "* ]] || { cb_log "note: $repo listed twice, running it once"; continue; }
+    seen+="$repo "
     cb_require_repo "$repo" || { rc=1; continue; }
     cb_run_repo "$check" "$lang" "$repo" "$arch" "$sample" "$seed" || rc=1
   done

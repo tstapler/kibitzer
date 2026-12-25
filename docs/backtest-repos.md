@@ -74,8 +74,10 @@ scripts/corpus-backtest.sh <check> --lang <lang> [--repos a/b,c/d] [--arch] [--j
 ```
 
 Languages: `go rust python java kotlin typescript tsx javascript`. `typescript` is `.ts` only and
-`tsx` is `.tsx` only, because each per-language catalog registers a single glob and parses with its
-own grammar; `.mts`/`.cts` files (181 `.mts` in angular) are not scanned. Default mode runs
+`tsx` is `.tsx` only, because `syntax-rules-typescript` registers only `**/*.ts` and
+`syntax-rules-tsx` only `**/*.tsx` and each parses with its own grammar (Kotlin registers two
+globs and JavaScript four, which the harness scans as registered); `.mts`/`.cts` files (181
+`.mts` in angular) are not scanned. Default mode runs
 `kibitzer check native <check> <file>` over each tracked file of the language (`--arch` runs
 `kibitzer check architecture <check> <repo>` instead). Each repo gets a wiped `HOME`,
 `XDG_*` and `KIBITZER_DUPLICATE_INDEX_DIR` under `env -i`, so no user config, plugin or cache
@@ -85,10 +87,13 @@ planted `command` check, with `kibitzer run` as the negative control). It prints
 files scanned, findings, elapsed seconds and the findings path, and exits 1 if a repo was
 missing, the check is not registered, or it could not run. Findings are written to
 `<out>/<check>/<owner-repo-slug>.txt` (default `~/.cache/kibitzer-corpus-backtest`), sorted,
-as `path:line: [rule] message` with repo-relative paths in native mode: the shape
-`scripts/backtest-triage.py` parses, with the slug matching `--repo-slug`. In `--arch` mode
-every non-empty line is kept, since architecture findings (for example `[package-size-rust]
-module ...`) carry no `:line:`, so that output is not triage-parseable.
+as `path:line: [rule] message` with repo-relative paths in native mode: the same line format and
+repo slug (`--repo-slug`) that `scripts/backtest-triage.py` uses. That script re-runs the
+checker itself and has no findings-file input, so a harness run is for reading and diffing; to
+record verdicts use `backtest-triage.py run`/`mark`. In `--arch` mode the harness keeps every
+non-empty line, since architecture findings (for example `[package-size-rust] module ...`)
+carry no `:line:`; `backtest-triage.py run --mode architecture` silently drops such findings
+("0 findings this run"), so lineless architecture findings cannot be triaged with it.
 `scripts/corpus-backtest-selftest.sh` tests the script's logic on a fixture repo
 (`KIBITZER_BIN=... scripts/corpus-backtest-selftest.sh`).
 
@@ -99,10 +104,15 @@ files over `--max-file-bytes` (default 1 MB).
 The check must apply to `--lang`: bare `syntax-rules` is the Go catalog (`kibitzer check list`
 shows `language: Go, globs: **/*.go`); the other languages use `syntax-rules-python`,
 `-java`, `-kotlin`, `-typescript`, `-javascript`, `-rust`. The harness refuses a check whose
-registered globs do not cover every extension of the language unless `--force`. A crash
-(exit 2 or more) or an exit 1 with no findings is counted in the `errors` column; the repo
-fails the run when errors plus timeouts reach 5% of the files (any error or timeout under
-`--arch`). Numeric options are validated and exit 2 on a bad value. A SIGTERM-ignoring process is SIGKILLed 5 s after
+registered globs share no extension with the language unless `--force`; on partial overlap
+(for example `test-no-assertion-kotlin` registers only `**/*.kt`) it warns and scans only the
+overlapping extensions. A crash (exit 2 or more) or an exit 1 with no findings is counted in
+the `errors` column; the repo fails the run when at least 3 files and 5% of the files errored
+or timed out (1-2 bad files get a note), on any error or timeout under `--arch`, or when the
+runner itself fails. Numeric options are validated and exit 2 on a bad value (integers of at
+most 15 digits, leading zeros read as decimal, `--timeout` greater than 0). A repeated
+`--repos` entry runs once, a repo with no files of the language warns, and a relative `--out`
+or `--bin` is resolved to an absolute path. A SIGTERM-ignoring process is SIGKILLed 5 s after
 the timeout. Native mode never reads a repo's `.kibitzer/inspect.json`; `--arch` does read it
 for the architecture config (it does not run its `command` checks).
 

@@ -2,7 +2,7 @@
 # Self-test for scripts/corpus-backtest.sh on tiny fixture repos; no corpus clone is touched.
 # Usage: KIBITZER_BIN=path/to/kibitzer scripts/corpus-backtest-selftest.sh
 # The test_* functions are invoked indirectly through expect.
-# shellcheck disable=SC2329
+# shellcheck disable=SC2329,SC2016
 set -euo pipefail
 
 SELF_DIR=$(dirname "${BASH_SOURCE[0]}")
@@ -19,6 +19,7 @@ expect() { local name=$1 what=$2; shift 2; if "$@"; then pass "$name"; else fail
 export CODE_ROOT=$WORK/code CORPUS_NO_CLONE=1
 CB_OUT=$WORK/out
 BIN=${KIBITZER_BIN:-$CB_ROOT/target/release/kibitzer}
+[ -x "$BIN" ] || { echo "ERROR: kibitzer binary not found at '$BIN' (set KIBITZER_BIN, or cargo build --release)" >&2; exit 2; }
 CB_BIN=$BIN
 CB_JOBS=2
 
@@ -125,7 +126,7 @@ test_arch_never_runs_repo_commands() {
 }
 
 test_wrong_language_check_refused() {
-  ! run syntax-rules --lang python --repos fix/proj >/dev/null && grep -q 'do not cover \*.py of --lang python' "$WORK/stderr" \
+  ! run syntax-rules --lang python --repos fix/proj >/dev/null && grep -q 'do not cover any of --lang python' "$WORK/stderr" \
     && [ ! -e "$CB_OUT/syntax-rules/fix-proj.txt" ] \
     && run syntax-rules --lang python --repos fix/proj --force >/dev/null && grep -q 'force given' "$WORK/stderr"
 }
@@ -144,6 +145,21 @@ make_many_fixture() { # 20 python files f01..f20, to exercise the 5% error/timeo
   git_commit "$repo"
 }
 
+make_sixty_fixture() {
+  local repo=$CODE_ROOT/fix/sixty i
+  mkdir -p "$repo"
+  for i in $(seq -w 1 60); do printf 'x = %s\n' "$i" >"$repo/f$i.py"; done
+  git_commit "$repo"
+}
+
+make_kt_fixture() { # one .kt and one .kts file
+  local repo=$CODE_ROOT/fix/kt
+  mkdir -p "$repo"
+  printf 'val a = 1\n' >"$repo/a.kt"
+  printf 'val b = 2\n' >"$repo/b.kts"
+  git_commit "$repo"
+}
+
 test_arch_keeps_lines_without_line_numbers() {
   fake_bin archfind 'echo "[fake-arch] module m totals 9000 lines (9000 > 2000)"; exit 1'
   run god-class --lang python --arch --repos fix/proj --bin "$WORK/archfind" >"$WORK/stdout" \
@@ -155,7 +171,7 @@ test_mass_errors_fail() { # 19 of 20 files crash: 95% errors
   # shellcheck disable=SC2016  # stub body is written literally
   fake_bin mostly_crash 'case "${@: -1}" in f20.py) exit 0 ;; *) exit 101 ;; esac'
   ! run syntax-rules-python --lang python --repos fix/many --bin "$WORK/mostly_crash" >"$WORK/stdout" \
-    && grep -qE '^fix/many@[0-9a-f]{10} +20 +0 +0 +19 ' "$WORK/stdout" && grep -q 'limit 5%' "$WORK/stderr"
+    && grep -qE '^fix/many@[0-9a-f]{10} +20 +0 +0 +19 ' "$WORK/stdout" && grep -q 'limit 3 and 5%' "$WORK/stderr"
 }
 
 test_mass_timeouts_fail() { # 20 of 20 files time out
@@ -166,7 +182,7 @@ test_mass_timeouts_fail() { # 20 of 20 files time out
 
 test_bad_options_exit_2() {
   local args rc
-  for args in "--max-file-bytes abc" "--jobs abc" "--jobs 0" "--sample abc" "--sample -1" "--seed abc" "--timeout abc" "--jobs" "--lang"; do
+  for args in "--max-file-bytes abc" "--jobs abc" "--jobs 0" "--sample abc" "--sample -1" "--seed abc" "--timeout abc" "--timeout 0" "--timeout 00" "--timeout 0.0" "--jobs 99999999999999999999999" "--jobs 0" "--seed 99999999999999999999" "--jobs" "--lang"; do
     rc=0
     # shellcheck disable=SC2086  # word splitting of the option pair is the point
     run syntax-rules-python --lang python --repos fix/proj $args >/dev/null || rc=$?
@@ -174,22 +190,66 @@ test_bad_options_exit_2() {
   done
 }
 
-kt_only_bin() { # a stand-in whose `check list` registers one Kotlin check covering only **/*.kt
+partial_bin() { # a stand-in registering **/*.kt only, reporting one finding per file it is given
   # shellcheck disable=SC2016  # the stub body is written literally
-  printf '#!/usr/bin/env bash\n[ "${2:-}" = list ] && echo "kt-only: x (language: Kotlin, globs: **/*.kt, state: on)"\nexit 0\n' >"$WORK/ktonly"
+  printf '#!/usr/bin/env bash\n[ "${2:-}" = list ] && { echo "kt-only: x (language: Kotlin, globs: **/*.kt, state: on)"; exit 0; }\necho "${@: -1}:1: [x] hit"; exit 1\n' >"$WORK/ktonly"
   chmod +x "$WORK/ktonly"
 }
 
 test_language_extension_guard() {
-  # tsx and typescript are separate languages; a check must cover every extension of the language.
+  # No shared extension is refused (tsx vs typescript); partial overlap scans only the overlap.
   ! run syntax-rules-tsx --lang typescript --repos fix/proj >/dev/null && grep -q 'do not cover' "$WORK/stderr" \
     && ! run syntax-rules-typescript --lang tsx --repos fix/proj >/dev/null && grep -q 'do not cover' "$WORK/stderr" \
-    && kt_only_bin \
-    && ! run kt-only --lang kotlin --repos fix/proj --bin "$WORK/ktonly" >/dev/null && grep -q 'do not cover \*.kts' "$WORK/stderr"
+    && partial_bin \
+    && run kt-only --lang kotlin --repos fix/kt --bin "$WORK/ktonly" >"$WORK/stdout" \
+    && grep -q 'scanning only \*.kt' "$WORK/stderr" \
+    && grep -qE '^fix/kt@[0-9a-f]{10} +1 +1 +0 +0 ' "$WORK/stdout"
+}
+
+test_relative_out_and_bin() {
+  local d=$WORK/cwd
+  mkdir -p "$d"
+  cp "$BIN" "$d/kb"
+  (cd "$d" && CB_OUT=relout && cb_main syntax-rules-python --lang python --repos fix/proj --out relout --bin ./kb >"$WORK/stdout" 2>"$WORK/stderr") \
+    && [ -s "$d/relout/syntax-rules-python/fix-proj.txt" ] && grep -qE '^fix/proj@[0-9a-f]{10} +3 +[0-9]+ +0 +0 ' "$WORK/stdout"
+}
+
+test_jobs_leading_zeros() {
+  local j
+  for j in 08 09 010; do
+    run syntax-rules-python --lang python --repos fix/proj --jobs "$j" >/dev/null || { echo "  --jobs $j failed" >&2; return 1; }
+    grep -q 'jobs '"$((10#$j))"',' "$WORK/stderr" || return 1
+  done
+}
+
+test_small_repo_one_bad_file_passes() { # 1 of 3 files crashes: a note, not a failure
+  fake_bin onebad 'case "${@: -1}" in big.py) exit 101 ;; *) exit 0 ;; esac'
+  run syntax-rules-python --lang python --repos fix/proj --bin "$WORK/onebad" >"$WORK/stdout" \
+    && grep -qE '^fix/proj@[0-9a-f]{10} +3 +0 +0 +1 ' "$WORK/stdout" && grep -q 'below the failure limit' "$WORK/stderr"
+}
+
+test_three_bad_files_fail() { # 3 of 20 (15%) and 3 of 60 (exactly 5%) both fail
+  fake_bin threebad 'case "${@: -1}" in f01.py | f02.py | f03.py) exit 101 ;; *) exit 0 ;; esac'
+  ! run syntax-rules-python --lang python --repos fix/many --bin "$WORK/threebad" >"$WORK/stdout" \
+    && grep -qE '^fix/many@[0-9a-f]{10} +20 +0 +0 +3 ' "$WORK/stdout" \
+    && ! run syntax-rules-python --lang python --repos fix/sixty --bin "$WORK/threebad" >"$WORK/stdout" \
+    && grep -qE '^fix/sixty@[0-9a-f]{10} +60 +0 +0 +3 ' "$WORK/stdout"
+}
+
+test_duplicate_repo_runs_once() {
+  run syntax-rules-python --lang python --repos fix/proj,fix/proj >"$WORK/stdout" \
+    && [ "$(grep -c '^fix/proj@' "$WORK/stdout")" -eq 1 ] && grep -q 'listed twice' "$WORK/stderr"
+}
+
+test_wrong_language_repo_warns() {
+  run syntax-rules-kotlin --lang kotlin --repos fix/proj >"$WORK/stdout" \
+    && grep -q 'no kotlin files' "$WORK/stderr" && grep -qE '^fix/proj@[0-9a-f]{10} +0 +0 +0 +0 ' "$WORK/stdout"
 }
 
 make_fixture
 make_many_fixture
+make_sixty_fixture
+make_kt_fixture
 expect findings_format_and_filtering "findings are repo-relative file:line: [rule] lines, vendor and other languages excluded" test_findings_format_and_filtering
 expect size_cap "files over --max-file-bytes are skipped" test_file_count_excludes_vendor_and_size_cap
 expect sentinel "a repo-local .kibitzer/inspect.json command check is never executed" test_sentinel_not_run
@@ -208,5 +268,11 @@ expect arch_lines "--arch keeps findings that carry no :line:" test_arch_keeps_l
 expect mass_errors "errors reaching 5% of files fail the repo" test_mass_errors_fail
 expect mass_timeouts "timeouts reaching 5% of files fail the repo" test_mass_timeouts_fail
 expect bad_options "non-numeric or missing option values exit 2" test_bad_options_exit_2
-expect extension_guard "a check must cover every extension of the language (tsx vs typescript, .kt vs .kts)" test_language_extension_guard
+expect extension_guard "no shared extension is refused; partial overlap scans only the overlap" test_language_extension_guard
+expect relative_paths "a relative --out and --bin work" test_relative_out_and_bin
+expect jobs_leading_zeros "--jobs 08/09/010 parse as decimal" test_jobs_leading_zeros
+expect small_repo "1 bad file of 3 is a note, not a failure" test_small_repo_one_bad_file_passes
+expect three_bad "3 bad files fail at 15% and at exactly 5%" test_three_bad_files_fail
+expect duplicate_repo "a repeated --repos entry runs once" test_duplicate_repo_runs_once
+expect zero_files "a repo with no files of the language warns" test_wrong_language_repo_warns
 exit "$FAILED"
