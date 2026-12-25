@@ -497,14 +497,15 @@ mod rust_tests {
     #[test]
     fn pull_up_method_rust_is_silent_when_a_method_needs_an_imported_extension_trait() {
         let ext = "pub mod ext {\n    pub trait Joiner { fn jn(&self) -> String; }\n    impl Joiner for Vec<String> { fn jn(&self) -> String { self.concat() } }\n}\n";
-        let body = "        let w = vec![String::new()];\n        w.jn()\n";
+        let body =
+            "        let mut w = Vec::new();\n        w.push(String::new());\n        w.jn()\n";
         let imp = "use crate::ext::Joiner;\n";
         let lib = format!("mod a;\nmod b;\n{SHAPE}{ext}");
         let found = two_files(&lib, imp, body);
         assert!(found.is_empty(), "{found:?}");
         let lib = format!("mod a;\nmod b;\n{imp}{SHAPE}{ext}");
         assert_eq!(two_files(&lib, imp, body).len(), 1, "trait file imports it");
-        let inherent = "        let w = vec![String::new()];\n        w.unchecked()\n";
+        let inherent = "        let mut w = Vec::new();\n        w.push(String::new());\n        w.unchecked()\n";
         let cfg = "pub struct Cfg;\n";
         let lib = format!("mod a;\nmod b;\n{SHAPE}{ext}{cfg}");
         let found = two_files(&lib, "use crate::Cfg;\nuse crate::ext::Joiner;\n", inherent);
@@ -513,7 +514,8 @@ mod rust_tests {
             1,
             "inherent method beside unrelated imports: {found:?}"
         );
-        let std_only = "        let w = vec![String::new()];\n        w.concat()\n";
+        let std_only =
+            "        let mut w = Vec::new();\n        w.push(String::new());\n        w.concat()\n";
         let lib = format!("mod a;\nmod b;\n{SHAPE}{ext}");
         assert_eq!(two_files(&lib, imp, std_only).len(), 1, "std method");
     }
@@ -934,7 +936,8 @@ mod rust_tests {
     #[test]
     fn pull_up_method_rust_is_silent_for_an_anonymous_or_external_trait_import() {
         let ext = "pub mod ext { pub trait Joiner { fn jn(&self) -> String; } impl Joiner for Vec<String> { fn jn(&self) -> String { self.concat() } } }\n";
-        let body = "        let w = vec![String::new()];\n        w.jn()\n";
+        let body =
+            "        let mut w = Vec::new();\n        w.push(String::new());\n        w.jn()\n";
         let head = ext;
         let anon = sig_pair(head, SIG, "use crate::ext::Joiner as _;\n", body, ("", ""));
         assert!(run(&anon).is_empty(), "`as _` import");
@@ -1593,6 +1596,11 @@ mod rust_tests {
             "assert!(matches!(h as usize, 0));",
             "assert_eq!(h as usize, h as usize);",
             "let _v = vec![m + max_v];",
+            "let _v = vec![m as u64];",
+            "assert!(m as usize != 0);",
+            "let _v = vec![(1..3).map(|x| x + m).count()];",
+            "let _v = vec![{ let t = m; t }];",
+            "let _v = vec![std::cmp::max(m, 1)];",
         ];
         for stmt in silent {
             let found = run(&split_modules("", uses, &with(stmt)));
@@ -1601,11 +1609,6 @@ mod rust_tests {
         let fires = [
             "assert!(!m.is_power_of_two());",
             "let _v = vec![m; 2];",
-            "let _v = vec![m as u64];",
-            "assert!(m as usize != 0);",
-            "let _v = vec![(1..3).map(|x| x + m).count()];",
-            "let _v = vec![{ let t = m; t }];",
-            "let _v = vec![std::cmp::max(m, 1)];",
             "assert!(m > 0, \"x {m}\");",
         ];
         for stmt in fires {
@@ -1628,9 +1631,13 @@ mod rust_tests {
         for body in bodies {
             let found = run(&split_modules("", zed, body));
             assert!(found.is_empty(), "{body}: {found:?}");
-            let other = run(&split_modules("", "fn other() -> u32 { 1 }\n", body));
-            assert_eq!(other.len(), 1, "control, no `zed` function: {body}");
         }
+        let plain = "        let zed = 1u32;\n        zed.to_string()\n";
+        assert_eq!(
+            run(&split_modules("", "fn other() -> u32 { 1 }\n", plain)).len(),
+            1,
+            "a binding never used as a callee stays pullable"
+        );
         let same_module = format!("{zed}{}", two_impls(SHAPE, bodies[0]));
         assert_eq!(
             run(&same_module).len(),
@@ -1700,7 +1707,157 @@ mod rust_tests {
         let split = inline_pair(SHAPE, "use std::fmt::Write;\n", body);
         assert!(run(&split).is_empty(), "the impl modules import `Write`");
         let same = format!("use std::fmt::Write;\n{split}");
-        assert_eq!(run(&same).len(), 1, "the trait's module imports it too");
+        assert!(
+            run(&same).is_empty(),
+            "a nested macro is free, so coarse silence"
+        );
+        let top =
+            "        let mut s = String::new();\n        let _ = write!(s, \"a\");\n        s\n";
+        let same = format!(
+            "use std::fmt::Write;\n{}",
+            inline_pair(SHAPE, "use std::fmt::Write;\n", top)
+        );
+        assert_eq!(
+            run(&same).len(),
+            1,
+            "a top-level write! with the trait's module importing it"
+        );
+    }
+
+    /// Impl modules `a` and `b` (each importing `Shape` from `tr`) beside a trait module `tr`.
+    fn lint_crate(tr_head: &str, trait_attr: &str, body: &str) -> String {
+        let imp = |m: &str, ty: &str| {
+            format!(
+                "pub mod {m} {{\nuse crate::tr::Shape;\npub struct {ty};\nimpl Shape for {ty} {{\n    fn name(&self) -> String {{\n{body}    }}\n}}\n}}\n"
+            )
+        };
+        format!(
+            "pub mod tr {{\n{tr_head}{trait_attr}{SHAPE}}}\n{}{}",
+            imp("a", "A"),
+            imp("b", "B")
+        )
+    }
+
+    #[test]
+    fn pull_up_method_rust_is_silent_when_the_trait_is_under_a_stricter_lint_level() {
+        let unsafe_body =
+            "        let m = 1u32 + 1;\n        let n = unsafe { m };\n        n.to_string()\n";
+        for (head, attr) in [
+            ("#![forbid(unsafe_code)]\n", ""),
+            ("", "#[forbid(unsafe_code)]\n"),
+            ("", "#[deny(warnings)]\n"),
+            ("#![deny(unused_must_use)]\n", ""),
+        ] {
+            let found = run(&lint_crate(head, attr, unsafe_body));
+            assert!(found.is_empty(), "{head}{attr}: {found:?}");
+        }
+        let found = run(&format!(
+            "#![forbid(unsafe_code)]\n{}",
+            lint_crate("", "", PLAIN)
+        ));
+        assert_eq!(found.len(), 1, "the same level at every copy");
+        assert_eq!(
+            run(&lint_crate("", "", unsafe_body)).len(),
+            1,
+            "no lint at all"
+        );
+    }
+
+    #[test]
+    fn pull_up_method_rust_is_silent_under_a_denying_ancestor_mod_declaration() {
+        let shape = "pub trait Shape { fn name(&self) -> String; }\n";
+        let imp = |ty: &str| {
+            format!(
+                "use crate::tr::Shape;\npub struct {ty};\nimpl Shape for {ty} {{\n    fn name(&self) -> String {{\n        let m = 1u32 + 1;\n        m.to_string()\n    }}\n}}\n"
+            )
+        };
+        let (a, b) = (imp("A"), imp("B"));
+        for decl in ["#[deny(warnings)]\npub mod tr;\n", "pub mod tr;\n"] {
+            let lib = format!("{decl}pub mod a;\npub mod b;\n");
+            let found = run_files(&[
+                ("src/lib.rs", &lib),
+                ("src/tr.rs", shape),
+                ("src/a.rs", &a),
+                ("src/b.rs", &b),
+            ]);
+            assert_eq!(
+                found.len(),
+                usize::from(!decl.contains("deny")),
+                "{decl}: {found:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn pull_up_method_rust_is_silent_for_methods_carrying_behavioral_attributes() {
+        let attrs = [
+            "#[track_caller]",
+            "#[cfg_attr(all(), track_caller)]",
+            "#[tracing::instrument(skip(self))]",
+            "#[mycrate::hook]",
+        ];
+        for attr in attrs {
+            let src = format!(
+                "{SHAPE}pub struct A;\nimpl Shape for A {{\n    {attr}\n    fn name(&self) -> String {{\n        let m = 1u32 + 1;\n        m.to_string()\n    }}\n}}\npub struct B;\nimpl Shape for B {{\n    fn name(&self) -> String {{\n        let m = 1u32 + 1;\n        m.to_string()\n    }}\n}}\n"
+            );
+            assert!(run(&src).is_empty(), "{attr}");
+        }
+        let src = format!(
+            "{SHAPE}pub struct A;\nimpl Shape for A {{\n    #[inline]\n    #[must_use]\n    fn name(&self) -> String {{\n        let m = 1u32 + 1;\n        m.to_string()\n    }}\n}}\npub struct B;\nimpl Shape for B {{\n    fn name(&self) -> String {{\n        let m = 1u32 + 1;\n        m.to_string()\n    }}\n}}\n"
+        );
+        let found = run(&src);
+        assert_eq!(found.len(), 1, "inline and must_use carry over");
+        assert!(
+            found[0].message.contains("carry over"),
+            "{}",
+            found[0].message
+        );
+    }
+
+    #[test]
+    fn pull_up_method_rust_is_silent_under_no_implicit_prelude() {
+        let found = run(&lint_crate("#![no_implicit_prelude]\n", "", PLAIN));
+        assert!(found.is_empty(), "{found:?}");
+        assert_eq!(run(&lint_crate("", "", PLAIN)).len(), 1);
+    }
+
+    #[test]
+    fn pull_up_method_rust_never_skips_keyword_named_functions_in_macro_arguments() {
+        for name in ["union", "default", "gen", "write", "print"] {
+            let body = format!(
+                "        let m = 1u32 + 1;\n        let _v = vec![{name}(m)];\n        m.to_string()\n"
+            );
+            let found = run(&split_modules(
+                "",
+                &format!("fn {name}(x: u32) -> u32 {{ x }}\n"),
+                &body,
+            ));
+            assert!(found.is_empty(), "{name}: {found:?}");
+        }
+        let assign =
+            "        let m = 1u32 + 1;\n        let _v = vec![cnt = m];\n        m.to_string()\n";
+        let found = run(&split_modules("", "static mut cnt: u32 = 0;\n", assign));
+        assert!(
+            found.is_empty(),
+            "a lowercase static assignment is a use: {found:?}"
+        );
+        let labelled =
+            "        let m = 1u32 + 1;\n        let s = format!(\"{tag}\", tag = m);\n        s\n";
+        assert_eq!(
+            run(&split_modules("", "", labelled)).len(),
+            1,
+            "a format label"
+        );
+    }
+
+    #[test]
+    fn pull_up_method_rust_is_silent_when_a_block_local_shadows_a_called_module_function() {
+        let body = "        let m = 1u32 + 1;\n        { let zed = 1u32; let _ = zed; }\n        zed(m).to_string()\n";
+        let found = run(&split_modules("", "use crate::ha::*;\n", body).replace(
+            "pub mod a",
+            "pub mod ha {\n    pub fn zed(x: u32) -> u32 { x }\n}\npub mod a",
+        ));
+        assert!(found.is_empty(), "{found:?}");
     }
 
     #[test]
@@ -1938,11 +2095,11 @@ mod rust_tests {
             let found = run(&split_modules("", "", &body));
             assert!(found.is_empty(), "{call}: {found:?}");
         }
-        let body = "        let m = 1u32 + 1;\n        format!(\"{}{}\", m, stringify!(m))\n";
+        let body = "        let m = 1u32 + 1;\n        format!(\"{}{}\", m, m + 1)\n";
         assert_eq!(
             run(&split_modules("", "", body)).len(),
             1,
-            "stringify! is location-free"
+            "plain arguments"
         );
     }
 

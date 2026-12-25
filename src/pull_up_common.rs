@@ -392,6 +392,32 @@ pub(crate) fn find_rust_trait_candidates(model: &ArchModel) -> Vec<ArchFinding> 
             {
                 continue;
             }
+            // A lint level stricter at the trait than at an impl (`#![forbid(unsafe_code)]` on the
+            // trait's module, `#[deny(warnings)]` on the trait), or `no_implicit_prelude` anywhere.
+            let trait_lints = lints_at(
+                &mut rust_facts,
+                model,
+                &trait_module.file,
+                &trait_module.module,
+                &trait_module.lints,
+            );
+            let mut lint_blocked = trait_lints
+                .iter()
+                .any(|l| l.contains("no_implicit_prelude"));
+            for m in &members {
+                let at = lints_at(
+                    &mut rust_facts,
+                    model,
+                    &m.sym.file,
+                    &m.facts.module,
+                    &m.facts.lints,
+                );
+                lint_blocked |= at.iter().any(|l| l.contains("no_implicit_prelude"))
+                    || !trait_lints.is_subset(&at);
+            }
+            if lint_blocked {
+                continue;
+            }
             let cf = *cf_cache
                 .entry(trait_root.clone())
                 .or_insert_with(|| crate_facts(model, &trait_root));
@@ -432,7 +458,10 @@ pub(crate) fn find_rust_trait_candidates(model: &ArchModel) -> Vec<ArchFinding> 
                         owners.len(),
                         subs.len()
                     ),
-                    fix: &format!("make it a default method on trait `{}`", tr.name),
+                    fix: &format!(
+                        "make it a default method on trait `{}` (carry over `#[inline]`/`#[must_use]`)",
+                        tr.name
+                    ),
                 }),
                 severity_override: None,
                 operation: None,
@@ -478,6 +507,8 @@ struct TraitHome {
     module_items: std::collections::HashSet<String>,
     /// Each method's signature as the trait declares it, whitespace-free.
     signatures: std::collections::BTreeMap<String, String>,
+    /// `deny`/`forbid` attributes (and `no_implicit_prelude`) on the trait item.
+    lints: std::collections::BTreeSet<String>,
 }
 
 impl TraitHome {
@@ -527,6 +558,7 @@ impl TraitHome {
             cfg_names: f.cfg_item_names.clone(),
             module_items: f.module_items.get(&t.module).cloned().unwrap_or_default(),
             signatures: t.signatures.clone(),
+            lints: t.lints.clone(),
         }
     }
 }
@@ -1319,6 +1351,54 @@ fn crate_facts(model: &ArchModel, root: &std::path::Path) -> CrateFacts {
     }
 }
 
+/// The lint-level attributes in effect at an item: the crate root's, every ancestor module's
+/// (inner and outer, in the file that declares it), the item file's own and its inline
+/// modules', and `extra` (the item's and its impl's outer attributes).
+fn lints_at(
+    rust_facts: &mut RustFacts,
+    model: &ArchModel,
+    file: &std::path::Path,
+    module: &[String],
+    extra: &std::collections::BTreeSet<String>,
+) -> std::collections::BTreeSet<String> {
+    let mut set = extra.clone();
+    if let Some(f) = rust_facts.file(model, file) {
+        set.extend(f.file_lints.iter().cloned());
+        for i in 1..=module.len() {
+            if let Some(l) = f.module_lints.get(&module[..i]) {
+                set.extend(l.iter().cloned());
+            }
+        }
+    }
+    let mut cur = file.to_path_buf();
+    for _ in 0..16 {
+        let (name, candidates) = parent_candidates(&cur);
+        let Some((parent, found)) = candidates.into_iter().find_map(|p| {
+            let f = rust_facts.file(model, &p)?;
+            if !f.mod_decls.contains_key(&name) {
+                return None;
+            }
+            let mut found: std::collections::BTreeSet<String> = f.file_lints.clone();
+            if let Some(l) = f.mod_decl_lints.get(&name) {
+                found.extend(l.iter().cloned());
+            }
+            if let Some(home) = f.mod_decl_homes.get(&name) {
+                for i in 1..=home.len() {
+                    if let Some(l) = f.module_lints.get(&home[..i]) {
+                        found.extend(l.iter().cloned());
+                    }
+                }
+            }
+            Some((p, found))
+        }) else {
+            break;
+        };
+        set.extend(found);
+        cur = parent;
+    }
+    set
+}
+
 /// Cross-impl guards: cfg-exclusive impls exist one per build; a name a body uses resolves in
 /// the impl's module but would resolve in the trait's after the move (a per-module item, an
 /// import that shadows the prelude, a macro defined after the trait or shadowing a std one), the
@@ -1361,6 +1441,9 @@ fn group_is_pullable(
             .is_some_and(|rest| rest.is_empty() || rest.starts_with("where"))
     };
     if !declared.is_some_and(agrees) {
+        return false;
+    }
+    if members.iter().any(|m| m.facts.other_attrs) {
         return false;
     }
     if cf.denies_lints && members.iter().any(|m| m.facts.allows_lints) {
