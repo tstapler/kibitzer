@@ -4,6 +4,8 @@ Status: proposal, docs only. No Kibitzer source changed. Labels: **VERIFIED** (o
 
 Owner's framing: define checks "in like a dataflow type language", with "recursive rules that are complex and varied, while still returning rich results."
 
+> **Status: proposal for the owner, nothing here is decided.** Sections 3.4 and 6 and the `suppressed` anti-join (relation 22) read as decisions but depend on the open questions in section 9 (Q1 runtime-loaded rules, Q2, Q5 suppression behavior, Q8). The recommendation rests on one nesting rule over Go only; the other rules, the multi-language case and a speed comparison against the native checks are untested.
+
 ## 1. Problem and requirements
 
 Today each check is Rust that walks a tree-sitter tree by hand. `LangRuleConfig` ([src/checkers/rules.rs:260](../src/checkers/rules.rs)) holds per-language kind tables (`function_kinds`, `nesting_kinds`, `density_boundary_kinds`, closures, ternaries); everything else is bespoke traversal. A prior gap analysis (scratchpad `codegraph-gap.md`, VERIFIED by grep at 6e187c3) found: 64 `walk_preorder` call sites, 678 raw child/cursor traversals in 56 files, 229 `.parent()` climbs, 37 self-recursive `fn(Node)` helpers, ~30 ancestor-loop idioms, 0 tree-sitter `Query` uses, no `.scm` files, `ast-grep` not a dependency. The call graph (`edge_index.rs`, SCIP overlay, `list_callers`/`get_impact`) and git history (`history_index.rs`, `change_coupling.rs`) live in separate Rust structures with no shared query surface.
@@ -82,13 +84,13 @@ Estimated size, INFERRED from the prototype below: ~1 `node` row and ~1 `child` 
 
 | System | Recursion | Aggregation | Provenance | Incremental / scale | Packaging |
 |---|---|---|---|---|---|
-| **CodeQL (QL)** | Predicates that depend on themselves are evaluated as least fixed points; "dialect of Datalog" with stratified semantics. [recursion](https://codeql.github.com/docs/ql-language-reference/recursion), [about QL](https://codeql.github.com/docs/ql-language-reference/about-the-ql-language) | `count`/`sum`/`avg` built in; monotonic aggregates allowed recursively (page not opened, INFERRED detail). [introduction](https://codeql.github.com/docs/writing-codeql-queries/introduction-to-ql) | Result rows plus path queries; not opened. | Database built per commit; not incremental in query. | Query packs. |
+| **CodeQL (QL)** | Predicates that depend on themselves are evaluated as least fixed points; "based on Datalog" (the about-QL page's wording) with stratified semantics. [recursion](https://codeql.github.com/docs/ql-language-reference/recursion), [about QL](https://codeql.github.com/docs/ql-language-reference/about-the-ql-language) | `count`/`sum`/`avg` built in; monotonic aggregates allowed recursively (page not opened, INFERRED detail). [introduction](https://codeql.github.com/docs/writing-codeql-queries/introduction-to-ql) | Result rows plus path queries; not opened. | Database built per commit; not incremental in query. | Query packs. |
 | **Souffle** | Semi-naive, compiled to C++. | Aggregates yes. | `explain` builds proof trees by backward subproof search, bounded by tree height; program-analysis proofs can be very tall. [Provenance for Large-scale Datalog](https://arxiv.org/pdf/1907.05045) | Doop on Souffle: parallel, "up to 4x" speedup over LogicBlox. [Doop port](https://www.doi.org/10.1145/1639949.1640108), [Doop repo](https://github.com/knowscieng/doop) | Doop ships rule sets as Datalog files. |
 | **ascent** (Rust) | Embedded in Rust via macros; semi-naive; lattice columns. [docs](https://docs.rs/ascent), [repo](https://github.com/s-arash/ascent) | Aggregation, stratified negation; `ascent_par!` via rayon. | No built-in provenance seen in docs (INFERRED; not exhaustively checked). | In-process, batch. | Rules compile into the Rust binary (macro) or `ascent_run!` for local variables in scope. |
 | **crepe** (Rust) | Semi-naive, stratified negation, auto-generated indices, Rust expressions in rules. [README](https://docs.rs/crate/crepe/latest) | No aggregates in the feature list I read (INFERRED). | None seen. | Author claims ~1000-node transitive closure comparable to compiled Souffle (author's own testing). | Macro; compile-time. |
 | **datafrog** (Rust) | You write the iteration loop (`while iteration.changed()`); no rule syntax. [docs](https://docs.rs/datafrog) | Manual. | None. | Used for borrow-check style analyses (the Polonius link was not confirmed in results); last release 2.0.1 in Jan 2019 per lib.rs. | A library, not a language. |
 | **DDlog / differential dataflow** | Datalog compiled to Differential Dataflow; incremental by design. [project](https://research.vmware.com/projects/differential-datalog-ddlog) | Yes. | Not checked. | Incremental view maintenance is its point; the repo is under a `vmware-archive` name and a 2023 preprint cites memory overhead ([source](https://www.preprints.org/manuscript/202307.2060)); archive status unconfirmed. | Compiler toolchain (Haskell) generates Rust; heavy for an embedded CLI (INFERRED). |
-| **Nemo** (Rust, TU Dresden) | Datalog dialect with existential rules, stratified negation, datatypes; usable as a Rust crate; runtime-loaded rule files. [site](https://iccl.inf.tu-dresden.de/web/Nemo/en), [repo](https://github.com/knowsys/nemo) | Aggregates exist in the language (not opened; INFERRED). | Research on proof graphs for aggregates is from the same group. [TGD 2026 paper](https://iccl.inf.tu-dresden.de/w/images/8/80/TGD2026.pdf) | In-memory columnar; scale on repo-size facts unmeasured here. | Rules are text files; embeddable API not exercised here. |
+| **Nemo** (Rust, TU Dresden) | Datalog dialect with existential rules, stratified negation, datatypes; described as usable as a Rust crate with runtime-loaded rule files (the README confirms aggregates, stratified negation and existential rules; crate embedding and runtime loading are INFERRED, not confirmed). [site](https://iccl.inf.tu-dresden.de/web/Nemo/en), [repo](https://github.com/knowsys/nemo) | Aggregates exist in the language (not opened; INFERRED). | Research on proof graphs for aggregates is from the same group. [TGD 2026 paper](https://iccl.inf.tu-dresden.de/w/images/8/80/TGD2026.pdf) | In-memory columnar; scale on repo-size facts unmeasured here. | Rules are text files; embeddable API not exercised here. |
 | **egglog** | Datalog + equality saturation (e-graphs); Rust crate. [repo](https://github.com/egraphs-good/egglog) | Via the e-graph/merge functions. | Explanations exist in e-graph tooling (not checked). | Single thread by default; optimisation oriented. | Crate. Wrong tool: Kibitzer does not need equivalence classes (INFERRED). |
 | **Glean / Angle** | Declarative logic query language; recursion was not supported in older Angle per a 2022 talk (secondary source). [Meta post](https://engineering.fb.com/2024/12/19/developer-tools/glean-open-source-code-indexing/) | Not opened. | Query returns facts. | RocksDB facts; incremental indexing via stacked immutable databases (secondary wiki; Meta post defers detail). | Schemas per language, facts are the contract. |
 | **Semgrep** | Pattern language; taint mode with `pattern-sources`/`-sanitizers`/`-sinks`; open-source taint is intra-procedural. [taint docs](https://semgrep.dev/docs/writing-rules/data-flow/taint-mode), [blog](https://semgrep.dev/blog/2021/taint-mode-is-now-in-beta) | None general (`metavariable-comparison` for numbers; not opened). | Dataflow trace in results. | Per-file. | YAML rule files in registry. |
@@ -124,7 +126,7 @@ Write per-language `.scm` for shapes; add Rust glue for depth, counts, reachabil
 | R3 derivation in result | buildable (sec. 5) | capture names | span only |
 | R4 one rule, many languages | via `kind_role` facts | per-grammar `.scm` | per-grammar patterns |
 | R5 no config | built-in rules compiled in | built-in `.scm` strings | needs `sg` or crate |
-| R6 hook speed | measured 16-22 ms/file eval on 10-15k nodes (prototype) | fastest | fast |
+| R6 hook speed | measured 18-167 ms/file eval on 10-15k nodes across repeated runs by two people (best case 16 ms; excludes fact extraction; no baseline of the native `deep-nesting` check was taken) | fastest | fast |
 | T6 history/T5 graph joins | relations join naturally | Rust | not possible |
 
 ### 3.4 Recommendation
@@ -245,7 +247,7 @@ finding("change-coupling", A, "advisory") :-
 
 **Promotion evidence rule** (owner's rule, `memory/promotion_evidence_rule.md`: hand-built examples behave; every corpus finding triaged; Wilson 95% upper bound of FP rate <= 40%; an independent labeler's sample confirms). The engine does not change the standard. Two consequences:
 - A pure port that is byte-identical to a default-on check inherits its evidence; it needs no new labeling. The diff must be *shown* identical, not assumed.
-- *New* rules enabled by the language (T5-style fan-in thresholds, T6 coupling) are new checks: opt-in until they pass the rule. Provenance output actually helps the independent labeler, because witness chains make a finding checkable without re-reading the function (INFERRED benefit; to test in the prototype by having a labeler judge with and without witnesses).
+- *New* rules enabled by the language (T5-style fan-in thresholds, T6 coupling) are new checks: opt-in until they pass the promotion-evidence rule (this is deliberate and consistent with CLAUDE.md's ship-by-default: that rule applies to a checker that is fit to ship, and a new checker is not fit until it clears the false-positive bound). Provenance output actually helps the independent labeler, because witness chains make a finding checkable without re-reading the function (INFERRED benefit; to test in the prototype by having a labeler judge with and without witnesses).
 
 ## 7. Prototype (throwaway, outside the repo) - what was run
 
@@ -253,7 +255,7 @@ Location: `/tmp/claude-1000/s/733633306318/scratchpad/proto` (`Cargo.toml`, `src
 
 What it is: `ascent` 0.8.1 + `tree-sitter` 0.26 + `tree-sitter-go` 0.25. It parses a Go file, dumps `node`, `child`, `loc`, `function` and a `nesting_kind` table as facts, runs the recursive `depth` rule (section 5.4, minus `else if` flattening) with a `max` aggregate and a hand-built `via` provenance relation, and prints functions over 4 levels with the witness chain.
 
-Output (VERIFIED, `cargo build --release` then `./target/release/proto <file.go>`):
+Output (VERIFIED by the author and independently re-run by a reviewer, who got the same node counts and witness chains; the prototype's `Cargo.toml`/`main.rs` live only in the scratchpad and are not committed here, so this is not reproducible from the repo):
 
 ```
 == ss-wt/main.go (1,927 lines)
@@ -315,5 +317,7 @@ Decision gates: stop after wave 1 if F1, F2 or F3 triggers; the fact dump (wave 
 8. **Dependencies:** acceptance of `ascent` (and its `rayon`/`syn`-heavy macro build) in a CLI that ships via `cargo-dist` to several targets?
 
 ## Sources not opened
+
+**Reviewer note.** Counts quoted from the earlier gap analysis (64 `walk_preorder` call sites, 229 `.parent()` calls, 13 `is_test_file` definitions) were measured at an older commit; at 7e2250f a reviewer counted 70, 238 and 20 `fn` definitions named `is_test_file*` (not checked for duplication). "DDlog archive status" is resolved: the vmware-archive repository is archived. The "tree-sitter queries have no recursion" claim is true but the cited page does not say so.
 
 Several claims above rest on search-result snippets, not on opened pages: Nemo's aggregate support, CodeQL monotonic aggregates, DDlog archive status, Glean incremental indexing detail, ascent/crepe provenance absence, egglog explanations. They are labeled INFERRED where used.
