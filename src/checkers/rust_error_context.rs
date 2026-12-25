@@ -76,6 +76,30 @@ const CONTEXT_METHODS: &[&str] = &[
     "ok_or_eyre",
 ];
 
+/// Names shared with project methods (`self.connect()`, `cmd.spawn(state, ..)`): flagged only when
+/// the receiver text looks like an IO object, so an unknown receiver stays silent.
+const NEEDS_IO_RECEIVER: &[&str] = &[
+    "read", "write", "open", "create", "connect", "bind", "accept", "spawn", "output", "status",
+    "wait", "metadata", "copy", "rename",
+];
+const IO_RECEIVER_HINTS: &[&str] = &[
+    "file", "path", "fs", "stream", "socket", "listener", "child", "process", "command", "cmd",
+    "stdin", "reader", "writer", "dir", "pipe", "tcp", "udp", "sock", "builder",
+];
+/// Methods whose std form takes no arguments: `x.parse(arg)` is a project method.
+const NO_ARGS_IN_STD: &[&str] = &["spawn", "output", "status", "wait", "parse"];
+
+/// Errors with no operand to name: serialising an in-memory value, or reading process state.
+const NO_OPERAND_CALLS: &[&str] = &[
+    "to_string",
+    "to_string_pretty",
+    "to_vec",
+    "to_vec_pretty",
+    "to_value",
+    "current_dir",
+    "current_exe",
+];
+
 pub struct RustErrorContextChecker;
 
 impl Checker for RustErrorContextChecker {
@@ -104,10 +128,18 @@ impl Checker for RustErrorContextChecker {
             .context("rust-error-context requires a parsed tree")?;
         let imports_result = imports_anyhow_result(ctx.source);
         let anyhow_fns = same_file_anyhow_fns(tree.root_node(), ctx.source, imports_result);
+        let file_fns = same_file_fns(tree.root_node(), ctx.source);
+        // fs_err and walkdir errors already name the path, and the receiver type is unknown.
+        let path_aware = ctx.source.contains("fs_err") || ctx.source.contains("walkdir");
+        let known = Known {
+            anyhow_fns: &anyhow_fns,
+            file_fns: &file_fns,
+            path_aware,
+        };
         let mut findings = Vec::new();
         walk_preorder(tree.root_node(), &mut |node| {
             if node.kind() == "try_expression"
-                && let Some(f) = check_try(node, ctx.source, imports_result, &anyhow_fns)
+                && let Some(f) = check_try(node, ctx.source, imports_result, &known)
             {
                 findings.push(f);
             }
@@ -161,12 +193,13 @@ fn top_level_comma(s: &str) -> bool {
     false
 }
 
-fn check_try(
-    node: Node,
-    source: &str,
-    imports_result: bool,
-    anyhow_fns: &HashSet<String>,
-) -> Option<Finding> {
+struct Known<'a> {
+    anyhow_fns: &'a HashSet<String>,
+    file_fns: &'a HashSet<String>,
+    path_aware: bool,
+}
+
+fn check_try(node: Node, source: &str, imports_result: bool, known: &Known) -> Option<Finding> {
     let mut cur = node.parent();
     let func = loop {
         let n = cur?;
@@ -181,7 +214,8 @@ fn check_try(
     }
     let operand = node.named_child(0)?;
     if has_context(operand, source)
-        || calls_same_file_anyhow_fn(operand, source, anyhow_fns)
+        || calls_same_file_anyhow_fn(operand, source, known.anyhow_fns)
+        || is_project_or_path_aware_call(operand, func, source, known)
         || !is_foreign_fallible(operand, source)
     {
         return None;
@@ -209,6 +243,62 @@ fn same_file_anyhow_fns(root: Node, source: &str, imports_result: bool) -> HashS
         true
     });
     names
+}
+
+fn same_file_fns(root: Node, source: &str) -> HashSet<String> {
+    let mut names = HashSet::new();
+    walk_preorder(root, &mut |node| {
+        if node.kind() == "function_item"
+            && let Some(n) = node.child_by_field_name("name")
+        {
+            names.insert(text(n, source).to_string());
+        }
+        true
+    });
+    names
+}
+
+/// The callee is project code (a same-file fn, `self.f()`, a parameter or local closure) or comes
+/// from a crate whose errors already name the path, or reads the terminal's stdin.
+fn is_project_or_path_aware_call(operand: Node, func: Node, source: &str, known: &Known) -> bool {
+    let operand = strip_await(operand);
+    let Some(callee) = operand
+        .child_by_field_name("function")
+        .filter(|_| operand.kind() == "call_expression")
+    else {
+        return false;
+    };
+    let text = text(callee, source);
+    let last = callee_last_segment(text);
+    let is_method = callee.kind() == "field_expression";
+    if text.contains("stdin()") {
+        return true;
+    }
+    if known.path_aware && !text.starts_with("std::") && (is_method || !text.contains("::")) {
+        return true;
+    }
+    match callee.kind() {
+        "identifier" => known.file_fns.contains(text) || is_local_binding(func, text, source),
+        "scoped_identifier" => text.starts_with("Self::") && known.file_fns.contains(last),
+        "field_expression" => {
+            text.starts_with("self.") && !text[5..].contains('.') && known.file_fns.contains(last)
+        }
+        _ => false,
+    }
+}
+
+fn is_local_binding(func: Node, name: &str, source: &str) -> bool {
+    let mut found = false;
+    walk_preorder(func, &mut |n| {
+        if matches!(n.kind(), "parameter" | "let_declaration")
+            && let Some(p) = n.child_by_field_name("pattern")
+            && text(p, source).trim_start_matches("mut ").trim() == name
+        {
+            found = true;
+        }
+        !found
+    });
+    found
 }
 
 fn calls_same_file_anyhow_fn(operand: Node, source: &str, names: &HashSet<String>) -> bool {
@@ -245,13 +335,36 @@ fn is_foreign_fallible(operand: Node, source: &str) -> bool {
     .any(|p| callee.starts_with(p));
     let is_method = func.kind() == "field_expression";
     // A bare path call like `index::read(..)` is project code that merely shares a name.
-    let known_name = FOREIGN_FALLIBLE.contains(&last) && (is_method || !callee.contains("::"));
+    let known_name = FOREIGN_FALLIBLE.contains(&last)
+        && (is_method || !callee.contains("::"))
+        && (!is_method || plausible_std_method(operand, func, last, source));
     // Failing to write to the terminal needs no "while doing X" context.
     let to_terminal = is_method && {
         let recv = callee.to_ascii_lowercase();
         recv.contains("stdout") || recv.contains("stderr")
     };
-    (known_name || foreign_path) && !to_terminal
+    let no_operand = NO_OPERAND_CALLS.contains(&last)
+        && (callee.starts_with("serde_json::") || last.starts_with("current_"));
+    (known_name || foreign_path) && !to_terminal && !no_operand
+}
+
+fn plausible_std_method(call: Node, func: Node, name: &str, source: &str) -> bool {
+    let arg_count = call
+        .child_by_field_name("arguments")
+        .map_or(0, |a| a.named_child_count());
+    if NO_ARGS_IN_STD.contains(&name)
+        && arg_count > 0
+        && !text(func, source).to_ascii_lowercase().contains("thread")
+    {
+        return false;
+    }
+    if !NEEDS_IO_RECEIVER.contains(&name) {
+        return true;
+    }
+    let receiver = func
+        .child_by_field_name("value")
+        .map_or(String::new(), |v| text(v, source).to_ascii_lowercase());
+    IO_RECEIVER_HINTS.iter().any(|h| receiver.contains(h))
 }
 
 /// The chain ends in a context-adding method (looking through a trailing `.await`).
@@ -354,5 +467,104 @@ mod tests {
             .is_empty()
         );
         assert!(run("#[test]\nfn t() -> anyhow::Result<()> { read()?; Ok(()) }").is_empty());
+    }
+
+    fn wrap(body: &str) -> String {
+        format!("use anyhow::Result;\nfn f(connect: F) -> Result<()> {{ {body} Ok(()) }}")
+    }
+
+    #[test]
+    fn closure_parameters_locals_and_same_file_fns_are_project_calls() {
+        assert!(run(&wrap("connect(a)?;")).is_empty(), "parameter");
+        assert!(
+            run(&wrap("let open = || x(); open()?;")).is_empty(),
+            "local"
+        );
+        let src = "use anyhow::Result;\nstruct S;\nimpl S { fn connect(&self) -> std::result::Result<(), E> { Ok(()) }\n  fn g(&self) -> Result<()> { self.connect()?; Self::connect(&self)?; Ok(()) } }";
+        assert!(run(src).is_empty(), "self method");
+        assert_eq!(
+            run(&wrap("read(a)?;")).len(),
+            1,
+            "control: unknown bare read still fires"
+        );
+    }
+
+    #[test]
+    fn path_naming_crates_and_stdin_are_silent() {
+        assert_eq!(
+            run(&wrap("file.read_to_string(&mut s)?;")).len(),
+            1,
+            "control"
+        );
+        assert!(
+            run(&format!(
+                "use fs_err::File;\n{}",
+                wrap("file.read_to_string(&mut s)?;")
+            ))
+            .is_empty()
+        );
+        assert!(
+            run(&format!(
+                "use walkdir::WalkDir;\n{}",
+                wrap("entry.metadata()?;")
+            ))
+            .is_empty()
+        );
+        assert!(run(&wrap("std::io::stdin().read_line(&mut s)?;")).is_empty());
+        assert_eq!(
+            run(&format!(
+                "use fs_err::File;\n{}",
+                wrap("std::fs::read(p)?;")
+            ))
+            .len(),
+            1,
+            "explicit std path"
+        );
+    }
+
+    #[test]
+    fn in_memory_serialisation_and_process_state_have_nothing_to_name() {
+        for quiet in [
+            "serde_json::to_string(&v)?;",
+            "serde_json::to_value(&v)?;",
+            "serde_json::to_vec(&v)?;",
+            "std::env::current_exe()?;",
+            "std::env::current_dir()?;",
+        ] {
+            assert!(run(&wrap(quiet)).is_empty(), "{quiet}");
+        }
+        assert_eq!(
+            run(&wrap("serde_json::from_slice(&b)?;")).len(),
+            1,
+            "parsing still fires"
+        );
+        assert_eq!(
+            run(&wrap("serde_json::to_writer(f, &v)?;")).len(),
+            1,
+            "io still fires"
+        );
+    }
+
+    #[test]
+    fn ambiguous_method_names_need_an_io_looking_receiver_and_std_arity() {
+        for hit in [
+            "file.metadata()?;",
+            "child.wait()?;",
+            "cmd.output()?;",
+            "listener.accept()?;",
+            "s.parse()?;",
+        ] {
+            assert_eq!(run(&wrap(hit)).len(), 1, "{hit}");
+        }
+        for miss in [
+            "cmd.spawn(state, stack)?;",
+            "self.connection.write(q)?;",
+            "p.process(x)?;",
+            "tls.connect(d, s)?;",
+            "x.parse(arg)?;",
+            "entry.metadata()?;",
+        ] {
+            assert!(run(&wrap(miss)).is_empty(), "{miss}");
+        }
     }
 }
