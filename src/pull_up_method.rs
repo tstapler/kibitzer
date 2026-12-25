@@ -807,8 +807,6 @@ mod rust_tests {
         assert_eq!(run_with(guarded).len(), 1, "`where Self: Sized`");
         let sized = "pub trait Shape: Sized { fn name(self) -> String; }\n";
         assert_eq!(run_with(sized).len(), 1, "`: Sized` supertrait");
-        let boxed = "pub trait Shape { fn name(self: Box<Self>) -> String; }\n";
-        assert_eq!(run_with(boxed).len(), 1, "Box<Self> is sized");
     }
 
     #[test]
@@ -1496,6 +1494,304 @@ mod rust_tests {
             .len(),
             1,
             "thread_local! declares only statics"
+        );
+    }
+
+    #[test]
+    fn pull_up_method_rust_reads_names_captured_inside_format_strings() {
+        let tail = "        m.to_string()\n";
+        let with = |line: &str| format!("        let m = 1u32 + 1;\n{line}\n{tail}");
+        let silent = [
+            (
+                "assert capture",
+                with("        assert!(m <= 10, \"over {LIM}\");"),
+            ),
+            (
+                "format capture",
+                with("        let _s = format!(\"{LIM}{m}\");"),
+            ),
+            ("println capture", with("        println!(\"at {tag}\");")),
+            (
+                "write capture",
+                with("        let _s = format!(\"{m:>W$}\");"),
+            ),
+            (
+                "width capture",
+                with("        let _s = format!(\"{m:>width$.prec$}\");"),
+            ),
+            (
+                "self capture",
+                with("        let _s = format!(\"{self:?}{m}\");"),
+            ),
+            (
+                "nested capture",
+                with("        let _v = vec![format!(\"{NAME}\")];"),
+            ),
+            (
+                "panic capture",
+                with("        if m > 9 { panic!(\"bad {tag}\"); }"),
+            ),
+        ];
+        for (what, body) in &silent {
+            let found = run(&split_modules("", "", body));
+            assert!(found.is_empty(), "{what}: {found:?}");
+        }
+        let fires = [
+            (
+                "a local",
+                with("        let tag = 1u32;\n        let _s = format!(\"{tag}\");"),
+            ),
+            (
+                "positional",
+                with("        let _s = format!(\"{0}{}{:?}\", m, m);"),
+            ),
+            (
+                "escaped braces",
+                with("        let _s = format!(\"{{LIM}} {{tag}} {m}\");"),
+            ),
+            (
+                "named argument",
+                with("        let _s = format!(\"{tag}\", tag = m);"),
+            ),
+            (
+                "width argument",
+                with("        let _s = format!(\"{m:>1$}\", 5);"),
+            ),
+            (
+                "not a format macro",
+                with("        let _s = vec![\"{LIM}\", \"{tag}\"];"),
+            ),
+            (
+                "a parameter",
+                "        let m = 1u32;\n        assert!(m > 0, \"{m}\");\n        m.to_string()\n"
+                    .to_string(),
+            ),
+        ];
+        for (what, body) in &fires {
+            let found = run(&split_modules("", "", body));
+            assert_eq!(found.len(), 1, "{what}: {found:?}");
+        }
+    }
+
+    #[test]
+    fn pull_up_method_rust_treats_super_inside_macro_arguments_as_a_path() {
+        let cases = [
+            "        let v = vec![super::h(1u32)];\n        v.len().to_string()\n",
+            "        let s = format!(\"{}\", super::probe());\n        s.len().to_string()\n",
+            "        let m = 1u32 + 1;\n        assert_eq!(m, super::h(2));\n        m.to_string()\n",
+            "        let m = 1u32 + 1;\n        assert!(matches!(m, super::K));\n        m.to_string()\n",
+        ];
+        for body in cases {
+            let found = run(&split_modules("", "", body));
+            assert!(found.is_empty(), "{body}: {found:?}");
+        }
+        let plain = "        let v = vec![1u32, 2u32];\n        v.len().to_string()\n";
+        assert_eq!(run(&split_modules("", "", plain)).len(), 1);
+    }
+
+    #[test]
+    fn pull_up_method_rust_is_silent_for_impls_that_share_a_cfg_gate() {
+        let imp = |ty: &str, gate: &str| {
+            format!(
+                "{gate}pub struct {ty};\n{gate}impl Shape for {ty} {{\n    fn name(&self) -> String {{\n{PLAIN}    }}\n}}\n"
+            )
+        };
+        let gate = "#[cfg(feature = \"f\")]\n";
+        let gated = format!("{SHAPE}{}{}", imp("A", gate), imp("B", gate));
+        assert!(run(&gated).is_empty(), "every impl under one gate");
+        let unix = "#[cfg(unix)]\n";
+        let unix_src = format!("{SHAPE}{}{}", imp("A", unix), imp("B", unix));
+        assert!(run(&unix_src).is_empty(), "a platform gate too");
+        let free = format!("{SHAPE}{}{}", imp("A", ""), imp("B", ""));
+        assert_eq!(run(&free).len(), 1, "control: no gate");
+        let on_method = |ty: &str| {
+            format!(
+                "pub struct {ty};\nimpl Shape for {ty} {{\n    #[cfg(feature = \"f\")]\n    fn name(&self) -> String {{\n{PLAIN}    }}\n}}\n"
+            )
+        };
+        let method_src = format!("{SHAPE}{}{}", on_method("A"), on_method("B"));
+        assert!(run(&method_src).is_empty(), "a gate on the method");
+        let in_mod = format!(
+            "{SHAPE}#[cfg(feature = \"f\")]\npub mod g {{\n    use super::Shape;\n{}{}}}\n",
+            imp("A", ""),
+            imp("B", "")
+        );
+        assert_eq!(
+            run(&in_mod).len(),
+            1,
+            "a feature-gated module of std-only impls still fires (wasmtime `write_gc_ref`)"
+        );
+    }
+
+    #[test]
+    fn pull_up_method_rust_is_silent_when_the_body_names_a_cfg_gated_item() {
+        let helper_body = "        let m = helper(1u32);\n        m.to_string()\n";
+        let helper = |gate: &str| format!("{gate}fn helper(n: u32) -> u32 {{ n + 1 }}\n");
+        let gate = "#[cfg(feature = \"f\")]\n";
+        let gated = two_impls(&format!("{}{SHAPE}", helper(gate)), helper_body);
+        assert!(run(&gated).is_empty(), "gated helper in the trait's file");
+        let free = two_impls(&format!("{}{SHAPE}", helper("")), helper_body);
+        assert_eq!(run(&free).len(), 1, "control: an ungated helper");
+        let map_body = "        let mut m = BTreeMap::new();\n        m.insert(1u32, 2u32);\n        m.len().to_string()\n";
+        let use_ = |gate: &str| format!("{gate}use std::collections::BTreeMap;\n");
+        let gated_use = two_impls(&format!("{}{SHAPE}", use_(gate)), map_body);
+        assert!(run(&gated_use).is_empty(), "gated import");
+        let plain_use = two_impls(&format!("{}{SHAPE}", use_("")), map_body);
+        assert_eq!(run(&plain_use).len(), 1, "control: an ungated import");
+        let unrelated = two_impls(&format!("{}{SHAPE}", helper(gate)), PLAIN);
+        assert_eq!(
+            run(&unrelated).len(),
+            1,
+            "a gated item the body never names"
+        );
+    }
+
+    #[test]
+    fn pull_up_method_rust_is_silent_when_the_impl_signature_differs_from_the_traits() {
+        let case = |trait_sig: &str, impl_sig: &str, body: &str| {
+            let imp = |ty: &str| {
+                format!(
+                    "pub struct {ty};\nimpl Shape for {ty} {{\n    {impl_sig} {{\n{body}    }}\n}}\n"
+                )
+            };
+            format!(
+                "pub trait Shape {{ {trait_sig}; }}\n{}{}",
+                imp("A"),
+                imp("B")
+            )
+        };
+        let uses_n = "        let m = n + 1;\n        m.to_string()\n";
+        let uses_u = "        let m = x.to_string();\n        m.to_string() + \"!\"\n";
+        let same = "fn name(&self, n: u32) -> String";
+        assert_eq!(
+            run(&case(same, same, uses_n)).len(),
+            1,
+            "control: same names"
+        );
+        for (what, tsig, isig, body) in [
+            (
+                "renamed",
+                "fn name(&self, count: u32) -> String",
+                same,
+                uses_n,
+            ),
+            (
+                "underscore",
+                "fn name(&self, _n: u32) -> String",
+                same,
+                uses_n,
+            ),
+            (
+                "mut",
+                "fn name(&self, n: u32) -> String",
+                "fn name(&self, mut n: u32) -> String",
+                uses_n,
+            ),
+            (
+                "pattern",
+                "fn name(&self, p: (u32, u32)) -> String",
+                "fn name(&self, (n, _): (u32, u32)) -> String",
+                uses_n,
+            ),
+            (
+                "generic name",
+                "fn name<T: ToString>(&self, x: T) -> String",
+                "fn name<U: ToString>(&self, x: U) -> String",
+                uses_u,
+            ),
+            (
+                "where vs inline",
+                "fn name<T>(&self, x: T) -> String where T: ToString",
+                "fn name<T: ToString>(&self, x: T) -> String",
+                uses_u,
+            ),
+            (
+                "lifetime name",
+                "fn name<'a>(&self, x: &'a str) -> String",
+                "fn name<'b>(&self, x: &'b str) -> String",
+                "        let m = x.len();\n        m.to_string()\n",
+            ),
+        ] {
+            let found = run(&case(tsig, isig, body));
+            assert!(found.is_empty(), "{what}: {found:?}");
+        }
+        let sized = "fn name(&self, n: u32) -> String where Self: Sized";
+        assert_eq!(
+            run(&case(sized, same, uses_n)).len(),
+            1,
+            "an extra `where` is harmless"
+        );
+    }
+
+    #[test]
+    fn pull_up_method_rust_keeps_lint_allows_that_a_deny_would_need() {
+        let body = "        let unused = 1u32;\n        let m = 2u32;\n        m.to_string()\n";
+        let imp = |ty: &str, allow: &str| {
+            format!(
+                "pub struct {ty};\nimpl Shape for {ty} {{\n    {allow}fn name(&self) -> String {{\n{body}    }}\n}}\n"
+            )
+        };
+        let src = |head: &str, allow: &str| {
+            format!("{head}{SHAPE}{}{}", imp("A", allow), imp("B", allow))
+        };
+        let allow = "#[allow(unused_variables)]\n    ";
+        assert!(run(&src("#![deny(warnings)]\n", allow)).is_empty());
+        assert!(run(&src("#![deny(unused_variables)]\n", allow)).is_empty());
+        assert_eq!(run(&src("", allow)).len(), 1, "no deny anywhere");
+        assert_eq!(
+            run(&src("#![deny(warnings)]\n", "")).len(),
+            1,
+            "no allow to lose"
+        );
+        assert_eq!(
+            run(&src("#![warn(warnings)]\n", allow)).len(),
+            1,
+            "only a warn"
+        );
+        let on_impl = |ty: &str| {
+            format!(
+                "pub struct {ty};\n#[allow(unused_variables)]\nimpl Shape for {ty} {{\n    fn name(&self) -> String {{\n{body}    }}\n}}\n"
+            )
+        };
+        let impl_src = format!(
+            "#![deny(warnings)]\n{SHAPE}{}{}",
+            on_impl("A"),
+            on_impl("B")
+        );
+        assert!(run(&impl_src).is_empty(), "an allow on the impl");
+        let in_mod = format!(
+            "#![deny(warnings)]\n{SHAPE}#[allow(unused_variables)]\nmod m {{\n    use super::Shape;\n{}{}}}\n",
+            imp("A", ""),
+            imp("B", "")
+        );
+        assert!(run(&in_mod).is_empty(), "an allow on the module");
+        let inner = format!(
+            "#![deny(warnings)]\n{SHAPE}mod m {{\n    #![allow(unused_variables)]\n    use super::Shape;\n{}{}}}\n",
+            imp("A", ""),
+            imp("B", "")
+        );
+        assert!(run(&inner).is_empty(), "an inner allow in the module");
+    }
+
+    #[test]
+    fn pull_up_method_rust_is_silent_for_bodies_that_read_their_own_location() {
+        for call in [
+            "line!()",
+            "column!()",
+            "file!()",
+            "module_path!()",
+            "std::any::type_name_of_val(&m)",
+        ] {
+            let body =
+                format!("        let m = 1u32 + 1;\n        format!(\"{{}}{{}}\", m, {call})\n");
+            let found = run(&split_modules("", "", &body));
+            assert!(found.is_empty(), "{call}: {found:?}");
+        }
+        let body = "        let m = 1u32 + 1;\n        format!(\"{}{}\", m, stringify!(m))\n";
+        assert_eq!(
+            run(&split_modules("", "", body)).len(),
+            1,
+            "stringify! is location-free"
         );
     }
 

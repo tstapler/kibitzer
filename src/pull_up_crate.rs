@@ -104,6 +104,14 @@ pub(crate) fn denies_unused_imports(root_source: &str) -> bool {
     })
 }
 
+/// Whether the crate root's inner attributes deny or forbid any lint: an `#[allow(..)]` on an
+/// impl or module then cannot be assumed harmless to lose.
+pub(crate) fn denies_any_lint(root_source: &str) -> bool {
+    regex::Regex::new(r"#!\[[^\]]*?\b(?:deny|forbid)\(")
+        .expect("static regex")
+        .is_match(root_source)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -167,5 +175,19 @@ mod tests {
         ));
         assert!(!denies_unused_imports("#![warn(unused_imports)]\n"));
         assert!(!denies_unused_imports("#![deny(missing_docs)]\n"));
+    }
+
+    #[test]
+    fn denies_any_lint_sees_deny_and_forbid_inner_attributes_only() {
+        assert!(denies_any_lint("#![deny(missing_docs)]\nfn f() {}"));
+        assert!(denies_any_lint("#![forbid(unsafe_code)]"));
+        assert!(
+            denies_any_lint("#![cfg_attr(test, deny(warnings))]"),
+            "conservative"
+        );
+        assert!(!denies_any_lint(
+            "#![warn(missing_docs)]\n#[deny(x)] fn f() {}"
+        ));
+        assert!(!denies_any_lint("fn f() {}"));
     }
 }

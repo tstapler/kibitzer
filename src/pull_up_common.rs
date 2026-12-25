@@ -213,6 +213,8 @@ struct RustMember<'a> {
     has_item_macros: bool,
     /// Names of every `macro_rules!` in the impl's file.
     file_macros: std::collections::HashSet<String>,
+    /// Names of items and imports in the impl's file that sit under a `#[cfg(..)]`.
+    file_cfg_names: std::collections::HashSet<String>,
 }
 
 /// Per-file AST facts, parsed once and only for files that declare a trait-impl method.
@@ -349,6 +351,7 @@ pub(crate) fn find_rust_trait_candidates(model: &ArchModel) -> Vec<ArchFinding> 
                         child_mods: file.child_mods.get(&f.module).cloned().unwrap_or_default(),
                         has_item_macros: file.item_macro_modules.contains(&f.module),
                         file_macros: file.macros.iter().map(|d| d.name.clone()).collect(),
+                        file_cfg_names: file.cfg_item_names.clone(),
                         facts: f.clone(),
                     });
             }
@@ -458,6 +461,10 @@ struct TraitHome {
     has_item_macros: bool,
     /// Names of every `macro_rules!` in the trait's file.
     file_macros: std::collections::HashSet<String>,
+    /// Names of items and imports in the trait's file that sit under a `#[cfg(..)]`.
+    cfg_names: std::collections::HashSet<String>,
+    /// Each method's signature as the trait declares it, whitespace-free.
+    signatures: std::collections::BTreeMap<String, String>,
 }
 
 impl TraitHome {
@@ -504,6 +511,8 @@ impl TraitHome {
                 .collect(),
             has_item_macros: f.item_macro_modules.contains(&t.module),
             file_macros: f.macros.iter().map(|d| d.name.clone()).collect(),
+            cfg_names: f.cfg_item_names.clone(),
+            signatures: t.signatures.clone(),
         }
     }
 }
@@ -591,6 +600,8 @@ fn import_target(import: &str) -> &str {
 struct CrateFacts {
     edition: u32,
     denies_unused: bool,
+    /// The root denies or forbids some lint, so a lost `#[allow(..)]` may turn a warning fatal.
+    denies_lints: bool,
 }
 
 /// Whether `import`, written in the impl's module and in the trait's module, names one item: an
@@ -1270,6 +1281,7 @@ fn crate_facts(model: &ArchModel, root: &std::path::Path) -> CrateFacts {
     CrateFacts {
         edition: crate::pull_up_crate::manifest_edition(&model.repo_root, root),
         denies_unused: crate::pull_up_crate::denies_unused_imports(&source),
+        denies_lints: crate::pull_up_crate::denies_any_lint(&source),
     }
 }
 
@@ -1289,7 +1301,48 @@ fn group_is_pullable(
     cf: CrateFacts,
 ) -> bool {
     let first = &members[0];
-    if members.iter().any(|m| m.facts.cfgs != first.facts.cfgs) {
+    // Impls under a `#[cfg(..)]` (even one shared by all) move into an ungated trait.
+    if members.iter().any(|m| m.facts.cfgs != first.facts.cfgs) || !first.facts.cfgs.is_empty() {
+        return false;
+    }
+    if members.iter().any(|m| {
+        m.facts
+            .body_mentions
+            .iter()
+            .any(|n| m.file_cfg_names.contains(n) || trait_home.cfg_names.contains(n))
+    }) {
+        return false;
+    }
+    // A moved body takes the trait's parameter names and generics, and loses the impl's lint
+    // attributes and its own line, file and type-name context.
+    let declared = trait_home.signatures.get(&first.sym.name);
+    let written: String = first
+        .facts
+        .signature
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect();
+    let agrees = |d: &String| {
+        d.strip_prefix(&written)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with("where"))
+    };
+    if !declared.is_some_and(agrees) {
+        return false;
+    }
+    if cf.denies_lints && members.iter().any(|m| m.facts.allows_lints) {
+        return false;
+    }
+    if first
+        .facts
+        .invoked_macros
+        .iter()
+        .any(|m| matches!(m.as_str(), "line" | "column" | "file" | "module_path"))
+        || first
+            .facts
+            .body_mentions
+            .iter()
+            .any(|n| matches!(n.as_str(), "type_name_of_val" | "type_name"))
+    {
         return false;
     }
     let tags: Vec<Option<String>> = members

@@ -49,6 +49,8 @@ pub(crate) struct MethodFacts {
     pub mentions: HashSet<String>,
     /// The identifier-like leaves of the body alone.
     pub body_mentions: HashSet<String>,
+    /// The impl, its method, or an enclosing inline module carries `#[allow(..)]`/`#[expect(..)]`.
+    pub allows_lints: bool,
     /// Sorted, whitespace-free `#[cfg(..)]` attributes on the method, its impl and its modules.
     pub cfgs: String,
     /// Inline `mod` nesting of the impl.
@@ -77,6 +79,8 @@ pub(crate) struct TraitFacts {
     /// Required methods taking `self` by value with nothing guaranteeing `Self: Sized`; a
     /// default body for one does not compile.
     pub by_value_self: BTreeSet<String>,
+    /// Whitespace-free signature of each method, as the trait declares it.
+    pub signatures: BTreeMap<String, String>,
 }
 
 /// A `macro_rules!` definition: textual scope starts at `offset`.
@@ -122,6 +126,9 @@ pub(crate) struct FileFacts {
     /// Per module, names that shadow prelude items (see `MethodFacts::prelude_bindings`).
     pub bindings: HashMap<Vec<String>, BTreeMap<String, String>>,
     pub generated: bool,
+    /// Names of module-level items and imports written under a `#[cfg(..)]` attribute: a body that
+    /// names one resolves only in builds where the gate holds.
+    pub cfg_item_names: HashSet<String>,
 }
 
 pub(crate) fn analyse(source: &str) -> Option<FileFacts> {
@@ -131,13 +138,13 @@ pub(crate) fn analyse(source: &str) -> Option<FileFacts> {
         ..FileFacts::default()
     };
     let mut path = Vec::new();
-    walk_items(
-        &tree,
-        tree.root_node(),
-        source,
-        (&mut path, &[]),
-        &mut facts,
-    );
+    let root = tree.root_node();
+    let root_marks: Vec<String> = if has_inner_allow(root, source) {
+        vec![ALLOW_MARK.to_string()]
+    } else {
+        Vec::new()
+    };
+    walk_items(&tree, root, source, (&mut path, &root_marks), &mut facts);
     let imports = std::mem::take(&mut facts.imports);
     for m in facts.methods.values_mut() {
         m.module_imports = imports.get(&m.module).cloned().unwrap_or_default();
@@ -149,6 +156,48 @@ pub(crate) fn analyse(source: &str) -> Option<FileFacts> {
 
 fn text<'a>(n: Node, src: &'a str) -> &'a str {
     &src[n.start_byte()..n.end_byte()]
+}
+
+/// Marker carried in the inherited `cfgs` list when an enclosing module allows lints.
+const ALLOW_MARK: &str = "#allow";
+
+fn is_allow_attr(t: &str) -> bool {
+    let t: String = t.split_whitespace().collect();
+    t.starts_with("#[allow(")
+        || t.starts_with("#![allow(")
+        || t.starts_with("#[expect(")
+        || t.starts_with("#![expect(")
+        || t.contains("allow(") && t.starts_with("#[cfg_attr(")
+}
+
+/// An `#[allow(..)]`/`#[expect(..)]` directly above `node`.
+fn allow_attr_above(node: Node, src: &str) -> bool {
+    let mut prev = node.prev_named_sibling();
+    while let Some(p) = prev {
+        match RustKind::of(p) {
+            RustKind::AttributeItem if is_allow_attr(text(p, src)) => return true,
+            RustKind::AttributeItem | RustKind::LineComment | RustKind::BlockComment => {}
+            _ => return false,
+        }
+        prev = p.prev_named_sibling();
+    }
+    false
+}
+
+/// A `#![allow(..)]` among the inner attributes of a module body or file.
+fn has_inner_allow(body: Node, src: &str) -> bool {
+    let mut cur = body.walk();
+    body.named_children(&mut cur)
+        .any(|c| RustKind::of(c) == RustKind::InnerAttributeItem && is_allow_attr(text(c, src)))
+}
+
+/// Remember `name` as written under a `#[cfg(..)]`.
+fn note_cfg_item(node: Node, src: &str, name: &str, out: &mut FileFacts) {
+    let mut cfgs = Vec::new();
+    cfg_attrs_above(node, src, &mut cfgs);
+    if !cfgs.is_empty() {
+        out.cfg_item_names.insert(name.to_string());
+    }
 }
 
 /// `scope` is the inline-module path and the `#[cfg(..)]` attributes of the enclosing modules.
@@ -170,6 +219,14 @@ fn walk_items(
                 let mut cfgs = mod_cfgs.to_vec();
                 cfg_attrs_above(child, src, &mut cfgs);
                 cfgs.retain(|c| !is_plain_feature_cfg(c));
+                note_cfg_item(child, src, text(name, src), out);
+                let allows = allow_attr_above(child, src)
+                    || child
+                        .child_by_field_name("body")
+                        .is_some_and(|b| has_inner_allow(b, src));
+                if allows && !cfgs.iter().any(|c| c == ALLOW_MARK) {
+                    cfgs.push(ALLOW_MARK.to_string());
+                }
                 bind_item(out, path, text(name, src));
                 out.child_mods
                     .entry(path.clone())
@@ -181,6 +238,7 @@ fn walk_items(
                     walk_items(_tree, body, src, (&mut *path, &cfgs), out);
                     path.pop();
                 } else {
+                    cfgs.retain(|c| c != ALLOW_MARK);
                     cfgs.sort();
                     out.mod_decls
                         .insert(text(name, src).to_string(), cfgs.join(","));
@@ -202,6 +260,7 @@ fn walk_items(
                         }
                         if name != "*" && name != "_" {
                             note_restricted_item(child, src, path, name, out);
+                            note_cfg_item(child, src, name, out);
                         }
                     }
                     let is_pub = {
@@ -233,6 +292,7 @@ fn walk_items(
                     let facts = trait_facts(child, src, path.clone());
                     bind_item(out, path, &name);
                     note_restricted_item(child, src, path, &name, out);
+                    note_cfg_item(child, src, &name, out);
                     match out.traits.entry(name) {
                         std::collections::hash_map::Entry::Vacant(v) => {
                             v.insert(facts);
@@ -241,6 +301,7 @@ fn walk_items(
                             let t = o.get_mut();
                             t.methods.extend(facts.methods);
                             t.by_value_self.extend(facts.by_value_self);
+                            t.signatures.extend(facts.signatures);
                             t.associated_types.extend(facts.associated_types);
                         }
                     }
@@ -252,10 +313,12 @@ fn walk_items(
                 if let Some(name) = child.child_by_field_name("name") {
                     bind_item(out, path, text(name, src));
                     note_restricted_item(child, src, path, text(name, src), out);
+                    note_cfg_item(child, src, text(name, src), out);
                 }
             }
             RustKind::MacroDefinition => {
                 if let Some(name) = child.child_by_field_name("name") {
+                    note_cfg_item(child, src, text(name, src), out);
                     out.macros.push(MacroDef {
                         name: text(name, src).to_string(),
                         module: path.clone(),
@@ -272,6 +335,7 @@ fn walk_items(
                 if let Some(name) = child.child_by_field_name("name") {
                     bind_item(out, path, text(name, src));
                     note_restricted_item(child, src, path, text(name, src), out);
+                    note_cfg_item(child, src, text(name, src), out);
                     if RustKind::of(child) == RustKind::EnumItem {
                         out.enums
                             .entry(text(name, src).to_string())
@@ -558,6 +622,17 @@ fn trait_facts(item: Node, src: &str, module: Vec<String>) -> TraitFacts {
                 {
                     facts.by_value_self.insert(name.clone());
                 }
+                let sig_end = m
+                    .child_by_field_name("body")
+                    .map_or(m.end_byte(), |b| b.start_byte());
+                facts.signatures.insert(
+                    name.clone(),
+                    compact(
+                        src[m.start_byte()..sig_end]
+                            .trim_end()
+                            .trim_end_matches(';'),
+                    ),
+                );
                 facts.methods.insert(name);
             }
             _ => {}
@@ -640,7 +715,12 @@ fn impl_facts(
         return;
     };
     let generics = impl_generic_names(impl_item, src);
-    let mut impl_cfgs = mod_cfgs.to_vec();
+    let mut impl_cfgs: Vec<String> = mod_cfgs
+        .iter()
+        .filter(|c| *c != ALLOW_MARK)
+        .cloned()
+        .collect();
+    let impl_allows = mod_cfgs.iter().any(|c| c == ALLOW_MARK) || allow_attr_above(impl_item, src);
     cfg_attrs_above(impl_item, src, &mut impl_cfgs);
     let mut cur = body.walk();
     for m in body.named_children(&mut cur) {
@@ -655,7 +735,8 @@ fn impl_facts(
         let mut cfgs = impl_cfgs.clone();
         cfg_attrs_above(m, src, &mut cfgs);
         cfgs.sort();
-        let facts = method_facts(m, block, src, &generics, cfgs.join(","), path.to_vec());
+        let mut facts = method_facts(m, block, src, &generics, cfgs.join(","), path.to_vec());
+        facts.allows_lints = impl_allows || allow_attr_above(m, src);
         out.methods.insert(
             (text(name, src).to_string(), m.start_position().row + 1),
             facts,
@@ -1138,6 +1219,18 @@ fn method_facts(
                 }
             }
             RustKind::TokenTree => {
+                for name in format_captures(n, src) {
+                    mentions.insert(name.clone());
+                    body_mentions.insert(name.clone());
+                    if name == "self" {
+                        names_self = true;
+                    } else if is_all_caps(&name) && !fn_generics.contains(&name) {
+                        names_constant = true;
+                        uses_impl_generic |= impl_generics.contains(&name);
+                    } else if !locals.contains(&name) && !KEYWORDS.contains(&name.as_str()) {
+                        names_free_item = true;
+                    }
+                }
                 token_tree_names(n, src, &locals, &fn_generics, &mut names_free_item);
                 token_tree_members(n, src, &mut called_methods, &mut members_used);
                 token_tree_macros(n, src, &mut invoked_macros);
@@ -1176,6 +1269,7 @@ fn method_facts(
         prelude_bindings: BTreeMap::new(),
         mentions,
         body_mentions,
+        allows_lints: false,
         cfgs,
         module,
     }
@@ -1296,6 +1390,127 @@ fn token_tree_crate_paths(tt: Node, src: &str, into: &mut BTreeSet<String>) {
     }
 }
 
+/// Macros whose first string literal is a format string that can capture names inline.
+const FORMAT_MACROS: &[&str] = &[
+    "format",
+    "print",
+    "println",
+    "eprint",
+    "eprintln",
+    "write",
+    "writeln",
+    "panic",
+    "assert",
+    "assert_eq",
+    "assert_ne",
+    "debug_assert",
+    "debug_assert_eq",
+    "debug_assert_ne",
+    "unreachable",
+    "todo",
+    "unimplemented",
+    "format_args",
+    "log",
+    "trace",
+    "debug",
+    "info",
+    "warn",
+    "error",
+    "event",
+    "span",
+    "trace_span",
+    "debug_span",
+    "info_span",
+    "warn_span",
+    "error_span",
+    "bail",
+    "anyhow",
+    "ensure",
+];
+
+/// The name of the macro whose argument tokens `tt` are (`println` for `println!(..)`, also when
+/// nested in another macro's tokens).
+fn macro_name_of(tt: Node, src: &str) -> Option<String> {
+    let parent = tt.parent()?;
+    let mac = if RustKind::of(parent) == RustKind::MacroInvocation {
+        parent.child_by_field_name("macro")?
+    } else {
+        let bang = tt.prev_sibling().filter(|b| text(*b, src) == "!")?;
+        bang.prev_sibling()?
+    };
+    let t = text(mac, src);
+    Some(t.rsplit("::").next().unwrap_or(t).to_string())
+}
+
+/// Names a format macro's string literals capture inline (`"{LIM}"`, `"{m:>W$}"`, `"{self:?}"`).
+/// Positional `{0}`/`{}` and `name = value` arguments capture nothing.
+fn format_captures(tt: Node, src: &str) -> BTreeSet<String> {
+    let mut names = BTreeSet::new();
+    if !macro_name_of(tt, src).is_some_and(|m| FORMAT_MACROS.contains(&m.as_str())) {
+        return names;
+    }
+    let mut cur = tt.walk();
+    let kids: Vec<Node> = tt.children(&mut cur).collect();
+    for k in &kids {
+        if matches!(
+            RustKind::of(*k),
+            RustKind::StringLiteral | RustKind::RawStringLiteral
+        ) {
+            format_string_captures(text(*k, src), &mut names);
+        }
+    }
+    for (i, k) in kids.iter().enumerate() {
+        if kids.get(i + 1).map(|n| text(*n, src)) == Some("=") {
+            names.remove(text(*k, src));
+        }
+    }
+    names
+}
+
+fn is_plain_ident(s: &str) -> bool {
+    s.starts_with(|c: char| c.is_alphabetic() || c == '_')
+        && s.chars().all(|c| c.is_alphanumeric() || c == '_')
+}
+
+/// The identifiers a format string's `{..}` placeholders capture: the argument before `:`, and any
+/// `name$` width or precision in the spec; `{{` and `}}` are escapes.
+fn format_string_captures(lit: &str, into: &mut BTreeSet<String>) {
+    let chars: Vec<char> = lit.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        match chars[i] {
+            '{' if chars.get(i + 1) == Some(&'{') => i += 2,
+            '}' if chars.get(i + 1) == Some(&'}') => i += 2,
+            '{' => {
+                let Some(len) = chars[i + 1..].iter().position(|c| *c == '}') else {
+                    break;
+                };
+                let inner: String = chars[i + 1..i + 1 + len].iter().collect();
+                let (arg, spec) = inner.split_once(':').unwrap_or((inner.as_str(), ""));
+                if is_plain_ident(arg.trim()) {
+                    into.insert(arg.trim().to_string());
+                }
+                let spec_chars: Vec<char> = spec.chars().collect();
+                for (j, c) in spec_chars.iter().enumerate() {
+                    if *c != '$' {
+                        continue;
+                    }
+                    let start = spec_chars[..j]
+                        .iter()
+                        .rposition(|c| !(c.is_alphanumeric() || *c == '_'))
+                        .map_or(0, |p| p + 1);
+                    let name: String = spec_chars[start..j].iter().collect();
+                    if is_plain_ident(&name) {
+                        into.insert(name);
+                    }
+                }
+                i += len + 2;
+            }
+            _ => i += 1,
+        }
+    }
+}
+
 /// Macro arguments are bare tokens: `name (..)` is a call, `a :: b` a path.
 fn token_tree_names(
     tt: Node,
@@ -1307,6 +1522,10 @@ fn token_tree_names(
     let mut cur = tt.walk();
     let kids: Vec<Node> = tt.children(&mut cur).collect();
     for (i, k) in kids.iter().enumerate() {
+        // `super::h()` names the module above the one it is written in, in a macro as anywhere.
+        if text(*k, src) == "super" && kids.get(i + 1).map(|n| text(*n, src)) == Some("::") {
+            *free = true;
+        }
         if RustKind::of(*k) != RustKind::Identifier {
             continue;
         }
@@ -1522,5 +1741,111 @@ mod tests {
         let m = only_method(&f);
         assert!(m.body_mentions.contains("u8"));
         assert!(m.mentions.contains("u32"), "signature primitives too");
+    }
+
+    fn captured(lit: &str) -> Vec<String> {
+        let mut out = BTreeSet::new();
+        format_string_captures(lit, &mut out);
+        out.into_iter().collect()
+    }
+
+    #[test]
+    fn format_strings_capture_arguments_and_width_names_only() {
+        assert_eq!(captured(r#""over {LIM}""#), ["LIM"]);
+        assert_eq!(captured(r#""{a} {b:?} {c:#x}""#), ["a", "b", "c"]);
+        assert_eq!(captured(r#""{m:>W$}""#), ["W", "m"]);
+        assert_eq!(captured(r#""{m:>width$.prec$}""#), ["m", "prec", "width"]);
+        assert_eq!(captured(r#""{self:?}""#), ["self"]);
+        assert_eq!(captured(r#""{x:>1$}""#), ["x"]);
+        assert_eq!(
+            captured(r#""{0} {} {:?} {:5} {:>1$}""#),
+            Vec::<String>::new()
+        );
+        assert_eq!(captured(r#""{{LIM}} {{{tag}}}""#), ["tag"]);
+        assert_eq!(captured(r#""{ a }""#), ["a"]);
+        assert_eq!(captured(r#""unclosed {tag""#), Vec::<String>::new());
+    }
+
+    #[test]
+    fn captures_flow_into_the_guards_per_macro() {
+        let body = |stmt: &str| {
+            format!(
+                "impl T for A {{\n    fn m(&self, p: u32) -> String {{\n        let m = 1u32;\n        {stmt}\n        m.to_string()\n    }}\n}}\n"
+            )
+        };
+        let f = |stmt: &str| {
+            let f = facts(&body(stmt));
+            let m = only_method(&f);
+            (m.names_constant, m.names_free_item, m.names_self)
+        };
+        assert_eq!(f("assert!(m > 0, \"{LIM}\");"), (true, false, false));
+        assert_eq!(f("let _s = format!(\"{tag}\");"), (false, true, false));
+        assert_eq!(f("let _s = format!(\"{self:?}\");"), (false, false, true));
+        assert_eq!(f("let _s = format!(\"{m}{p}\");"), (false, false, false));
+        assert_eq!(
+            f("let _s = format!(\"{tag}\", tag = m);"),
+            (false, false, false)
+        );
+        assert_eq!(f("let _s = std::format!(\"{tag}\");"), (false, true, false));
+        assert_eq!(f("let _s = vec![\"{LIM}\"];"), (false, false, false));
+        assert_eq!(
+            f("let _s = vec![format!(\"{tag}\")];"),
+            (false, true, false)
+        );
+        let generic = facts(
+            "impl<const N: usize> T for A {\n    fn m(&self) -> String {\n        let m = 1u32;\n        let _s = format!(\"{N}\");\n        m.to_string()\n    }\n}\n",
+        );
+        assert!(only_method(&generic).uses_impl_generic);
+    }
+
+    #[test]
+    fn super_in_a_macro_argument_is_a_free_path() {
+        let f = |arg: &str| {
+            let f = facts(&format!(
+                "impl T for A {{\n    fn m(&self) -> String {{\n        let v = vec![{arg}];\n        v.len().to_string()\n    }}\n}}\n"
+            ));
+            only_method(&f).names_free_item
+        };
+        assert!(f("super::h(1)"));
+        assert!(f("1, super::K"));
+        assert!(!f("1u32"));
+        assert!(!f("std::cmp::max(1, 2)"));
+    }
+
+    #[test]
+    fn records_cfg_gated_names_allows_and_trait_signatures() {
+        let f = facts(
+            "#[cfg(feature = \"f\")]\nfn helper() {}\n#[cfg(unix)]\nuse std::os::unix::Foo;\nfn plain() {}\n#[cfg(test)]\nfn t() {}\npub trait Tr {\n    fn go(&self, count: u32) -> String where Self: Sized;\n}\n#[allow(dead_code)]\nimpl Tr for A {\n    fn go(&self, n: u32) -> String { String::new() }\n}\nimpl Tr for B {\n    #[expect(unused)]\n    fn go(&self, n: u32) -> String { String::new() }\n}\nimpl Tr for C {\n    fn go(&self, n: u32) -> String { String::new() }\n}\n",
+        );
+        assert!(f.cfg_item_names.contains("helper"));
+        assert!(f.cfg_item_names.contains("Foo"));
+        assert!(!f.cfg_item_names.contains("plain"));
+        assert!(!f.cfg_item_names.contains("t"), "cfg(test) is not a gate");
+        assert_eq!(
+            f.traits["Tr"].signatures["go"],
+            "fngo(&self,count:u32)->Stringwhere".to_string() + "Self:Sized"
+        );
+        let mut allows: Vec<bool> = f.methods.values().map(|m| m.allows_lints).collect();
+        allows.sort();
+        assert_eq!(allows, [false, true, true]);
+    }
+
+    #[test]
+    fn module_level_allows_reach_the_methods_below() {
+        let f = facts(
+            "#[allow(unused)]\nmod a {\n    impl T for A {\n        fn m(&self) -> u8 { 1 }\n    }\n}\nmod b {\n    #![allow(dead_code)]\n    impl T for B {\n        fn m(&self) -> u8 { 1 }\n    }\n}\nmod c {\n    impl T for C {\n        fn m(&self) -> u8 { 1 }\n    }\n}\n",
+        );
+        let mut by_mod: Vec<(String, bool)> = f
+            .methods
+            .values()
+            .map(|m| (m.module.join("::"), m.allows_lints))
+            .collect();
+        by_mod.sort();
+        assert_eq!(
+            by_mod,
+            [("a".into(), true), ("b".into(), true), ("c".into(), false)]
+        );
+        let root = facts("#![allow(unused)]\nimpl T for A {\n    fn m(&self) -> u8 { 1 }\n}\n");
+        assert!(only_method(&root).allows_lints);
     }
 }
