@@ -204,6 +204,13 @@ package set and can print an empty set. Not covered, and not widened by PR #248:
 
 Treat an empty result as "skip" only when the diff cannot touch any of these.
 
+Oracles (re-run in round 5 with `scripts/affected-go-oracle.py` and `scripts/affected-cargo-oracle.py`, debug build of
+the round-5 head): the `go list` reverse-closure oracle found 0 packages missing on cobra, gin, chi, zap, testify and
+logrus (same sample sizes as below); the `cargo metadata --no-deps` oracle on ripgrep `3fce3b5`, last 60 non-merge commits:
+46 touch Rust files, 22 print `__ALL__`, 24 are compared, 21 equal and 3 (`e7b0f89`, `f55548b`, `068a63e`) differ only
+by `fuzz` (kibitzer lists it, the workspace does not), 0 oracle-only crates. The "before" counts in the next list were
+measured in round 4 and not re-run.
+
 Changed in the round-4 fixes (PR #248):
 
 - A `testdata/` edit used to print an empty set (and `__ALL__` on `master`). It now names the package in the

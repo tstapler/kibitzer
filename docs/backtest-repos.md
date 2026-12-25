@@ -248,6 +248,23 @@ the new output, which also lists the `_examples/` packages `go list` skips). The
 byte-identical to `32924b8` on all 60 commits, so the earlier `cargo metadata` oracle result (24 non-bail-out
 commits matched, `fuzz` the only difference) is unchanged; the oracle itself was not re-run.
 
+Round 5 (head `f1d273d`, plus a merge of `master` `4ef8123`+), compared per commit (stdout and exit code) against
+`fe981c9` (round 4) and `32924b8` (round 3); kibitzer and ripgrep also against `5ad00f6` and `master` `2b5751d`:
+
+| Repo | Commits | `__ALL__` (`32924b8` / `fe981c9` / new) | New differs from `fe981c9` | `32924b8` differs from new |
+|---|---|---|---|---|
+| kibitzer (`2fccb27`) | 40 | 1 / 1 / 1 | 0 | 0 |
+| `BurntSushi/ripgrep` (`3fce3b5`) | 60 | 22 / 22 / 22 | 0 | 0 |
+| `docker/cli` (`--depth 45` clone) | 40 | 10 / 10 / 10 | 0 | 0 |
+| `go-git/go-git` (`--depth 45` clone) | 40 | 5 / 5 / 5 | 0 | 33 (new output is a superset in all 33: xtest edges, round 4) |
+| `tstapler/stapler-squad` | 12 | 1 / 1 / 1 | 0 | 0 |
+
+A second pass of the final head (after the testdata scoping change) matched the first pass on all 39 kibitzer
+commits both passes share (the repo's `master` advanced by one commit between passes), ripgrep (60),
+`docker/cli` (40), stapler-squad (12) and go-git (38 of the 40 reached). No `__ALL__` count rose and no output
+shrank. A 30,000-file `.txt` change in a one-package Go module (debug build, loaded machine): `master` 43 s user,
+`fe981c9` 113-122 s user (`--lang go` / auto), round-5 head 1.2-1.3 s user, after the bail-out globs were compiled once.
+
 Every difference is one of the earlier explained ones, so the round-2 changes did not move any corpus
 output: kibitzer `7f6208e` (fixture `go.mod` no longer fires the glob); ripgrep `fuzz` in the 3 commits
 (standalone crate), and the `cargo metadata --no-deps` reverse-closure oracle over the 46 Rust-touching
