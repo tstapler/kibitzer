@@ -42,6 +42,9 @@ pub(crate) struct Manifest {
     /// Repo-relative files this crate's sources pull in from outside its directory (`#[path]`,
     /// `include!`, `include_str!`, ...), with the same dir-wide flag; filled by `load_crates`.
     pub source_refs: Vec<(PathBuf, bool)>,
+    /// A source pulls in a file by a path no literal gives (`include_str!($p)`): any non-Rust
+    /// change outside the crate directory may be one of its inputs.
+    pub opaque_includes: bool,
 }
 
 impl Manifest {
@@ -485,24 +488,19 @@ fn cargo_manifest_dirs(repo_root: &Path) -> Vec<PathBuf> {
     let listed = crate::git_cmd::bounded_output(cmd, crate::git_cmd::ARCHIVE_TIMEOUT)
         .filter(|o| o.status.success());
     let mut rels: Vec<PathBuf> = match listed {
-        Some(o) => String::from_utf8_lossy(&o.stdout)
-            .split('\0')
+        Some(o) => o
+            .stdout
+            .split(|b| *b == 0)
             .filter(|s| !s.is_empty())
-            .map(PathBuf::from)
+            .map(crate::affected::path_from_bytes)
             .collect(),
         None => {
             let mut out = Vec::new();
-            walk_manifests(repo_root, Path::new(""), &mut out);
+            walk_files(repo_root, Path::new(""), is_manifest, &mut out);
             out
         }
     };
-    rels.retain(|rel| {
-        !rel.components().any(|c| {
-            c.as_os_str()
-                .to_str()
-                .is_some_and(|n| matches!(n, ".git" | "target" | "node_modules"))
-        })
-    });
+    rels.retain(|rel| !in_never_project_dir(rel));
     rels.sort();
     rels.dedup();
     rels.into_iter()
@@ -510,21 +508,39 @@ fn cargo_manifest_dirs(repo_root: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-fn walk_manifests(root: &Path, rel: &Path, out: &mut Vec<PathBuf>) {
+/// Repo-relative directories of `crates`.
+pub(crate) fn crate_dirs(crates: &[CrateDir]) -> Vec<PathBuf> {
+    crates.iter().map(|c| c.dir.clone()).collect()
+}
+
+/// Directory names that never hold a project (or its sources) the analysis should see.
+const NEVER_PROJECT_DIRS: [&str; 3] = [".git", "target", "node_modules"];
+
+/// Whether any component of `path` is a [`NEVER_PROJECT_DIRS`] name.
+fn in_never_project_dir(path: &Path) -> bool {
+    path.components().any(|c| {
+        c.as_os_str()
+            .to_str()
+            .is_some_and(|n| NEVER_PROJECT_DIRS.contains(&n))
+    })
+}
+
+/// Files under `root/rel` accepted by `want` (repo-relative), skipping [`NEVER_PROJECT_DIRS`]:
+/// the fallback when git cannot list files.
+fn walk_files(root: &Path, rel: &Path, want: fn(&Path) -> bool, out: &mut Vec<PathBuf>) {
     let Ok(entries) = std::fs::read_dir(root.join(rel)) else {
         return;
     };
     for entry in entries.flatten() {
-        let name = entry.file_name();
-        let child = rel.join(&name);
+        let child = rel.join(entry.file_name());
         let Ok(kind) = entry.file_type() else {
             continue;
         };
         if kind.is_dir() {
-            if !matches!(name.to_str(), Some(".git" | "target" | "node_modules")) {
-                walk_manifests(root, &child, out);
+            if !in_never_project_dir(Path::new(&entry.file_name())) {
+                walk_files(root, &child, want, out);
             }
-        } else if name == "Cargo.toml" {
+        } else if want(&child) {
             out.push(child);
         }
     }
@@ -570,7 +586,9 @@ fn collect_source_refs(repo_root: &Path, crates: &mut [CrateDir]) {
         };
         let text = String::from_utf8_lossy(&bytes);
         let file_dir = rel.parent().unwrap_or(Path::new("")).to_path_buf();
-        for (lit, wide) in escaping_literals(&text) {
+        let refs = crate::affected_rust_refs::scan(&text);
+        crates[idx].manifest.opaque_includes |= refs.opaque;
+        for (lit, wide) in refs.literals {
             for base in [&file_dir, &crates[idx].dir.clone()] {
                 let target = join_normalized(base, lit.trim_start_matches('/'));
                 if !target.starts_with(&crates[idx].dir) {
@@ -587,6 +605,7 @@ fn rust_files_with_refs(repo_root: &Path) -> Vec<PathBuf> {
     let mut cmd = crate::git_cmd::git_command(repo_root);
     cmd.args([
         "grep",
+        "--no-color",
         "-l",
         "-z",
         // `-a`: a `.gitattributes` `-diff`/`binary` rule must not make grep skip a Rust source.
@@ -594,7 +613,9 @@ fn rust_files_with_refs(repo_root: &Path) -> Vec<PathBuf> {
         "--untracked",
         "-E",
         "-e",
-        "include(_str|_bytes)?[[:space:]]*!|path[[:space:]]*=[[:space:]]*\"[^\"]*\\.\\.",
+        // Permissive on purpose (git grep is line-based): the names alone, then the tokenizer
+        // in `affected_rust_refs` decides.
+        "include(_str|_bytes)?([^[:alnum:]_]|$)|(^|[^[:alnum:]_])path([^[:alnum:]_]|$)",
         "--",
         "*.rs",
     ]);
@@ -609,102 +630,10 @@ fn rust_files_with_refs(repo_root: &Path) -> Vec<PathBuf> {
             .collect(),
         None => {
             let mut all = Vec::new();
-            walk_rs(repo_root, Path::new(""), &mut all);
+            walk_files(repo_root, Path::new(""), is_rust_source, &mut all);
             all
         }
     }
-}
-
-fn walk_rs(root: &Path, rel: &Path, out: &mut Vec<PathBuf>) {
-    let Ok(entries) = std::fs::read_dir(root.join(rel)) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let child = rel.join(entry.file_name());
-        let Ok(kind) = entry.file_type() else {
-            continue;
-        };
-        if kind.is_dir() {
-            if !matches!(
-                entry.file_name().to_str(),
-                Some(".git" | "target" | "node_modules")
-            ) {
-                walk_rs(root, &child, out);
-            }
-        } else if is_rust_source(&child) {
-            out.push(child);
-        }
-    }
-}
-
-/// The text of a macro invocation's delimited argument list, from its opening delimiter to the
-/// matching close (nesting counted, strings not parsed). Without a balanced close it is a bounded
-/// window, so an odd macro is still scanned instead of skipped.
-fn macro_args(after_bang: &str) -> &str {
-    const WINDOW: usize = 400;
-    let mut depth = 0usize;
-    for (i, c) in after_bang.char_indices() {
-        match c {
-            '(' | '[' | '{' => depth += 1,
-            ')' | ']' | '}' => {
-                depth = depth.saturating_sub(1);
-                if depth == 0 {
-                    return &after_bang[..i];
-                }
-            }
-            _ => {}
-        }
-        if i >= WINDOW {
-            return &after_bang[..i];
-        }
-    }
-    after_bang
-}
-
-/// String literals containing a `..` component that an `include*!` macro or a `path = "..."`
-/// attribute names, with whether the reference is a module root (`path`, dir-wide) or one file.
-fn escaping_literals(text: &str) -> Vec<(String, bool)> {
-    let mut found = Vec::new();
-    for (idx, _) in text.match_indices("include") {
-        let tail = &text[idx..];
-        let name_end = tail
-            .find(|c: char| !(c.is_alphanumeric() || c == '_'))
-            .unwrap_or(tail.len());
-        if !matches!(
-            &tail[..name_end],
-            "include" | "include_str" | "include_bytes"
-        ) {
-            continue;
-        }
-        let Some(args) = tail[name_end..]
-            .trim_start()
-            .strip_prefix('!')
-            .map(str::trim_start)
-        else {
-            continue;
-        };
-        let literals = quoted_strings(macro_args(args));
-        // `concat!(env!("CARGO_MANIFEST_DIR"), "/..", "/shared/x.txt")` only forms the escaping
-        // path once its pieces are joined; keep the pieces too (over-approximates, never drops).
-        if literals.len() > 1 {
-            found.push((literals.concat(), false));
-        }
-        found.extend(literals.into_iter().map(|l| (l, false)));
-    }
-    for (idx, _) in text.match_indices("path") {
-        let before = text[..idx].chars().next_back();
-        if before.is_some_and(|c| c.is_alphanumeric() || c == '_') {
-            continue;
-        }
-        let tail = text[idx + 4..].trim_start();
-        if let Some(rest) = tail.strip_prefix('=')
-            && let Some(lit) = quoted_value(&format!("={}", rest.trim_start()))
-        {
-            found.push((lit, true));
-        }
-    }
-    found.retain(|(lit, _)| Path::new(lit).components().any(|c| c.as_os_str() == ".."));
-    found
 }
 
 /// Lexically resolves `.`/`..` so a `path = "../core"` dependency compares with a crate dir.
@@ -879,10 +808,15 @@ fn extra_owners<'a>(crates: &'a [CrateDir], path: &Path) -> Vec<&'a CrateDir> {
                 .target_paths
                 .iter()
                 .map(|(p, wide)| (join_normalized(&c.dir, p), *wide));
-            declared
-                .chain(c.manifest.source_refs.iter().cloned())
-                .filter(|(target, _)| !target.starts_with(&c.dir))
-                .any(|(target, wide)| path == target || (wide && owns_module_tree(&target, path)))
+            let opaque =
+                c.manifest.opaque_includes && !is_rust_source(path) && !path.starts_with(&c.dir);
+            opaque
+                || declared
+                    .chain(c.manifest.source_refs.iter().cloned())
+                    .filter(|(target, _)| !target.starts_with(&c.dir))
+                    .any(|(target, wide)| {
+                        path == target || (wide && owns_module_tree(&target, path))
+                    })
         })
         .collect()
 }
@@ -1057,13 +991,9 @@ pub(crate) fn removed_manifests(changed: &[ChangedFile]) -> Vec<PathBuf> {
 /// Whether the diff removes a `Cargo.toml` outside `target`/`node_modules`: a Rust project may
 /// have existed at `base` even if no crate survives in the working tree.
 pub(crate) fn removes_manifest(changed: &[ChangedFile]) -> bool {
-    removed_manifests(changed).iter().any(|p| {
-        !p.components().any(|c| {
-            c.as_os_str()
-                .to_str()
-                .is_some_and(|n| matches!(n, "target" | "node_modules"))
-        })
-    })
+    removed_manifests(changed)
+        .iter()
+        .any(|p| !in_never_project_dir(p))
 }
 
 /// Affected crate names among `crates`, or a bail-out when the diff cannot be narrowed.
@@ -1698,8 +1628,59 @@ mod tests {
             std::fs::write(dir.join(d).join("Cargo.toml"), "").unwrap();
         }
         let mut found = Vec::new();
-        walk_manifests(&dir, Path::new(""), &mut found);
+        walk_files(&dir, Path::new(""), is_manifest, &mut found);
         assert_eq!(found, vec![PathBuf::from("a/Cargo.toml")]);
+    }
+
+    #[test]
+    fn deleting_a_manifest_under_target_or_node_modules_is_not_a_removed_crate() {
+        let del = |p: &str| ChangedFile {
+            path: PathBuf::from(p),
+            status: ChangeStatus::Deleted,
+        };
+        assert!(removes_manifest(&[del("a/Cargo.toml")]));
+        assert!(!removes_manifest(&[del("target/x/Cargo.toml")]));
+        assert!(!removes_manifest(&[del("node_modules/y/Cargo.toml")]));
+        assert!(!removes_manifest(&[del("a/src/lib.rs")]));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_crate_in_a_non_utf8_directory_is_listed_not_dropped() {
+        use std::os::unix::ffi::OsStrExt as _;
+        let dir = crate::test_dir::TestDir::new("kibitzer-affected-rust-nonutf8-");
+        let odd = Path::new(std::ffi::OsStr::from_bytes(b"crate\xff"));
+        std::fs::create_dir_all(dir.join(odd)).unwrap();
+        std::fs::write(
+            dir.join(odd).join("Cargo.toml"),
+            "[package]\nname = \"odd\"\n",
+        )
+        .unwrap();
+        for args in [vec!["init", "-q"], vec!["add", "-f", "."]] {
+            assert!(
+                std::process::Command::new("git")
+                    .args(&args)
+                    .current_dir(&dir)
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+        }
+        assert_eq!(cargo_manifest_dirs(&dir), vec![odd.to_path_buf()]);
+    }
+
+    #[test]
+    fn a_header_looking_line_inside_a_multi_line_string_is_not_a_table() {
+        let m = parse_manifest(
+            "[package]\nname = \"a\"\ndescription = \"\"\"\n[dependencies]\nevil = \"1\"\n\"\"\"\nreadme = \'\'\'\n[workspace]\n\'\'\'\n[dependencies]\nb = { path = \"../b\" }\n",
+        );
+        assert_eq!(m.package.as_deref(), Some("a"));
+        assert!(!m.has_workspace);
+        assert!(
+            m.deps.contains("b") && !m.deps.contains("evil"),
+            "{:?}",
+            m.deps
+        );
     }
 
     #[test]
@@ -1814,52 +1795,6 @@ mod tests {
             ),
             Err(BailOutReason::UnattributableRustPath { .. })
         ));
-    }
-
-    #[test]
-    fn escaping_literals_find_path_and_include_references_with_dotdot() {
-        let src = "#[path = \"../../a/src/shared.rs\"]\nmod shared;\nconst D: &str = include_str!(\"../../a/data.txt\");\nconst E: &[u8] = include_bytes!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/../a/b.bin\"));\ninclude!(\"inner.rs\");\nlet file_path = \"../nope\";\n";
-        let got = escaping_literals(src);
-        assert!(
-            got.contains(&("../../a/src/shared.rs".to_string(), true)),
-            "{got:?}"
-        );
-        assert!(
-            got.contains(&("../../a/data.txt".to_string(), false)),
-            "{got:?}"
-        );
-        assert!(got.contains(&("/../a/b.bin".to_string(), false)), "{got:?}");
-        assert!(
-            !got.iter().any(|(l, _)| l == "inner.rs" || l == "../nope"),
-            "{got:?}"
-        );
-    }
-
-    #[test]
-    fn escaping_literals_see_a_spaced_bang_and_a_dotdot_split_across_concat_pieces() {
-        let spaced = escaping_literals("const D: &str = include_str ! (\"../x.txt\");");
-        assert!(
-            spaced.contains(&("../x.txt".to_string(), false)),
-            "{spaced:?}"
-        );
-        let split = escaping_literals(
-            "const D: &str = include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/..\", \"/shared/x.txt\"));",
-        );
-        assert!(
-            split.contains(&("CARGO_MANIFEST_DIR/../shared/x.txt".to_string(), false)),
-            "{split:?}"
-        );
-        // Literals after the macro's closing paren are not part of it.
-        let after = escaping_literals("include_str!(\"a.txt\"); let p = \"../nope\";");
-        assert!(after.is_empty(), "{after:?}");
-    }
-
-    #[test]
-    fn macro_args_stop_at_the_matching_close_and_tolerate_an_unclosed_call() {
-        assert_eq!(macro_args("(a, (b), c) tail"), "(a, (b), c");
-        assert_eq!(macro_args("(never closed"), "(never closed");
-        let long = format!("({}", "x".repeat(2000));
-        assert!(macro_args(&long).len() < 500);
     }
 
     #[test]

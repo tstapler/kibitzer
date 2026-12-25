@@ -2,6 +2,7 @@ mod accepted_findings;
 mod affected;
 mod affected_lang;
 mod affected_rust;
+mod affected_rust_refs;
 mod api_compat;
 mod arch_assemble;
 mod arch_diagram;

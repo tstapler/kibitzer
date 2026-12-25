@@ -101,6 +101,11 @@ pub enum BailOutReason {
     SparseCheckout {
         path: PathBuf,
     },
+    /// A Go file or module manifest under `testdata/` that no Go package sits above and no Rust
+    /// crate directory holds: it may be a standalone fixture module someone tests by hand.
+    UnownedTestdata {
+        path: PathBuf,
+    },
 }
 
 impl std::fmt::Display for BailOutReason {
@@ -168,6 +173,13 @@ impl std::fmt::Display for BailOutReason {
                     path.display()
                 )
             }
+            BailOutReason::UnownedTestdata { path } => {
+                write!(
+                    f,
+                    "{} is Go under testdata/ with no package above it, so what tests it is unknown",
+                    path.display()
+                )
+            }
             BailOutReason::SparseCheckout { path } => {
                 write!(
                     f,
@@ -203,10 +215,28 @@ pub enum AffectedResult {
 /// module has all three shapes), so this stays a thin wrapper rather than baking in one
 /// call site's error-handling policy.
 fn run_git(repo_root: &Path, args: &[&str]) -> Result<std::process::Output> {
-    crate::git_cmd::git_command(repo_root)
-        .args(args)
-        .output()
-        .with_context(|| format!("failed to run git {}", args.join(" ")))
+    let mut cmd = crate::git_cmd::git_command(repo_root);
+    cmd.args(args);
+    let timeout = git_timeout();
+    crate::git_cmd::bounded_output(cmd, timeout).with_context(|| {
+        format!(
+            "git {} failed to start or ran longer than {}s",
+            args.join(" "),
+            timeout.as_secs()
+        )
+    })
+}
+
+/// Longest any one `git` call of `affected` may run: a hung git must not hang CI, and a mass
+/// change (tens of thousands of files) still diffs well inside this.
+const GIT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// [`GIT_TIMEOUT`], or `KIBITZER_GIT_TIMEOUT_SECS` when set (test hook for a hung-git run).
+fn git_timeout() -> std::time::Duration {
+    std::env::var("KIBITZER_GIT_TIMEOUT_SECS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .map_or(GIT_TIMEOUT, std::time::Duration::from_secs)
 }
 
 /// Whether `path` has a `.go` extension — the Go-only v1 scope's single-path check, used
@@ -246,6 +276,9 @@ fn repo_toplevel(repo_root: &Path) -> Result<PathBuf> {
 /// unresolvable `base` (typo, unfetched branch) is a **hard error**, not a bail-out —
 /// see `plan.md` Story 1.1.1's reconciled exit contract.
 pub fn resolve_base_sha(repo_root: &Path, base: &str) -> Result<String> {
+    if base.trim().is_empty() {
+        bail!("--base must name a ref, branch or commit, got an empty string");
+    }
     let output = run_git(repo_root, &["rev-parse", base])?;
     if !output.status.success() {
         bail!(
@@ -430,14 +463,25 @@ pub fn diff_changed_files(repo_root: &Path, base_sha: &str) -> Result<Option<Vec
 /// A tracked Go/Rust source or manifest that a sparse checkout (`skip-worktree`) leaves out of the
 /// working tree. The model is built from the files on disk, so such a file's edges are missing.
 fn sparse_excluded_source(repo_root: &Path) -> Option<PathBuf> {
-    let configured = run_git(repo_root, &["config", "--type=bool", "core.sparseCheckout"]).ok()?;
+    // Exit 1 with no output is git's "key not set"; any other failure leaves it unknown.
+    let unknown = || Some(PathBuf::from("."));
+    let Ok(configured) = run_git(repo_root, &["config", "--type=bool", "core.sparseCheckout"])
+    else {
+        return unknown();
+    };
+    match (configured.status.code(), configured.stdout.is_empty()) {
+        (Some(1), true) => return None,
+        (Some(0), _) => {}
+        _ => return unknown(),
+    }
     if String::from_utf8_lossy(&configured.stdout).trim() != "true" {
         return None;
     }
-    let listing = run_git(repo_root, &["ls-files", "-v", "-z"]).ok()?;
+    let Ok(listing) = run_git(repo_root, &["ls-files", "-v", "-z"]) else {
+        return unknown();
+    };
     if !listing.status.success() {
-        // Cannot tell: assume the checkout is partial.
-        return Some(PathBuf::from("."));
+        return unknown();
     }
     listing
         .stdout
@@ -480,7 +524,11 @@ fn changed_submodule(
             ],
         )?;
         if !output.status.success() {
-            continue;
+            bail!(
+                "git diff --raw {rev} exited with {}: {}",
+                output.status,
+                String::from_utf8_lossy(&output.stderr).trim()
+            );
         }
         let mut tokens = output.stdout.split(|b| *b == 0);
         while let Some(meta) = tokens.next() {
@@ -552,6 +600,8 @@ fn run_git_diff_u0(repo_root: &Path, extra_args: &[&str]) -> Result<String> {
         "--dst-prefix=b/",
         "--no-ext-diff",
         "--no-color",
+        // `.gitattributes` `-diff`/`binary` would otherwise print "Binary files differ".
+        "--text",
     ];
     args.extend_from_slice(extra_args);
     let output = run_git(repo_root, &args)?;
@@ -798,15 +848,26 @@ fn matches_any_bail_out_glob(
     globs: &[String],
     manifest_globs: &[&str],
 ) -> Option<(String, PathBuf)> {
+    // Compiled once: a mass change tests every path against every glob.
+    let compiled: Vec<_> = globs
+        .iter()
+        .map(|glob| {
+            (
+                glob,
+                manifest_globs.contains(&glob.as_str()),
+                crate::glob::compile_single(glob),
+            )
+        })
+        .collect();
     for entry in changed {
         let path_str = git_path_str(&entry.path);
         let fixture = crate::affected_lang::is_fixture_path(&entry.path);
-        for glob in globs {
-            if fixture && manifest_globs.contains(&glob.as_str()) {
+        for (glob, is_manifest_glob, matches) in &compiled {
+            if fixture && *is_manifest_glob {
                 continue;
             }
-            if crate::glob::matches_scope(&path_str, std::slice::from_ref(glob)) {
-                return Some((glob.clone(), entry.path.clone()));
+            if matches(&path_str) {
+                return Some(((*glob).clone(), entry.path.clone()));
             }
         }
     }
@@ -928,7 +989,11 @@ pub fn compute_affected_for(
             Ok(None) => {}
             Err(err) => return Ok(git_failed(err)),
         }
-        match go_affected(&repo_root, &changed, scope)? {
+        let crate_dirs = crates
+            .as_deref()
+            .map(crate::affected_rust::crate_dirs)
+            .unwrap_or_default();
+        match go_affected(&repo_root, &changed, scope, &crate_dirs)? {
             AffectedResult::Packages(pkgs) => affected.extend(pkgs),
             bail @ AffectedResult::BailOut(_) => return Ok(bail),
         }
@@ -1001,9 +1066,29 @@ fn go_scope(
     let has_manifest = scope.tree.has_manifest() || removes_go_manifest(changed);
     // A `.go` file in the diff keeps the GOPATH-style Go model on even beside a crate:
     // dropping it would attribute a real Go change to the enclosing crate or to nothing.
-    let go_in_diff = touches_go_source(changed, &scope);
+    let go_in_diff = touches_go_source(changed, &scope) || changed.iter().any(touches_testdata_go);
     (has_manifest || go_in_diff || (!rust_present && !scope.tree.sources.is_empty()))
         .then_some(scope)
+}
+
+/// Whether `entry` (either side of a rename) is a Go source or module file under `testdata/`.
+fn touches_testdata_go(entry: &ChangedFile) -> bool {
+    let old = match &entry.status {
+        ChangeStatus::Renamed { old } => Some(old.as_path()),
+        _ => None,
+    };
+    std::iter::once(entry.path.as_path())
+        .chain(old)
+        .any(|p| testdata_owner(p).is_some() && is_go_artifact(p))
+}
+
+/// A `.go` file or a Go module/workspace manifest.
+fn is_go_artifact(path: &Path) -> bool {
+    is_go_path(path)
+        || matches!(
+            path.file_name().and_then(|n| n.to_str()),
+            Some("go.mod" | "go.sum" | "go.work" | "go.work.sum")
+        )
 }
 
 /// Whether the diff touches (either side of a rename) a `.go` file the Go analyzer owns.
@@ -1088,6 +1173,7 @@ fn go_affected(
     repo_root: &Path,
     changed: &[ChangedFile],
     scope: &GoScope,
+    crate_dirs: &[PathBuf],
 ) -> Result<AffectedResult> {
     let model = arch_model::build_model_from_files(
         repo_root,
@@ -1112,13 +1198,15 @@ fn go_affected(
             _ => None,
         };
         for path in std::iter::once(entry.path.as_path()).chain(old) {
-            if let Some(pkg) = testdata_owner(path).and_then(|dir| {
-                index
-                    .by_dir
-                    .get(repo_root.join(dir).as_path())
-                    .map(|p| p.to_string())
-            }) {
-                seeds.insert(pkg);
+            let Some(dir) = testdata_owner(path) else {
+                continue;
+            };
+            if let Some(pkg) = index.by_dir.get(repo_root.join(&dir).as_path()) {
+                seeds.insert(pkg.to_string());
+            } else if is_go_artifact(path) && !crate_dirs.iter().any(|c| path.starts_with(c)) {
+                return Ok(AffectedResult::BailOut(BailOutReason::UnownedTestdata {
+                    path: path.to_path_buf(),
+                }));
             }
         }
     }

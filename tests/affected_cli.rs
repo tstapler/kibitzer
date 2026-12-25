@@ -879,3 +879,338 @@ fn affected_cli_testdata_edit_is_never_empty_when_a_package_owns_it() {
         "ex.com/m/a\nex.com/m/b\nex.com/m/c\nex.com/m/cmd/x\n"
     );
 }
+
+fn abc_workspace(repo: &TempRepo) {
+    repo.write(
+        "Cargo.toml",
+        "[workspace]\nmembers = [\"a\", \"b\", \"c\"]\n",
+    );
+    repo.write(
+        "a/Cargo.toml",
+        "[package]\nname = \"a\"\nversion = \"0.1.0\"\n",
+    );
+    repo.write(
+        "b/Cargo.toml",
+        "[package]\nname = \"b\"\nversion = \"0.1.0\"\n\n[dependencies]\na = { path = \"../a\" }\n",
+    );
+    repo.write(
+        "c/Cargo.toml",
+        "[package]\nname = \"c\"\nversion = \"0.1.0\"\n\n[dependencies]\nb = { path = \"../b\" }\n",
+    );
+    for krate in ["a", "b", "c"] {
+        repo.write(&format!("{krate}/src/lib.rs"), "pub fn f() {}\n");
+    }
+    repo.write("shared/d.txt", "1\n");
+}
+
+/// Runs `abc_workspace` with `src` at `a/<rel>`, edits `shared/d.txt` and returns the output.
+fn abc_with_reference(name: &str, rel: &str, src: &str, tracked: bool) -> String {
+    let repo = TempRepo::new(name);
+    abc_workspace(&repo);
+    if tracked {
+        repo.write(rel, src);
+    }
+    repo.commit_all("init");
+    let base = repo.head_sha();
+    if !tracked {
+        repo.write(rel, src);
+    }
+    repo.write("shared/d.txt", "2\n");
+    repo.run_affected_env(&base, "rust", &[]).1
+}
+
+#[test]
+fn affected_cli_include_and_path_spellings_all_reach_the_referencing_crate() {
+    let cases = [
+        (
+            "ws-bang",
+            "a/src/deep/inner.rs",
+            "const D: &str = include_str ! (\"../../../shared/d.txt\");\n",
+        ),
+        (
+            "split-lines",
+            "a/src/deep/inner.rs",
+            "const D: &str = include_str\n    !\n    (\"../../../shared/d.txt\");\n",
+        ),
+        (
+            "comment",
+            "a/src/deep/inner.rs",
+            "const D: &str = include_str /* c */ !(\"../../../shared/d.txt\");\n",
+        ),
+        (
+            "raw",
+            "a/src/deep/inner.rs",
+            "const D: &str = include_str!(r#\"../../../shared/d.txt\"#);\n",
+        ),
+        (
+            "cargo-dir-double-dotdot",
+            "a/src/deep/inner.rs",
+            "const D: &str = include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/..\", \"/../shared/d.txt\"));\n",
+        ),
+        (
+            "cargo-dir-from-crate-root",
+            "a/src/deep/inner.rs",
+            "const D: &str = include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/../shared/d.txt\"));\n",
+        ),
+        (
+            "macro-param",
+            "a/src/m.rs",
+            "macro_rules! inc { ($p:literal) => { include_str!($p) } }\nconst D: &str = inc!(\"../../shared/d.txt\");\n",
+        ),
+        (
+            "escape-continuation",
+            "a/src/deep/inner.rs",
+            "const D: &str = include_str!(\"../../../shared\\\n    /d.txt\");\n",
+        ),
+        (
+            "unicode-escape",
+            "a/src/deep/inner.rs",
+            "const D: &str = include_str!(\"../../../shared/\\u{64}.txt\");\n",
+        ),
+    ];
+    for (name, rel, src) in cases {
+        let got = abc_with_reference(&format!("inc-{name}"), rel, src, true);
+        assert_eq!(got, "a\nb\nc\n", "{name}");
+    }
+}
+
+#[test]
+fn affected_cli_an_untracked_source_still_counts_as_a_reference() {
+    let got = abc_with_reference(
+        "inc-untracked",
+        "a/src/deep/inner.rs",
+        "const D: &str = include_str!(\"../../../shared/d.txt\");\n",
+        false,
+    );
+    assert_eq!(got, "a\nb\nc\n");
+}
+
+#[test]
+fn affected_cli_a_path_attribute_to_another_directory_reaches_the_owning_crate() {
+    for (name, attr) in [
+        ("plain", "#[path = \"../../shared/d.txt\"]\nmod m;\n"),
+        ("raw", "#[path = r\"../../shared/d.txt\"]\nmod m;\n"),
+        ("newline", "#[path =\n \"../../shared/d.txt\"]\nmod m;\n"),
+        (
+            "comment",
+            "#[path /* c */ = \"../../shared/d.txt\"]\nmod m;\n",
+        ),
+    ] {
+        let got = abc_with_reference(&format!("path-{name}"), "a/src/m.rs", attr, true);
+        assert_eq!(got, "a\nb\nc\n", "{name}");
+    }
+}
+
+#[test]
+fn affected_cli_color_always_git_config_does_not_hide_a_reference() {
+    let repo = TempRepo::new("color-always");
+    abc_workspace(&repo);
+    repo.write(
+        "a/src/deep/inner.rs",
+        "const D: &str = include_str!(\"../../../shared/d.txt\");\n",
+    );
+    repo.commit_all("init");
+    let base = repo.head_sha();
+    repo.write("shared/d.txt", "2\n");
+    let envs = [
+        ("GIT_CONFIG_COUNT", "2"),
+        ("GIT_CONFIG_KEY_0", "color.ui"),
+        ("GIT_CONFIG_VALUE_0", "always"),
+        ("GIT_CONFIG_KEY_1", "color.grep"),
+        ("GIT_CONFIG_VALUE_1", "always"),
+        ("GIT_PAGER_IN_USE", "1"),
+    ];
+    let (code, stdout) = repo.run_affected_env(&base, "rust", &envs);
+    assert_eq!((code, stdout.as_str()), (0, "a\nb\nc\n"));
+}
+
+#[test]
+fn affected_cli_sparse_checkout_without_a_manifest_in_the_tree_bails_out() {
+    let repo = TempRepo::new("sparse-notoml");
+    abc_workspace(&repo);
+    repo.commit_all("init");
+    let base = repo.head_sha();
+    repo.write("a/src/lib.rs", "pub fn f() { let _ = 1; }\n");
+    repo.commit_all("edit");
+    TempRepo::run(&repo.dir, &["sparse-checkout", "init", "--cone"]);
+    TempRepo::run(&repo.dir, &["sparse-checkout", "set", "a"]);
+    let (code, stdout) = repo.run_affected_env(&base, "rust", &[]);
+    assert_eq!((code, stdout.as_str()), (0, "__ALL__\n"));
+}
+
+#[test]
+fn affected_cli_root_testdata_edit_names_the_root_package() {
+    let repo = TempRepo::new("testdata-root");
+    repo.write("go.mod", "module ex.com/m\n\ngo 1.20\n");
+    repo.write("m.go", "package m\n");
+    repo.write("testdata/g.txt", "1\n");
+    repo.commit_all("init");
+    let base = repo.head_sha();
+    repo.write("testdata/g.txt", "2\n");
+    let (code, stdout) = repo.run_affected_env(&base, "go", &[]);
+    assert_eq!((code, stdout.as_str()), (0, "ex.com/m\n"));
+}
+
+#[test]
+fn affected_cli_a_go_module_only_under_testdata_is_not_an_empty_set() {
+    let repo = TempRepo::new("testdata-only-module");
+    repo.write("testdata/m/go.mod", "module fx\n\ngo 1.20\n");
+    repo.write("testdata/m/m.go", "package m\n");
+    repo.commit_all("init");
+    let base = repo.head_sha();
+    repo.write("testdata/m/m.go", "package m\n\nvar V = 1\n");
+    for lang in ["auto", "go"] {
+        let (code, stdout) = repo.run_affected_env(&base, lang, &[]);
+        assert_eq!((code, stdout.as_str()), (0, "__ALL__\n"), "{lang}");
+    }
+}
+
+#[test]
+fn affected_cli_gitmodules_only_edit_and_untracked_nested_repo_bail_out() {
+    let repo = TempRepo::new("submodule-shapes");
+    go_chain(&repo);
+    repo.commit_all("init");
+    let base = repo.head_sha();
+    repo.write(".gitmodules", "# nothing\n");
+    let (_, stdout) = repo.run_affected_env(&base, "go", &[]);
+    assert_eq!(stdout, "__ALL__\n", ".gitmodules");
+
+    let repo = TempRepo::new("nested-repo");
+    go_chain(&repo);
+    repo.commit_all("init");
+    let base = repo.head_sha();
+    let nested = repo.dir.join("nested");
+    std::fs::create_dir_all(&nested).unwrap();
+    TempRepo::run(&nested, &["init", "-q", "-b", "main"]);
+    repo.write("nested/x.txt", "x\n");
+    let (_, stdout) = repo.run_affected_env(&base, "go", &[]);
+    assert_eq!(stdout, "__ALL__\n", "nested repository");
+}
+
+#[test]
+fn affected_cli_a_corrupt_index_prints_all_not_nothing() {
+    let repo = TempRepo::new("corrupt-index");
+    go_chain(&repo);
+    repo.commit_all("init");
+    let base = repo.head_sha();
+    repo.write("a/a.go", "package a\n\nfunc A() { _ = 1 }\n");
+    std::fs::write(repo.dir.join(".git/index"), b"not an index").unwrap();
+    let (code, stdout) = repo.run_affected_env(&base, "go", &[]);
+    assert_eq!((code, stdout.as_str()), (0, "__ALL__\n"));
+}
+
+/// A `git` first on `PATH` that exits 3 when any argument equals `fail_on`, else runs the real one.
+fn git_shim(fail_on: &str) -> (TestDir, String) {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = TestDir::new("kibitzer-affected-cli-shim-");
+    let path = dir.join("git");
+    std::fs::write(
+        &path,
+        format!(
+            "#!/bin/sh\nfor a in \"$@\"; do [ \"$a\" = \"{fail_on}\" ] && exit 3; done\nPATH=\"$KIB_REAL_PATH\" exec git \"$@\"\n"
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let real = std::env::var("PATH").unwrap();
+    let shimmed = format!("{}:{real}", dir.display());
+    (dir, shimmed)
+}
+
+#[test]
+fn affected_cli_a_failing_git_call_after_the_base_resolves_prints_all() {
+    for fail_on in ["-U0", "--raw"] {
+        let repo = TempRepo::new("git-fails");
+        go_chain(&repo);
+        repo.commit_all("init");
+        let base = repo.head_sha();
+        repo.write("a/a.go", "package a\n\nfunc A() { _ = 1 }\n");
+        let (_shim, path) = git_shim(fail_on);
+        let real = std::env::var("PATH").unwrap();
+        let (code, stdout) = repo.run_affected_env(
+            &base,
+            "go",
+            &[("PATH", path.as_str()), ("KIB_REAL_PATH", real.as_str())],
+        );
+        assert_eq!((code, stdout.as_str()), (0, "__ALL__\n"), "{fail_on}");
+    }
+}
+
+#[test]
+fn affected_cli_a_hung_git_is_cut_off_instead_of_hanging() {
+    let repo = TempRepo::new("git-hangs");
+    go_chain(&repo);
+    repo.commit_all("init");
+    let base = repo.head_sha();
+    let dir = TestDir::new("kibitzer-affected-cli-hang-");
+    let shim = dir.join("git");
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::write(&shim, "#!/bin/sh\nexec sleep 30\n").unwrap();
+        std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let path = format!("{}:{}", dir.display(), std::env::var("PATH").unwrap());
+    let started = std::time::Instant::now();
+    let (code, stdout) = repo.run_affected_env(
+        &base,
+        "go",
+        &[("PATH", path.as_str()), ("KIBITZER_GIT_TIMEOUT_SECS", "1")],
+    );
+    assert!(started.elapsed().as_secs() < 20, "{:?}", started.elapsed());
+    assert_ne!(code, 0);
+    assert_eq!(stdout, "");
+}
+
+#[test]
+fn affected_cli_a_diff_external_driver_does_not_change_the_answer() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let driver_dir = TestDir::new("kibitzer-affected-cli-extdiff-");
+    let driver = driver_dir.join("drv");
+    std::fs::write(&driver, "#!/bin/sh\necho garbage\n").unwrap();
+    std::fs::set_permissions(&driver, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let repo = TempRepo::new("extdiff");
+    go_chain(&repo);
+    repo.commit_all("init");
+    let base = repo.head_sha();
+    TempRepo::run(
+        &repo.dir,
+        &["config", "diff.external", driver.to_str().unwrap()],
+    );
+    repo.write("a/a.go", "package b\n\nfunc A() {}\n");
+    let (_, stdout) = repo.run_affected_env(&base, "go", &[]);
+    assert_eq!(stdout, "__ALL__\n");
+}
+
+#[test]
+fn affected_cli_a_binary_attribute_on_go_files_does_not_hide_a_clause_change() {
+    let repo = TempRepo::new("go-binary-attr");
+    go_chain(&repo);
+    repo.write(".gitattributes", "*.go -diff\n");
+    repo.commit_all("init");
+    let base = repo.head_sha();
+    repo.write("a/a.go", "package z\n\nfunc A() {}\n");
+    let (_, stdout) = repo.run_affected_env(&base, "go", &[]);
+    assert_eq!(stdout, "__ALL__\n");
+}
+
+#[test]
+fn affected_cli_an_empty_base_is_a_clear_error() {
+    let repo = TempRepo::new("empty-base");
+    go_chain(&repo);
+    repo.commit_all("init");
+    let (code, stdout) = repo.run_affected_env("", "go", &[]);
+    assert_ne!(code, 0);
+    assert_eq!(stdout, "");
+}
+
+#[test]
+fn affected_cli_a_changed_go_work_comment_bails_out() {
+    let repo = TempRepo::new("go-work");
+    go_chain(&repo);
+    repo.write("go.work", "go 1.20\n\nuse .\n");
+    repo.commit_all("init");
+    let base = repo.head_sha();
+    repo.write("go.work", "go 1.20\n\nuse .\n// c\n");
+    let (_, stdout) = repo.run_affected_env(&base, "go", &[]);
+    assert_eq!(stdout, "__ALL__\n");
+}
