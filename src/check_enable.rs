@@ -732,7 +732,11 @@ mod tests {
 
     #[test]
     fn disable_rust_should_Work_When_ModelCheckIsRustOnly() {
-        for name in ["parameter-object", "extract-superclass-rust"] {
+        for name in [
+            "parameter-object",
+            "package-size-rust",
+            "extract-superclass-rust",
+        ] {
             let on = plan(Action::Enable, name, false, None);
             assert!(!on.lines.iter().any(|l| l == ALL_LANGUAGES_NOTE), "{name}");
             let off = plan(Action::Disable, name, true, Some(text_of(&on)));
