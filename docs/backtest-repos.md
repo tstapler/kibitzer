@@ -390,6 +390,18 @@ commits both passes share (the repo's `master` advanced by one commit between pa
 shrank. A 30,000-file `.txt` change in a one-package Go module (debug build, loaded machine): `master` 43 s user,
 `fe981c9` 113-122 s user (`--lang go` / auto), round-5 head 1.2-1.3 s user, after the bail-out globs were compiled once.
 
+Rounds 6 and 7 (heads `e425d42` before, `5538dd4` after; debug builds, stdout and exit code per commit):
+
+| Repo | Commits | Differences before/after | `__ALL__` before / after |
+|---|---|---|---|
+| kibitzer own history (`2fccb27` back) | 120 non-merge | 0 | 3 / 3 |
+| `BurntSushi/ripgrep` (`3fce3b5`) | 60 | 0 | 22 / 22 |
+
+The round-6 and round-7 changes (char-literal lexing, nested-crate references, `vendor/` bail-out, path-loaded
+directories) did not move any corpus output; the new behaviours rest on the fixtures in `src/affected*.rs` and
+`tests/affected_cli.rs`. A first round-6 draft that made any `path = <expr>` after a comma opaque did change ripgrep
+output (16 commits gained `grep` and `grep-printer`, from `write!(.., path = p.display())`); it was narrowed before landing.
+
 Every difference is one of the earlier explained ones, so the round-2 changes did not move any corpus
 output: kibitzer `7f6208e` (fixture `go.mod` no longer fires the glob); ripgrep `fuzz` in the 3 commits
 (standalone crate), and the `cargo metadata --no-deps` reverse-closure oracle over the 46 Rust-touching
