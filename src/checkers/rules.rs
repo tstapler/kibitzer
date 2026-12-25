@@ -1587,14 +1587,19 @@ impl Checker for SyntaxRulesChecker {
         let mut findings = Vec::new();
         let src = ctx.source.as_bytes();
         walk_declarations(tree.root_node(), &cfg, src, &mut findings);
-        walk_blocks(tree.root_node(), &cfg, src, &mut findings);
+        let kind = FileKind::classify(file, ctx.source);
+        // Generated code (e.g. golex lexers: `return x; goto yystate0`) is dead by
+        // construction and not editable, so `unreachable-code` skips it.
+        let go_template = self.lang == Language::Go && is_go_template_source(tree.root_node(), src);
+        if !kind.generated && !go_template {
+            walk_blocks(tree.root_node(), &cfg, src, &mut findings);
+        }
         // Generated files (protobuf/openapi/deepcopy codegen, etc.) are dense, mechanical,
         // and by construction full of repeated literals and long generated conditionals —
         // more exposed to these 2 rules than the other 5 (ADR-001, pitfalls.md §2/§5;
         // confirmed for `extract-variable` by a `kubernetes/kubernetes` corpus backtest,
         // where `zz_generated.*.go`/`generated.pb.go` dominated the raw finding count).
         // Scoped to just these 2 passes; the other 5 rules are untouched.
-        let kind = FileKind::classify(file, ctx.source);
         if kind.generated {
             return Ok(findings);
         }
@@ -1975,6 +1980,19 @@ fn check_block_for_unreachable(
         if stmt.kind().contains("comment") {
             continue;
         }
+        // Parse-error debris (e.g. Go 1.26 `new(expr)` unsupported by the grammar) is not a statement.
+        if stmt.is_error() || stmt.is_missing() {
+            continue;
+        }
+        if is_goto_target_label(stmt, src) {
+            // Reachable via goto; only the labeled statement itself can restart the dead region.
+            terminal = None;
+            if let Some(inner) = stmt.named_child(stmt.named_child_count().saturating_sub(1) as u32)
+            {
+                terminal = terminal_of(inner, cfg, src);
+            }
+            continue;
+        }
         if let Some((label, term_line)) = terminal {
             findings.push(Finding {
                 line: stmt.start_position().row + 1,
@@ -1984,16 +2002,70 @@ fn check_block_for_unreachable(
             });
             break;
         }
-        let effective = (cfg.unwrap_statement)(stmt);
-        if cfg.terminal_kinds.contains(&effective.kind()) {
-            terminal = Some((
-                terminal_label(effective.kind()),
-                stmt.start_position().row + 1,
-            ));
-        } else if (cfg.panic_detector)(stmt, src) {
-            terminal = Some(("panic", stmt.start_position().row + 1));
+        terminal = terminal_of(stmt, cfg, src);
+    }
+}
+
+fn terminal_of(stmt: Node, cfg: &LangRuleConfig, src: &[u8]) -> Option<(&'static str, usize)> {
+    let effective = (cfg.unwrap_statement)(stmt);
+    let line = stmt.start_position().row + 1;
+    if cfg.terminal_kinds.contains(&effective.kind()) {
+        Some((terminal_label(effective.kind()), line))
+    } else if (cfg.panic_detector)(stmt, src) {
+        Some(("panic", line))
+    } else {
+        None
+    }
+}
+
+/// A Go text/template source (cockroach `*_tmpl.go`): `// {{if}}`/`// {{else}}` directives
+/// leave mutually exclusive branches side by side, e.g. two consecutive `return`s.
+fn is_go_template_source(root: Node, src: &[u8]) -> bool {
+    let mut found = false;
+    crate::tree_walk::walk_preorder(root, &mut |n| {
+        found |= GoKind::of(n) == GoKind::Comment
+            && n.utf8_text(src).is_ok_and(|t| t.starts_with("// {{"));
+        !found
+    });
+    found
+}
+
+/// True for a Go `labeled_statement` whose label is the operand of some `goto` in the
+/// enclosing function: control can jump there, so it (and what follows) is reachable.
+fn is_goto_target_label(stmt: Node, src: &[u8]) -> bool {
+    if GoKind::of(stmt) != GoKind::LabeledStatement {
+        return false;
+    }
+    let Some(label) = stmt
+        .child_by_field_name("label")
+        .or_else(|| stmt.named_child(0))
+        .and_then(|n| n.utf8_text(src).ok())
+    else {
+        return false;
+    };
+    let mut scope = stmt;
+    while let Some(parent) = scope.parent() {
+        scope = parent;
+        if matches!(
+            scope.kind(),
+            "function_declaration" | "method_declaration" | "func_literal"
+        ) {
+            break;
         }
     }
+    has_goto_to(scope, label, src)
+}
+
+fn has_goto_to(node: Node, label: &str, src: &[u8]) -> bool {
+    if GoKind::of(node) == GoKind::GotoStatement {
+        return node
+            .named_child(0)
+            .and_then(|n| n.utf8_text(src).ok())
+            .is_some_and(|t| t == label);
+    }
+    let mut cursor = node.walk();
+    node.children(&mut cursor)
+        .any(|c| has_goto_to(c, label, src))
 }
 
 fn terminal_label(kind: &str) -> &'static str {
@@ -2520,6 +2592,96 @@ mod tests {
             "package m\nfunc f() {\n\tif true {\n\t\tfmt.Println(1)\n\t}\n\tfmt.Println(2)\n}\n",
         );
         assert!(findings.is_empty());
+    }
+
+    #[test]
+    fn go_goto_target_label_after_return_is_reachable() {
+        let findings = check_unreachable(
+            Language::Go,
+            tree_sitter_go::LANGUAGE.into(),
+            "package m\nfunc f() error {\n\tfor _, x := range xs {\n\t\tif x {\n\t\t\tgoto next\n\t\t}\n\t\treturn nil\n\tnext:\n\t}\n\treturn nil\n}\n",
+        );
+        assert!(findings.is_empty(), "{findings:?}");
+    }
+
+    #[test]
+    fn go_unreferenced_label_after_return_still_flagged() {
+        let findings = check_unreachable(
+            Language::Go,
+            tree_sitter_go::LANGUAGE.into(),
+            "package m\nfunc f() {\n\treturn\nunused:\n\tfmt.Println(1)\n}\n",
+        );
+        assert_eq!(findings.len(), 1);
+    }
+
+    #[test]
+    fn go_code_after_goto_target_label_is_reachable() {
+        let findings = check_unreachable(
+            Language::Go,
+            tree_sitter_go::LANGUAGE.into(),
+            "package m\nfunc f() {\n\tif a {\n\t\tgoto done\n\t}\n\treturn\ndone:\n\tfmt.Println(1)\n\tfmt.Println(2)\n}\n",
+        );
+        assert!(findings.is_empty(), "{findings:?}");
+    }
+
+    #[test]
+    fn go_dead_code_after_label_target_return_still_flagged() {
+        let findings = check_unreachable(
+            Language::Go,
+            tree_sitter_go::LANGUAGE.into(),
+            "package m\nfunc f() {\n\tgoto done\ndone:\n\treturn\n\tfmt.Println(1)\n}\n",
+        );
+        assert_eq!(findings.len(), 1);
+    }
+
+    #[test]
+    fn go_unparsed_new_expr_does_not_fabricate_dead_statement() {
+        // tree-sitter-go 0.25 cannot parse Go 1.26 `new(expr)`; the stray `}` ERROR node
+        // used to be reported as a statement after the `return`.
+        let findings = check_unreachable(
+            Language::Go,
+            tree_sitter_go::LANGUAGE.into(),
+            "package m\nfunc f() *bool {\n\tif x {\n\t\treturn nil\n\t}\n\treturn new(g())\n}\n",
+        );
+        assert!(findings.is_empty(), "{findings:?}");
+    }
+
+    #[test]
+    fn go_template_source_skips_unreachable_code() {
+        let src = "package m\nfunc f(a int) bool {\n\t// {{if eq $dir \"Asc\"}}\n\treturn a < 1\n\t// {{else}}\n\treturn a > 1\n\t// {{end}}\n}\n";
+        let n = |s: &str| {
+            check_full(Language::Go, tree_sitter_go::LANGUAGE.into(), s)
+                .iter()
+                .filter(|f| f.message.contains("[unreachable-code]"))
+                .count()
+        };
+        assert_eq!(n(src), 0);
+        assert_eq!(n(&src.replace("// {{", "// ")), 1);
+    }
+
+    #[test]
+    fn go_template_text_inside_a_raw_string_does_not_skip_the_file() {
+        let src =
+            "package m\nvar t = `\n// {{ .X }}\n`\nfunc f() {\n\treturn\n\tfmt.Println(1)\n}\n";
+        let n = check_full(Language::Go, tree_sitter_go::LANGUAGE.into(), src)
+            .iter()
+            .filter(|f| f.message.contains("[unreachable-code]"))
+            .count();
+        assert_eq!(n, 1);
+    }
+
+    #[test]
+    fn go_generated_file_skips_unreachable_code() {
+        let body = "package m\nfunc f() {\n\treturn\n\tgoto top\n}\n";
+        let marker = "// Code generated by golex. DO NOT EDIT.\n";
+        let run = |src: &str| {
+            check_full(Language::Go, tree_sitter_go::LANGUAGE.into(), src)
+                .iter()
+                .filter(|f| f.message.contains("[unreachable-code]"))
+                .count()
+        };
+        assert_eq!(run(&format!("{marker}{body}")), 0);
+        assert_eq!(run(body), 1, "same body without the marker must still fire");
     }
 
     #[test]
