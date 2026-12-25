@@ -31,7 +31,7 @@ component, is case-insensitive on suffixes, and is cwd-relative.
 |---|---|---|
 | `parameter_object.rs:220` | `_test.go`, `.test/.spec.ts(x)` | `src/test/Foo.go` (classify: test; here: no); `a.test.js` (classify: test; here: no) |
 | `refactor/catalog.rs:16` | `_test.go` | `pkg/test/x.go`, `a_test.py` |
-| `split_sim/refs.rs:20` (`&str`) | `_test.go` | same; also case-sensitive (`X_TEST.GO`) |
+| `split_sim/refs.rs:20` (`&str`) | `_test.go` | same (all five Go variants are case-sensitive, e.g. `X_TEST.GO`) |
 | `go_refactor/workspace.rs:57` (`&str`) | `_test.go` | same |
 | `test_code/go.rs:37` | `_test.go` | same |
 | `architecture_checks.rs:960` (`is_test_file_edge`) | `_test.go` on edge file | same |
@@ -39,6 +39,8 @@ component, is case-insensitive on suffixes, and is cwd-relative.
 | `test_code/ts.rs:52` | `.test/.spec.<ext>` or `__tests__` dir, ext allow-list | `test/util.ts`, `a.integrationtest.ts` |
 | `test_code/java.rs:54` | `src/test` tree, `*Test`/`*Tests`/`*IT`/`Test*` stem | `FooIT.java`, `TestUtil.java` (here: test; classify: no); `FooTestBase.java` (classify: test; here: no) |
 | `test_code/mod.rs:173` | dispatches to the per-language fn above, `is_test_file_source` also excludes generated | per language, as above |
+| `impact.rs:97` (`is_test_path`) | not audited in detail | listed for completeness; a reviewer found it but did not evaluate it against `FileKind` |
+| `checkers/rust_common.rs:135` (`is_test_path`) | Rust-only | listed for completeness; not evaluated against `FileKind` |
 
 The five Go-only `_test.go` variants are identical to each other and could share one
 `go_syntax::is_go_test_file`; left for the owner since it is a different (smaller) change from
@@ -55,6 +57,11 @@ delegating to `FileKind`.
 | `split_sim/skipped.rs:169` | lines before `package `; no window | banner after line 60 |
 | `checkers/file_size.rs:24` | canonical (delegates to `rust_syntax::has_code_generated_header`) | identical, no change needed |
 | `go_package_size_hook.rs:34` | probes first 16 KiB, then the canonical rule | identical rule on the probed prefix |
+
+
+**Likely bugs found while auditing (not changed here).** `test_code/java.rs:54` treats `Testimonial.java` (a `Test*` stem prefix) and `EDIT.java` (an `*IT` suffix) as test files, and `src/main/java/test/Foo.java` as a test file because `src` and `test` only need to appear somewhere in the path. `arch_model::looks_generated` drops any file that merely mentions "do not edit" or "code generated". `split_sim/skipped.rs:172` does not `trim_end`, unlike the canonical rule. These are inputs to an owner decision; each would change what a check sees and needs its own backtest.
+
+**Counts.** The earlier gap analysis said 13 test-file and 10 generated-file detectors. At this commit a recount finds 12 `is_test_file*` definitions (20 `fn is_test_file*` matches, 8 of them tests), plus two differently named test-path detectors above, and 8 generated-file definitions (the canonical rule plus 7 rows). Whether a given detector's inputs can ever differ from `FileKind` (for example `a_test.py` reaching a Go-only detector) depends on its callers, which were not traced.
 
 ## Backtest (output-identical refactor)
 
