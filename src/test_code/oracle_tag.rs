@@ -690,6 +690,8 @@ mod tests {
             ("TestMismatch_inRaceTest", Some("discarded-result")),
             ("TestWait_ReturnsState", Some("discarded-result")),
             ("TestKeystroke_EmptyFile", Some("discarded-result")),
+            ("TestRebind_ReturnsValue", Some("discarded-result")),
+            ("TestMismatch_returnPrefixedName", None),
         ];
         let got = labels();
         for (name, tag) in expected {

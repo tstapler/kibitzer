@@ -96,7 +96,7 @@ pub(super) fn logs_mismatch(scanned: &Scanned) -> bool {
             }
             _ => {
                 matches!(s.as_str(), "continue" | "break")
-                    || (s.starts_with("return") && !s.contains('('))
+                    || ((s == "return" || s.starts_with("return ")) && !s.contains('('))
             }
         });
         if !logged || !only_logs || header.contains("testing.") || header.contains("os.Getenv") {
@@ -160,13 +160,17 @@ pub(super) fn drops_promised_result(name: &str, inner: &str) -> bool {
         && BLANK_ASSIGN.captures_iter(inner).any(|caps| {
             let rhs = caps[1].trim();
             // A bound `state := loop.Wait()` is a real result, unlike a bare `_ = cmd.Wait()`.
-            let (callee, routine) = if IDENT.is_match(rhs) {
-                (callee_bound_to(inner, rhs), SETUP)
-            } else {
-                (outer_callee(rhs), HOUSEKEEPING)
-            };
             // A discarded constructor is a build smoke test, not a dropped result.
-            callee.is_some_and(|c| !routine.contains(&c) && !c.starts_with("New"))
+            let counts = |callee: &str, routine: &[&str]| {
+                !routine.contains(&callee) && !callee.starts_with("New")
+            };
+            if IDENT.is_match(rhs) {
+                callees_bound_to(inner, rhs)
+                    .iter()
+                    .any(|c| counts(c, SETUP))
+            } else {
+                outer_callee(rhs).is_some_and(|c| counts(c, HOUSEKEEPING))
+            }
         })
 }
 
@@ -191,18 +195,16 @@ fn outer_callee(expr: &str) -> Option<&str> {
     None
 }
 
-/// The callee whose result was bound to `var`, if `var` comes from a call.
-fn callee_bound_to<'a>(inner: &'a str, var: &str) -> Option<&'a str> {
-    let binding = Regex::new(&format!(
-        r"(?m)^[ \t]*(?:\w+[ \t]*,[ \t]*)*{var}(?:[ \t]*,[ \t]*\w+)*[ \t]*:?=[ \t]*([A-Za-z_][^\n]*)$"
-    ))
-    .ok()?;
-    let expr = binding.captures(inner)?.get(1)?.as_str().trim_end();
-    // A call whose arguments continue on later lines: name the callee before its `(`.
-    match expr.strip_suffix('(') {
-        Some(head) => head
-            .rsplit(|c: char| !c.is_alphanumeric() && c != '_')
-            .next(),
-        None => outer_callee(expr),
-    }
+/// The first callee of every call bound to `var`; only the text up to its `(` has to be on the
+/// binding's line, and type arguments (`Parse[int](`) are skipped.
+fn callees_bound_to<'a>(inner: &'a str, var: &str) -> Vec<&'a str> {
+    let Ok(binding) = Regex::new(&format!(
+        r"(?m)^[ \t]*(?:\w+[ \t]*,[ \t]*)*{var}(?:[ \t]*,[ \t]*\w+)*[ \t]*:?=[ \t]*([A-Za-z_][\w.]*)(?:\[[^(\n]*\])?\("
+    )) else {
+        return Vec::new();
+    };
+    binding
+        .captures_iter(inner)
+        .filter_map(|c| c.get(1)?.as_str().rsplit('.').next())
+        .collect()
 }

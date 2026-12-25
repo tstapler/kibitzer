@@ -537,3 +537,17 @@ func TestKeystroke_EmptyFile(t *testing.T) {
 	)
 	_ = edits
 }
+
+func TestRebind_ReturnsValue(t *testing.T) {
+	err := os.Setenv("A", "b")
+	err = Parse[int]("a",
+		"b")
+	_ = err
+}
+
+func TestMismatch_returnPrefixedName(t *testing.T) {
+	if got != 1 {
+		t.Log("want 1")
+		returnedBad = true
+	}
+}
