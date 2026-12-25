@@ -32,7 +32,7 @@ kinds each language's `lang_config()` entry checks against differ:
 | `deep-nesting`         | complexity | advisory          | > 4 levels             | Function/method body nests control-flow constructs deeper than this — Fowler's *Replace Nested Conditional with Guard Clauses*. An `else if` chain is treated as one flat branch, not added nesting, in every language. |
 | `long-parameter-list`  | style      | advisory          | > 5 identifiers        | Function/method parameter list names more identifiers than this. |
 | `flag-argument`        | design     | advisory          | n/a                    | A boolean-typed parameter is branched on directly (an `if`/ternary condition, or an operand of one) inside the function body — Fowler's *Remove Flag Argument*. A parameter only ever forwarded to another call is not flagged. Requires a statically-known boolean type, so it's a no-op on plain JavaScript and on untyped Python parameters. |
-| `unreachable-code`     | dead-code  | advisory          | n/a                    | A statement follows an unconditional `return`/`break`/`continue`/panic-call in the same `{ ... }` block — Fowler's *Remove Dead Code*. Only the first dead statement in a block is flagged (everything after it is dead by construction). Doesn't descend into `switch`/`match`/`when` case bodies. Go's `panic(...)` and Rust's `panic!`/`unreachable!`/`todo!`/`unimplemented!` count as diverging calls; other languages have no such built-in and are return/break/continue-only. Kotlin is return-only — `tree-sitter-kotlin-ng` 1.1.0 has no dedicated node kind for a bare `break`/`continue` (it parses as a plain identifier). |
+| `unreachable-code`     | dead-code  | advisory          | n/a                    | A statement follows an unconditional `return`/`break`/`continue`/panic-call in the same `{ ... }` block — Fowler's *Remove Dead Code*. Only the first dead statement in a block is flagged (everything after it is dead by construction). Doesn't descend into `switch`/`match`/`when` case bodies. Go's `panic(...)` and Rust's `panic!`/`unreachable!`/`todo!`/`unimplemented!` count as diverging calls; other languages have no such built-in and are return/break/continue-only. Kotlin is return-only — `tree-sitter-kotlin-ng` 1.1.0 has no dedicated node kind for a bare `break`/`continue` (it parses as a plain identifier). Skipped whole-file: generated files (`Code generated ... DO NOT EDIT`) and Go text/template sources (a `// {{` comment). Skipped per statement: parse-error nodes (e.g. Go 1.26 `new(expr)`, which tree-sitter-go 0.25 can't parse) and a Go label that some `goto` in the function targets (reachable, and so is what follows it). Backtest: 61 Go findings across 30,812 corpus files before, 1 after (a real `return` followed by dead code in `vault/physical/postgresql/postgresql_test.go`); Rust/TypeScript/Java (25,093 files in ripgrep, bevy, deno, vscode, cassandra): 241 before and after, no file differs. |
 | `replace-magic-literal` | duplication | advisory        | >= 3 occurrences (see [false-positive reductions](#replace-magic-literal-false-positive-reductions)) | A non-trivial numeric or string literal (not `0`, `1`, `-1`, `""`, or an empty collection literal) repeats at least this many times in one file with no bound named constant — Fowler's *Replace Magic Literal*. Excludes a literal that's the direct initializer of a `const`/`final`/`val`-style binding (Python: `SCREAMING_SNAKE_CASE`) referenced elsewhere by name; a `let`/non-const binding does not qualify. Bumped from AC2's literal `2` to `3` per a corpus backtest against a pre-committed 40% false-positive bar — see `project_plans/replace-magic-literal/decisions/ADR-001-magic-literal-exclusion-and-threshold-strategy.md`. |
 | `extract-variable`     | readability | advisory          | nesting depth >= 5 | An `if`/ternary condition, or a `return`'s value, nests binary/logical operators and function calls this deep — Fowler's *Extract Variable* (née Introduce Explaining Variable). The metric is depth, not node count: a flat same-operator `&&`/`||` run and a receiver call chain (`a.b().c().d()`) each count as one level however long, while a call argument or a mixed `&&`/`||` operand adds a level. `user.isActive() && user.hasPermission(p)` (depth 2) is deliberately far under this. Rust tuple-struct/enum-variant constructors (`Some(x)`, `Err(E::A(x))`, an UpperCamelCase callee) are not counted; in other languages an uppercase callee is an exported function and is. The threshold came from a 2026-10-12 corpus backtest: depth 4 fired ~2,000 times on ordinary two-level conditions, depth 5 ~220 times on genuinely nested ones. Closure bodies and struct/map/array literals inside the expression are not counted. A `return` whose entire value is itself an if/ternary expression (Kotlin/Rust's `return if ... else ...`, TS/JS/Java's `return cond ? a : b`) is flagged once, at the nested if/ternary, not twice. |
 | `decompose-conditional` | readability | advisory | 5+ `&&`, `\|\|`, `and`, `or`/ternary in one `if`/ternary condition | Fowler's *Decompose Conditional*. Counts every logical operator (a flat `a && b && c && d && e && f` counts 5, unlike `extract-variable`'s depth metric). `return` values are not checked. Applies to every language in the table, backtested on Go (Kubernetes `pkg`+`cmd`: 12 hits), TypeScript (vscode `workbench/contrib`, first 1,500 files: 41 hits; a 4-hit sample was all long guard/equality chains), Java (cassandra `db`, 533 files: 4 hits) and Rust (ripgrep `crates`, 95 files: 0 hits). Python and Kotlin are covered by unit tests only. It counts decision points with its own walker rather than reusing `cyclomatic_complexity` (#32), which is Go-only and would count a flat chain differently — see `project_plans/conditional-logic-smells/decisions/ADR-001-condition-complexity-helper.md`. Reproduce the backtest: `find <kubernetes>/pkg <kubernetes>/cmd -name '*.go' ! -name '*_test.go'` piped per file into `kibitzer check native syntax-rules <file>`, filtered by rule id (kubernetes @ 0ba07e08). |
@@ -272,6 +272,36 @@ checked separately — so `return (a ? b : c)` reports once, at the ternary. Lik
 header (Go-style marker only; other languages' generated-file headers aren't recognized).
 Known remaining false-positive shape: a `return` of one call with many nested-call
 arguments (e.g. a multi-argument factory call) can still reach the threshold.
+
+### Go precision exemptions
+
+Backed by the 32-finding-per-rule double-labeled PPV samples (`docs/ppv-results.md` on `feat/ppv-labeling`;
+rule counts below are findings where both labelers said false positive). Go only.
+
+- **`decompose-conditional`**: skipped in `_test.go` files (10 of 10 test-file findings in the labeled sample were
+  false positive or needs-discussion, 0 true positive by either labeler) and for a flat run of one
+  operator with no call in it (`a || !b || c ...`; a list of facts, not nested logic). A run that has
+  calls (`create_table.go`: six method-call terms, labeled true positive by both) and any condition
+  mixing `&&` with `||` still fire.
+- **`long-function`**: a body is measured without the lines strictly inside outermost call-free
+  composite literals (table-test cases, fixtures; a literal that contains a call is not subtracted itself,
+  but its call-free inner literals are). The exemption applies only when those literal lines are at least
+  half the body and the remaining lines fit within 40; without the half-body guard, a few small literals
+  pulled 42-45 line functions of real logic under the limit.
+- **`replace-magic-literal`**: a Go rune literal (`'['`) and a one-character string written as an escape
+  (`"\n"`) are exempt, extending the existing one-character-string rule.
+
+Backtest (per-file `check native syntax-rules` over prometheus, vault, consul, nomad, raft; 30k Go files;
+new build vs a build of `master`; 0 findings added, 1,284 removed): `decompose-conditional` 48 -> 37,
+`long-function` 15,165 -> 13,977 (-7.8%), `replace-magic-literal` 2,846 -> 2,761. An earlier version
+without the half-body guard removed 15.8% of `long-function` findings; a reviewer reading 16 of those found
+5 were real logic in 42-45 line functions, which is why the guard exists. Smell injection (`scripts/inject-smells.py`, seed 1, 40 per repo, etcd/consul/nomad/prometheus/vault, final build): `long-function` 164/164, `decompose-conditional` 190/190, `replace-magic-literal` 188/188, `noop` 0/191. The earlier kubernetes/etcd/helm/terraform backtest (74 -> 29, 26,284 -> 22,159, 3,710 -> 3,579) predates the guard.
+
+Declined, with the evidence: generated-file skipping for `long-function` (1 labeled example, below the
+3-example bar); recognizing `testing.go` and `mock/` as test code (2 + 1 examples in two different
+patterns, and `is_test_file` is shared with four other checks); a table-driven carve-out when entries
+contain calls or closures (`key_index_test.go`, `main_test.go`: the data is real but so is the logic
+risk).
 
 ## Wiring into `.kibitzer/inspect.json`
 

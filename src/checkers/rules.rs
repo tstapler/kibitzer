@@ -369,6 +369,10 @@ pub(crate) struct LangRuleConfig {
     collection_literal_kinds: &'static [&'static str],
     /// Language-specific literal positions exempt from `replace-magic-literal`.
     slog_key_predicate: Option<fn(Node, &[u8]) -> bool>,
+    /// Go-only precision exemptions (`docs/syntax-rules.md#go-precision-exemptions`): data-dominated
+    /// `long-function` bodies, flat same-operator `decompose-conditional` chains, rune and
+    /// escaped single-character `replace-magic-literal` values.
+    precision_exemptions: bool,
 }
 
 fn field_body(decl: Node) -> Option<Node> {
@@ -1022,6 +1026,7 @@ fn go_lang_config() -> LangRuleConfig {
         density_boundary_kinds: &["func_literal", "composite_literal"],
         collection_literal_kinds: &["composite_literal"],
         slog_key_predicate: Some(go_is_slog_key_literal),
+        precision_exemptions: true,
     }
 }
 
@@ -1074,6 +1079,7 @@ fn typescript_lang_config() -> LangRuleConfig {
         ],
         collection_literal_kinds: &["array", "object"],
         slog_key_predicate: None,
+        precision_exemptions: false,
     }
 }
 
@@ -1142,6 +1148,7 @@ fn python_lang_config() -> LangRuleConfig {
         density_boundary_kinds: &["lambda", "dictionary", "list", "set", "tuple"],
         collection_literal_kinds: &["list", "dictionary"],
         slog_key_predicate: None,
+        precision_exemptions: false,
     }
 }
 
@@ -1184,6 +1191,7 @@ fn java_lang_config() -> LangRuleConfig {
         density_boundary_kinds: &["lambda_expression", "array_initializer", "class_body"],
         collection_literal_kinds: &[],
         slog_key_predicate: None,
+        precision_exemptions: false,
     }
 }
 
@@ -1237,6 +1245,7 @@ fn kotlin_lang_config() -> LangRuleConfig {
         density_boundary_kinds: &["lambda_literal", "anonymous_function"],
         collection_literal_kinds: &[],
         slog_key_predicate: None,
+        precision_exemptions: false,
     }
 }
 
@@ -1375,6 +1384,7 @@ fn bash_lang_config() -> LangRuleConfig {
         uppercase_call_is_constructor: false,
         collection_literal_kinds: &[],
         slog_key_predicate: Some(bash_is_exempt_literal),
+        precision_exemptions: false,
     }
 }
 
@@ -1434,6 +1444,7 @@ fn rust_lang_config() -> LangRuleConfig {
         ],
         collection_literal_kinds: &[],
         slog_key_predicate: None,
+        precision_exemptions: false,
     }
 }
 
@@ -1587,18 +1598,29 @@ impl Checker for SyntaxRulesChecker {
         let mut findings = Vec::new();
         let src = ctx.source.as_bytes();
         walk_declarations(tree.root_node(), &cfg, src, &mut findings);
-        walk_blocks(tree.root_node(), &cfg, src, &mut findings);
+        let kind = FileKind::classify(file, ctx.source);
+        // Generated code (e.g. golex lexers: `return x; goto yystate0`) is dead by
+        // construction and not editable, so `unreachable-code` skips it.
+        let go_template = self.lang == Language::Go && is_go_template_source(tree.root_node(), src);
+        if !kind.generated && !go_template {
+            walk_blocks(tree.root_node(), &cfg, src, &mut findings);
+        }
         // Generated files (protobuf/openapi/deepcopy codegen, etc.) are dense, mechanical,
         // and by construction full of repeated literals and long generated conditionals —
         // more exposed to these 2 rules than the other 5 (ADR-001, pitfalls.md §2/§5;
         // confirmed for `extract-variable` by a `kubernetes/kubernetes` corpus backtest,
         // where `zz_generated.*.go`/`generated.pb.go` dominated the raw finding count).
         // Scoped to just these 2 passes; the other 5 rules are untouched.
-        let kind = FileKind::classify(file, ctx.source);
         if kind.generated {
             return Ok(findings);
         }
-        walk_dense_expressions(tree.root_node(), &cfg, src, &mut findings);
+        walk_dense_expressions(
+            tree.root_node(),
+            &cfg,
+            src,
+            file.to_string_lossy().ends_with("_test.go"),
+            &mut findings,
+        );
         // After the generated-file guard on purpose: generated Go is full of repeated returns.
         if self.lang == Language::Go {
             conditional_smells::walk_go_conditional_smells(
@@ -1809,6 +1831,10 @@ fn strip_quote_delimiter(s: &str) -> Option<&str> {
 
 fn is_allowlisted_literal(raw: &str, kind: &str, cfg: &LangRuleConfig) -> bool {
     let value = normalize_literal_value(raw, kind);
+    // A Go rune literal (`'['`) is a character, like a one-character string below.
+    if cfg.precision_exemptions && kind == "rune_literal" {
+        return true;
+    }
     if cfg.numeric_literal_kinds.contains(&kind) {
         let number = normalize_numeric(value);
         return MAGIC_LITERAL_ALLOWLIST.contains(&number.as_str())
@@ -1817,7 +1843,16 @@ fn is_allowlisted_literal(raw: &str, kind: &str, cfg: &LangRuleConfig) -> bool {
     // A one-character string (`","`, `"x"`) is a delimiter or label, not a magic value.
     MAGIC_LITERAL_ALLOWLIST.contains(&value)
         || value.chars().count() == 1
+        || (cfg.precision_exemptions && is_escaped_single_char(value))
         || is_format_placeholder(value)
+}
+
+/// `\n`, `\t`, `\\` ...: one character written as a two-character escape in source.
+fn is_escaped_single_char(value: &str) -> bool {
+    let mut chars = value.chars();
+    chars.next() == Some('\\')
+        && chars.next().is_some_and(|c| "ntrabfv0\\'\"".contains(c))
+        && chars.next().is_none()
 }
 
 /// A string that is a single format-args placeholder (`{p}`, `{}`, `{:?}`): an inline
@@ -1975,6 +2010,19 @@ fn check_block_for_unreachable(
         if stmt.kind().contains("comment") {
             continue;
         }
+        // Parse-error debris (e.g. Go 1.26 `new(expr)` unsupported by the grammar) is not a statement.
+        if stmt.is_error() || stmt.is_missing() {
+            continue;
+        }
+        if is_goto_target_label(stmt, src) {
+            // Reachable via goto; only the labeled statement itself can restart the dead region.
+            terminal = None;
+            if let Some(inner) = stmt.named_child(stmt.named_child_count().saturating_sub(1) as u32)
+            {
+                terminal = terminal_of(inner, cfg, src);
+            }
+            continue;
+        }
         if let Some((label, term_line)) = terminal {
             findings.push(Finding {
                 line: stmt.start_position().row + 1,
@@ -1984,16 +2032,70 @@ fn check_block_for_unreachable(
             });
             break;
         }
-        let effective = (cfg.unwrap_statement)(stmt);
-        if cfg.terminal_kinds.contains(&effective.kind()) {
-            terminal = Some((
-                terminal_label(effective.kind()),
-                stmt.start_position().row + 1,
-            ));
-        } else if (cfg.panic_detector)(stmt, src) {
-            terminal = Some(("panic", stmt.start_position().row + 1));
+        terminal = terminal_of(stmt, cfg, src);
+    }
+}
+
+fn terminal_of(stmt: Node, cfg: &LangRuleConfig, src: &[u8]) -> Option<(&'static str, usize)> {
+    let effective = (cfg.unwrap_statement)(stmt);
+    let line = stmt.start_position().row + 1;
+    if cfg.terminal_kinds.contains(&effective.kind()) {
+        Some((terminal_label(effective.kind()), line))
+    } else if (cfg.panic_detector)(stmt, src) {
+        Some(("panic", line))
+    } else {
+        None
+    }
+}
+
+/// A Go text/template source (cockroach `*_tmpl.go`): `// {{if}}`/`// {{else}}` directives
+/// leave mutually exclusive branches side by side, e.g. two consecutive `return`s.
+fn is_go_template_source(root: Node, src: &[u8]) -> bool {
+    let mut found = false;
+    crate::tree_walk::walk_preorder(root, &mut |n| {
+        found |= GoKind::of(n) == GoKind::Comment
+            && n.utf8_text(src).is_ok_and(|t| t.starts_with("// {{"));
+        !found
+    });
+    found
+}
+
+/// True for a Go `labeled_statement` whose label is the operand of some `goto` in the
+/// enclosing function: control can jump there, so it (and what follows) is reachable.
+fn is_goto_target_label(stmt: Node, src: &[u8]) -> bool {
+    if GoKind::of(stmt) != GoKind::LabeledStatement {
+        return false;
+    }
+    let Some(label) = stmt
+        .child_by_field_name("label")
+        .or_else(|| stmt.named_child(0))
+        .and_then(|n| n.utf8_text(src).ok())
+    else {
+        return false;
+    };
+    let mut scope = stmt;
+    while let Some(parent) = scope.parent() {
+        scope = parent;
+        if matches!(
+            scope.kind(),
+            "function_declaration" | "method_declaration" | "func_literal"
+        ) {
+            break;
         }
     }
+    has_goto_to(scope, label, src)
+}
+
+fn has_goto_to(node: Node, label: &str, src: &[u8]) -> bool {
+    if GoKind::of(node) == GoKind::GotoStatement {
+        return node
+            .named_child(0)
+            .and_then(|n| n.utf8_text(src).ok())
+            .is_some_and(|t| t == label);
+    }
+    let mut cursor = node.walk();
+    node.children(&mut cursor)
+        .any(|c| has_goto_to(c, label, src))
 }
 
 fn terminal_label(kind: &str) -> &'static str {
@@ -2068,12 +2170,36 @@ fn has_logic_descendants(node: Node, cfg: &LangRuleConfig) -> bool {
         .any(|child| has_logic_descendants(child, cfg))
 }
 
+/// A body at least half of whose lines are call-free literal data, with the rest fitting
+/// the limit. Without the half-body guard a few small literals pull a 42-45 line function
+/// of real logic under the threshold (PPV review: 5 of 16 sampled removals were logic).
+fn is_data_dominated(body: Node, body_lines: usize, cfg: &LangRuleConfig) -> bool {
+    let data = data_literal_lines(body, cfg);
+    data * 2 >= body_lines && body_lines - data <= LONG_FUNCTION_LINES
+}
+
+/// Lines strictly inside outermost data-only composite literals (no calls or control flow inside, like the single-`return` exemption) of
+/// `node`: table-test cases and fixtures, which Extract Function cannot reduce. The
+/// literal's first and last line are kept as logic.
+fn data_literal_lines(node: Node, cfg: &LangRuleConfig) -> usize {
+    if cfg.collection_literal_kinds.contains(&node.kind()) && !has_logic_descendants(node, cfg) {
+        return (node.end_position().row - node.start_position().row).saturating_sub(1);
+    }
+    let mut cursor = node.walk();
+    node.named_children(&mut cursor)
+        .map(|child| data_literal_lines(child, cfg))
+        .sum()
+}
+
 fn check_declaration(decl: Node, cfg: &LangRuleConfig, src: &[u8], findings: &mut Vec<Finding>) {
     let line = decl.start_position().row + 1;
 
     if let Some(body) = (cfg.body_finder)(decl) {
         let body_lines = body.end_position().row - body.start_position().row + 1;
-        if body_lines > LONG_FUNCTION_LINES && !is_flat_data_literal_body(body, cfg) {
+        if body_lines > LONG_FUNCTION_LINES
+            && !is_flat_data_literal_body(body, cfg)
+            && !(cfg.precision_exemptions && is_data_dominated(body, body_lines, cfg))
+        {
             findings.push(Finding {
                 line,
                 message: format!(
@@ -2261,13 +2387,20 @@ fn walk_dense_expressions(
     node: Node,
     cfg: &LangRuleConfig,
     src: &[u8],
+    in_test_file: bool,
     findings: &mut Vec<Finding>,
 ) {
     let dense = if is_branching_node(node, cfg) {
         let condition = node.child_by_field_name("condition");
         if let Some(condition) = condition {
             let decisions = condition_decision_count(condition, cfg);
-            if decisions >= DECOMPOSE_CONDITIONAL_THRESHOLD {
+            // Test assertions, and a flat call-free run of one operator (`a || !b || c ...`), are
+            // lists of facts rather than logic to name (PPV labeling, `docs/syntax-rules.md`).
+            let exempt = cfg.precision_exemptions
+                && (in_test_file
+                    || (!mixes_logical_operators(condition, cfg)
+                        && !contains_call(condition, cfg)));
+            if decisions >= DECOMPOSE_CONDITIONAL_THRESHOLD && !exempt {
                 findings.push(Finding {
                     line: node.start_position().row + 1,
                     message: format!(
@@ -2299,7 +2432,7 @@ fn walk_dense_expressions(
     }
     let mut cursor = node.walk();
     for child in node.children(&mut cursor) {
-        walk_dense_expressions(child, cfg, src, findings);
+        walk_dense_expressions(child, cfg, src, in_test_file, findings);
     }
 }
 
@@ -2335,6 +2468,36 @@ fn is_branching_node(node: Node, cfg: &LangRuleConfig) -> bool {
     node.kind() == cfg.if_kind
         || cfg.chain_kinds.contains(&node.kind())
         || Some(node.kind()) == cfg.ternary_kind
+}
+
+fn contains_call(node: Node, cfg: &LangRuleConfig) -> bool {
+    cfg.call_kinds.contains(&node.kind()) || {
+        let mut cursor = node.walk();
+        node.children(&mut cursor).any(|c| contains_call(c, cfg))
+    }
+}
+
+/// True when `node` contains both `&&` and `||` (or both `and`/`or`) outside closures/literals.
+fn mixes_logical_operators(node: Node, cfg: &LangRuleConfig) -> bool {
+    fn collect(node: Node, cfg: &LangRuleConfig, seen: &mut Vec<&str>) {
+        if cfg.density_boundary_kinds.contains(&node.kind()) {
+            return;
+        }
+        if cfg.operator_kinds.contains(&node.kind())
+            && let Some(op) = node.child_by_field_name("operator")
+            && let Some(known) = LOGICAL_OPERATORS.iter().find(|o| **o == op.kind())
+            && !seen.contains(known)
+        {
+            seen.push(known);
+        }
+        let mut cursor = node.walk();
+        for child in node.children(&mut cursor) {
+            collect(child, cfg, seen);
+        }
+    }
+    let mut seen = Vec::new();
+    collect(node, cfg, &mut seen);
+    seen.len() > 1
 }
 
 /// Logical-operator tokens whose same-operator runs (`a && b && c`) read as one flat list.
@@ -2520,6 +2683,96 @@ mod tests {
             "package m\nfunc f() {\n\tif true {\n\t\tfmt.Println(1)\n\t}\n\tfmt.Println(2)\n}\n",
         );
         assert!(findings.is_empty());
+    }
+
+    #[test]
+    fn go_goto_target_label_after_return_is_reachable() {
+        let findings = check_unreachable(
+            Language::Go,
+            tree_sitter_go::LANGUAGE.into(),
+            "package m\nfunc f() error {\n\tfor _, x := range xs {\n\t\tif x {\n\t\t\tgoto next\n\t\t}\n\t\treturn nil\n\tnext:\n\t}\n\treturn nil\n}\n",
+        );
+        assert!(findings.is_empty(), "{findings:?}");
+    }
+
+    #[test]
+    fn go_unreferenced_label_after_return_still_flagged() {
+        let findings = check_unreachable(
+            Language::Go,
+            tree_sitter_go::LANGUAGE.into(),
+            "package m\nfunc f() {\n\treturn\nunused:\n\tfmt.Println(1)\n}\n",
+        );
+        assert_eq!(findings.len(), 1);
+    }
+
+    #[test]
+    fn go_code_after_goto_target_label_is_reachable() {
+        let findings = check_unreachable(
+            Language::Go,
+            tree_sitter_go::LANGUAGE.into(),
+            "package m\nfunc f() {\n\tif a {\n\t\tgoto done\n\t}\n\treturn\ndone:\n\tfmt.Println(1)\n\tfmt.Println(2)\n}\n",
+        );
+        assert!(findings.is_empty(), "{findings:?}");
+    }
+
+    #[test]
+    fn go_dead_code_after_label_target_return_still_flagged() {
+        let findings = check_unreachable(
+            Language::Go,
+            tree_sitter_go::LANGUAGE.into(),
+            "package m\nfunc f() {\n\tgoto done\ndone:\n\treturn\n\tfmt.Println(1)\n}\n",
+        );
+        assert_eq!(findings.len(), 1);
+    }
+
+    #[test]
+    fn go_unparsed_new_expr_does_not_fabricate_dead_statement() {
+        // tree-sitter-go 0.25 cannot parse Go 1.26 `new(expr)`; the stray `}` ERROR node
+        // used to be reported as a statement after the `return`.
+        let findings = check_unreachable(
+            Language::Go,
+            tree_sitter_go::LANGUAGE.into(),
+            "package m\nfunc f() *bool {\n\tif x {\n\t\treturn nil\n\t}\n\treturn new(g())\n}\n",
+        );
+        assert!(findings.is_empty(), "{findings:?}");
+    }
+
+    #[test]
+    fn go_template_source_skips_unreachable_code() {
+        let src = "package m\nfunc f(a int) bool {\n\t// {{if eq $dir \"Asc\"}}\n\treturn a < 1\n\t// {{else}}\n\treturn a > 1\n\t// {{end}}\n}\n";
+        let n = |s: &str| {
+            check_full(Language::Go, tree_sitter_go::LANGUAGE.into(), s)
+                .iter()
+                .filter(|f| f.message.contains("[unreachable-code]"))
+                .count()
+        };
+        assert_eq!(n(src), 0);
+        assert_eq!(n(&src.replace("// {{", "// ")), 1);
+    }
+
+    #[test]
+    fn go_template_text_inside_a_raw_string_does_not_skip_the_file() {
+        let src =
+            "package m\nvar t = `\n// {{ .X }}\n`\nfunc f() {\n\treturn\n\tfmt.Println(1)\n}\n";
+        let n = check_full(Language::Go, tree_sitter_go::LANGUAGE.into(), src)
+            .iter()
+            .filter(|f| f.message.contains("[unreachable-code]"))
+            .count();
+        assert_eq!(n, 1);
+    }
+
+    #[test]
+    fn go_generated_file_skips_unreachable_code() {
+        let body = "package m\nfunc f() {\n\treturn\n\tgoto top\n}\n";
+        let marker = "// Code generated by golex. DO NOT EDIT.\n";
+        let run = |src: &str| {
+            check_full(Language::Go, tree_sitter_go::LANGUAGE.into(), src)
+                .iter()
+                .filter(|f| f.message.contains("[unreachable-code]"))
+                .count()
+        };
+        assert_eq!(run(&format!("{marker}{body}")), 0);
+        assert_eq!(run(body), 1, "same body without the marker must still fire");
     }
 
     #[test]
@@ -3622,6 +3875,17 @@ mod tests {
     }
 
     #[test]
+    fn go_replace_magic_literal_skips_rune_and_escaped_char_literals() {
+        let body = "package m\nfunc f(s string, r rune) {\n\ta := strings.Split(s, \"\\n\")\n\tb := strings.Split(s, \"\\n\")\n\tc := strings.Split(s, \"\\n\")\n\t_ = r == '[' || r == '[' || r == '['\n}\n";
+        let findings = magic_literal_findings(Language::Go, tree_sitter_go::LANGUAGE.into(), body);
+        assert!(findings.is_empty(), "{findings:?}");
+        let multi = body.replace("\\n", "ab").replace("'['", "\"ab\"");
+        let findings =
+            magic_literal_findings(Language::Go, tree_sitter_go::LANGUAGE.into(), &multi);
+        assert_eq!(findings.len(), 1, "{findings:?}");
+    }
+
+    #[test]
     fn rust_flags_replace_magic_literal_allowlist_empty_raw_string() {
         let findings = magic_literal_findings(
             Language::Rust,
@@ -3677,6 +3941,49 @@ mod tests {
     }
 
     #[test]
+    fn long_function_exempts_go_body_dominated_by_call_free_literal_data() {
+        let mut src = String::from("package main\nfunc f() {\n\ttests := []T{\n");
+        for _ in 0..45 {
+            src.push_str("\t\t{name: \"case\", input: 1},\n");
+        }
+        src.push_str("\t}\n\tfor _, tc := range tests {\n\t\trun(tc)\n\t}\n}\n");
+        assert!(!has_long_function(&check_source(&src).unwrap()));
+        // the same table with a call in one entry still counts every line
+        let with_call = src.replacen("input: 1}", "input: g()}", 1);
+        assert!(has_long_function(&check_source(&with_call).unwrap()));
+    }
+
+    #[test]
+    fn long_function_fires_when_literal_data_is_under_half_the_body() {
+        // 3 data lines + 36 statements = 43-line body: under the limit once the literal is
+        // subtracted, but data is not the bulk, so it still fires.
+        let mut src = String::from("package main\nfunc f() {\n\ttests := []T{\n");
+        for _ in 0..3 {
+            src.push_str("\t\t{name: \"case\", input: 1},\n");
+        }
+        src.push_str("\t}\n");
+        for _ in 0..36 {
+            src.push_str("\tprintln(\"line\")\n");
+        }
+        src.push_str("}\n");
+        assert!(has_long_function(&check_source(&src).unwrap()));
+    }
+
+    #[test]
+    fn long_function_still_fires_when_logic_lines_alone_exceed_limit() {
+        let mut src = String::from("package main\nfunc f() {\n\ttests := []T{\n");
+        for _ in 0..10 {
+            src.push_str("\t\t{name: \"case\", input: 1},\n");
+        }
+        src.push_str("\t}\n");
+        for _ in 0..45 {
+            src.push_str("\tprintln(\"line\")\n");
+        }
+        src.push_str("}\n");
+        assert!(has_long_function(&check_source(&src).unwrap()));
+    }
+
+    #[test]
     fn long_function_does_not_exempt_literal_with_call() {
         let mut entries = vec![r#"{name: "case", input: 1, want: 2}"#; 45];
         entries[10] = r#"{name: fmt.Sprintf("case %d", 1), input: 1, want: 2}"#;
@@ -3694,14 +4001,14 @@ mod tests {
     }
 
     #[test]
-    fn long_function_does_not_exempt_multi_statement_body() {
+    fn long_function_exempts_go_data_dominated_multi_statement_body() {
         let src = go_table_fn(&vec![r#"{name: "case", input: 1, want: 2}"#; 45]).replacen(
             "\treturn []tc{",
             "\tx := 1\n\t_ = x\n\treturn []tc{",
             1,
         );
         let findings = check_source(&src).unwrap();
-        assert!(has_long_function(&findings));
+        assert!(!has_long_function(&findings));
     }
 
     #[test]
@@ -3778,12 +4085,12 @@ mod tests {
     }
 
     #[test]
-    fn long_function_does_not_exempt_go_multi_value_return() {
+    fn long_function_exempts_go_data_dominated_multi_value_return() {
         let src = go_table_fn(&vec![r#"{name: "case", input: 1, want: 2}"#; 45])
             .replacen("return []tc{", "return 1, []tc{", 1)
             .replacen("[]tc {", "(int, []tc) {", 1);
         let findings = check_source(&src).unwrap();
-        assert!(has_long_function(&findings));
+        assert!(!has_long_function(&findings));
     }
 
     #[test]
@@ -5088,9 +5395,51 @@ mod tests {
 
     #[test]
     fn decompose_conditional_should_fire_when_condition_has_five_logical_operators() {
-        let f = go_decompose("\tif a && b && c && d && e && g {\n\t\treturn true\n\t}");
+        let f = go_decompose("\tif a() && b() && c() && d() && e() && g() {\n\t\treturn true\n\t}");
         assert_eq!(f.len(), 1);
         assert!(f[0].message.contains("5 logical"));
+    }
+
+    #[test]
+    fn decompose_conditional_should_not_fire_on_flat_call_free_run_in_go() {
+        assert!(
+            go_decompose("\tif a || b || !c || d || e || g {\n\t\treturn true\n\t}").is_empty()
+        );
+        assert!(go_decompose("\tif x == nil || y != \"\" || z == nil || w == nil || v == 0 || u {\n\t\treturn true\n\t}").is_empty());
+    }
+
+    #[test]
+    fn decompose_conditional_should_fire_on_mixed_operators_without_calls_in_go() {
+        let f = go_decompose("\tif a && b && (c || d) && e && g {\n\t\treturn true\n\t}");
+        assert_eq!(f.len(), 1);
+    }
+
+    #[test]
+    fn decompose_conditional_should_not_fire_in_go_test_file() {
+        let src = "package m\nfunc f() bool {\n\tif a() && b() && c() && d() && e() && g() {\n\t\treturn true\n\t}\n\treturn false\n}\n";
+        let checker = SyntaxRulesChecker::new(Language::Go);
+        let run = |path: &str| {
+            let mut parser = tree_sitter::Parser::new();
+            parser
+                .set_language(&tree_sitter_go::LANGUAGE.into())
+                .unwrap();
+            let tree = parser.parse(src, None).unwrap();
+            let ctx = CheckContext {
+                source: src,
+                tree: Some(&tree),
+            };
+            checker.check(Path::new(path), &ctx).unwrap()
+        };
+        assert!(
+            run("pkg/x_test.go")
+                .iter()
+                .all(|f| !f.message.contains("[decompose-conditional]"))
+        );
+        assert!(
+            run("pkg/x.go")
+                .iter()
+                .any(|f| f.message.contains("[decompose-conditional]"))
+        );
     }
 
     #[test]
