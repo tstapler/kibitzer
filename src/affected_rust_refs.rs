@@ -369,7 +369,9 @@ pub(crate) fn scan(text: &str) -> Refs {
                     refs.literals.push((v.clone(), true));
                 }
                 Some(Tok::Str(None)) if attr_start || after_sep => refs.opaque = true,
-                Some(_) if attr_start || after_sep => refs.opaque = true,
+                Some(_) if attr_start => refs.opaque = true,
+                // `cfg_attr(.., path = $p)` in a macro; a named format argument (`path = x`) is not.
+                Some(Tok::Punct('$')) if after_sep => refs.opaque = true,
                 _ => {}
             }
             // rustc resolves a `#[path]` inside an inline `mod x { .. }` against `<dir>/x/`.
@@ -574,6 +576,8 @@ pub const D:&str=include_str!("../../shared/data.txt");"#,
                 .opaque
         );
         assert!(scan("#[path = $p] mod x;").opaque);
+        // A named format argument is not an attribute.
+        assert!(!scan("println!(\"{path}\", path = p.display(), n = 1);").opaque);
     }
 
     #[test]
