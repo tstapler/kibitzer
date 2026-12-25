@@ -168,3 +168,4 @@ All 14 findings on kubernetes (12) and prometheus (2) were triaged and independe
 the CSI gRPC adapter, the scheduler plugin dispatch table, the PromQL evaluator, `headAppender`. Records:
 `docs/backtest-triage/{kubernetes-kubernetes,prometheus-prometheus}/god-class.jsonl`; procedure and
 reconciliation in `docs/backtest-triage/go-arms-2026-12-25.md`.
+Caveat: the labelers used few tool calls (the isp labeler 4), so their reading was shallow, and "rubric written first, author labeled first" is the author's account, not verifiable from the repo.

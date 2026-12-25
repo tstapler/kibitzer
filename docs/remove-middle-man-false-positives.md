@@ -105,3 +105,4 @@ adapter, an AST wrapper node, a decorator. The Rust arm's rules (same-named call
 skip adapters and decorators) are not in the Go arm. Records:
 `docs/backtest-triage/{kubernetes-kubernetes,prometheus-prometheus}/remove-middle-man.jsonl`; see
 `docs/backtest-triage/go-arms-2026-12-25.md`.
+Caveat: the labelers used few tool calls (the isp labeler 4), so their reading was shallow, and "rubric written first, author labeled first" is the author's account, not verifiable from the repo.

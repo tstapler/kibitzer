@@ -3,8 +3,7 @@
 `isp-fat-interface-rust` (`src/isp_fat_interface_rust.rs`) is the Rust arm of `isp-fat-interface`
 (`src/isp_fat_interface.rs`), the Interface Segregation check: a trait many functions depend on,
 each using a small slice of it. Advisory, batch-only, **on by default for Rust** since v0.1.34. The
-Go check `isp-fat-interface` is unchanged and stays opt-in; it has no false-positive sample of its
-own.
+Go check `isp-fat-interface` is unchanged and stays opt-in; its first false-positive sample (26 findings, 2026-12-25) is at the end of this page.
 
 ## What it requires
 
@@ -118,3 +117,4 @@ Wilson 95% upper bound 97.9%, against the 40% limit. 23 are one cohesive public 
 interfaces of 5 to 7 methods are reported. Records: `docs/backtest-triage/{kubernetes-kubernetes,prometheus-prometheus}/isp-fat-interface.jsonl`
 (keyed on the interface declaration, since findings print no `file:line`); see
 `docs/backtest-triage/go-arms-2026-12-25.md`.
+Caveat: the labelers used few tool calls (the isp labeler 4), so their reading was shallow, and "rubric written first, author labeled first" is the author's account, not verifiable from the repo.
