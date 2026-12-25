@@ -104,6 +104,82 @@ pub(crate) fn denies_unused_imports(root_source: &str) -> bool {
     })
 }
 
+/// The directory of the nearest `Cargo.toml` with a `[package]` above `file`.
+pub(crate) fn package_dir(repo_root: &Path, file: &Path) -> Option<std::path::PathBuf> {
+    let abs = repo_root.join(file);
+    let mut dir = abs.parent();
+    while let Some(d) = dir {
+        if let Ok(text) = std::fs::read_to_string(d.join("Cargo.toml"))
+            && text.lines().any(|l| section_header(l) == Some("package"))
+        {
+            return Some(d.to_path_buf());
+        }
+        if d == repo_root {
+            break;
+        }
+        dir = d.parent();
+    }
+    None
+}
+
+/// Lint levels the manifests above `file` set (`[lints.rust]`, `[workspace.lints.rust]`, also
+/// through `lints.workspace = true`): `(an unused-import lint is denied, some lint is denied)`.
+/// `RUSTFLAGS` or CI `-D warnings` cannot be seen.
+pub(crate) fn manifest_denies(repo_root: &Path, file: &Path) -> (bool, bool) {
+    let abs = repo_root.join(file);
+    let (mut unused, mut any) = (false, false);
+    let mut dir = abs.parent();
+    while let Some(d) = dir {
+        if let Ok(text) = std::fs::read_to_string(d.join("Cargo.toml")) {
+            let mut section = String::new();
+            for line in text.lines() {
+                if let Some(h) = section_header(line) {
+                    section = h.to_string();
+                    continue;
+                }
+                let in_lints =
+                    section.starts_with("lints") || section.starts_with("workspace.lints");
+                let Some((key, value)) = line.split_once('=') else {
+                    continue;
+                };
+                if !in_lints || !(value.contains("deny") || value.contains("forbid")) {
+                    continue;
+                }
+                let key = key.trim().trim_matches('"');
+                let key = if key == "level" {
+                    section.rsplit('.').next().unwrap_or(key)
+                } else {
+                    key
+                };
+                any = true;
+                unused |= matches!(key, "warnings" | "unused" | "unused_imports");
+            }
+        }
+        if d == repo_root {
+            break;
+        }
+        dir = d.parent();
+    }
+    (unused, any)
+}
+
+/// `(unused-import lint, any lint)` named by a `#[deny(..)]`/`#![forbid(..)]` attribute anywhere
+/// in `source`: a module-level or item-level level can reach a different crate part than the
+/// root's.
+pub(crate) fn source_denies(source: &str) -> (bool, bool) {
+    let attr =
+        regex::Regex::new(r"#!?\[[^\]]*?\b(?:deny|forbid)\(([^)]*)\)").expect("static regex");
+    let (mut unused, mut any) = (false, false);
+    for c in attr.captures_iter(source) {
+        any = true;
+        unused |= c[1]
+            .split(',')
+            .map(str::trim)
+            .any(|l| matches!(l, "warnings" | "unused" | "unused_imports"));
+    }
+    (unused, any)
+}
+
 /// Whether the crate root's inner attributes deny or forbid any lint: an `#[allow(..)]` on an
 /// impl or module then cannot be assumed harmless to lose.
 pub(crate) fn denies_any_lint(root_source: &str) -> bool {
@@ -189,5 +265,42 @@ mod tests {
             "#![warn(missing_docs)]\n#[deny(x)] fn f() {}"
         ));
         assert!(!denies_any_lint("fn f() {}"));
+    }
+
+    #[test]
+    fn manifest_and_source_lint_levels_are_read() {
+        let dir = crate::test_dir::TestDir::new("pull-up-lints");
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        let write = |body: &str| std::fs::write(dir.join("Cargo.toml"), body).unwrap();
+        write("[package]\nname = \"a\"\n[lints.rust]\nunused_variables = \"deny\"\n");
+        assert_eq!(
+            manifest_denies(&dir, Path::new("src/lib.rs")),
+            (false, true)
+        );
+        write("[package]\nname = \"a\"\n[lints.rust]\nunused = \"forbid\"\n");
+        assert_eq!(manifest_denies(&dir, Path::new("src/lib.rs")), (true, true));
+        write("[package]\nname = \"a\"\n[lints.rust.unused_imports]\nlevel = \"deny\"\n");
+        assert_eq!(manifest_denies(&dir, Path::new("src/lib.rs")), (true, true));
+        write(
+            "[package]\nname = \"a\"\n[lints.rust]\nunused = \"warn\"\n[dependencies]\ndeny = \"1\"\n",
+        );
+        assert_eq!(
+            manifest_denies(&dir, Path::new("src/lib.rs")),
+            (false, false)
+        );
+        assert_eq!(
+            source_denies("#[deny(unused_imports)] mod b;"),
+            (true, true)
+        );
+        assert_eq!(
+            source_denies("#![deny(missing_docs, warnings)]"),
+            (true, true)
+        );
+        assert_eq!(source_denies("#![deny(missing_docs)]"), (false, true));
+        assert_eq!(source_denies("#![warn(unused)]"), (false, false));
+        assert_eq!(
+            package_dir(&dir, Path::new("src/lib.rs")),
+            Some(dir.to_path_buf())
+        );
     }
 }

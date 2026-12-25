@@ -1574,6 +1574,157 @@ mod rust_tests {
     }
 
     #[test]
+    fn pull_up_method_rust_judges_every_identifier_in_macro_arguments() {
+        let uses = "use crate::util::{is_valid, ok, h, max_v};\n";
+        let with = |stmt: &str| {
+            format!("        let m = 1u32 + 1;\n        {stmt}\n        m.to_string()\n")
+        };
+        let silent = [
+            "assert!(!is_valid(m + 1000), \"too small: {m}\");",
+            "debug_assert!(!ok(m));",
+            "let _v = vec![!ok(m)];",
+            "assert!(matches!(m, x if !ok(x)));",
+            "assert_eq!(!ok(m), !ok(m));",
+            "assert!(is_valid(m));",
+            "let _v = vec![h as fn(u32) -> u32];",
+            "let _v = vec![h; 2];",
+            "let _v = vec![&h as &dyn Fn(u32) -> u32];",
+            "assert!(h as usize != 0);",
+            "assert!(matches!(h as usize, 0));",
+            "assert_eq!(h as usize, h as usize);",
+            "let _v = vec![m + max_v];",
+        ];
+        for stmt in silent {
+            let found = run(&split_modules("", uses, &with(stmt)));
+            assert!(found.is_empty(), "{stmt}: {found:?}");
+        }
+        let fires = [
+            "assert!(!m.is_power_of_two());",
+            "let _v = vec![m; 2];",
+            "let _v = vec![m as u64];",
+            "assert!(m as usize != 0);",
+            "let _v = vec![(1..3).map(|x| x + m).count()];",
+            "let _v = vec![{ let t = m; t }];",
+            "let _v = vec![std::cmp::max(m, 1)];",
+            "assert!(m > 0, \"x {m}\");",
+        ];
+        for stmt in fires {
+            let found = run(&split_modules("", uses, &with(stmt)));
+            assert_eq!(found.len(), 1, "{stmt}: {found:?}");
+        }
+    }
+
+    #[test]
+    fn pull_up_method_rust_is_silent_when_a_local_shares_a_name_with_a_module_function() {
+        let zed = "fn zed() -> u32 { 1 }\n";
+        let bodies = [
+            "        let zed = zed();\n        zed.to_string()\n",
+            "        let r = (1..3u32).map(|zed| zed + 1).count();\n        r.to_string()\n",
+            "        let mut t = 0u32;\n        for zed in 0..3u32 {\n            t += zed;\n        }\n        t.to_string()\n",
+            "        let o = Some(1u32);\n        if let Some(zed) = o {\n            return zed.to_string();\n        }\n        String::new()\n",
+            "        let n = 3u32;\n        match n {\n            zed => zed.to_string(),\n        }\n",
+            "        let n = 3u32;\n        { let zed = n + 1; let _ = zed; }\n        zed().to_string()\n",
+        ];
+        for body in bodies {
+            let found = run(&split_modules("", zed, body));
+            assert!(found.is_empty(), "{body}: {found:?}");
+            let other = run(&split_modules("", "fn other() -> u32 { 1 }\n", body));
+            assert_eq!(other.len(), 1, "control, no `zed` function: {body}");
+        }
+        let same_module = format!("{zed}{}", two_impls(SHAPE, bodies[0]));
+        assert_eq!(
+            run(&same_module).len(),
+            1,
+            "one module for the trait and the impls"
+        );
+    }
+
+    #[test]
+    fn pull_up_method_rust_reads_lint_levels_from_manifests_and_modules() {
+        let body = "        let mut s = String::new();\n        write!(s, \"{}\", 1u32).unwrap();\n        s\n";
+        let uses = "use std::fmt::Write;\n";
+        let user = "pub fn r() -> String {\n    let mut s = String::new();\n    write!(s, \"x\").unwrap();\n    s\n}\n";
+        let src = |head: &str| format!("{head}{uses}{user}{}", split_modules("", uses, body));
+        let pkg = "[package]\nname = \"app\"\nedition = \"2021\"\n";
+        let found = |manifest: &str, src: &str| {
+            run_tree(&[("Cargo.toml", manifest), ("src/lib.rs", src)]).len()
+        };
+        let plain = src("");
+        assert_eq!(found(pkg, &plain), 1, "control: no deny anywhere");
+        for lints in [
+            "[lints.rust]\nunused_imports = \"deny\"\n",
+            "[lints.rust]\nunused = \"forbid\"\n",
+            "[lints.rust]\nwarnings = { level = \"deny\", priority = -1 }\n",
+            "[lints.rust.unused_imports]\nlevel = \"deny\"\n",
+        ] {
+            assert_eq!(found(&format!("{pkg}{lints}"), &plain), 0, "{lints}");
+        }
+        assert_eq!(
+            found(
+                &format!("{pkg}[lints.rust]\nunused_imports = \"warn\"\n"),
+                &plain
+            ),
+            1,
+            "a warn level"
+        );
+        let workspace = format!(
+            "[workspace]\nmembers = [\".\"]\n[workspace.lints.rust]\nunused_imports = \"deny\"\n{pkg}[lints]\nworkspace = true\n"
+        );
+        assert_eq!(found(&workspace, &plain), 0, "workspace lints");
+        assert_eq!(
+            found(pkg, &src("#[deny(unused_imports)]\npub mod elsewhere {}\n")),
+            0,
+            "a deny attribute below the root"
+        );
+        let allowing = |head: &str| {
+            let allow = "#[allow(unused_variables)]\n    ";
+            let imp = |ty: &str| {
+                format!(
+                    "pub struct {ty};\nimpl Shape for {ty} {{\n    {allow}fn name(&self) -> String {{\n        let unused = 1u32;\n        let m = 2u32;\n        m.to_string()\n    }}\n}}\n"
+                )
+            };
+            format!("{head}{SHAPE}{}{}", imp("A"), imp("B"))
+        };
+        let lost = format!("{pkg}[lints.rust]\nunused_variables = \"deny\"\n");
+        assert_eq!(
+            found(&lost, &allowing("")),
+            0,
+            "a lost allow under a manifest deny"
+        );
+        assert_eq!(found(pkg, &allowing("")), 1, "control: no deny");
+    }
+
+    #[test]
+    fn pull_up_method_rust_counts_a_write_macro_nested_in_another_macro() {
+        let body = "        let mut s = String::new();\n        let v = vec![write!(s, \"a\").is_ok()];\n        v.len().to_string()\n";
+        let split = inline_pair(SHAPE, "use std::fmt::Write;\n", body);
+        assert!(run(&split).is_empty(), "the impl modules import `Write`");
+        let same = format!("use std::fmt::Write;\n{split}");
+        assert_eq!(run(&same).len(), 1, "the trait's module imports it too");
+    }
+
+    #[test]
+    fn pull_up_method_rust_is_silent_for_dbg_and_function_pointer_casts() {
+        let dbg = "        let m = 1u32 + 1;\n        dbg!(m);\n        m.to_string()\n";
+        assert!(
+            run(&split_modules("", "", dbg)).is_empty(),
+            "dbg! prints its line"
+        );
+        let cast = "        fn f() -> u32 { 1 }\n        let p = f as fn() -> u32 as usize;\n        p.to_string()\n";
+        assert!(
+            run(&split_modules("", "", cast)).is_empty(),
+            "a code address is per copy"
+        );
+        let plain =
+            "        let m = 1u32 + 1;\n        let p = m as usize;\n        p.to_string()\n";
+        assert_eq!(
+            run(&split_modules("", "", plain)).len(),
+            1,
+            "an integer cast"
+        );
+    }
+
+    #[test]
     fn pull_up_method_rust_treats_super_inside_macro_arguments_as_a_path() {
         let cases = [
             "        let v = vec![super::h(1u32)];\n        v.len().to_string()\n",

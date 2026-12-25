@@ -215,6 +215,8 @@ struct RustMember<'a> {
     file_macros: std::collections::HashSet<String>,
     /// Names of items and imports in the impl's file that sit under a `#[cfg(..)]`.
     file_cfg_names: std::collections::HashSet<String>,
+    /// Every name the impl's module declares or imports directly.
+    module_items: std::collections::HashSet<String>,
 }
 
 /// Per-file AST facts, parsed once and only for files that declare a trait-impl method.
@@ -267,6 +269,8 @@ pub(crate) fn find_rust_trait_candidates(model: &ArchModel) -> Vec<ArchFinding> 
         }
     }
     let mut rust_facts = RustFacts::default();
+    let mut cf_cache: std::collections::HashMap<std::path::PathBuf, CrateFacts> =
+        std::collections::HashMap::new();
     let mut universe = TraitUniverse::default();
     for (_, s) in symbols.values() {
         if s.kind == SymbolKind::Interface {
@@ -352,6 +356,11 @@ pub(crate) fn find_rust_trait_candidates(model: &ArchModel) -> Vec<ArchFinding> 
                         has_item_macros: file.item_macro_modules.contains(&f.module),
                         file_macros: file.macros.iter().map(|d| d.name.clone()).collect(),
                         file_cfg_names: file.cfg_item_names.clone(),
+                        module_items: file
+                            .module_items
+                            .get(&f.module)
+                            .cloned()
+                            .unwrap_or_default(),
                         facts: f.clone(),
                     });
             }
@@ -383,7 +392,9 @@ pub(crate) fn find_rust_trait_candidates(model: &ArchModel) -> Vec<ArchFinding> 
             {
                 continue;
             }
-            let cf = crate_facts(model, &trait_root);
+            let cf = *cf_cache
+                .entry(trait_root.clone())
+                .or_insert_with(|| crate_facts(model, &trait_root));
             if members.iter().any(|m| !m.facts.module_imports.is_empty())
                 || !trait_module.imports.is_empty()
             {
@@ -463,6 +474,8 @@ struct TraitHome {
     file_macros: std::collections::HashSet<String>,
     /// Names of items and imports in the trait's file that sit under a `#[cfg(..)]`.
     cfg_names: std::collections::HashSet<String>,
+    /// Every name the trait's module declares or imports directly.
+    module_items: std::collections::HashSet<String>,
     /// Each method's signature as the trait declares it, whitespace-free.
     signatures: std::collections::BTreeMap<String, String>,
 }
@@ -512,6 +525,7 @@ impl TraitHome {
             has_item_macros: f.item_macro_modules.contains(&t.module),
             file_macros: f.macros.iter().map(|d| d.name.clone()).collect(),
             cfg_names: f.cfg_item_names.clone(),
+            module_items: f.module_items.get(&t.module).cloned().unwrap_or_default(),
             signatures: t.signatures.clone(),
         }
     }
@@ -1278,10 +1292,30 @@ fn crate_facts(model: &ArchModel, root: &std::path::Path) -> CrateFacts {
     let source = std::fs::read_to_string(model.repo_root.join(root))
         .or_else(|_| std::fs::read_to_string(root))
         .unwrap_or_default();
+    let (mut unused, mut lints) = (
+        crate::pull_up_crate::denies_unused_imports(&source),
+        crate::pull_up_crate::denies_any_lint(&source),
+    );
+    let (m_unused, m_any) = crate::pull_up_crate::manifest_denies(&model.repo_root, root);
+    unused |= m_unused;
+    lints |= m_any;
+    // Levels set below the root (`#![deny(..)]` in a module file, `#[deny(..)] mod b;`) are found
+    // by reading every file of the package.
+    let pkg = crate::pull_up_crate::package_dir(&model.repo_root, root);
+    for file in rust_files(model) {
+        let abs = model.repo_root.join(&file);
+        if pkg.as_ref().is_some_and(|p| abs.starts_with(p))
+            && let Ok(text) = std::fs::read_to_string(&abs)
+        {
+            let (u, a) = crate::pull_up_crate::source_denies(&text);
+            unused |= u;
+            lints |= a;
+        }
+    }
     CrateFacts {
         edition: crate::pull_up_crate::manifest_edition(&model.repo_root, root),
-        denies_unused: crate::pull_up_crate::denies_unused_imports(&source),
-        denies_lints: crate::pull_up_crate::denies_any_lint(&source),
+        denies_unused: unused,
+        denies_lints: lints,
     }
 }
 
@@ -1332,16 +1366,30 @@ fn group_is_pullable(
     if cf.denies_lints && members.iter().any(|m| m.facts.allows_lints) {
         return false;
     }
-    if first
+    // A method-local name that a module also declares as an item: `let zed = zed();` reads the
+    // function before the binding, and the trait's module may not have it.
+    if members.iter().any(|m| {
+        !same_scope(m, trait_home)
+            && m.facts
+                .local_name_uses
+                .iter()
+                .any(|n| m.module_items.contains(n) || trait_home.module_items.contains(n))
+    }) {
+        return false;
+    }
+    if first.facts.casts_fn_pointer {
+        return false;
+    }
+    if first.facts.invoked_macros.iter().any(|m| {
+        matches!(
+            m.as_str(),
+            "line" | "column" | "file" | "module_path" | "dbg"
+        )
+    }) || first
         .facts
-        .invoked_macros
+        .body_mentions
         .iter()
-        .any(|m| matches!(m.as_str(), "line" | "column" | "file" | "module_path"))
-        || first
-            .facts
-            .body_mentions
-            .iter()
-            .any(|n| matches!(n.as_str(), "type_name_of_val" | "type_name"))
+        .any(|n| matches!(n.as_str(), "type_name_of_val" | "type_name"))
     {
         return false;
     }

@@ -49,6 +49,11 @@ pub(crate) struct MethodFacts {
     pub mentions: HashSet<String>,
     /// The identifier-like leaves of the body alone.
     pub body_mentions: HashSet<String>,
+    /// The body casts to a function pointer (`f as fn() as usize`): code addresses are per copy.
+    pub casts_fn_pointer: bool,
+    /// Identifiers of the body that are also method-local names (parameters, `let`s, patterns):
+    /// if a module also has an item of that name, which of the two a use means depends on scope.
+    pub local_name_uses: BTreeSet<String>,
     /// The impl, its method, or an enclosing inline module carries `#[allow(..)]`/`#[expect(..)]`.
     pub allows_lints: bool,
     /// Sorted, whitespace-free `#[cfg(..)]` attributes on the method, its impl and its modules.
@@ -129,6 +134,9 @@ pub(crate) struct FileFacts {
     /// Names of module-level items and imports written under a `#[cfg(..)]` attribute: a body that
     /// names one resolves only in builds where the gate holds.
     pub cfg_item_names: HashSet<String>,
+    /// Every value name a module declares or imports directly (functions, constants, statics,
+    /// non-glob `use` leaves), by inline-module path: what a local variable can shadow.
+    pub module_items: HashMap<Vec<String>, HashSet<String>>,
 }
 
 pub(crate) fn analyse(source: &str) -> Option<FileFacts> {
@@ -211,6 +219,16 @@ fn walk_items(
     let (path, mod_cfgs) = scope;
     let mut cur = node.walk();
     for child in node.named_children(&mut cur) {
+        if matches!(
+            RustKind::of(child),
+            RustKind::FunctionItem | RustKind::ConstItem | RustKind::StaticItem
+        ) && let Some(n) = child.child_by_field_name("name")
+        {
+            out.module_items
+                .entry(path.clone())
+                .or_default()
+                .insert(text(n, src).to_string());
+        }
         match RustKind::of(child) {
             RustKind::ModItem => {
                 let Some(name) = child.child_by_field_name("name") else {
@@ -259,6 +277,10 @@ fn walk_items(
                                 .insert(name.to_string(), p.clone());
                         }
                         if name != "*" && name != "_" {
+                            out.module_items
+                                .entry(path.clone())
+                                .or_default()
+                                .insert(name.to_string());
                             note_restricted_item(child, src, path, name, out);
                             note_cfg_item(child, src, name, out);
                         }
@@ -1234,6 +1256,8 @@ fn method_facts(
                 token_tree_names(n, src, &locals, &fn_generics, &mut names_free_item);
                 token_tree_members(n, src, &mut called_methods, &mut members_used);
                 token_tree_macros(n, src, &mut invoked_macros);
+                uses_write_macro |=
+                    invoked_macros.contains("write") || invoked_macros.contains("writeln");
                 token_tree_crate_paths(n, src, &mut crate_path_names);
             }
             _ => {}
@@ -1244,6 +1268,14 @@ fn method_facts(
         }
     }
 
+    let casts_fn_pointer = body_leaves
+        .windows(2)
+        .any(|w| text(w[0], src) == "as" && text(w[1], src) == "fn");
+    let local_name_uses: BTreeSet<String> = body_leaves
+        .iter()
+        .filter(|l| RustKind::of(**l) == RustKind::Identifier && locals.contains(text(**l, src)))
+        .map(|l| text(*l, src).to_string())
+        .collect();
     let rows: BTreeSet<usize> = body_leaves.iter().map(|l| l.start_position().row).collect();
     let statements = {
         let mut cur = block.walk();
@@ -1269,6 +1301,8 @@ fn method_facts(
         prelude_bindings: BTreeMap::new(),
         mentions,
         body_mentions,
+        local_name_uses,
+        casts_fn_pointer,
         allows_lints: false,
         cfgs,
         module,
@@ -1511,7 +1545,56 @@ fn format_string_captures(lit: &str, into: &mut BTreeSet<String>) {
     }
 }
 
-/// Macro arguments are bare tokens: `name (..)` is a call, `a :: b` a path.
+/// Names a macro's own tokens bind: `let x`, `for x in`, closure parameters `|a, b|`. A macro's
+/// arguments are not parsed, so anything else a pattern binds goes unseen and is treated as free
+/// (silent, never unsound).
+fn token_bound_names(tt: Node, src: &str, into: &mut HashSet<String>) {
+    let mut cur = tt.walk();
+    let kids: Vec<Node> = tt.children(&mut cur).collect();
+    let word = |i: usize| kids.get(i).map(|n| text(*n, src));
+    for (i, k) in kids.iter().enumerate() {
+        match text(*k, src) {
+            "let" | "for" => {
+                let mut j = i + 1;
+                while matches!(word(j), Some("mut" | "ref")) {
+                    j += 1;
+                }
+                if let Some(n) = kids
+                    .get(j)
+                    .filter(|n| RustKind::of(**n) == RustKind::Identifier)
+                {
+                    into.insert(text(*n, src).to_string());
+                }
+            }
+            "|" if i == 0
+                || matches!(
+                    word(i - 1),
+                    Some("(" | "[" | "{" | "," | "=" | "=>" | ";" | "move" | "&&" | "||" | "!")
+                ) =>
+            {
+                let mut j = i + 1;
+                while let Some(w) = word(j) {
+                    if w == "|" {
+                        break;
+                    }
+                    if RustKind::of(kids[j]) == RustKind::Identifier {
+                        into.insert(w.to_string());
+                    }
+                    j += 1;
+                }
+            }
+            _ => {}
+        }
+        if RustKind::of(*k) == RustKind::TokenTree {
+            token_bound_names(*k, src, into);
+        }
+    }
+}
+
+/// Macro arguments are bare tokens, so every identifier in them is judged on its own: unless it is
+/// a keyword, a member after `.`, the tail of a path, a macro name, a `name =`/`name:` label, a
+/// name the macro's own tokens bind, a local of the method or a prelude item, it may be a free
+/// function, constant, static or imported value that resolves per module.
 fn token_tree_names(
     tt: Node,
     src: &str,
@@ -1519,6 +1602,19 @@ fn token_tree_names(
     fn_generics: &HashSet<String>,
     free: &mut bool,
 ) {
+    let mut outer = tt;
+    while let Some(p) = outer.parent() {
+        if matches!(
+            RustKind::of(p),
+            RustKind::TokenTree | RustKind::MacroInvocation
+        ) {
+            outer = p;
+        } else {
+            break;
+        }
+    }
+    let mut bound = HashSet::new();
+    token_bound_names(outer, src, &mut bound);
     let mut cur = tt.walk();
     let kids: Vec<Node> = tt.children(&mut cur).collect();
     for (i, k) in kids.iter().enumerate() {
@@ -1532,36 +1628,37 @@ fn token_tree_names(
         let t = text(*k, src);
         let prev = i.checked_sub(1).map(|j| text(kids[j], src));
         let next = kids.get(i + 1).map(|n| text(*n, src));
-        if matches!(prev, Some("::")) {
+        if matches!(prev, Some("::" | ".")) {
             continue;
         }
-        if matches!(next, Some("::")) {
+        if next == Some("!") {
+            // A nested macro: a module may define its own.
+            if !STD_MACROS.contains(&t) {
+                *free = true;
+            }
+            continue;
+        }
+        if next == Some("::") {
             if path_root_is_local_to_module(t, fn_generics) {
                 *free = true;
             }
             continue;
         }
-        let free_type = t.starts_with(|c: char| c.is_ascii_uppercase())
-            && !is_all_caps(t)
-            && path_root_is_local_to_module(t, fn_generics);
-        let called = kids.get(i + 1).is_some_and(|n| {
-            RustKind::of(*n) == RustKind::TokenTree && text(*n, src).starts_with('(')
-        }) && !matches!(prev, Some("." | "!"))
-            && !locals.contains(t)
-            && !KEYWORDS.contains(&t)
-            && !STD_MACROS.contains(&t)
-            && !PRELUDE.contains(&t)
-            && !PRELUDE_FNS.contains(&t);
-        let opens = matches!(prev, Some("(" | "[" | ","));
-        let closes = matches!(next, Some(")" | "]" | ",") | None);
-        let bare_value = opens
-            && closes
-            && t.starts_with(|c: char| c.is_ascii_lowercase())
-            && !locals.contains(t)
-            && !KEYWORDS.contains(&t)
-            && !STD_MACROS.contains(&t)
-            && !PRELUDE_FNS.contains(&t);
-        if free_type || called || bare_value {
+        if t.starts_with(|c: char| c.is_ascii_uppercase()) {
+            if !is_all_caps(t) && path_root_is_local_to_module(t, fn_generics) {
+                *free = true;
+            }
+            continue;
+        }
+        let skipped = KEYWORDS.contains(&t)
+            || locals.contains(t)
+            || bound.contains(t)
+            || fn_generics.contains(t)
+            || STD_MACROS.contains(&t)
+            || PRELUDE.contains(&t)
+            || PRELUDE_FNS.contains(&t)
+            || matches!(next, Some("=" | ":"));
+        if !skipped {
             *free = true;
         }
     }
@@ -1847,5 +1944,75 @@ mod tests {
         );
         let root = facts("#![allow(unused)]\nimpl T for A {\n    fn m(&self) -> u8 { 1 }\n}\n");
         assert!(only_method(&root).allows_lints);
+    }
+
+    fn macro_arg_is_free(arg: &str) -> bool {
+        let f = facts(&format!(
+            "impl T for A {{\n    fn m(&self, m: u32) -> String {{\n        let _v = vec![{arg}];\n        m.to_string()\n    }}\n}}\n"
+        ));
+        only_method(&f).names_free_item
+    }
+
+    #[test]
+    fn every_unbound_identifier_in_macro_tokens_may_be_a_free_item() {
+        for arg in [
+            "!ok(m)",
+            "h as usize",
+            "h; 2",
+            "&h as &dyn Fn(u32) -> u32",
+            "m + max_v",
+            "ok(m) && m > 1",
+            "|x| x + zed",
+            "mine!(m)",
+            "vec![mine!(m)]",
+        ] {
+            assert!(macro_arg_is_free(arg), "{arg}");
+        }
+        for arg in [
+            "m",
+            "m; 2",
+            "m as u64",
+            "!m.is_power_of_two()",
+            "(1..3).map(|x| x + m).count()",
+            "{ let t = m; t }",
+            "std::cmp::max(m, 1)",
+            "format!(\"{m}\")",
+            "m == m",
+            "Some(m)",
+            "{ for i in 0..m { let _ = i; } 1 }",
+            "S { a: 1 }.a",
+            "String::new()",
+            "vec![m]",
+            "matches!(m, 1)",
+        ] {
+            assert!(!macro_arg_is_free(arg), "{arg}");
+        }
+    }
+
+    #[test]
+    fn locals_that_name_body_identifiers_are_recorded_for_the_module_item_check() {
+        let f = facts(
+            "fn zed() {}\nconst c: u32 = 1;\nstruct s;\nuse x::y::imported;\nmod inner { fn deep() {} }\nimpl T for A {\n    fn m(&self, p: u32) -> u32 {\n        let zed = zed();\n        let other = p;\n        zed + other\n    }\n}\n",
+        );
+        let m = only_method(&f);
+        let uses: Vec<&str> = m.local_name_uses.iter().map(String::as_str).collect();
+        assert_eq!(uses, ["other", "p", "zed"]);
+        let root = &f.module_items[&Vec::<String>::new()];
+        assert!(root.contains("zed") && root.contains("c") && root.contains("imported"));
+        assert!(!root.contains("s"), "a struct is in the type namespace");
+        assert!(!root.contains("inner"), "a module is in the type namespace");
+        assert!(f.module_items[&vec!["inner".to_string()]].contains("deep"));
+    }
+
+    #[test]
+    fn function_pointer_casts_are_recorded() {
+        let f = |body: &str| {
+            let f = facts(&format!(
+                "impl T for A {{\n    fn m(&self) -> usize {{\n        {body}\n    }}\n}}\n"
+            ));
+            only_method(&f).casts_fn_pointer
+        };
+        assert!(f("let g = || 1; g as fn() -> i32 as usize"));
+        assert!(!f("let n = 1u32; n as usize"));
     }
 }
