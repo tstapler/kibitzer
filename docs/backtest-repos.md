@@ -73,7 +73,9 @@ scripts/corpus-backtest.sh <check> --lang <lang> [--repos a/b,c/d] [--arch] [--j
     [--bin PATH] [--out DIR] [--max-file-bytes N] [--timeout SECS] [--sample N --seed N] [--force]
 ```
 
-Languages: `go rust python java kotlin typescript javascript`. Default mode runs
+Languages: `go rust python java kotlin typescript tsx javascript`. `typescript` is `.ts` only and
+`tsx` is `.tsx` only, because each per-language catalog registers a single glob and parses with its
+own grammar; `.mts`/`.cts` files (181 `.mts` in angular) are not scanned. Default mode runs
 `kibitzer check native <check> <file>` over each tracked file of the language (`--arch` runs
 `kibitzer check architecture <check> <repo>` instead). Each repo gets a wiped `HOME`,
 `XDG_*` and `KIBITZER_DUPLICATE_INDEX_DIR` under `env -i`, so no user config, plugin or cache
@@ -83,8 +85,10 @@ planted `command` check, with `kibitzer run` as the negative control). It prints
 files scanned, findings, elapsed seconds and the findings path, and exits 1 if a repo was
 missing, the check is not registered, or it could not run. Findings are written to
 `<out>/<check>/<owner-repo-slug>.txt` (default `~/.cache/kibitzer-corpus-backtest`), sorted,
-as `path:line: [rule] message` with repo-relative paths: the shape
-`scripts/backtest-triage.py` parses, with the slug matching `--repo-slug`.
+as `path:line: [rule] message` with repo-relative paths in native mode: the shape
+`scripts/backtest-triage.py` parses, with the slug matching `--repo-slug`. In `--arch` mode
+every non-empty line is kept, since architecture findings (for example `[package-size-rust]
+module ...`) carry no `:line:`, so that output is not triage-parseable.
 `scripts/corpus-backtest-selftest.sh` tests the script's logic on a fixture repo
 (`KIBITZER_BIN=... scripts/corpus-backtest-selftest.sh`).
 
@@ -95,9 +99,10 @@ files over `--max-file-bytes` (default 1 MB).
 The check must apply to `--lang`: bare `syntax-rules` is the Go catalog (`kibitzer check list`
 shows `language: Go, globs: **/*.go`); the other languages use `syntax-rules-python`,
 `-java`, `-kotlin`, `-typescript`, `-javascript`, `-rust`. The harness refuses a check whose
-registered globs do not cover the language unless `--force`. A crash (exit 2 or more) or an
-exit 1 with no findings is counted in the `errors` column; the repo fails the run when every
-file errored (any error under `--arch`). A SIGTERM-ignoring process is SIGKILLed 5 s after
+registered globs do not cover every extension of the language unless `--force`. A crash
+(exit 2 or more) or an exit 1 with no findings is counted in the `errors` column; the repo
+fails the run when errors plus timeouts reach 5% of the files (any error or timeout under
+`--arch`). Numeric options are validated and exit 2 on a bad value. A SIGTERM-ignoring process is SIGKILLed 5 s after
 the timeout. Native mode never reads a repo's `.kibitzer/inspect.json`; `--arch` does read it
 for the architecture config (it does not run its `command` checks).
 
@@ -110,15 +115,18 @@ First runs (2026-12-24, 24 jobs on a busy machine, so times are indicative only)
 | `syntax-rules-python` | `home-assistant/core` | 21,316 | 27,256 | 0 | 0 | 129.6 s |
 | `syntax-rules-java` | `spring-projects/spring-framework` | 9,265 | 2,828 | 0 | 0 | 50.8 s |
 | `syntax-rules-kotlin` | `ktorio/ktor` | 2,665 | 2,523 | 0 | 0 | 32.9 s |
-| `syntax-rules-typescript` | `angular/angular` | 6,498 | 10,942 | 0 | 0 | 68.5 s |
-| `go-ignored-error` | `prometheus/prometheus` | 746 | 415 | 0 | n/a | 6.5 s |
-| `java-swallowed-interrupt` | `spring-projects/spring-framework` | 9,265 | 19 | 0 | n/a | 53.6 s |
-| `test-no-assertion-python` | `django/django` | 2,943 | 281 | 0 | n/a | 19.0 s |
+| `syntax-rules-typescript` | `angular/angular` (`.ts`) | 6,287 | 10,791 | 0 | 0 | 45.6 s |
+| `syntax-rules-tsx` | `angular/angular` (`.tsx`) | 30 | 6 | 0 | 0 | 0.5 s |
+| `package-size-rust` (`--arch`) | `BurntSushi/ripgrep` | 1 | 6 | 0 | 0 | 2.2 s |
+| `instability` (`--arch`) | `BurntSushi/ripgrep` | 1 | 8 | 0 | 0 | 2.9 s |
+| `go-ignored-error` | `prometheus/prometheus` | 746 | 415 | 0 | 0 | 4.4 s |
+| `java-swallowed-interrupt` | `spring-projects/spring-framework` | 9,265 | 19 | 0 | 0 | 56.2 s |
+| `test-no-assertion-python` | `django/django` | 2,943 | 281 | 0 | 0 | 14.2 s |
 
-The last three rows were measured before the `errors` column existed (they ran with no
-errors reported on stderr). An earlier draft of this table ran bare `syntax-rules` (the Go
-catalog) on Python, Java, Kotlin and TypeScript files; those numbers were meaningless and are
-replaced above.
+An earlier draft of this table ran bare `syntax-rules` (the Go catalog) on Python, Java, Kotlin
+and TypeScript files, and counted `.tsx` files with the TypeScript catalog; those numbers were
+meaningless and are replaced above. The last three rows were re-measured after the `errors`
+column was added.
 
 The Go `syntax-rules` checker on the Java file
 `spring-expression/src/test/java/org/springframework/expression/spel/SpelCompilationCoverageTests.java`

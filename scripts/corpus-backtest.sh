@@ -6,6 +6,9 @@
 #                              [--sample N --seed N] [--force]
 #   scripts/corpus-backtest.sh --list [--lang <lang>]
 #
+# Languages: go rust python java kotlin typescript (.ts) tsx javascript. .mts/.cts are not scanned:
+# syntax-rules-typescript registers only **/*.ts.
+#
 # Runs ONE checker over every corpus repo of one language and prints, per repo, the files
 # scanned, the findings, and the elapsed seconds. Default mode is a per-file native checker
 # (`kibitzer check native <check> <file>` over each tracked file of the language); --arch runs
@@ -50,7 +53,7 @@ CB_JOBS=$(nproc 2>/dev/null || echo 4)
 # language -> file globs and default repos (docs/backtest-repos.md keeps the pinned SHAs).
 declare -A CB_GLOBS=(
   [go]='*.go' [rust]='*.rs' [python]='*.py' [java]='*.java' [kotlin]='*.kt *.kts'
-  [typescript]='*.ts *.tsx *.mts' [javascript]='*.js *.jsx *.mjs *.cjs'
+  [typescript]='*.ts' [tsx]='*.tsx' [javascript]='*.js *.jsx *.mjs *.cjs'
 )
 declare -A CB_REPOS=(
   [go]='kubernetes/kubernetes prometheus/prometheus'
@@ -59,6 +62,7 @@ declare -A CB_REPOS=(
   [java]='apache/cassandra spring-projects/spring-framework'
   [kotlin]='android/nowinandroid ktorio/ktor'
   [typescript]='microsoft/vscode angular/angular'
+  [tsx]='angular/angular prometheus/prometheus'
   [javascript]='microsoft/vscode'
 )
 
@@ -162,7 +166,10 @@ cb_run_repo() {
     return 1
   fi
   # Keep only well-formed finding lines; sort for stable diffs.
-  grep -E '^[^[:space:]].*:[0-9]+: ' "$out.raw" | LC_ALL=C sort -u >"$out" || : >"$out"
+  # Native findings are `path:line: ...`; architecture findings need not carry a line
+  # (`[package-size-rust] module ...`), so --arch keeps every non-empty line.
+  if [ "$arch" = 1 ]; then pattern='.'; else pattern='^[^[:space:]].*:[0-9]+: '; fi
+  grep -E "$pattern" "$out.raw" | LC_ALL=C sort -u >"$out" || : >"$out"
   rm -f "$out.raw"
   nfind=$(wc -l <"$out")
   errs=$(grep -c . "$errf" || true)
@@ -172,27 +179,29 @@ cb_run_repo() {
   printf '%-34s %8s %9s %8s %7s %9ss  %s\n' "$repo@$(git -C "$dir" rev-parse --short=10 HEAD)" "$nfiles" "$nfind" "$ntimeout" "$nerr" \
     "$(awk -v s="$start" -v e="$end" 'BEGIN{printf "%.1f", e-s}')" "$out"
   [ "$errs" -eq 0 ] || cb_log "note: $errs stderr line(s) ($ntimeout timeouts, $nerr errors) for $repo, see $errf"
-  # A crashing binary or unparsable config must not read as "0 findings".
-  if { [ "$arch" = 1 ] && [ "$nerr" -gt 0 ]; } || { [ "$nfiles" -gt 0 ] && [ "$nerr" -eq "$nfiles" ]; }; then
-    cb_log "ERROR: $nerr of $nfiles invocation(s) failed for $repo: $(grep -m1 . "$errf")"
+  # A crashing binary, unparsable config or mass timeouts must not read as "few findings": fail
+  # when errors plus timeouts reach 5% of the files (any, in --arch mode).
+  local bad=$((nerr + ntimeout))
+  if [ "$bad" -gt 0 ] && { [ "$arch" = 1 ] || [ $((bad * 20)) -ge "$nfiles" ]; }; then
+    cb_log "ERROR: $nerr errors and $ntimeout timeouts in $nfiles invocation(s) for $repo (limit 5%): $(grep -m1 . "$errf")"
     return 1
   fi
 }
 
-# cb_check_lang <check> <lang>: refuses a check whose registered globs do not cover <lang>
+# cb_check_lang <check> <lang>: refuses a check whose registered globs do not cover EVERY extension of <lang>
 # (bare `syntax-rules` is the Go catalog). Checks without globs in `check list` are not judged.
 cb_check_lang() {
-  local check=$1 lang=$2 line globs g ext want
+  local check=$1 lang=$2 line globs g want
   cb_iso check-list
   line=$(cd "$CB_ISO/home" && "${CB_ENV[@]}" "$CB_BIN" check list 2>/dev/null | grep -m1 "^$check: " || true)
   globs=$(sed -n 's/.*globs: \([^)]*\), state:.*/\1/p' <<<"$line")
   [ -n "$globs" ] || return 0
-  for g in ${globs//,/ }; do
-    ext=${g##*.}
-    for want in ${CB_GLOBS[$lang]}; do [ "${want##*.}" != "$ext" ] || return 0; done
-  done
-  [ "${CB_FORCE:-0}" = 1 ] && { cb_log "WARNING: $check is registered for globs [$globs], not $lang; --force given"; return 0; }
-  cb_die "$check is registered for globs [$globs], which do not cover --lang $lang; use the per-language check (e.g. syntax-rules-$lang) or --force"
+  local registered=" " missing=""
+  for g in ${globs//,/ }; do registered+="${g##*.} "; done
+  for want in ${CB_GLOBS[$lang]}; do [[ $registered == *" ${want##*.} "* ]] || missing+=" $want"; done
+  [ -n "$missing" ] || return 0
+  [ "${CB_FORCE:-0}" = 1 ] && { cb_log "WARNING: $check is registered for globs [$globs], not covering$missing; --force given"; return 0; }
+  cb_die "$check is registered for globs [$globs], which do not cover$missing of --lang $lang; use the per-language check (e.g. syntax-rules-$lang) or --force"
 }
 
 cb_list() {
@@ -208,16 +217,20 @@ cb_main() {
   local check="" lang="" repos="" arch=0 list=0 sample=0 seed=1
   while [ $# -gt 0 ]; do
     case $1 in
-      --lang) lang=${2:?}; shift 2 ;;
-      --repos) repos=${2:?}; shift 2 ;;
+      --lang | --repos | --jobs | --bin | --out | --max-file-bytes | --timeout | --sample | --seed)
+        [ $# -ge 2 ] && [ -n "$2" ] || cb_die "$1 needs a value" ;;
+    esac
+    case $1 in
+      --lang) lang=$2; shift 2 ;;
+      --repos) repos=$2; shift 2 ;;
       --arch) arch=1; shift ;;
-      --jobs) CB_JOBS=${2:?}; shift 2 ;;
-      --bin) CB_BIN=${2:?}; shift 2 ;;
-      --out) CB_OUT=${2:?}; shift 2 ;;
-      --max-file-bytes) CB_MAX_FILE_BYTES=${2:?}; shift 2 ;;
-      --timeout) CB_FILE_TIMEOUT=${2:?}; shift 2 ;;
-      --sample) sample=${2:?}; shift 2 ;;
-      --seed) seed=${2:?}; shift 2 ;;
+      --jobs) CB_JOBS=$2; shift 2 ;;
+      --bin) CB_BIN=$2; shift 2 ;;
+      --out) CB_OUT=$2; shift 2 ;;
+      --max-file-bytes) CB_MAX_FILE_BYTES=$2; shift 2 ;;
+      --timeout) CB_FILE_TIMEOUT=$2; shift 2 ;;
+      --sample) sample=$2; shift 2 ;;
+      --seed) seed=$2; shift 2 ;;
       --list) list=1; shift ;;
       --force) CB_FORCE=1; shift ;;
       -h | --help) cb_usage; return 0 ;;
@@ -225,6 +238,11 @@ cb_main() {
       *) [ -z "$check" ] || cb_die "unexpected argument $1"; check=$1; shift ;;
     esac
   done
+  [[ $CB_JOBS =~ ^[0-9]+$ && $CB_JOBS -ge 1 ]] || cb_die "--jobs must be a positive integer, got '$CB_JOBS'"
+  [[ $CB_MAX_FILE_BYTES =~ ^[0-9]+$ ]] || cb_die "--max-file-bytes must be a non-negative integer, got '$CB_MAX_FILE_BYTES'"
+  [[ $sample =~ ^[0-9]+$ ]] || cb_die "--sample must be a non-negative integer, got '$sample'"
+  [[ $seed =~ ^[0-9]+$ ]] || cb_die "--seed must be a non-negative integer, got '$seed'"
+  [[ $CB_FILE_TIMEOUT =~ ^[0-9]+(\.[0-9]+)?$ ]] || cb_die "--timeout must be a number of seconds, got '$CB_FILE_TIMEOUT'"
   [ -z "$lang" ] || [ -n "${CB_GLOBS[$lang]:-}" ] || cb_die "unknown --lang '$lang' (known: ${!CB_GLOBS[*]})"
   if [ "$list" = 1 ]; then cb_list "$lang"; return 0; fi
   [ -n "$check" ] || { cb_usage >&2; return 2; }

@@ -125,7 +125,7 @@ test_arch_never_runs_repo_commands() {
 }
 
 test_wrong_language_check_refused() {
-  ! run syntax-rules --lang python --repos fix/proj >/dev/null && grep -q 'do not cover --lang python' "$WORK/stderr" \
+  ! run syntax-rules --lang python --repos fix/proj >/dev/null && grep -q 'do not cover \*.py of --lang python' "$WORK/stderr" \
     && [ ! -e "$CB_OUT/syntax-rules/fix-proj.txt" ] \
     && run syntax-rules --lang python --repos fix/proj --force >/dev/null && grep -q 'force given' "$WORK/stderr"
 }
@@ -137,7 +137,59 @@ test_term_ignoring_process_is_killed() {
   [ $((SECONDS - t0)) -lt 30 ] && grep -qE '^fix/proj@[0-9a-f]{10} +3 +0 +3 ' "$WORK/stdout"
 }
 
+make_many_fixture() { # 20 python files f01..f20, to exercise the 5% error/timeout threshold
+  local repo=$CODE_ROOT/fix/many i
+  mkdir -p "$repo"
+  for i in $(seq -w 1 20); do printf 'x = %s\n' "$i" >"$repo/f$i.py"; done
+  git_commit "$repo"
+}
+
+test_arch_keeps_lines_without_line_numbers() {
+  fake_bin archfind 'echo "[fake-arch] module m totals 9000 lines (9000 > 2000)"; exit 1'
+  run god-class --lang python --arch --repos fix/proj --bin "$WORK/archfind" >"$WORK/stdout" \
+    && grep -qE '^fix/proj@[0-9a-f]{10} +1 +1 +0 +0 ' "$WORK/stdout" \
+    && grep -q '^\[fake-arch\] module m' "$CB_OUT/god-class/fix-proj.txt"
+}
+
+test_mass_errors_fail() { # 19 of 20 files crash: 95% errors
+  # shellcheck disable=SC2016  # stub body is written literally
+  fake_bin mostly_crash 'case "${@: -1}" in f20.py) exit 0 ;; *) exit 101 ;; esac'
+  ! run syntax-rules-python --lang python --repos fix/many --bin "$WORK/mostly_crash" >"$WORK/stdout" \
+    && grep -qE '^fix/many@[0-9a-f]{10} +20 +0 +0 +19 ' "$WORK/stdout" && grep -q 'limit 5%' "$WORK/stderr"
+}
+
+test_mass_timeouts_fail() { # 20 of 20 files time out
+  fake_bin hang 'trap "" TERM; exec sleep 60'
+  ! run syntax-rules-python --lang python --repos fix/many --bin "$WORK/hang" --timeout 1 --jobs 20 >"$WORK/stdout" \
+    && grep -qE '^fix/many@[0-9a-f]{10} +20 +0 +20 +0 ' "$WORK/stdout" && grep -q 'timeouts' "$WORK/stderr"
+}
+
+test_bad_options_exit_2() {
+  local args rc
+  for args in "--max-file-bytes abc" "--jobs abc" "--jobs 0" "--sample abc" "--sample -1" "--seed abc" "--timeout abc" "--jobs" "--lang"; do
+    rc=0
+    # shellcheck disable=SC2086  # word splitting of the option pair is the point
+    run syntax-rules-python --lang python --repos fix/proj $args >/dev/null || rc=$?
+    [ "$rc" -eq 2 ] || { echo "  '$args' exited $rc" >&2; return 1; }
+  done
+}
+
+kt_only_bin() { # a stand-in whose `check list` registers one Kotlin check covering only **/*.kt
+  # shellcheck disable=SC2016  # the stub body is written literally
+  printf '#!/usr/bin/env bash\n[ "${2:-}" = list ] && echo "kt-only: x (language: Kotlin, globs: **/*.kt, state: on)"\nexit 0\n' >"$WORK/ktonly"
+  chmod +x "$WORK/ktonly"
+}
+
+test_language_extension_guard() {
+  # tsx and typescript are separate languages; a check must cover every extension of the language.
+  ! run syntax-rules-tsx --lang typescript --repos fix/proj >/dev/null && grep -q 'do not cover' "$WORK/stderr" \
+    && ! run syntax-rules-typescript --lang tsx --repos fix/proj >/dev/null && grep -q 'do not cover' "$WORK/stderr" \
+    && kt_only_bin \
+    && ! run kt-only --lang kotlin --repos fix/proj --bin "$WORK/ktonly" >/dev/null && grep -q 'do not cover \*.kts' "$WORK/stderr"
+}
+
 make_fixture
+make_many_fixture
 expect findings_format_and_filtering "findings are repo-relative file:line: [rule] lines, vendor and other languages excluded" test_findings_format_and_filtering
 expect size_cap "files over --max-file-bytes are skipped" test_file_count_excludes_vendor_and_size_cap
 expect sentinel "a repo-local .kibitzer/inspect.json command check is never executed" test_sentinel_not_run
@@ -152,4 +204,9 @@ expect arch_bad_config "--arch on an unparsable .kibitzer/inspect.json fails the
 expect arch_no_commands "--arch never runs the repo's planted command check" test_arch_never_runs_repo_commands
 expect wrong_language "a check whose globs do not cover --lang is refused unless --force" test_wrong_language_check_refused
 expect sigterm_ignored "a SIGTERM-ignoring process is SIGKILLed and counted as a timeout" test_term_ignoring_process_is_killed
+expect arch_lines "--arch keeps findings that carry no :line:" test_arch_keeps_lines_without_line_numbers
+expect mass_errors "errors reaching 5% of files fail the repo" test_mass_errors_fail
+expect mass_timeouts "timeouts reaching 5% of files fail the repo" test_mass_timeouts_fail
+expect bad_options "non-numeric or missing option values exit 2" test_bad_options_exit_2
+expect extension_guard "a check must cover every extension of the language (tsx vs typescript, .kt vs .kts)" test_language_extension_guard
 exit "$FAILED"
