@@ -1551,15 +1551,6 @@ impl SyntaxRulesChecker {
         }
     }
 
-    /// Every opt-in rule on, for tests that exercise those rules directly.
-    #[cfg(test)]
-    pub(crate) fn with_all_rules(lang: Language) -> Self {
-        Self {
-            enabled_opt_in: GO_OPT_IN_RULES.iter().map(|r| r.to_string()).collect(),
-            ..Self::new(lang)
-        }
-    }
-
     /// Drops the findings of Go opt-in rules the repo has not enabled.
     fn drop_opt_in_rules(&self, findings: &mut Vec<Finding>) {
         if self.lang != Language::Go {
@@ -6242,3 +6233,15 @@ func f(ctx context.Context, a, b, c string) {
 
 #[cfg(test)]
 mod go_precision_tests;
+
+// Kept after the test module: the `rules_should_GiveAnOwner...` drift guard cuts this file at the first `#[cfg(test)]`.
+#[cfg(test)]
+impl SyntaxRulesChecker {
+    /// Every opt-in rule on, for tests that exercise those rules directly.
+    pub(crate) fn with_all_rules(lang: Language) -> Self {
+        Self {
+            enabled_opt_in: GO_OPT_IN_RULES.iter().map(|r| r.to_string()).collect(),
+            ..Self::new(lang)
+        }
+    }
+}

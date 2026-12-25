@@ -511,7 +511,12 @@ fn anchor_conformance_should_DropFinding_When_DirectiveOnReportedLineOrRowAbove(
     let mut failures = Vec::new();
     for check in defaults.iter().filter(|c| fixture_for(&c.name).is_some()) {
         let (_, path, source) = fixture_for(&check.name).unwrap();
-        failures.extend(conformance_failures(check, path, &source()));
+        let mut check = check.clone();
+        if check.name == "syntax-rules-go" {
+            // The Go fixture's finding is the opt-in `replace-magic-literal`.
+            check.options = Some(serde_json::json!({"enable_rules": ["replace-magic-literal"]}));
+        }
+        failures.extend(conformance_failures(&check, path, &source()));
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }

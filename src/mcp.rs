@@ -4739,6 +4739,13 @@ mod tests {
     async fn run_checks_should_OmitCoveredFinding_When_InlineIgnoreAboveIt() {
         const FUNC: &str = "func f(b bool) {\n\tif b {\n\t\tprintln(\"x\")\n\t}\n}\n";
         let dir = tmp_dir("run-checks-inline");
+        // `flag-argument` is opt-in for Go.
+        std::fs::create_dir_all(dir.join(".kibitzer")).unwrap();
+        std::fs::write(
+            dir.join(".kibitzer/inspect.json"),
+            r#"{"checks": [{"name": "syntax-rules-go", "checker": "syntax-rules", "severity": "advisory", "scope": ["**/*.go"], "triggers": ["batch"], "options": {"enable_rules": ["flag-argument"]}}]}"#,
+        )
+        .unwrap();
         let report = |file: &str, source: String| {
             let path = dir.join(file);
             std::fs::write(&path, source).unwrap();

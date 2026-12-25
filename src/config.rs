@@ -2077,9 +2077,10 @@ mod tests {
             checker_name,
             Path::new("fixture.go"),
             "package main\nfunc f() {\n\ta := 42\n\tb := 42\n\tc := 42\n}\n",
-            None,
+            Some(&serde_json::json!({"enable_rules": ["replace-magic-literal"]})),
         )
         .unwrap();
+        // replace-magic-literal is opt-in for Go, so the dispatch needs `enable_rules`.
         assert!(
             findings
                 .iter()

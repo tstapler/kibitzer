@@ -73,8 +73,13 @@ fn run_hook(name: &str, source: &str, changed: Option<&[(usize, usize)]>) -> Hoo
     let run_ctx = RunContext::default();
     // Default checks include the stateful index checkers; keep them off the real cache.
     let _isolation = crate::backtest::IndexIsolation::new().unwrap();
+    // `flag-argument` is opt-in for Go; enable it on the Go syntax-rules check.
+    let mut checks = crate::config::default_checks();
+    for c in checks.iter_mut().filter(|c| c.name == "syntax-rules-go") {
+        c.options = Some(serde_json::json!({"enable_rules": ["flag-argument"]}));
+    }
     let results = crate::check::run_checks_for_trigger(
-        &crate::config::default_checks(),
+        &checks,
         "PostToolUse",
         &dir,
         &file,
