@@ -1,12 +1,12 @@
 # `java-lost-exception-cause`: backtest and known false positives
 
-Default-on, advisory, `**/*.java`. Flags `throw new XException(..)` inside a `catch` that does not pass the caught exception (or `e.getCause()`) as a constructor argument (SonarQube S1166).
+Opt-in (off by default), advisory, `**/*.java`. Flags `throw new XException(..)` inside a `catch` that does not pass the caught exception (or `e.getCause()`) as a constructor argument (SonarQube S1166).
 
 ## Method
 
 Corpus: `apache/cassandra` (3,407 non-test `.java` files, from `~/code/github.com/apache/cassandra`) and `apache/kafka` (3,844 non-test `.java` files, shallow clone of trunk, 2026-12-24). Test directories are excluded. Every file ran through `kibitzer check native <check> <file>`, once with the pre-change build and once with this change. Sweep helper and lists are scratch files, not committed. Transcript replay (`kibitzer check backtest <check> --only-new`) scanned 1,906 local transcripts and reconstructed 0 Java snapshots, so it exercised nothing for these checks.
 
-Labels are by the check's author (not an independent judge). ADR-006 and the owner's ruling still require a fresh independent labeler before the default-on status is final; that pass is owed.
+The author labels below are not an independent judgment; the independent labeler's numbers in the next section supersede them for the default-on decision.
 
 ## Results
 
@@ -33,3 +33,20 @@ Most true findings follow cassandra's deliberate pattern of translating to a cli
 - No type resolution: whether the thrown type even has a cause constructor is unknown.
 - A comment directly above the throw silences it whatever it says.
 - Recall: catches that log the exception and then throw a message-only exception are no longer reported.
+
+## Independent labeling (apache/cassandra, PR head d590a22)
+
+A fresh independent labeler sampled the post-fix build on `apache/cassandra` only (the kafka clone was not available to them), with strict labeling: a borderline site counts as false. Result: 36 of 40 false = 90.0% (Wilson 95%: 76.9%-96.0%); with borderlines flipped to true, 80.0% (65.2%-89.5%). These numbers supersede the author-labeled rates above for the default-on decision. The labeler's per-site labels are not available here; the classes below are summarized from their report. Over the 40% bar, so the check is **opt-in** as of this change.
+
+## Known false classes
+
+Work needed before re-promotion (not fixed in this PR):
+
+- (1) Parse and validation errors rethrown as a user-facing message: `NumberFormatException`, `ClassCastException`, `UnknownHostException`, `Enum.valueOf`, `MarshalException`, `BufferUnderflowException`. About 30 of the 40 sampled findings. The original exception carries nothing the new message does not.
+- (2) A derived or aliased cause variable is not always recognized (`e = writer.abort(t)` at `SSTableSimpleWriter:152`, `targetException` at `AbstractReplicationStrategy:264`).
+
+## Enable
+
+```json
+{ "checks": [ { "name": "java-lost-exception-cause", "checker": "java-lost-exception-cause", "severity": "advisory", "scope": ["**/*.java"] } ] }
+```

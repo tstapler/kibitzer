@@ -1,12 +1,12 @@
 # `java-swallowed-interrupt`: backtest and known false positives
 
-Default-on, advisory, `**/*.java`. Flags `catch (InterruptedException ..)` whose body neither calls `.interrupt()`, throws, nor carries a comment (SonarQube S2142).
+Opt-in (off by default), advisory, `**/*.java`. Flags `catch (InterruptedException ..)` whose body neither calls `.interrupt()`, throws, nor carries a comment (SonarQube S2142).
 
 ## Method
 
 Corpus: `apache/cassandra` (3,407 non-test `.java` files, from `~/code/github.com/apache/cassandra`) and `apache/kafka` (3,844 non-test `.java` files, shallow clone of trunk, 2026-12-24). Test directories are excluded. Every file ran through `kibitzer check native <check> <file>`, once with the pre-change build and once with this change. Sweep helper and lists are scratch files, not committed. Transcript replay (`kibitzer check backtest <check> --only-new`) scanned 1,906 local transcripts and reconstructed 0 Java snapshots, so it exercised nothing for these checks.
 
-Labels are by the check's author (not an independent judge). ADR-006 and the owner's ruling still require a fresh independent labeler before the default-on status is final; that pass is owed.
+The author labels below are not an independent judgment; the independent labeler's numbers in the next section supersede them for the default-on decision.
 
 ## Results
 
@@ -29,3 +29,19 @@ The 42 remaining findings were all read. Four are borderline and counted false: 
 - The flag idiom is matched by name only; the later `interrupt()` call is not verified.
 - `catch (ExecutionException | InterruptedException e) { x = e.getCause(); }` is still flagged: the cause of an interrupt is null, so the interrupt is lost.
 - Recall: forwarding the exception to a handler that ignores it is now missed.
+
+## Independent labeling (apache/cassandra, PR head d590a22)
+
+A fresh independent labeler sampled the post-fix build on `apache/cassandra` only (the kafka clone was not available to them), with strict labeling: a borderline site counts as false. Result: 6 of 11 false = 54.5% (28.0%-78.7%); with borderlines flipped, 0% (0%-25.9%). The result hinges on 6 borderline sites where the interrupt becomes a returned status or abort. These numbers supersede the author-labeled rates above for the default-on decision. The labeler's per-site labels are not available here; the classes below are summarized from their report. Over the 40% bar, so the check is **opt-in** as of this change.
+
+## Known false classes
+
+Work needed before re-promotion (not fixed in this PR):
+
+- (4) An interrupt converted to a returned status or outcome is counted as a swallow. Real misses the labeler found (borderline): `LocalLog.java:854` and `AccordResult.java:90`.
+
+## Enable
+
+```json
+{ "checks": [ { "name": "java-swallowed-interrupt", "checker": "java-swallowed-interrupt", "severity": "advisory", "scope": ["**/*.java"] } ] }
+```

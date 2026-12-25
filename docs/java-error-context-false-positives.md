@@ -26,3 +26,7 @@ All 22 before-findings were the same idiom: `catch (Narrow e) { throw e; } catch
 
 - After the fix the check finds nothing on 7,251 corpus files, so there is no corpus true positive to show and no false-positive rate to bound. It stays default-on because it is now silent where it was wrong; this is a retention call, not a demonstrated-precision call.
 - Recall loss: a real lost-context rethrow that happens to precede another catch is no longer reported. Seeded case `java-error-context__exception-handling__03` is excluded for this reason (`testdata/seeded-recall/RETIRED.md`).
+
+## Independent labeling (apache/cassandra, PR head d590a22)
+
+An independent labeler ran the post-fix build on `apache/cassandra` and got 0 findings, so there was no sample to label. It stays default-on.

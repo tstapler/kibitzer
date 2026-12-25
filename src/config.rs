@@ -1219,30 +1219,10 @@ fn go_exception_checks() -> Vec<Check> {
 
 fn java_exception_checks() -> Vec<Check> {
     vec![
-        // Excludes `**/test/**`: a 2026-09-11 backtest against `apache/cassandra`
-        // (docs/backtest-repos.md) found 86% of raw hits (147/170) were in test
-        // code, almost entirely JUnit's manual `try { ...; fail(); } catch (X e)
-        // {}` "expect this to throw" idiom — a real, common pattern this
-        // structural checker can't distinguish from a genuinely swallowed
-        // exception without much more context than an empty-catch check should
-        // carry. Non-test code was comparatively low-noise (23 hits, see
-        // java_ignored_error.rs's JUSTIFIED_NAMES for the other precision fix).
-        native_check(
-            "java-ignored-error",
-            Severity::Advisory,
-            &["**/*.java", "!**/test/**"],
-        ),
+        // java-ignored-error is opt-in too (docs/java-ignored-error-false-positives.md).
         native_check("java-error-context", Severity::Advisory, &["**/*.java"]),
-        native_check(
-            "java-swallowed-interrupt",
-            Severity::Advisory,
-            &["**/*.java"],
-        ),
-        native_check(
-            "java-lost-exception-cause",
-            Severity::Advisory,
-            &["**/*.java"],
-        ),
+        // java-swallowed-interrupt and java-lost-exception-cause are opt-in: an independent
+        // labeler's sample exceeded the 40% false-positive bar (docs/java-*-false-positives.md).
         native_check(
             "sentinel-return-java",
             Severity::Advisory,

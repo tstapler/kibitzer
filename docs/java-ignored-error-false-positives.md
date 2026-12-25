@@ -1,12 +1,12 @@
 # `java-ignored-error`: backtest and known false positives
 
-Default-on, advisory, `**/*.java` excluding `**/test/**`. Flags a `catch` with no statements and no comment, unless the parameter is named `ignore`, `ignored`, `unused`, `expected` or `suppressed`.
+Opt-in (off by default), advisory, `**/*.java` excluding `**/test/**`. Flags a `catch` with no statements and no comment, unless the parameter is named `ignore`, `ignored`, `unused`, `expected` or `suppressed`.
 
 ## Method
 
 Corpus: `apache/cassandra` (3,407 non-test `.java` files, from `~/code/github.com/apache/cassandra`) and `apache/kafka` (3,844 non-test `.java` files, shallow clone of trunk, 2026-12-24). Test directories are excluded. Every file ran through `kibitzer check native <check> <file>`, once with the pre-change build and once with this change. Sweep helper and lists are scratch files, not committed. Transcript replay (`kibitzer check backtest <check> --only-new`) scanned 1,906 local transcripts and reconstructed 0 Java snapshots, so it exercised nothing for these checks.
 
-Labels are by the check's author (not an independent judge). ADR-006 and the owner's ruling still require a fresh independent labeler before the default-on status is final; that pass is owed.
+The author labels below are not an independent judgment; the independent labeler's numbers in the next section supersede them for the default-on decision.
 
 ## Results
 
@@ -27,3 +27,21 @@ All 15 remaining findings were read. None is false under this definition: an emp
 
 - Recall: empty `catch` around `close()` in a `finally` (the classic best-effort cleanup) is no longer reported. Seeded case `java-ignored-error__exception-handling__04` is excluded for this reason.
 - Empty catches of `InterruptedException` are reported by both this check and `java-swallowed-interrupt`.
+
+## Independent labeling (apache/cassandra, PR head d590a22)
+
+A fresh independent labeler sampled the post-fix build on `apache/cassandra` only (the kafka clone was not available to them), with strict labeling: a borderline site counts as false. Result: 13 of 14 false = 92.9% (68.5%-98.7%); with borderlines flipped, 57.1% (32.6%-78.6%). These numbers supersede the author-labeled rates above for the default-on decision. The labeler's per-site labels are not available here; the classes below are summarized from their report. Over the 40% bar, so the check is **opt-in** as of this change.
+
+## Known false classes
+
+Work needed before re-promotion (not fixed in this PR):
+
+- (3) Idiomatic empty catches: `AlreadyExistsException`, cancel-then-`get()`, best-effort reporters, and reflection fallbacks. One real miss the labeler found: `RepairOption.java:229`.
+
+## Enable
+
+```json
+{ "checks": [ { "name": "java-ignored-error", "checker": "java-ignored-error", "severity": "advisory", "scope": ["**/*.java", "!**/test/**"] } ] }
+```
+
+Keep `!**/test/**` in scope: a 2026-09-11 cassandra backtest found 86% of raw hits (147/170) in test code, mostly JUnit's `try { ...; fail(); } catch (X e) {}` idiom.
