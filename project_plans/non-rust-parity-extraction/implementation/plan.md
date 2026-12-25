@@ -122,7 +122,7 @@ This is the scattered state the capability table (Story 0.1) centralizes. `Y` me
 ### 2.4 Two existing models to copy
 
 - `sentinel_return.rs` (Tier 1): core 175 lines including the registration macro, 50 to 76 lines per language (`sentinel_return_{java,kotlin,javascript,typescript,python}.rs`: 76, 52, 62, 62, 50 lines including tests).
-- `TestCodeProfile::for_language` (`src/test_code/mod.rs:158`): an exhaustive per-`Language` dispatch already used for test-file and assertion vocabulary; the Story 0.2 profile extends this pattern instead of inventing a new one.
+- `TestCodeProfile::for_language` (`src/test_code/mod.rs:156`): an exhaustive per-`Language` dispatch already used for test-file and assertion vocabulary; the Story 0.2 profile extends this pattern instead of inventing a new one.
 
 ### 2.5 Tooling that already exists and is reused, not rebuilt
 
@@ -136,7 +136,7 @@ This is the scattered state the capability table (Story 0.1) centralizes. `Y` me
 - **Tier 2 Idiom core** (point 2): shared driver and finding builder; each language supplies a recognizer.
 - **Tier 3 capability-gated model checks** (point 3): one `LanguageCapabilities` table; checks declare required capabilities; per-language extractor work is spike-gated.
 - **Guard** (ADR-002): `language_parity.rs`, family by language, `Language::ALL` iteration, `EvidenceGate` rows that expire.
-- **Names**: `<base>-<lang>` per language (ADR-001 point 4). An `N` cell registers nothing; it is a guard row with a reason.
+- **Names**: one per language in the family's existing prefix or suffix style (ADR-001 point 4). An `N` cell registers nothing; it is a guard row with a reason.
 - **Backtest-first**: no new checker lands before its corpus run (`CLAUDE.md`).
 
 ---
@@ -167,13 +167,13 @@ Class weights: XS < 30k, S 30 to 80k, M 80 to 180k raw tokens per worker run; no
 | ID | Task | Files | Class | After |
 |---|---|---|---|---|
 | T0.3a | `language_parity.rs`: `LangParity`, `FamilyRow`, both-direction tests, `Language::ALL` iteration, reason-quality test reused from `rust_parity` | `language_parity.rs`, `main.rs` | M | T0.1a |
-| T0.3b | Seed the 44 rows of section 1.2 with registered names; `NotApplicable` reasons for the 19 `N` cells; `Planned` rows cite the umbrella issue until Story 5.5 splits them | `language_parity.rs` | M | T0.3a |
+| T0.3b | Seed the 44 rows of section 1.2 with registered names, plus the exemption list for language-agnostic and Rust-only names (ADR-002 point 3); `NotApplicable` reasons for the 19 `N` cells; `Planned` rows cite the umbrella issue until Story 5.5 splits them | `language_parity.rs` | M | T0.3a |
 | T0.3c | `LANG_FIXTURES` harness: positive fixture per new `Supported` cell, reusing the `PerFile`/`TempRepo` harness enum in `rust_parity/fixtures.rs` | `language_parity/fixtures.rs` | M | T0.3a |
 | T0.3d | `docs/language-parity.md` generated from the table plus a drift test (precedent: `doc_matrix_should_ContainEveryRow_When_ParityTablesRendered`) | `docs/language-parity.md`, tests | S | T0.3b |
-| T0.3e | `kibitzer check list --language <lang>` and `--status` coverage section for non-Rust (today documented as Rust-only in `check list --help`) | `check.rs`, `rust_parity/coverage.rs` neighbors | M | T0.3b |
+| T0.3e | Extend the per-check coverage section of `kibitzer check list` (`--language` already filters; the coverage section is Rust-only) to non-Rust languages and group output by family | `check.rs`, `rust_parity/coverage.rs` neighbors | M | T0.3b |
 | T0.3f | `check enable` and `check disable` for non-Rust opt-ins: replace `JAVA_OPT_IN` (`config.rs:1256`) with a registry-driven table; alias rows per Rust ADR-001 5a | `config.rs`, `check_enable.rs` | M | T0.3b |
 | T0.3g | Confirm every model-check cell (rows 24 to 43) with a one-file fixture per language through `kibitzer check architecture`; correct section 1.2 where the fixture disagrees with the source reading | fixtures, plan table | M | T0.1b |
-| T0.3h | Derive the Rust-side rows for every new non-Rust name from `LANGUAGE_PARITY` (each registered name whose language is not Rust is `Not applicable for Rust`, reason "Applies to <X> files only; Rust files use <sibling>"), keeping the published `docs/rust-parity.md` text for existing rows byte-identical | `rust_parity.rs`, `language_parity.rs`, `docs/rust-parity.md` | M | T0.3b |
+| T0.3h | Change the `rust_parity` validators to exempt registered names whose `Checker::language()` is non-Rust and that a `LANGUAGE_PARITY` row covers; existing rows, the doc text, the golden file and `wording_pins.rs` stay unchanged and are re-checked | `rust_parity/tests.rs`, `language_parity.rs`, `rust_parity/wording_pins.rs`, `docs/rust-parity.md` | M | T0.3b |
 
 #### Story 0.4 Gates and corpus presets
 
@@ -299,7 +299,7 @@ Pattern per story: **a** extract the core from Go (and fold the Rust copy in) wi
 
 | ID | Task | Files | Class | After |
 |---|---|---|---|---|
-| T3.0a | `ModelArm` selector reading `LanguageCapabilities`; replace the `Arm::Rust`/`is_rust_file` branches in `parameter_object.rs`, `single_call_site_delegation.rs`, `middle_man.rs`, `remove_setting_method.rs`, `unreferenced_symbols.rs` (files 5, at the bound) | those five | M | T0.1b |
+| T3.0a | `ModelArm` selector reading `LanguageCapabilities` (registry-visible: it must keep the `-rust` registrations and Rust-scoped entries of `config.rs:1146-1176`, and its empty-diff gate covers those names); replace the `Arm::Rust`/`is_rust_file` branches in `parameter_object.rs`, `single_call_site_delegation.rs`, `middle_man.rs`, `remove_setting_method.rs`, `unreferenced_symbols.rs` (files 5, at the bound) | those five | M | T0.1b |
 | T3.0b | Registry diff gate, empty expected-diff on all five presets | gate files | S | T3.0a, T0.4a |
 
 #### Story 3.1 `params` extraction and `parameter-object`
@@ -488,7 +488,7 @@ Critical path in agent waves: T0.1a, T0.3a, T1.1a, T1.1b, T1.1c-e, T1.1f (the lo
 
 1. T0.3 lands before any extraction story so every following PR can flip rows from `G` to `Supported` and the guard fails when a cell is left unclassified.
 2. A row moves `G` to `Supported{via}` in the same PR that adds the checker (proof: registry plus a `LANG_FIXTURES` positive fixture), `E` to `NotApplicable` or `Supported` when its gate task closes, and `Planned` only with a real issue number.
-3. `rust_parity.rs` keeps its tables and anchors, but it is **coupled to every new name**: `validate_default_rows` and `validate_non_default_rows` (`src/rust_parity/tests.rs:71-118`, VERIFIED) fail when a default check or any registered non-default check has no Rust row, and `docs/rust-parity.md` is drift-tested against the tables. So each new `<base>-<lang>` name needs a `Not applicable for Rust` row and a regenerated doc, at least 40 rows over the project if done by hand (each of the 40 Tier 1 and Tier 2 `G` cells adds a name; a TypeScript cell adds a TSX name too). T0.3h removes that cost by deriving those rows from `LANGUAGE_PARITY`; until it lands, the worker adds the row in the same PR.
+3. `rust_parity.rs` keeps its tables and anchors, but it is **coupled to every new name**: `validate_default_rows` and `validate_non_default_rows` (`src/rust_parity/tests.rs:71-118`, VERIFIED) fail when a default check or any registered non-default check has no Rust row, and `docs/rust-parity.md` is drift-tested against the tables. So each new `<base>-<lang>` name needs a `Not applicable for Rust` row and a regenerated doc, at least 40 rows over the project if done by hand (each of the 40 Tier 1 and Tier 2 `G` cells adds a name; a TypeScript cell adds a TSX name too). T0.3h removes that cost with the validator exemption; until it lands, the worker adds the row in the same PR.
 4. `cargo test rust_parity` and `cargo test language_parity` both run in every PR.
 
 ### 6.2 Backtests (CLAUDE.md "Backtest every functional change")
@@ -539,12 +539,12 @@ Applies to every task that changes product code. One PR per story step, no PR ov
 | 8 | The guard turns into busywork or is gamed (`Planned` pointing at one umbrella forever) | Rows citing the umbrella at close-out | T5.4 removes umbrella references; `EvidenceGate` rows expire (ADR-002 point 8); strict `#NNN` check | P3 |
 | 9 | The Datalog proposal (PR #289) lands and makes spec tables obsolete mid-project | Owner picks runtime-loaded rules | Specs are plain `const` data (ADR-001 point 5); decision Q1/Q8 asked up front, before Wave 3 | P3 |
 | 10 | Disk exhaustion from corpus clones and per-worker `target/` dirs | Build or clone fails | T0.4b `df` guard and file caps; one shared baseline build per base SHA (the gate scripts cache by SHA); `target/` under `~/.cache/kibitzer-wave/` only | P3 |
-| 11 | Every new registered name fails `cargo test rust_parity` until it has a Rust row and the Rust doc is regenerated, so each language PR is blocked on a Rust-side edit | CI red on a PR that touches no Rust behavior | T0.3h derives the rows; until then the row is part of the PR's definition of done (section 6.1 item 3) | P2 |
+| 11 | Every new registered name fails `cargo test rust_parity` until it has a Rust row and the Rust doc is regenerated, so each language PR is blocked on a Rust-side edit | CI red on a PR that touches no Rust behavior | T0.3h exempts them; until then the row is part of the PR's definition of done (section 6.1 item 3) | P2 |
 | 12 | Evidence gates (Epic 4) are skipped to "get to parity" | Rows flipped to `D` with no occurrence count | Gate task is a prerequisite in the table; `EvidenceGate` rows expire | P3 |
 
 ### 8.1 Pre-mortem narrative
 
-It is six months on and the project is considered a failure. The likely story: Tier 3 was started before the spikes finished, and field-access recall for TypeScript and Python came back below the bar, so the four ports built on it were written and shelved (risk 6, mitigated by Wave 1 ordering). Or the Python and JavaScript error checks were promoted to default on author-labeled numbers and users disabled them (risk 3, mitigated by the independent-labeler rule). Or a Tier 1 extraction subtly changed `split-loop-go` output and nobody saw it because the preset lacked a Go repo with the affected loop shape (risk 2, mitigated by the empty-diff PR and `--extra-repos`).
+At close-out the project is considered a failure. The likely story: Tier 3 was started before the spikes finished, and field-access recall for TypeScript and Python came back below the bar, so the four ports built on it were written and shelved (risk 6, mitigated by Wave 1 ordering). Or the Python and JavaScript error checks were promoted to default on author-labeled numbers and users disabled them (risk 3, mitigated by the independent-labeler rule). Or a Tier 1 extraction subtly changed `split-loop-go` output and nobody saw it because the preset lacked a Go repo with the affected loop shape (risk 2, mitigated by the empty-diff PR and `--extra-repos`).
 
 ---
 

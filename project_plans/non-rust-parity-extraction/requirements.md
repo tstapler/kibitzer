@@ -21,12 +21,12 @@ The Rust parity project proved the checks are worth porting, and it left a cost 
    | `java_lost_exception_cause.rs` / `lost_error_cause_rust.rs` | 447 / 1300 | 0 |
    | `isp_fat_interface.rs` / `isp_fat_interface_rust.rs` | 329 / 790 | 0 |
    | `encapsulate_variable.rs` / `encapsulate_variable_rust.rs` | 280 / 462 | 0 |
-   | `remove_setting_method.rs` / `remove_setting_method/rust.rs` | 178 / 393 | 0 |
+   | `remove_setting_method.rs` / `remove_setting_method/rust.rs` | 178 / 393 | 1 (`needs_private_symbols`, an `ArchModelChecker` method) |
    | `refactor_split.rs` / `refactor_split_rust.rs` | 1353 / 1634 | 0 |
 
    `split_loop` is a literal copy (the same accumulator and guard scan written twice). The others are independent implementations that happen to share a trait shape. Adding Python, TypeScript, JavaScript, Java and Kotlin the same way multiplies that by five.
 2. **The model checks are language-neutral in design but Go-bound in code.** `feature_envy.rs`, `god_class.rs`, `isp_fat_interface.rs`, `encapsulate_variable.rs`, `extract_superclass.rs` and `remove_setting_method.rs` re-walk Go source, or filter on `extension == "go"`/`"rs"`, or branch into a Rust `Arm` (`parameter_object.rs:111`, `single_call_site_delegation.rs:175`, `middle_man.rs:62`). Which languages feed them is decided by scattered capability functions in `symbol_extract.rs` and `import_graph.rs` (see plan section 2.3).
-3. **Nothing forces a non-Rust classification.** `src/rust_parity.rs` guards Rust only. A new check can ship with no decision about Python, Java or Kotlin, and the gap is invisible. `docs/rust-parity.md` documents that the `RustParity` enum name was kept language-neutral for exactly this future use (`ADR-002`).
+3. **Nothing forces a non-Rust classification.** `src/rust_parity.rs` guards Rust only. A new check can ship with no decision about Python, Java or Kotlin, and the gap is invisible. `docs/rust-parity.md` documents that the `RustParity` enum name was kept language-neutral for exactly this future use (Rust `ADR-002`).
 
 ## 2. Goal
 
@@ -65,7 +65,7 @@ The full scope is in scope. No row of the gap table is deferred by this document
 - No change to the Rust siblings' behavior. They are refactored onto the shared cores only when byte-identical.
 - No change to the default/opt-in state of checks that are already registered (the Java exception trio, `sentinel-return-typescript`/`-python`, `split-loop-go`). Their re-measurement under the promotion rule is tracked separately; the guard will show them as `O`.
 - No new checks that have no Go or Rust origin. The `E` rows are analogues of existing checks and pass the `docs/check-ideas.md` evidence bar first.
-- No replacement of tree-sitter walking with a rule language. `docs/rule-language-design.md` (open PR #289, proposal only) is an input to the adapter-surface decision; see open question Q1.
+- No replacement of tree-sitter walking with a rule language. `docs/rule-language-design.md` (on open PR #289, proposal only) is an input to the adapter-surface decision; see open question Q1.
 
 ## 7. Open questions for the owner
 
@@ -76,6 +76,6 @@ These are decisions only the owner can make; the plan proceeds on the stated def
 3. **Q3 Bash.** The gap table excludes Bash (no types, no error idiom). Plan default: Bash stays text-family only (syntax-rules, comment-quality, file-size, duplicate-code), classified `N` for the rest in the guard.
 4. **Q4 test-file and generated-file detector consolidation.** `docs/ast-helpers.md` lists 12 test-file and 8 generated-file detectors with different semantics and says the choice was left to the owner. Plan default: new cores use one `LanguageProfile` predicate; old detectors are migrated only where verified identical.
 5. **Q5 analog checks (`E` cells).** Build only if the evidence gate finds occurrences; otherwise close as `N` with the counts recorded. Plan default as stated; the owner may override a specific row.
-6. **Q6 dynamic-language scope.** For JavaScript and untyped Python, checks that need static types (`primitive-obsession`, `isp-fat-interface`) are `N` or `E` in the table. Confirm or override.
+6. **Q6 dynamic-language scope.** For JavaScript and untyped Python, checks that need static types (`primitive-obsession`, `isp-fat-interface`) are `N` or `E` in the table. Stated as the plan's position, overridable.
 7. **Q7 guard naming.** Keep `rust_parity.rs` as is and add `language_parity.rs` (plan default), or fold Rust into the new table.
 8. **Q8 PR #289 sequencing.** Should the rule-language decision happen before the Tier 3 model-check work (which is where its fact schema would matter most)?
