@@ -18,7 +18,8 @@ mod conditional_smells;
 const LONG_FUNCTION_LINES: usize = 40;
 /// A function/method body whose control-flow nesting depth exceeds this is flagged by
 /// `deep-nesting`. Depth 1 is the function body itself; each nested
-/// if/for/switch/select/func_literal adds one.
+/// if/for/switch/select adds one; closures add one only past the language's
+/// `closure_free_levels`.
 const MAX_NESTING_DEPTH: usize = 4;
 /// A function/method parameter list naming more identifiers than this is flagged by
 /// `long-parameter-list`.
@@ -272,6 +273,12 @@ pub(crate) struct LangRuleConfig {
     /// included (handled specially to flatten `else if` chains) and should not be
     /// repeated here.
     nesting_kinds: &'static [&'static str],
+    /// Subset of `nesting_kinds` that are closures/lambdas/callbacks. The outermost
+    /// `closure_free_levels` of them nest for free (see `docs/syntax-rules.md#closures`).
+    closure_kinds: &'static [&'static str],
+    /// How many closure levels, outermost first, add no nesting depth (per-language idiom;
+    /// overridable via the `closure_free_levels` check option).
+    pub(crate) closure_free_levels: usize,
     /// Node kinds an if-node's `alternative` field may be wrapped in before the
     /// chained if-node itself — e.g. JS/TS's `else_clause`. Go has none.
     else_wrapper_kinds: &'static [&'static str],
@@ -1004,6 +1011,8 @@ fn go_lang_config() -> LangRuleConfig {
             "select_statement",
             "func_literal",
         ],
+        closure_kinds: &["func_literal"],
+        closure_free_levels: 2,
         else_wrapper_kinds: &[],
         chain_kinds: &[],
         param_counter: go_param_identifier_count,
@@ -1051,6 +1060,8 @@ fn typescript_lang_config() -> LangRuleConfig {
             "arrow_function",
             "function_expression",
         ],
+        closure_kinds: &["arrow_function", "function_expression"],
+        closure_free_levels: 3,
         else_wrapper_kinds: &["else_clause"],
         chain_kinds: &[],
         param_counter: js_ts_param_count,
@@ -1117,6 +1128,8 @@ fn python_lang_config() -> LangRuleConfig {
             "match_statement",
             "lambda",
         ],
+        closure_kinds: &["lambda"],
+        closure_free_levels: 2,
         else_wrapper_kinds: &[],
         // Python's `elif` is a distinct `elif_clause` node (not an `if_statement`
         // wrapped in an `else_clause` like JS/TS) but carries the same
@@ -1169,6 +1182,8 @@ fn java_lang_config() -> LangRuleConfig {
             "switch_expression",
             "lambda_expression",
         ],
+        closure_kinds: &["lambda_expression"],
+        closure_free_levels: 2,
         else_wrapper_kinds: &[],
         chain_kinds: &[],
         param_counter: js_ts_param_count,
@@ -1222,6 +1237,8 @@ fn kotlin_lang_config() -> LangRuleConfig {
             "lambda_literal",
             "anonymous_function",
         ],
+        closure_kinds: &["lambda_literal", "anonymous_function"],
+        closure_free_levels: 3,
         else_wrapper_kinds: &[],
         chain_kinds: &[],
         param_counter: kotlin_param_count,
@@ -1362,6 +1379,8 @@ fn bash_lang_config() -> LangRuleConfig {
             "case_statement",
             "subshell",
         ],
+        closure_kinds: &[],
+        closure_free_levels: 0,
         else_wrapper_kinds: &[],
         chain_kinds: &[],
         param_counter: zero_params,
@@ -1414,6 +1433,8 @@ fn rust_lang_config() -> LangRuleConfig {
             "match_expression",
             "closure_expression",
         ],
+        closure_kinds: &["closure_expression"],
+        closure_free_levels: 2,
         else_wrapper_kinds: &["else_clause"],
         chain_kinds: &[],
         param_counter: rust_param_count,
@@ -1448,7 +1469,7 @@ fn rust_lang_config() -> LangRuleConfig {
     }
 }
 
-/// Per-check `options` for `syntax-rules-<lang>`; only `replace-magic-literal` reads them.
+/// Per-check `options` for `syntax-rules-<lang>`; `replace-magic-literal` and `closure_free_levels` (deep-nesting) read them.
 /// Absent fields keep their defaults; unknown fields are rejected at config-load time.
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1459,6 +1480,7 @@ struct SyntaxRulesOptions {
     skip_identifier_strings: Option<bool>,
     scope_aware: Option<bool>,
     min_occurrences_local: Option<usize>,
+    closure_free_levels: Option<usize>,
 }
 
 pub struct SyntaxRulesChecker {
@@ -1474,6 +1496,8 @@ pub struct SyntaxRulesChecker {
     /// Require `min_occurrences_local` when every use sits in one function.
     scope_aware: bool,
     min_occurrences_local: usize,
+    /// Overrides the language's `closure_free_levels` for `deep-nesting`.
+    closure_free_levels: Option<usize>,
 }
 
 /// Which repetition threshold applies given where a literal's uses sit.
@@ -1508,6 +1532,7 @@ impl SyntaxRulesChecker {
             skip_identifier_strings: true,
             scope_aware: false,
             min_occurrences_local: MAGIC_LITERAL_LOCAL_MIN_OCCURRENCES,
+            closure_free_levels: None,
         }
     }
 
@@ -1587,6 +1612,7 @@ impl Checker for SyntaxRulesChecker {
             min_occurrences_local: opts
                 .min_occurrences_local
                 .unwrap_or(self.min_occurrences_local),
+            closure_free_levels: opts.closure_free_levels.or(self.closure_free_levels),
         })))
     }
 
@@ -1594,7 +1620,10 @@ impl Checker for SyntaxRulesChecker {
         let tree = ctx
             .tree
             .context("syntax-rules checker requires a parsed tree")?;
-        let cfg = lang_config(self.lang);
+        let mut cfg = lang_config(self.lang);
+        if let Some(n) = self.closure_free_levels {
+            cfg.closure_free_levels = n;
+        }
         let mut findings = Vec::new();
         let src = ctx.source.as_bytes();
         walk_declarations(tree.root_node(), &cfg, src, &mut findings);
@@ -2208,7 +2237,7 @@ fn check_declaration(decl: Node, cfg: &LangRuleConfig, src: &[u8], findings: &mu
             });
         }
 
-        let depth = max_nesting_depth(body, 1, cfg);
+        let depth = max_nesting_depth(body, 1, 0, cfg);
         if depth > MAX_NESTING_DEPTH {
             findings.push(Finding {
                 line,
@@ -2296,21 +2325,32 @@ fn collect_identifiers(node: Node, src: &[u8], out: &mut HashMap<String, usize>)
 /// descendants. Each nesting-construct body adds one — except a chained `else if`,
 /// which stays at the current depth rather than adding one (see `walk_if_chain`).
 // SEAM(typed-node-kind-migration): cfg fields stay &str, cross-grammar-shared, not migrated this pass — see ADR-001.
-fn max_nesting_depth(node: Node, current_depth: usize, cfg: &LangRuleConfig) -> usize {
+fn max_nesting_depth(
+    node: Node,
+    current_depth: usize,
+    closures: usize,
+    cfg: &LangRuleConfig,
+) -> usize {
     if node.kind() == cfg.if_kind {
-        return walk_if_chain(node, current_depth, cfg);
+        return walk_if_chain(node, current_depth, closures, cfg);
     }
 
     let mut max_depth = current_depth;
     let mut cursor = node.walk();
     for child in node.children(&mut cursor) {
-        let child_depth =
-            if child.kind() == cfg.if_kind || cfg.nesting_kinds.contains(&child.kind()) {
-                current_depth + 1
-            } else {
-                current_depth
-            };
-        max_depth = max_depth.max(max_nesting_depth(child, child_depth, cfg));
+        let is_closure = cfg.closure_kinds.contains(&child.kind());
+        let child_closures = closures + usize::from(is_closure);
+        // A closure within the language's free levels is transparent: its body continues
+        // at the enclosing depth.
+        let free_closure = is_closure && closures < cfg.closure_free_levels;
+        let child_depth = if free_closure {
+            current_depth
+        } else if child.kind() == cfg.if_kind || cfg.nesting_kinds.contains(&child.kind()) {
+            current_depth + 1
+        } else {
+            current_depth
+        };
+        max_depth = max_depth.max(max_nesting_depth(child, child_depth, child_closures, cfg));
     }
     max_depth
 }
@@ -2344,22 +2384,22 @@ fn if_branches(if_node: Node<'_>) -> (Option<Node<'_>>, Option<Node<'_>>) {
 /// a plain block (chain ends, walked at the same depth since `else` itself isn't
 /// nesting).
 // SEAM(typed-node-kind-migration): cfg fields stay &str, cross-grammar-shared, not migrated this pass — see ADR-001.
-fn walk_if_chain(if_node: Node, depth: usize, cfg: &LangRuleConfig) -> usize {
+fn walk_if_chain(if_node: Node, depth: usize, closures: usize, cfg: &LangRuleConfig) -> usize {
     let mut max_depth = depth;
 
     if let Some(condition) = if_node.child_by_field_name("condition") {
-        max_depth = max_depth.max(max_nesting_depth(condition, depth, cfg));
+        max_depth = max_depth.max(max_nesting_depth(condition, depth, closures, cfg));
     }
     let (consequence, alternative) = if_branches(if_node);
     if let Some(consequence) = consequence {
-        max_depth = max_depth.max(max_nesting_depth(consequence, depth, cfg));
+        max_depth = max_depth.max(max_nesting_depth(consequence, depth, closures, cfg));
     }
 
     if let Some(alt) = alternative {
         let mut cur = alt;
         loop {
             if cur.kind() == cfg.if_kind || cfg.chain_kinds.contains(&cur.kind()) {
-                max_depth = max_depth.max(walk_if_chain(cur, depth, cfg));
+                max_depth = max_depth.max(walk_if_chain(cur, depth, closures, cfg));
                 break;
             } else if cfg.else_wrapper_kinds.contains(&cur.kind()) {
                 match cur.named_child(0) {
@@ -2367,7 +2407,7 @@ fn walk_if_chain(if_node: Node, depth: usize, cfg: &LangRuleConfig) -> usize {
                     None => break,
                 }
             } else {
-                max_depth = max_depth.max(max_nesting_depth(cur, depth, cfg));
+                max_depth = max_depth.max(max_nesting_depth(cur, depth, closures, cfg));
                 break;
             }
         }
@@ -5322,6 +5362,113 @@ mod tests {
                 .iter()
                 .any(|f| f.message.contains("[long-function]"))
         );
+    }
+
+    /// `deep-nesting` closure handling (`docs/syntax-rules.md#closures`).
+    mod closure_nesting {
+        use super::*;
+
+        fn deep(findings: Vec<Finding>) -> bool {
+            findings
+                .iter()
+                .any(|f| f.message.contains("[deep-nesting]"))
+        }
+
+        fn go_findings(checker: &dyn Checker, src: &str) -> Vec<Finding> {
+            magic_literal_findings_with_rule(checker, "a.go", src)
+        }
+
+        fn magic_literal_findings_with_rule(
+            checker: &dyn Checker,
+            path: &str,
+            src: &str,
+        ) -> Vec<Finding> {
+            let mut parser = tree_sitter::Parser::new();
+            parser
+                .set_language(&tree_sitter_go::LANGUAGE.into())
+                .expect("loading grammar");
+            let tree = parser.parse(src, None).expect("parsing source");
+            let ctx = CheckContext {
+                source: src,
+                tree: Some(&tree),
+            };
+            checker.check(Path::new(path), &ctx).expect("check")
+        }
+
+        const GO_CLOSURE_3_IFS: &str = "package main\nfunc f() {\n\tt.Run(func() {\n\t\tif a {\n\t\t\tif b {\n\t\t\t\tif c {\n\t\t\t\t\tx()\n\t\t\t\t}\n\t\t\t}\n\t\t}\n\t})\n}\n";
+
+        #[test]
+        fn go_closure_does_not_count_by_default() {
+            let c = SyntaxRulesChecker::new(Language::Go);
+            assert!(!deep(go_findings(&c, GO_CLOSURE_3_IFS)));
+        }
+
+        #[test]
+        fn go_zero_free_levels_restores_counting_closures() {
+            let c = configured(serde_json::json!({"closure_free_levels": 0}));
+            assert!(deep(go_findings(&*c, GO_CLOSURE_3_IFS)));
+        }
+
+        #[test]
+        fn go_closures_nested_past_the_free_levels_count() {
+            let src = "package main\nfunc f() {\n\tg(func() {\n\t\tg(func() {\n\t\t\tg(func() {\n\t\t\t\tif a {\n\t\t\t\t\tif b {\n\t\t\t\t\t\tif c {\n\t\t\t\t\t\t\tx()\n\t\t\t\t\t\t}\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t})\n\t\t})\n\t})\n}\n";
+            let c = SyntaxRulesChecker::new(Language::Go);
+            assert!(deep(go_findings(&c, src)));
+            let wide = configured(serde_json::json!({"closure_free_levels": 3}));
+            assert!(!deep(go_findings(&*wide, src)));
+        }
+
+        #[test]
+        fn closure_free_levels_option_rejects_non_numbers() {
+            assert!(
+                SyntaxRulesChecker::new(Language::Go)
+                    .configure(&serde_json::json!({"closure_free_levels": "x"}))
+                    .is_err()
+            );
+        }
+
+        #[test]
+        fn go_real_control_flow_still_counts_inside_closures() {
+            let src = "package main\nfunc f() {\n\tg(func() {\n\t\tif a {\n\t\t\tif b {\n\t\t\t\tif c {\n\t\t\t\t\tif d {\n\t\t\t\t\t\tx()\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t}\n\t\t}\n\t})\n}\n";
+            let c = SyntaxRulesChecker::new(Language::Go);
+            assert!(deep(go_findings(&c, src)));
+        }
+
+        #[test]
+        fn rust_closure_does_not_count_by_default() {
+            let src = "fn f() {\n    g(|| {\n        if a { if b { if c { x(); } } }\n    });\n}\n";
+            assert!(!deep(check_rust_source(src).unwrap()));
+        }
+
+        #[test]
+        fn ts_callback_does_not_count_by_default() {
+            let src = "function f() {\n  g(() => {\n    h(function () {\n      if (a) { if (b) { if (c) { x(); } } }\n    });\n  });\n}\n";
+            assert!(!deep(check_ts_source(src).unwrap()));
+        }
+
+        #[test]
+        fn ts_callbacks_past_three_levels_count() {
+            let src = "function f() {\n  g(() => {\n    g(() => {\n      g(() => {\n        g(() => {\n          if (a) { if (b) { if (c) { x(); } } }\n        });\n      });\n    });\n  });\n}\n";
+            assert!(deep(check_ts_source(src).unwrap()));
+        }
+
+        #[test]
+        fn java_lambda_does_not_count_by_default() {
+            let src = "class A {\n  void f() {\n    run(() -> {\n      if (a) { if (b) { if (c) { x(); } } }\n    });\n  }\n}\n";
+            assert!(!deep(check_java_source(src).unwrap()));
+        }
+
+        #[test]
+        fn kotlin_scope_function_does_not_count_by_default() {
+            let src = "fun f() {\n  a.let {\n    if (x) { if (y) { if (z) { g() } } }\n  }\n}\n";
+            assert!(!deep(check_kotlin_source(src).unwrap()));
+        }
+
+        #[test]
+        fn python_lambda_free_but_statements_still_count() {
+            let src = "def f():\n    g = lambda: 1\n    if a:\n        if b:\n            if c:\n                if d:\n                    pass\n";
+            assert!(deep(check_py_source(src).unwrap()));
+        }
     }
 
     #[test]
