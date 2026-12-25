@@ -54,7 +54,7 @@ Add `kibitzer:ignore pull-up-method -- <why>` above the flagged line, or disable
 `pull-up-method-rust` is **opt-in**: `kibitzer check enable pull-up-method-rust` (or an `architecture_checker`
 entry in `.kibitzer/inspect.json`). It was proposed as a default in #267, and rounds 4-13 hardened it to the
 point that every compile break and behavior change found by independent review is silenced, but round 14
-still found four open name-resolution classes (evidence item 14), so promotion is blocked on a real
+still found four open name-resolution classes (evidence item 15), so promotion is blocked on a real
 name-resolution layer. The hardening stays: it is the correctness bar for opt-in too. Siblings are the `impl Trait for X` blocks of one local trait; the advice is a default method
 on that trait. A method is compared only with methods of the same trait and the same whole
 signature, with signature and body read from the syntax tree (tokens, not text layout, so a one-line
@@ -73,7 +73,8 @@ would not compile or would change behavior.
 | Body or signature names an impl-level type, const or lifetime parameter | `impl<T: Desc> Shape for A<T>` with body `T::describe()` gives E0433 when pulled up; `impl<const N: usize>` with `N * 2` gives E0425; `T: P` vs `T: Q` with `<T>::p()` call different traits; `size_of::<T>()`, `T::default()`. Real: rust-analyzer `Storage::sweep` (`crates/intern/src/gc.rs`). |
 | Trait has associated types and the body or signature names one (`Self::Context`) | Each impl picks its own type. bevy `DlssFeature::suggested_jitter` (two different `Context` types); combine-4.6.9 `src/error.rs:871` `set_expected` (identical only because every impl has `type StreamError = Self`; E0308); rust-analyzer `Message::read` (relies on `type Buf = String`). |
 | Trait has type arguments (`Conv<u8>`) | The body may fit one instantiation only. |
-| Body names an all-caps identifier, now including single capitals (`K`), also one captured inside a format string (`assert!(m <= 10, "over {LIM}")`, `{m:>W$}`) | Each module may define or import a different constant. | A static declared inside the body is not safe because of its case: see the body-declared items row.
+| Body names an all-caps identifier, now including single capitals (`K`), also one captured inside a format string (`assert!(m <= 10, "over {LIM}")`, `{m:>W$}`) | Each module may define or import a different constant.
+| A static declared inside the body is not safe because of its case | Covered by the body-declared items row below: any item declared in a body silences the group. |
 | The body declares any item: `static` (also `static mut`, in a block, closure or `if`), `thread_local!`, `struct`, `enum`, `union`, `type`, `trait`, `impl`, `mod`, `const`, a nested `fn`, or a `use` in any form (`use super::*;`) | A function-local `static` or `thread_local!` is one cell per copy, and a default method has one for all implementors; a local `struct P;` gets a new type identity (`TypeId::of::<P>()` is equal across impls after the move, A.run() == B.run() goes from false to true). A `use super::*;` in a body resolves one module up from where it was written: from the trait's root module it is E0433 ("this `super` would go above the crate root"). No name or path analysis: any item makes the group silent, a single capital such as a local `struct P;` included. Recall cost: bodies with a local `const` or helper `fn` no longer fire. |
 | Body names a free function, macro, type or path that is not std/prelude, and an impl is not in the trait's own module | A moved body resolves in the trait's module: a private `helper` in `mod imp` gives E0425; cranelift-codegen-0.117.2 `src/isa/{aarch64,riscv64,s390x}/abi.rs` `gen_extend` names `Inst::Extend { .. }` where `Inst` is a different per-arch type (3 of 3 flagged before). Same-module impls still fire. |
 | Body invokes any macro that is not a std one (`STD_MACROS`): a `macro_rules!` defined anywhere in the crate or file (same module included), a path-qualified macro, any unknown name | The check reads the tokens written in the body, never the macro's expansion, which may name `Self` (`Self::NAME`, `size_of::<Self>()` is E0277 or E0599 after the move), a location (`line!()`, `Location::caller()`), or a function-local `static`. Coarse by design: definitions are not analysed. Recall cost: a body using a crate-local macro never fires, even when the macro is a pure helper. |
@@ -394,7 +395,8 @@ a `log::warn!` stub whose signatures also differ through `Self::SourceSurface`) 
      clean on the corpus but the open classes are in code a corpus rarely contains, so promotion
      waits for a name-resolution layer (module tree with `#[path]`, re-export and glob/explicit
      precedence, per-module macro scope) in place of the bare-name matching that `type_edges` use.
-   - Backtest of the wiring change (default catalog 79 -> 78 checks; `kibitzer run` on a crate with two
+   - Backtest of the wiring change (measured against this branch's earlier default-on state: default
+     catalog 79 -> 78 checks; against origin/master the check was already opt-in, so the delta there is 0; `kibitzer run` on a crate with two
      identical impl bodies: 0 findings by default, 1 after `kibitzer check enable pull-up-method-rust`).
 16. **Cost**: the check was unscoped and built the whole model even with no Rust (62 s on
    kubernetes). With `scope = ["**/*.rs"]` the run short-circuits through `no_file_in_scope`.

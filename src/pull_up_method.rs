@@ -3,7 +3,7 @@
 //! body, and the supertype doesn't declare it. Body text is sliced from source via
 //! `SymbolNode::line..=end_line`; see `pull_up_common` for the shared engine and skips.
 //!
-//! Rust is the default-on `pull-up-method-rust`: siblings are the `impl Trait for X` blocks of one
+//! Rust is the opt-in `pull-up-method-rust`: siblings are the `impl Trait for X` blocks of one
 //! trait, and the pull-up target is a default method on the trait.
 
 use crate::arch_model::ArchModel;
