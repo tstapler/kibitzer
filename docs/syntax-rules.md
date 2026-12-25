@@ -295,9 +295,7 @@ Backtest (per-file `check native syntax-rules` over prometheus, vault, consul, n
 new build vs a build of `master`; 0 findings added, 1,284 removed): `decompose-conditional` 48 -> 37,
 `long-function` 15,165 -> 13,977 (-7.8%), `replace-magic-literal` 2,846 -> 2,761. An earlier version
 without the half-body guard removed 15.8% of `long-function` findings; a reviewer reading 16 of those found
-5 were real logic in 42-45 line functions, which is why the guard exists. The agent's earlier numbers on
-kubernetes/etcd/helm/terraform and its smell-injection run (`long-function` 168/168 -> 169/169,
-`decompose-conditional` 187/187, `replace-magic-literal` 185/185 -> 186/186, noop 0/188) predate the guard.
+5 were real logic in 42-45 line functions, which is why the guard exists. Smell injection (`scripts/inject-smells.py`, seed 1, 40 per repo, etcd/consul/nomad/prometheus/vault, final build): `long-function` 164/164, `decompose-conditional` 190/190, `replace-magic-literal` 188/188, `noop` 0/191. The earlier kubernetes/etcd/helm/terraform backtest (74 -> 29, 26,284 -> 22,159, 3,710 -> 3,579) predates the guard.
 
 Declined, with the evidence: generated-file skipping for `long-function` (1 labeled example, below the
 3-example bar); recognizing `testing.go` and `mock/` as test code (2 + 1 examples in two different

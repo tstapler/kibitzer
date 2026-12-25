@@ -3955,14 +3955,14 @@ mod tests {
 
     #[test]
     fn long_function_fires_when_literal_data_is_under_half_the_body() {
-        // 4 data lines + 38 statements = 44-line body: under the limit once the literal is
+        // 3 data lines + 36 statements = 43-line body: under the limit once the literal is
         // subtracted, but data is not the bulk, so it still fires.
         let mut src = String::from("package main\nfunc f() {\n\ttests := []T{\n");
         for _ in 0..3 {
             src.push_str("\t\t{name: \"case\", input: 1},\n");
         }
         src.push_str("\t}\n");
-        for _ in 0..38 {
+        for _ in 0..36 {
             src.push_str("\tprintln(\"line\")\n");
         }
         src.push_str("}\n");
