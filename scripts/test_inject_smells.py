@@ -278,6 +278,187 @@ class RealBinaryTests(unittest.TestCase):
             self.assertEqual(inject.run_trial(REAL, "go-error-context", mutate, self.SRC, random.Random(1), tmp)[0], "miss")
 
 
+PY = inject.LANGS["python"]
+TS = inject.LANGS["typescript"]
+PY_SRC = ('"""mod"""\nimport os\n\n\ndef top(a, b=2):\n    """doc"""\n    return a + b\n\n\n'
+          "def one(x): return x\n\n\ndef star(*args):\n    return args\n\n\n"
+          "def wide(\n    a,\n    b,\n):\n    return a\n\n\nclass C:\n    def method(self, v: int) -> int:\n"
+          "        if v:\n            return 1\n        return 2\n\n    async def amethod(self):\n        return 3\n")
+TS_SRC = ("export function top(a: number, b?: string): number {\n  return a;\n}\n\n"
+          "const arrow = (x: number) => {\n  return x;\n};\n\n"
+          "export class K {\n  private m(v: number): void {\n    if (v) {\n      return;\n    }\n  }\n\n"
+          "  empty(): void {\n  }\n\n  static async s<T>(t: T): Promise<T> {\n    return t;\n  }\n}\n\n"
+          "function multi(\n  a: number,\n): number {\n  return a;\n}\n")
+HAS_TSC = shutil.which("tsc") is not None
+
+
+class PythonTests(unittest.TestCase):
+    def funcs(self):
+        return PY.discover(PY_SRC)
+
+    def test_discovers_functions_and_methods_but_not_awkward_headers(self):
+        names = [PY_SRC.splitlines()[f[0]].strip() for f in self.funcs()]
+        self.assertEqual(names, ["def top(a, b=2):", "def method(self, v: int) -> int:", "async def amethod(self):"])
+
+    def test_body_index_and_indent_are_taken_from_the_first_statement(self):
+        top, method, _ = self.funcs()
+        self.assertEqual((top[4], top[5]), ("    ", 5))        # before the docstring
+        self.assertEqual(method[4], "        ")
+
+    def test_every_python_mutation_yields_valid_python_or_declines(self):
+        for name, mutate in PY.mutations.items():
+            for fn in self.funcs():
+                out = mutate(PY_SRC.splitlines(), fn)
+                self.assertIsNotNone(PY.normalise(out), f"{name} on {fn[0]}")
+
+    def test_python_mutation_strengths_are_pinned(self):
+        top = self.funcs()[0]
+        apply = lambda n: PY.mutations[n](PY_SRC.splitlines(), top)
+        self.assertIn("extra7: int = 0", apply("long-parameter-list"))
+        self.assertIn("verbose: bool = False", apply("flag-argument"))
+        self.assertEqual(apply("deep-nesting").count("if True:"), 6)
+        self.assertGreaterEqual(apply("long-function").count("_ = "), 120)
+        self.assertEqual(apply("replace-magic-literal").count("31536000"), 3)
+        self.assertIn("a(b(c(d(e(f(1))))))", apply("extract-variable"))
+        self.assertEqual(apply("control-deep-nesting").count("if True:"), 3)
+        self.assertEqual(apply("control-replace-magic-literal").count("31536000"), 2)
+        self.assertIn("_ = verbose", apply("control-flag-argument"))
+
+    def test_noop_adds_only_a_comment(self):
+        out = PY.mutations["noop"](PY_SRC.splitlines(), self.funcs()[0])
+        self.assertEqual(out.replace("  # kibitzer-inject-noop", ""), PY_SRC)
+
+    def test_unparseable_python_is_rejected(self):
+        self.assertIsNone(PY.normalise("def f(:\n"))
+        self.assertEqual(PY.discover("def f(:\n"), [])
+
+    def test_a_trial_writes_code_py_and_judges_the_inserted_function(self):
+        script = ("n=$(grep -n 'extra7' code.py | head -1 | cut -d: -f1)\n"
+                  '[ -n "$n" ] && { echo "code.py:$n: [long-parameter-list] m"; exit 1; }\nexit 0\n')
+        with tempfile.TemporaryDirectory() as tmp:
+            verdict = inject.run_trial(fake_binary(tmp, script), "long-parameter-list",
+                                       PY.mutations["long-parameter-list"], PY_SRC, random.Random(1), tmp, PY)[0]
+        self.assertEqual(verdict, "hit")
+
+    def test_the_python_checker_name_is_used(self):
+        script = '[ "$3" = syntax-rules-python ] || exit 3\nn=$(grep -n extra7 code.py | head -1 | cut -d: -f1)\n' \
+                 '[ -n "$n" ] && { echo "code.py:$n: [long-parameter-list] m"; exit 1; }\nexit 0\n'
+        with tempfile.TemporaryDirectory() as tmp:
+            verdict = inject.run_trial(fake_binary(tmp, script), "long-parameter-list",
+                                       PY.mutations["long-parameter-list"], PY_SRC, random.Random(1), tmp, PY)[0]
+        self.assertEqual(verdict, "hit")
+
+    def test_a_control_that_the_checker_fires_on_scores_a_hit(self):
+        script = ("n=$(grep -n 'verbose' code.py | head -1 | cut -d: -f1)\n"
+                  '[ -n "$n" ] && { echo "code.py:$n: [flag-argument] m"; exit 1; }\nexit 0\n')
+        with tempfile.TemporaryDirectory() as tmp:
+            verdict = inject.run_trial(fake_binary(tmp, script), "control-flag-argument",
+                                       PY.mutations["control-flag-argument"], PY_SRC, random.Random(1), tmp, PY)[0]
+        self.assertEqual(verdict, "hit")
+
+    def test_candidates_exclude_tests_generated_files_and_other_extensions(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            body = "x = 1\n" * 40
+            for rel, text in {"a.py": body, "test_a.py": body, "b_test.py": body, "conftest.py": body,
+                              "tests/c.py": body, "gen.py": "# Generated by tool\n" + body, "d.txt": body,
+                              "venv/e.py": body, "pkg/f.py": body}.items():
+                (root / rel).parent.mkdir(parents=True, exist_ok=True)
+                (root / rel).write_text(text)
+            picked = sorted(str(Path(p).relative_to(root)) for p in inject.candidate_files(root, random.Random(1), 20, PY))
+        self.assertEqual(picked, ["a.py", "pkg/f.py"])
+
+
+class TypeScriptTests(unittest.TestCase):
+    def funcs(self):
+        return TS.discover(TS_SRC)
+
+    def test_discovers_declarations_and_methods_but_not_arrows_or_awkward_headers(self):
+        names = [TS_SRC.splitlines()[f[0]].strip() for f in self.funcs()]
+        self.assertEqual(names, ["export function top(a: number, b?: string): number {",
+                                 "private m(v: number): void {", "static async s<T>(t: T): Promise<T> {"])
+
+    def test_control_flow_headers_are_not_functions(self):
+        src = "function f(a: number): void {\n  if (a) {\n    void 1;\n  }\n  for (const x of y) {\n    void x;\n  }\n}\n"
+        self.assertEqual([f[0] for f in TS.discover(src)], [0])
+
+    def test_indent_comes_from_the_first_body_line(self):
+        top, method, _ = self.funcs()
+        self.assertEqual((top[4], method[4]), ("  ", "    "))
+
+    def test_typescript_mutation_strengths_are_pinned(self):
+        top = self.funcs()[0]
+        apply = lambda n: TS.mutations[n](TS_SRC.splitlines(), top)
+        self.assertIn("extra7?: number", apply("long-parameter-list"))
+        self.assertIn("verbose?: boolean", apply("flag-argument"))
+        self.assertEqual(apply("deep-nesting").count("if (true) {"), 6)
+        self.assertGreaterEqual(apply("long-function").count("void "), 120)
+        self.assertEqual(apply("replace-magic-literal").count("31536000"), 3)
+        self.assertEqual(apply("control-deep-nesting").count("if (true) {"), 3)
+        self.assertEqual(apply("control-replace-magic-literal").count("31536000"), 2)
+
+    def test_noop_adds_only_a_comment(self):
+        out = TS.mutations["noop"](TS_SRC.splitlines(), self.funcs()[0])
+        self.assertEqual(out.replace(" // kibitzer-inject-noop", ""), TS_SRC)
+
+    @unittest.skipUnless(HAS_TSC, "tsc not installed")
+    def test_every_typescript_mutation_yields_valid_typescript(self):
+        for name, mutate in TS.mutations.items():
+            for fn in self.funcs():
+                self.assertIsNotNone(TS.normalise(mutate(TS_SRC.splitlines(), fn)), f"{name} on {fn[0]}")
+
+    @unittest.skipUnless(HAS_TSC, "tsc not installed")
+    def test_a_syntax_error_is_rejected_but_a_type_error_is_not(self):
+        self.assertIsNone(TS.normalise("function f( {\n"))
+        self.assertIsNotNone(TS.normalise("let x: Missing = 1;\n"))
+
+    def test_candidates_exclude_declarations_tests_and_generated_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            body = "const x = 1;\n" * 40
+            for rel, text in {"a.ts": body, "a.d.ts": body, "a.test.ts": body, "b.spec.ts": body,
+                              "__tests__/c.ts": body, "gen.ts": "// @generated\n" + body, "d.js": body,
+                              "node_modules/e.ts": body, "src/f.ts": body}.items():
+                (root / rel).parent.mkdir(parents=True, exist_ok=True)
+                (root / rel).write_text(text)
+            picked = sorted(str(Path(p).relative_to(root)) for p in inject.candidate_files(root, random.Random(1), 20, TS))
+        self.assertEqual(picked, ["a.ts", "src/f.ts"])
+
+    def test_a_trial_writes_code_ts_and_uses_the_typescript_checker(self):
+        script = ('[ "$3" = syntax-rules-typescript ] || exit 3\nn=$(grep -n extra7 code.ts | head -1 | cut -d: -f1)\n'
+                  '[ -n "$n" ] && { echo "code.ts:$n: [long-parameter-list] m"; exit 1; }\nexit 0\n')
+        ts = type("T", (), dict(vars(TS)))
+        ts.normalise = lambda source: source  # no tsc needed for this test
+        with tempfile.TemporaryDirectory() as tmp:
+            verdict = inject.run_trial(fake_binary(tmp, script), "long-parameter-list",
+                                       TS.mutations["long-parameter-list"], TS_SRC, random.Random(1), tmp, ts)[0]
+        self.assertEqual(verdict, "hit")
+
+
+@unittest.skipUnless(REAL, "needs a kibitzer binary (KIBITZER_BIN)")
+class RealBinaryLanguageTests(unittest.TestCase):
+    """Pins that each Python/TypeScript mutation really triggers its rule and each near miss does not."""
+    SAMPLES = {"python": "def f(a):\n    return a\n", "typescript": "export function f(a: number): number {\n  return a;\n}\n"}
+
+    def verdict(self, lang, rule):
+        if lang == "typescript" and not HAS_TSC:
+            self.skipTest("tsc not installed")
+        with tempfile.TemporaryDirectory() as tmp:
+            L = inject.LANGS[lang]
+            return inject.run_trial(REAL, rule, L.mutations[rule], self.SAMPLES[lang], random.Random(1), tmp, L)[0]
+
+    def test_mutations_hit_and_their_near_misses_miss(self):
+        for lang in ("python", "typescript"):
+            for rule in inject.LANGS[lang].mutations:
+                if rule == "noop" or rule.startswith("control-"):
+                    continue
+                self.assertEqual(self.verdict(lang, rule), "hit", f"{lang} {rule}")
+        for lang in ("python", "typescript"):
+            for rule in inject.LANGS[lang].mutations:
+                if rule == "noop" or rule.startswith("control-"):
+                    self.assertEqual(self.verdict(lang, rule), "miss", f"{lang} {rule}")
+
+
 @unittest.skipIf(shutil.which("gofmt") is None, "gofmt not installed")
 class RunTests(unittest.TestCase):
     def run_cli(self, script, *extra, rules="long-parameter-list"):
@@ -312,6 +493,33 @@ class RunTests(unittest.TestCase):
     def test_a_finding_on_a_line_the_mutation_added_counts_as_inside_the_function(self):
         rc, _, _, data = self.run_cli(finder("_ = 120", "long-function"), rules="long-function")
         self.assertEqual((rc, data["rules"]["long-function"]["hit"]), (0, 1))
+
+    def test_a_python_run_uses_python_files_and_reports_unparseable_ones(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "repo"
+            repo.mkdir()
+            (repo / "ok.py").write_text("def f(a):\n    return a\n" + "x = 1\n" * 30)
+            (repo / "bad.py").write_text("def f(:\n" + "x = 1\n" * 30)
+            (repo / "ignored.go").write_text(BIG)
+            script = ("n=$(grep -n 'extra7' code.py | head -1 | cut -d: -f1)\n"
+                      '[ -n "$n" ] && { echo "code.py:$n: [long-parameter-list] m"; exit 1; }\nexit 0\n')
+            out_json = Path(tmp) / "o.json"
+            rc, out, _ = run_main("run", "--lang", "python", "--repos", str(repo), "--bin", fake_binary(tmp, script),
+                                  "--rules", "long-parameter-list", "--json", str(out_json))
+            data = json.loads(out_json.read_text())
+        self.assertEqual((rc, data["rules"]["long-parameter-list"]["hit"], data["unparseable_files"]), (0, 1, 1))
+        self.assertIn("not valid Python", out)
+
+    def test_a_control_hit_exits_two_for_python(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "repo"
+            repo.mkdir()
+            (repo / "ok.py").write_text("def f(a):\n    return a\n" + "x = 1\n" * 30)
+            script = ("n=$(grep -n 'verbose' code.py | head -1 | cut -d: -f1)\n"
+                      '[ -n "$n" ] && { echo "code.py:$n: [flag-argument] m"; exit 1; }\nexit 0\n')
+            rc, _, _ = run_main("run", "--lang", "python", "--repos", str(repo), "--bin", fake_binary(tmp, script),
+                                "--rules", "control-flag-argument")
+        self.assertEqual(rc, 2)
 
     def test_a_noop_hit_exits_two(self):
         rc, _, _, _ = self.run_cli(finder("kibitzer-inject-noop", "x"), rules="noop")

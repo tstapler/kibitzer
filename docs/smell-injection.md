@@ -13,7 +13,7 @@ python3 -I scripts/inject-smells.py run --repos ~/code/github.com/etcd-io/etcd .
 python3 -I scripts/test_inject_smells.py
 ```
 
-Scope: Go, the `syntax-rules` checker (ten rules) plus four per-file `go-*` checkers (below), plus controls: `noop` (a trailing
+Scope: Go (default; `--lang python|typescript` below), the `syntax-rules` checker (ten rules) plus four per-file `go-*` checkers (below), plus controls: `noop` (a trailing
 comment on the function header; it must score 0 hits, and the run exits 2 if it does not). The
 function is chosen at random per (seed, file, rule), so a run on a rule subset picks the same
 functions as a full run. Exit code 2 also covers any checker error and a run that measured nothing.
@@ -87,6 +87,66 @@ The two return-based rows are measured only on files that have a function withou
 are not comparable to the other rows. 100% is a ceiling for blatant injections, not a recall estimate
 for organic smells: see the limits.
 
+## Python and TypeScript (`--lang python|typescript`)
+
+`syntax-rules-python` and `syntax-rules-typescript`, seed 1, 0.1.33 binary, up to 60 files per repo
+of 30-600 lines. Python: django and home-assistant/core. TypeScript: vscode, angular, grafana and
+deno. Language support is in `scripts/inject-langs.py`.
+
+```
+python3 -I scripts/inject-smells.py run --lang python --repos ~/code/github.com/django/django \
+    ~/code/github.com/home-assistant/core --per-repo 60 --bin target/release/kibitzer
+```
+
+Only the rules that apply: `consolidate-conditional` and `remove-control-flag` are Go-only. Each
+mutation is a self-contained block inserted before the function's first statement, so a hit's span is
+the function. Each rule also has a **near-miss control** that must score 0 hits.
+
+| mutation | Python hits | TypeScript hits |
+|---|---|---|
+| noop (control) | 0/97 | 0/137 |
+| long-parameter-list | 96/96 | 137/137 |
+| flag-argument | 97/97 | 137/137 |
+| deep-nesting | 96/96 | 130/130 |
+| long-function | 91/91 | 125/125 |
+| unreachable-code | 97/97 | 137/137 |
+| replace-magic-literal | 93/93 | 132/132 |
+| decompose-conditional | 97/97 | 137/137 |
+| extract-variable | 97/97 | 137/137 |
+| control: flag only forwarded, not branched on | 0/96 | 0/135 |
+| control: 3 nested `if`s | 0/95 | 0/128 |
+| control: `return` inside an `if`, then a statement | 0/97 | 0/137 |
+| control: a literal twice | 0/93 | 0/134 |
+| control: 4 logical operators | 0/97 | 0/136 |
+| control: two nested calls | 0/97 | 0/137 |
+
+Wilson 95% lower bounds are 0.96 (Python) and 0.97 (TypeScript). 100% is a ceiling for blatant
+injections, as above. Skipped: 23 trials in Python and 81 in TypeScript, plus 22 TypeScript files
+that did not pass `tsc` as valid syntax. Zero checker errors.
+
+How candidates are found, and what that excludes:
+
+- **Python** uses `ast`: module-level functions and class methods whose `def` header is one line,
+  that have a body statement on a later line, and have no `*args`/`**kwargs`. Test files
+  (`test_*`, `*_test.py`, `conftest.py`, `tests/`), `migrations/` and generated files are left out.
+  Validity is `ast.parse`.
+- **TypeScript** has no parser available to a script (TypeScript 7's `tsc` has no JS API), so
+  functions and methods are found by a regex on one-line headers whose closing brace sits alone at the
+  header's indentation. Arrow functions and multi-line headers are not targeted; about 45% of sampled
+  files had none, which is most of the skips. Validity is "`tsc --noEmit` reports no TS1xxx
+  (syntactic) diagnostic", so a mutation that is only a type error is still accepted. `.d.ts`,
+  `.test.ts`, `.spec.ts`, `__tests__/` and generated files are left out.
+
+A control caught a wrong assumption: the first `control-deep-nesting` used four nested `if`s and
+scored 95 hits, because `deep-nesting` counts the function body as a level (four nested `if`s
+report "5 levels deep"). Three is the near miss. `docs/syntax-rules.md` says "> 4 levels" without
+saying the body counts, which reads as five nested constructs.
+
+The Python and TypeScript mutations were written from the rule catalog and fixed against the Go
+mutations' behaviour; no rule needed a rewrite after a miss, which also means nothing here shows how
+the checkers behave on organic smells. `RealBinaryLanguageTests` pins each mutation and control
+against the real binary.
+
 ## What changed during review
 
 Two review rounds changed the first version of this harness, and the first version's numbers should
@@ -119,7 +179,7 @@ not be quoted.
   are mutated; generics-heavy and multi-line headers are never targeted.
 - **Default config only.** The checker runs on a copy named `code.go` in a temp directory, so a
   repo's `.kibitzer/inspect.json` thresholds and overrides do not apply.
-- **Go only, per-file checkers.** `syntax-rules` and four `go-*` checkers are covered; other languages and the architecture (whole-repo) checkers are not.
+- **Go, Python and TypeScript only, per-file checkers.** Go also has four `go-*` checkers; Java, Kotlin, Rust, JavaScript, Bash and the architecture (whole-repo) checkers are not covered. Python and TypeScript cover `syntax-rules` only.
 - **Blind-authoring is an assertion.** The mutations were written from catalog descriptions, not
   from checker thresholds; nothing in the repository history can show that.
 
