@@ -78,7 +78,7 @@ Each Rust check has `docs/backtest-triage/{burntsushi-ripgrep,servo-servo,denola
 snapshot, which leaves out any directory named `tests`, so a count can be lower than a
 whole-clone `backtest-triage.py run` for test-focused checks (for example `test-no-assertion-rust`).
 A check's store shard is named after the rule id it prints, which can differ from the check name
-(`test-no-assertion-rust` writes rule `test-no-assertion`).
+(`test-no-assertion-rust` writes rule `test-no-assertion`, so `--rule test-no-assertion-rust` loads an empty shard: pass `--rule test-no-assertion`).
 
 ### Rust backfill status (2026-12-24)
 
@@ -87,7 +87,7 @@ commits: ripgrep `3fce3b5`, servo `7821ec2`, deno `60e01b1`. A `*` is a count fr
 single-check `kibitzer run` instead (the check has no per-file or architecture entry point that
 reproduces it, or the per-file pass did not finish). "Triaged" counts stored verdicts that still match
 a current finding; "Unknown" is everything else. The upper bound is Wilson 95% on (false positive +
-needs_discussion) over triaged findings, the `gate` default; it is a number, not a verdict: most
+needs_discussion) over triaged findings (the `gate` subcommand defaults to Clopper-Pearson, `--max-fp 0.30 --min-n 32`; Wilson is opt-in via `--method wilson`); it is a number, not a verdict: most
 triaged sets are tiny (n of 1 to 4 gives an uninformative bound) and judged by the check's author, not independently.
 Every verdict is copied from the quoted doc; none was made for this table.
 
@@ -102,7 +102,7 @@ Every verdict is copied from the quoted doc; none was made for this table.
 | `file-complexity-rust` | default | 19/292/492 | 803 | 19 | 19 | 0 | 0 | 784 | 17% | [file-complexity-rust-false-positives.md](../file-complexity-rust-false-positives.md) |
 | `rust-ignored-error` | default | 69/2217/2334 | 4620 | 0 | 0 | 0 | 0 | 4620 | n/a | [rust-ignored-error-false-positives.md](../rust-ignored-error-false-positives.md) |
 | `isp-fat-interface-rust` | default | 0/0/0 | 0 | 0 | 0 | 0 | 0 | 0 | n/a | [isp-fat-interface-false-positives.md](../isp-fat-interface-false-positives.md) |
-| `encapsulate-variable` | default | 0/1/10 | 11 | 11 | 7 | 4 | 0 | 0 | 65% | [go-encapsulate-variable-false-positives.md](../go-encapsulate-variable-false-positives.md) |
+| `encapsulate-variable` | default | 0/1/10 | 11 | 11 | 0 | 4 | 7 | 0 | 100% | [go-encapsulate-variable-false-positives.md](../go-encapsulate-variable-false-positives.md) |
 | `single-call-site-delegation-rust` | default | 0/2/4 | 6 | 6 | 5 | 1 | 0 | 0 | 56% | [single-call-site-delegation-false-positives.md](../single-call-site-delegation-false-positives.md) |
 | `feature-envy-rust` | default | 0/10/29 | 39 | 35 | 30 | 0 | 5 | 4 | 29% | [feature-envy-false-positives.md](../feature-envy-false-positives.md) |
 | `remove-middle-man-rust` | default | 2/2/0 | 4 | 4 | 3 | 1 | 0 | 0 | 70% | [remove-middle-man-false-positives.md](../remove-middle-man-false-positives.md) |

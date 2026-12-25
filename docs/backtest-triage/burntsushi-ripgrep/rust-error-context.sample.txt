@@ -1,1 +1,1 @@
-/tmp/claude-1000/s/347341253086/scratchpad/w3/cache/snapshots/BurntSushi_ripgrep-3fce3b5bb023-x2/crates/core/flags/defs.rs:972: `v.parse()?` propagates an anyhow error with no context — add `.context("what failed")` or `.with_context(|| ..)`
+crates/core/flags/defs.rs:972: `v.parse()?` propagates an anyhow error with no context — add `.context("what failed")` or `.with_context(|| ..)`

@@ -1,1 +1,1 @@
-/tmp/claude-1000/s/347341253086/scratchpad/w3/cache/snapshots/servo_servo-7821ec2dd43a-x2/components/net/cookie_storage.rs:169: [encapsulate-variable] components/net/cookie_storage.rs::CookieStorage::push writes ServoCookie.creation_time (declared in components/net/cookie.rs) from outside its module — consider adding a setter.
+components/net/cookie_storage.rs:169: [encapsulate-variable] components/net/cookie_storage.rs::CookieStorage::push writes ServoCookie.creation_time (declared in components/net/cookie.rs) from outside its module — consider adding a setter.
