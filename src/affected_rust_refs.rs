@@ -581,6 +581,12 @@ pub const D:&str=include_str!("../../shared/data.txt");"#,
     }
 
     #[test]
+    fn an_undecodable_string_in_a_path_attribute_is_opaque_in_every_position() {
+        assert!(scan("#[path = \"\\q\"] mod m;").opaque);
+        assert!(scan("#[cfg_attr(unix, path = \"\\q\")] mod m;").opaque);
+    }
+
+    #[test]
     fn a_path_attribute_inside_an_inline_module_is_opaque_but_a_plain_one_is_not() {
         let inline = scan("mod x { #[path = \"../../../shared/m.rs\"] mod m; }");
         assert!(inline.opaque);

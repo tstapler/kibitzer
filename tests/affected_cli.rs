@@ -1444,3 +1444,42 @@ fn affected_cli_a_non_numeric_git_timeout_is_an_error_not_a_default() {
     assert_ne!(code, 0);
     assert_eq!(stdout, "");
 }
+
+#[test]
+fn affected_cli_children_of_a_path_loaded_file_belong_to_the_loading_crate() {
+    let repo = TempRepo::new("path-loaded-children");
+    repo.write("Cargo.toml", "[workspace]\nmembers = [\"a\", \"b\"]\n");
+    repo.write(
+        "a/Cargo.toml",
+        "[package]\nname = \"a\"\nversion = \"0.1.0\"\n",
+    );
+    repo.write(
+        "b/Cargo.toml",
+        "[package]\nname = \"b\"\nversion = \"0.1.0\"\n",
+    );
+    repo.write(
+        "a/src/lib.rs",
+        "#[path = \"../../b/src/foo.rs\"]\nmod foo;\n",
+    );
+    repo.write("b/src/lib.rs", "pub fn f() {}\n");
+    repo.write("b/src/foo.rs", "mod bar;\n");
+    repo.write("b/src/bar.rs", "pub fn g() {}\n");
+    repo.commit_all("init");
+    let base = repo.head_sha();
+    repo.write("b/src/bar.rs", "pub fn g() { let _ = 1; }\n");
+    let (code, stdout) = repo.run_affected_env(&base, "rust", &[]);
+    assert_eq!((code, stdout.as_str()), (0, "a\nb\n"));
+}
+
+#[test]
+fn affected_cli_a_commit_message_search_base_resolves() {
+    let repo = TempRepo::new("base-search");
+    go_chain(&repo);
+    repo.commit_all("anchor-commit-xyzzy");
+    repo.write("a/a.go", "package a\n\nfunc A() { _ = 1 }\n");
+    let (code, stdout) = repo.run_affected_env(":/anchor-commit-xyzzy", "go", &[]);
+    assert_eq!(
+        (code, stdout.as_str()),
+        (0, "ex.com/m/a\nex.com/m/b\nex.com/m/c\nex.com/m/cmd/x\n")
+    );
+}

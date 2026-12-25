@@ -794,18 +794,10 @@ fn workspace_members(all: Vec<CrateDir>) -> Vec<CrateDir> {
         .collect()
 }
 
-/// Whether `path` is a child module file of the module root `root`: anything beside a
-/// `lib.rs`/`main.rs`/`mod.rs` root, or under `<stem>/` for any other root file.
+/// Whether `path` is a child module file of the module root `root`: rustc treats a crate root or
+/// a `#[path]`-loaded file like a `mod.rs`, so its `mod bar;` is `<dir>/bar.rs` whatever the stem.
 fn owns_module_tree(root: &Path, path: &Path) -> bool {
-    let Some(dir) = root.parent() else {
-        return false;
-    };
-    let stem = root.file_stem().and_then(|s| s.to_str()).unwrap_or("");
-    if matches!(stem, "lib" | "main" | "mod") {
-        path.starts_with(dir)
-    } else {
-        path.starts_with(dir.join(stem))
-    }
+    root.parent().is_some_and(|dir| path.starts_with(dir))
 }
 
 /// Crates that own `path` without it sitting in their directory: through a `[lib]`/`[[bin]]`
@@ -1842,7 +1834,7 @@ mod tests {
                 .unwrap()
                 .into_iter()
                 .collect::<Vec<_>>(),
-            ["a"]
+            ["a", "c"]
         );
     }
 
@@ -1906,7 +1898,8 @@ mod tests {
         };
         assert_eq!(got("a/src/shared.rs"), ["a", "b"]);
         assert_eq!(got("a/data.txt"), ["a", "c"]);
-        assert_eq!(got("a/src/lib.rs"), ["a"]);
+        // A `#[path]`-loaded file owns its whole directory (rustc reads its `mod x;` from there).
+        assert_eq!(got("a/src/lib.rs"), ["a", "b"]);
     }
 
     #[test]

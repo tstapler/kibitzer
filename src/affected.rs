@@ -302,22 +302,27 @@ pub fn resolve_base_sha(repo_root: &Path, base: &str) -> Result<String> {
     if base.starts_with('-') {
         bail!("--base '{base}' starts with '-' and cannot be a ref");
     }
-    let output = run_git(
+    // Resolve first (so `:/message` searches work), then peel the SHA to a commit.
+    let resolved = run_git(
         repo_root,
-        &[
-            "rev-parse",
-            "--verify",
-            "--end-of-options",
-            &format!("{base}^{{commit}}"),
-        ],
+        &["rev-parse", "--verify", "--end-of-options", base],
     )?;
-    if !output.status.success() {
+    let sha = String::from_utf8_lossy(&resolved.stdout).trim().to_string();
+    let peeled = if resolved.status.success() {
+        run_git(
+            repo_root,
+            &["rev-parse", "--verify", &format!("{sha}^{{commit}}")],
+        )?
+    } else {
+        resolved
+    };
+    if !peeled.status.success() {
         bail!(
             "base ref '{base}' did not resolve to a commit: {}",
-            String::from_utf8_lossy(&output.stderr).trim()
+            String::from_utf8_lossy(&peeled.stderr).trim()
         );
     }
-    Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+    Ok(String::from_utf8_lossy(&peeled.stdout).trim().to_string())
 }
 
 /// A path from a `-z` token, byte-exact: no lossy conversion, so a non-UTF-8 name survives
@@ -1133,10 +1138,15 @@ fn touches_testdata_go(entry: &ChangedFile) -> bool {
         .any(|p| testdata_owner(p).is_some() && is_go_artifact(p))
 }
 
-/// A Go source file or `modules.txt` under a `vendor/` directory.
+/// Any file under a `vendor/` directory: assembly, headers, embedded data and licences belong to
+/// no modelled package, yet change what the importers build.
 fn is_vendored_go(path: &Path) -> bool {
-    path.components().any(|c| c.as_os_str() == "vendor")
-        && (is_go_path(path) || path.file_name().is_some_and(|n| n == "modules.txt"))
+    // `cargo vendor` output shares the directory name; it is not Go.
+    let rust = path.extension().is_some_and(|e| e == "rs")
+        || path
+            .file_name()
+            .is_some_and(|n| n == "Cargo.toml" || n == "Cargo.lock" || n == ".cargo-checksum.json");
+    path.components().any(|c| c.as_os_str() == "vendor") && !rust
 }
 
 /// A `.go` file or a Go module/workspace manifest.
@@ -1401,6 +1411,20 @@ mod tests {
         let sha = resolve_base_sha(&repo.dir, "main").unwrap();
 
         assert_eq!(sha, expected);
+    }
+
+    #[test]
+    fn resolve_base_sha_accepts_a_commit_message_search_and_a_tag_and_rejects_a_blob() {
+        let repo = TempGitRepo::new("resolve-search");
+        go_mod_fixture(&repo);
+        repo.commit_all("first marker-zeta");
+        let first = repo.head_sha();
+        repo.write("a/a.go", "package a\n");
+        repo.commit_all("second");
+        TempGitRepo::run(&repo.dir, &["tag", "-a", "-m", "t", "v1", &first]);
+        assert_eq!(resolve_base_sha(&repo.dir, ":/marker-zeta").unwrap(), first);
+        assert_eq!(resolve_base_sha(&repo.dir, "v1").unwrap(), first);
+        assert!(resolve_base_sha(&repo.dir, "HEAD:go.mod").is_err());
     }
 
     #[test]
@@ -3080,6 +3104,44 @@ mod tests {
                 "{rel}"
             );
         }
+    }
+
+    #[test]
+    fn any_vendored_file_edit_add_delete_or_rename_out_bails_out() {
+        let base_files = [
+            GO_MOD_X,
+            ("a/a.go", "package a\n"),
+            ("vendor/dep/asm_amd64.s", "TEXT ·f(SB),0,$0\n"),
+            ("vendor/dep/LICENSE", "mit\n"),
+        ];
+        let bails = |name: &str, edit: &dyn Fn(&TempGitRepo)| {
+            let repo = TempGitRepo::new(name);
+            for (p, t) in base_files {
+                repo.write(p, t);
+            }
+            repo.commit_all("init");
+            let base = repo.head_sha();
+            edit(&repo);
+            repo.commit_all("edit");
+            matches!(
+                run(&repo, &base, AffectedLang::Go),
+                AffectedResult::BailOut(BailOutReason::VendorChanged { .. })
+            )
+        };
+        assert!(bails("vend-edit", &|r| r
+            .write("vendor/dep/asm_amd64.s", "TEXT ·g(SB),0,$0\n")));
+        assert!(bails("vend-add", &|r| r
+            .write("vendor/dep/asm_arm64.s", "TEXT ·h(SB),0,$0\n")));
+        assert!(bails("vend-del", &|r| {
+            std::fs::remove_file(r.dir.join("vendor/dep/asm_amd64.s")).unwrap();
+        }));
+        assert!(bails("vend-license", &|r| r
+            .write("vendor/dep/LICENSE", "apache\n")));
+        // Moving a file out of `vendor/` leaves its old side behind: still a vendor change.
+        assert!(bails("vend-rename-out", &|r| {
+            std::fs::create_dir_all(r.dir.join("other")).unwrap();
+            TempGitRepo::run(&r.dir, &["mv", "vendor/dep/LICENSE", "other/LICENSE"]);
+        }));
     }
 
     fn submodule_repo(name: &str) -> (TempGitRepo, TempGitRepo, String) {

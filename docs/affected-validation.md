@@ -201,6 +201,10 @@ package set and can print an empty set. Not covered, and not widened by PR #248:
 - cgo sources (`.c`, `.h`, `.cc`) and Go assembly (`.s`) next to a package.
 - Build inputs outside the module graph (`Makefile`, generator configs, `.golangci.yml`); list those
   in `affected.extra_bail_out_globs`.
+- Cargo member globs with a character class (`members = ["crates/[ab]"]`) are not matched, so those crates are
+  dropped as unclaimed nested fixtures. Not fixed.
+- A `build.rs` `cargo:rerun-if-changed=` pointing into a nested crate's data file does not seed the crate that owns the
+  `build.rs` (only the nested crate). Not fixed.
 - `//go:generate` inputs (a changed template or schema the generator reads): not a `.go` file, so the set is empty.
   Repro: `//go:generate go run gen.go schema.json` in `p/`, edit `p/schema.json`.
 - `testdata/` with no Go package above it in a repo with real Go: a root `testdata/f.txt` read through `../../testdata/`,
@@ -216,9 +220,12 @@ logrus (same sample sizes as below); the `cargo metadata --no-deps` oracle on ri
 by `fuzz` (kibitzer lists it, the workspace does not), 0 oracle-only crates. The "before" counts in the next list were
 measured in round 4 and not re-run.
 
-Round 6: an edit to Go under `vendor/` (or `vendor/modules.txt`) prints `__ALL__` when Go is in scope, since the model does
-not read `vendor/` and cannot name its importers. A `--base` starting with `-` is rejected (git would read it as an
-option, for example `--output=<path>`), and the base is resolved with `rev-parse --verify --end-of-options <base>^{commit}`.
+Round 6-7: any change under a `vendor/` directory (a `.go` file, `modules.txt`, and also a `.s`/`.h`/`.c`, embedded data or
+licence file; add, edit, delete or rename out) prints `__ALL__` when Go is in scope, since the model does not read `vendor/` and
+cannot name its importers (Rust sources and Cargo files under `vendor/` stay ignored: that is `cargo vendor` output). A `--base` of the form `:/<message>` resolves again: the ref is resolved first and the resulting
+SHA is then peeled to a commit. A file loaded by `#[path]` (or named as a crate root) owns its whole directory, because rustc
+resolves its `mod bar;` to `<dir>/bar.rs`. A `--base` starting with `-` is rejected (git would read it as an
+option, for example `--output=<path>`), and the base is resolved with `rev-parse --verify --end-of-options <base>`.
 `KIBITZER_GIT_TIMEOUT_SECS` (whole seconds, default 120) bounds each `git` call `affected` makes; a non-numeric value is
 an error. A crate referencing a file that sits in a nested crate's directory (`a` reading `a/inner/d.txt`) is affected
 by it; a `#[path]` inside an inline `mod x { .. }` is treated as unresolvable (rustc adds `x/` to the base directory),
@@ -228,7 +235,7 @@ Changed in the round-4 fixes (PR #248):
 
 - A `testdata/` edit used to print an empty set (and `__ALL__` on `master`). It now names the package in the
   directory above `testdata/` plus its importers: `go test` reads fixtures and golden files from that package, so
-  an empty set could skip real tests. A `testdata/` with no Go package above it, and `vendor/`, still print nothing.
+  an empty set could skip real tests. A `testdata/` with no Go package above it still prints nothing; `vendor/` now prints `__ALL__` (round 6-7).
 - Imports of an external test package (`package b_test` in `b/*_test.go`) used to be missing from the reverse graph
   (the shared architecture graph leaves xtest files out on purpose, to avoid false cycles). `affected` now adds them
   as edges from the directory's package. `go list -test` as oracle, 15 changed packages sampled per repo (seed 1;
