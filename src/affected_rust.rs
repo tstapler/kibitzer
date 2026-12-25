@@ -749,10 +749,11 @@ fn follow_loaded_files(repo_root: &Path, dirs: &[PathBuf], krate: &mut CrateDir)
         let target = join_normalized(&own, path);
         // An in-crate root is scanned with the crate's own files; a `build =` script outside the
         // crate dir is loaded like a `#[path]` file.
-        if *wide || !same_crate(dirs, &own, &target) {
-            if load_file(repo_root, dirs, &own, loaded(target, *wide), &mut st) && *wide {
-                narrowed_paths.push(i);
-            }
+        if (*wide || !same_crate(dirs, &own, &target))
+            && load_file(repo_root, dirs, &own, loaded(target, *wide), &mut st)
+            && *wide
+        {
+            narrowed_paths.push(i);
         }
     }
     for i in narrowed_paths {
