@@ -102,8 +102,10 @@ Only the rules that apply: `consolidate-conditional` and `remove-control-flag` a
 mutation is a self-contained block inserted before the function's first statement (after a Python
 docstring), so a hit's span is the function. Every rule in the table also has a **near-miss control**
 that must score 0 hits. Parameter and length controls are sized per function: five parameters in
-total, or padded to exactly 40 lines (the rules fire on six and on 41); a function already at or past
-that size is declined for the control.
+total (the rule fires on six), or padded to exactly 40 lines from the `def`/`function` line to the
+closing line. That is one under the firing size in TypeScript (41 fires); in Python the checker counts
+body lines without the `def` line, so the control is two under (42 total lines fires). A function
+already at or past the size is declined for the control.
 
 | mutation | Python hits | TypeScript hits |
 |---|---|---|
@@ -128,13 +130,14 @@ that size is declined for the control.
 Wilson 95% lower bounds are 0.96 (Python) and 0.97 (TypeScript). 100% is a ceiling for blatant
 injections, as above. Skipped (no applicable function): 23 trials in Python and 81 in TypeScript,
 plus 22 sampled TypeScript files whose original did not pass `tsc` as valid syntax. Zero checker
-errors. A reviewer reran the Python table exactly and TypeScript on two repos at 20 files each; the
-full TypeScript table is one run of mine.
+errors. The full TypeScript table is a single 15-minute run; a smaller TypeScript run (two repos, 20
+files each) agreed with it.
 
 How candidates are found, and what that excludes:
 
 - **Python** uses `ast`: module-level functions and class methods whose `def` header is one line,
-  that have a body statement on a later line, and have no `*args`/`**kwargs`. Test files
+  that have a body statement on a later line, and have no `*` in the header (so no `*args`/`**kwargs`,
+  and also no default such as `a=2*3`). Test files
   (`test_*`, `*_test.py`, `conftest.py`, `tests/`), `migrations/` and generated files are left out.
   Validity is `ast.parse`.
 - **TypeScript** has no parser available to a script (TypeScript 7's `tsc` has no JS API), so

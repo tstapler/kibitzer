@@ -358,6 +358,12 @@ class PythonTests(unittest.TestCase):
         long_src = "def big(a):\n" + "    _ = 1\n" * 45
         self.assertIsNone(PY.mutations["control-long-function"](long_src.splitlines(), PY.discover(long_src)[0]))
 
+    def test_a_function_already_at_forty_lines_is_declined_for_the_length_control(self):
+        src = "def big(a):\n" + "    _ = 1\n" * 39
+        fn = PY.discover(src)[0]
+        self.assertEqual(fn[1] - fn[0] + 1, 40)
+        self.assertIsNone(PY.mutations["control-long-function"](src.splitlines(), fn))
+
     def test_python_control_strengths_are_pinned(self):
         top = self.funcs()[0]
         apply = lambda n: PY.mutations[n](PY_SRC.splitlines(), top)
@@ -430,6 +436,11 @@ class TypeScriptTests(unittest.TestCase):
         src = "export function z(a: number): void {\n  if (a) {\n    void 1;\n  }\n  void 2;\n}\n"
         self.assertEqual([(f[0], f[1]) for f in TS.discover(src)], [(0, 5)])
 
+    def test_object_type_parameters_and_arrows_are_not_split_by_the_param_counter(self):
+        self.assertIsNone(inject_langs._param_count("cb: (x: number) => void, b: number"))
+        self.assertEqual(inject_langs._param_count("a: Map<string, number>, b"), 2)
+        self.assertEqual(TS.discover("export function o(a: {x: number}): void {\n  void 1;\n}\n"), [])
+
     def test_rest_parameters_are_not_targeted(self):
         self.assertEqual(TS.discover("export function r(...args: number[]): void {\n  void 1;\n}\n"), [])
 
@@ -447,6 +458,30 @@ class TypeScriptTests(unittest.TestCase):
         self.assertIn("a(b(c(1))) > 0", TS.mutations["control-extract-variable"](src.splitlines(), fn))
         padded = TS.mutations["control-long-function"](src.splitlines(), fn)
         self.assertEqual(len(padded.splitlines()), 40)
+
+    def test_a_tsc_tool_error_of_the_6xxx_family_is_also_an_error(self):
+        if not HAS_TSC:
+            self.skipTest("tsc not installed")
+        done = type("D", (), dict(returncode=1, stdout="error TS6046: Argument for option is invalid.", stderr=""))
+        orig = inject_langs.subprocess.run
+        inject_langs.subprocess.run = lambda *a, **k: done
+        try:
+            with self.assertRaises(RuntimeError):
+                inject_langs.ts_syntax_errors("let x = 1;\n")
+        finally:
+            inject_langs.subprocess.run = orig
+
+    def test_an_unexpected_tsc_exit_code_is_an_error(self):
+        if not HAS_TSC:
+            self.skipTest("tsc not installed")
+        done = type("D", (), dict(returncode=139, stdout="", stderr=""))
+        orig = inject_langs.subprocess.run
+        inject_langs.subprocess.run = lambda *a, **k: done
+        try:
+            with self.assertRaises(RuntimeError):
+                inject_langs.ts_syntax_errors("let x = 1;\n")
+        finally:
+            inject_langs.subprocess.run = orig
 
     def test_a_broken_tsc_is_an_error_not_zero_syntax_errors(self):
         done = type("D", (), dict(returncode=1, stdout="error TS5023: Unknown compiler option '--bogus'.", stderr=""))
