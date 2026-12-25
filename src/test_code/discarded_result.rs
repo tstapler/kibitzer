@@ -6,18 +6,18 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
-use super::oracle_tag::{Scanned, Stmt, classify, last_segment, split_statements};
+use super::oracle_tag::{Scanned, Stmt, classify, split_statements};
 
 /// Words a logged message or its condition uses when it is describing a wrong result.
 static COMPLAINT: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r"(?i)\bwant|expect|\bshould\b|mismatch|unexpected|incorrect|\bwrong\b|\btwice\b|duplicate",
+        r"(?i)\bwant(s|ed)?\b|expect|\bshould\b|mismatch|unexpected|incorrect|\bwrong\b|\btwice\b|duplicate",
     )
     .expect("valid regex")
 });
 /// Wording that says the logged outcome is tolerated, so logging it is deliberate.
 static TOLERATED: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)as expected|expected[ ,]+(in|when|if|because|without|behaviou?r)|expected error:|expected to\b|test env|\bmay\b|\bmight\b|acceptable|not (an? )?(error|failure)|\bis ok\b|\bokay\b")
+    Regex::new(r"(?i)as expected|expected[ ,]+(in|when|if|because|without|behaviou?r)|expected error:|expected to (fail|error)|test env|\bmay\b|\bmight\b|acceptable|not (an? )?(error|failure)|\bis ok\b|\bokay\b")
         .expect("valid regex")
 });
 static IF_KEYWORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bif\b").expect("valid regex"));
@@ -36,10 +36,18 @@ static SURVIVAL_NAME: LazyLock<Regex> = LazyLock::new(|| {
 static BLANK_ASSIGN: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?m)^[ \t]*_(?:[ \t]*,[ \t]*_)*[ \t]*=[ \t]*([^\n]+)$").expect("valid regex")
 });
-static CALL_RHS: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^([A-Za-z_][\w.]*)\(.*\)$").expect("valid regex"));
 static IDENT: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[A-Za-z_]\w*$").expect("valid regex"));
+/// Calls that only prepare the environment; a variable bound from one is not the subject's result.
+const SETUP: &[&str] = &[
+    "Setenv",
+    "Unsetenv",
+    "Chdir",
+    "Mkdir",
+    "MkdirAll",
+    "Remove",
+    "RemoveAll",
+];
 /// Callees whose discarded value is routine error suppression, not the subject's result.
 const HOUSEKEEPING: &[&str] = &[
     "Close",
@@ -62,6 +70,12 @@ const HOUSEKEEPING: &[&str] = &[
     "Cleanup",
     "Set",
     "Add",
+    "Print",
+    "Printf",
+    "Println",
+    "Fprint",
+    "Fprintf",
+    "Fprintln",
 ];
 
 /// An `if` comparing a result whose whole block is log calls (plus `continue`/`break`/`return`),
@@ -80,7 +94,10 @@ pub(super) fn logs_mismatch(scanned: &Scanned) -> bool {
                 logged = true;
                 true
             }
-            _ => matches!(s.as_str(), "continue" | "break" | "return"),
+            _ => {
+                matches!(s.as_str(), "continue" | "break")
+                    || (s.starts_with("return") && !s.contains('('))
+            }
         });
         if !logged || !only_logs || header.contains("testing.") || header.contains("os.Getenv") {
             return false;
@@ -92,7 +109,18 @@ pub(super) fn logs_mismatch(scanned: &Scanned) -> bool {
 }
 
 /// The `{`..`}` byte offsets of the block that follows an `if` header starting at `from`.
-fn block_after(code: &str, from: usize) -> Option<(usize, usize)> {
+fn block_after(code: &str, mut from: usize) -> Option<(usize, usize)> {
+    loop {
+        let (open, close) = braces_after(code, from)?;
+        // `!= [2]int{1, 2} {`: a composite literal in the header, not the block.
+        if !code[close + 1..].trim_start().starts_with('{') {
+            return Some((open, close));
+        }
+        from = close + 1;
+    }
+}
+
+fn braces_after(code: &str, from: usize) -> Option<(usize, usize)> {
     let mut nesting = 0i32;
     let mut open = None;
     for (i, c) in code[from..].char_indices() {
@@ -131,18 +159,50 @@ pub(super) fn drops_promised_result(name: &str, inner: &str) -> bool {
         && !SURVIVAL_NAME.is_match(name)
         && BLANK_ASSIGN.captures_iter(inner).any(|caps| {
             let rhs = caps[1].trim();
-            if let Some(call) = CALL_RHS.captures(rhs) {
-                // A discarded constructor is a build smoke test, not a dropped result.
-                let callee = last_segment(&call[1]);
-                return !HOUSEKEEPING.contains(&callee) && !callee.starts_with("New");
-            }
-            IDENT.is_match(rhs) && bound_from_call(inner, rhs)
+            // A bound `state := loop.Wait()` is a real result, unlike a bare `_ = cmd.Wait()`.
+            let (callee, routine) = if IDENT.is_match(rhs) {
+                (callee_bound_to(inner, rhs), SETUP)
+            } else {
+                (outer_callee(rhs), HOUSEKEEPING)
+            };
+            // A discarded constructor is a build smoke test, not a dropped result.
+            callee.is_some_and(|c| !routine.contains(&c) && !c.starts_with("New"))
         })
 }
 
-fn bound_from_call(inner: &str, var: &str) -> bool {
-    Regex::new(&format!(
-        r"(?m)^[ \t]*(?:\w+[ \t]*,[ \t]*)*{var}(?:[ \t]*,[ \t]*\w+)*[ \t]*:?=[ \t]*[A-Za-z_][\w.\[\]]*\("
+/// The name of the last call in a chain: `Set` in `cmd.Flags().Set(a, b)`.
+fn outer_callee(expr: &str) -> Option<&str> {
+    let body = expr.trim_end().strip_suffix(')')?;
+    let mut depth = 0i32;
+    for (i, c) in body.char_indices().rev() {
+        match c {
+            ')' => depth += 1,
+            '(' if depth == 0 => {
+                let head = &body[..i];
+                let start = head
+                    .rfind(|c: char| !c.is_alphanumeric() && c != '_')
+                    .map_or(0, |at| at + 1);
+                return Some(&head[start..]).filter(|n| !n.is_empty());
+            }
+            '(' => depth -= 1,
+            _ => {}
+        }
+    }
+    None
+}
+
+/// The callee whose result was bound to `var`, if `var` comes from a call.
+fn callee_bound_to<'a>(inner: &'a str, var: &str) -> Option<&'a str> {
+    let binding = Regex::new(&format!(
+        r"(?m)^[ \t]*(?:\w+[ \t]*,[ \t]*)*{var}(?:[ \t]*,[ \t]*\w+)*[ \t]*:?=[ \t]*([A-Za-z_][^\n]*)$"
     ))
-    .is_ok_and(|re| re.is_match(inner))
+    .ok()?;
+    let expr = binding.captures(inner)?.get(1)?.as_str().trim_end();
+    // A call whose arguments continue on later lines: name the callee before its `(`.
+    match expr.strip_suffix('(') {
+        Some(head) => head
+            .rsplit(|c: char| !c.is_alphanumeric() && c != '_')
+            .next(),
+        None => outer_callee(expr),
+    }
 }

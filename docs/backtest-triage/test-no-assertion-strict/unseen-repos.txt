@@ -37,7 +37,6 @@ ehang-io/nps
 qier222/YesPlayMusic
 projectdiscovery/nuclei
 halfrost/LeetCode-Go
-podman-container-tools/podman
 zeromicro/go-zero
 beego/beego
 dokku/dokku
@@ -104,7 +103,6 @@ bluenviron/mediamtx
 rakyll/hey
 antonmedv/fx
 gofr-dev/gofr
-apache/casbin
 bettercap/bettercap
 ahmetb/kubectx
 inancgumus/learngo

@@ -234,3 +234,27 @@ fn kibitzer_run_should_ReportOnlyLikelyDefects_When_StrictOnlyIsSet() {
     assert!(stdout.contains("[tag=discarded-result]"), "{stdout}");
     assert!(!stdout.contains("TestSmoke"), "{stdout}");
 }
+
+#[test]
+fn check_config_should_RejectStrictOnly_When_NotGoOrNotBoolean() {
+    for (checker, value) in [
+        ("test-no-assertion-python", "true"),
+        ("test-no-assertion-go", "\"yes\""),
+    ] {
+        let dir = temp_dir("strictbad");
+        std::fs::write(dir.join("a_test.go"), VACUOUS_GO).unwrap();
+        write_config(
+            &dir,
+            &format!(
+                r#"{{"checks":[{{"name":"{checker}","checker":"{checker}","severity":"advisory","options":{{"strict_only":{value}}}}}]}}"#
+            ),
+        );
+        let out = kibitzer(&dir, &["run", "."]);
+        let all = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(all.contains("strict_only"), "{all}");
+    }
+}

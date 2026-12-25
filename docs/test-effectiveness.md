@@ -242,21 +242,26 @@ test that states a no-panic intent counts as false even when its name also sugge
 | Set | Strict findings | All findings | False | FP rate | Wilson 95% |
 |---|---|---|---|---|---|
 | Corpus: kubernetes `0ba07e08`, prometheus `c052a79d`, stapler-squad `d320c038` | 11 | 66 | 6 | 54.5% | 28.0-78.7% |
-| 130 repos not used for tuning ([list](backtest-triage/test-no-assertion-strict/unseen-repos.txt)) | 47 | 1,430 | 20 | 42.6% | 29.5-56.7% |
-| Pooled, all triaged | 58 | 1,496 | 26 | 44.8% | 32.7-57.5% |
-| `empty-stub` only, pooled | 21 | - | 2 | 9.5% | 2.7-28.9% |
+| 128 repos not used for tuning ([list](backtest-triage/test-no-assertion-strict/unseen-repos.txt)) | 46 | 1,426 | 20 | 43.5% | 30.2-57.8% |
+| Pooled, all triaged | 57 | 1,492 | 26 | 45.6% | 33.4-58.4% |
+| `empty-stub` only, pooled | 20 | - | 2 | 10.0% | 2.8-30.1% |
 | `discarded-result` only, pooled | 37 | - | 24 | 64.9% | 48.8-78.2% |
 
 - The unseen list is the first 130, by GitHub stars, of the Go repos under 250 MB that were neither
   cloned locally nor named in an earlier round. It was fixed and the detector committed before any
-  count was seen. 42,083 test files; 20 repos had a strict finding.
-- 18 of the 47 unseen findings come from one repo (`infiniflow/ragflow`). Without it: 13 of 29
-  false (44.8%, 28.4-62.5%). Findings cluster, so the intervals are optimistic.
-- Counting the six name-promises-but-comment-says-no-panic tests as defects instead gives 20 of 58
-  false (34.5%, 23.6-47.3%), still over the bar.
+  count was seen. Two of the 130, `apache/casbin` and `podman-container-tools/podman`, turned out
+  to be renames of repos used in earlier rounds and are removed (their one finding, S31 in the
+  labels, is excluded). 41,636 test files; 19 repos had a strict finding.
+- 18 of the 46 unseen findings come from one repo (`infiniflow/ragflow`). Without it: 13 of 28
+  false (46.4%, 29.5-64.2%). Findings cluster, so the intervals are optimistic.
+- Counting the six name-promises-but-comment-says-no-panic tests as defects instead (S01, S06,
+  S21, S38, S47, S56) gives 20 of 57 false (35.1%, 24.0-48.1%), still over the bar.
+- After the scan, review fixes changed the detector (method chains, `Fprint*`, `wantErr`,
+  composite literals). A rescan gave the same 58 strict findings, casbin's included.
 - On the labelled rounds 1-10 (tuning data, not evidence of accuracy) the two tags match 86 of 99
   strict labels, with 2 wrong tags.
-- `kibitzer check backtest test-no-assertion-go`: 1,910 transcripts, 23 snapshots, 0 findings.
+- `kibitzer check backtest test-no-assertion-go`: 1,910 transcripts, 23 snapshots, 0 findings
+  (438 edits could not be reconstructed).
   This says nothing about precision.
 - With `strict_only` unset and no `KIBITZER_ORACLE_TAGS`, output is identical to `master`
   (`6eb8c09`) on the corpus and the 130 repos. With the variable set, output can now carry
@@ -273,11 +278,11 @@ rate is at most 40%, and an independent labeler's sample confirms it.
 |---|---|
 | Hand-built positives and negatives | Pass (`testdata/test-quality/go/oracle/`) |
 | Every corpus finding triaged | Done, by the author (11 of 11) |
-| Upper bound at most 40% | **Fail**: 57.5% pooled |
+| Upper bound at most 40% | **Fail**: 58.4% pooled |
 | Independent labeler confirms | Not done |
 
 `discarded-result` is the cause: most of what it matches are deliberate no-panic tests and tolerated
-errors. `empty-stub` alone is under the bar on these labels (upper bound 28.9%) and is the candidate
+errors. `empty-stub` alone is under the bar on these labels (upper bound 30.1%) and is the candidate
 to send to an independent labeler, if a narrower mode is wanted.
 
 ## Unverified / not relied on

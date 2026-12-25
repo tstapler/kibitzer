@@ -453,3 +453,87 @@ func TestShutdown_ShouldCloseCleanly(t *testing.T) {
 	s := newServer()
 	_ = s.Close()
 }
+
+func TestChain_ReturnsFlag(t *testing.T) {
+	cmd := newCmd()
+	_ = cmd.Flags().Set("a", "b")
+	run(cmd)
+}
+
+func TestHandler_Error(t *testing.T) {
+	serve(func(w io.Writer) {
+		_, _ = fmt.Fprintln(w, "{}")
+	})
+}
+
+func TestEnv_Error(t *testing.T) {
+	err := os.Setenv("A", "b")
+	_ = err
+}
+
+func TestBuild_NotNil(t *testing.T) {
+	s := NewServer()
+	_ = s
+}
+
+func TestMismatch_wantErrBranch(t *testing.T) {
+	for _, tt := range cases {
+		err := parse(tt.in)
+		if tt.wantErr {
+			t.Logf("error: %v", err)
+		}
+	}
+}
+
+func TestMismatch_expectedToGet(t *testing.T) {
+	got := get()
+	if got != "x" {
+		t.Logf("expected to get x, got %q", got)
+	}
+}
+
+func TestMismatch_returnNil(t *testing.T) {
+	walk(func(s string) error {
+		if s != "x" {
+			t.Logf("want x got %q", s)
+			return nil
+		}
+		return visit(s)
+	})
+}
+
+func TestMismatch_compositeInCondition(t *testing.T) {
+	raw := `a"}{`
+	q := '"'
+	got := pair(raw, q)
+	if got != [2]int{1, 2} {
+		t.Logf("want %v", got)
+	}
+}
+
+func TestMismatch_inRaceTest(t *testing.T) {
+	var wg sync.WaitGroup
+	for i := 0; i < 4; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if v := get(); v < 0 {
+				t.Logf("unexpected %d", v)
+			}
+		}()
+	}
+	wg.Wait()
+}
+
+func TestWait_ReturnsState(t *testing.T) {
+	state := loop.Wait()
+	_ = state
+}
+
+func TestKeystroke_EmptyFile(t *testing.T) {
+	edits := svc.format(
+		ctx,
+		"x",
+	)
+	_ = edits
+}

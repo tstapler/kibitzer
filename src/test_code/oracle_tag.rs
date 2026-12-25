@@ -347,7 +347,7 @@ fn is_race_smoke(code: &str, inner: &str, name: &str, comments: &str) -> bool {
         && (go_count >= 2 || go_in_loop(inner)))
 }
 
-pub(super) fn last_segment(callee: &str) -> &str {
+fn last_segment(callee: &str) -> &str {
     callee.rsplit('.').next().unwrap_or(callee)
 }
 
@@ -676,6 +676,20 @@ mod tests {
             ("TestMismatch_verboseDump", None),
             ("TestParse_ReturnsDefault", Some("discarded-result")),
             ("TestShutdown_ShouldCloseCleanly", None),
+            ("TestChain_ReturnsFlag", None),
+            ("TestHandler_Error", None),
+            ("TestEnv_Error", None),
+            ("TestBuild_NotNil", None),
+            ("TestMismatch_wantErrBranch", None),
+            ("TestMismatch_expectedToGet", Some("discarded-result")),
+            ("TestMismatch_returnNil", Some("discarded-result")),
+            (
+                "TestMismatch_compositeInCondition",
+                Some("discarded-result"),
+            ),
+            ("TestMismatch_inRaceTest", Some("discarded-result")),
+            ("TestWait_ReturnsState", Some("discarded-result")),
+            ("TestKeystroke_EmptyFile", Some("discarded-result")),
         ];
         let got = labels();
         for (name, tag) in expected {
