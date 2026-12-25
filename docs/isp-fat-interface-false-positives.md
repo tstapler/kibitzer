@@ -109,3 +109,12 @@ it (`docs/reporting-false-positives.md`).
 
 Suppress with `kibitzer check disable isp-fat-interface-rust`, or a `!glob` entry in its `scope`.
 To dismiss one trait, put `// kibitzer:ignore isp-fat-interface-rust -- <why>` above its declaration; whole-repo findings are suppressed at their anchor line (`docs/suppressing-checks.md`).
+
+## Go arm: promotion triage (2026-12-25), stays opt-in
+
+The Go check `isp-fat-interface` now has a sample. All 26 findings (kubernetes 25, prometheus 1) were
+triaged and independently labeled blind: 2 true, 1 needs_discussion, 23 false; FP+ND 24 of 26 = 92.3%,
+Wilson 95% upper bound 97.9%, against the 40% limit. 23 are one cohesive public or plugin contract, and
+interfaces of 5 to 7 methods are reported. Records: `docs/backtest-triage/{kubernetes-kubernetes,prometheus-prometheus}/isp-fat-interface.jsonl`
+(keyed on the interface declaration, since findings print no `file:line`); see
+`docs/backtest-triage/go-arms-2026-12-25.md`.
