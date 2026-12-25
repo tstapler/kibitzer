@@ -136,6 +136,10 @@ pub(crate) struct FileFacts {
     pub enums: HashMap<String, BTreeSet<String>>,
     /// Modules declared (inline or out of line) directly in each inline-module path.
     pub child_mods: HashMap<Vec<String>, HashSet<String>>,
+    /// Every `use` path of each module (globs as `a::*`, renames as `a::B as C`).
+    pub use_paths: HashMap<Vec<String>, Vec<String>>,
+    /// Leaves of `pub use` items whose path starts outside the crate (`pub use serde::Serialize;`).
+    pub foreign_reexports: BTreeSet<String>,
     /// The `pub use` subset of `imports`: what a `use that_module::*` re-exports.
     pub reexports: HashMap<Vec<String>, BTreeSet<String>>,
     /// Per module, names that shadow prelude items (see `MethodFacts::prelude_bindings`).
@@ -414,6 +418,18 @@ fn walk_items(
                             .children(&mut cur)
                             .any(|c| RustKind::of(c) == RustKind::VisibilityModifier)
                     };
+                    out.use_paths
+                        .entry(path.clone())
+                        .or_default()
+                        .extend(paths.iter().cloned());
+                    if is_pub {
+                        out.foreign_reexports.extend(
+                            paths
+                                .iter()
+                                .filter(|p| path_is_foreign(p))
+                                .map(|p| import_leaf(p).to_string()),
+                        );
+                    }
                     let trait_like: Vec<String> = paths
                         .into_iter()
                         .filter(|p| looks_like_trait_import(p))
@@ -714,6 +730,13 @@ fn looks_like_trait_import(path: &str) -> bool {
     leaf.starts_with(|c: char| c.is_ascii_uppercase())
         && !PRELUDE.contains(&leaf)
         && !is_all_caps(leaf)
+}
+
+/// Whether a `use` path starts outside the crate: anything but `crate::`, `self::` and `super::`
+/// (std, core, alloc, an external crate, or a 2018 relative path, which is not told apart).
+pub(crate) fn path_is_foreign(path: &str) -> bool {
+    let bare = path.split(" as ").next().unwrap_or(path);
+    !matches!(bare.split("::").next(), Some("crate" | "self" | "super"))
 }
 
 /// The imported name of a `use` path (`a::B as C` -> `C`; a glob -> `*`).

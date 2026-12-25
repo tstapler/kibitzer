@@ -2103,6 +2103,88 @@ mod rust_tests {
         assert_eq!(run(&build("", "use std::cmp::max;\n")).len(), 1, "no deny");
     }
 
+    /// A local trait `tn` in `render`, implemented in modules `a` and `b` that each start with
+    /// `uses` and name the trait as `impl_head`.
+    fn same_named_trait_crate(tn: &str, uses: &str, impl_head: &str) -> String {
+        let body = "        let s = format!(\"{}-{}\", 1, 2);\n        s\n";
+        let imp = |m: &str, ty: &str| {
+            format!(
+                "pub mod {m} {{\n{uses}pub struct {ty};\nimpl {impl_head} for {ty} {{\n    fn name(&self) -> String {{\n{body}    }}\n}}\n}}\n"
+            )
+        };
+        format!(
+            "pub mod render {{ pub trait {tn} {{ fn name(&self) -> String; }} }}\n{}{}",
+            imp("a", "A"),
+            imp("b", "B")
+        )
+    }
+
+    #[test]
+    fn pull_up_method_rust_never_groups_a_foreign_trait_with_a_same_named_local_one() {
+        let foreign = [
+            "use std::fmt::Display;\n",
+            "use core::fmt::Display;\n",
+            "use ::std::fmt::Display;\n",
+            "use std::fmt::{self, Display};\n",
+            "use std::fmt::*;\n",
+            "use serde::de::*;\n",
+            "use serde::de::Display;\n",
+            "use std::fmt::Display as Display;\n",
+        ];
+        for uses in foreign {
+            let found = run(&same_named_trait_crate("Display", uses, "Display"));
+            assert!(found.is_empty(), "{uses}: {found:?}");
+        }
+        let no_local = same_named_trait_crate("Display", "use std::fmt::Display;\n", "Display")
+            .replace(
+                "pub mod render { pub trait Display { fn name(&self) -> String; } }\n",
+                "",
+            );
+        assert!(
+            run(&no_local).is_empty(),
+            "a trait the repo does not define"
+        );
+        let renamed = same_named_trait_crate("Tr", "use std::fmt::Display as Tr;\n", "Tr");
+        assert!(
+            run(&renamed).is_empty(),
+            "a rename to the local trait's name"
+        );
+        for head in ["std::fmt::Display", "::std::fmt::Display", "fmt::Display"] {
+            let found = run(&same_named_trait_crate("Display", "use std::fmt;\n", head));
+            assert!(found.is_empty(), "{head}: {found:?}");
+        }
+        for tn in ["Default", "Iterator", "Error", "From"] {
+            let found = run(&same_named_trait_crate(tn, "", tn));
+            assert!(
+                found.is_empty(),
+                "std name `{tn}` with no local import: {found:?}"
+            );
+        }
+        let reexport = format!(
+            "pub mod ext {{ pub use serde::Serialize; }}\n{}",
+            same_named_trait_crate("Serialize", "use crate::ext::Serialize;\n", "Serialize")
+        );
+        assert!(
+            run(&reexport).is_empty(),
+            "a local pub use of an external trait"
+        );
+        for uses in [
+            "use crate::render::Display;\n",
+            "use super::render::Display;\n",
+        ] {
+            let found = run(&same_named_trait_crate("Display", uses, "Display"));
+            assert_eq!(found.len(), 1, "{uses}: a local import still fires");
+        }
+        let local = same_named_trait_crate("Default", "use crate::render::Default;\n", "Default");
+        assert_eq!(
+            run(&local).len(),
+            1,
+            "a well-known name imported from the crate"
+        );
+        let unusual = same_named_trait_crate("Visitor", "", "Visitor");
+        assert_eq!(run(&unusual).len(), 1, "an ordinary local trait name");
+    }
+
     #[test]
     fn pull_up_method_rust_is_silent_for_dbg_and_function_pointer_casts() {
         let dbg = "        let m = 1u32 + 1;\n        dbg!(m);\n        m.to_string()\n";

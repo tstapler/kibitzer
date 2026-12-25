@@ -326,6 +326,13 @@ pub(crate) fn find_rust_trait_candidates(model: &ArchModel) -> Vec<ArchFinding> 
                 let Some(f) = file.methods.get(&(m.name.clone(), m.line)) else {
                     continue;
                 };
+                if impl_names_a_foreign_trait(file, &f.module, &tr.name)
+                    || (WELL_KNOWN_TRAITS.contains(&tr.name.as_str())
+                        && !(m.file == trait_module.file && f.module == trait_module.module)
+                        && !imports_name_locally(file, &f.module, &tr.name))
+                {
+                    continue;
+                }
                 if file.generated
                     || !f.body_is_substantial
                     || f.names_self
@@ -1374,6 +1381,83 @@ fn crate_facts(model: &ArchModel, root: &std::path::Path) -> CrateFacts {
         denies_unused: unused,
         denies_lints: lints,
     }
+}
+
+/// Std and core trait names (prelude and `fmt`/`error`/`ops`/`iter` ones) that real code reuses for
+/// its own traits: an impl of one of these without a local import is the std trait.
+const WELL_KNOWN_TRAITS: &[&str] = &[
+    "Display",
+    "Debug",
+    "Error",
+    "Iterator",
+    "IntoIterator",
+    "Default",
+    "Clone",
+    "Copy",
+    "From",
+    "Into",
+    "TryFrom",
+    "TryInto",
+    "Drop",
+    "Deref",
+    "DerefMut",
+    "Add",
+    "Sub",
+    "Mul",
+    "Div",
+    "Neg",
+    "Not",
+    "Index",
+    "IndexMut",
+    "PartialEq",
+    "Eq",
+    "PartialOrd",
+    "Ord",
+    "Hash",
+    "Hasher",
+    "Write",
+    "Read",
+    "AsRef",
+    "AsMut",
+    "Borrow",
+    "ToString",
+    "FromStr",
+    "Send",
+    "Sync",
+    "Fn",
+    "FnMut",
+    "FnOnce",
+    "Future",
+];
+
+/// The module `use`s the bare trait name from outside the crate: a path that is not `crate::`,
+/// `self::` or `super::`, a rename to that name, or a glob from such a path.
+fn impl_names_a_foreign_trait(
+    file: &crate::pull_up_rust::FileFacts,
+    module: &[String],
+    name: &str,
+) -> bool {
+    file.foreign_reexports.contains(name)
+        || file.use_paths.get(module).is_some_and(|paths| {
+            paths.iter().any(|p| {
+                crate::pull_up_rust::path_is_foreign(p)
+                    && (p.ends_with('*') || crate::pull_up_rust::import_leaf(p) == name)
+            })
+        })
+}
+
+/// The module `use`s the bare trait name through a `crate::`/`self::`/`super::` path.
+fn imports_name_locally(
+    file: &crate::pull_up_rust::FileFacts,
+    module: &[String],
+    name: &str,
+) -> bool {
+    file.use_paths.get(module).is_some_and(|paths| {
+        paths.iter().any(|p| {
+            !crate::pull_up_rust::path_is_foreign(p)
+                && (p.ends_with('*') || crate::pull_up_rust::import_leaf(p) == name)
+        })
+    })
 }
 
 /// Calls whose result type comes from inference, which an impl's where clause can fix.

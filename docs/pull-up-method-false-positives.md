@@ -101,6 +101,7 @@ would not compile or would change behavior.
 | `super::x` inside a macro's arguments (`vec![super::h(n)]`, `assert_eq!(m, super::K)`, `matches!`, `format!("{}", super::probe())`) | A `super` path is relative to the module it is written in, and macro arguments are bare tokens: it is judged like the same path outside a macro (a free item per module). |
 | The impl's signature text differs from the trait's declaration (a renamed or underscore parameter, `mut n`, a pattern parameter, differing generic or lifetime names, `where` versus inline bounds) | The default body takes the trait's parameter names and generics: `fn run(&self, count: u32)` in the trait and `n` in the body is E0425. Compared token by token with whitespace removed; an extra trailing `where` clause on the trait is accepted. |
 | The impl, its method, or an enclosing module carries `#[allow(..)]`/`#[expect(..)]`, and a `deny`/`forbid` is written in the manifest (`[lints]`) or in any file of the package (a coarse approximation: it is treated as crate-wide, so it over-skips) | The lint attribute is lost when the body moves into the trait, so a denied lint (`unused_variables`, `deprecated`, `unsafe_code`) fails the build. A crate with no deny, or an impl with no allow, still fires. A `cfg_attr(.., deny(..))` at the root also counts. |
+| The impl's module `use`s the trait's bare name from outside the crate (`use std::fmt::Display;`, `use core::..`, `use ::std::..`, a nested `{self, Display}`, a rename to the name, a glob such as `use std::fmt::*;` or `use serde::de::*;`, any path that is not `crate::`/`self::`/`super::`), the name is also bound by a `pub use` of an external path anywhere in the file, or the name is a well-known std/core trait (`Display`, `Debug`, `Error`, `Iterator`, `Default`, `From`, `Add`, `Write`, ..) that the impl's module does not import from the crate and that is not defined in that module | Impls are grouped by the bare trait name in `impl X for A`; with a local `trait Display` elsewhere, the impls of `std::fmt::Display` looked like implementors of the local one, and the suggested default method on a trait the repo does not own is impossible (E0046 after removing the methods). Impls spelled with a path (`impl fmt::Display`, `impl ::std::fmt::Display`) were already ungrouped. Coarse: a 2018 relative `use render::Display;` also counts as foreign. A trait the repo does not define is never a candidate. |
 | A `deny(..)`/`forbid(..)` in effect at the trait (crate root, every ancestor `mod` declaration and file, the trait's own module and the trait item, including `#![forbid(unsafe_code)]` inside `pub mod t { .. }` and `cfg_attr`) that is not also in effect at every impl | A default method is checked under the trait's levels: `unsafe { .. }`, an unused variable or an unused `Result` that passes at the impl fails at the trait. Only the lint levels written in source are compared; `RUSTFLAGS` and CI `-D warnings` are not read. |
 | An impl or an impl method carries an attribute other than any `#[inline(..)]` form (`#[inline]`, `#[inline(always)]`, `#[inline(never)]`), `#[must_use]`, `#[doc]`, `#[cfg]`, `#[allow]`, `#[expect]` (`#[track_caller]`, `#[cfg_attr(.., track_caller)]`, `#[tracing::instrument]`, `#[mycrate::hook]`) | The attribute changes behavior (panic locations, spans, wrappers) and would be lost or applied to every implementor. The finding text tells the author to carry `#[inline]`/`#[must_use]` over. |
 | `#![no_implicit_prelude]` on the trait's module, an impl's module or any ancestor | Prelude names resolve differently across the moved body. |
@@ -346,5 +347,19 @@ a `log::warn!` stub whose signatures also differ through `Self::SourceSurface`) 
      (x21, x22). rv5: 78 fire, 0 break. Round-4 set: 61 fire, 0 bad. Corpus and registry: 1 finding,
      cranelift `page_size_align_log2`. Recall cost: generic impls with where clauses and bodies
      beside a name-dependent deny no longer fire.
-13. **Cost**: the check was unscoped and built the whole model even with no Rust (62 s on
+13. **Round 12: foreign trait imported by its bare name** (8f936ea; one class).
+   - Defect: `use std::fmt::Display;` plus `impl Display for A` in two modules, with an unrelated local
+     `trait Display` in the repo, fired with "make it a default method on trait `Display`"; the
+     fix cannot be applied to `std::fmt::Display`. The impl-header name was matched without reading
+     the module's `use` items.
+   - Fix: see the table row (foreign `use` of the name, foreign `pub use`, well-known std names
+     without a local import); `impl fmt::Display`, `impl ::std::fmt::Display`, renames and globs are
+     covered by the test.
+   - Results (kib-r12): rv9 fresh set (1,487 pairs, 139 invalid): 391 fire (395 before), 0 compile
+     break, 0 behavior change; multi-crate set (106): 0 fire. rv8: 217 fire in f1-f14, 629 in the
+     2,262 variants, 0 break. rv7: 49 fire, 1 break (x16). rv6: 122 fire, 2 break (x21, x22). rv5: 77
+     fire (78), 0 break. Round-4 set: 61 fire, 0 bad. Corpus and registry: 1 finding, cranelift
+     `page_size_align_log2`. Recall cost: impls of a well-known std trait name with no local import
+     (4 rv9 pairs) and of a trait imported from a relative path no longer fire.
+14. **Cost**: the check was unscoped and built the whole model even with no Rust (62 s on
    kubernetes). With `scope = ["**/*.rs"]` the run short-circuits through `no_file_in_scope`.
