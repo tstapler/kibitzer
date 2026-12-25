@@ -166,9 +166,32 @@ fn ignores_parameter(closure: Node, source: &str) -> bool {
         && !mentions(text(body, source), name)
 }
 
-/// Whole-word search, so an inline capture such as `format!("{e}")` counts as a use.
+/// Whole-word search outside string literals, plus inline captures inside them
+/// (`format!("{e}")`), so the text `"error parsing config"` is not a use of `error`.
 fn mentions(body: &str, name: &str) -> bool {
-    body.split(|c: char| !(c.is_alphanumeric() || c == '_'))
+    let bytes = body.as_bytes();
+    let mut code = String::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'"' {
+            let start = i + 1;
+            i += 1;
+            while i < bytes.len() && bytes[i] != b'"' {
+                i += if bytes[i] == b'\\' { 2 } else { 1 };
+            }
+            let lit = body.get(start..i.min(body.len())).unwrap_or("");
+            if format_captures(lit).iter().any(|c| c == name) {
+                return true;
+            }
+            code.push(' ');
+            i += 1;
+        } else {
+            let ch = body[i..].chars().next().unwrap_or(' ');
+            code.push(ch);
+            i += ch.len_utf8();
+        }
+    }
+    code.split(|c: char| !(c.is_alphanumeric() || c == '_'))
         .any(|word| word == name)
 }
 
@@ -178,12 +201,7 @@ fn mentions(body: &str, name: &str) -> bool {
 /// (`TryRecvError`, `RecvTimeoutError`), or a poison guard. The check has no type information, so
 /// each name is matched by its last path segment and is a judgement about the common callee.
 const NO_CAUSE_CALLEES: &[&str] = &[
-    "try_from",
-    "try_into",
     "try_unwrap",
-    "set",
-    "send",
-    "lock",
     "read",
     "write",
     "timeout",
@@ -246,25 +264,188 @@ const SIGN_METHODS: &[&str] = &[
     "sign_prehash_with_rng",
     "sign_ctx",
 ];
-const SIGN_KEY_HINTS: &[&str] = &[
+/// The receiver's last identifier must be exactly one of these (`key_pair`, `KeyPair`,
+/// `self.signing_key`); `hsm_signing_key` and `kms` are not, since their errors are rich.
+const SIGN_KEY_NAMES: &[&str] = &[
     "keypair",
     "signingkey",
     "privatekey",
     "secretkey",
     "expandedkey",
-    "ecdsa",
+    "ecdsakey",
 ];
 /// A signing key that wraps a real `rsa::Error` / OS error is not opaque.
 const SIGN_WRAPPING_HINTS: &[&str] = &["rsa", "pss", "pkcs1"];
-const RNG_HINTS: &[&str] = &["threadrng", "stdrng", "smallrng", "chacha"];
+const RNG_NAMES: &[&str] = &[
+    "threadrng",
+    "stdrng",
+    "smallrng",
+    "chacharng",
+    "chacha20rng",
+];
 const RNG_WRAPPING_HINTS: &[&str] = &["osrng", "getrandom"];
 
-fn normalized(receiver: &str) -> String {
-    receiver
-        .chars()
-        .filter(|c| *c != '_')
-        .map(|c| c.to_ascii_lowercase())
-        .collect()
+/// A call receiver's text split into lowercase identifier tokens (`hsm_signing_key`, `HsmSigningKey`
+/// and `hsmSigningKey` all give `hsm`, `signing`, `key`), so a hint matches a whole word and not a
+/// substring (`recv` is not `cv`, `monkey_patch` is not `key`, `combiner` is not `bin`).
+struct Receiver {
+    /// Tokens of the whole receiver text.
+    all: Vec<String>,
+    /// Tokens of the last identifier (`self.state.lock` gives `lock`'s receiver `state`).
+    last: Vec<String>,
+}
+
+impl Receiver {
+    fn new(text: &str) -> Self {
+        Receiver {
+            all: tokens(text),
+            last: tokens(last_identifier(text)),
+        }
+    }
+
+    fn last_has(&self, hints: &[&str]) -> bool {
+        self.last.iter().any(|t| hints.contains(&t.as_str()))
+    }
+
+    fn all_have(&self, hints: &[&str]) -> bool {
+        self.all.iter().any(|t| hints.contains(&t.as_str()))
+    }
+
+    /// The last identifier as a whole equals one of `names` (`key_pair` is `keypair`).
+    fn last_is(&self, names: &[&str]) -> bool {
+        names.contains(&self.last.concat().as_str())
+    }
+}
+
+/// The identifier a receiver ends in, ignoring a trailing `?`, `.await` or call arguments:
+/// `self.signing_key` and `private_key.expanded_key()` give `signing_key` and `expanded_key`.
+fn last_identifier(text: &str) -> &str {
+    let mut t = text.trim().trim_end_matches('?');
+    t = t.strip_suffix(".await").unwrap_or(t);
+    while t.ends_with(')') {
+        let mut depth = 0usize;
+        let mut cut = None;
+        for (i, c) in t.char_indices().rev() {
+            match c {
+                ')' => depth += 1,
+                '(' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        cut = Some(i);
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        let Some(i) = cut else { break };
+        t = &t[..i];
+        t = t.trim_end_matches("::<").trim_end();
+    }
+    let start = t
+        .char_indices()
+        .rev()
+        .find(|(_, c)| !(c.is_alphanumeric() || *c == '_'))
+        .map_or(0, |(i, c)| i + c.len_utf8());
+    &t[start..]
+}
+
+fn tokens(text: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut cur = String::new();
+    let chars: Vec<char> = text.chars().collect();
+    for (i, &c) in chars.iter().enumerate() {
+        if !c.is_alphanumeric() {
+            if !cur.is_empty() {
+                out.push(std::mem::take(&mut cur));
+            }
+            continue;
+        }
+        let boundary = c.is_uppercase()
+            && !cur.is_empty()
+            && (cur.ends_with(char::is_lowercase)
+                || chars.get(i + 1).is_some_and(|n| n.is_lowercase()));
+        if boundary {
+            out.push(std::mem::take(&mut cur));
+        }
+        cur.push(c.to_ascii_lowercase());
+    }
+    if !cur.is_empty() {
+        out.push(cur);
+    }
+    out
+}
+
+/// Whether `source` has a `use` item whose path starts at one of `roots` and names `ty`
+/// (`use secp256k1::PublicKey;`, `use bitcoin::secp256k1::{PublicKey, Secp256k1};`).
+fn imported_from(source: &str, ty: &str, roots: &[&str]) -> bool {
+    uses(source).any(|stmt| {
+        let toks: Vec<&str> = stmt
+            .split(|c: char| !(c.is_alphanumeric() || c == '_'))
+            .filter(|t| !t.is_empty())
+            .collect();
+        toks.first().is_some_and(|r| roots.contains(r)) && toks.contains(&ty)
+    })
+}
+
+/// Whether `source` has a `use` item that imports `name` from the exact module path `module`
+/// (`use crate::cron::Schedule;` and `use crate::cron::{Schedule, X};`, not a commented-out copy).
+fn imports_from_module(source: &str, module: &str, name: &str) -> bool {
+    uses(source).any(|stmt| {
+        stmt.strip_prefix(module)
+            .and_then(|rest| rest.strip_prefix("::"))
+            .is_some_and(|rest| {
+                rest.split(|c: char| !(c.is_alphanumeric() || c == '_'))
+                    .any(|t| t == name)
+            })
+    })
+}
+
+/// The body of each `use` item (between `use` and `;`), whitespace-stripped, comments removed.
+fn uses(source: &str) -> impl Iterator<Item = String> {
+    let mut clean = String::with_capacity(source.len());
+    let mut chars = source.chars().peekable();
+    while let Some(c) = chars.next() {
+        match (c, chars.peek()) {
+            ('/', Some('/')) => {
+                for n in chars.by_ref() {
+                    if n == '\n' {
+                        clean.push('\n');
+                        break;
+                    }
+                }
+            }
+            ('/', Some('*')) => {
+                chars.next();
+                let mut prev = ' ';
+                for n in chars.by_ref() {
+                    if prev == '*' && n == '/' {
+                        break;
+                    }
+                    prev = n;
+                }
+                clean.push(' ');
+            }
+            _ => clean.push(c),
+        }
+    }
+    clean
+        .split(';')
+        .filter_map(|chunk| {
+            let t = chunk.trim_start();
+            let at = t.find("use ")?;
+            let before = &t[..at];
+            (before.is_empty() || before.ends_with(|c: char| c.is_whitespace() || c == '}')).then(
+                || {
+                    t[at + 4..]
+                        .chars()
+                        .filter(|c| !c.is_whitespace())
+                        .collect::<String>()
+                },
+            )
+        })
+        .collect::<Vec<_>>()
+        .into_iter()
 }
 
 /// Callees exempt only when the receiver text, argument count or type path shows the
@@ -273,40 +454,54 @@ fn normalized(receiver: &str) -> String {
 fn gated_exemption(
     name: &str,
     arg_count: usize,
-    norm: &str,
+    recv: &Receiver,
     type_name: Option<&str>,
 ) -> Option<bool> {
-    let any = |hints: &[&str]| hints.iter().any(|h| norm.contains(h));
     let exempt = match name {
-        n if SIGN_METHODS.contains(&n) => any(SIGN_KEY_HINTS) && !any(SIGN_WRAPPING_HINTS),
-        "try_fill_bytes" | "fill" => any(RNG_HINTS) && !any(RNG_WRAPPING_HINTS),
-        // Zero-argument `join` is `JoinHandle::join` (a panic payload, not an `Error`).
-        "join" => any(&["handle", "thread", "worker", "jh"]),
-        // `Receiver::recv()` fails with the unit `RecvError` (broadcast's `Lagged` is not unit).
-        "recv" => {
-            arg_count == 0 && any(&["rx", "receiver", "chan"]) && !any(&["broadcast", "bcast"])
+        n if SIGN_METHODS.contains(&n) => {
+            recv.last_is(SIGN_KEY_NAMES) && !recv.all_have(SIGN_WRAPPING_HINTS)
         }
+        "try_fill_bytes" | "fill" => recv.last_is(RNG_NAMES) && !recv.all_have(RNG_WRAPPING_HINTS),
+        // Zero-argument `join` is `JoinHandle::join` (a panic payload, not an `Error`).
+        "join" => recv.last_has(&["handle", "thread", "worker", "jh"]),
+        // `Receiver::recv()` fails with the unit `RecvError`; broadcast's `Lagged`, `ipc-channel`'s
+        // `IpcError` and a socket's I/O error are not unit.
+        "recv" => {
+            arg_count == 0
+                && recv.last_has(&["rx", "receiver"])
+                && !recv.all_have(&["broadcast", "bcast", "ipc", "zmq", "sock", "socket"])
+        }
+        // `Sender::send` fails with `SendError(value)` (the rejected value); `request.send()`,
+        // `mailer.send(msg)` and `socket.send(buf)` do not.
+        "send" => arg_count <= 1 && recv.last_has(&["tx", "sender", "chan", "channel"]),
+        // `OnceCell::set(v)` fails with the rejected value.
+        "set" => arg_count == 1 && recv.last_has(&["once", "cell", "oncecell", "oncelock"]),
+        // `Mutex::lock()` fails with a poison error; `File::lock()` fails with an enum.
+        "lock" => arg_count == 0 && !recv.all_have(&["file", "fd", "flock"]),
         // `Condvar::wait*` fails with a `PoisonError`; `proc.wait(flags)` and `job.wait(1)` do not.
-        "wait" => arg_count == 1 && any(&["cond", "cv"]),
+        "wait" => arg_count == 1 && recv.last_has(&["cond", "cv", "condvar", "cvar"]),
         "wait_timeout" | "wait_while" | "wait_timeout_while" => {
-            arg_count >= 2 && any(&["cond", "cv"])
+            arg_count >= 2 && recv.last_has(&["cond", "cv", "condvar", "cvar"])
         }
         // `Reflect::take()` hands the rejected value back as `Err(Box<dyn Reflect>)`.
-        "take" if arg_count == 0 => any(&["reflect"]),
+        "take" if arg_count == 0 => recv.last_has(&["reflect"]),
         // GStreamer `encoded()` fails with a message-only `BoolError`.
-        "encoded" => arg_count == 0 && any(&["stream", "media"]),
+        "encoded" => arg_count == 0 && recv.last_has(&["stream", "media"]),
         // HKDF `expand(info, okm)` fails with `InvalidLength`; `tmpl.expand(ctx)` does not.
-        "expand" => arg_count == 2,
+        "expand" => {
+            arg_count == 2
+                && (recv.last_has(&["hkdf", "hk", "kdf", "prk"]) || type_name == Some("Hkdf"))
+        }
         // `http::HeaderValue::to_str`; `CStr::to_str`'s `Utf8Error` has an offset.
-        "to_str" => any(&["header", "hdr", "value"]),
+        "to_str" => recv.all_have(&["header", "hdr"]),
         "set_username" | "set_password" | "set_ip_host" | "set_port" | "set_scheme"
-        | "path_segments_mut" => any(&["url"]),
-        "set_state" => any(&["pipeline", "element", "playbin", "pipe", "bin"]),
+        | "path_segments_mut" => recv.all_have(&["url"]),
+        "set_state" => recv.last_has(&["pipeline", "element", "playbin", "pipe", "bin"]),
         "encapsulate" | "decapsulate" | "decapsulate_slice" => {
-            any(&["key"]) || norm == "ek" || norm == "dk"
+            recv.last_has(&["key"]) || recv.last_is(&["ek", "dk"])
         }
         "link_many" => type_name == Some("Element"),
-        "arc" | "arc_to" | "ellipse" => any(&["path", "canvas", "ctx", "context"]),
+        "arc" | "arc_to" | "ellipse" => recv.last_has(&["path", "canvas", "ctx", "context"]),
         // SpiderMonkey's `has_own_property(cx, obj, name)` returns `Result<_, ()>`.
         "has_own_property" => arg_count == 3,
         _ => return None,
@@ -314,16 +509,33 @@ fn gated_exemption(
     Some(exempt)
 }
 
-/// Crates whose key types have their own distinguishing error enums (`secp256k1::PublicKey::from_slice`).
+/// Crates whose key types have their own distinguishing error enums (`secp256k1::PublicKey::from_slice`),
+/// whether the path names them or a `use` item imports the type from them.
 const NON_RUSTCRYPTO_KEY_CRATES: &[&str] = &[
     "secp256k1",
     "openssl",
     "bitcoin",
-    "rsa",
     "libp2p",
     "ssh_key",
     "pgp",
+    "iroh",
+    "iroh_base",
 ];
+
+/// Whether `ty` in a call to `callee` belongs to a crate in [`NON_RUSTCRYPTO_KEY_CRATES`], by the call
+/// path or by a `use` item.
+fn foreign_key_type(callee: &str, ty: &str, source: &str) -> bool {
+    callee
+        .split("::")
+        .any(|seg| NON_RUSTCRYPTO_KEY_CRATES.contains(&seg.trim()))
+        || imported_from(source, ty, NON_RUSTCRYPTO_KEY_CRATES)
+}
+
+/// `[u8; 32]`, `&[u8; 32]`.
+fn is_array_type(ty: &str) -> bool {
+    let ty = ty.trim().trim_start_matches('&').trim();
+    ty.starts_with('[') && ty.contains(';') && ty.ends_with(']')
+}
 
 /// `Type::from_bytes`/`from_slice` whose `Type` is an elliptic-curve or signature key type with an
 /// opaque error (`elliptic_curve::Error`, `signature::Error`, `sec1::Error::PointEncoding`).
@@ -354,8 +566,8 @@ const OPAQUE_ERROR_TYPES: &[&str] = &[
 const DSA_COMPONENT_TYPES: &[&str] = &["Components", "VerifyingKey", "SigningKey"];
 
 /// `(type, import path)` of `FromStr` targets whose error is a unit struct. The type name alone is
-/// not enough (`cron::Schedule`'s error is richer), so the file must import this exact path.
-const UNIT_ERROR_PARSE_TARGETS: &[(&str, &str)] = &[("Schedule", "use crate::cron::Schedule;")];
+/// not enough (`cron::Schedule`'s error is richer), so the file must `use` the type from this module.
+const UNIT_ERROR_PARSE_TARGETS: &[(&str, &str)] = &[("Schedule", "crate::cron")];
 
 /// `ResourceTable` lookups fail with a variant-only `ResourceError`.
 const RESOURCE_TABLE_CALLEES: &[&str] = &["get", "take", "take_any", "close"];
@@ -399,12 +611,38 @@ fn carries_no_cause(receiver: Node, closure: Node, call: Node, source: &str) -> 
     // `read`/`write`/`join` are a lock, a pipe or a thread only without arguments; with them
     // they are I/O or `Url::join`, whose `ParseError` is real. `JoinHandle::join`'s `Err` is a
     // panic payload (`Box<dyn Any + Send>`), which is not an `Error` and cannot be a `source`.
-    if matches!(name, "read" | "write" | "join" | "set") && arg_count > 0 {
-        return name == "set";
+    if matches!(name, "read" | "write" | "join") && arg_count > 0 {
+        return false;
     }
     let type_name = type_segment(ftext);
-    let norm = normalized(value);
-    if let Some(exempt) = gated_exemption(name, arg_count, &norm, type_name) {
+    // `TryFromIntError` is a unit struct; `Config::try_from`, `Url::try_from` and the like are not.
+    match name {
+        "try_from" => {
+            return type_name.is_some_and(|t| {
+                PRIMITIVE_PARSE_TARGETS.contains(&t)
+                    || (OPAQUE_KEY_TYPES.contains(&t) && !foreign_key_type(ftext, t, source))
+            });
+        }
+        // `[u8; N]::try_from(slice)` fails with the unit `TryFromSliceError`, as does a range
+        // index (`buf[..32].try_into()`); an integer target fails with the unit `TryFromIntError`.
+        "try_into" => {
+            let slice_source = method_value(func).is_some_and(|v| {
+                let t = text(v, source);
+                (v.kind() == "index_expression" && t.contains(".."))
+                    || [".as_slice()", ".as_bytes()", ".as_ref()"]
+                        .iter()
+                        .any(|m| t.ends_with(m))
+            });
+            let target = direct_receiver_is_call
+                .then(|| direct_let_type(call))
+                .flatten()
+                .map(|t| text(t, source).trim());
+            return slice_source || target.is_some_and(|t| primitive_target(t) || is_array_type(t));
+        }
+        _ => {}
+    }
+    let recv = Receiver::new(value);
+    if let Some(exempt) = gated_exemption(name, arg_count, &recv, type_name) {
         return exempt;
     }
     if type_name.is_some_and(|t| OPAQUE_ERROR_TYPES.contains(&t))
@@ -421,10 +659,10 @@ fn carries_no_cause(receiver: Node, closure: Node, call: Node, source: &str) -> 
         return true;
     }
     if matches!(name, "from_bytes" | "from_slice") {
-        let other_crate = ftext
-            .split("::")
-            .any(|seg| NON_RUSTCRYPTO_KEY_CRATES.contains(&seg.trim()));
-        return !other_crate && type_name.is_some_and(|t| OPAQUE_KEY_TYPES.contains(&t));
+        let Some(t) = type_name.filter(|t| OPAQUE_KEY_TYPES.contains(t)) else {
+            return false;
+        };
+        return !foreign_key_type(ftext, t, source);
     }
     if RESOURCE_TABLE_CALLEES.contains(&name) {
         return value.contains("resource_table");
@@ -533,7 +771,7 @@ fn parses_unit_error_type(func: Node, source: &str) -> bool {
     target.is_some_and(|t| {
         UNIT_ERROR_PARSE_TARGETS
             .iter()
-            .any(|(name, import)| *name == t && source.contains(import))
+            .any(|(name, module)| *name == t && imports_from_module(source, module, name))
     })
 }
 
@@ -1360,5 +1598,144 @@ mod tests {
             "fn f(s: &str) { s.parse::<other::NonZeroU32>().map_err(|_| E::J(s.to_string())); }",
         );
         flagged("fn f(s: &str) { s.parse::<foo::u32>().map_err(|_| E::J(s.to_string())); }");
+    }
+
+    fn all(srcs: &[&str], expect_silent: bool) {
+        for src in srcs {
+            if expect_silent {
+                silent(src);
+            } else {
+                flagged(src);
+            }
+        }
+    }
+
+    #[test]
+    fn lost_error_cause_send_set_lock_and_try_from_need_a_shape() {
+        all(
+            &[
+                "fn f() { tx.send(v).map_err(|_| E::X); }",
+                "fn f() { self.sender.send(v).map_err(|_| E::X); }",
+                "fn f() { resp_tx.send(1).map_err(|_| E::X); }",
+                "fn f() { cell.set(v).map_err(|_| E::X); }",
+                "fn f() { self.once_cell.set(v).map_err(|_| E::X); }",
+                "fn f() { m.lock().map_err(|_| E::X); }",
+                "fn f() { self.state.lock().map_err(|_| E::X); }",
+                "fn f() { u8::try_from(x).map_err(|_| E::X); }",
+                "fn f() { NonZeroU32::try_from(x).map_err(|_| E::X); }",
+                "fn f() { let a: u8 = x.try_into().map_err(|_| E::X)?; }",
+                "fn f() { let a: [u8; 32] = s.try_into().map_err(|_| E::X)?; }",
+                "fn f() { let a = buf[..32].try_into().map_err(|_| E::X)?; }",
+                "fn f() { let a = Key(x.as_slice().try_into().map_err(|_| E::X)?); }",
+                "fn f() { rsa::pkcs1v15::Signature::try_from(b).map_err(|_| E::X); }",
+                "fn f() { Signature::try_from(b).map_err(|_| E::X); }",
+                "fn f() { p256::ecdsa::VerifyingKey::try_from(b).map_err(|_| E::X); }",
+            ],
+            true,
+        );
+        all(
+            &[
+                "fn f() { client.send().map_err(|_| E::X); }",
+                "fn f() { req.send().map_err(|_| E::X); }",
+                "fn f() { socket.send(buf).map_err(|_| E::X); }",
+                "fn f() { mailer.send(msg).map_err(|_| E::X); }",
+                "fn f() { tx.send(a, b).map_err(|_| E::X); }",
+                "fn f() { cfg.set(v).map_err(|_| E::X); }",
+                "fn f() { x.set().map_err(|_| E::X); }",
+                "fn f() { cell.set(a, b).map_err(|_| E::X); }",
+                "fn f() { file.lock().map_err(|_| E::X); }",
+                "fn f() { lock_file.lock().map_err(|_| E::X); }",
+                "fn f() { Config::try_from(x).map_err(|_| E::X); }",
+                "fn f() { Url::try_from(s).map_err(|_| E::X); }",
+                "fn f() { Duration::try_from(x).map_err(|_| E::X); }",
+                "fn f() { let a: Config = x.try_into().map_err(|_| E::X)?; }",
+                "fn f() { x.try_into().map_err(|_| E::X); }",
+                "fn f() { let a = s.try_into().map_err(|_| E::X)?; }",
+                "fn f() { let a = s.as_str().try_into().map_err(|_| E::X)?; }",
+                "fn f() { v.get(1).try_into().map_err(|_| E::X); }",
+                "fn f() { v8::Local::<v8::Object>::try_from(x).map_err(|_| E::X); }",
+                "use secp256k1::PublicKey;\nfn f() { PublicKey::try_from(b).map_err(|_| E::X); }",
+            ],
+            false,
+        );
+    }
+
+    #[test]
+    fn lost_error_cause_expand_and_to_str_need_a_receiver_shape() {
+        all(
+            &[
+                "fn f() { hk.expand(i, &mut o).map_err(|_| E::X); }",
+                "fn f() { Hkdf::<Sha256>::expand(i, &mut o).map_err(|_| E::X); }",
+                "fn f() { header.to_str().map_err(|_| E::X); }",
+            ],
+            true,
+        );
+        all(
+            &[
+                "fn f() { tmpl.expand(a, b).map_err(|_| E::X); }",
+                "fn f() { shell.expand(a, b).map_err(|_| E::X); }",
+                "fn f() { cstr.to_str().map_err(|_| E::X); }",
+                "fn f() { value.to_str().map_err(|_| E::X); }",
+            ],
+            false,
+        );
+    }
+
+    #[test]
+    fn lost_error_cause_receiver_hints_match_whole_words() {
+        all(
+            &[
+                "fn f() { self.signing_key.sign(m).map_err(|_| E::X); }",
+                "fn f() { signingKey.sign(m).map_err(|_| E::X); }",
+                "fn f() { rand::thread_rng().fill(&mut b).map_err(|_| E::X); }",
+                "fn f() { chacha_rng.fill(&mut b).map_err(|_| E::X); }",
+                "fn f() { self.cv.wait(g).map_err(|_| E::X); }",
+                "fn f() { self.pipeline.set_state(s).map_err(|_| E::X); }",
+                "fn f() { self.rx.recv().map_err(|_| E::X); }",
+            ],
+            true,
+        );
+        all(
+            &[
+                "fn f() { recv.wait(g).map_err(|_| E::X); }",
+                "fn f() { second.wait(g).map_err(|_| E::X); }",
+                "fn f() { combiner.set_state(s).map_err(|_| E::X); }",
+                "fn f() { binding.set_state(s).map_err(|_| E::X); }",
+                "fn f() { monkey_patch.encapsulate(ct).map_err(|_| E::X); }",
+                "fn f() { ipc_rx.recv().map_err(|_| E::X); }",
+                "fn f() { hsm_signing_key.sign(m).map_err(|_| E::X); }",
+                "fn f() { chacha20_provider.fill(&mut b).map_err(|_| E::X); }",
+            ],
+            false,
+        );
+    }
+
+    #[test]
+    fn lost_error_cause_imports_decide_schedule_and_foreign_key_types() {
+        let call = "fn f() { s.parse::<Schedule>().map_err(|_| E::X); }";
+        silent(&format!("use crate::cron::{{Schedule, X}};\n{call}"));
+        silent(&format!("use crate::cron::Schedule;\n{call}"));
+        flagged(&format!("// use crate::cron::Schedule;\n{call}"));
+        flagged(&format!("/* use crate::cron::Schedule; */\n{call}"));
+        flagged(&format!("use other::cron::Schedule;\n{call}"));
+        flagged(call);
+        let key = "fn f() { PublicKey::from_slice(b).map_err(|_| E::X); }";
+        flagged(&format!("use secp256k1::PublicKey;\n{key}"));
+        flagged(&format!(
+            "use bitcoin::secp256k1::{{PublicKey, Secp256k1}};\n{key}"
+        ));
+        flagged(&format!("use iroh_base::PublicKey;\n{key}"));
+        silent(&format!("use p256::PublicKey;\n{key}"));
+        silent(&format!("// use secp256k1::PublicKey;\n{key}"));
+        silent(key);
+    }
+
+    #[test]
+    fn lost_error_cause_string_literal_text_is_not_a_use_of_the_parameter() {
+        flagged("fn f() { g().map_err(|error| E::Msg(\"error parsing config\")); }");
+        flagged("fn f() { g().map_err(|e| E::Msg(\"e is bad\")); }");
+        silent("fn f() { g().map_err(|error| E::Msg(format!(\"bad: {error}\"))); }");
+        silent("fn f() { g().map_err(|e| E::from(e)); }");
+        silent("fn f() { g().map_err(|e| E::Msg(\"x\".into(), e)); }");
     }
 }

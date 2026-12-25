@@ -1,30 +1,41 @@
 # lost-error-cause-rust: backtest and known false positives
 
-Opt-in (off by default; it stays opt-in after the round-3 re-measure below), advisory, `**/*.rs`. Flags `.map_err(|_| E)` (or a named parameter the closure body never
+Opt-in (off by default; this PR is an exemption pass, not a promotion, and the re-measures below leave it opt-in), advisory, `**/*.rs`. Flags `.map_err(|_| E)` (or a named parameter the closure body never
 reads): the source error is dropped. The check has no type information, so every exemption below
 is a judgement about the common callee with that name. Skipped: test code, `tests/`/`benches/`/`examples/`,
 generated files, a `()`, `{}` or `unreachable!()` replacement, and receivers whose error cannot be
 a useful `source`:
 
-- channels, locks and cells: `try_from`, `try_into`, `try_unwrap`, `set`, `send`, `lock`, `timeout`,
-  `downcast`, `into_inner`, `into_string`, an awaited `..rx` oneshot receiver; argument-less `read`/`write`
-  (with arguments they are I/O). `try_send` and `try_lock` fire (`TrySendError`/`TryLockError` tell full from
-  closed and poisoned from busy), like `try_recv`, `recv_timeout(d)` and `env::var`. `JoinHandle::join`'s `Err` is
-  a panic payload (`Box<dyn Any + Send>`), which is not an `Error` and cannot be a `source`.
-- receiver- or argument-gated (the name alone is not enough; without the shape they fire). Receiver
-  text is matched case-insensitively with underscores dropped:
-  - zero-argument `join` on a receiver naming `handle`/`thread`/`worker`/`jh` (`pool.join()` fires);
-  - zero-argument `recv` on a receiver naming `rx`/`receiver`/`chan`, not `broadcast` (`sock.recv()` fires);
+- channels, locks and cells: `try_unwrap`, `timeout`, `downcast`, `into_inner`, `into_string`, an awaited
+  `..rx` oneshot receiver; argument-less `read`/`write` (with arguments they are I/O); `u8::try_from(x)` and
+  `let a: u8 = x.try_into()?` into a primitive, `NonZero*` or array type, `buf[..n].try_into()` and
+  `x.as_slice().try_into()` (`TryFromIntError`/`TryFromSliceError` are unit structs), and
+  `Signature`/`SigningKey`/`VerifyingKey`/`SecretKey`/`PublicKey`/`EncodedPoint::try_from` (opaque
+  `signature::Error`) unless a foreign crate imports the type; `Config::try_from`, `Url::try_from`,
+  `Duration::try_from`, `v8::Local::<T>::try_from` and an untyped `try_into()` fire. `try_send`, `try_lock` on a file, `try_recv`,
+  `recv_timeout(d)` and `env::var` fire (their enums tell full from closed, poisoned from busy, and so on).
+  `JoinHandle::join`'s `Err` is a panic payload (`Box<dyn Any + Send>`), which is not an `Error`.
+- receiver- or argument-gated (the name alone is not enough; without the shape they fire). Receiver text is
+  split into whole-word tokens on `_` and camelCase (`hsm_signing_key` is `hsm`, `signing`, `key`), so a hint
+  is a word, not a substring (`recv` is not `cv`, `monkey_patch` is not `key`); "last identifier" below means
+  the identifier the receiver ends in, ignoring a trailing `?`, `.await` or call arguments:
+  - `send` with at most one argument on a last identifier of `tx`/`sender`/`chan`/`channel` (`req.send()`,
+    `mailer.send(msg)`, `socket.send(buf)` fire); `set` with one argument on `once`/`cell`/`oncecell`/
+    `oncelock`; zero-argument `lock` unless the receiver names `file`/`fd`/`flock`;
+  - zero-argument `join` on a last identifier naming `handle`/`thread`/`worker`/`jh` (`pool.join()` fires);
+  - zero-argument `recv` on a last identifier naming `rx`/`receiver`, unless the receiver names `broadcast`/
+    `bcast`/`ipc`/`zmq`/`sock`/`socket` (`ipc_rx.recv()` and `sock.recv()` fire);
   - `Condvar::wait(guard)` and `wait_timeout`/`wait_while`/`wait_timeout_while` (two or more arguments) on a
     receiver naming `cond`/`cv` (`proc.wait(flags)` and `child.wait()` fire);
   - zero-argument `take()` on a receiver naming `reflect`, zero-argument `encoded()` on `stream`/`media`;
   - `sign`, `try_sign`, `sign_randomized`, `sign_prehash(_with_rng)`, `sign_ctx` on a receiver naming
-    `keypair`/`signingkey`/`privatekey`/`secretkey`/`expandedkey`/`ecdsa`, unless it also names `rsa`/`pss`/
-    `pkcs1` (`kms.sign(m)`, `signer.sign(m)`, `key.sign(a, b, c, d)` fire);
-  - `try_fill_bytes`/`fill` on a receiver naming `threadrng`/`stdrng`/`smallrng`/`chacha`, not `osrng`/
+    the exact last identifier `key_pair`/`signing_key`/`private_key`/`secret_key`/`expanded_key`/`ecdsa_key`, unless it also names `rsa`/`pss`/
+    `pkcs1` (`kms.sign(m)`, `signer.sign(m)`, `key.sign(a, b, c, d)`, `hsm_signing_key.sign(m)` fire);
+  - `try_fill_bytes`/`fill` on the last identifier `thread_rng`/`std_rng`/`small_rng`/`chacha_rng`/`chacha20_rng`, not `osrng`/
     `getrandom` (a bare `rng` may hold an `OsRng`, so it fires; so do `getrandom::fill(..)` and `reader.fill(..)`);
-  - `expand(info, okm)` with exactly two arguments (HKDF `InvalidLength`; `tmpl.expand(ctx)` fires);
-  - `to_str` on a receiver naming `header`/`hdr`/`value` (`CStr::to_str`'s `Utf8Error` has an offset);
+  - `expand(info, okm)` with exactly two arguments on `hkdf`/`hk`/`kdf`/`prk` or as `Hkdf::expand` (HKDF
+    `InvalidLength`; `tmpl.expand(a, b)` fires);
+  - `to_str` on a receiver naming `header`/`hdr` (`CStr::to_str`'s `Utf8Error` has an offset; `value.to_str()` fires);
   - `Url` setters (`set_username`/`set_password`/`set_ip_host`/`set_port`/`set_scheme`/`path_segments_mut`) on a
     receiver naming `url`; GStreamer `set_state` on `pipeline`/`element`/`playbin`/`pipe`/`bin`, and `link_many`
     as `Element::link_many`;
@@ -39,15 +50,16 @@ a useful `source`:
   `to_sec1_der`; `Signature::from_der` (`signature::Error`);
   `validate_public_key`, `from_sec1_bytes`, and `from_bytes`/`from_slice` only on an
   `EncodedPoint`/`SecretKey`/`PublicKey`/`SigningKey`/`VerifyingKey`/`Signature` path that does not go through
-  `secp256k1`/`openssl`/`bitcoin`/`rsa`/`libp2p`/`ssh_key`/`pgp` (`secp256k1::PublicKey::from_slice` returns a
-  distinguishing enum; `postcard::from_bytes`, `serde_json::from_slice` and `BitString::from_bytes` also fire).
+  `secp256k1`/`openssl`/`bitcoin`/`libp2p`/`ssh_key`/`pgp`/`iroh`/`iroh_base`, either in the call path or in a
+  real `use` item that imports the type (`use secp256k1::PublicKey; PublicKey::from_slice(b)` fires; a
+  commented-out `use` does not count) (`secp256k1::PublicKey::from_slice` returns a distinguishing enum; `postcard::from_bytes`, `serde_json::from_slice` and `BitString::from_bytes` also fire).
 - unit or message-only errors: `Url::from_file_path`/`from_directory_path`/`to_file_path`;
   GStreamer `pull_sample`/`pull_preroll`/`sync_state_with_parent`/`into_mapped_buffer_readable` (`BoolError`,
   `StateChangeError`); SpiderMonkey `get_typed_array`/`create_buffer_source`/`define_dictionary_property`/
   `from_jsval` (`Result<_, ()>`); `or_cancel` (unit `Canceled`); `ResourceTable` `get`/`take`/`take_any`/`close`
   when the receiver text contains `resource_table` (variant-only `ResourceError`); `.parse::<Schedule>()` and
-  `Schedule::from_str` only in a file that has `use crate::cron::Schedule;` (deno's unit-struct error; the
-  `cron` crate's is richer).
+  `Schedule::from_str` only in a file with a real `use crate::cron::Schedule;` or `use crate::cron::{Schedule, ..};`
+  item (comments stripped; deno's unit-struct error; the `cron` crate's is richer).
 - surfaced errors: `.map_err(|_| err)` where the body is exactly `e`, `err`, `error`, `cause`, `source`,
   `original`, `first_err` or `first_error` (an earlier error already in hand replaces a fallback's; `msg`,
   `message` and `default_err` fire); a `()`, `{}`, comment-only or `unreachable!()` body in any of its forms
@@ -67,12 +79,11 @@ a useful `source`:
   `IntErrorKind` (empty, invalid digit, overflow), so under the fieldless-enum ruling these echo
   exemptions also hide a real cause; they stay because the replacement names the input and the kind is
   rarely what a reader needs.
-- rejected values and surfaced errors: zero-argument `take()` (`Err(Box<dyn Reflect>)`, not an `Error`);
-  `.map_err(|_| err)` with a lowercase variable (an earlier error already in hand replaces a fallback's);
-  `get_entity`, `get_entity_mut`, `get_by_id`, `get_mut_by_id`, `get_mut_assume_mutable_by_id` when the
-  replacement already names the key (`unsafe { .. }` around the call is looked through); zero-argument
-  `encoded()` (GStreamer `BoolError`); `.parse::<Schedule>()` (cron's unit-struct error); a `{}` or
-  comment-only closure body (declares no cause).
+- surfaced errors: `.map_err(|_| err)` where the body is exactly one of the eight names `e`, `err`, `error`,
+  `cause`, `source`, `original`, `first_err`, `first_error` (an earlier error already in hand replaces a
+  fallback's; `msg`, `message`, `error_msg` and `default_err` fire); a `()`, `{}`, comment-only or
+  `unreachable!()` body in any form (bare, braced, path-qualified). There is no key-lookup exemption
+  (`get_entity`, `get_by_id` and the like fire).
 - a trailing comment after the closure's tail value no longer defeats the input-echo exemption, `self.field`
   inputs match `self.field` in the replacement, and path-qualified `NonZero*` turbofish targets
   (`std::num::NonZeroU32`) keep the echo exemption.
@@ -366,3 +377,39 @@ population is now 600. Treating the 24 new findings as a fully labeled stratum, 
 (a hand calculation, not a Wilson interval). It stays above 40% at the upper end, so the check stays
 opt-in. The 102-site figures above predate round 4 and are stale for the same reason. No new independent
 sample was drawn.
+
+## Round 5 (2026-12-24): second independent review; stays opt-in
+
+Fixed after the second review: `send`, `set`, `try_from`, `try_into` and `lock` were name-only and hid
+reqwest/UDP/lettre `send` errors, any `set`, and `Config`/`Url`/`Duration::try_from`; they are now gated as
+listed above. Receiver hints match whole words, not substrings. The `Schedule` and foreign-key-crate checks
+read real `use` items. A string literal that merely contains the parameter's name is no longer a use of it
+(`|error| E::Msg("error parsing config")` fires). The stale key-lookup bullet is removed. Each has a unit
+test and a neighbour that stays flagged. See the corpus diff against `132a49a` in the PR description.
+
+An independent reviewer's fresh sample of 40 sites from the round-4 output (reported by the coordinator; I
+did not label it): 15 of 40 false, 37.5%, Wilson 95% interval 24.2% to 53.0%. The author's 16 of 45 was
+35.6% (23.2% to 50.2%). Both upper bounds are above 40%, so the check stays opt-in.
+
+**Round 5 corpus diff** (release builds, same checkouts and method; before = `132a49a`, keyed by `file:line`):
+
+| Build | deno | servo | nushell | bevy | kibitzer | total |
+|---|---|---|---|---|---|---|
+| round 4 (`132a49a`) | 281 | 167 | 101 | 50 | 1 | 600 |
+| round 5 | 371 | 189 | 112 | 50 | 1 | 723 |
+
+0 findings disappear and 123 appear. By nearby callee text (a grep, so approximate): `try_from` 90 (mostly
+`v8::Local::<T>::try_from`, `der`/`spki` decoders), `try_into` 15, `send` 5, `set` 3, `to_str` 2, other 8.
+The gating trades recall for precision in the other direction: `try_from`, `try_into`, `send`, `set` and
+`lock` were exempt by name and now fire unless the shape shows a unit/opaque error.
+
+Author labels (not independent) on a random 40 of the first 144 new findings (seed 20261227; the count
+fell from 144 to 123 after the two tweaks below): **15 of 40 false, 37.5%, Wilson 95% interval 24.2% to
+53.0%** (true: `v8::Local::try_from` `DataError`s and `der`/`spki` decoders; false: `rsa` `Signature::try_from`
+(3), unannotated slice-to-array `try_into` (2), `Box::try_from(path)` with the rejected path as the new
+error (3), `TokioSender::send`/`self.0.send` rejected values (3), `HeaderValue::to_str` through a receiver named
+`value`, canvas `arc`, `V8Arg::try_from`, `AbsolutePathBuf::try_from`). Two tweaks were then made from
+that sample, so it is no longer out-of-sample for them: `rsa` is no longer a foreign-key crate (its
+`Signature::try_from` is the opaque `signature::Error`), and `.as_slice()`/`.as_bytes()`/`.as_ref()`
+receivers count as slices for `try_into`. After them 35 of the 40 still fire, and the 5 that went silent were
+all labeled false, leaving 10 of 35 false (28.6%, in-sample). The 123 are not otherwise labeled.
