@@ -110,24 +110,32 @@ it is full agreement, not a missing measurement.
 
 ## Protocol v2 pilot: deep-nesting
 
-Same four repos, seed 2, 32 findings + 4 gold; v1 numbers from the table above (seed 1).
+Two runs on the same four repos (nomad, helm, terraform, etcd), 32 findings + 4 synthetic gold items,
+two fresh labelers each time. Run 1 used seed 2 and a catalog row that did not say how nesting is counted;
+run 2 used seed 3 after the row stated that the function body counts as level 1 (checked: 3 nested `if`s
+don't fire, 4 do). v1 numbers are from the table above (seed 1).
 
-| | v1 (seed 1) | v2 (seed 2) |
-|---|---|---|
-| consensus needs_discussion / cannot_judge | 17 of 32 | 0 of 32 |
-| items where labelers split | 15 of 32 (disagree) | 3 of 32 (match axis) |
-| κ | 0.62 | 0.63 (4 classes) |
-| gold items correct, A / B | n/a | 4 of 4 / 4 of 4 |
-| match yes / disputed / no | n/a | 3 / 3 / 26 |
-| useful yes / disputed / no | n/a | 2 / 0 / 30 |
+| | v1 (seed 1) | v2 run 1 (seed 2) | v2 run 2 (seed 3) |
+|---|---|---|---|
+| consensus needs_discussion / cannot_judge | 17 of 32 | 0 of 32 | 0 of 32 |
+| items where labelers split | 15 of 32 | 3 of 32 (match axis) | 0 of 32 on match; 2 disputed on actionable |
+| κ | 0.62 | 0.63 | 0.90 (4 classes) |
+| gold items correct, A / B | n/a | 4 of 4 / 4 of 4 | 4 of 4 / 4 of 4 |
+| match yes / disputed / no | n/a | 3 / 3 / 26 | 15 / 0 / 17 |
+| useful yes / disputed / no | n/a | 2 / 0 / 30 | 7 / 2 / 23 |
+| strict FP(def) upper bound (match axis) | n/a | n/a | 69%, INCONCLUSIVE (n~48 needed) |
 
-ND disappeared and agreement held. But 26 of 32 were judged `no match`, because both labelers counted
-nesting differently from the checker (message "5 levels" where they counted 4; the checker appears to
-count the function body, closures and `case` clauses). The rule's catalog text does not define the
-counting convention, so this measures definition ambiguity, not checker precision. Do not read
-"match 3 of 32" as the checker being wrong; fix the rubric/definition (state what is counted) and
-re-run before drawing a precision number. The 2 useful-and-matching findings are real guard-clause
-candidates; 4 of 6 agreed matches were test-table or closure nesting judged not actionable.
+Stating the counting convention moved `match yes` from 3 to 15 of 32 and removed the matching splits, so
+run 1's 26 `no match` verdicts were mostly definition ambiguity, as suspected. What remains in run 2:
+17 `no match`, almost all findings whose fifth level exists only if a closure (`t.Run`, `go func`,
+an `Execute…` callback) is counted. The checker counts closures as a nesting level; both labelers read
+"nested control-flow constructs" as excluding them. That is a real definition/behavior gap in `deep-nesting`,
+not labeler noise, and the closure question is the next thing to settle. Only 7 of 32 findings were
+judged worth acting on. The two gold negatives that the checker message calls "5 and 6 levels" were
+correctly rejected (they are flat `else if` chains).
+
+Caveats: both labelers are the same model; one rule, one language, n=32; the bound is inconclusive, so
+this validates the protocol (low ND, high agreement, gold recovered), not the rule's precision.
 
 ## Reproducing
 
