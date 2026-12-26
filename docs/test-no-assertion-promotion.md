@@ -1,6 +1,11 @@
 # test-no-assertion: per-language promotion evidence (2026-12-25)
 
-Decision under the owner's evidence rule: **`test-no-assertion-go` is default-on. `-python`, `-kotlin` and `-rust` stay opt-in.**
+Decision: **all four arms (`-go`, `-python`, `-kotlin`, `-rust`) stay opt-in.** The first pass of this evidence put Go over the
+rule, and the owner then ruled that deliberate no-panic, hang or race smoke tests are legitimate tests, not true positives for the
+default-on bar. A blind relabel under that ruling, relayed by the coordinator session (33 Go findings: 8 true positives, 1 false positive,
+24 `needs_discussion`; 76% false with `needs_discussion` counted false, Wilson 95% upper bound 87.2%; the files were not given to this
+author), fails rule 3, so Go is not promoted. The Go numbers below are the first-pass numbers under the original rubric, which counted
+smoke tests as true positives; they are kept as the evidence trail, not as a promotion case.
 
 ## The rule, and what gate G1 was
 
@@ -43,31 +48,31 @@ G1 is dropped; the per-language rule above replaces it. The hook cap (`config::t
 
 | Language | Corpus | n | TP | FP | needs_discussion | FP rate | Wilson 95% upper | Independent labeler | Decision |
 |---|---|---|---|---|---|---|---|---|---|
-| Go | kubernetes 26, stapler-squad 33 | 59 | 58 | 0 | 1 | 1.7% | 9.0% | agreed on 58 of 59 | **default-on** |
-| Go, held out (post-fix run) | hugo 7, etcd 8, prometheus 2, caddy 2, terraform 4 | 23 | 23 | 0 | 0 | 0.0% | 14.3% | sole labeler, 23 of 23 TP | (supports Go) |
-| Go pooled | 7 repos | 82 | 81 | 0 | 1 | 1.2% | 6.6% | | |
+| Go | kubernetes 26, stapler-squad 33 | 59 | 58 | 0 | 1 | 1.7% | 9.0% | agreed on 58 of 59 | |
+| Go, held out | hugo 7, etcd 8, prometheus 2, caddy 2, terraform 7 | 26 | 23 | 3 | 0 | 11.5% | 29.0% | sole labeler | |
+| **Go pooled, original rubric** | 7 repos | 85 | 81 | 3 | 1 | 4.7% | 11.5% | | **opt-in** (owner ruling above) |
 | Python | servo 29, cassandra 19 | 48 | 36 | 12 | 0 | 25.0% | 38.8% | agreed on 48 of 48 | opt-in (see below) |
 | Python, held-out sample | django 20, home-assistant 20 | 40 | 13 | 27 | 0 | 67.5% | 79.9% | sole labeler | |
 | Python pooled | 4 repos | 88 | 49 | 39 | 0 | 44.3% | 54.7% | | **opt-in** |
 | Kotlin | nowinandroid 1, ktor 151 | 152 | 74 | 75 | 3 | 51.3% | 59.1% | agreed on 149 of 152 (ktor); nowinandroid disputed | **opt-in** |
 | Rust | ripgrep 5, servo 19, deno 229 | 253 | 57 | 191 | 5 | 77.5% | 82.2% | agreed on 243 of 253 | **opt-in** |
 
-### Go: passes all four
+### Go: passed under the original rubric, not promoted after the owner's ruling
 
 - Rule 1: `GO_CASES` fixtures in `src/checkers/test_quality_tests.rs` and the new blank-typed-var test (positives and negatives) pass.
-- Rule 2: every finding of both corpora and the held-out repos is labeled (82 records).
-- Rule 3: pooled 1 of 82 (the single `needs_discussion`), Wilson upper bound 6.6%; the documented corpus alone is 1 of 59, 9.0%.
+- Rule 2: every finding of both corpora and the held-out repos is labeled (85 records).
+- Rule 3 under the original rubric (smoke tests are true positives): pooled 4 of 85 (3 terraform false positives and the single `needs_discussion`), Wilson upper bound 11.5%; the documented corpus alone is 1 of 59, 9.0%. Under the owner's ruling this fails (see the top of this page).
 - Rule 4: the independent labelers returned 31 + 32 true positives and 1 false positive on the pre-fix kubernetes and stapler-squad findings.
   The one disagreement is `kubernetes` `TestTimeout` (`test/utils/ktesting/examples/without_ktesting/example_test.go`), a deliberately failing
   demo behind `//go:build example`; kept as `needs_discussion`.
 - **A fix came out of the held-out run.** Before the fix, terraform's `Test*_impl` tests (a body of only `var _ Iface = new(T)`) were
   flagged: 42 of the 65 held-out findings (and 5 of the 38 stapler-squad ones). The independent labelers split on them (they fail the build if
   the interface breaks, so they are a compile-time oracle). The checker now counts a blank-named typed `var _ T = ...` as an assertion
-  (`COMPILE_TIME_CHECK` in `src/checkers/test_no_assertion.rs`). Effect measured against the baseline build, same repos and commits:
-  kubernetes 26 to 26, caddy 2 to 2, etcd 8 to 8, hugo 7 to 7, prometheus 2 to 2, terraform 46 to 4 (42 removed), stapler-squad 38 to 33 (5 removed);
-  no finding was added, and all 42 held-out removals were exactly the findings the labelers had called compile-time-interface false positives.
-  Counting them as true positives instead would have made the held-out Go rate 42 of 65 and failed the rule, so this is a rule change that
-  the evidence forced, not a relabeling.
+  (`COMPILE_TIME_CHECK` in `src/checkers/test_no_assertion.rs`), and only when the value cannot run user code: `new(T)`, `(*T)(nil)`,
+  `&T{}`, `T{}`, `nil`. `var _ Iface = New()` and an untyped `var _ = f()` call a function at run time and are still flagged. Effect measured
+  against the baseline build, same repos and commits: kubernetes 26 to 26, caddy 2 to 2, etcd 8 to 8, hugo 7 to 7, prometheus 2 to 2,
+  terraform 46 to 7 (39 removed), stapler-squad 38 to 33 (5 removed); no finding was added. The 3 terraform findings that remain are
+  `Test*_impl` tests with a call on the right (the independent labelers called them false positives); they are recorded as such.
 - Spot read by the author: 4 of the 23 held-out true positives (etcd empty stub, etcd discarded result, hugo smoke test, prometheus race test) confirmed from source.
 - Limits: the documented Go corpus was tuned against, so its 0 false positives are post-fix. Held-out evidence is 23 findings in 5 repos, and
   small repos contribute 2 to 8 findings each. Earlier same-family held-out rounds are in `docs/backtest-triage/oracle-tagger/` and
@@ -111,12 +116,6 @@ Stays opt-in.
 | kubernetes `example_test.go:30` TestTimeout | TP | FP (build tag) | needs_discussion |
 | nowinandroid `TopicScreenTest.kt:121`, ktor `LoggingTest.kt:399`, `BaseTestTest.kt:38` | mixed | mixed | needs_discussion |
 
-## Backtest of the default-on change
-
-`kibitzer run --config scripts/corpus-config.json <repo>` counting `[test-no-assertion]` lines, baseline a7c8705 vs this PR (release builds):
-caddy 0 to 2, etcd 0 to 8 (the same 2 and 8 findings the per-file runs above report). The compile-time-check change is the per-repo
-baseline-versus-head table in the Go section. Transcript backtest (`kibitzer check backtest`) was not run for this change.
-
 ## Reproducing
 
 ```sh
@@ -125,5 +124,6 @@ find ~/code/github.com/hashicorp/terraform -name '*.go' -not -path '*/.git/*' -p
 python3 -c 'from math import sqrt; k,n=1,82; p=k/n; z=1.96; d=1+z*z/n; c=p+z*z/(2*n); h=z*sqrt(p*(1-p)/n+z*z/(4*n*n)); print((c-h)/d,(c+h)/d)'
 ```
 
-Opt out of the Go default by adding `test-no-assertion-go` to `disabled` in `.kibitzer/inspect.json`
-(`docs/suppressing-checks.md`); `assertion_helpers` names project-specific helpers the checker cannot see.
+Enable an arm with `kibitzer check enable test-no-assertion-rust`, or add its entry to `checks` in `.kibitzer/inspect.json`
+(`kibitzer check enable` writes Rust entries only). `assertion_helpers` names project-specific helpers the checker cannot see.
+False-positive classes for the Go, Python and Kotlin arms: [test-no-assertion-false-positives.md](test-no-assertion-false-positives.md).

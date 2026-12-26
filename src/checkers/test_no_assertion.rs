@@ -1653,14 +1653,56 @@ fn is_helper_process_mode(func: Node, source: &str, name: &str, env_vars: &[Stri
             .any(|n| n.to_ascii_lowercase().contains("helper"))
 }
 
-/// `var _ Iface = expr`: a blank-named, explicitly typed var spec (an untyped `var _ = f()` only
-/// discards a value and is not an interface check).
+/// `var _ Iface = expr`: a blank-named, explicitly typed var spec whose value cannot run user
+/// code (`new(T)`, `(*T)(nil)`, `&T{}`, `T{}`). An untyped `var _ = f()` or `var _ I = mk()`
+/// calls a function at run time, so it is not an interface check.
 fn is_blank_typed_var(node: tree_sitter::Node, source: &str) -> bool {
     GoKind::of(node) == GoKind::VarSpec
         && node.child_by_field_name("type").is_some()
         && node
             .child_by_field_name("name")
             .is_some_and(|n| node_text(n, source) == "_")
+        && node
+            .child_by_field_name("value")
+            .is_some_and(|v| inert_go_value(v, source))
+}
+
+/// An expression list made only of literals, `nil`, `new(..)`, `&lit` and type conversions.
+fn inert_go_value(node: tree_sitter::Node, source: &str) -> bool {
+    match node.kind() {
+        "expression_list" | "parenthesized_expression" | "unary_expression" | "argument_list" => {
+            let mut c = node.walk();
+            let kids: Vec<_> = node.named_children(&mut c).collect();
+            !kids.is_empty() && kids.iter().all(|k| inert_go_value(*k, source))
+        }
+        "composite_literal"
+        | "nil"
+        | "identifier"
+        | "int_literal"
+        | "interpreted_string_literal"
+        | "raw_string_literal"
+        | "true"
+        | "false"
+        | "type_identifier"
+        | "qualified_type"
+        | "pointer_type"
+        | "selector_expression" => true,
+        "type_conversion_expression" => true,
+        "call_expression" => {
+            let Some(func) = node.child_by_field_name("function") else {
+                return false;
+            };
+            let name = node_text(func, source);
+            let is_new = name == "new";
+            // `(*T)(nil)`: the callee is a parenthesized type, so this is a conversion.
+            let is_conversion = func.kind() == "parenthesized_expression";
+            (is_new || is_conversion)
+                && node
+                    .child_by_field_name("arguments")
+                    .is_none_or(|a| inert_go_value(a, source))
+        }
+        _ => false,
+    }
 }
 
 /// `if <cond> { ...panic(...)... }` (or its `else`) where the condition tests behaviour, or any
