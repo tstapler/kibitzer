@@ -457,11 +457,11 @@ fn test_no_assertion_rust() -> usize {
 }
 
 fn api_compat_rust() -> usize {
-    use crate::api_compat::{diff_symbols, extract_public_symbols};
+    use crate::api_compat::{Scope, diff_symbols, extract_symbols};
     use crate::checker::{GrammarCache, Language};
     let symbols = |src: &str| {
         let tree = GrammarCache::new().parse(Language::Rust, src).unwrap();
-        extract_public_symbols(Language::Rust, tree.root_node(), src)
+        extract_symbols(Language::Rust, tree.root_node(), src, Scope::Public)
     };
     diff_symbols(
         &symbols("pub fn f() {}\n"),

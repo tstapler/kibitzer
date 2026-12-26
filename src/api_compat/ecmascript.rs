@@ -7,10 +7,10 @@ use std::collections::HashMap;
 use tree_sitter::Node;
 
 use super::{
-    ChangeKind, Param, PublicSymbol, clean, header, line_of, named_children, normalize, text,
+    ChangeKind, Param, PublicSymbol, Scope, clean, header, line_of, named_children, normalize, text,
 };
 
-pub(super) fn extract(root: Node, src: &str, ts: bool) -> Vec<PublicSymbol> {
+pub(super) fn extract(root: Node, src: &str, ts: bool, scope: Scope) -> Vec<PublicSymbol> {
     let mut out = Vec::new();
     let mut locals: HashMap<String, Node> = HashMap::new();
     for node in named_children(root) {
@@ -20,7 +20,26 @@ pub(super) fn extract(root: Node, src: &str, ts: bool) -> Vec<PublicSymbol> {
     }
     for node in named_children(root) {
         if node.kind() == "export_statement" {
-            export_statement(node, src, ts, &locals, &mut out);
+            export_statement(node, src, ts, scope, &locals, &mut out);
+        }
+    }
+    if scope == Scope::All {
+        out.extend(unexported(root, src, ts));
+    }
+    out
+}
+
+/// Top-level declarations outside any `export`, as they read without the keyword.
+fn unexported(root: Node, src: &str, ts: bool) -> Vec<PublicSymbol> {
+    let mut out = Vec::new();
+    for node in named_children(root) {
+        if node.kind() != "export_statement" {
+            declaration(node, src, ts, Scope::All, None, None, &mut out);
+        }
+    }
+    for sym in &mut out {
+        if sym.parent.is_none() {
+            sym.signature = sym.signature.replace("export ", "");
         }
     }
     out
@@ -42,6 +61,7 @@ fn export_statement(
     node: Node,
     src: &str,
     ts: bool,
+    scope: Scope,
     locals: &HashMap<String, Node>,
     out: &mut Vec<PublicSymbol>,
 ) {
@@ -51,17 +71,26 @@ fn export_statement(
     };
     if let Some(decl) = node.child_by_field_name("declaration") {
         let rename = is_default.then_some("default");
-        declaration(decl, src, ts, rename, out);
+        let from = out.len();
+        declaration(decl, src, ts, scope, None, rename, out);
+        if is_default {
+            let own = decl.child_by_field_name("name").map(|n| text(n, src));
+            set_local(&mut out[from..], own);
+        }
         return;
     }
     if is_default && let Some(value) = node.child_by_field_name("value") {
-        out.push(default_value(value, src, line_of(node)));
+        let mut sym = default_value(value, src, line_of(node));
+        if value.kind() == "identifier" {
+            sym.local = Some(text(value, src).to_string());
+        }
+        out.push(sym);
         return;
     }
     let source = node.child_by_field_name("source").map(|s| text(s, src));
     for child in named_children(node) {
         match child.kind() {
-            "export_clause" => export_clause(child, src, ts, source, locals, out),
+            "export_clause" => export_clause(child, src, ts, scope, source, locals, out),
             "namespace_export" | "*" => {
                 let sig = clean(node, src);
                 out.push(PublicSymbol::new(
@@ -109,6 +138,7 @@ fn export_clause(
     clause: Node,
     src: &str,
     ts: bool,
+    scope: Scope,
     source: Option<&str>,
     locals: &HashMap<String, Node>,
     out: &mut Vec<PublicSymbol>,
@@ -127,8 +157,11 @@ fn export_clause(
         };
         match local {
             Some(decl) => {
-                let rename = (exported != name).then_some(exported);
-                declaration(*decl, src, ts, Some(rename.unwrap_or(name)), out);
+                let from = out.len();
+                declaration(*decl, src, ts, scope, Some(name), Some(exported), out);
+                if exported != name {
+                    set_local(&mut out[from..], Some(name));
+                }
             }
             None => {
                 let from = source.map(|s| format!(" from {s}")).unwrap_or_default();
@@ -186,11 +219,21 @@ fn return_type(node: Node, src: &str) -> Option<String> {
         .map(|r| clean(r, src))
 }
 
-/// Builds the symbols of one declaration node; `export_as` overrides its exported name.
+/// Records the local binding on the top-level symbols of a renaming export.
+fn set_local(symbols: &mut [PublicSymbol], local: Option<&str>) {
+    for sym in symbols.iter_mut().filter(|s| s.parent.is_none()) {
+        sym.local = local.map(str::to_string);
+    }
+}
+
+/// Builds the symbols of one declaration node. `pick` selects one declarator of a `const`/`let`
+/// by local name; `export_as` overrides the exported name.
 fn declaration(
     decl: Node,
     src: &str,
     ts: bool,
+    scope: Scope,
+    pick: Option<&str>,
     export_as: Option<&str>,
     out: &mut Vec<PublicSymbol>,
 ) {
@@ -219,13 +262,13 @@ fn declaration(
             let sig = format!("export {}", header(decl, src, "body"));
             out.push(PublicSymbol::new(key.clone(), "class", sig, line_of(decl)));
             if let Some(body) = decl.child_by_field_name("body") {
-                class_members(body, src, ts, &key, out);
+                class_members(body, src, ts, scope, &key, out);
             }
         }
         "lexical_declaration" | "variable_declaration" => {
             for d in named_children(decl) {
                 if d.kind() == "variable_declarator"
-                    && export_as.is_none_or(|want| {
+                    && pick.is_none_or(|want| {
                         d.child_by_field_name("name")
                             .is_some_and(|n| text(n, src) == want)
                     })
@@ -340,7 +383,14 @@ fn is_private_member(member: Node, src: &str, ts: bool, name: &str) -> bool {
     })
 }
 
-fn class_members(body: Node, src: &str, ts: bool, owner: &str, out: &mut Vec<PublicSymbol>) {
+fn class_members(
+    body: Node,
+    src: &str,
+    ts: bool,
+    scope: Scope,
+    owner: &str,
+    out: &mut Vec<PublicSymbol>,
+) {
     for member in named_children(body) {
         let Some(name) = member
             .child_by_field_name("name")
@@ -349,7 +399,7 @@ fn class_members(body: Node, src: &str, ts: bool, owner: &str, out: &mut Vec<Pub
             continue;
         };
         let name = text(name, src);
-        if is_private_member(member, src, ts, name) {
+        if scope == Scope::Public && is_private_member(member, src, ts, name) {
             continue;
         }
         let mut cursor = member.walk();

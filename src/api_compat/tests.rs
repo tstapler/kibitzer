@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::path::Path;
 
 use super::*;
@@ -6,9 +7,13 @@ use crate::checker::{GrammarCache, Language};
 fn changes(lang: Language, before: &str, after: &str) -> Vec<ApiChange> {
     let cache = |s: &str| GrammarCache::new().parse(lang, s).unwrap();
     let (bt, ht) = (cache(before), cache(after));
-    let base = extract_public_symbols(lang, bt.root_node(), before);
-    let head = extract_public_symbols(lang, ht.root_node(), after);
-    diff_symbols(&base, &head)
+    let version = |root, source| Version { root, source };
+    compare(
+        lang,
+        version(bt.root_node(), before),
+        version(ht.root_node(), after),
+        HashSet::new,
+    )
 }
 
 fn fixture(lang: &str, case: &str, ext: &str) -> (String, String) {
@@ -643,4 +648,259 @@ fn go_trailing_comma_in_multi_value_return_is_not_a_change() {
     let before = "package p\nfunc F(h int) ( size int64, err error)\n";
     let after = "package p\nfunc F(h int) (\n\tsize int64,\n\terr error,\n)\n";
     assert!(changes(Language::Go, before, after).is_empty());
+}
+
+/// Exactly one additive finding, returned for text assertions.
+fn promoted(lang: Language, before: &str, after: &str) -> ApiChange {
+    let found = changes(lang, before, after);
+    assert_eq!(
+        found.len(),
+        1,
+        "{lang:?} {before:?} -> {after:?}: {found:?}"
+    );
+    assert_eq!(found[0].kind, ChangeKind::Additive, "{found:?}");
+    found.into_iter().next().unwrap()
+}
+
+#[test]
+fn promotion_reports_before_and_after_in_every_language() {
+    let ts = (
+        "export class A { private execute() {} }\n",
+        "export class A { execute() {} }\n",
+        "private execute()",
+        "execute()",
+    );
+    for (lang, before, after, old, new) in [
+        (
+            Language::Go,
+            "package a\nfunc doWork() {}\n",
+            "package a\nfunc DoWork() {}\n",
+            "func doWork()",
+            "func DoWork()",
+        ),
+        (
+            Language::Rust,
+            "fn process() {}\n",
+            "pub fn process() {}\n",
+            "fn process()",
+            "pub fn process()",
+        ),
+        (
+            Language::Python,
+            "def _helper(x): pass\n",
+            "def helper(x): pass\n",
+            "def _helper(x)",
+            "def helper(x)",
+        ),
+        (
+            Language::JavaScript,
+            "function fetch(url) {}\n",
+            "export function fetch(url) {}\n",
+            "function fetch(url)",
+            "export function fetch(url)",
+        ),
+        (Language::TypeScript, ts.0, ts.1, ts.2, ts.3),
+        (Language::Tsx, ts.0, ts.1, ts.2, ts.3),
+    ] {
+        let c = promoted(lang, before, after);
+        assert_eq!(c.before.as_deref(), Some(old), "{lang:?}");
+        assert_eq!(c.after.as_deref(), Some(new), "{lang:?}");
+    }
+}
+
+#[test]
+fn promotion_fixtures_yield_one_additive_finding() {
+    for (lang, dir, ext, ..) in MATRIX {
+        let found = run_fixture(lang, dir, "promoted", ext);
+        assert_eq!(found.len(), 1, "{lang:?}: {found:?}");
+        assert_eq!(found[0].kind, ChangeKind::Additive, "{lang:?}");
+    }
+}
+
+#[test]
+fn promotion_is_reported_once_for_each_way_of_becoming_public() {
+    use Language::{Go, JavaScript as Js, Python as Py, Rust as Rs, TypeScript as Ts};
+    let cases: &[(Language, &str, &str)] = &[
+        (
+            Go,
+            "package a\nfunc server() {}\n",
+            "package a\nfunc Server() {}\n",
+        ),
+        (Go, "package a\nvar url = 1\n", "package a\nvar URL = 1\n"),
+        (
+            Go,
+            "package a\ntype I interface{ close() }\n",
+            "package a\ntype I interface{ Close() }\n",
+        ),
+        (
+            Go,
+            "package a\ntype server struct{}\nfunc (s *server) Run() {}\n",
+            "package a\ntype Server struct{}\nfunc (s *Server) Run() {}\n",
+        ),
+        (Rs, "pub(crate) fn f() {}\n", "pub fn f() {}\n"),
+        (
+            Rs,
+            "struct S;\nimpl S { fn m(&self) {} }\n",
+            "pub struct S;\nimpl S { pub fn m(&self) {} }\n",
+        ),
+        (
+            Rs,
+            "mod m { pub fn f() {} }\n",
+            "pub mod m { pub fn f() {} }\n",
+        ),
+        (Py, "def _load(): pass\n", "def load(): pass\n"),
+        (
+            Py,
+            "__all__ = []\ndef load(): pass\n",
+            "__all__ = ['load']\ndef load(): pass\n",
+        ),
+        (
+            Js,
+            "function parse(){}\n",
+            "function parse(){}\nexport default parse;\n",
+        ),
+        (
+            Js,
+            "export class A { #x() {} }\n",
+            "export class A { x() {} }\n",
+        ),
+        (
+            Js,
+            "export class A { _x() {} }\n",
+            "export class A { x() {} }\n",
+        ),
+        (Js, "const x = 1;\n", "const x = 1;\nexport { x as z };\n"),
+        (
+            Ts,
+            "export class A { private x: number; }\n",
+            "export class A { x: number; }\n",
+        ),
+        (
+            Ts,
+            "export default class Foo { private x() {} }\n",
+            "export default class Foo { x() {} }\n",
+        ),
+        (
+            Ts,
+            "class A { private x() {} }\nexport { A as B };\n",
+            "class A { x() {} }\nexport { A as B };\n",
+        ),
+        (
+            Ts,
+            "interface I { a: string }\n",
+            "export interface I { a: string }\n",
+        ),
+    ];
+    for (lang, before, after) in cases {
+        promoted(*lang, before, after);
+    }
+}
+
+#[test]
+fn new_or_already_public_symbols_are_not_promotions() {
+    use Language::{Go, JavaScript as Js, Python as Py, Rust as Rs};
+    let cases: &[(Language, &str, &str)] = &[
+        (Go, "package a\n", "package a\nfunc New() {}\n"),
+        (
+            Go,
+            "package a\nfunc foo() {}\n",
+            "package a\nfunc foo() {}\nfunc Foo() { foo() }\n",
+        ),
+        (Rs, "pub(super) fn f() {}\n", "pub(crate) fn f() {}\n"),
+        (
+            Rs,
+            "pub struct S { name: u8 }\nimpl S {}\n",
+            "pub struct S { name: u8 }\nimpl S { pub fn name(&self) {} }\n",
+        ),
+        (Py, "def __getattr__(n): pass\n", "def getattr__(n): pass\n"),
+        (
+            Py,
+            "__all__ = []\n__all__ += other.__all__\ndef f(): pass\n",
+            "def f(): pass\n",
+        ),
+        (
+            Js,
+            "function f() {}\nmodule.exports = f;\n",
+            "export function f() {}\n",
+        ),
+        (
+            Js,
+            "function parse(){}\nexport default parse;\n",
+            "export function parse(){}\nexport default parse;\n",
+        ),
+        (
+            Js,
+            "export function parse(){}\n",
+            "export function parse(){}\nexport default parse;\n",
+        ),
+        (
+            Js,
+            "export const x = 1;\n",
+            "export const x = 1;\nexport { x as z };\n",
+        ),
+    ];
+    for (lang, before, after) in cases {
+        let found = changes(*lang, before, after);
+        assert!(found.is_empty(), "{before:?} -> {after:?}: {found:?}");
+    }
+}
+
+#[test]
+fn moving_between_export_forms_never_reports_a_promotion() {
+    let default = "function parse(){}\nexport default parse;\n";
+    let named = "export function parse(){}\n";
+    for (before, after) in [(default, named), (named, default)] {
+        let found = changes(Language::JavaScript, before, after);
+        assert!(
+            found.iter().all(|c| c.kind == ChangeKind::Breaking),
+            "{found:?}"
+        );
+    }
+}
+
+#[test]
+fn a_changed_default_export_reports_only_the_breaking_change() {
+    let found = changes(
+        Language::JavaScript,
+        "function other(){}\nfunction parse(){}\nexport default other;\n",
+        "function other(){}\nfunction parse(){}\nexport default parse;\n",
+    );
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].kind, ChangeKind::Breaking);
+}
+
+#[test]
+fn removal_and_promotion_in_one_file_are_independent() {
+    let found = changes(
+        Language::Go,
+        "package a\nfunc Old() {}\nfunc doWork(x int) {}\n",
+        "package a\nfunc DoWork(x int) {}\n",
+    );
+    let mut kinds: Vec<_> = found.iter().map(|c| (c.removed, c.kind)).collect();
+    kinds.sort_by_key(|k| k.0);
+    assert_eq!(
+        kinds,
+        [(false, ChangeKind::Additive), (true, ChangeKind::Breaking)],
+        "{found:?}"
+    );
+}
+
+#[test]
+fn a_private_go_name_in_a_sibling_file_is_not_renamed_here() {
+    let parse = |s: &str| GrammarCache::new().parse(Language::Go, s).unwrap();
+    let (before, after) = ("package a\nfunc foo() {}\n", "package a\nfunc Foo() {}\n");
+    let (bt, ht) = (parse(before), parse(after));
+    let found = compare(
+        Language::Go,
+        Version {
+            root: bt.root_node(),
+            source: before,
+        },
+        Version {
+            root: ht.root_node(),
+            source: after,
+        },
+        || HashSet::from(["foo".to_string()]),
+    );
+    assert!(found.is_empty(), "{found:?}");
 }

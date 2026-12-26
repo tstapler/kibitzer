@@ -7,7 +7,7 @@ use std::path::Path;
 use anyhow::{Context, Result};
 
 use crate::api_compat::{
-    base_source, diff_symbols, extract_public_symbols, format_finding, supports,
+    Scope, Version, base_source, compare, extract_symbols, format_finding, supports,
 };
 use crate::checker::{CheckContext, Checker, Finding, GrammarCache, Language};
 use crate::checkers::file_size::is_generated;
@@ -81,13 +81,18 @@ impl Checker for ApiCompatChecker {
             return Ok(Vec::new());
         }
         let base_tree = GrammarCache::new().parse(self.language, &base_src)?;
-        let base = extract_public_symbols(self.language, base_tree.root_node(), &base_src);
-        let head = extract_public_symbols(self.language, tree.root_node(), ctx.source);
-        let mut changes = diff_symbols(&base, &head);
-        if self.language == Language::Go && changes.iter().any(|c| c.removed) {
-            let moved = go_sibling_symbols(file, ctx.source);
-            changes.retain(|c| !(c.removed && moved.contains(&c.key)));
-        }
+        let changes = compare(
+            self.language,
+            Version {
+                root: base_tree.root_node(),
+                source: &base_src,
+            },
+            Version {
+                root: tree.root_node(),
+                source: ctx.source,
+            },
+            || go_sibling_symbols(file, ctx.source),
+        );
         Ok(changes
             .iter()
             .map(|c| Finding {
@@ -106,8 +111,9 @@ fn package_clause(source: &str) -> Option<&str> {
         .map(str::trim)
 }
 
-/// Keys of public symbols declared in the other `.go` files of `file`'s directory: Go's unit
-/// of API is the package, so a symbol that moved to a sibling file was not removed.
+/// Keys of the symbols (private ones included) declared in the other `.go` files of `file`'s directory: Go's unit
+/// of API is the package, so a symbol that moved to a sibling file was not removed, and a
+/// private name that lives there was not renamed to a public one here.
 fn go_sibling_symbols(file: &Path, own_source: &str) -> std::collections::HashSet<String> {
     let mut keys = std::collections::HashSet::new();
     let Some(dir) = file.parent() else {
@@ -133,7 +139,7 @@ fn go_sibling_symbols(file: &Path, own_source: &str) -> std::collections::HashSe
             continue;
         };
         keys.extend(
-            extract_public_symbols(Language::Go, tree.root_node(), &src)
+            extract_symbols(Language::Go, tree.root_node(), &src, Scope::All)
                 .into_iter()
                 .map(|s| s.key),
         );
@@ -275,6 +281,20 @@ mod tests {
                 .is_empty()
         );
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn check_should_ReportAdditiveWithRemediation_When_PrivateGoFuncIsExported() {
+        let found = run(
+            "api-compat-go",
+            "svc.go",
+            "package svc\nfunc doWork() {}\n",
+            "package svc\nfunc DoWork() {}\n",
+        );
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(found[0].contains("additive (review needed)"), "{found:?}");
+        assert!(found[0].contains("after: `func DoWork()`"), "{found:?}");
+        assert!(found[0].contains(crate::api_compat::REMEDIATION_ADDITIVE));
     }
 
     #[test]

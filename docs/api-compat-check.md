@@ -34,10 +34,11 @@ or the file is a test file or generated (`*.pb.go`, `zz_generated*`, `*_pb.ts`, 
 | Parameter removed, reordered, retyped, or a required one added | breaking |
 | Return type changed | breaking |
 | Optional parameter added (variadic, default value, `?`) | additive (review needed) |
+| Previously private symbol made public | additive (review needed) |
 | Member added to an existing Go interface / Rust trait (no default) | breaking |
 | Required member added to an existing TS interface, variant added to a Rust enum | additive (review needed) |
 | Only private / unexported code changed | no finding |
-| New public symbol | no finding |
+| New public symbol (no declaration of that name at the merge base) | no finding |
 
 A finding is one line: the symbol, the class, `before:`/`after:` declarations, and a
 remediation sentence. Breaking: *preserve the public contract, keep a deprecated alias or
@@ -45,6 +46,25 @@ compatible shim, or document and version the intentional break*. Additive: *keep
 signature and move specialized behavior behind a private helper, or document the intentional
 API change*. A removal is reported at line 1 (the symbol no longer has a line); when an added
 symbol has the same parameters and return type the message names it as the likely rename.
+
+## Private made public
+
+A head public symbol is compared with the declarations that were **not** public at the merge base
+(`src/api_compat/promotion.rs`). A match needs the same owner and the same kind, and is reported
+once, with the old and new declarations:
+
+| Language | Counts as made public |
+|---|---|
+| Go | `doWork` to `DoWork` (any casing change, including `url` to `URL`), old name gone |
+| Rust | no modifier, `pub(crate)`, `pub(super)` or `pub(in ..)` to `pub`; a private `mod` made `pub` |
+| Python | `_name` to `name` (old name gone), or a private definition added to `__all__` |
+| JavaScript | a local declaration gains `export` (in any form); member `#x` or `_x` to `x` |
+| TypeScript / TSX | as JavaScript, plus a `private`/`protected` member made public |
+
+Members of a type or module that was itself just made public are not repeated. When the default
+export changes to point at a private declaration, only the breaking `default` change is reported.
+No promotion is reported for a file whose base uses `module.exports`, `exports.` or `export =`,
+or builds `__all__` at runtime, because its base API cannot be read.
 
 ## Language scope
 
@@ -69,10 +89,18 @@ and comments. Making a parameter optional is reported as additive, not breaking.
 - **Per-file view.** A symbol moved to another file reports as removed. Go is exempt: a
   symbol that now lives in a sibling `.go` file of the same package is not reported. Moves
   between Rust modules or JS/TS/Python files are indistinguishable from removals.
+- **Go casing is the visibility marker**, so making a Go name public is also a rename. The
+  finding says "was private and is now public as `Name`"; an unrelated new `Name` added while the
+  private `name` of the same kind is deleted reads the same way.
+- **Promotions not detected**: a move to another file combined with a promotion; a Python import
+  or constant added to `__all__`; `self._x` behind a new property; a JS wrapper (`export default
+  memo(C)`) or `declare` statement; a lone `private set`; Go `_x` to `X` and `type A = a`; a
+  change of kind at the same time (`const` to function); a Rust `pub use` of a private item.
+- **Deleting `__all__`** makes every unprefixed definition public, so each private one is reported.
 - **Dynamic exports are invisible**: CommonJS `module.exports`/`exports.x`, `__getattr__`,
   `globals()` assignment, `Object.assign` on exports, computed export names.
-- **Re-exports are opaque**: `export * from`, `from x import *`, Rust `pub use` are not
-  resolved; only the re-export statement itself is compared.
+- **Re-exports are opaque**: `export * from` and `from x import *` are not resolved; only the
+  JS/TS re-export statement itself is compared. Rust `pub use` statements are not read at all.
 - **`__all__` is trusted.** When present, only listed names are checked, so a public name
   missing from `__all__` is not covered. A list built dynamically (`__all__ += other.__all__`)
   contributes only its literal names.

@@ -6,16 +6,26 @@
 mod base;
 mod ecmascript;
 mod go;
+mod promotion;
 mod python;
 mod rust;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use tree_sitter::Node;
 
 use crate::checker::Language;
 
 pub(crate) use base::{base_source, baseline_fingerprint};
+
+/// Which declarations an extractor yields.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Scope {
+    /// The externally visible API.
+    Public,
+    /// Every declaration, private ones included, to tell a promotion from a new symbol.
+    All,
+}
 
 /// How risky a change to a public symbol is for its callers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -60,6 +70,8 @@ pub(crate) struct PublicSymbol {
     pub lenient_ret: bool,
     /// Classification when this member appears where the base had none (`None` = ignore).
     pub on_add: Option<ChangeKind>,
+    /// JS/TS local binding, when the exported name differs (`export default x`, `a as b`).
+    pub local: Option<String>,
 }
 
 impl PublicSymbol {
@@ -74,6 +86,7 @@ impl PublicSymbol {
             parent: None,
             lenient_ret: false,
             on_add: None,
+            local: None,
         }
     }
 
@@ -124,20 +137,61 @@ pub(crate) fn supports(lang: Language) -> Result<(), &'static str> {
     }
 }
 
-/// Public symbols of `source` parsed as `lang`; empty for an unsupported language.
-pub(crate) fn extract_public_symbols(
+/// Symbols of `source` parsed as `lang`; empty for an unsupported language.
+pub(crate) fn extract_symbols(
     lang: Language,
     root: Node,
     source: &str,
+    scope: Scope,
 ) -> Vec<PublicSymbol> {
     match lang {
-        Language::Go => go::extract(root, source),
-        Language::Rust => rust::extract(root, source),
-        Language::Python => python::extract(root, source),
-        Language::JavaScript => ecmascript::extract(root, source, false),
-        Language::TypeScript | Language::Tsx => ecmascript::extract(root, source, true),
+        Language::Go => go::extract(root, source, scope),
+        Language::Rust => rust::extract(root, source, scope),
+        Language::Python => python::extract(root, source, scope),
+        Language::JavaScript => ecmascript::extract(root, source, false, scope),
+        Language::TypeScript | Language::Tsx => ecmascript::extract(root, source, true, scope),
         Language::Java | Language::Kotlin | Language::Bash => Vec::new(),
     }
+}
+
+/// One side of a comparison: a parsed file.
+#[derive(Clone, Copy)]
+pub(crate) struct Version<'a> {
+    pub root: Node<'a>,
+    pub source: &'a str,
+}
+
+/// Every reportable change from `base` to `head`. `siblings` yields the keys declared in the
+/// other files of a Go package; it is only called when the public key sets differ.
+pub(crate) fn compare(
+    lang: Language,
+    base: Version,
+    head: Version,
+    siblings: impl FnOnce() -> HashSet<String>,
+) -> Vec<ApiChange> {
+    let public = |v: Version| extract_symbols(lang, v.root, v.source, Scope::Public);
+    let (base_public, head_public) = (public(base), public(head));
+    let keys = |s: &[PublicSymbol]| s.iter().map(|s| s.key.clone()).collect::<HashSet<_>>();
+    let moved = if lang == Language::Go && keys(&base_public) != keys(&head_public) {
+        siblings()
+    } else {
+        HashSet::new()
+    };
+    let mut changes = diff_symbols(&base_public, &head_public);
+    changes.retain(|c| !(c.removed && moved.contains(&c.key)));
+    if promotion::base_is_reliable(lang, base.root, base.source) {
+        let all = |v: Version| extract_symbols(lang, v.root, v.source, Scope::All);
+        let promoted = promotion::promotions(
+            lang,
+            &base_public,
+            &all(base),
+            &head_public,
+            &all(head),
+            &moved,
+        );
+        promotion::merge(&mut changes, promoted);
+    }
+    changes
 }
 
 pub(crate) const REMEDIATION_BREAKING: &str = "preserve the public contract, keep a deprecated alias or compatible shim, or document and version the intentional break";
