@@ -185,6 +185,8 @@ python3 -I scripts/inject-smells.py run --lang java --repos ~/code/github.com/ap
 
 Two Java findings from the first runs: the discovery regex backtracked exponentially on some headers (a run spent 77 CPU minutes on one file, fixed by requiring a single space between return-type tokens), and a constructor matched as a method whose return type is its modifier (`public Foo(int a) {`), where `long-parameter-list` never fires, so 3 of 21 early trials missed; constructors are now skipped. `cassandra` puts `{` on its own line, so almost every function is skipped there (25 of 25 files in the first run); the Java rows are effectively `spring-framework`.
 
+A hit is a new finding of the target rule anywhere in the function's window (header or first annotation line to the end of the grown body), not strictly on the mutation line; a finding of that rule already present before the mutation makes the trial saturated, not a hit. The `noop` control appends `// kibitzer-inject-noop` to the function header, so it is behaviourally, not byte-for-byte, a no-op. Discovery ignores lines over 400 characters (regex backtracking bound).
+
 A checker reports a function with annotations (`@Override`, `@OptIn(...)`) at its first annotation line, so
 the hit window starts there, not at the `fun`/method header. The first Kotlin run judged from the header and
 missed 7 of 9 long-parameter-list, 1 of 9 deep-nesting and 2 of 9 long-function hits for that reason; those
@@ -196,7 +198,7 @@ Results (2026-12-26, `fcc1d13` release build, seed 1, whole-function windows, co
 |---|---|---|---|---|---|
 | JavaScript | `denoland/deno`, `microsoft/vscode` | 30 per repo | all seven rules 100% (35 to 39 judged each, Wilson 95% lower bound 0.90 to 0.91) | 0/38 to 0/39 each | 0/39 |
 | Kotlin | `ktorio/ktor`, `android/nowinandroid` | 12 per repo | all eight rules 100% (11 to 13 judged each, lower bound 0.74 to 0.77) | 0/12 to 0/13 each | 0/13 |
-| Java | `spring-projects/spring-framework`, `apache/cassandra` | 40 per repo | all nine rules 100% (31 to 32 judged each, lower bound 0.89) | 0/31 to 0/32 each | 0/32 |
+| Java | `spring-projects/spring-framework`, `apache/cassandra` | 40 per repo | all eight rules 100% (31 to 32 judged each, lower bound 0.89) | 0/31 to 0/32 each | 0/32 |
 
 The numbers are small for Kotlin (about 2 s per `kotlinc` call and the machine at load 60 to 140), so the
 interval is wide; the claim is "no miss seen", not "at least 95%".

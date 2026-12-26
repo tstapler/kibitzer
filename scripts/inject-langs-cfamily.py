@@ -39,9 +39,11 @@ JAVA_DECL = re.compile(
 KOTLIN_DECL = re.compile(
     r"^(?P<ind>[ \t]*)(?:(?:public|private|protected|internal|override|open|abstract|final|inline|suspend|operator|"
     r"infix|tailrec|external|actual|expect)\s+)*fun\s+(?:<[^>()]+>\s+)?(?P<name>[\w$.`]+)\((?P<params>[^()]*)\)"
-    r"(?P<tail>\s*:\s*[^{=]+?)?\s*\{$")
+    r"(?P<tail>\s*:\s*[^{=\s](?:[^{=]*[^{=\s])?)?\s*\{$")
 
 
+# Longer lines are not function headers; the cap also bounds regex backtracking on pathological input.
+MAX_HEADER_CHARS = 400
 JAVA_MODIFIERS = {"public", "protected", "private", "static", "final", "synchronized", "abstract", "default",
                   "native", "strictfp"}
 
@@ -62,7 +64,7 @@ def discover(decl):
         lines = source.splitlines()
         out = []
         for i, line in enumerate(lines):
-            m = decl.match(line)
+            m = decl.match(line) if len(line) <= MAX_HEADER_CHARS else None
             if not m or m["name"] in CONTROL_WORDS or "..." in m["params"] or "{" in m["params"]:
                 continue
             if "ret" in decl.groupindex and set(m["ret"].split()) <= JAVA_MODIFIERS:

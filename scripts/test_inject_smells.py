@@ -628,6 +628,21 @@ class CFamilyTests(unittest.TestCase):
         fn = JAVA.discover(JAVA_SRC)[0]
         self.assertEqual((fn[4], fn[5]), ("        ", 6))
 
+    def test_pathological_headers_do_not_blow_up_discovery(self):
+        import time
+        cases = [(KT, "fun f(a: Int)" + " " * 3000 + ":" + " " * 3000 + "x"),
+                 (JAVA, "    " + "public " * 3000 + "int f(int a)" + " " * 3000 + "x"),
+                 (KT, "fun f(a: Int)" + " " * 190 + ":" + " " * 190 + "x"),
+                 (JAVA, "    " + "public " * 50 + "int f(int a)" + " " * 50 + "x")]
+        for lang, line in cases:
+            start = time.monotonic()
+            lang.discover(line + "\n")
+            self.assertLess(time.monotonic() - start, 0.5)
+
+    def test_kotlin_return_type_tail_is_still_captured(self):
+        src = "class K {\n    fun f(a: Int)  :  List<Int>  {\n        return x\n    }\n}\n"
+        self.assertEqual([fn[3] for fn in KT.discover(src)], [":  List<Int>"])
+
     def test_java_constructors_are_not_functions_to_mutate(self):
         src = "class K {\n    public K(int a) {\n        b();\n    }\n    public int f(int a) {\n        return a;\n    }\n}\n"
         self.assertEqual([fn[0] for fn in JAVA.discover(src)], [4])
