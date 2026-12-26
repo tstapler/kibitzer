@@ -70,7 +70,8 @@ Resolution (2026-12-24 14:20 UTC): the owner answered request `e9a8c4f1` with "c
 OQ1-OQ4 were not answered. No wording change was requested (OQ5).
 
 Confirmed 2026-12-24 by a follow-up user message: criteria 0-4 (zero-based, as `/backlog/status`
-indexes them: the answer block and P1-P4) are all waived by the owner. They are waived, not met;
+indexes them: the answer block and P1-P4) are all waived by the owner (superseded for criteria 1-4
+by the 2026-12-26 update below). They are waived, not met;
 no owner read was done.
 
 Update 2026-12-26: the backlog tracker records a waiver for criterion 0 only. A user message said
