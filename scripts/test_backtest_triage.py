@@ -219,6 +219,128 @@ class RunnableCheckerTests(unittest.TestCase):
                     triage.run_checker(Path(tmp), "x", "**/*.go", fake, "native")
 
 
+def fake_kibitzer(directory, body):
+    """A `kibitzer` stand-in: `body` is a shell snippet that sees $3 (checker) and $4 (file)."""
+    path = Path(directory) / "kibitzer"
+    path.write_text("#!/bin/sh\n" + body)
+    path.chmod(0o755)
+    return str(path)
+
+
+def record(file, line, rule, verdict="true_positive"):
+    return {"file": file, "line": line, "rule": rule, "verdict": verdict, "note": ""}
+
+
+class LanguageSuffixedCheckTests(unittest.TestCase):
+    """T0.5b: per-language check names (`<base>-<lang>`) and mixed-language repos."""
+
+    def test_hyphenated_language_suffixed_names_are_valid_rules_slugs_and_findings(self):
+        for name in ("syntax-rules-typescript", "split-loop-kotlin", "test-no-assertion-javascript", "api-compat-java"):
+            self.assertEqual(triage._safe_component(name, "rule id"), name)
+            m = triage.FINDING_RE.match(f"src/A.kt:12: [{name}] message")
+            self.assertEqual((m["file"], m["line"], m["rule"]), ("src/A.kt", "12", name))
+        for slug in ("home-assistant-core", "ktorio-ktor", "spring-projects-spring-framework"):
+            self.assertEqual(triage.repo_store_dir(slug).name, slug)
+
+    def test_a_finding_without_a_rule_prefix_is_keyed_by_the_language_suffixed_checker_name(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            git(repo, "init", "-q")
+            (repo / "A.java").write_text("class A {}\n")
+            binary = fake_kibitzer(tmp, 'echo "$4:3: swallowed interrupt"; exit 1\n')
+            found = triage.run_checker(repo, "java-swallowed-interrupt", "*.java", binary)
+        self.assertEqual([(f["file"], f["line"], f["rule"]) for f in found], [("A.java", 3, "java-swallowed-interrupt")])
+
+    def test_one_repo_keeps_each_languages_shards_apart_when_the_rule_id_differs(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(triage, "TRIAGE_DIR", Path(tmp)):
+            triage.save_shard("denoland-deno", "split-loop-rust", {("a.rs", 1, "split-loop-rust"): record("a.rs", 1, "split-loop-rust")})
+            triage.save_shard("denoland-deno", "split-loop-typescript", {("a.ts", 1, "split-loop-typescript"): record("a.ts", 1, "split-loop-typescript")})
+            self.assertEqual(set(triage.load_shard("denoland-deno", "split-loop-typescript")), {("a.ts", 1, "split-loop-typescript")})
+            self.assertEqual(len(triage.load_all("denoland-deno")), 2)
+
+    def _mixed_repo(self, tmp):
+        """A repo with a Rust and a TypeScript file whose `syntax-rules-<lang>` checkers share the rule id `long-function`."""
+        repo = Path(tmp) / "repo"
+        repo.mkdir()
+        git(repo, "init", "-q")
+        for name in ("a.rs", "b.ts", "c.kt", "d.kts", "e.js", "f.mjs"):
+            (repo / name).write_text("x\n")
+        return repo
+
+    def _run(self, tmp, binary, globs, **extra):
+        args = triage.argparse.Namespace(mode="native", glob=globs, repo_dir=str(self._mixed_repo(tmp) if not (Path(tmp) / "repo").exists() else Path(tmp) / "repo"),
+                                         checker="syntax-rules-typescript", kibitzer_bin=binary, rule="long-function",
+                                         repo_slug="s", show_known=False, fail_on_known_fp=False)
+        for key, value in extra.items():
+            setattr(args, key, value)
+        out = __import__("io").StringIO()
+        with patch("sys.stdout", out):
+            try:
+                triage.cmd_run(args)
+                code = 0
+            except SystemExit as e:
+                code = e.code
+        return code, out.getvalue()
+
+    def test_a_per_language_run_does_not_report_another_languages_records_as_stale(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(triage, "TRIAGE_DIR", Path(tmp) / "store"):
+            binary = fake_kibitzer(tmp, 'echo "$4:1: [long-function] body spans 60 lines"; exit 1\n')
+            triage.save_shard("s", "long-function", {
+                ("a.rs", 1, "long-function"): record("a.rs", 1, "long-function"),
+                ("b.ts", 1, "long-function"): record("b.ts", 1, "long-function")})
+            code, out = self._run(tmp, binary, ["*.ts"])
+            self.assertEqual(code, 0, out)
+            self.assertNotIn("STALE", out)
+            self.assertIn("1 previously triaged", out)
+            code, out = self._run(tmp, binary, None, mode="architecture")
+            self.assertIn("STALE", out)  # unscoped, the Rust record is not seen by a TypeScript-only run
+
+    def test_a_repeated_glob_runs_every_extension_a_language_registers(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(triage, "TRIAGE_DIR", Path(tmp) / "store"):
+            binary = fake_kibitzer(tmp, 'echo "$4:1: [long-function] m"; exit 1\n')
+            code, out = self._run(tmp, binary, ["*.kt", "*.kts"], checker="syntax-rules-kotlin")
+            self.assertEqual(code, 1)
+            self.assertIn("2 findings this run", out)
+            self.assertIn("c.kt:1", out)
+            self.assertIn("d.kts:1", out)
+            self.assertNotIn("b.ts", out)
+            code, out = self._run(tmp, binary, ["*.js", "*.jsx", "*.mjs", "*.cjs"], checker="syntax-rules-javascript")
+            self.assertIn("2 findings this run", out)
+
+    def test_a_single_string_glob_still_works(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = self._mixed_repo(tmp)
+            binary = fake_kibitzer(tmp, 'echo "$4:1: [long-function] m"; exit 1\n')
+            self.assertEqual([f["file"] for f in triage.run_checker(repo, "syntax-rules-typescript", "*.ts", binary)], ["b.ts"])
+
+    def test_list_and_gate_can_be_scoped_to_one_language(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(triage, "TRIAGE_DIR", Path(tmp)):
+            triage.save_shard("s", "long-function", {
+                ("a.rs", 1, "long-function"): record("a.rs", 1, "long-function", "false_positive"),
+                ("b.ts", 1, "long-function"): record("b.ts", 1, "long-function"),
+                ("b.ts", 2, "long-function"): record("b.ts", 2, "long-function")})
+            self.assertEqual(triage.gate_counts(["s"], "long-function", "fp"), (1, 3, 0))
+            self.assertEqual(triage.gate_counts(["s"], "long-function", "fp", ["*.ts"]), (0, 2, 0))
+            self.assertEqual(triage.gate_counts(["s"], "long-function", "fp", ["*.rs"]), (1, 1, 0))
+            out = __import__("io").StringIO()
+            with patch("sys.stdout", out):
+                triage.cmd_list(triage.argparse.Namespace(repo_slug="s", rule="long-function", verdict=None, glob=["*.ts"]))
+            self.assertEqual(out.getvalue().count("\n"), 2)
+
+    def test_sample_is_scoped_to_the_language_glob(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(triage, "TRIAGE_DIR", Path(tmp) / "store"):
+            repo = self._mixed_repo(tmp)
+            binary = fake_kibitzer(tmp, 'echo "$4:1: [long-function] m"; exit 1\n')
+            triage.save_shard("s", "long-function", {("b.ts", 1, "long-function"): record("b.ts", 1, "long-function")})
+            out, err = __import__("io").StringIO(), __import__("io").StringIO()
+            args = triage.argparse.Namespace(mode="native", glob=["*.ts", "*.rs"], repo_dir=str(repo), checker="syntax-rules-typescript",
+                                             kibitzer_bin=binary, rule="long-function", repo_slug="s", n=5, seed=1)
+            with patch("sys.stdout", out), patch("sys.stderr", err):
+                triage.cmd_sample(args)
+        self.assertEqual(out.getvalue().count("a.rs"), 1)    # untriaged
+        self.assertNotIn("b.ts", out.getvalue())             # already triaged, in scope
+
+
 class GateTests(unittest.TestCase):
     def test_clopper_pearson_matches_the_documented_bar(self):
         # docs/arch-model-incremental.md: at n=32, 4 FP clears a 30% bar and 5 does not.
@@ -266,7 +388,7 @@ class GateTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary, patch.object(triage, "TRIAGE_DIR", Path(temporary)):
             self._store(temporary, "g", verdicts)
             opts = dict(repo_slug=["g"], rule="r", method="clopper-pearson", max_fp=0.30,
-                        min_n=32, alpha=0.05, borderline="fp")
+                        min_n=32, alpha=0.05, borderline="fp", glob=None)
             opts.update(overrides)
             with patch("sys.stdout", new_callable=__import__("io").StringIO), \
                     patch("sys.stderr", new_callable=__import__("io").StringIO):
