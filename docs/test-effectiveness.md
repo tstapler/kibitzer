@@ -305,8 +305,8 @@ over each tracked `*_test.go` file with `KIBITZER_ORACLE_TAGS=1` (equal to the s
 
 Only removals, no new findings. All 15 removed findings are empty-body tests whose comment says the
 placeholder is chosen: 9 talos `TestEmpty` ("added for accurate coverage estimation, please remove
-it once any unit-test is added"), 3 jaeger `TestDummy` ("so `go test -v .` does not print no
-tests to run"), tailscale `TestNothing` ("does nothing on purpose"), kubevirt `TestApitesting`
+it once any unit-test is added"), 3 jaeger `TestDummy` ("Without it `go test -v .` prints
+"testing: warning: no tests to run""), tailscale `TestNothing` ("does nothing on purpose"), kubevirt `TestApitesting`
 ("dummy file to bypass ginkgo check"), grafana `TestValidateQueries_ParserError_ValidationContinues`
 ("Already tested in ..."). I opened each and the removal is correct. The one remaining talos
 `TestEmpty` (`// replace with real test`) is still reported. The labels are the author's own, not
