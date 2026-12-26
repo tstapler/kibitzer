@@ -24,7 +24,7 @@ matches on exact name, so each needs a distinct one — see `src/checker.rs`'s
 
 The rules and their thresholds are the same across languages
 (`rules::CATALOG` is language-agnostic), except the Go-only `consolidate-conditional` and `remove-control-flag`; only the underlying tree-sitter node
-kinds each language's `lang_config()` entry checks against differ:
+kinds each language's `lang_config()` entry checks against differ. **For Go, eight of these rules are off by default** (`long-function`, `deep-nesting`, `long-parameter-list`, `flag-argument`, `extract-variable`, `decompose-conditional`, `consolidate-conditional`, `replace-magic-literal`); see [Go opt-in rules](#go-opt-in-rules):
 
 | Rule ID               | Category   | Default severity | Threshold             | Description |
 |------------------------|------------|-------------------|------------------------|--------------|
@@ -284,10 +284,10 @@ direction). An independent two-labeler re-measure on current `master` (seed 11, 
 actionable axis (strict/lenient) of 96%/91%, 99%/96% and 90%/82% for the first three, and 96%/69%, 86%/67%, 86%/65%,
 84%/63% and 87%/63% for the later five: none under 40%, so under the promotion evidence rule none stays default-on, even
 after the precision exemptions below. The other Go rules, and these rules in every other language, are unchanged. Turn
-them back on per repo with `enable_rules` in the `syntax-rules-go` check's options (works with no other config):
+them back on per repo with `enable_rules` in the `syntax-rules-go` check's options (no `.kibitzer/inspect.json` is needed for any other check; the entry itself needs a `severity`):
 
 ```json
-{"checks": [{"name": "syntax-rules-go", "checker": "syntax-rules", "scope": ["**/*.go"],
+{"checks": [{"name": "syntax-rules-go", "checker": "syntax-rules", "scope": ["**/*.go"], "severity": "advisory",
              "options": {"enable_rules": ["flag-argument", "consolidate-conditional", "replace-magic-literal", "long-function", "long-parameter-list", "decompose-conditional", "deep-nesting", "extract-variable"]}}]}
 ```
 
