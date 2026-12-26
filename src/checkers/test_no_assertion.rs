@@ -1667,6 +1667,49 @@ fn is_blank_typed_var(node: tree_sitter::Node, source: &str) -> bool {
             .is_some_and(|v| inert_go_value(v, source))
 }
 
+/// `(*X)` (a parenthesized pointer type) or a bare slice, array, map, channel or func type. A
+/// parenthesized name, qualified or generic type (`(Make[int])`) may be a function and is not.
+fn is_inert_conversion_type(t: tree_sitter::Node) -> bool {
+    match t.kind() {
+        "parenthesized_type" => t.named_child(0).is_some_and(|i| i.kind() == "pointer_type"),
+        "pointer_type" | "slice_type" | "array_type" | "map_type" | "channel_type"
+        | "function_type" => true,
+        _ => false,
+    }
+}
+
+fn is_literal_operand(n: tree_sitter::Node, source: &str) -> bool {
+    matches!(
+        n.kind(),
+        "nil"
+            | "int_literal"
+            | "float_literal"
+            | "interpreted_string_literal"
+            | "raw_string_literal"
+            | "true"
+            | "false"
+    ) || (n.kind() == "composite_literal" && inert_go_value(n, source))
+}
+
+fn args_are_literals(args: tree_sitter::Node, source: &str) -> bool {
+    let mut c = args.walk();
+    let kids: Vec<_> = args.named_children(&mut c).collect();
+    kids.iter().all(|k| is_literal_operand(*k, source))
+}
+
+/// A file that declares its own `new` makes `new(T)` a user call. Line-prefix match, so a comment
+/// never trips it; an odd layout it misses only keeps a finding silent, which the oracle already risks.
+fn declares_local_new(source: &str) -> bool {
+    source.lines().any(|l| {
+        let t = l.trim_start();
+        ["func new(", "var new ", "new :=", "new = ", "new, "]
+            .iter()
+            .any(|p| t.starts_with(p))
+            || t.contains(", new :=")
+            || t.contains(", new =")
+    })
+}
+
 fn contains_call_or_func_literal(node: tree_sitter::Node) -> bool {
     let mut found = false;
     walk_preorder(node, &mut |n| {
@@ -1721,22 +1764,15 @@ fn inert_go_value(node: tree_sitter::Node, source: &str) -> bool {
         | "qualified_type"
         | "pointer_type"
         | "package_identifier" => true,
-        // tree-sitter-go reads the one-argument generic call `Make[int](x)` as a conversion whose
-        // type is a `generic_type`; only a pointer, slice, array, map or channel type is a real one.
+        // Minimal whitelist: a pointer type, `(*X)`, or a bare slice/array/map/chan/func type applied
+        // to a literal. tree-sitter-go also parses `Make[int](x)`, `(Make[int])(x)` and `(G[T])(x)`
+        // as conversions, and those are calls.
         "type_conversion_expression" => {
-            node.child_by_field_name("type").is_some_and(|t| {
-                matches!(
-                    t.kind(),
-                    "parenthesized_type"
-                        | "pointer_type"
-                        | "slice_type"
-                        | "array_type"
-                        | "map_type"
-                        | "channel_type"
-                )
-            }) && node
-                .child_by_field_name("operand")
-                .is_none_or(|o| inert_go_value(o, source))
+            node.child_by_field_name("type")
+                .is_some_and(|t| is_inert_conversion_type(t))
+                && node
+                    .child_by_field_name("operand")
+                    .is_none_or(|o| is_literal_operand(o, source))
         }
         "call_expression" => {
             let Some(func) = node.child_by_field_name("function") else {
@@ -1744,21 +1780,19 @@ fn inert_go_value(node: tree_sitter::Node, source: &str) -> bool {
             };
             // `new(T)`, or `(*T)(nil)` where the callee is a parenthesized pointer/composite type.
             // `(mk)(1)` and `(func(){..})(1)` have a parenthesized name or func literal: calls.
-            let is_new = node_text(func, source) == "new";
+            let is_new = node_text(func, source) == "new" && !declares_local_new(source);
             let is_type_conversion = func.kind() == "parenthesized_expression"
                 && func.named_child(0).is_some_and(|inner| {
-                    matches!(
-                        inner.kind(),
-                        "pointer_type" | "slice_type" | "array_type" | "map_type" | "channel_type"
-                    ) || (inner.kind() == "unary_expression"
-                        && inner
-                            .child_by_field_name("operator")
-                            .is_some_and(|o| node_text(o, source) == "*"))
+                    is_inert_conversion_type(inner)
+                        || (inner.kind() == "unary_expression"
+                            && inner
+                                .child_by_field_name("operator")
+                                .is_some_and(|o| node_text(o, source) == "*"))
                 });
             // `new(G[int])`: its argument is a type, which tree-sitter may read as an index expression.
             let args = node.child_by_field_name("arguments");
             (is_new && args.is_none_or(|a| !contains_call_or_func_literal(a)))
-                || (is_type_conversion && args.is_none_or(|a| inert_go_value(a, source)))
+                || (is_type_conversion && args.is_none_or(|a| args_are_literals(a, source)))
         }
         _ => false,
     }
