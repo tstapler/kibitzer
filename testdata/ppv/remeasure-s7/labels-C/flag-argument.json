@@ -1,0 +1,242 @@
+[
+ {
+  "id": "flag-argument-001",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "bool param directly in if-condition; bool branches a small internal path; splitting would not be accepted"
+ },
+ {
+  "id": "flag-argument-002",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "bool param directly in if-condition; private 14-line formatting helper; flag trivial"
+ },
+ {
+  "id": "flag-argument-003",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "bool param directly in if-condition; bool branches a small internal path; splitting would not be accepted"
+ },
+ {
+  "id": "flag-argument-004",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "bool param directly in if-condition; test helper; bool selects fixture variant"
+ },
+ {
+  "id": "flag-argument-005",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "bool param directly in if-condition; test helper; bool selects fixture variant"
+ },
+ {
+  "id": "flag-argument-006",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "bool param directly in if-condition; strict is a parse option on public API; shared parse body"
+ },
+ {
+  "id": "flag-argument-007",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "bool param directly in if-condition; options-style flags on seal internals; intentional shared body"
+ },
+ {
+  "id": "flag-argument-008",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "bool param directly in if-condition; bool branches a small internal path; splitting would not be accepted"
+ },
+ {
+  "id": "flag-argument-009",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "bool param directly in if-condition; test helper; bool selects fixture variant"
+ },
+ {
+  "id": "flag-argument-010",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "bool param directly in if-condition; bool branches a small internal path; splitting would not be accepted"
+ },
+ {
+  "id": "flag-argument-011",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "bool param directly in if-condition; returnTimestamp shares one comparison body between min/max variants"
+ },
+ {
+  "id": "flag-argument-012",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "bool param directly in if-condition; bool selects persist-vs-replay path over a 180-line function; splitting is plausible"
+ },
+ {
+  "id": "flag-argument-013",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "bool param directly in if-condition; test helper; bool selects fixture variant"
+ },
+ {
+  "id": "flag-argument-014",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "bool param directly in if-condition; grabLock is a lock-acquisition idiom paired with exported wrappers"
+ },
+ {
+  "id": "flag-argument-015",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "bool param directly in if-condition; test helper; bool selects fixture variant"
+ },
+ {
+  "id": "flag-argument-016",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "bool param directly in if-condition; constructor option bool among many; not a behavior split"
+ },
+ {
+  "id": "flag-argument-017",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "bool param directly in if-condition; test helper; bool selects fixture variant"
+ },
+ {
+  "id": "flag-argument-018",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "bool param directly in if-condition; test helper; bool selects fixture variant"
+ },
+ {
+  "id": "flag-argument-019",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "bool param directly in if-condition; force is a conventional driver interface parameter"
+ },
+ {
+  "id": "flag-argument-020",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "bool param directly in if-condition; recovery/grabLock are lock-and-mode idiom, not two behaviors"
+ },
+ {
+  "id": "flag-argument-021",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "bool param directly in if-condition; bool branches a small internal path; splitting would not be accepted"
+ },
+ {
+  "id": "flag-argument-022",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "bool param directly in if-condition; test helper; bool selects fixture variant"
+ },
+ {
+  "id": "flag-argument-023",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "bool param directly in if-condition; each bool just guards a counter increment; no behavior split"
+ },
+ {
+  "id": "flag-argument-024",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "bool param directly in if-condition; bool branches a small internal path; splitting would not be accepted"
+ },
+ {
+  "id": "flag-argument-025",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "bool param directly in if-condition; equateNilAndEmpty is a mostly-forwarded recursion option in forked reflect code"
+ },
+ {
+  "id": "flag-argument-026",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "bool param directly in if-condition; test helper; bool selects fixture variant"
+ },
+ {
+  "id": "flag-argument-027",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "bool param directly in if-condition; test helper; bool selects fixture variant"
+ },
+ {
+  "id": "flag-argument-028",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "bool param directly in if-condition; bool branches a small internal path; splitting would not be accepted"
+ },
+ {
+  "id": "flag-argument-029",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "bool param directly in if-condition; test helper; bool selects fixture variant"
+ },
+ {
+  "id": "flag-argument-030",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "bool param directly in if-condition; test helper; bool selects fixture variant"
+ },
+ {
+  "id": "flag-argument-031",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "bool param directly in if-condition; readOnly flips a boolean result; shared checker body"
+ },
+ {
+  "id": "flag-argument-032",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "bool param directly in if-condition; suppressSideEffects threads through a 400-line plan; split not realistic"
+ },
+ {
+  "id": "flag-argument-033",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "bool param directly in if-condition; test helper; bool selects fixture variant"
+ },
+ {
+  "id": "flag-argument-034",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "bool param directly in if-condition; test helper; bool selects fixture variant"
+ },
+ {
+  "id": "flag-argument-035",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "bool param directly in if-condition; bool branches a small internal path; splitting would not be accepted"
+ },
+ {
+  "id": "flag-argument-036",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "bool param directly in if-condition; bool branches a small internal path; splitting would not be accepted"
+ },
+ {
+  "id": "flag-argument-037",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "bool param directly in if-condition; bool branches a small internal path; splitting would not be accepted"
+ },
+ {
+  "id": "flag-argument-038",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "bool param directly in if-condition; bool branches a small internal path; splitting would not be accepted"
+ },
+ {
+  "id": "flag-argument-039",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "bool param directly in if-condition; bool branches a small internal path; splitting would not be accepted"
+ },
+ {
+  "id": "flag-argument-040",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "bool param directly in if-condition; merge is a recursive mode flag in coalescing logic"
+ }
+]

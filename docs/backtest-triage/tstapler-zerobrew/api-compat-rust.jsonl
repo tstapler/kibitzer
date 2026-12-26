@@ -1,0 +1,1 @@
+{"file": "zb_io/src/cellar/link.rs", "line": 353, "note": "made public: private at the parent commit, public at the commit (commit 6f126e2ff, replay vs parent)", "rule": "api-compat-rust", "verdict": "true_positive"}

@@ -1,5 +1,7 @@
 # test-no-assertion-python on apache/cassandra: triage summary
 
+> Superseded 2026-12-25: re-measured on the current build with an independent labeler; see `docs/test-no-assertion-promotion.md`. The shard in this directory now holds only findings the current build still reports (older records are in git history).
+
 Repo commit `c1030321071ab9f10b2f19d63087ab9313035001`; kibitzer tip `28492c7`. Verdicts live in
 `test-no-assertion-python.jsonl` (19 records, stratum tag `[C]`; counts below derived with `jq`).
 

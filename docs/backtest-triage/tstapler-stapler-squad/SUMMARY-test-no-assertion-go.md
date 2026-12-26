@@ -1,5 +1,7 @@
 # test-no-assertion-go on tstapler/stapler-squad: triage summary
 
+> Superseded 2026-12-25: re-measured on the current build with an independent labeler; see `docs/test-no-assertion-promotion.md`. The shard in this directory now holds only findings the current build still reports (older records are in git history).
+
 Repo commit `d320c038ceea6eb1ec6e193f9611f1540a49f25f` (a live repo, not a frozen clone; see the staleness
 caveat in `../README.md`). Checker: tip `28492c7` of `sdd/test-effectiveness-critique-impl`, i.e. with the
 receiver/chain-helper, generic-instantiation and `t.Run(name, method)` improvements already in. Verdicts live in

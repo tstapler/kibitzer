@@ -1,0 +1,1 @@
+{"file": "tsdb/chunkenc/chunk.go", "line": 81, "rule": "isp-fat-interface", "verdict": "false_positive", "note": "one chunk abstraction implemented by each encoding", "commit": "c052a79dc7fd0f2df2219ffe336f510b0d149b72", "permalink": "https://github.com/prometheus/prometheus/blob/c052a79dc7fd0f2df2219ffe336f510b0d149b72/tsdb/chunkenc/chunk.go#L81"}

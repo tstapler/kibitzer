@@ -27,7 +27,7 @@ Add its `name` to `disabled` in the repo's `.kibitzer/inspect.json`:
 
 `disabled` works per checker, not per rule: to silence one `syntax-rules` rule (for example
 `consolidate-conditional`) use a `kibitzer:ignore <rule> -- <why>` comment; disabling
-`syntax-rules-<lang>` drops every rule in that language.
+`syntax-rules-<lang>` drops every rule in that language. Three Go rules (`consolidate-conditional`, `flag-argument`, `replace-magic-literal`) are off by default; see "Go opt-in rules" in `docs/syntax-rules.md` for `enable_rules`.
 
 This only removes a *default*. It has no effect on a check you added
 yourself — just delete it from `checks` instead.
@@ -168,6 +168,7 @@ Most checkers anchor on the flagged statement: the comment goes on the line abov
 |---|---|
 | `file-size` (also its per-language checker names such as `python-file-size`) | First 10 lines of the file, or the reported (last) line |
 | `file-complexity` | Above one function to dismiss only it; in the first 10 lines to dismiss all of them |
+| `package-size-rust` (opt-in) | First 10 lines of the module's root file (`mod.rs`, `lib.rs`, `main.rs`, or the `foo.rs` that roots `foo/`; else its largest file), which is where the finding is anchored; `scope` matches that file too |
 | `duplicate-code` | On its own row directly above the last block's first line. A trailing comment becomes part of the block text and re-anchors the finding |
 | `duplicate-code-cross-file` | Same, in each file you want quiet; one file's ignore does not cover the other |
 | `markdown-link-integrity` | Name the checker, not the link label: `markdown-link-integrity`, because the `[label]` in its messages is data |

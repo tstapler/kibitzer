@@ -1,0 +1,278 @@
+[
+ {
+  "id": "deep-nesting-001",
+  "match": "no",
+  "actionable": "na",
+  "reason": "closure-only: without counting closures (t.Run/func literals) control nesting is <=4"
+ },
+ {
+  "id": "deep-nesting-002",
+  "match": "no",
+  "actionable": "na",
+  "reason": "closure-only: without counting closures (t.Run/func literals) control nesting is <=4"
+ },
+ {
+  "id": "deep-nesting-003",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "func>for>if>if>if=5, guard clauses apply"
+ },
+ {
+  "id": "deep-nesting-004",
+  "match": "no",
+  "actionable": "na",
+  "reason": "closure-only: without counting closures (t.Run/func literals) control nesting is <=4"
+ },
+ {
+  "id": "deep-nesting-005",
+  "match": "no",
+  "actionable": "na",
+  "reason": "closure-only: without counting closures (t.Run/func literals) control nesting is <=4"
+ },
+ {
+  "id": "deep-nesting-006",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "6 levels of for/if in promtool rules backfill; extractable"
+ },
+ {
+  "id": "deep-nesting-007",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "switch with if/for reaching 5 and repeated branches; extractable"
+ },
+ {
+  "id": "deep-nesting-008",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "6 levels in 270-line WAL replay loop with repeated blocks"
+ },
+ {
+  "id": "deep-nesting-009",
+  "match": "no",
+  "actionable": "na",
+  "reason": "closure-only: without counting closures (t.Run/func literals) control nesting is <=4"
+ },
+ {
+  "id": "deep-nesting-010",
+  "match": "no",
+  "actionable": "na",
+  "reason": "closure-only: without counting closures (t.Run/func literals) control nesting is <=4"
+ },
+ {
+  "id": "deep-nesting-011",
+  "match": "no",
+  "actionable": "na",
+  "reason": "closure-only: without counting closures (t.Run/func literals) control nesting is <=4"
+ },
+ {
+  "id": "deep-nesting-012",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "5 levels, simple guarded ifs in consul state loop"
+ },
+ {
+  "id": "deep-nesting-013",
+  "match": "no",
+  "actionable": "na",
+  "reason": "closure-only: without counting closures (t.Run/func literals) control nesting is <=4"
+ },
+ {
+  "id": "deep-nesting-014",
+  "match": "no",
+  "actionable": "na",
+  "reason": "closure-only: without counting closures (t.Run/func literals) control nesting is <=4"
+ },
+ {
+  "id": "deep-nesting-015",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "5 levels from repeated ParseDuration pattern in UnmarshalJSON; idiomatic"
+ },
+ {
+  "id": "deep-nesting-016",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "generated deepcopy code"
+ },
+ {
+  "id": "deep-nesting-017",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "6 levels of control flow in job endpoint"
+ },
+ {
+  "id": "deep-nesting-018",
+  "match": "no",
+  "actionable": "na",
+  "reason": "closure-only: without counting closures (t.Run/func literals) control nesting is <=4"
+ },
+ {
+  "id": "deep-nesting-019",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "6 levels without closures in dispatcher"
+ },
+ {
+  "id": "deep-nesting-020",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "generated deepcopy code"
+ },
+ {
+  "id": "deep-nesting-021",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "func>for>for>if>if>if=6, flattenable"
+ },
+ {
+  "id": "deep-nesting-022",
+  "match": "no",
+  "actionable": "na",
+  "reason": "closure-only: without counting closures (t.Run/func literals) control nesting is <=4"
+ },
+ {
+  "id": "deep-nesting-023",
+  "match": "no",
+  "actionable": "na",
+  "reason": "closure-only: without counting closures (t.Run/func literals) control nesting is <=4"
+ },
+ {
+  "id": "deep-nesting-024",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "5 levels, for-in-for over policy links; fine"
+ },
+ {
+  "id": "deep-nesting-025",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "5 levels in test helper"
+ },
+ {
+  "id": "deep-nesting-026",
+  "match": "no",
+  "actionable": "na",
+  "reason": "func>for>if>if is 4 levels, not over 4; message miscounts"
+ },
+ {
+  "id": "deep-nesting-027",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "func>for>for>if>if>if=6, guard clauses apply"
+ },
+ {
+  "id": "deep-nesting-028",
+  "match": "no",
+  "actionable": "na",
+  "reason": "only func>for sequentially (2 levels); message says 5"
+ },
+ {
+  "id": "deep-nesting-029",
+  "match": "no",
+  "actionable": "na",
+  "reason": "closure-only: without counting closures (t.Run/func literals) control nesting is <=4"
+ },
+ {
+  "id": "deep-nesting-030",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "for>select>switch>select retry loop is idiomatic channel code"
+ },
+ {
+  "id": "deep-nesting-031",
+  "match": "no",
+  "actionable": "na",
+  "reason": "closure-only: without counting closures (t.Run/func literals) control nesting is <=4"
+ },
+ {
+  "id": "deep-nesting-032",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "5 levels of two simple nested ifs"
+ },
+ {
+  "id": "deep-nesting-033",
+  "match": "no",
+  "actionable": "na",
+  "reason": "closure-only: without counting closures (t.Run/func literals) control nesting is <=4"
+ },
+ {
+  "id": "deep-nesting-034",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "7 levels of nested ifs/fors, clearly guard-clausable"
+ },
+ {
+  "id": "deep-nesting-035",
+  "match": "no",
+  "actionable": "na",
+  "reason": "closure-only: without counting closures (t.Run/func literals) control nesting is <=4"
+ },
+ {
+  "id": "deep-nesting-036",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "5 control levels in vault alias validation; guard clauses fit"
+ },
+ {
+  "id": "deep-nesting-037",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "5 levels in test code"
+ },
+ {
+  "id": "deep-nesting-038",
+  "match": "no",
+  "actionable": "na",
+  "reason": "closure-only: without counting closures (t.Run/func literals) control nesting is <=4"
+ },
+ {
+  "id": "deep-nesting-039",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "5 levels in UnmarshalJSON type switch; idiomatic"
+ },
+ {
+  "id": "deep-nesting-040",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "7 nested constructs, clear guard-clause target"
+ },
+ {
+  "id": "deep-nesting-041",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "6 control levels in backend_common"
+ },
+ {
+  "id": "deep-nesting-042",
+  "match": "no",
+  "actionable": "na",
+  "reason": "closure-only: without counting closures (t.Run/func literals) control nesting is <=4"
+ },
+ {
+  "id": "deep-nesting-043",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "5 levels in cobra completion helper, simple"
+ },
+ {
+  "id": "deep-nesting-044",
+  "match": "no",
+  "actionable": "na",
+  "reason": "closure-only: without counting closures (t.Run/func literals) control nesting is <=4"
+ },
+ {
+  "id": "deep-nesting-045",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test assertions with if/else chain; low value"
+ },
+ {
+  "id": "deep-nesting-046",
+  "match": "no",
+  "actionable": "na",
+  "reason": "else-if chain is flat: 2 levels, message says 6"
+ }
+]

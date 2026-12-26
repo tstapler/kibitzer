@@ -94,8 +94,12 @@ fn is_get_cause_call(node: Node, src: &[u8], caught_names: &[&str]) -> bool {
         && node
             .child_by_field_name("name")
             .and_then(|n| n.utf8_text(src).ok())
-            == Some("getCause")
+            .is_some_and(|name| CAUSE_ACCESSORS.contains(&name))
 }
+
+/// Accessors that return the exception a wrapper holds: `InvocationTargetException`'s target,
+/// `PrivilegedActionException`'s and `ExceptionInInitializerError`'s wrapped exception.
+const CAUSE_ACCESSORS: &[&str] = &["getCause", "getTargetException", "getException"];
 
 /// True if `caught_name` (or `caught_name.getCause()`, optionally cast) appears as one
 /// of `object_creation_expression`'s own constructor arguments — shapes that actually
@@ -167,7 +171,11 @@ fn walk_catch_body<'a>(catch_clause: Node<'a>, src: &'a [u8], findings: &mut Vec
     let Some(body) = catch_clause.child_by_field_name("body") else {
         return;
     };
-    let caught = catch_param_name(catch_clause, src).map(|name| Caught { name, body });
+    let caught = catch_param_name(catch_clause, src).map(|name| Caught {
+        name,
+        body,
+        self_describing: catches_only_self_describing(catch_clause, src),
+    });
     let mut cursor = body.walk();
     for child in body.children(&mut cursor) {
         walk(child, src, caught, findings);
@@ -179,6 +187,84 @@ fn walk_catch_body<'a>(catch_clause: Node<'a>, src: &'a [u8], findings: &mut Vec
 struct Caught<'a> {
     name: &'a str,
     body: Node<'a>,
+    /// The catch only handles a value-conversion failure, whose cause adds nothing to the
+    /// message of a rethrown validation error (see [`catches_only_self_describing`]).
+    self_describing: bool,
+}
+
+/// JDK exceptions thrown when a value fails to convert or index: the message already quotes
+/// the offending input and the stack points inside the JDK, so a rethrow that restates the
+/// problem as a user-facing validation error loses nothing by dropping the cause.
+const SELF_DESCRIBING_EXCEPTIONS: &[&str] = &[
+    "NumberFormatException",
+    "ClassCastException",
+    "UnknownHostException",
+    "BufferUnderflowException",
+    "BufferOverflowException",
+    "IndexOutOfBoundsException",
+    "ArrayIndexOutOfBoundsException",
+    "StringIndexOutOfBoundsException",
+    "DateTimeParseException",
+    "ParseException",
+    "PatternSyntaxException",
+    "URISyntaxException",
+    "MalformedURLException",
+    "CharacterCodingException",
+    "MarshalException",
+    "ClassNotFoundException",
+];
+
+/// True if every alternative of the catch is a [`SELF_DESCRIBING_EXCEPTIONS`] type, or the
+/// catch is a lone `IllegalArgumentException` around a `valueOf`/`parse*` conversion (the
+/// `Enum.valueOf` / `Double.parseDouble` failure). Caught types match by simple name, no
+/// type resolution.
+fn catches_only_self_describing(catch_clause: Node, src: &[u8]) -> bool {
+    let Some(param) = catch_clause
+        .named_child(0)
+        .filter(|n| JavaKind::of(*n) == JavaKind::CatchFormalParameter)
+    else {
+        return false;
+    };
+    let Some(catch_type) = param
+        .children(&mut param.walk())
+        .find(|n| JavaKind::of(*n) == JavaKind::CatchType)
+    else {
+        return false;
+    };
+    let simple_names: Vec<&str> = catch_type
+        .named_children(&mut catch_type.walk())
+        .filter_map(|t| t.utf8_text(src).ok())
+        .map(|t| t.rsplit('.').next().unwrap_or(t))
+        .collect();
+    if simple_names.is_empty() {
+        return false;
+    }
+    if simple_names
+        .iter()
+        .all(|t| SELF_DESCRIBING_EXCEPTIONS.contains(t))
+    {
+        return true;
+    }
+    simple_names == ["IllegalArgumentException"]
+        && catch_clause
+            .parent()
+            .and_then(|try_stmt| try_stmt.child_by_field_name("body"))
+            .is_some_and(|try_body| contains_conversion_call(try_body, src))
+}
+
+fn contains_conversion_call(node: Node, src: &[u8]) -> bool {
+    let mut found = false;
+    crate::tree_walk::walk_preorder(node, &mut |n| {
+        if JavaKind::of(n) == JavaKind::MethodInvocation
+            && n.child_by_field_name("name")
+                .and_then(|name| name.utf8_text(src).ok())
+                .is_some_and(|name| name == "valueOf" || name.starts_with("parse"))
+        {
+            found = true;
+        }
+        !found
+    });
+    found
 }
 
 /// Peels parentheses and casts off an expression.
@@ -218,6 +304,13 @@ fn carries_caught_exception(
     throwable_typed: bool,
 ) -> bool {
     let value = strip_casts_and_parens(value);
+    if JavaKind::of(value) == JavaKind::TernaryExpression {
+        return ["consequence", "alternative"].iter().any(|field| {
+            value
+                .child_by_field_name(field)
+                .is_some_and(|branch| carries_caught_exception(branch, src, names, throwable_typed))
+        });
+    }
     if is_identifier_named(value, src, names) || is_get_cause_call(value, src, names) {
         return true;
     }
@@ -427,6 +520,7 @@ fn check_throw_statement(
         && looks_like_throwable_type(type_node, src)
         && let Some(args) = expr.child_by_field_name("arguments")
         && args.named_child_count() > 0
+        && !caught.self_describing
         && !preserves_cause(expr, src, &caught_aliases(caught, node.start_byte(), src))
         && !cause_recorded_before(caught, node, src)
     {
@@ -853,6 +947,82 @@ mod tests {
         ] {
             assert_eq!(flagged(body), 0, "{body}");
         }
+    }
+
+    fn flagged_in_try(try_body: &str, catch_type: &str, throw: &str) -> usize {
+        check_source(&format!(
+            "class Foo {{ void bar() {{ try {{ {try_body} }} catch ({catch_type} e) {{ {throw} }} }} }}"
+        ))
+        .unwrap()
+        .len()
+    }
+
+    #[test]
+    fn self_describing_conversion_failures_are_not_flagged() {
+        let throw = "throw new ConfigurationException(\"bad value \" + v);";
+        for catch_type in [
+            "NumberFormatException",
+            "java.lang.NumberFormatException",
+            "final ClassCastException",
+            "UnknownHostException",
+            "ClassNotFoundException",
+            "BufferUnderflowException | IndexOutOfBoundsException",
+            "ClassCastException | MarshalException",
+        ] {
+            assert_eq!(flagged_in_try("a();", catch_type, throw), 0, "{catch_type}");
+        }
+    }
+
+    #[test]
+    fn broad_or_mixed_catch_types_are_still_flagged() {
+        let throw = "throw new ConfigurationException(\"bad value \" + v);";
+        for catch_type in [
+            "Exception",
+            "IOException",
+            "NumberFormatException | IOException",
+            "IllegalArgumentException",
+        ] {
+            assert_eq!(flagged_in_try("a();", catch_type, throw), 1, "{catch_type}");
+        }
+    }
+
+    #[test]
+    fn illegal_argument_around_a_conversion_is_not_flagged() {
+        let throw = "throw new ConfigurationException(\"bad value \" + v);";
+        for try_body in [
+            "x = Enum.valueOf(T.class, v);",
+            "d = Double.parseDouble(v);",
+        ] {
+            assert_eq!(
+                flagged_in_try(try_body, "IllegalArgumentException", throw),
+                0,
+                "{try_body}"
+            );
+        }
+        assert_eq!(
+            flagged_in_try("x = build(v);", "IllegalArgumentException", throw),
+            1
+        );
+    }
+
+    #[test]
+    fn conditional_alias_and_target_exception_carry_the_cause() {
+        assert_eq!(
+            flagged("Throwable c = w == null ? e : w.abort(e); throw new RuntimeException(c);"),
+            0
+        );
+        assert_eq!(
+            flagged(
+                "Throwable c = e.getTargetException(); throw new ConfigurationException(c.getMessage(), c);"
+            ),
+            0
+        );
+        assert_eq!(
+            flagged(
+                "Throwable c = w == null ? e : w.label(); throw new RuntimeException(\"x\" + c);"
+            ),
+            1
+        );
     }
 
     #[test]

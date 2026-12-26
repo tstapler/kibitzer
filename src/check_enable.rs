@@ -181,9 +181,26 @@ fn resolve(
     Ok(resolved)
 }
 
+fn is_default_check(name: &str) -> bool {
+    crate::config::default_checks()
+        .iter()
+        .any(|c| c.name == name)
+}
+
 fn refusal(name: &str) -> Option<Outcome> {
     let label = label_for(name, &Default::default());
     let detail = match coverage_for(name) {
+        // An opt-in check for another language (`test-no-assertion-python`): `enable` only writes
+        // Rust snippets, so point at the config entry instead of claiming there is nothing to do.
+        Coverage::NotApplicable(_) if !is_default_check(name) => {
+            return Some(Outcome::fail(
+                EXIT_REFUSED,
+                format!(
+                    "{name}: opt-in check for another language, which `check enable` cannot write; add \
+                     {{\"name\":\"{name}\",\"checker\":\"{name}\",\"severity\":\"advisory\"}} to \"checks\" in .kibitzer/inspect.json"
+                ),
+            ));
+        }
         Coverage::NotApplicable(reason) => format!(" (reason: {reason})"),
         Coverage::Planned { issue, .. } => format!(" (see {issue})"),
         _ => return None,
@@ -739,6 +756,18 @@ mod tests {
         assert_eq!(o.code, EXIT_REFUSED, "{name}");
         assert!(
             o.lines[0].contains(label.as_str()) && !o.lines[0].contains("unknown"),
+            "{:?}",
+            o.lines
+        );
+    }
+
+    #[test]
+    fn enable_should_PointAtConfigEntry_When_OptInCheckIsForAnotherLanguage() {
+        let o = plan(Action::Enable, "test-no-assertion-python", false, None);
+        assert_eq!(o.code, EXIT_REFUSED);
+        assert!(
+            o.lines[0].contains("\"checker\":\"test-no-assertion-python\"")
+                && !o.lines[0].contains("Not applicable for Rust"),
             "{:?}",
             o.lines
         );

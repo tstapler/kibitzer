@@ -1907,7 +1907,7 @@ fn git_visible_files(dir: &Path) -> Option<Vec<PathBuf>> {
 /// Directories never worth descending into for batch-mode scans: VCS internals and
 /// dependency/build trees that can contain vendored source (e.g. flatted's bundled
 /// Go port under node_modules) which isn't code this repo owns.
-const SKIP_DIRS: &[&str] = &[
+pub(crate) const SKIP_DIRS: &[&str] = &[
     ".git",
     "node_modules",
     "vendor",

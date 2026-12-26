@@ -1,0 +1,242 @@
+[
+{
+"id": "consolidate-conditional-001",
+"match": "yes",
+"actionable": "no",
+"reason": "Consecutive guard returns check distinct conditions; idiomatic Go early-return style, merging hurts readability."
+},
+{
+"id": "consolidate-conditional-002",
+"match": "yes",
+"actionable": "no",
+"reason": "Consecutive guard returns check distinct conditions; idiomatic Go early-return style, merging hurts readability."
+},
+{
+"id": "consolidate-conditional-003",
+"match": "yes",
+"actionable": "no",
+"reason": "Consecutive guard returns check distinct conditions; idiomatic Go early-return style, merging hurts readability."
+},
+{
+"id": "consolidate-conditional-004",
+"match": "yes",
+"actionable": "yes",
+"reason": "Two nil-asymmetry checks collapse to one condition and return."
+},
+{
+"id": "consolidate-conditional-005",
+"match": "yes",
+"actionable": "no",
+"reason": "Consecutive guard returns check distinct conditions; idiomatic Go early-return style, merging hurts readability."
+},
+{
+"id": "consolidate-conditional-006",
+"match": "yes",
+"actionable": "no",
+"reason": "Consecutive guard returns check distinct conditions; idiomatic Go early-return style, merging hurts readability."
+},
+{
+"id": "consolidate-conditional-007",
+"match": "yes",
+"actionable": "no",
+"reason": "Consecutive guard returns check distinct conditions; idiomatic Go early-return style, merging hurts readability."
+},
+{
+"id": "consolidate-conditional-008",
+"match": "yes",
+"actionable": "no",
+"reason": "Consecutive guard returns check distinct conditions; idiomatic Go early-return style, merging hurts readability."
+},
+{
+"id": "consolidate-conditional-009",
+"match": "yes",
+"actionable": "no",
+"reason": "Consecutive guard returns check distinct conditions; idiomatic Go early-return style, merging hurts readability."
+},
+{
+"id": "consolidate-conditional-010",
+"match": "yes",
+"actionable": "no",
+"reason": "Consecutive guard returns check distinct conditions; idiomatic Go early-return style, merging hurts readability."
+},
+{
+"id": "consolidate-conditional-011",
+"match": "yes",
+"actionable": "yes",
+"reason": "Both nil guards return false and fold into one condition."
+},
+{
+"id": "consolidate-conditional-012",
+"match": "yes",
+"actionable": "no",
+"reason": "Consecutive guard returns check distinct conditions; idiomatic Go early-return style, merging hurts readability."
+},
+{
+"id": "consolidate-conditional-013",
+"match": "yes",
+"actionable": "no",
+"reason": "Consecutive guard returns check distinct conditions; idiomatic Go early-return style, merging hurts readability."
+},
+{
+"id": "consolidate-conditional-014",
+"match": "yes",
+"actionable": "no",
+"reason": "Consecutive guard returns check distinct conditions; idiomatic Go early-return style, merging hurts readability."
+},
+{
+"id": "consolidate-conditional-015",
+"match": "yes",
+"actionable": "no",
+"reason": "Consecutive guard returns check distinct conditions; idiomatic Go early-return style, merging hurts readability."
+},
+{
+"id": "consolidate-conditional-016",
+"match": "yes",
+"actionable": "no",
+"reason": "Consecutive guard returns check distinct conditions; idiomatic Go early-return style, merging hurts readability."
+},
+{
+"id": "consolidate-conditional-017",
+"match": "yes",
+"actionable": "no",
+"reason": "Consecutive guard returns check distinct conditions; idiomatic Go early-return style, merging hurts readability."
+},
+{
+"id": "consolidate-conditional-018",
+"match": "yes",
+"actionable": "no",
+"reason": "Consecutive guard returns check distinct conditions; idiomatic Go early-return style, merging hurts readability."
+},
+{
+"id": "consolidate-conditional-019",
+"match": "yes",
+"actionable": "no",
+"reason": "Consecutive guard returns check distinct conditions; idiomatic Go early-return style, merging hurts readability."
+},
+{
+"id": "consolidate-conditional-020",
+"match": "yes",
+"actionable": "no",
+"reason": "Consecutive guard returns check distinct conditions; idiomatic Go early-return style, merging hurts readability."
+},
+{
+"id": "consolidate-conditional-021",
+"match": "yes",
+"actionable": "no",
+"reason": "Consecutive guard returns check distinct conditions; idiomatic Go early-return style, merging hurts readability."
+},
+{
+"id": "consolidate-conditional-022",
+"match": "yes",
+"actionable": "yes",
+"reason": "Predicate with two returning-true ifs plus return false is one boolean expression."
+},
+{
+"id": "consolidate-conditional-023",
+"match": "yes",
+"actionable": "yes",
+"reason": "Two comparisons returning true then false is a plain `||` return."
+},
+{
+"id": "consolidate-conditional-024",
+"match": "yes",
+"actionable": "no",
+"reason": "Consecutive guard returns check distinct conditions; idiomatic Go early-return style, merging hurts readability."
+},
+{
+"id": "consolidate-conditional-025",
+"match": "yes",
+"actionable": "yes",
+"reason": "Three accept-match ifs returning true then false collapse to one boolean return."
+},
+{
+"id": "consolidate-conditional-026",
+"match": "yes",
+"actionable": "no",
+"reason": "Consecutive guard returns check distinct conditions; idiomatic Go early-return style, merging hurts readability."
+},
+{
+"id": "consolidate-conditional-027",
+"match": "yes",
+"actionable": "no",
+"reason": "Consecutive guard returns check distinct conditions; idiomatic Go early-return style, merging hurts readability."
+},
+{
+"id": "consolidate-conditional-028",
+"match": "yes",
+"actionable": "no",
+"reason": "Consecutive guard returns check distinct conditions; idiomatic Go early-return style, merging hurts readability."
+},
+{
+"id": "consolidate-conditional-029",
+"match": "yes",
+"actionable": "no",
+"reason": "Consecutive guard returns check distinct conditions; idiomatic Go early-return style, merging hurts readability."
+},
+{
+"id": "consolidate-conditional-030",
+"match": "yes",
+"actionable": "no",
+"reason": "Consecutive guard returns check distinct conditions; idiomatic Go early-return style, merging hurts readability."
+},
+{
+"id": "consolidate-conditional-031",
+"match": "yes",
+"actionable": "no",
+"reason": "Consecutive guard returns check distinct conditions; idiomatic Go early-return style, merging hurts readability."
+},
+{
+"id": "consolidate-conditional-032",
+"match": "yes",
+"actionable": "no",
+"reason": "Consecutive guard returns check distinct conditions; idiomatic Go early-return style, merging hurts readability."
+},
+{
+"id": "consolidate-conditional-033",
+"match": "yes",
+"actionable": "no",
+"reason": "Consecutive guard returns check distinct conditions; idiomatic Go early-return style, merging hurts readability."
+},
+{
+"id": "consolidate-conditional-034",
+"match": "yes",
+"actionable": "no",
+"reason": "Consecutive guard returns check distinct conditions; idiomatic Go early-return style, merging hurts readability."
+},
+{
+"id": "consolidate-conditional-035",
+"match": "yes",
+"actionable": "no",
+"reason": "Consecutive guard returns check distinct conditions; idiomatic Go early-return style, merging hurts readability."
+},
+{
+"id": "consolidate-conditional-036",
+"match": "yes",
+"actionable": "no",
+"reason": "Consecutive guard returns check distinct conditions; idiomatic Go early-return style, merging hurts readability."
+},
+{
+"id": "consolidate-conditional-037",
+"match": "yes",
+"actionable": "no",
+"reason": "Consecutive guard returns check distinct conditions; idiomatic Go early-return style, merging hurts readability."
+},
+{
+"id": "consolidate-conditional-038",
+"match": "yes",
+"actionable": "no",
+"reason": "Consecutive guard returns check distinct conditions; idiomatic Go early-return style, merging hurts readability."
+},
+{
+"id": "consolidate-conditional-039",
+"match": "yes",
+"actionable": "no",
+"reason": "Consecutive guard returns check distinct conditions; idiomatic Go early-return style, merging hurts readability."
+},
+{
+"id": "consolidate-conditional-040",
+"match": "yes",
+"actionable": "no",
+"reason": "Consecutive guard returns check distinct conditions; idiomatic Go early-return style, merging hurts readability."
+}
+]

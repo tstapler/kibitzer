@@ -1,0 +1,242 @@
+[
+ {
+  "id": "replace-magic-literal-001",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "same HasSuffix/Join \"db\" pair repeated in four functions"
+ },
+ {
+  "id": "replace-magic-literal-002",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "metric key leadership_setup_failed repeated in six MeasureSince calls"
+ },
+ {
+  "id": "replace-magic-literal-003",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "CodedError(500, ...) repeated nine times; http.StatusInternalServerError exists"
+ },
+ {
+  "id": "replace-magic-literal-004",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test topology cluster name in a test-integ helper; naming it adds little"
+ },
+ {
+  "id": "replace-magic-literal-005",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test fixture byte offset in a test table"
+ },
+ {
+  "id": "replace-magic-literal-006",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "metric Namespace repeated in prometheus option structs; idiomatic declaration style"
+ },
+ {
+  "id": "replace-magic-literal-007",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test fixture hours multiplier in durations"
+ },
+ {
+  "id": "replace-magic-literal-008",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "metric name path segment inside distinct key slices, not a standalone magic value"
+ },
+ {
+  "id": "replace-magic-literal-009",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "kingpin Default(\"false\") flag declaration idiom"
+ },
+ {
+  "id": "replace-magic-literal-010",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "1<<40 / >>40 head-chunk bit layout split would benefit from a named constant"
+ },
+ {
+  "id": "replace-magic-literal-011",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test sentinel value in test code"
+ },
+ {
+  "id": "replace-magic-literal-012",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "unrelated 15s (day, index, count) in test code"
+ },
+ {
+  "id": "replace-magic-literal-013",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "same diagnostic summary repeated four times in one file"
+ },
+ {
+  "id": "replace-magic-literal-014",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "log message text repeated three times, not a magic value"
+ },
+ {
+  "id": "replace-magic-literal-015",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "API field-name keys in a schema/Get calls; idiomatic and spread across the file"
+ },
+ {
+  "id": "replace-magic-literal-016",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "same error-string literal returned four times from a short function pair"
+ },
+ {
+  "id": "replace-magic-literal-017",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "\"GET\" repeated ten times in handlers; http.MethodGet exists"
+ },
+ {
+  "id": "replace-magic-literal-018",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "\", \" separator in two concatenated error messages; trivial"
+ },
+ {
+  "id": "replace-magic-literal-019",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "logger name repeated in constructor wiring; minor"
+ },
+ {
+  "id": "replace-magic-literal-020",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "error summary repeated three times in distant functions; minor"
+ },
+ {
+  "id": "replace-magic-literal-021",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test fixture timestamp in test table"
+ },
+ {
+  "id": "replace-magic-literal-022",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "CodedError(400, ...) repeated 31 times; http.StatusBadRequest exists"
+ },
+ {
+  "id": "replace-magic-literal-023",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "HCL attribute name used as map key and Name, paired by design"
+ },
+ {
+  "id": "replace-magic-literal-024",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "fuzzing corpus values"
+ },
+ {
+  "id": "replace-magic-literal-025",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test port number in test code"
+ },
+ {
+  "id": "replace-magic-literal-026",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "same validation message repeated three times in one function"
+ },
+ {
+  "id": "replace-magic-literal-027",
+  "match": "no",
+  "actionable": "na",
+  "reason": "1024 appears only inside const initializers (64*1024, 100*1024*1024), which the rule excludes"
+ },
+ {
+  "id": "replace-magic-literal-028",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test sample timestamps in test code"
+ },
+ {
+  "id": "replace-magic-literal-029",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "log field key repeated in zap calls; idiomatic"
+ },
+ {
+  "id": "replace-magic-literal-030",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test sentinel values in test code"
+ },
+ {
+  "id": "replace-magic-literal-031",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "1024-based size expressions with MiB comments; idiomatic"
+ },
+ {
+  "id": "replace-magic-literal-032",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test member ID in test table"
+ },
+ {
+  "id": "replace-magic-literal-033",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test port number in test table"
+ },
+ {
+  "id": "replace-magic-literal-034",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test timestamp in test fixtures"
+ },
+ {
+  "id": "replace-magic-literal-035",
+  "match": "no",
+  "actionable": "na",
+  "reason": "24 occurs in a const initializer (duration365d) plus two duration expressions; fewer than 3 outside the const"
+ },
+ {
+  "id": "replace-magic-literal-036",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "same diagnostic summary repeated six times in one file"
+ },
+ {
+  "id": "replace-magic-literal-037",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test expected segment size in test code"
+ },
+ {
+  "id": "replace-magic-literal-038",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test HTTP status in test table"
+ },
+ {
+  "id": "replace-magic-literal-039",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test byte offsets in test fixtures"
+ },
+ {
+  "id": "replace-magic-literal-040",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "API field-name key repeated across schema and data access; idiomatic"
+ }
+]

@@ -1,0 +1,242 @@
+[
+ {
+  "id": "replace-magic-literal-001",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "3 identical NativeHistogramBucketFactor values in one metrics file"
+ },
+ {
+  "id": "replace-magic-literal-002",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test/mock/idiomatic/trivial repetition; no maintainer value"
+ },
+ {
+  "id": "replace-magic-literal-003",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test/mock/idiomatic/trivial repetition; no maintainer value"
+ },
+ {
+  "id": "replace-magic-literal-004",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "0.9 FillPercent repeated 7x in defrag code"
+ },
+ {
+  "id": "replace-magic-literal-005",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "metric key repeated 19x in one function"
+ },
+ {
+  "id": "replace-magic-literal-006",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "0o755 file mode idiomatic"
+ },
+ {
+  "id": "replace-magic-literal-007",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "\".prov\" suffix repeated 6x in one function"
+ },
+ {
+  "id": "replace-magic-literal-008",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test/mock/idiomatic/trivial repetition; no maintainer value"
+ },
+ {
+  "id": "replace-magic-literal-009",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "\"inet\" repeated 28x in nft rule building"
+ },
+ {
+  "id": "replace-magic-literal-010",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test/mock/idiomatic/trivial repetition; no maintainer value"
+ },
+ {
+  "id": "replace-magic-literal-011",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "counted literal incl. import \"path\"; rest are API field names, idiomatic"
+ },
+ {
+  "id": "replace-magic-literal-012",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test/mock/idiomatic/trivial repetition; no maintainer value"
+ },
+ {
+  "id": "replace-magic-literal-013",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test/mock/idiomatic/trivial repetition; no maintainer value"
+ },
+ {
+  "id": "replace-magic-literal-014",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "0o644 file mode idiomatic in test helper"
+ },
+ {
+  "id": "replace-magic-literal-015",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test/mock/idiomatic/trivial repetition; no maintainer value"
+ },
+ {
+  "id": "replace-magic-literal-016",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test/mock/idiomatic/trivial repetition; no maintainer value"
+ },
+ {
+  "id": "replace-magic-literal-017",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "raw 405 where http.StatusMethodNotAllowed exists"
+ },
+ {
+  "id": "replace-magic-literal-018",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test/mock/idiomatic/trivial repetition; no maintainer value"
+ },
+ {
+  "id": "replace-magic-literal-019",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test/mock/idiomatic/trivial repetition; no maintainer value"
+ },
+ {
+  "id": "replace-magic-literal-020",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test/mock/idiomatic/trivial repetition; no maintainer value"
+ },
+ {
+  "id": "replace-magic-literal-021",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test/mock/idiomatic/trivial repetition; no maintainer value"
+ },
+ {
+  "id": "replace-magic-literal-022",
+  "match": "no",
+  "actionable": "na",
+  "reason": "generated file"
+ },
+ {
+  "id": "replace-magic-literal-023",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test/mock/idiomatic/trivial repetition; no maintainer value"
+ },
+ {
+  "id": "replace-magic-literal-024",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test/mock/idiomatic/trivial repetition; no maintainer value"
+ },
+ {
+  "id": "replace-magic-literal-025",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test/mock/idiomatic/trivial repetition; no maintainer value"
+ },
+ {
+  "id": "replace-magic-literal-026",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test/mock/idiomatic/trivial repetition; no maintainer value"
+ },
+ {
+  "id": "replace-magic-literal-027",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test/mock/idiomatic/trivial repetition; no maintainer value"
+ },
+ {
+  "id": "replace-magic-literal-028",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test/mock/idiomatic/trivial repetition; no maintainer value"
+ },
+ {
+  "id": "replace-magic-literal-029",
+  "match": "no",
+  "actionable": "na",
+  "reason": "generated file"
+ },
+ {
+  "id": "replace-magic-literal-030",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test/mock/idiomatic/trivial repetition; no maintainer value"
+ },
+ {
+  "id": "replace-magic-literal-031",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test/mock/idiomatic/trivial repetition; no maintainer value"
+ },
+ {
+  "id": "replace-magic-literal-032",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test/mock/idiomatic/trivial repetition; no maintainer value"
+ },
+ {
+  "id": "replace-magic-literal-033",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test/mock/idiomatic/trivial repetition; no maintainer value"
+ },
+ {
+  "id": "replace-magic-literal-034",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test/mock/idiomatic/trivial repetition; no maintainer value"
+ },
+ {
+  "id": "replace-magic-literal-035",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test/mock/idiomatic/trivial repetition; no maintainer value"
+ },
+ {
+  "id": "replace-magic-literal-036",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test/mock/idiomatic/trivial repetition; no maintainer value"
+ },
+ {
+  "id": "replace-magic-literal-037",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test/mock/idiomatic/trivial repetition; no maintainer value"
+ },
+ {
+  "id": "replace-magic-literal-038",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test/mock/idiomatic/trivial repetition; no maintainer value"
+ },
+ {
+  "id": "replace-magic-literal-039",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "51 copies of identical message string"
+ },
+ {
+  "id": "replace-magic-literal-040",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test/mock/idiomatic/trivial repetition; no maintainer value"
+ }
+]

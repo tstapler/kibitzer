@@ -291,6 +291,67 @@ fn test_no_assertion_should_ReportZero_When_HelperAssertsViaTFatal() {
 }
 
 #[test]
+fn test_no_assertion_should_AcceptBlankTypedVar_When_GoValueCannotRunUserCode() {
+    let src = "package p\n\nimport \"testing\"\n\nfunc TestNew(t *testing.T) {\n\tvar _ Iface = new(T)\n}\n\nfunc TestNewGeneric(t *testing.T) {\n\tvar _ Iface = new(G[int])\n}\n\nfunc TestConv(t *testing.T) {\n\tvar _ Iface = (*T)(nil)\n}\n\nfunc TestConvGeneric(t *testing.T) {\n\tvar _ Iface = (*G[int])(nil)\n}\n\nfunc TestLit(t *testing.T) {\n\tvar _ Iface = &T{}\n}\n\nfunc TestLitGeneric(t *testing.T) {\n\tvar _ Iface = &G[int]{}\n}\n\nfunc TestLitGenericVal(t *testing.T) {\n\tvar _ Iface = G[int]{}\n}\n\nfunc TestLitFields(t *testing.T) {\n\tvar _ Iface = T{a: 1, b: x.y}\n}\n\nfunc TestNestedLit(t *testing.T) {\n\tvar _ Iface = &T{x: []int{1, 2}}\n}\n\nfunc TestCallInLit(t *testing.T) {\n\tvar _ Iface = T{f()}\n}\n\nfunc TestCallInNested(t *testing.T) {\n\tvar _ Iface = &T{x: []int{g()}}\n}\n\nfunc TestParenName(t *testing.T) {\n\tvar _ Iface = (mk)(1)\n}\n\nfunc TestFuncLit(t *testing.T) {\n\tvar _ Iface = (func(x int) I { sideEffect(); return nil })(1)\n}\n\nfunc TestCall(t *testing.T) {\n\tvar _ Iface = mk()\n}\n\nfunc TestMakeNil(t *testing.T) {\n\tvar _ Iface = Make[int](nil)\n}\n\nfunc TestMakeX(t *testing.T) {\n\tvar _ Iface = Make[int](x)\n}\n\nfunc TestPkgMake(t *testing.T) {\n\tvar _ Iface = pkg.Make[int](1)\n}\n\nfunc TestMakeTwo(t *testing.T) {\n\tvar _ Iface = Make[int, string](1)\n}\n\nfunc TestLitMake(t *testing.T) {\n\tvar _ Iface = &T{A: Make[int](1)}\n}\n\nfunc TestLitG(t *testing.T) {\n\tvar _ Iface = &T{A: g[int](1)}\n}\n\nfunc TestParenMake(t *testing.T) {\n\tvar _ Iface = (Make[int])(x)\n}\n\nfunc TestParenMakeTwo(t *testing.T) {\n\tvar _ Iface = (Make[int, string])(x)\n}\n\nfunc TestParenPkgMake(t *testing.T) {\n\tvar _ Iface = (pkg.Make[int])(x)\n}\n\nfunc TestParenG(t *testing.T) {\n\tvar _ Iface = (G[T])(x)\n}\n\nfunc TestPtrMakeX(t *testing.T) {\n\tvar _ Iface = (*Make[int])(x)\n}\n\nfunc TestDiscard(t *testing.T) {\n\tvar _ = run()\n}\n\nfunc TestNamed(t *testing.T) {\n\tvar x Iface = new(T)\n\t_ = x\n}\n";
+    let got = run_source("test-no-assertion-go", Path::new("impl_test.go"), src, None);
+    assert_eq!(
+        lines(&got),
+        [
+            41, 45, 49, 53, 57, 61, 65, 69, 73, 77, 81, 85, 89, 93, 97, 101, 105, 109
+        ]
+    );
+}
+
+#[test]
+fn test_no_assertion_should_FlagBlankTypedVar_When_FileDeclaresItsOwnNew() {
+    for (name, decl, flagged) in [
+        ("VarBlock", "var (\n\tnew func(T) I\n)\n", true),
+        ("Generic", "func new[X any](x X) I { return nil }\n", true),
+        (
+            "Range",
+            "func use(v []int) {\n\tfor new := range v {\n\t\t_ = new\n\t}\n}\n",
+            true,
+        ),
+        (
+            "IfInit",
+            "func use2(mk I) {\n\tif new := mk; true {\n\t\t_ = new\n\t}\n}\n",
+            true,
+        ),
+        (
+            "TypeSwitch",
+            "func use3(v any) {\n\tswitch new := v.(type) {\n\tcase int:\n\t\t_ = new\n\t}\n}\n",
+            true,
+        ),
+        ("Param", "func use4(new func(T) I) {}\n", true),
+        (
+            "Result",
+            "func use5() (new func(T) I) { return nil }\n",
+            true,
+        ),
+        ("Short", "func use6() {\n\tnew := mk\n\t_ = new\n}\n", true),
+        ("Plain", "func plain() I { return nil }\n", false),
+    ] {
+        let src = format!(
+            "package p\n\nimport \"testing\"\n\n{decl}\nfunc TestImpl(t *testing.T) {{\n\tvar _ I = new(T)\n}}\n"
+        );
+        let got = run_source(
+            "test-no-assertion-go",
+            Path::new("impl_test.go"),
+            &src,
+            None,
+        );
+        assert_eq!(!got.is_empty(), flagged, "{name}: {got:?}");
+    }
+}
+
+#[test]
+fn test_no_assertion_should_AcceptNew_When_OnlyCallsAndComments() {
+    let src = "package p\n\nimport \"testing\"\n\n// create a new value, new state\nfunc TestImpl(t *testing.T) {\n\tvar _ I = new(T)\n\tvar _ J = new(U)\n}\n";
+    let got = run_source("test-no-assertion-go", Path::new("impl_test.go"), src, None);
+    assert!(got.is_empty(), "{got:?}");
+}
+
+#[test]
 fn test_no_assertion_should_ReportOne_When_PythonBodyOnlyCallsParse() {
     let got = run_fixture("test-no-assertion-python", "python", "empty_test.py", None);
     assert_eq!(lines(&got), [1]);

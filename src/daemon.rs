@@ -866,7 +866,12 @@ mod inline_cache_tests {
             .unwrap_or_else(|e| e.into_inner());
         let dir = crate::test_dir::TestDir::new("kibitzer-daemon-inline-");
         std::fs::create_dir_all(dir.join(".kibitzer")).unwrap();
-        std::fs::write(dir.join(".kibitzer/inspect.json"), r#"{"checks": []}"#).unwrap();
+        // `flag-argument` is opt-in for Go.
+        std::fs::write(
+            dir.join(".kibitzer/inspect.json"),
+            r#"{"checks": [{"name": "syntax-rules-go", "checker": "syntax-rules", "severity": "advisory", "scope": ["**/*.go"], "triggers": ["batch"], "options": {"enable_rules": ["flag-argument"]}}]}"#,
+        )
+        .unwrap();
         let file = dir.join("main.go");
         std::fs::write(
             &file,

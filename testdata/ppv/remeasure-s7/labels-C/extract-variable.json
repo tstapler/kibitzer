@@ -1,0 +1,212 @@
+[
+ {
+  "id": "extract-variable-001",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "small test helper"
+ },
+ {
+  "id": "extract-variable-002",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test storage helper, readable"
+ },
+ {
+  "id": "extract-variable-003",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "inline time/deletion math in return; nameable"
+ },
+ {
+  "id": "extract-variable-004",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "dense start-timestamp-reset condition"
+ },
+ {
+  "id": "extract-variable-005",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test assertion, readable"
+ },
+ {
+  "id": "extract-variable-006",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test assertion, readable"
+ },
+ {
+  "id": "extract-variable-007",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "duplicated empty-side short-circuit logic"
+ },
+ {
+  "id": "extract-variable-008",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test storage helper, readable"
+ },
+ {
+  "id": "extract-variable-009",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "idiomatic ceil-div conversion chain"
+ },
+ {
+  "id": "extract-variable-010",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test helper predicate"
+ },
+ {
+  "id": "extract-variable-011",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "compound key-size validation nameable"
+ },
+ {
+  "id": "extract-variable-012",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "declarative type-builder DSL nesting"
+ },
+ {
+  "id": "extract-variable-013",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "dense self-signed-cert predicate"
+ },
+ {
+  "id": "extract-variable-014",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "mixed completion-plugin condition at depth 6"
+ },
+ {
+  "id": "extract-variable-015",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "declarative type-builder DSL nesting"
+ },
+ {
+  "id": "extract-variable-016",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test assertion with comments"
+ },
+ {
+  "id": "extract-variable-017",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "short call chain, clear"
+ },
+ {
+  "id": "extract-variable-018",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "short guard, clear"
+ },
+ {
+  "id": "extract-variable-019",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "idiomatic ceil-div conversion chain"
+ },
+ {
+  "id": "extract-variable-020",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "declarative type-builder DSL nesting"
+ },
+ {
+  "id": "extract-variable-021",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "nested mixed set-order flags"
+ },
+ {
+  "id": "extract-variable-022",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "declarative type-builder DSL nesting"
+ },
+ {
+  "id": "extract-variable-023",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "doubled IsNull/len checks nameable"
+ },
+ {
+  "id": "extract-variable-024",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "decorator composition chain, intended shape"
+ },
+ {
+  "id": "extract-variable-025",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "simple extension check"
+ },
+ {
+  "id": "extract-variable-026",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "platform check readable"
+ },
+ {
+  "id": "extract-variable-027",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "dense response-shape predicate"
+ },
+ {
+  "id": "extract-variable-028",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "nested chunk-presence predicate"
+ },
+ {
+  "id": "extract-variable-029",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "long NaN-aware equality"
+ },
+ {
+  "id": "extract-variable-030",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "nested nil chain plus validate call"
+ },
+ {
+  "id": "extract-variable-031",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "e2e test helper"
+ },
+ {
+  "id": "extract-variable-032",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "depth 6 mixed flags"
+ },
+ {
+  "id": "extract-variable-033",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "e2e retry loop"
+ },
+ {
+  "id": "extract-variable-034",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "dense indexed-completion condition"
+ },
+ {
+  "id": "extract-variable-035",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "inline range check with magic numbers"
+ }
+]

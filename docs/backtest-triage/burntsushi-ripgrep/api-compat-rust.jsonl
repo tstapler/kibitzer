@@ -1,0 +1,3 @@
+{"file": "crates/core/args.rs", "line": 189, "note": "made public: private at the parent commit, public at the commit (commit e6cac8b11, replay vs parent)", "rule": "api-compat-rust", "verdict": "true_positive"}
+{"file": "crates/globset/src/lib.rs", "line": 461, "note": "made public: private at the parent commit, public at the commit (commit 859d54270, replay vs parent)", "rule": "api-compat-rust", "verdict": "true_positive"}
+{"file": "crates/ignore/src/gitignore.rs", "line": 536, "note": "made public: private at the parent commit, public at the commit (commit ad9bfdd98, replay vs parent)", "rule": "api-compat-rust", "verdict": "true_positive"}

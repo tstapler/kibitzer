@@ -16,11 +16,17 @@ fn go_source(f_prefix: &str, g_prefix: &str) -> String {
     format!("package main\n\n{f_prefix}{FUNC_F}\n{g_prefix}{FUNC_G}")
 }
 
+/// `flag-argument` is opt-in for Go, so these fixtures must enable it.
+fn flag_opts() -> serde_json::Value {
+    serde_json::json!({"enable_rules": ["flag-argument"]})
+}
+
 fn run_src(source: &str, ctx: &InlineIgnoreContext) -> SourceCheck {
+    let opts = flag_opts();
     run_checker_against_source(
         NativeRun {
             checker_name: "syntax-rules",
-            options: None,
+            options: Some(&opts),
             severity: Severity::Advisory,
             inline_ctx: ctx,
         },
@@ -83,10 +89,11 @@ fn run_checker_against_source_should_ReturnRawFindings_When_ModeDisabled() {
 
 #[test]
 fn raw_findings_for_check_should_ReturnStructuredFindings_When_DirectiveWouldSuppress() {
-    let check = crate::config::default_checks()
+    let mut check = crate::config::default_checks()
         .into_iter()
         .find(|c| c.name == "syntax-rules-go")
         .unwrap();
+    check.options = Some(flag_opts());
     let source = go_source(IGNORE, "");
     let raw = raw_findings_for_check(&check, Path::new("x.go"), &source).unwrap();
     let flag: Vec<_> = raw
@@ -171,7 +178,7 @@ fn flag_check(severity: Severity) -> Check {
         triggers: vec![],
         message: None,
         output_format: None,
-        options: None,
+        options: Some(flag_opts()),
     }
 }
 
@@ -440,11 +447,12 @@ fn check_native_against_git_head_should_HonorIgnore_When_IgnorePresentAtHead() {
     std::fs::write(&file, go_source(IGNORE, IGNORE)).unwrap();
     git(&["add", "main.go"]);
     git(&["commit", "-q", "-m", "init"]);
+    let opts = flag_opts();
     let at_head = |ctx: &InlineIgnoreContext| {
         check_native_against_git_head(
             NativeRun {
                 checker_name: "syntax-rules",
-                options: None,
+                options: Some(&opts),
                 severity: Severity::Blocking,
                 inline_ctx: ctx,
             },

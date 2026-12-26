@@ -746,7 +746,24 @@ fn resolve_in_typed<'a>(
     caller_pkg: &str,
     name: &str,
 ) -> Option<(&'a str, SymbolKind)> {
-    let candidates = index.get(name)?;
+    resolve_in_typed_of(index, caller_pkg, name, None)
+}
+
+/// [`resolve_in_typed`] over only the candidates of `only` (when given): a Rust `impl Trait
+/// for X` names a trait, so a same-named struct elsewhere is not an ambiguity.
+fn resolve_in_typed_of<'a>(
+    index: &TypeRelationIndex<'a>,
+    caller_pkg: &str,
+    name: &str,
+    only: Option<SymbolKind>,
+) -> Option<(&'a str, SymbolKind)> {
+    let all = index.get(name)?;
+    let filtered: Vec<(&str, &str, SymbolKind)> = all
+        .iter()
+        .copied()
+        .filter(|(_, _, k)| only.is_none_or(|o| o == *k))
+        .collect();
+    let candidates = &filtered;
     let same_package: Vec<&(&str, &str, SymbolKind)> = candidates
         .iter()
         .filter(|(pkg, _, _)| *pkg == caller_pkg)
@@ -776,7 +793,10 @@ fn resolve_type_edge_target<'a>(
     caller_pkg: &str,
 ) -> Option<(&'a str, SymbolKind)> {
     if !site.dotted_text_is_go_package_qualifier {
-        return resolve_in_typed(type_index, caller_pkg, site.target_text.as_str());
+        let only = (site.kind_hint == Some(TypeRelationKind::Implements)
+            && site.file.extension().is_some_and(|e| e == "rs"))
+        .then_some(SymbolKind::Interface);
+        return resolve_in_typed_of(type_index, caller_pkg, site.target_text.as_str(), only);
     }
     match site.target_text.split_once('.') {
         Some((qualifier, name)) => match file_import_aliases

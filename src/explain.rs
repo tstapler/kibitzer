@@ -60,6 +60,7 @@ const FALSE_POSITIVE_DOCS: &[&str] = &[
     "split-loop",
     "split-loop-rust",
     "table-driven-test-candidate-rust",
+    "test-no-assertion",
     "test-no-assertion-rust",
 ];
 
@@ -81,6 +82,9 @@ pub(crate) fn false_positive_doc_url(name: &str) -> Option<String> {
         "remove-setting-method-rust" => "remove-setting-method",
         "remove-middle-man-rust" => "remove-middle-man",
         "single-call-site-delegation-rust" => "single-call-site-delegation",
+        "test-no-assertion-go" | "test-no-assertion-python" | "test-no-assertion-kotlin" => {
+            "test-no-assertion"
+        }
         other => other,
     };
     FALSE_POSITIVE_DOCS.contains(&name).then(|| docs_url(name))
@@ -178,7 +182,7 @@ fn rust_name_line(name: &str) -> Option<String> {
 /// Whole-repo checks whose findings a `kibitzer:ignore` comment is documented and tested to
 /// dismiss (`tests/god_class_cli.rs`); the other model checks keep the generic advice.
 fn takes_site_ignore(name: &str) -> bool {
-    name == "god-class"
+    matches!(name, "god-class" | "package-size-rust")
 }
 
 fn default_lines(name: &str) -> Vec<String> {
@@ -213,6 +217,11 @@ fn default_lines(name: &str) -> Vec<String> {
         Coverage::Unmapped => {
             vec!["Default: not classified for Rust (plugin or `command` check)".into()]
         }
+        Coverage::NotApplicable(_)
+            if !crate::config::default_checks().iter().any(|c| c.name == name) =>
+        {
+            vec!["Default: off (an opt-in check for another language; add its entry to \"checks\" in .kibitzer/inspect.json)".into()]
+        }
         Coverage::Planned { .. } | Coverage::NotApplicable(_) => {
             vec!["Default: nothing to enable for Rust".into()]
         }
@@ -221,7 +230,14 @@ fn default_lines(name: &str) -> Vec<String> {
 
 fn suppress_lines(name: &str) -> Vec<String> {
     let mut out = vec!["Suppress:".to_string()];
-    if takes_site_ignore(name) {
+    if name == "package-size-rust" {
+        out.push(
+            "  one site: add `kibitzer:ignore package-size-rust -- <why>` at the head of the module root file the finding is anchored to".into(),
+        );
+        out.push(format!(
+            "  whole check: kibitzer check disable {name}, or narrow its \"scope\" in .kibitzer/inspect.json"
+        ));
+    } else if takes_site_ignore(name) {
         out.push(
             "  one site: add `kibitzer:ignore god-class -- <why>` above the flagged type".into(),
         );
@@ -315,6 +331,18 @@ mod tests {
                 "{name}"
             );
         }
+    }
+
+    #[test]
+    fn explain_should_DescribeFileHeadIgnore_When_PackageSizeRust() {
+        let (code, lines) = explain("package-size-rust", &defaults());
+        assert_eq!(code, EXIT_OK);
+        let body = text(&lines);
+        assert!(
+            body.contains("kibitzer:ignore package-size-rust -- <why>"),
+            "{body}"
+        );
+        assert!(!body.contains("not available for whole-repo"), "{body}");
     }
 
     #[test]
