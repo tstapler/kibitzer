@@ -374,8 +374,8 @@ pub const OPT_IN_DOC_URL: &str =
     "https://github.com/tstapler/kibitzer/blob/master/docs/rust-parity.md#opt-in";
 /// File that holds the `architecture` keys an idle opt-in check reads.
 pub const OPT_IN_CONFIG_FILE: &str = ".kibitzer/inspect.json";
-/// Longest summary line, in characters; keeps producer names, `+N more ran with no findings`
-/// and one idle enabled opt-in check (measured 295; a default run is 246).
+/// Longest summary line, in characters; a longer line drops detail in the order given by
+/// `DETAIL_LEVELS` in `src/rust_coverage.rs`, starting with enabled opt-in names.
 pub const MAX_NOTE_CHARS: usize = 320;
 
 pub const GROUP_PLANNED: &str = "not built yet";
