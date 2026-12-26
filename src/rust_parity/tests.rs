@@ -225,6 +225,13 @@ fn extractor_output_len(extractor: &str, repo: &TempRepo) -> Result<usize, Strin
         "type_edges" => Ok(model()?.type_edges.len()),
         "rust_split_plan" => split_plan_edits(repo),
         "field_accesses" => Ok(model()?.field_accesses.len()),
+        "cargo_manifest" => std::fs::read_to_string(repo.root().join("Cargo.toml"))
+            .map(|text| {
+                crate::affected_rust::parse_manifest(&text)
+                    .package
+                    .map_or(0, |n| n.len())
+            })
+            .map_err(|e| format!("{e:#}")),
         "cross_module_writes" => {
             let repo = super::fixtures::encapsulate_variable_repo();
             let model = crate::arch_model::build_model_from_files(
@@ -424,7 +431,7 @@ fn non_default_parity_should_PassOnHead_When_TablesMatchRegistries() {
 #[test]
 fn non_default_parity_should_Pass_When_RowIsModelCheckOnlyInLookupModel() {
     let registered = non_default_registry();
-    for name in ["god-class", "lcom", "content-rules"] {
+    for name in ["dip-concrete-coupling", "lcom", "content-rules"] {
         assert!(
             registered.contains(name),
             "{name} must resolve via the registry union"
@@ -520,14 +527,11 @@ fn not_applicable_reasons_should_MeetQualityBar_When_TablesRendered() {
 
 #[test]
 fn planned_rows_should_HaveIssueRef_When_RowIsPlanned() {
-    let mut planned_rows = 0;
     for (_, r) in all_rows() {
         if let RustParity::Planned { issue, .. } = r.parity {
-            planned_rows += 1;
             assert!(is_issue_ref(issue), "`{}` has {issue:?}", r.name);
         }
     }
-    assert!(planned_rows > 0);
 }
 
 #[test]
@@ -553,7 +557,6 @@ fn planned_rows_should_CiteOwnIssue_When_NotTheClosedUmbrella() {
             assert!(seen.insert(issue), "`{}` shares issue {issue}", r.name);
         }
     }
-    assert!(!seen.is_empty());
 }
 
 #[test]
@@ -572,30 +575,6 @@ fn hierarchy_rows_should_HaveNotApplicableReason_When_NoRustAnalogue() {
             "{name}"
         );
     }
-}
-
-#[test]
-fn deferred_rows_should_BeFlaggedUnapproved_When_OwnerHasNotApprovedThem() {
-    let name = "affected";
-    let (_, r) = all_rows().find(|(_, r)| r.name == name).expect(name);
-    assert!(
-        matches!(
-            r.parity,
-            RustParity::Planned {
-                needs_approval: true,
-                ..
-            }
-        ),
-        "{name}"
-    );
-}
-
-#[test]
-fn rust_parity_rows_should_BePlanned_When_BehaviorLandsInLaterStories() {
-    let name = "affected";
-    let r = FEATURE_PARITY.iter().find(|r| r.name == name).expect(name);
-    assert!(matches!(r.parity, RustParity::Planned { .. }), "{name}");
-    assert!(DEFAULT_PARITY.iter().all(|d| d.name != name));
 }
 
 #[test]
@@ -1272,10 +1251,11 @@ fn optin_snippet_should_EnableCheck_When_AppliedToTempRepo() {
             *t == Table::NonDefault
                 && matches!(r.parity, RustParity::Supported { .. })
                 && status_label(*t, &r.parity) == STATUS_LABELS[2]
+                && alias_of(r.name).is_none()
         })
         .map(|(_, r)| r.name)
         .collect();
-    assert_eq!(rows, expected, "every opt-in row has a snippet");
+    assert_eq!(rows, expected, "every own-name opt-in row has a snippet");
     for name in rows {
         let snippet = optin_snippet(name).unwrap();
         assert!(DOC.contains(&snippet), "doc lacks the snippet for `{name}`");

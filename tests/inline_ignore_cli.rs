@@ -17,8 +17,13 @@ fn temp_dir(name: &str) -> TestDir {
         .status()
         .unwrap();
     assert!(status.success());
+    // `flag-argument` is opt-in for Go; these fixtures rely on it.
+    std::fs::create_dir_all(dir.join(".kibitzer")).unwrap();
+    std::fs::write(dir.join(".kibitzer/inspect.json"), ENABLE_FLAG_ARGUMENT).unwrap();
     dir
 }
+
+const ENABLE_FLAG_ARGUMENT: &str = r#"{"checks": [{"name": "syntax-rules-go", "checker": "syntax-rules", "severity": "advisory", "scope": ["**/*.go"], "options": {"enable_rules": ["flag-argument"]}}]}"#;
 
 fn kibitzer_run(dir: &std::path::Path) -> Output {
     Command::new(env!("CARGO_BIN_EXE_kibitzer"))
@@ -303,14 +308,19 @@ fn kibitzer_run_should_NotCallMarkdownIgnoreUnused_When_ItSuppressesBrokenLink()
 fn kibitzer_check_native_should_BypassInlineIgnores_When_RunDirectly() {
     let dir = temp_dir("check-native");
     let file = dir.join("main.go");
-    std::fs::write(&file, COVERED_GO).unwrap();
+    // `check native` takes no config, and `flag-argument` is opt-in for Go: use a default-on rule.
+    std::fs::write(
+        &file,
+        "package main\n\n// kibitzer:ignore long-parameter-list -- legacy api pinned\nfunc f(a, b, c, d, e, g, h int) {\n}\n",
+    )
+    .unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_kibitzer"))
         .args(["check", "native", "syntax-rules"])
         .arg(&file)
         .output()
         .unwrap();
     let stdout = String::from_utf8(out.stdout).unwrap();
-    assert!(stdout.contains("[flag-argument]"), "{stdout}");
+    assert!(stdout.contains("[long-parameter-list]"), "{stdout}");
     assert!(!out.status.success());
     let _ = std::fs::remove_dir_all(&dir);
 }

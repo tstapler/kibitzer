@@ -1,0 +1,9 @@
+{
+  "checker": "java-lost-exception-cause",
+  "mode": "native",
+  "target": "UserImporter.java",
+  "smell": "Lost Exception Cause",
+  "expect": "fire",
+  "severity": "blatant",
+  "why": "new exception thrown inside catch carries only a message and drops the caught exception as cause."
+}

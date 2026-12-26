@@ -45,7 +45,7 @@ impl Checker for ErrorContextChecker {
         let src = ctx.source.as_bytes();
         let root = tree.root_node();
 
-        if !has_wrapping_convention(root) {
+        if !has_wrapping_convention(root, src) {
             return Ok(Vec::new());
         }
 
@@ -59,36 +59,86 @@ inventory::submit! {
     crate::checker::CheckerFactory(|| vec![Box::new(ErrorContextChecker)])
 }
 
-/// True if `throw new X(...)` is called anywhere in the file with both a string
-/// literal and an identifier among its constructor arguments — the signal that this
-/// codebase wraps a caught exception with a message on purpose.
-fn has_wrapping_convention(node: Node) -> bool {
-    if JavaKind::of(node) == JavaKind::ThrowStatement
-        && let Some(expr) = node.named_child(0)
-        && JavaKind::of(expr) == JavaKind::ObjectCreationExpression
-        && let Some(args) = expr.child_by_field_name("arguments")
-    {
-        let mut cursor = args.walk();
-        let mut has_message = false;
-        let mut has_cause = false;
-        for arg in args.named_children(&mut cursor) {
-            match JavaKind::of(arg) {
-                JavaKind::StringLiteral => has_message = true,
-                JavaKind::Identifier => has_cause = true,
-                _ => {}
-            }
-        }
-        if has_message && has_cause {
-            return true;
-        }
+/// True if a `catch (.. e)` body anywhere in the file throws `new XException(<message>, .., e)`:
+/// an exception type, a string message (literal, concatenation with a literal, or
+/// `String.format(..)`), and the catch's own variable as the cause. That is the signal that
+/// this codebase wraps a caught exception with a message on purpose. A throw outside a catch,
+/// or one whose identifier argument is not the caught variable (`throw new X(key.name(), value)`,
+/// `new ConfigException(name, value, "Duplicate alias")`), does not count.
+fn has_wrapping_convention(node: Node, src: &[u8]) -> bool {
+    let mut found = false;
+    crate::tree_walk::walk_preorder(node, &mut |n| {
+        found = found || is_wrapping_throw(n, src);
+        !found
+    });
+    found
+}
+
+fn is_wrapping_throw(node: Node, src: &[u8]) -> bool {
+    if JavaKind::of(node) != JavaKind::ThrowStatement {
+        return false;
     }
-    let mut cursor = node.walk();
-    node.children(&mut cursor).any(has_wrapping_convention)
+    let Some(expr) = node.named_child(0) else {
+        return false;
+    };
+    if JavaKind::of(expr) != JavaKind::ObjectCreationExpression
+        || !expr
+            .child_by_field_name("type")
+            .and_then(|t| t.utf8_text(src).ok())
+            .is_some_and(|t| t.ends_with("Exception") || t.ends_with("Error"))
+    {
+        return false;
+    }
+    let Some(args) = expr.child_by_field_name("arguments") else {
+        return false;
+    };
+    let Some(caught) = enclosing_catch_name(node, src) else {
+        return false;
+    };
+    let mut cursor = args.walk();
+    let args: Vec<Node> = args.named_children(&mut cursor).collect();
+    args.iter().any(|a| is_message(*a, src))
+        && args
+            .iter()
+            .any(|a| JavaKind::of(*a) == JavaKind::Identifier && a.utf8_text(src) == Ok(caught))
+}
+
+fn enclosing_catch_name<'a>(node: Node, src: &'a [u8]) -> Option<&'a str> {
+    let mut current = node;
+    while let Some(parent) = current.parent() {
+        if JavaKind::of(parent) == JavaKind::CatchClause {
+            return parent
+                .named_child(0)
+                .and_then(|param| param.child_by_field_name("name"))
+                .and_then(|name| name.utf8_text(src).ok());
+        }
+        current = parent;
+    }
+    None
+}
+
+/// A string literal, a concatenation containing one, or a `format`/`formatted` call.
+fn is_message(arg: Node, src: &[u8]) -> bool {
+    match JavaKind::of(arg) {
+        JavaKind::StringLiteral => true,
+        JavaKind::BinaryExpression => {
+            let mut cursor = arg.walk();
+            arg.named_children(&mut cursor).any(|c| is_message(c, src))
+        }
+        JavaKind::MethodInvocation => arg
+            .child_by_field_name("name")
+            .and_then(|n| n.utf8_text(src).ok())
+            .is_some_and(|n| n == "format" || n == "formatted"),
+        _ => false,
+    }
 }
 
 fn collect_bare_rethrows(node: Node, src: &[u8], findings: &mut Vec<Finding>) {
     crate::tree_walk::walk_preorder(node, &mut |n| {
-        if JavaKind::of(n) == JavaKind::CatchClause && is_bare_rethrow(n, src) {
+        if JavaKind::of(n) == JavaKind::CatchClause
+            && is_bare_rethrow(n, src)
+            && !has_later_catch(n)
+        {
             findings.push(Finding {
                 line: n.start_position().row + 1,
                 message: "rethrows the caught exception unwrapped despite this file's \
@@ -98,6 +148,31 @@ fn collect_bare_rethrows(node: Node, src: &[u8], findings: &mut Vec<Finding>) {
         }
         true
     });
+}
+
+/// True if a later `catch` of the same `try` has a body that is not completely empty. A thrown
+/// exception is not caught by its sibling catches, so `catch (Narrow e) { throw e; }
+/// catch (Exception e) { throw new W(.., e); }` (or `{ logger.error(..); }`, or `{ // ignore
+/// it }`) is the idiom for keeping `Narrow` out of a catch-all below it, not a bare rethrow
+/// that forgot to add context. A comment-only later catch states that it swallows on purpose,
+/// so it counts. Only a bare `catch (Exception e) { }` leaves the rethrow unexplained.
+/// Measured: `apache/cassandra` (`DatabaseDescriptor`, `AsyncProfilerService` twice) and
+/// `apache/kafka` (`ConnectorConfig.java:657`) have this idiom with a log or comment.
+fn has_later_catch(catch_clause: Node) -> bool {
+    let mut sibling = catch_clause.next_named_sibling();
+    while let Some(next) = sibling {
+        if JavaKind::of(next) == JavaKind::CatchClause && has_content(next) {
+            return true;
+        }
+        sibling = next.next_named_sibling();
+    }
+    false
+}
+
+fn has_content(catch_clause: Node) -> bool {
+    catch_clause
+        .child_by_field_name("body")
+        .is_some_and(|body| body.named_child_count() > 0)
 }
 
 /// Matches exactly `catch (X <name>) { throw <name>; }` — a catch body whose only
@@ -160,6 +235,25 @@ mod tests {
     }
 
     #[test]
+    fn a_wrapping_throw_with_a_different_catch_variable_name_counts() {
+        let src = "class Foo { void f() { try { a(); } catch (IOException cause) { throw new RuntimeException(\"read failed\", cause); } } void g() { try { a(); } catch (IOException e) { throw e; } } }";
+        assert_eq!(check_source(src).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn concatenated_or_formatted_message_counts_as_a_wrapping_convention() {
+        for wrap in [
+            "throw new RuntimeException(\"read \" + path, e);",
+            "throw new RuntimeException(String.format(\"read %s\", path), e);",
+        ] {
+            let src = format!(
+                "class Foo {{ void f() {{ try {{ a(); }} catch (IOException e) {{ {wrap} }} }} void g() {{ try {{ a(); }} catch (IOException e) {{ throw e; }} }} }}"
+            );
+            assert_eq!(check_source(&src).unwrap().len(), 1, "{wrap}");
+        }
+    }
+
+    #[test]
     fn does_not_flag_when_no_wrapping_convention_in_file() {
         let src =
             "class Foo { void g() { try { doThing(); } catch (IOException e) { throw e; } } }";
@@ -203,6 +297,75 @@ mod tests {
         );
         let findings = check_source(&src).unwrap();
         assert!(findings.is_empty());
+    }
+
+    #[test]
+    fn does_not_flag_rethrow_that_precedes_a_wrapping_catch() {
+        let src = format!(
+            "class Foo {{ {WRAPPING_CONVENTION} void g() {{ try {{ a(); }} catch (IOException e) {{ throw e; }} catch (Exception e) {{ throw new RuntimeException(\"g failed\", e); }} }} }}"
+        );
+        assert!(check_source(&src).unwrap().is_empty());
+    }
+
+    #[test]
+    fn does_not_flag_rethrow_that_precedes_a_comment_only_catch_all() {
+        let src = format!(
+            "class Foo {{ {WRAPPING_CONVENTION} void g() {{ try {{ a(); }} catch (VersionedPluginLoadingException e) {{ throw e; }} catch (Exception e) {{ // ignore and use the default\n }} }} }}"
+        );
+        assert!(check_source(&src).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_throw_that_only_looks_like_wrapping_is_not_a_convention() {
+        for throw in [
+            "throw new ConfigException(name, value, \"Duplicate alias provided.\");",
+            "throw new RuntimeException(key.name(), value);",
+            "throw new RuntimeException(\"failed\", other);",
+            "throw new Widget(\"failed\", e);",
+        ] {
+            let src = format!(
+                "class Foo {{ void f() {{ try {{ a(); }} catch (IOException e) {{ {throw} }} }} void h() {{ if (x) {{ {throw} }} }} void g() {{ try {{ a(); }} catch (IOException e) {{ throw e; }} }} }}"
+            );
+            assert!(check_source(&src).unwrap().is_empty(), "{throw}");
+        }
+    }
+
+    #[test]
+    fn a_throw_outside_a_catch_is_not_a_convention() {
+        let src = "class Foo { void f(Exception e) { throw new RuntimeException(\"failed\", e); } void g() { try { a(); } catch (IOException e) { throw e; } } }";
+        assert!(check_source(src).unwrap().is_empty());
+    }
+
+    #[test]
+    fn does_not_flag_rethrow_that_precedes_a_logging_catch_all() {
+        let src = format!(
+            "class Foo {{ {WRAPPING_CONVENTION} void g() {{ try {{ a(); }} catch (IOException e) {{ throw e; }} catch (Throwable t) {{ logger.error(\"failed\", t); }} }} }}"
+        );
+        assert!(check_source(&src).unwrap().is_empty());
+    }
+
+    #[test]
+    fn does_not_flag_multi_catch_rethrow_that_precedes_another_catch() {
+        let src = format!(
+            "class Foo {{ {WRAPPING_CONVENTION} void g() {{ try {{ a(); }} catch (IOException | SQLException e) {{ throw e; }} catch (Throwable t) {{ throw new RuntimeException(\"g failed\", t); }} }} }}"
+        );
+        assert!(check_source(&src).unwrap().is_empty());
+    }
+
+    #[test]
+    fn flags_bare_rethrow_when_the_later_catch_is_completely_empty() {
+        let src = format!(
+            "class Foo {{ {WRAPPING_CONVENTION} void g() {{ try {{ a(); }} catch (IOException e) {{ throw e; }} catch (Throwable t) {{ }} }} }}"
+        );
+        assert_eq!(check_source(&src).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn flags_bare_rethrow_in_the_last_catch_even_after_another_catch() {
+        let src = format!(
+            "class Foo {{ {WRAPPING_CONVENTION} void g() {{ try {{ a(); }} catch (IOException e) {{ log(e); }} catch (SQLException e) {{ throw e; }} }} }}"
+        );
+        assert_eq!(check_source(&src).unwrap().len(), 1);
     }
 
     #[test]

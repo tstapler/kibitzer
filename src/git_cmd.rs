@@ -11,10 +11,11 @@ use std::time::{Duration, Instant};
 /// Longest a baseline `git` call may run before the caller falls back to "no baseline".
 pub(crate) const BASELINE_TIMEOUT: Duration = Duration::from_secs(2);
 
-/// Variables that redirect which repository, index or object store `git` reads. A hook or daemon
-/// launched from inside another `git` command inherits them, and they would point the baseline at
-/// the wrong repo.
-const REPO_REDIRECTING_ENV: [&str; 9] = [
+/// Variables that redirect which repository, index or object store `git` reads, or that change how
+/// a pathspec is read (`GIT_LITERAL_PATHSPECS` turns `'*.go'` into a literal name). A hook or
+/// daemon launched from inside another `git` command inherits them, and they would point the
+/// baseline at the wrong repo or make a listing silently match nothing.
+const REPO_REDIRECTING_ENV: [&str; 14] = [
     "GIT_DIR",
     "GIT_WORK_TREE",
     "GIT_INDEX_FILE",
@@ -24,14 +25,29 @@ const REPO_REDIRECTING_ENV: [&str; 9] = [
     "GIT_NAMESPACE",
     "GIT_CEILING_DIRECTORIES",
     "GIT_PREFIX",
+    "GIT_LITERAL_PATHSPECS",
+    "GIT_GLOB_PATHSPECS",
+    "GIT_NOGLOB_PATHSPECS",
+    "GIT_ICASE_PATHSPECS",
+    "GIT_PAGER_IN_USE",
 ];
 
 /// `git` run in `repo_root` with the repo-redirecting environment removed and the repo's
 /// filesystem monitor disabled (a hostile checkout's config must not run code for a read).
 pub(crate) fn git_command(repo_root: &Path) -> Command {
     let mut cmd = Command::new("git");
-    cmd.args(["-c", "core.fsmonitor=false"])
-        .current_dir(repo_root);
+    // Colour would wrap `-z` paths in escape codes (`color.ui=always`, `color.grep=always`).
+    cmd.args([
+        "-c",
+        "core.fsmonitor=false",
+        "-c",
+        "color.ui=false",
+        "-c",
+        "color.grep=false",
+        "-c",
+        "color.diff=false",
+    ])
+    .current_dir(repo_root);
     for var in REPO_REDIRECTING_ENV {
         cmd.env_remove(var);
     }
@@ -183,6 +199,26 @@ mod tests {
                 .get_envs()
                 .any(|(k, v)| k == std::ffi::OsStr::new(var) && v.is_none());
             assert!(removed, "{var} is not removed");
+        }
+    }
+
+    #[test]
+    fn git_command_should_DropPathspecModeEnv_When_ParentSetsIt() {
+        let cmd = git_command(Path::new("."));
+        for var in [
+            "GIT_LITERAL_PATHSPECS",
+            "GIT_GLOB_PATHSPECS",
+            "GIT_NOGLOB_PATHSPECS",
+            "GIT_ICASE_PATHSPECS",
+            "GIT_PAGER_IN_USE",
+            "GIT_DIR",
+            "GIT_WORK_TREE",
+        ] {
+            assert!(
+                cmd.get_envs()
+                    .any(|(k, v)| k == std::ffi::OsStr::new(var) && v.is_none()),
+                "{var} is not removed"
+            );
         }
     }
 

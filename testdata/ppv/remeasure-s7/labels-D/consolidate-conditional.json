@@ -1,0 +1,242 @@
+[
+ {
+  "id": "consolidate-conditional-001",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "field-by-field Equal chain; separate != guards are idiomatic"
+ },
+ {
+  "id": "consolidate-conditional-002",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "nil guards for distinct conditions; clear as written"
+ },
+ {
+  "id": "consolidate-conditional-003",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "three field-inequality guards in comparer"
+ },
+ {
+  "id": "consolidate-conditional-004",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "nil guard and visited-set guard serve different purposes"
+ },
+ {
+  "id": "consolidate-conditional-005",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "!ok then nil check on type-assertion result; idiomatic and cheap"
+ },
+ {
+  "id": "consolidate-conditional-006",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "both guards return nil, nil to mean logging disabled; one condition reads fine"
+ },
+ {
+  "id": "consolidate-conditional-007",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "Atoi error and port range both invalid address; combine in one check"
+ },
+ {
+  "id": "consolidate-conditional-008",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "two guards returning ErrAuthFailed, same error for no user or no password"
+ },
+ {
+  "id": "consolidate-conditional-009",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "field-by-field Equal chain; separate != guards are idiomatic"
+ },
+ {
+  "id": "consolidate-conditional-010",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "field-by-field Equal chain; separate != guards are idiomatic"
+ },
+ {
+  "id": "consolidate-conditional-011",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "field-by-field Equal chain; separate != guards are idiomatic"
+ },
+ {
+  "id": "consolidate-conditional-012",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "nil guard then field compare in Equal"
+ },
+ {
+  "id": "consolidate-conditional-013",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "AST inspect visitor guards, idiomatic filter"
+ },
+ {
+  "id": "consolidate-conditional-014",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "field-by-field Equal chain; separate != guards are idiomatic"
+ },
+ {
+  "id": "consolidate-conditional-015",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "field-by-field Equal chain; separate != guards are idiomatic"
+ },
+ {
+  "id": "consolidate-conditional-016",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "nil-pair guards before key compare; conditions distinct and clearer separate"
+ },
+ {
+  "id": "consolidate-conditional-017",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test polling closure with distinct steps"
+ },
+ {
+  "id": "consolidate-conditional-018",
+  "match": "no",
+  "actionable": "na",
+  "reason": "named results: first guard returns non-nil err, second returns nil err, so values differ"
+ },
+ {
+  "id": "consolidate-conditional-019",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "three match cases returning true in a loop, one || condition"
+ },
+ {
+  "id": "consolidate-conditional-020",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "nil-pair guards before key compare; conditions distinct and clearer separate"
+ },
+ {
+  "id": "consolidate-conditional-021",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "field-by-field Equal chain; separate != guards are idiomatic"
+ },
+ {
+  "id": "consolidate-conditional-022",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "two reasons to return true, easily one condition"
+ },
+ {
+  "id": "consolidate-conditional-023",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "field-by-field Equal chain; separate != guards are idiomatic"
+ },
+ {
+  "id": "consolidate-conditional-024",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "distinct optimistic-concurrency checks; separate reads clearer"
+ },
+ {
+  "id": "consolidate-conditional-025",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test helper, different checks"
+ },
+ {
+  "id": "consolidate-conditional-026",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "!ok and nil list both return false"
+ },
+ {
+  "id": "consolidate-conditional-027",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "identical error for missing key or nil RSAKey"
+ },
+ {
+  "id": "consolidate-conditional-028",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "field-by-field Equal chain; separate != guards are idiomatic"
+ },
+ {
+  "id": "consolidate-conditional-029",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "field-by-field Equal chain; separate != guards are idiomatic"
+ },
+ {
+  "id": "consolidate-conditional-030",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "APIVersion or Kind empty, preceded by comment explaining both"
+ },
+ {
+  "id": "consolidate-conditional-031",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "distinct range conditions with different meaning"
+ },
+ {
+  "id": "consolidate-conditional-032",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "guards for distinct state conditions"
+ },
+ {
+  "id": "consolidate-conditional-033",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "MIME match cases each distinct and readable"
+ },
+ {
+  "id": "consolidate-conditional-034",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "loop-body checks of different fields in tool code"
+ },
+ {
+  "id": "consolidate-conditional-035",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "distinct optimistic-concurrency checks; separate reads clearer"
+ },
+ {
+  "id": "consolidate-conditional-036",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "nil-pair guards before key compare; conditions distinct and clearer separate"
+ },
+ {
+  "id": "consolidate-conditional-037",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "APIVersion or Kind empty, preceded by comment explaining both"
+ },
+ {
+  "id": "consolidate-conditional-038",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "empty header and nil map both false, combine"
+ },
+ {
+  "id": "consolidate-conditional-039",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "field-by-field Equal chain; separate != guards are idiomatic"
+ },
+ {
+  "id": "consolidate-conditional-040",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "field-by-field Equal chain; separate != guards are idiomatic"
+ }
+]

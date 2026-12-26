@@ -1,0 +1,242 @@
+[
+ {
+  "id": "consolidate-conditional-001",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "Two independent nil/flag guard clauses; idiomatic early returns"
+ },
+ {
+  "id": "consolidate-conditional-002",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "Type-assert and Tok guards read clearly as separate early exits"
+ },
+ {
+  "id": "consolidate-conditional-003",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "Field-by-field Equals guards; idiomatic"
+ },
+ {
+  "id": "consolidate-conditional-004",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "Long field-by-field Equal chain; separate guards are the readable form"
+ },
+ {
+  "id": "consolidate-conditional-005",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "Two distinct mismatch checks in a loop; fine as is"
+ },
+ {
+  "id": "consolidate-conditional-006",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "Missing-key and value-mismatch checks are distinct steps"
+ },
+ {
+  "id": "consolidate-conditional-007",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "Kind and Name mismatch are separate concepts"
+ },
+ {
+  "id": "consolidate-conditional-008",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "err and not-changed returns have different meaning (defer reads err)"
+ },
+ {
+  "id": "consolidate-conditional-009",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "Missing fingerprint vs watermark violation are separate reasons"
+ },
+ {
+  "id": "consolidate-conditional-010",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "Type-assert guard then name check inside a long guard ladder"
+ },
+ {
+  "id": "consolidate-conditional-011",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "Second nil-check makes the first redundant; both return false and merge cleanly"
+ },
+ {
+  "id": "consolidate-conditional-012",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "Field-by-field Equals guards; idiomatic"
+ },
+ {
+  "id": "consolidate-conditional-013",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "Nil/type guard ladder; idiomatic"
+ },
+ {
+  "id": "consolidate-conditional-014",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "Distinct not-ok and zero-create-time guards"
+ },
+ {
+  "id": "consolidate-conditional-015",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "Merging nil-mismatch with key compare would be less readable"
+ },
+ {
+  "id": "consolidate-conditional-016",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "Equality ladder; idiomatic"
+ },
+ {
+  "id": "consolidate-conditional-017",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "Progressive nil/policy/family guards"
+ },
+ {
+  "id": "consolidate-conditional-018",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "Two boolean conditions returning true collapse into one readable expression"
+ },
+ {
+  "id": "consolidate-conditional-019",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "Nil-chain guards before indexing; idiomatic"
+ },
+ {
+  "id": "consolidate-conditional-020",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "Three feature/nil/wildcard guards with distinct meaning"
+ },
+ {
+  "id": "consolidate-conditional-021",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "Early-exit ladder with several statements; guards distinct"
+ },
+ {
+  "id": "consolidate-conditional-022",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "Closure ends with if-true/if-true/return false; trivially a single boolean return"
+ },
+ {
+  "id": "consolidate-conditional-023",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "Two mismatch checks then return false collapse to one return expression"
+ },
+ {
+  "id": "consolidate-conditional-024",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "Missing-key and value mismatch in a loop; idiomatic"
+ },
+ {
+  "id": "consolidate-conditional-025",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "Three accept-matching conditions returning true fold into one return"
+ },
+ {
+  "id": "consolidate-conditional-026",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "Commented distinct reasons inside a loop"
+ },
+ {
+  "id": "consolidate-conditional-027",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "Per-field emptiness checks read clearly one by one"
+ },
+ {
+  "id": "consolidate-conditional-028",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "Skip-cleanup guards with distinct reasons"
+ },
+ {
+  "id": "consolidate-conditional-029",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "Error guard then policy guard; idiomatic"
+ },
+ {
+  "id": "consolidate-conditional-030",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "Commented skip guards; fine"
+ },
+ {
+  "id": "consolidate-conditional-031",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "Two disable conditions returning false merge into return !(a||b)"
+ },
+ {
+  "id": "consolidate-conditional-032",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "Equality ladder inside nested loop; fine"
+ },
+ {
+  "id": "consolidate-conditional-033",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "Unknown-user and no-password both fail auth but are separate cases"
+ },
+ {
+  "id": "consolidate-conditional-034",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "Early-exit filters with distinct meaning"
+ },
+ {
+  "id": "consolidate-conditional-035",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "Equals guard ladder; idiomatic"
+ },
+ {
+  "id": "consolidate-conditional-036",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "Skip conditions with different semantics"
+ },
+ {
+  "id": "consolidate-conditional-037",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "Equals guard ladder; idiomatic"
+ },
+ {
+  "id": "consolidate-conditional-038",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "Duplicate of finding 30 pattern; fine as is"
+ },
+ {
+  "id": "consolidate-conditional-039",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "Error and nil-result returns; idiomatic"
+ },
+ {
+  "id": "consolidate-conditional-040",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "Nil guard then all-unset guard; clear separate cases"
+ }
+]

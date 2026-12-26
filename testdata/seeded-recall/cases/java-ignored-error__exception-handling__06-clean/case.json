@@ -1,0 +1,9 @@
+{
+  "checker": "java-ignored-error",
+  "mode": "native",
+  "target": "ResourceLoader.java",
+  "smell": "Empty Catch Block",
+  "expect": "quiet",
+  "twin_of": "java-ignored-error__exception-handling__06",
+  "why": "catch block handles, logs or rethrows the exception."
+}

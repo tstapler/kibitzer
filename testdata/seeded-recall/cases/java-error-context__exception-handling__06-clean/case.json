@@ -1,0 +1,9 @@
+{
+  "checker": "java-error-context",
+  "mode": "native",
+  "target": "InventoryService.java",
+  "smell": "Preserve Exception Context",
+  "expect": "quiet",
+  "twin_of": "java-error-context__exception-handling__06",
+  "why": "rethrow wraps the exception with a message and the original cause."
+}

@@ -226,12 +226,14 @@ pub(crate) struct GodClassLimits {
     pub min_methods: usize,
 }
 
-/// Struct name to its fields, for names declared once in the repo: an ambiguous name is
-/// never counted as foreign data.
+/// Struct name to its fields, for names declared once among the repo's Rust structs: an
+/// ambiguous name is never counted as foreign data. Go structs are not Rust types.
 pub(crate) fn fields_by_type(model: &ArchModel) -> HashMap<&str, &BTreeSet<String>> {
     let mut named: HashMap<&str, Option<&BTreeSet<String>>> = HashMap::new();
-    for (id, fields) in &model.struct_field_names {
-        let name = id.rsplit_once("::").map_or(id.as_str(), |(_, n)| n);
+    // A tuple struct is no foreign data (reads are by field name) and, as in bevy's benches'
+    // `Transform(Mat4)`, must not make a same-named struct ambiguous.
+    for (id, fields) in rust_structs(model).filter(|(_, f)| !is_positional(f)) {
+        let name = id.rsplit_once("::").map_or(id, |(_, n)| n);
         named
             .entry(name)
             .and_modify(|v| *v = None)
@@ -241,6 +243,22 @@ pub(crate) fn fields_by_type(model: &ArchModel) -> HashMap<&str, &BTreeSet<Strin
         .into_iter()
         .filter_map(|(k, v)| Some((k, v?)))
         .collect()
+}
+
+fn is_positional(fields: &BTreeSet<String>) -> bool {
+    fields.iter().all(|f| f.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// `"{package}::{Type}"` ids with their fields, for the structs declared in Rust packages.
+fn rust_structs(model: &ArchModel) -> impl Iterator<Item = (&str, &BTreeSet<String>)> {
+    model.struct_field_names.iter().filter_map(|(id, fields)| {
+        let (package, _) = id.rsplit_once("::")?;
+        let pkg = model.packages.get(package)?;
+        pkg.files
+            .iter()
+            .any(|f| f.extension().is_some_and(|e| e == "rs"))
+            .then_some((id.as_str(), fields))
+    })
 }
 
 /// An associated function (no `self`) is not a method. A file that cannot be re-read keeps it.
@@ -282,14 +300,51 @@ fn wmc_and_atfd(
     (wmc, foreign.len())
 }
 
+/// The id of the struct that `type_name`'s inherent impl in `pkg` is for, when it has state.
+/// An enum or unit struct has no state for TCC to measure (0.00 by construction), so it must
+/// not reach the cohesion gate. The id is package-qualified: a stateful `G` elsewhere does
+/// not make this `G` stateful. An `impl` in another module than its struct resolves to the
+/// only Rust struct of that name, unless this module declares a type of that name itself.
+fn stateful_type_id<'a>(
+    pkg: &PackageNode,
+    type_name: &str,
+    structs: &[(&'a str, &'a BTreeSet<String>)],
+) -> Option<&'a str> {
+    let own = format!("{}::{type_name}", pkg.path);
+    let found = structs.iter().find(|(id, _)| *id == own);
+    let found = match found {
+        Some(found) => Some(found),
+        None if declares_type(pkg, type_name) => None,
+        None => {
+            let mut same_name = structs
+                .iter()
+                .filter(|(id, _)| id.rsplit_once("::").is_some_and(|(_, n)| n == type_name));
+            same_name.next().filter(|_| same_name.next().is_none())
+        }
+    };
+    found
+        .filter(|(_, fields)| !fields.is_empty())
+        .map(|(id, _)| *id)
+}
+
+fn declares_type(pkg: &PackageNode, type_name: &str) -> bool {
+    pkg.symbols
+        .iter()
+        .any(|s| s.kind == SymbolKind::Type && s.name == type_name)
+}
+
 pub(crate) fn god_class(model: &ArchModel, limits: &GodClassLimits) -> Vec<ArchFinding> {
     let fields_by_type = fields_by_type(model);
     let accesses = accesses_by_method(model);
+    let structs: Vec<_> = rust_structs(model).collect();
     let mut files = Files::default();
     let mut messages = MessageBuilder::default();
     let mut findings = Vec::new();
     for pkg in model.packages.values() {
         for (type_name, mut methods) in inherent_methods(model, pkg) {
+            if stateful_type_id(pkg, type_name, &structs).is_none() {
+                continue;
+            }
             methods.sort_by_key(|m| (&m.file, m.line));
             methods.dedup_by(|a, b| a.id == b.id);
             if methods.len() < limits.min_methods {
@@ -360,6 +415,233 @@ mod tests {
         format!("{other}pub struct G {{ a: u8, b: u8, c: u8, d: u8 }}\nimpl G {{\n{methods}}}\n")
     }
 
+    /// `G` with four heavy methods over `fields`, each reading a different one of `own`.
+    fn god_impl(decl: &str, generics: &str, own: [&str; 4]) -> String {
+        let other = "pub struct Other { pub a: u8, pub b: u8, pub c: u8, pub d: u8, pub e: u8, pub f: u8 }\n";
+        let branches = "if o.a > 0 {} ".repeat(12);
+        let methods: String = own
+            .iter()
+            .enumerate()
+            .map(|(i, f)| {
+                format!("    pub fn m{i}(&self, o: &Other) -> u8 {{ {branches}self.{f} + o.a + o.b + o.c + o.d + o.e + o.f }}\n")
+            })
+            .collect();
+        format!("{other}{decl}\nimpl{generics} G{generics} {{\n{methods}}}\n")
+    }
+
+    fn run_files(files: &[(&str, &str)]) -> Vec<ArchFinding> {
+        TempRepo::new("rust-cohesion-files", files)
+            .run_registry_entry("god-class", &ArchitectureConfig::default())
+            .expect("check runs")
+    }
+
+    #[test]
+    fn god_class_rust_fires_for_a_tuple_struct() {
+        let src = god_impl("pub struct G(u8, u8, u8, u8);", "", ["0", "1", "2", "3"]);
+        let found = run("god-class", &src);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(
+            found[0].message.contains("TCC 0.00"),
+            "{}",
+            found[0].message
+        );
+    }
+
+    #[test]
+    fn god_class_rust_fires_for_a_generic_tuple_struct_with_visibility_and_attrs() {
+        let src = god_impl(
+            "pub struct G<T>(T, pub u8, #[allow(dead_code)] u8, pub(crate) u8);",
+            "<T>",
+            ["0", "1", "2", "3"],
+        );
+        assert_eq!(run("god-class", &src).len(), 1);
+    }
+
+    #[test]
+    fn god_class_rust_uses_tuple_field_reads_for_cohesion() {
+        let src = god_impl("pub struct G(u8, u8, u8, u8);", "", ["0", "0", "0", "0"]);
+        assert!(
+            run("god-class", &src).is_empty(),
+            "every method shares self.0"
+        );
+    }
+
+    #[test]
+    fn god_class_rust_is_silent_for_a_unit_struct() {
+        let src = god_impl("pub struct G;", "", ["0", "0", "0", "0"]).replace("self.0 +", "0 +");
+        assert!(run("god-class", &src).is_empty());
+    }
+
+    fn same_name_stateful_elsewhere(layout: [(&str, &str); 2]) -> Vec<ArchFinding> {
+        let unit = god_impl("pub struct G;", "", ["0", "0", "0", "0"]).replace("self.0 +", "0 +");
+        let state = "pub struct G { pub x: u8, pub y: u8 }\n";
+        run_files(&[
+            ("Cargo.toml", "[workspace]\nmembers = [\"a\", \"b\"]\n"),
+            ("a/Cargo.toml", "[package]\nname = \"a\"\n"),
+            ("b/Cargo.toml", "[package]\nname = \"b\"\n"),
+            (layout[0].0, &unit),
+            (layout[1].0, state),
+        ])
+    }
+
+    #[test]
+    fn god_class_rust_does_not_borrow_state_from_a_same_named_type_in_another_crate() {
+        let found = same_name_stateful_elsewhere([("a/src/lib.rs", ""), ("b/src/lib.rs", "")]);
+        assert!(found.is_empty(), "{found:?}");
+    }
+
+    #[test]
+    fn god_class_rust_does_not_borrow_state_from_a_same_named_type_in_another_module() {
+        let unit = god_impl("pub struct G;", "", ["0", "0", "0", "0"]).replace("self.0 +", "0 +");
+        let found = run_files(&[
+            ("Cargo.toml", "[package]\nname = \"app\"\n"),
+            ("src/lib.rs", "pub mod a;\npub mod b;\n"),
+            ("src/a/mod.rs", &unit),
+            ("src/b/mod.rs", "pub struct G { pub x: u8 }\n"),
+        ]);
+        assert!(found.is_empty(), "{found:?}");
+    }
+
+    #[test]
+    fn god_class_rust_still_fires_for_the_stateful_one_of_two_same_named_types() {
+        let heavy = god_impl(
+            "pub struct G { a: u8, b: u8, c: u8, d: u8 }",
+            "",
+            ["a", "b", "c", "d"],
+        );
+        let found = run_files(&[
+            ("Cargo.toml", "[package]\nname = \"app\"\n"),
+            ("src/lib.rs", "pub mod a;\npub mod b;\n"),
+            ("src/a/mod.rs", &heavy),
+            ("src/b/mod.rs", "pub enum G { A }\n"),
+        ]);
+        assert_eq!(found.len(), 1, "{found:?}");
+    }
+
+    #[test]
+    fn god_class_rust_foreign_struct_stays_unambiguous_next_to_a_same_named_tuple_struct() {
+        let found = run_files(&[
+            ("Cargo.toml", "[package]\nname = \"app\"\n"),
+            ("src/lib.rs", &format!("pub mod bench;\n{}", god_source())),
+            ("src/bench.rs", "pub struct Other(pub u8);\n"),
+        ]);
+        assert_eq!(found.len(), 1, "{found:?}");
+    }
+
+    #[test]
+    fn god_class_rust_finding_survives_a_same_named_go_struct() {
+        let go = "package p\n\ntype Other struct{ X int }\n";
+        let found = run_files(&[
+            ("go.mod", "module example.com/m\n\ngo 1.22\n"),
+            ("p/p.go", go),
+            ("Cargo.toml", "[package]\nname = \"app\"\n"),
+            ("src/lib.rs", &god_source()),
+        ]);
+        assert_eq!(found.len(), 1, "{found:?}");
+    }
+
+    #[test]
+    fn god_class_go_arm_findings_are_anchored_to_a_go_file() {
+        let found = run_files(&[
+            ("go.mod", "module example.com/m\n\ngo 1.22\n"),
+            ("p/p.go", &go_god_source()),
+        ]);
+        assert_eq!(found.len(), 1, "{found:?}");
+        let file = found[0].file.as_ref().expect("anchored");
+        assert!(file.extension().is_some_and(|e| e == "go"), "{file:?}");
+    }
+
+    #[test]
+    fn god_class_go_arm_anchors_to_the_first_method_line() {
+        let src = go_god_source();
+        let expected = src
+            .lines()
+            .position(|l| l.starts_with("func (g *G) Ma("))
+            .expect("Ma declared")
+            + 1;
+        let found = run_files(&[
+            ("go.mod", "module example.com/m\n\ngo 1.22\n"),
+            ("p/p.go", &src),
+        ]);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].line, Some(expected), "{found:?}");
+    }
+
+    #[test]
+    fn god_class_go_arm_anchors_to_the_first_file_then_line_when_methods_span_files() {
+        let method = |n: &str| {
+            let branches = "if o.A > 0 {\n}\n".repeat(12);
+            format!(
+                "func (g *G) M{n}(o *Other) int {{\n{branches}return g.{n} + o.A + o.B + o.C + o.D + o.E + o.F\n}}\n\n"
+            )
+        };
+        let early_in_z = format!("package p\n\n{}{}", method("a"), method("b"));
+        let late_in_a = format!(
+            "package p\n\ntype Other struct{{ A, B, C, D, E, F int }}\n\ntype G struct{{ a, b, c, d int }}\n{}{}{}",
+            "\n".repeat(40),
+            method("c"),
+            method("d")
+        );
+        let late_line = late_in_a
+            .lines()
+            .position(|l| l.starts_with("func (g *G) Mc("))
+            .unwrap()
+            + 1;
+        let found = run_files(&[
+            ("go.mod", "module example.com/m\n\ngo 1.22\n"),
+            ("p/z.go", &early_in_z),
+            ("p/a.go", &late_in_a),
+        ]);
+        assert_eq!(found.len(), 1, "{found:?}");
+        let file = found[0].file.as_ref().unwrap();
+        assert!(file.ends_with("p/a.go"), "{file:?}");
+        assert_eq!(found[0].line, Some(late_line), "{found:?}");
+    }
+
+    const G_FIELDS: &str = "pub struct G { a: u8, b: u8, c: u8, d: u8 }\n";
+
+    #[test]
+    fn god_class_rust_fires_for_an_impl_in_a_different_module_than_its_only_struct() {
+        let imp = god_impl("", "", ["a", "b", "c", "d"]);
+        let found = run_files(&[
+            ("Cargo.toml", "[package]\nname = \"app\"\n"),
+            ("src/lib.rs", "pub mod a;\npub mod b;\n"),
+            ("src/a/mod.rs", G_FIELDS),
+            ("src/b/mod.rs", &imp),
+        ]);
+        assert_eq!(found.len(), 1, "{found:?}");
+    }
+
+    #[test]
+    fn god_class_rust_stays_silent_when_two_structs_share_a_name_and_the_impl_is_in_a_third_module()
+    {
+        // Documented limitation: the impl cannot be attributed to either struct, so it is skipped.
+        let imp = god_impl("", "", ["a", "b", "c", "d"]);
+        let found = run_files(&[
+            ("Cargo.toml", "[package]\nname = \"app\"\n"),
+            ("src/lib.rs", "pub mod a;\npub mod b;\npub mod c;\n"),
+            ("src/a/mod.rs", G_FIELDS),
+            ("src/b/mod.rs", G_FIELDS),
+            ("src/c/mod.rs", &imp),
+        ]);
+        assert!(found.is_empty(), "{found:?}");
+    }
+
+    pub(crate) fn go_god_source() -> String {
+        let branches = "if o.A > 0 {\n}\n".repeat(12);
+        let methods: String = ["a", "b", "c", "d"]
+            .iter()
+            .map(|n| {
+                format!(
+                    "func (g *G) M{n}(o *Other) int {{\n{branches}return g.{n} + o.A + o.B + o.C + o.D + o.E + o.F\n}}\n\n"
+                )
+            })
+            .collect();
+        format!(
+            "package p\n\ntype Other struct{{ A, B, C, D, E, F int }}\n\ntype G struct{{ a, b, c, d int }}\n\n{methods}"
+        )
+    }
+
     #[test]
     fn god_class_rust_fires_when_all_three_metrics_cross() {
         let found = run("god-class", &god_source());
@@ -370,6 +652,27 @@ mod tests {
             found[0].message
         );
         assert!(found[0].message.contains("ATFD 6 > 5"));
+    }
+
+    #[test]
+    fn god_class_rust_is_silent_for_an_enum_with_the_same_methods() {
+        // TCC is 0 by construction for a type with no fields (deno's `TsServer` facade).
+        let as_enum = god_source().replace(
+            "pub struct G { a: u8, b: u8, c: u8, d: u8 }",
+            "pub enum G { A }",
+        );
+        assert!(as_enum.contains("pub enum G"));
+        assert!(
+            run(
+                "god-class",
+                &as_enum
+                    .replace("self.a +", "0 +")
+                    .replace("self.b +", "0 +")
+                    .replace("self.c +", "0 +")
+                    .replace("self.d +", "0 +")
+            )
+            .is_empty()
+        );
     }
 
     #[test]

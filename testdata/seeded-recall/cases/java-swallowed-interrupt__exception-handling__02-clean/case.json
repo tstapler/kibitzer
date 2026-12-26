@@ -1,0 +1,9 @@
+{
+  "checker": "java-swallowed-interrupt",
+  "mode": "native",
+  "target": "JobQueue.java",
+  "smell": "Swallowed InterruptedException",
+  "expect": "quiet",
+  "twin_of": "java-swallowed-interrupt__exception-handling__02",
+  "why": "Interrupt flag is restored or the exception is rethrown."
+}

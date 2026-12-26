@@ -1,0 +1,50 @@
+components/canvas/vello_backend.rs:388: [commented-out-code] this line looks like dead code, not a comment — delete it or explain why it's kept
+components/canvas/vello_cpu_backend.rs:307: [commented-out-code] this line looks like dead code, not a comment — delete it or explain why it's kept
+components/constellation/constellation.rs:6161: [verbose-comment] contains "note that" — cut the filler and state the fact directly
+components/constellation/sandboxing.rs:159: [verbose-comment] contains "note that" — cut the filler and state the fact directly
+components/constellation/sandboxing.rs:214: [verbose-comment] contains "note that" — cut the filler and state the fact directly
+components/constellation/screenshot_readiness_request.rs:22: [verbose-comment] contains "in order to" — say "to" instead — "in order to" is always wordy filler
+components/layout/display_list/mod.rs:703: [verbose-comment] contains "in order to" — say "to" instead — "in order to" is always wordy filler
+components/layout/flow/float.rs:321: [verbose-comment] contains "note that" — cut the filler and state the fact directly
+components/layout/flow/inline/construct.rs:312: [verbose-comment] contains "note that" — cut the filler and state the fact directly
+components/layout/flow/inline/line.rs:970: [verbose-comment] contains "added for the" — this belongs in the commit message, not a comment describing why it was added
+components/layout/flow/inline/mod.rs:2779: [verbose-comment] contains "for the purpose of" — say "to" or "for" instead
+components/layout/style_ext.rs:584: [over-commented] 14 comment lines over a 6-line function body — looks like the comment restates the code instead of explaining why
+components/layout/table/layout.rs:2670: [verbose-comment] contains "note that" — cut the filler and state the fact directly
+components/layout/table/layout.rs:325: [verbose-comment] contains "for the purpose of" — say "to" or "for" instead
+components/layout/table/layout.rs:96: [verbose-comment] contains "for the purpose of" — say "to" or "for" instead
+components/media/audio/block.rs:298: [commented-out-code] this line looks like dead code, not a comment — delete it or explain why it's kept
+components/media/audio/block.rs:433: [commented-out-code] this line looks like dead code, not a comment — delete it or explain why it's kept
+components/media/backends/gstreamer/render-android/lib.rs:153: [commented-out-code] this line looks like dead code, not a comment — delete it or explain why it's kept
+components/paint/webview_renderer.rs:83: [verbose-comment] contains "in order to" — say "to" instead — "in order to" is always wordy filler
+components/script/dom/document/focus.rs:838: [verbose-comment] contains "in order to" — say "to" instead — "in order to" is always wordy filler
+components/script/dom/document/iframe_collection.rs:143: [verbose-comment] contains "note that" — cut the filler and state the fact directly
+components/script/dom/document/tree_ordered_index_map.rs:39: [verbose-comment] contains "in order to" — say "to" instead — "in order to" is always wordy filler
+components/script/dom/fetch/response.rs:275: [commented-out-code] this line looks like dead code, not a comment — delete it or explain why it's kept
+components/script/dom/html/embedded_content/htmlcanvaselement.rs:94: [verbose-comment] contains "note that" — cut the filler and state the fact directly
+components/script/dom/html/embedded_content/htmliframeelement.rs:432: [verbose-comment] contains "note that" — cut the filler and state the fact directly
+components/script/dom/html/embedded_content/htmlmediaelement.rs:1618: [verbose-comment] contains "note that" — cut the filler and state the fact directly
+components/script/dom/html/embedded_content/htmlmediaelement.rs:2343: [verbose-comment] contains "note that" — cut the filler and state the fact directly
+components/script/dom/html/form_controls/text_input.rs:319: [verbose-comment] contains "note that" — cut the filler and state the fact directly
+components/script/dom/html/scripting/htmlscriptelement.rs:446: [commented-out-code] this line looks like dead code, not a comment — delete it or explain why it's kept
+components/script/dom/intersectionobserver/intersectionobserver.rs:893: [verbose-comment] contains "utilize" — say what actually happens instead of a vaguer synonym
+components/script/dom/reporting/reportingendpoint.rs:183: [commented-out-code] this line looks like dead code, not a comment — delete it or explain why it's kept
+components/script/dom/reporting/reportingendpoint.rs:81: [verbose-comment] contains "note that" — cut the filler and state the fact directly
+components/script/dom/servoparser/mod.rs:1165: [over-commented] 9 comment lines over a 4-line function body — looks like the comment restates the code instead of explaining why
+components/script/dom/stream/readablestream.rs:408: [verbose-comment] contains "in order to" — say "to" instead — "in order to" is always wordy filler
+components/script/dom/webxr/fakexrinputcontroller.rs:165: [verbose-comment] contains "utilizes" — say what actually happens instead of a vaguer synonym
+components/script/event_loop/devtools.rs:674: [verbose-comment] contains "note that" — cut the filler and state the fact directly
+components/script_bindings/root.rs:480: [over-commented] 7 comment lines over a 3-line function body — looks like the comment restates the code instead of explaining why
+components/script_bindings/utils.rs:180: [commented-out-code] this line looks like dead code, not a comment — delete it or explain why it's kept
+components/script_webgpu/gpusupportedlimits.rs:88: [commented-out-code] this line looks like dead code, not a comment — delete it or explain why it's kept
+components/servo/webview.rs:457: [verbose-comment] contains "note that" — cut the filler and state the fact directly
+components/servo/webview_delegate.rs:939: [verbose-comment] contains "in order to" — say "to" instead — "in order to" is always wordy filler
+components/servo/webview_delegate.rs:994: [over-commented] 5 comment lines over a 2-line function body — looks like the comment restates the code instead of explaining why
+components/shared/layout/layout_node.rs:35: [verbose-comment] contains "note that" — cut the filler and state the fact directly
+components/shared/paint/display_list.rs:141: [verbose-comment] contains "in order to" — say "to" instead — "in order to" is always wordy filler
+components/shared/paint/display_list.rs:143: [verbose-comment] contains "in order to" — say "to" instead — "in order to" is always wordy filler
+components/shared/paint/display_list.rs:158: [verbose-comment] contains "note that" — cut the filler and state the fact directly
+components/storage/client_storage.rs:600: [commented-out-code] this line looks like dead code, not a comment — delete it or explain why it's kept
+components/webvtt/src/lib.rs:359: [commented-out-code] this line looks like dead code, not a comment — delete it or explain why it's kept
+components/xpath/src/ast.rs:187: [commented-out-code] this line looks like dead code, not a comment — delete it or explain why it's kept
+ports/servoshell/desktop/headed_window.rs:630: [verbose-comment] contains "in order to" — say "to" instead — "in order to" is always wordy filler

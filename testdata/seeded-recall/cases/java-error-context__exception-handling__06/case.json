@@ -1,0 +1,9 @@
+{
+  "checker": "java-error-context",
+  "mode": "native",
+  "target": "InventoryService.java",
+  "smell": "Preserve Exception Context",
+  "expect": "fire",
+  "severity": "subtle",
+  "why": "catch block only rethrows with bare throw e while the class elsewhere wraps with message and cause."
+}

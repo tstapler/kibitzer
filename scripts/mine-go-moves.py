@@ -140,7 +140,9 @@ def mine_moves(repo, tbl, subj, stats, since=MINE_SINCE):
             commits.append(cur)
             path = None
         elif ln.startswith("diff --git "):
-            m = re.match(r"diff --git a/(.*) b/(.*)$", ln)
+            # Same path on both sides (the common case) is unambiguous even if it contains " b/";
+            # a rename has two different paths, where the split is a best effort.
+            m = re.match(r"diff --git a/(.+) b/(\1)$", ln) or re.match(r"diff --git a/(.*) b/(.*)$", ln)
             if not m:  # quoted path: cannot be attributed, ignore its hunks
                 path = None
                 continue

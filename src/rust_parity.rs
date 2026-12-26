@@ -136,11 +136,13 @@ const LCOM_NOISE: &str = "Shared-field cohesion does not separate responsibiliti
 pub static DEFAULT_PARITY: &[ParityRow] = &[
     supported("file-complexity-rust", Reach::ScopeGlob),
     supported("rust-ignored-error", Reach::ScopeGlob),
+    supported("sentinel-return-rust", Reach::ScopeGlob),
     supported("isp-fat-interface-rust", Reach::ScopeGlob),
     supported("feature-envy-rust", Reach::ScopeGlob),
     supported("bulk-fetch-linear-scan-rust", Reach::ScopeGlob),
     supported("remove-middle-man-rust", Reach::ScopeGlob),
     supported("single-call-site-delegation-rust", Reach::ScopeGlob),
+    supported("god-class", Reach::ScopeGlob),
     supported("api-compat-rust", Reach::ScopeGlob),
     other_language("api-compat-go", API_COMPAT_OTHER),
     other_language("api-compat-python", API_COMPAT_OTHER),
@@ -213,28 +215,20 @@ pub static DEFAULT_PARITY: &[ParityRow] = &[
         Reach::OptIn("table-driven-test-candidate-rust"),
     )
     .rust("table-driven-test-candidate-rust"),
-    supported("java-ignored-error", Reach::Sibling("rust-ignored-error"))
-        .rust("rust-ignored-error"),
     supported("java-error-context", Reach::OptIn("rust-error-context")).rust("rust-error-context"),
-    not_applicable(
-        "java-swallowed-interrupt",
-        "Rust has no checked thread interruption, so there is no swallowed interrupt to flag.",
-    ),
     supported(
-        "java-lost-exception-cause",
-        Reach::OptIn("lost-error-cause-rust"),
+        "sentinel-return-java",
+        Reach::Sibling("sentinel-return-rust"),
     )
-    .rust("lost-error-cause-rust"),
-    supported("sentinel-return-java", Reach::OptIn("sentinel-return-rust"))
-        .rust("sentinel-return-rust"),
+    .rust("sentinel-return-rust"),
     supported(
         "sentinel-return-kotlin",
-        Reach::OptIn("sentinel-return-rust"),
+        Reach::Sibling("sentinel-return-rust"),
     )
     .rust("sentinel-return-rust"),
     supported(
         "sentinel-return-javascript",
-        Reach::OptIn("sentinel-return-rust"),
+        Reach::Sibling("sentinel-return-rust"),
     )
     .rust("sentinel-return-rust"),
     other_language(
@@ -349,10 +343,20 @@ pub static DEFAULT_PARITY: &[ParityRow] = &[
 
 /// One row per registered checker name that no default check runs (and is not a default's engine).
 pub static NON_DEFAULT_PARITY: &[ParityRow] = &[
+    supported("java-ignored-error", Reach::Sibling("rust-ignored-error"))
+        .rust("rust-ignored-error"),
+    not_applicable(
+        "java-swallowed-interrupt",
+        "Rust has no checked thread interruption, so there is no swallowed interrupt to flag.",
+    ),
+    supported(
+        "java-lost-exception-cause",
+        Reach::OptIn("lost-error-cause-rust"),
+    )
+    .rust("lost-error-cause-rust"),
     supported("duplicate-code-fuzzy", Reach::ScopeGlob),
     supported("split-loop-rust", Reach::ScopeGlob),
     supported("primitive-obsession-rust", Reach::ScopeGlob),
-    supported("sentinel-return-rust", Reach::ScopeGlob),
     supported("rust-error-context", Reach::ScopeGlob),
     supported("test-no-assertion-rust", Reach::ScopeGlob),
     supported("lost-error-cause-rust", Reach::ScopeGlob),
@@ -370,7 +374,6 @@ pub static NON_DEFAULT_PARITY: &[ParityRow] = &[
     supported("content-rules", Reach::ExtractorEmits("declarations")),
     supported("naming-rules", Reach::ExtractorEmits("declarations")),
     not_applicable("lcom", LCOM_NOISE),
-    supported("god-class", Reach::OptIn("god-class")),
     supported(
         "extract-superclass-rust",
         Reach::OptIn("extract-superclass-rust"),
@@ -448,7 +451,7 @@ pub static FEATURE_PARITY: &[ParityRow] = &[
     supported("hotspots", Reach::ExtractorEmits("complexity")).group(Group::Feature),
     supported("list_callers", Reach::ScipArtifact).group(Group::Feature),
     supported("list_callees", Reach::ScipArtifact).group(Group::Feature),
-    unapproved("affected", "#232").group(Group::Feature),
+    supported("affected", Reach::ExtractorEmits("cargo_manifest")).group(Group::Feature),
     supported("split-refactor-ops", Reach::ExtractorEmits("rust_split_plan")).group(Group::Feature),
     not_applicable(
         "unwrap-expect-context",

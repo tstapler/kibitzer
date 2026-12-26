@@ -4,14 +4,18 @@
 use tree_sitter::Node;
 
 use super::{
-    ChangeKind, Param, PublicSymbol, clean, header, line_of, named_children, normalize, text,
+    ChangeKind, Param, PublicSymbol, Scope, clean, header, line_of, named_children, normalize, text,
 };
 
 fn exported(name: &str) -> bool {
     name.chars().next().is_some_and(char::is_uppercase)
 }
 
-pub(super) fn extract(root: Node, src: &str) -> Vec<PublicSymbol> {
+fn wanted(name: &str, scope: Scope) -> bool {
+    exported(name) || (scope == Scope::All && name != "_")
+}
+
+pub(super) fn extract(root: Node, src: &str, scope: Scope) -> Vec<PublicSymbol> {
     let mut out = Vec::new();
     // A `main` package cannot be imported, so its exported names are not an API.
     if named_children(root).into_iter().any(|n| {
@@ -21,14 +25,14 @@ pub(super) fn extract(root: Node, src: &str) -> Vec<PublicSymbol> {
     }
     for node in named_children(root) {
         match node.kind() {
-            "function_declaration" => function(node, src, None, &mut out),
-            "method_declaration" => method(node, src, &mut out),
+            "function_declaration" => function(node, src, None, scope, &mut out),
+            "method_declaration" => method(node, src, scope, &mut out),
             "type_declaration" => {
                 for spec in named_children(node) {
-                    type_spec(spec, src, &mut out);
+                    type_spec(spec, src, scope, &mut out);
                 }
             }
-            "const_declaration" | "var_declaration" => value_specs(node, src, &mut out),
+            "const_declaration" | "var_declaration" => value_specs(node, src, scope, &mut out),
             _ => {}
         }
     }
@@ -72,11 +76,11 @@ fn result_of(node: Node, src: &str) -> Option<String> {
     })
 }
 
-fn function(node: Node, src: &str, recv: Option<&str>, out: &mut Vec<PublicSymbol>) {
+fn function(node: Node, src: &str, recv: Option<&str>, scope: Scope, out: &mut Vec<PublicSymbol>) {
     let Some(name) = node.child_by_field_name("name").map(|n| text(n, src)) else {
         return;
     };
-    if !exported(name) {
+    if !wanted(name, scope) {
         return;
     }
     let (key, kind) = match recv {
@@ -100,15 +104,15 @@ fn receiver_type(node: Node, src: &str) -> Option<String> {
     Some(base.to_string())
 }
 
-fn method(node: Node, src: &str, out: &mut Vec<PublicSymbol>) {
+fn method(node: Node, src: &str, scope: Scope, out: &mut Vec<PublicSymbol>) {
     if let Some(recv) = receiver_type(node, src)
-        && exported(&recv)
+        && wanted(&recv, scope)
     {
-        function(node, src, Some(&recv), out);
+        function(node, src, Some(&recv), scope, out);
     }
 }
 
-fn value_specs(decl: Node, src: &str, out: &mut Vec<PublicSymbol>) {
+fn value_specs(decl: Node, src: &str, scope: Scope, out: &mut Vec<PublicSymbol>) {
     let keyword = if decl.kind() == "const_declaration" {
         "const"
     } else {
@@ -130,7 +134,7 @@ fn value_specs(decl: Node, src: &str, out: &mut Vec<PublicSymbol>) {
         let mut cursor = spec.walk();
         for name in spec.children_by_field_name("name", &mut cursor) {
             let n = text(name, src);
-            if exported(n) {
+            if wanted(n, scope) {
                 let sig = format!("{keyword} {n}{ty}");
                 out.push(PublicSymbol::new(
                     n.to_string(),
@@ -143,12 +147,12 @@ fn value_specs(decl: Node, src: &str, out: &mut Vec<PublicSymbol>) {
     }
 }
 
-fn type_spec(spec: Node, src: &str, out: &mut Vec<PublicSymbol>) {
+fn type_spec(spec: Node, src: &str, scope: Scope, out: &mut Vec<PublicSymbol>) {
     let Some(name_node) = spec.child_by_field_name("name") else {
         return;
     };
     let name = text(name_node, src);
-    if !exported(name) {
+    if !wanted(name, scope) {
         return;
     }
     let ty = spec.child_by_field_name("type");
@@ -169,13 +173,19 @@ fn type_spec(spec: Node, src: &str, out: &mut Vec<PublicSymbol>) {
         line_of(spec),
     ));
     match ty {
-        Some(t) if t.kind() == "struct_type" => struct_fields(name, t, src, out),
-        Some(t) if t.kind() == "interface_type" => interface_methods(name, t, src, out),
+        Some(t) if t.kind() == "struct_type" => struct_fields(name, t, src, scope, out),
+        Some(t) if t.kind() == "interface_type" => interface_methods(name, t, src, scope, out),
         _ => {}
     }
 }
 
-fn struct_fields(owner: &str, struct_ty: Node, src: &str, out: &mut Vec<PublicSymbol>) {
+fn struct_fields(
+    owner: &str,
+    struct_ty: Node,
+    src: &str,
+    scope: Scope,
+    out: &mut Vec<PublicSymbol>,
+) {
     let Some(list) = named_children(struct_ty).into_iter().next() else {
         return;
     };
@@ -187,7 +197,7 @@ fn struct_fields(owner: &str, struct_ty: Node, src: &str, out: &mut Vec<PublicSy
         let mut cursor = field.walk();
         for name in field.children_by_field_name("name", &mut cursor) {
             let n = text(name, src);
-            if exported(n) {
+            if wanted(n, scope) {
                 let sym = PublicSymbol::new(
                     format!("{owner}.{n}"),
                     "field",
@@ -200,7 +210,13 @@ fn struct_fields(owner: &str, struct_ty: Node, src: &str, out: &mut Vec<PublicSy
     }
 }
 
-fn interface_methods(owner: &str, iface: Node, src: &str, out: &mut Vec<PublicSymbol>) {
+fn interface_methods(
+    owner: &str,
+    iface: Node,
+    src: &str,
+    scope: Scope,
+    out: &mut Vec<PublicSymbol>,
+) {
     for member in named_children(iface) {
         if !matches!(member.kind(), "method_elem" | "method_spec") {
             continue;
@@ -208,7 +224,7 @@ fn interface_methods(owner: &str, iface: Node, src: &str, out: &mut Vec<PublicSy
         let Some(name) = member.child_by_field_name("name").map(|n| text(n, src)) else {
             continue;
         };
-        if !exported(name) {
+        if !wanted(name, scope) {
             continue;
         }
         let params = params_of(member, "parameters", src);

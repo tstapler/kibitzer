@@ -1,0 +1,212 @@
+{
+ "extract-variable-001": {
+  "repo": "terraform",
+  "file": "internal/stacks/stackruntime/action_invocation_hooks_validation_test.go",
+  "line": 205,
+  "commit": "44fcc1316e98d4a03cc348c05e6d5ba8e36bf51c"
+ },
+ "extract-variable-002": {
+  "repo": "prom",
+  "file": "util/teststorage/appender.go",
+  "line": 654,
+  "commit": "c052a79dc7fd0f2df2219ffe336f510b0d149b72"
+ },
+ "extract-variable-003": {
+  "repo": "k8s",
+  "file": "staging/src/k8s.io/kubectl/pkg/drain/filters.go",
+  "line": 253,
+  "commit": "0ba07e0866bb1e3d67464b2d3e01f6bde6fe9963"
+ },
+ "extract-variable-004": {
+  "repo": "prom",
+  "file": "promql/functions.go",
+  "line": 840,
+  "commit": "c052a79dc7fd0f2df2219ffe336f510b0d149b72"
+ },
+ "extract-variable-005": {
+  "repo": "vault",
+  "file": "vault/expiration_test.go",
+  "line": 1661,
+  "commit": "7649ad40d88b4ff0744212c9c682c2b8085b9230"
+ },
+ "extract-variable-006": {
+  "repo": "vault",
+  "file": "vault/expiration_test.go",
+  "line": 1011,
+  "commit": "7649ad40d88b4ff0744212c9c682c2b8085b9230"
+ },
+ "extract-variable-007": {
+  "repo": "prom",
+  "file": "promql/engine.go",
+  "line": 3853,
+  "commit": "c052a79dc7fd0f2df2219ffe336f510b0d149b72"
+ },
+ "extract-variable-008": {
+  "repo": "prom",
+  "file": "util/teststorage/appender.go",
+  "line": 646,
+  "commit": "c052a79dc7fd0f2df2219ffe336f510b0d149b72"
+ },
+ "extract-variable-009": {
+  "repo": "k8s",
+  "file": "staging/src/k8s.io/apiserver/pkg/cel/ip.go",
+  "line": 85,
+  "commit": "0ba07e0866bb1e3d67464b2d3e01f6bde6fe9963"
+ },
+ "extract-variable-010": {
+  "repo": "k8s",
+  "file": "test/e2e/storage/testsuites/subpath.go",
+  "line": 593,
+  "commit": "0ba07e0866bb1e3d67464b2d3e01f6bde6fe9963"
+ },
+ "extract-variable-011": {
+  "repo": "vault",
+  "file": "sdk/helper/keysutil/policy.go",
+  "line": 1786,
+  "commit": "7649ad40d88b4ff0744212c9c682c2b8085b9230"
+ },
+ "extract-variable-012": {
+  "repo": "k8s",
+  "file": "staging/src/k8s.io/apiserver/pkg/authorization/cel/compile.go",
+  "line": 243,
+  "commit": "0ba07e0866bb1e3d67464b2d3e01f6bde6fe9963"
+ },
+ "extract-variable-013": {
+  "repo": "vault",
+  "file": "builtin/logical/pki/path_issue_sign.go",
+  "line": 546,
+  "commit": "7649ad40d88b4ff0744212c9c682c2b8085b9230"
+ },
+ "extract-variable-014": {
+  "repo": "helm",
+  "file": "pkg/cmd/load_plugins.go",
+  "line": 151,
+  "commit": "9b88efd62a6908fb11215f8e8b50c3c62a246df0"
+ },
+ "extract-variable-015": {
+  "repo": "k8s",
+  "file": "staging/src/k8s.io/apiserver/pkg/authentication/cel/compile.go",
+  "line": 132,
+  "commit": "0ba07e0866bb1e3d67464b2d3e01f6bde6fe9963"
+ },
+ "extract-variable-016": {
+  "repo": "k8s",
+  "file": "test/integration/scheduler/serving/endpoints_test.go",
+  "line": 189,
+  "commit": "0ba07e0866bb1e3d67464b2d3e01f6bde6fe9963"
+ },
+ "extract-variable-017": {
+  "repo": "k8s",
+  "file": "staging/src/k8s.io/apiserver/pkg/util/proxy/proxy.go",
+  "line": 189,
+  "commit": "0ba07e0866bb1e3d67464b2d3e01f6bde6fe9963"
+ },
+ "extract-variable-018": {
+  "repo": "k8s",
+  "file": "pkg/apis/core/validation/validation.go",
+  "line": 3284,
+  "commit": "0ba07e0866bb1e3d67464b2d3e01f6bde6fe9963"
+ },
+ "extract-variable-019": {
+  "repo": "k8s",
+  "file": "staging/src/k8s.io/apiserver/pkg/cel/cidr.go",
+  "line": 86,
+  "commit": "0ba07e0866bb1e3d67464b2d3e01f6bde6fe9963"
+ },
+ "extract-variable-020": {
+  "repo": "k8s",
+  "file": "staging/src/k8s.io/apiserver/pkg/authorization/cel/compile.go",
+  "line": 236,
+  "commit": "0ba07e0866bb1e3d67464b2d3e01f6bde6fe9963"
+ },
+ "extract-variable-021": {
+  "repo": "k8s",
+  "file": "staging/src/k8s.io/apimachinery/pkg/util/strategicpatch/patch.go",
+  "line": 609,
+  "commit": "0ba07e0866bb1e3d67464b2d3e01f6bde6fe9963"
+ },
+ "extract-variable-022": {
+  "repo": "k8s",
+  "file": "staging/src/k8s.io/apiserver/pkg/authorization/cel/compile.go",
+  "line": 208,
+  "commit": "0ba07e0866bb1e3d67464b2d3e01f6bde6fe9963"
+ },
+ "extract-variable-023": {
+  "repo": "terraform",
+  "file": "internal/backend/remote-state/oci/backend.go",
+  "line": 196,
+  "commit": "44fcc1316e98d4a03cc348c05e6d5ba8e36bf51c"
+ },
+ "extract-variable-024": {
+  "repo": "k8s",
+  "file": "staging/src/k8s.io/apimachinery/pkg/util/managedfields/internal/fieldmanager.go",
+  "line": 59,
+  "commit": "0ba07e0866bb1e3d67464b2d3e01f6bde6fe9963"
+ },
+ "extract-variable-025": {
+  "repo": "nomad",
+  "file": "command/fmt.go",
+  "line": 288,
+  "commit": "df630b26e78a212e5f707e0b52381434f24e8be9"
+ },
+ "extract-variable-026": {
+  "repo": "k8s",
+  "file": "pkg/util/filesystem/defaultfs.go",
+  "line": 92,
+  "commit": "0ba07e0866bb1e3d67464b2d3e01f6bde6fe9963"
+ },
+ "extract-variable-027": {
+  "repo": "vault",
+  "file": "sdk/logical/response.go",
+  "line": 124,
+  "commit": "7649ad40d88b4ff0744212c9c682c2b8085b9230"
+ },
+ "extract-variable-028": {
+  "repo": "prom",
+  "file": "tsdb/head.go",
+  "line": 2558,
+  "commit": "c052a79dc7fd0f2df2219ffe336f510b0d149b72"
+ },
+ "extract-variable-029": {
+  "repo": "k8s",
+  "file": "staging/src/k8s.io/apiserver/pkg/util/flowcontrol/fairqueuing/integrator.go",
+  "line": 53,
+  "commit": "0ba07e0866bb1e3d67464b2d3e01f6bde6fe9963"
+ },
+ "extract-variable-030": {
+  "repo": "k8s",
+  "file": "staging/src/k8s.io/apiextensions-apiserver/pkg/controller/establish/establishing_controller.go",
+  "line": 145,
+  "commit": "0ba07e0866bb1e3d67464b2d3e01f6bde6fe9963"
+ },
+ "extract-variable-031": {
+  "repo": "k8s",
+  "file": "test/e2e/storage/csimock/base.go",
+  "line": 950,
+  "commit": "0ba07e0866bb1e3d67464b2d3e01f6bde6fe9963"
+ },
+ "extract-variable-032": {
+  "repo": "k8s",
+  "file": "staging/src/k8s.io/apimachinery/pkg/util/strategicpatch/patch.go",
+  "line": 587,
+  "commit": "0ba07e0866bb1e3d67464b2d3e01f6bde6fe9963"
+ },
+ "extract-variable-033": {
+  "repo": "k8s",
+  "file": "test/e2e/framework/network/utils.go",
+  "line": 366,
+  "commit": "0ba07e0866bb1e3d67464b2d3e01f6bde6fe9963"
+ },
+ "extract-variable-034": {
+  "repo": "k8s",
+  "file": "pkg/controller/job/job_controller.go",
+  "line": 1360,
+  "commit": "0ba07e0866bb1e3d67464b2d3e01f6bde6fe9963"
+ },
+ "extract-variable-035": {
+  "repo": "k8s",
+  "file": "pkg/kubelet/apis/config/validation/validation.go",
+  "line": 254,
+  "commit": "0ba07e0866bb1e3d67464b2d3e01f6bde6fe9963"
+ }
+}

@@ -88,12 +88,12 @@ MISSING_CHECKER_RE = re.compile(r"no (?:architecture )?checker named")
 TIMEOUT_SECONDS = 120
 
 
-def run_case(binary, spec, timeout=TIMEOUT_SECONDS):
-    """Return (rules fired, error text or None).
+def run_case_output(binary, spec, timeout=TIMEOUT_SECONDS):
+    """Return (stdout, error text or None); stdout is empty when the checker found nothing.
 
     Exit 1 means findings. Anything else is an error, so a checker that crashed or could not parse the
     target is never counted as a miss or as a clean pass: an unexpected exit code, any stderr output,
-    an unregistered checker, or a timeout.
+    an unregistered checker, a timeout, or exit 1 with no output.
     """
     cmd = [binary, "check", "native" if spec["mode"] == "native" else "architecture",
            spec["checker"], spec["target"]]
@@ -101,19 +101,27 @@ def run_case(binary, spec, timeout=TIMEOUT_SECONDS):
         done = subprocess.run(cmd, cwd=spec["dir"], capture_output=True, text=True, errors="replace",
                               stdin=subprocess.DEVNULL, timeout=timeout)
     except subprocess.TimeoutExpired:
-        return [], f"timed out after {timeout}s"
+        return "", f"timed out after {timeout}s"
     if done.returncode not in (0, 1) or done.stderr.strip() or MISSING_CHECKER_RE.search(done.stdout):
-        return [], (done.stderr + done.stdout).strip()[:300] or f"exit {done.returncode}"
+        return "", (done.stderr + done.stdout).strip()[:300] or f"exit {done.returncode}"
     if done.returncode == 0:
-        return [], None
+        return "", None
+    if not done.stdout.strip():
+        return "", "exit 1 with no output"
+    return done.stdout, None
+
+
+def run_case(binary, spec, timeout=TIMEOUT_SECONDS):
+    """Return (rules fired, error text or None)."""
+    stdout, err = run_case_output(binary, spec, timeout)
+    if err:
+        return [], err
     # Not every checker prints `path:line:` or a [rule] tag; take the tag if any, else the checker name.
     rules = []
-    for line in done.stdout.splitlines():
+    for line in stdout.splitlines():
         if line.strip():
             tag = TAG_RE.search(line)
             rules.append(tag.group(1) if tag else spec["checker"])
-    if not rules:
-        return [], "exit 1 with no output"
     return rules, None
 
 

@@ -95,3 +95,14 @@ Decision: default-on, as an advisory check that cannot block, with a one-line of
 `kibitzer:ignore remove-middle-man-rust -- <why>` above the first delegating method (the anchor
 line the finding prints), `disabled: ["remove-middle-man-rust"]`, or a `!glob` in the check's
 `scope`; see `docs/suppressing-checks.md`.
+
+## Go arm: promotion triage (2026-12-25), stays opt-in
+
+All 7 Go findings (kubernetes 5, prometheus 2) were triaged and independently labeled blind: 7 false, 0
+true; Wilson 95% upper bound 100%, against the 40% limit. Each is a deliberate wrapper: API-server
+`rest.Storage` shims, a private `*os.File` adapter, a type injecting an extra argument, a renaming
+adapter, an AST wrapper node, a decorator. The Rust arm's rules (same-named callee, exact parameters,
+skip adapters and decorators) are not in the Go arm. Records:
+`docs/backtest-triage/{kubernetes-kubernetes,prometheus-prometheus}/remove-middle-man.jsonl`; see
+`docs/backtest-triage/go-arms-2026-12-25.md`.
+Caveat: the labelers used few tool calls (the isp labeler 4), so their reading was shallow, and "rubric written first, author labeled first" is the author's account, not verifiable from the repo.

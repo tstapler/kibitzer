@@ -16,12 +16,27 @@ fn text<'a>(node: Node, source: &'a str) -> &'a str {
     &source[node.start_byte()..node.end_byte()]
 }
 
-/// `(struct, field, type text)` for every named-field struct.
+fn squash(type_text: &str) -> String {
+    type_text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// `(struct, field, type text)` for every struct with fields; a tuple struct's are `0`, `1`, ...
 pub fn struct_fields(root: Node, source: &str, out: &mut Vec<(String, String, String)>) {
     if RustKind::of(root) == RustKind::StructItem
         && let Some(name) = root.child_by_field_name("name")
         && let Some(body) = root.child_by_field_name("body")
     {
+        let mut cursor = body.walk();
+        if RustKind::of(body) == RustKind::OrderedFieldDeclarationList {
+            // A tuple struct's fields are named by position, as `self.0` reads them.
+            for (i, ty) in body.children_by_field_name("type", &mut cursor).enumerate() {
+                out.push((
+                    text(name, source).into(),
+                    i.to_string(),
+                    squash(text(ty, source)),
+                ));
+            }
+        }
         let mut cursor = body.walk();
         for field in body.named_children(&mut cursor) {
             if RustKind::of(field) != RustKind::FieldDeclaration {
@@ -31,10 +46,7 @@ pub fn struct_fields(root: Node, source: &str, out: &mut Vec<(String, String, St
                 field.child_by_field_name("name"),
                 field.child_by_field_name("type"),
             ) {
-                let ty = text(ty, source)
-                    .split_whitespace()
-                    .collect::<Vec<_>>()
-                    .join(" ");
+                let ty = squash(text(ty, source));
                 out.push((text(name, source).into(), text(f, source).into(), ty));
             }
         }
@@ -138,7 +150,12 @@ fn scan_field(node: Node, source: &str, m: &Method, out: &mut Vec<RawFieldAccess
     ) else {
         return;
     };
-    if text(value, source) != "self" || RustKind::of(field) != RustKind::FieldIdentifier {
+    if text(value, source) != "self"
+        || !matches!(
+            RustKind::of(field),
+            RustKind::FieldIdentifier | RustKind::IntegerLiteral
+        )
+    {
         return;
     }
     let name = text(field, source);
@@ -318,7 +335,7 @@ mod tests {
 
     #[test]
     fn rust_struct_fields_are_extracted_with_type_text() {
-        let src = "struct A<T> { x: u8, pub y: Vec<T> } struct B(u8);";
+        let src = "struct A<T> { x: u8, pub y: Vec<T> } struct B(u8); struct C<T>(pub T, u8);";
         let tree = GrammarCache::new().parse(Language::Rust, src).unwrap();
         let mut out = Vec::new();
         struct_fields(tree.root_node(), src, &mut out);
@@ -326,7 +343,10 @@ mod tests {
             out,
             [
                 ("A".into(), "x".into(), "u8".into()),
-                ("A".into(), "y".into(), "Vec<T>".into())
+                ("A".into(), "y".into(), "Vec<T>".into()),
+                ("B".into(), "0".into(), "u8".into()),
+                ("C".into(), "0".into(), "T".into()),
+                ("C".into(), "1".into(), "u8".into())
             ]
         );
     }

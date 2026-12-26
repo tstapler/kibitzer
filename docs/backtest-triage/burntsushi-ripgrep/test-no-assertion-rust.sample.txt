@@ -1,0 +1,5 @@
+crates/cli/src/hostname.rs:82: [test-no-assertion] print_hostname: no assertion call found in body or same-file helpers.
+crates/core/flags/defs.rs:8002: [test-no-assertion] available_shorts: no assertion call found in body or same-file helpers.
+crates/ignore/src/gitignore.rs:862: [test-no-assertion] regression_106: no assertion call found in body or same-file helpers.
+crates/index/src/literal.rs:895: [test-no-assertion] queries: no assertion call found in body or same-file helpers.
+crates/index/src/literal.rs:976: [test-no-assertion] scratch: no assertion call found in body or same-file helpers.

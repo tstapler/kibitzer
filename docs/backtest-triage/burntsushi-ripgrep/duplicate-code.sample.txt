@@ -1,0 +1,50 @@
+crates/cli/src/lib.rs:286: 6-line block repeated 3 times (lines 254, 273, 286) — consider extracting a shared function
+crates/core/flags/defs.rs:2044: 6-line block repeated 3 times (lines 1304, 1948, 2044) — consider extracting a shared function
+crates/core/flags/defs.rs:5569: 6-line block repeated 4 times (lines 1226, 1868, 1976, 5569) — consider extracting a shared function
+crates/core/flags/defs.rs:7473: 6-line block repeated 3 times (lines 7248, 7408, 7473) — consider extracting a shared function
+crates/core/flags/lowargs.rs:608: 6-line block repeated 3 times (lines 496, 574, 608) — consider extracting a shared function
+crates/globset/src/glob.rs:1571: 6-line block repeated 4 times (lines 1118, 1148, 1179, 1571) — consider extracting a shared function
+crates/globset/src/glob.rs:1577: 6-line block repeated 4 times (lines 1124, 1154, 1185, 1577) — consider extracting a shared function
+crates/globset/src/glob.rs:1581: 6-line block repeated 3 times (lines 1158, 1189, 1581) — consider extracting a shared function
+crates/globset/src/lib.rs:944: 6-line block repeated 4 times (lines 729, 764, 802, 944) — consider extracting a shared function
+crates/ignore/src/dir.rs:1230: 6-line block repeated 4 times (lines 1165, 1178, 1191, 1230) — consider extracting a shared function
+crates/matcher/src/lib.rs:1253: 6-line block repeated 3 times (lines 756, 1239, 1253) — consider extracting a shared function
+crates/matcher/src/lib.rs:1280: 6-line block repeated 3 times (lines 799, 1266, 1280) — consider extracting a shared function
+crates/matcher/src/lib.rs:1321: 6-line block repeated 3 times (lines 929, 1306, 1321) — consider extracting a shared function
+crates/printer/src/standard.rs:1808: 6-line block repeated 3 times (lines 1783, 1793, 1808) — consider extracting a shared function
+crates/printer/src/standard.rs:2005: 6-line block repeated 3 times (lines 1911, 1954, 2005) — consider extracting a shared function
+crates/printer/src/standard.rs:2054: 6-line block repeated 6 times (lines 1899, 1931, 1942, 1982, 1993, 2054) — consider extracting a shared function
+crates/printer/src/standard.rs:2226: 6-line block repeated 6 times (lines 2132, 2156, 2179, 2190, 2215, 2226) — consider extracting a shared function
+crates/printer/src/standard.rs:2602: 6-line block repeated 4 times (lines 2498, 2549, 2575, 2602) — consider extracting a shared function
+crates/printer/src/standard.rs:2653: 6-line block repeated 4 times (lines 2547, 2573, 2600, 2653) — consider extracting a shared function
+crates/printer/src/standard.rs:2657: 6-line block repeated 4 times (lines 2276, 2447, 2628, 2657) — consider extracting a shared function
+crates/printer/src/standard.rs:2659: 6-line block repeated 4 times (lines 2397, 2449, 2630, 2659) — consider extracting a shared function
+crates/printer/src/standard.rs:2857: 6-line block repeated 4 times (lines 2707, 2753, 2808, 2857) — consider extracting a shared function
+crates/printer/src/standard.rs:2882: 6-line block repeated 4 times (lines 2728, 2777, 2830, 2882) — consider extracting a shared function
+crates/printer/src/standard.rs:2892: 6-line block repeated 4 times (lines 2738, 2787, 2840, 2892) — consider extracting a shared function
+crates/printer/src/standard.rs:2944: 6-line block repeated 3 times (lines 2717, 2818, 2944) — consider extracting a shared function
+crates/printer/src/standard.rs:2980: 6-line block repeated 4 times (lines 2907, 2931, 2955, 2980) — consider extracting a shared function
+crates/printer/src/standard.rs:3272: 6-line block repeated 4 times (lines 3006, 3090, 3118, 3272) — consider extracting a shared function
+crates/printer/src/standard.rs:3576: 6-line block repeated 3 times (lines 2346, 3528, 3576) — consider extracting a shared function
+crates/printer/src/standard.rs:3653: 6-line block repeated 11 times (lines 2083, 2107, 2252, 2423, 2475, 2500, 2525, 2551, 2577, 2604, 3653) — consider extracting a shared function
+crates/printer/src/standard.rs:3655: 6-line block repeated 9 times (lines 2374, 2425, 2477, 2502, 2527, 2553, 2579, 2606, 3655) — consider extracting a shared function
+crates/printer/src/standard.rs:3706: 6-line block repeated 11 times (lines 2029, 2324, 3008, 3092, 3120, 3274, 3499, 3599, 3626, 3679, 3706) — consider extracting a shared function
+crates/printer/src/standard.rs:3707: 6-line block repeated 22 times (lines 2325, 3009, 3037, 3065, 3093, 3121, 3154, 3188, 3217, 3248, 3275, 3303, 3331, 3360, 3390, 3419, 3447, 3500, 3600, 3627, 3680, 3707) — consider extracting a shared function
+crates/printer/src/summary.rs:1091: 6-line block repeated 12 times (lines 861, 880, 900, 920, 940, 960, 980, 1015, 1034, 1053, 1072, 1091) — consider extracting a shared function
+crates/searcher/src/lines.rs:458: 6-line block repeated 3 times (lines 388, 438, 458) — consider extracting a shared function
+crates/searcher/src/searcher/core.rs:334: 6-line block repeated 4 times (lines 260, 286, 317, 334) — consider extracting a shared function
+crates/searcher/src/searcher/core.rs:618: 6-line block repeated 3 times (lines 523, 557, 618) — consider extracting a shared function
+crates/searcher/src/searcher/core.rs:634: 6-line block repeated 3 times (lines 573, 604, 634) — consider extracting a shared function
+crates/searcher/src/searcher/core.rs:636: 6-line block repeated 4 times (lines 545, 575, 606, 636) — consider extracting a shared function
+crates/searcher/src/searcher/glue.rs:1218: 6-line block repeated 3 times (lines 835, 1054, 1218) — consider extracting a shared function
+crates/searcher/src/searcher/glue.rs:1239: 6-line block repeated 4 times (lines 792, 1047, 1211, 1239) — consider extracting a shared function
+crates/searcher/src/searcher/glue.rs:1450: 6-line block repeated 6 times (lines 1067, 1114, 1170, 1300, 1374, 1450) — consider extracting a shared function
+crates/searcher/src/searcher/glue.rs:680: 6-line block repeated 3 times (lines 641, 660, 680) — consider extracting a shared function
+crates/searcher/src/searcher/glue.rs:916: 6-line block repeated 3 times (lines 812, 880, 916) — consider extracting a shared function
+crates/searcher/src/searcher/glue.rs:918: 6-line block repeated 3 times (lines 450, 814, 918) — consider extracting a shared function
+crates/searcher/src/searcher/mod.rs:773: 6-line block repeated 3 times (lines 669, 683, 773) — consider extracting a shared function
+crates/searcher/src/sink.rs:198: 6-line block repeated 5 times (lines 117, 135, 159, 178, 198) — consider extracting a shared function
+crates/searcher/src/sink.rs:200: 6-line block repeated 3 times (lines 137, 161, 200) — consider extracting a shared function
+crates/searcher/src/sink.rs:631: 6-line block repeated 3 times (lines 533, 581, 631) — consider extracting a shared function
+crates/searcher/src/sink.rs:653: 6-line block repeated 3 times (lines 559, 613, 653) — consider extracting a shared function
+crates/searcher/src/testutil.rs:670: 6-line block repeated 3 times (lines 552, 638, 670) — consider extracting a shared function

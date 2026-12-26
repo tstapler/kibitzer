@@ -3,8 +3,7 @@
 `isp-fat-interface-rust` (`src/isp_fat_interface_rust.rs`) is the Rust arm of `isp-fat-interface`
 (`src/isp_fat_interface.rs`), the Interface Segregation check: a trait many functions depend on,
 each using a small slice of it. Advisory, batch-only, **on by default for Rust** since v0.1.34. The
-Go check `isp-fat-interface` is unchanged and stays opt-in; it has no false-positive sample of its
-own.
+Go check `isp-fat-interface` is unchanged and stays opt-in; its first false-positive sample (26 findings, 2026-12-25) is at the end of this page.
 
 ## What it requires
 
@@ -109,3 +108,13 @@ it (`docs/reporting-false-positives.md`).
 
 Suppress with `kibitzer check disable isp-fat-interface-rust`, or a `!glob` entry in its `scope`.
 To dismiss one trait, put `// kibitzer:ignore isp-fat-interface-rust -- <why>` above its declaration; whole-repo findings are suppressed at their anchor line (`docs/suppressing-checks.md`).
+
+## Go arm: promotion triage (2026-12-25), stays opt-in
+
+The Go check `isp-fat-interface` now has a sample. All 26 findings (kubernetes 25, prometheus 1) were
+triaged and independently labeled blind: 2 true, 1 needs_discussion, 23 false; FP+ND 24 of 26 = 92.3%,
+Wilson 95% upper bound 97.9%, against the 40% limit. 23 are one cohesive public or plugin contract, and
+interfaces of 5 to 7 methods are reported. Records: `docs/backtest-triage/{kubernetes-kubernetes,prometheus-prometheus}/isp-fat-interface.jsonl`
+(keyed on the interface declaration, since findings print no `file:line`); see
+`docs/backtest-triage/go-arms-2026-12-25.md`.
+Caveat: the labelers used few tool calls (the isp labeler 4), so their reading was shallow, and "rubric written first, author labeled first" is the author's account, not verifiable from the repo.

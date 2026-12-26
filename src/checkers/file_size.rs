@@ -9,7 +9,7 @@ use crate::checker::{CheckContext, Checker, Finding, Language};
 /// style guides (e.g. Uber's Go guide) converge on before a single file gets hard to
 /// hold in your head at once — applied uniformly across languages rather than tuning
 /// a separate number per language nobody's validated yet.
-const MAX_FILE_LINES: usize = 500;
+pub(crate) const MAX_FILE_LINES: usize = 500;
 
 /// True if `source` carries a generated-code marker: a line whose first token after a
 /// `//` or `#` comment lead is `Code generated ... DO NOT EDIT.`, conventionally within

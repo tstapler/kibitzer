@@ -189,7 +189,7 @@ mod tests {
             source: src,
             tree: Some(&tree),
         };
-        SyntaxRulesChecker::new(lang)
+        SyntaxRulesChecker::with_all_rules(lang)
             .check(Path::new(path), &ctx)
             .unwrap()
             .iter()

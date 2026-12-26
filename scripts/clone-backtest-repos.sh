@@ -15,6 +15,12 @@ REPOS=(
   "BurntSushi/ripgrep"
   "denoland/deno"
   "microsoft/vscode"
+  "prometheus/prometheus"
+  "django/django"
+  "home-assistant/core"
+  "spring-projects/spring-framework"
+  "ktorio/ktor"
+  "angular/angular"
   "kubernetes/website"
   "gitlabhq/gitlabhq"
   "docker/docs"
@@ -23,6 +29,8 @@ REPOS=(
   "rust-lang/book"
   "rust-lang/rustc-dev-guide"
 )
+
+if [ "$#" -gt 0 ]; then REPOS=("$@"); fi
 
 for repo in "${REPOS[@]}"; do
   dest="$CODE_ROOT/$repo"

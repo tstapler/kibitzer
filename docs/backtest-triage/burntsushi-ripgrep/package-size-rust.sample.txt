@@ -1,0 +1,6 @@
+[package-size-rust] module `globset` totals 2348 non-test lines across 5 files (2348 > 2000); split it into submodules in their own directories (kibitzer explain package-size-rust)
+[package-size-rust] module `grep-printer` totals 5269 non-test lines across 11 files (5269 > 2000); split it into submodules in their own directories (kibitzer explain package-size-rust)
+[package-size-rust] module `grep-regex` totals 2061 non-test lines across 9 files (2061 > 2000); split it into submodules in their own directories (kibitzer explain package-size-rust)
+[package-size-rust] module `grep-searcher::searcher` totals 2236 non-test lines across 4 files (2236 > 2000); split it into submodules in their own directories (kibitzer explain package-size-rust)
+[package-size-rust] module `ignore` totals 6252 non-test lines across 9 files (6252 > 2000); split it into submodules in their own directories (kibitzer explain package-size-rust)
+[package-size-rust] module `ripgrep::crates::core::flags` totals 8856 non-test lines across 6 files (8856 > 2000); split it into submodules in their own directories (kibitzer explain package-size-rust)

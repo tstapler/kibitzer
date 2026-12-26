@@ -1,0 +1,50 @@
+cli/build.rs:175: bare `.unwrap()` panics on error — propagate with `?`, or use `.expect("why this cannot fail")`
+cli/build.rs:426: bare `.unwrap()` panics on error — propagate with `?`, or use `.expect("why this cannot fail")`
+cli/lib/standalone/virtual_fs.rs:1227: bare `.unwrap()` panics on error — propagate with `?`, or use `.expect("why this cannot fail")`
+cli/lib/worker.rs:694: bare `.unwrap()` panics on error — propagate with `?`, or use `.expect("why this cannot fail")`
+cli/lsp/code_lens.rs:741: bare `.unwrap()` panics on error — propagate with `?`, or use `.expect("why this cannot fail")`
+cli/lsp/diagnostics.rs:414: bare `.unwrap()` panics on error — propagate with `?`, or use `.expect("why this cannot fail")`
+cli/lsp/tsc.rs:476: bare `.unwrap()` panics on error — propagate with `?`, or use `.expect("why this cannot fail")`
+cli/rt_desktop/lib.rs:954: bare `.unwrap()` panics on error — propagate with `?`, or use `.expect("why this cannot fail")`
+cli/standalone/binary.rs:1571: bare `.unwrap()` panics on error — propagate with `?`, or use `.expect("why this cannot fail")`
+cli/tools/bundle/esbuild.rs:127: `let _ = std::fs::remove_file(&tmp_path)` discards a possible error — handle it, log it, or comment why it is safe to ignore
+cli/tools/compile.rs:1062: bare `.unwrap()` panics on error — propagate with `?`, or use `.expect("why this cannot fail")`
+cli/tools/pm/deps.rs:1157: bare `.unwrap()` panics on error — propagate with `?`, or use `.expect("why this cannot fail")`
+cli/tools/pm/mod.rs:374: bare `.unwrap()` panics on error — propagate with `?`, or use `.expect("why this cannot fail")`
+cli/tools/publish/unfurl.rs:546: bare `.unwrap()` panics on error — propagate with `?`, or use `.expect("why this cannot fail")`
+cli/tools/test/mod.rs:1865: bare `.unwrap()` panics on error — propagate with `?`, or use `.expect("why this cannot fail")`
+cli/tools/x.rs:938: bare `.unwrap()` panics on error — propagate with `?`, or use `.expect("why this cannot fail")`
+ext/crypto/make_key.rs:259: `let _ = key.define_own_property( scope, brand.into(), brand.into(), …` discards a possible error — handle it, log it, or comment why it is safe to ignore
+ext/http/service.rs:947: bare `.unwrap()` panics on error — propagate with `?`, or use `.expect("why this cannot fail")`
+ext/image/image_ops.rs:154: bare `.unwrap()` panics on error — propagate with `?`, or use `.expect("why this cannot fail")`
+ext/io/lib.rs:699: bare `.unwrap()` panics on error — propagate with `?`, or use `.expect("why this cannot fail")`
+ext/node/ops/fs.rs:1431: bare `.unwrap()` panics on error — propagate with `?`, or use `.expect("why this cannot fail")`
+ext/node/ops/http2/session.rs:949: bare `.unwrap()` panics on error — propagate with `?`, or use `.expect("why this cannot fail")`
+ext/node/ops/llhttp/binding.rs:436: `let _ = func.call(scope, cb_obj.into(), &[headers.into(), url.into()…` discards a possible error — handle it, log it, or comment why it is safe to ignore
+ext/node/ops/llhttp/binding.rs:904: bare `.unwrap()` panics on error — propagate with `?`, or use `.expect("why this cannot fail")`
+ext/node/ops/tls_wrap.rs:985: `let _ = Box::into_raw(write_req)` discards a possible error — handle it, log it, or comment why it is safe to ignore
+ext/node/ops/vm.rs:1071: bare `.unwrap()` panics on error — propagate with `?`, or use `.expect("why this cannot fail")`
+ext/node/ops/vm.rs:698: bare `.unwrap()` panics on error — propagate with `?`, or use `.expect("why this cannot fail")`
+ext/node_sqlite/sql_tag_store.rs:255: bare `.unwrap()` panics on error — propagate with `?`, or use `.expect("why this cannot fail")`
+ext/telemetry/lib.rs:200: bare `.unwrap()` panics on error — propagate with `?`, or use `.expect("why this cannot fail")`
+ext/web/css_stylesheet.rs:223: bare `.unwrap()` panics on error — propagate with `?`, or use `.expect("why this cannot fail")`
+ext/webgpu/error.rs:132: bare `.unwrap()` panics on error — propagate with `?`, or use `.expect("why this cannot fail")`
+libs/config/workspace/mod.rs:2490: bare `.unwrap()` panics on error — propagate with `?`, or use `.expect("why this cannot fail")`
+libs/config/workspace/mod.rs:2687: bare `.unwrap()` panics on error — propagate with `?`, or use `.expect("why this cannot fail")`
+libs/core/modules/map.rs:608: bare `.unwrap()` panics on error — propagate with `?`, or use `.expect("why this cannot fail")`
+libs/core/modules/map/dynamic.rs:127: bare `.unwrap()` panics on error — propagate with `?`, or use `.expect("why this cannot fail")`
+libs/core/ops_builtin.rs:394: bare `.unwrap()` panics on error — propagate with `?`, or use `.expect("why this cannot fail")`
+libs/core/runtime/snapshot.rs:248: bare `.unwrap()` panics on error — propagate with `?`, or use `.expect("why this cannot fail")`
+libs/core/snapshot_format.rs:213: bare `.unwrap()` panics on error — propagate with `?`, or use `.expect("why this cannot fail")`
+libs/core/tasks.rs:208: bare `.unwrap()` panics on error — propagate with `?`, or use `.expect("why this cannot fail")`
+libs/core/uv_compat/pipe.rs:1513: `let _ = server.poll_write_ready(cx)` discards a possible error — handle it, log it, or comment why it is safe to ignore
+libs/core/webidl.rs:395: bare `.unwrap()` panics on error — propagate with `?`, or use `.expect("why this cannot fail")`
+libs/dcore/src/main.rs:92: bare `.unwrap()` panics on error — propagate with `?`, or use `.expect("why this cannot fail")`
+libs/dotenv/lib.rs:251: bare `.unwrap()` panics on error — propagate with `?`, or use `.expect("why this cannot fail")`
+libs/npm/resolution/common.rs:687: bare `.unwrap()` panics on error — propagate with `?`, or use `.expect("why this cannot fail")`
+libs/npm/resolution/snapshot.rs:264: bare `.unwrap()` panics on error — propagate with `?`, or use `.expect("why this cannot fail")`
+libs/print/lib.rs:32: `let _ = std::io::stdout().write_all(bytes)` discards a possible error — handle it, log it, or comment why it is safe to ignore
+libs/resolver/npm_lockfile_import.rs:265: bare `.unwrap()` panics on error — propagate with `?`, or use `.expect("why this cannot fail")`
+runtime/fmt_errors.rs:177: bare `.unwrap()` panics on error — propagate with `?`, or use `.expect("why this cannot fail")`
+runtime/worker.rs:759: bare `.unwrap()` panics on error — propagate with `?`, or use `.expect("why this cannot fail")`
+… 13 more line(s) truncated — see everything, run: kibitzer check native rust-ignored-error ext/web/console/inspect.rs

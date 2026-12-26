@@ -1,0 +1,9 @@
+{
+  "checker": "java-ignored-error",
+  "mode": "native",
+  "target": "PortParser.java",
+  "smell": "Empty Catch Block",
+  "expect": "fire",
+  "severity": "blatant",
+  "why": "catch block is empty (no statements or comment) and silently swallows the exception."
+}
