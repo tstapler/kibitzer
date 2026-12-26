@@ -241,11 +241,15 @@ Two exclusions keep deliberate choices out of the strict set:
 
 - An empty or comment-only body is not an `empty-stub` when its comment (or the comment above the
   function) says the placeholder is chosen: dummy, on purpose, does nothing, accurate coverage,
-  bypass, without it, no warning, to avoid, placeholder, already tested in. A comment that also says
-  TODO keeps the finding. A body that is only `t.Parallel()` is an `empty-stub`.
+  prints no warning, to bypass ... check, without it ... prints, to avoid, placeholder or
+  place-holder, intentionally, only for clarity, already tested in. Looser phrases ("does nothing
+  yet", a bare "bypass" or "without it") do not silence a finding. A comment that also says TODO,
+  FIXME, XXX or HACK keeps the finding. A body that is only `t.Parallel()` is an `empty-stub`.
 - Wording that tolerates the outcome keeps a logged mismatch out of `discarded-result`. The match is
-  anchored at a word boundary, so `unexpected error: %v` counts as a complaint while
-  `expected error: %v` is tolerated.
+  anchored at a word boundary and tolerates repeated whitespace and a missing colon, so
+  `unexpected error: %v` counts as a complaint while `expected  error: %v` and `expected error %v`
+  are tolerated. A log line that starts with skip, running, testing, case or subtest, or says
+  "expected case", is narration and not a mismatch.
 
 ### Backtest (2026-12-24)
 
@@ -312,6 +316,27 @@ it once any unit-test is added"), 3 jaeger `TestDummy` ("Without it `go test -v 
 `TestEmpty` (`// replace with real test`) is still reported. The labels are the author's own, not
 independent, and the 16 findings in the first seven repos were not re-labelled. This does not make
 the check eligible for default-on.
+
+Round 2 (merged with `master` `97b9ff7`; before is the previous PR head merged, after adds FIXME
+handling, the skip-narration rule, whitespace-tolerant `expected error` and the tightened and
+extended placeholder words). Same method, plus vitess and argo-cd:
+
+| Repo | Before | After |
+|---|---|---|
+| kubernetes, etcd, stapler-squad | 15 | 15 |
+| prometheus | 1 | 0 |
+| hugo, caddy, terraform, jaeger, kubevirt | 0 | 0 |
+| talos | 1 | 1 |
+| tailscale | 2 | 2 |
+| grafana | 2 | 2 |
+| vitess | 1 | 0 |
+| argo-cd | 2 | 0 |
+| Total | 24 | 20 |
+
+The four removals are correct: prometheus `tsdb/goversion` `Test` ("intentionally blank"), vitess
+`TestNothing` (place-holder comment), and argo-cd `TestNamespacedGetLogsAllow` and
+`TestGetLogsAllowNoSwitch` ("empty test is here only for clarity ... covered in TestAppLogs"). No
+new findings. Labels remain the author's own.
 
 ### Default-on recommendation
 

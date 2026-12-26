@@ -17,7 +17,12 @@ static COMPLAINT: LazyLock<Regex> = LazyLock::new(|| {
 });
 /// Wording that says the logged outcome is tolerated, so logging it is deliberate.
 static TOLERATED: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)as expected|\bexpected[ ,]+(in|when|if|because|without|behaviou?r)|\bexpected error:|\bexpected to (fail|error)|test env|\bmay\b|\bmight\b|acceptable|not (an? )?(error|failure)|\bis ok\b|\bokay\b")
+    Regex::new(r"(?i)as expected|\bexpected[ ,]+(in|when|if|because|without|behaviou?r)|\bexpected\s+error\b|\bexpected to (fail|error)|test env|\bmay\b|\bmight\b|acceptable|not (an? )?(error|failure)|\bis ok\b|\bokay\b")
+        .expect("valid regex")
+});
+/// A log line that narrates a skipped or running case; its "expected" is not a complaint.
+static CASE_NOTE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)^\s*(?:skip\w*|running|testing|case|subtest)\b|expected case")
         .expect("valid regex")
 });
 static IF_KEYWORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bif\b").expect("valid regex"));
@@ -104,6 +109,7 @@ pub(super) fn logs_mismatch(scanned: &Scanned) -> bool {
         }
         let message = scanned.literals_in(open, close);
         !TOLERATED.is_match(&message)
+            && !CASE_NOTE.is_match(&message)
             && (COMPLAINT.is_match(&message) || COMPLAINT.is_match(header))
     })
 }

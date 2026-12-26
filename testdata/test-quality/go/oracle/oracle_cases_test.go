@@ -598,3 +598,59 @@ func TestMismatch_inRangeLoop(t *testing.T) {
 		}
 	}
 }
+
+func TestStub_intentionallyBlank(t *testing.T) {
+	// intentionally blank
+}
+
+func TestStub_placeHyphen(t *testing.T) {
+	// place-holder test
+}
+
+func TestStub_onlyForClarity(t *testing.T) {
+	// empty test here only for clarity
+}
+
+func TestStub_doesNothingYet(t *testing.T) {
+	// does nothing yet
+}
+
+func TestStub_brokenWithoutIt(t *testing.T) {
+	// we should fix this, it is broken without it being wired up
+}
+
+func TestStub_notBypassReview(t *testing.T) {
+	// we should not bypass review, add checks
+}
+
+func TestStub_noWarningYet(t *testing.T) {
+	// no warning is shown yet; implement later
+}
+
+func TestStub_fixmePlaceholder(t *testing.T) {
+	// FIXME: placeholder until the API settles
+}
+
+func TestMismatch_skipCaseNarration(t *testing.T) {
+	for _, c := range cases {
+		if c.skip {
+			t.Logf("skipping expected case %v", c)
+			continue
+		}
+		_ = f(c)
+	}
+}
+
+func TestMismatch_expectedErrorSpaced(t *testing.T) {
+	_, err := run()
+	if err != nil {
+		t.Logf("expected  error: %v", err)
+	}
+}
+
+func TestMismatch_expectedErrorNoColon(t *testing.T) {
+	_, err := run()
+	if err != nil {
+		t.Logf("expected error %v", err)
+	}
+}

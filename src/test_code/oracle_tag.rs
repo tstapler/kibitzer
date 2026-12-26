@@ -201,15 +201,20 @@ pub fn tag_go(
     }
 }
 
-/// Comment wording that says an empty body is chosen (coverage placeholder, "so go test prints no
-/// warning"), unless it also says TODO.
+/// Comment wording that says an empty body is chosen. Phrases that also fit a real stub
+/// ("does nothing yet", "bypass", "without it") need their deliberate context.
 static DELIBERATE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)\bdummy\b|on purpose|does nothing|accurate coverage|\bbypass|without it|no warning|to avoid|placeholder|already (?:tested|covered) (?:in|by)")
+    Regex::new(r"(?i)\bdummy\b|on purpose|intentionally|accurate coverage|\bto bypass\b[^\n]*\bchecks?\b|\bwithout it\b[^\n]*\bprints\b|\bprints no warning|to avoid|place-?holder|only for clarity|already (?:tested|covered) (?:in|by)")
         .expect("valid regex")
 });
+/// A comment that marks the body as unfinished wins over any deliberate wording.
+static UNFINISHED: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)\bfixme\b|\bxxx\b|\bhack\b").expect("valid regex"));
 
 fn says_deliberate(comments: &str) -> bool {
-    DELIBERATE.is_match(comments) && !STUB_PHRASE.is_match(comments)
+    DELIBERATE.is_match(comments)
+        && !STUB_PHRASE.is_match(comments)
+        && !UNFINISHED.is_match(comments)
 }
 
 /// The body is only `t.Parallel()`, which cannot fail.
