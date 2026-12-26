@@ -1,3 +1,6 @@
+{"file": "config/config.go", "line": 74, "note": "made public: private at the parent commit, public at the commit (commit 360d02324, replay vs parent)", "rule": "api-compat-go", "verdict": "true_positive"}
+{"file": "github/user_pr_cache.go", "line": 79, "note": "made public: private at the parent commit, public at the commit (commit c0d267654, replay vs parent)", "rule": "api-compat-go", "verdict": "true_positive"}
+{"file": "github/user_pr_cache.go", "line": 112, "note": "made public: private at the parent commit, public at the commit (commit c0d267654, replay vs parent)", "rule": "api-compat-go", "verdict": "true_positive"}
 {"file": "log/log.go", "line": 156, "note": "real contract change visible to callers/implementers (commit 320bd5fde071, replay vs parent)", "rule": "api-compat-go", "verdict": "true_positive"}
 {"file": "log/log.go", "line": 160, "note": "real contract change visible to callers/implementers (commit 320bd5fde071, replay vs parent)", "rule": "api-compat-go", "verdict": "true_positive"}
 {"file": "log/log.go", "line": 164, "note": "real contract change visible to callers/implementers (commit 320bd5fde071, replay vs parent)", "rule": "api-compat-go", "verdict": "true_positive"}
@@ -6,9 +9,12 @@
 {"file": "server/mcp/server.go", "line": 94, "note": "real contract change visible to callers/implementers (commit 06a95828f32a, replay vs parent)", "rule": "api-compat-go", "verdict": "true_positive"}
 {"file": "server/mcp/server.go", "line": 125, "note": "real contract change visible to callers/implementers (commit 06a95828f32a, replay vs parent)", "rule": "api-compat-go", "verdict": "true_positive"}
 {"file": "server/services/hook_injector.go", "line": 262, "note": "real contract change visible to callers/implementers (commit ff4830cbda0d, replay vs parent)", "rule": "api-compat-go", "verdict": "true_positive"}
+{"file": "server/services/session_service.go", "line": 110, "note": "made public: private at the parent commit, public at the commit (commit 94b8c776c, replay vs parent)", "rule": "api-compat-go", "verdict": "true_positive"}
 {"file": "session/autonomous_driver.go", "line": 21, "note": "real contract change visible to callers/implementers (commit c14bf5e02a87, replay vs parent)", "rule": "api-compat-go", "verdict": "true_positive"}
 {"file": "session/backend_factory.go", "line": 57, "note": "real contract change visible to callers/implementers (commit f498c6b21e80, replay vs parent)", "rule": "api-compat-go", "verdict": "true_positive"}
+{"file": "session/detection/idle.go", "line": 333, "note": "made public: private at the parent commit, public at the commit (commit cb37cbe73, replay vs parent)", "rule": "api-compat-go", "verdict": "true_positive"}
 {"file": "session/ent_repository_backlog.go", "line": 1162, "note": "real contract change visible to callers/implementers (commit bef2d408df55, replay vs parent)", "rule": "api-compat-go", "verdict": "true_positive"}
+{"file": "session/git/worktree.go", "line": 26, "note": "made public: private at the parent commit, public at the commit (commit eb4884d10, 47a98848e, replay vs parent)", "rule": "api-compat-go", "verdict": "true_positive"}
 {"file": "session/git/worktree.go", "line": 127, "note": "real contract change visible to callers/implementers (commit ff4830cbda0d, replay vs parent)", "rule": "api-compat-go", "verdict": "true_positive"}
 {"file": "session/git/worktree.go", "line": 169, "note": "real contract change visible to callers/implementers (commit ff4830cbda0d, replay vs parent)", "rule": "api-compat-go", "verdict": "true_positive"}
 {"file": "session/git/worktree.go", "line": 179, "note": "real contract change visible to callers/implementers (commit ff4830cbda0d, replay vs parent)", "rule": "api-compat-go", "verdict": "true_positive"}
@@ -26,6 +32,7 @@
 {"file": "session/headless/features.go", "line": 341, "note": "real contract change visible to callers/implementers (commit c14bf5e02a87, replay vs parent)", "rule": "api-compat-go", "verdict": "true_positive"}
 {"file": "session/headless/runner.go", "line": 1, "note": "removed with no definition left in its directory (commit 3d2a7600bd3f, replay vs parent)", "rule": "api-compat-go", "verdict": "true_positive"}
 {"file": "session/history.go", "line": 405, "note": "real contract change visible to callers/implementers (commit 47083ea7abe6, replay vs parent)", "rule": "api-compat-go", "verdict": "true_positive"}
+{"file": "session/pipeline_engine.go", "line": 220, "note": "made public: private at the parent commit, public at the commit (commit 6c77f3a27, replay vs parent)", "rule": "api-compat-go", "verdict": "true_positive"}
 {"file": "session/repository.go", "line": 1, "note": "removed with no definition left in its directory (commit 82d9e9cd3e53, replay vs parent)", "rule": "api-compat-go", "verdict": "true_positive"}
 {"file": "session/repository.go", "line": 224, "note": "new interface/trait member breaks implementers only; callers unaffected (commit 8af1707bfd5d, replay vs parent)", "rule": "api-compat-go", "verdict": "needs_discussion"}
 {"file": "session/search/inverted_index.go", "line": 1, "note": "removed with no definition left in its directory (commit c018b918b49e, replay vs parent)", "rule": "api-compat-go", "verdict": "true_positive"}
@@ -50,4 +57,5 @@
 {"file": "session/tmux_process_manager.go", "line": 512, "note": "new interface/trait member breaks implementers only; callers unaffected (commit 04ec32a92af1, replay vs parent)", "rule": "api-compat-go", "verdict": "needs_discussion"}
 {"file": "session/tymux/manager.go", "line": 88, "note": "new interface/trait member breaks implementers only; callers unaffected (commit 46ac1d71f82e, replay vs parent)", "rule": "api-compat-go", "verdict": "needs_discussion"}
 {"file": "session/tymux/manager.go", "line": 98, "note": "new interface/trait member breaks implementers only; callers unaffected (commit f498c6b21e80, replay vs parent)", "rule": "api-compat-go", "verdict": "needs_discussion"}
+{"file": "session/unfinished/scanner.go", "line": 435, "note": "made public: private at the parent commit, public at the commit (commit dcd501532, replay vs parent)", "rule": "api-compat-go", "verdict": "true_positive"}
 {"file": "session/workflow_repository.go", "line": 20, "note": "new interface/trait member breaks implementers only; callers unaffected (commit 01629de5f508, replay vs parent)", "rule": "api-compat-go", "verdict": "needs_discussion"}

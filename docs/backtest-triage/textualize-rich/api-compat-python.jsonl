@@ -1,0 +1,2 @@
+{"file": "rich/__init__.py", "line": 76, "note": "made public: private at the parent commit, public at the commit (commit 4478707a9, replay vs parent)", "rule": "api-compat-python", "verdict": "true_positive"}
+{"file": "rich/cells.py", "line": 12, "note": "made public: private at the parent commit, public at the commit (commit d0bf6da62, replay vs parent)", "rule": "api-compat-python", "verdict": "true_positive"}
