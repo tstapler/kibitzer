@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 
 use tree_sitter::Node;
 
-use super::{ApiChange, ChangeKind, PublicSymbol, python, text};
+use super::{ApiChange, ChangeKind, PublicSymbol, ecmascript, python};
 use crate::checker::Language;
 
 const DEFAULT_EXPORT: &str = "default export";
@@ -15,10 +15,7 @@ const DEFAULT_EXPORT: &str = "default export";
 pub(super) fn base_is_reliable(lang: Language, root: Node, source: &str) -> bool {
     match lang {
         Language::JavaScript | Language::TypeScript | Language::Tsx => {
-            let program = text(root, source);
-            !["module.exports", "exports.", "export ="]
-                .iter()
-                .any(|m| program.contains(m))
+            !ecmascript::has_commonjs_exports(root, source)
         }
         Language::Python => !python::dunder_all_is_partial(root, source),
         _ => true,
@@ -76,56 +73,83 @@ fn fold(lang: Language, leaf: &str) -> String {
     }
 }
 
-struct Matcher<'a> {
+/// Lookups are indexed: a file can promote tens of thousands of names at once.
+struct Matcher<'n, 'a> {
     lang: Language,
-    base_public: Vec<Named<'a>>,
-    head_public: Vec<Named<'a>>,
-    hidden: Vec<Named<'a>>,
+    base_ids: HashSet<(&'n str, &'a str)>,
+    /// Base ids and exported keys, whatever their kind.
+    base_names: HashSet<&'n str>,
+    base_public_ids: HashSet<&'n str>,
+    head_public_ids: HashSet<&'n str>,
+    /// Hidden base declarations by owner and folded leaf.
+    hidden: HashMap<(&'n str, String), Vec<&'n Named<'a>>>,
     /// Every name still declared, so a kept private original is not read as renamed.
     declared_now: HashSet<String>,
 }
 
-impl<'a> Matcher<'a> {
+impl<'n, 'a> Matcher<'n, 'a> {
+    fn new(lang: Language, base_public: &'n [Named<'a>], head_public: &'n [Named<'a>]) -> Self {
+        let ids = |s: &'n [Named<'a>]| s.iter().map(|n| n.id.as_str()).collect::<HashSet<_>>();
+        let base_public_ids = ids(base_public);
+        let mut base_names = base_public_ids.clone();
+        base_names.extend(base_public.iter().map(|n| n.symbol.key.as_str()));
+        Matcher {
+            lang,
+            base_ids: base_public
+                .iter()
+                .map(|n| (n.id.as_str(), n.symbol.kind))
+                .collect(),
+            base_names,
+            base_public_ids,
+            head_public_ids: ids(head_public),
+            hidden: HashMap::new(),
+            declared_now: HashSet::new(),
+        }
+    }
+
     fn public_at_base(&self, head: &Named) -> bool {
-        let ecmascript = matches!(
+        if matches!(
             self.lang,
             Language::JavaScript | Language::TypeScript | Language::Tsx
-        );
-        self.base_public.iter().any(|b| {
-            if ecmascript {
-                // Exported under any name or kind counts: `export default x` is `x` exported.
-                b.id == head.id || b.symbol.key == head.id
-            } else {
-                b.id == head.id && b.symbol.kind == head.symbol.kind
-            }
-        })
+        ) {
+            // Exported under any name or kind counts: `export default x` is `x` exported.
+            self.base_names.contains(head.id.as_str())
+        } else {
+            self.base_ids
+                .contains(&(head.id.as_str(), head.symbol.kind))
+        }
+    }
+
+    fn hide(&mut self, declaration: &'n Named<'a>) {
+        let (owner, leaf) = split(&declaration.id);
+        self.hidden
+            .entry((owner, fold(self.lang, leaf)))
+            .or_default()
+            .push(declaration);
     }
 
     /// The hidden base declaration `head` was promoted from.
-    fn source_of(&self, head: &Named) -> Option<&Named<'a>> {
+    fn source_of(&self, head: &Named) -> Option<&'n Named<'a>> {
         let (owner, leaf) = split(&head.id);
         let kind = head.symbol.kind;
-        let candidates: Vec<&Named> = self
-            .hidden
-            .iter()
-            .filter(|h| {
-                let (h_owner, h_leaf) = split(&h.id);
-                h_owner == owner
-                    && (h.symbol.kind == kind || kind == DEFAULT_EXPORT)
-                    && (h_leaf == leaf
-                        || (fold(self.lang, h_leaf) == fold(self.lang, leaf)
-                            && !self.declared_now.contains(&h.id)))
-            })
-            .collect();
         let mut first_lower = leaf.to_string();
         if let Some(c) = first_lower.get_mut(0..1) {
             c.make_ascii_lowercase();
         }
-        candidates
-            .iter()
-            .find(|h| split(&h.id).1 == first_lower)
-            .or_else(|| candidates.first())
-            .copied()
+        let mut fallback = None;
+        for h in self.hidden.get(&(owner, fold(self.lang, leaf)))? {
+            let h_leaf = split(&h.id).1;
+            let matches = (h.symbol.kind == kind || kind == DEFAULT_EXPORT)
+                && (h_leaf == leaf || !self.declared_now.contains(&h.id));
+            if !matches {
+                continue;
+            }
+            if h_leaf == first_lower {
+                return Some(h);
+            }
+            fallback.get_or_insert(*h);
+        }
+        fallback
     }
 
     /// Whether an enclosing type or module is itself newly public, which already says it all.
@@ -133,8 +157,7 @@ impl<'a> Matcher<'a> {
         let (mut owner, _) = split(id);
         while !owner.is_empty() {
             let name = owner.trim_end_matches([':', '.']);
-            let is = |n: &Named| n.id == name;
-            if self.head_public.iter().any(is) && !self.base_public.iter().any(is) {
+            if self.head_public_ids.contains(name) && !self.base_public_ids.contains(name) {
                 return true;
             }
             owner = split(name).0;
@@ -172,22 +195,18 @@ pub(super) fn promotions(
     head_all: &[PublicSymbol],
     sibling_keys: &HashSet<String>,
 ) -> Vec<ApiChange> {
-    let mut declared_now: HashSet<String> = named(head_all).into_iter().map(|n| n.id).collect();
-    declared_now.extend(sibling_keys.iter().cloned());
-    let mut matcher = Matcher {
-        lang,
-        base_public: named(base_public),
-        head_public: named(head_public),
-        hidden: Vec::new(),
-        declared_now,
-    };
-    matcher.hidden = named(base_all)
-        .into_iter()
-        .filter(|n| !matcher.public_at_base(n))
-        .collect();
+    let (base_public, base_all) = (named(base_public), named(base_all));
+    let head_public = named(head_public);
+    let mut matcher = Matcher::new(lang, &base_public, &head_public);
+    matcher.declared_now = named(head_all).into_iter().map(|n| n.id).collect();
+    matcher.declared_now.extend(sibling_keys.iter().cloned());
+    for declaration in &base_all {
+        if !matcher.public_at_base(declaration) {
+            matcher.hide(declaration);
+        }
+    }
     let mut seen = HashSet::new();
-    matcher
-        .head_public
+    head_public
         .iter()
         .filter(|h| !matcher.public_at_base(h) && !matcher.owner_newly_public(&h.id))
         .filter_map(|h| {
@@ -200,13 +219,16 @@ pub(super) fn promotions(
 
 /// Adds `promoted` to `changes`, keeping one finding per symbol.
 pub(super) fn merge(changes: &mut Vec<ApiChange>, promoted: Vec<ApiChange>) {
-    for p in promoted {
-        // A changed default export already reports as breaking.
-        if p.key == "default" && changes.iter().any(|c| c.key == p.key && c.before.is_some()) {
-            continue;
-        }
-        // Supersedes "added to an existing public type".
-        changes.retain(|c| c.key != p.key || c.before.is_some() || c.removed);
-        changes.push(p);
-    }
+    let default_changed = changes
+        .iter()
+        .any(|c| c.key == "default" && c.before.is_some());
+    // A changed default export already reports as breaking.
+    let promoted: Vec<ApiChange> = promoted
+        .into_iter()
+        .filter(|p| !(default_changed && p.key == "default"))
+        .collect();
+    // A promotion supersedes "added to an existing public type".
+    let keys: HashSet<&str> = promoted.iter().map(|p| p.key.as_str()).collect();
+    changes.retain(|c| c.before.is_some() || c.removed || !keys.contains(c.key.as_str()));
+    changes.extend(promoted);
 }

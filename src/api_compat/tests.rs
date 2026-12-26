@@ -846,15 +846,86 @@ fn new_or_already_public_symbols_are_not_promotions() {
 }
 
 #[test]
+fn promotion_summary_and_line_name_the_old_and_new_declaration() {
+    let c = promoted(
+        Language::Go,
+        "package a\nfunc doWork() {}\n",
+        "package a\n\nfunc DoWork() {}\n",
+    );
+    assert_eq!(
+        c.summary,
+        "function `doWork` was private and is now public as `DoWork`"
+    );
+    assert_eq!(c.line, 3);
+}
+
+#[test]
+fn the_source_that_differs_only_in_the_first_letter_wins() {
+    let c = promoted(
+        Language::Go,
+        "package a\nfunc parseUrl() {}\nfunc parseURL() {}\n",
+        "package a\nfunc ParseURL() {}\n",
+    );
+    assert_eq!(c.before.as_deref(), Some("func parseURL()"));
+}
+
+#[test]
+fn members_of_a_default_exported_local_were_already_public() {
+    let before = "class Foo { static make() {} x = 1; }\nexport default Foo;\n";
+    let after = "export default class Foo { static make() {} x = 1; }\n";
+    let found = changes(Language::TypeScript, before, after);
+    assert!(
+        found.iter().all(|c| c.kind == ChangeKind::Breaking),
+        "{found:?}"
+    );
+}
+
+#[test]
+fn only_real_commonjs_exports_disable_promotion() {
+    let after = "export function g() {}\n";
+    for text in [
+        "// see the exports.\n",
+        "const m = inst.exports.mem;\n",
+        "const s = 'module.exports';\n",
+    ] {
+        promoted(
+            Language::JavaScript,
+            &format!("{text}function g() {{}}\n"),
+            &format!("{text}{after}"),
+        );
+    }
+    for (lang, marker) in [
+        (Language::JavaScript, "exports.f = 1;\n"),
+        (Language::JavaScript, "module.exports = {};\n"),
+        (Language::TypeScript, "export = x;\n"),
+    ] {
+        let found = changes(lang, &format!("function g() {{}}\n{marker}"), after);
+        assert!(
+            found.iter().all(|c| c.kind == ChangeKind::Breaking),
+            "{found:?}"
+        );
+    }
+}
+
+#[test]
+fn an_extended_all_list_and_a_static_underscore_method() {
+    let partial = "__all__ = []\n__all__.extend(x)\ndef f(): pass\n";
+    assert!(changes(Language::Python, partial, "def f(): pass\n").is_empty());
+    promoted(
+        Language::JavaScript,
+        "export class A { static _make() {} }\n",
+        "export class A { static make() {} }\n",
+    );
+}
+
+#[test]
 fn moving_between_export_forms_never_reports_a_promotion() {
     let default = "function parse(){}\nexport default parse;\n";
     let named = "export function parse(){}\n";
     for (before, after) in [(default, named), (named, default)] {
         let found = changes(Language::JavaScript, before, after);
-        assert!(
-            found.iter().all(|c| c.kind == ChangeKind::Breaking),
-            "{found:?}"
-        );
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].kind, ChangeKind::Breaking);
     }
 }
 

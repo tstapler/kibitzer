@@ -10,6 +10,7 @@ use crate::api_compat::{
     Scope, Version, base_source, compare, extract_symbols, format_finding, supports,
 };
 use crate::checker::{CheckContext, Checker, Finding, GrammarCache, Language};
+use crate::checker::{NativeSource, read_native_source};
 use crate::checkers::file_size::is_generated;
 use crate::checkers::is_test_file;
 
@@ -129,7 +130,8 @@ fn go_sibling_symbols(file: &Path, own_source: &str) -> std::collections::HashSe
         if !is_go || is_test || path.file_name() == file.file_name() {
             continue;
         }
-        let Ok(src) = std::fs::read_to_string(&path) else {
+        // Regular files under the size cap only: a sibling may be a FIFO or a /dev link.
+        let Ok(NativeSource::Text(src)) = read_native_source(&path) else {
             continue;
         };
         if package_clause(&src) != package_clause(own_source) {
@@ -295,6 +297,17 @@ mod tests {
         assert!(found[0].contains("additive (review needed)"), "{found:?}");
         assert!(found[0].contains("after: `func DoWork()`"), "{found:?}");
         assert!(found[0].contains(crate::api_compat::REMEDIATION_ADDITIVE));
+    }
+
+    #[test]
+    fn check_should_StaySilent_When_APrivateSiblingOfTheSameNameStays() {
+        let (dir, path) = repo_with("a.go", "package a\nfunc foo() {}\n", "");
+        // `foo` moved to the sibling and stayed private, so `Foo` is new, not a promotion.
+        let after = "package a\nfunc Foo() {}\n";
+        std::fs::write(&path, after).unwrap();
+        std::fs::write(dir.join("b.go"), "package a\nfunc foo() {}\n").unwrap();
+        let found = run_checker_configured("api-compat-go", &path, after, None).unwrap();
+        assert!(found.is_empty(), "{found:?}");
     }
 
     #[test]

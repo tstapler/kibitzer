@@ -162,7 +162,7 @@ pub(crate) struct Version<'a> {
 }
 
 /// Every reportable change from `base` to `head`. `siblings` yields the keys declared in the
-/// other files of a Go package; it is only called when the public key sets differ.
+/// other files of a Go package; it is only called when there is a removal or a promotion.
 pub(crate) fn compare(
     lang: Language,
     base: Version,
@@ -171,26 +171,38 @@ pub(crate) fn compare(
 ) -> Vec<ApiChange> {
     let public = |v: Version| extract_symbols(lang, v.root, v.source, Scope::Public);
     let (base_public, head_public) = (public(base), public(head));
-    let keys = |s: &[PublicSymbol]| s.iter().map(|s| s.key.clone()).collect::<HashSet<_>>();
-    let moved = if lang == Language::Go && keys(&base_public) != keys(&head_public) {
-        siblings()
-    } else {
-        HashSet::new()
-    };
     let mut changes = diff_symbols(&base_public, &head_public);
-    changes.retain(|c| !(c.removed && moved.contains(&c.key)));
-    if promotion::base_is_reliable(lang, base.root, base.source) {
+
+    let inventory = promotion::base_is_reliable(lang, base.root, base.source).then(|| {
         let all = |v: Version| extract_symbols(lang, v.root, v.source, Scope::All);
-        let promoted = promotion::promotions(
+        let mut known = base_public.clone();
+        if matches!(
             lang,
-            &base_public,
-            &all(base),
-            &head_public,
-            &all(head),
-            &moved,
-        );
-        promotion::merge(&mut changes, promoted);
+            Language::JavaScript | Language::TypeScript | Language::Tsx
+        ) {
+            let ts = lang != Language::JavaScript;
+            known.extend(ecmascript::default_export_members(
+                base.root,
+                base.source,
+                ts,
+            ));
+        }
+        (known, all(base), all(head))
+    });
+    let promote = |moved: &HashSet<String>| match &inventory {
+        Some((known, base_all, head_all)) => {
+            promotion::promotions(lang, known, base_all, &head_public, head_all, moved)
+        }
+        None => Vec::new(),
+    };
+    let mut promoted = promote(&HashSet::new());
+    // Siblings only ever suppress a finding, so parse the package only when there is one.
+    if lang == Language::Go && (!promoted.is_empty() || changes.iter().any(|c| c.removed)) {
+        let moved = siblings();
+        changes.retain(|c| !(c.removed && moved.contains(&c.key)));
+        promoted = promote(&moved);
     }
+    promotion::merge(&mut changes, promoted);
     changes
 }
 

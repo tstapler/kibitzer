@@ -45,6 +45,64 @@ fn unexported(root: Node, src: &str, ts: bool) -> Vec<PublicSymbol> {
     out
 }
 
+/// Whether the file exports through CommonJS or `export =`, which `extract` cannot read.
+/// Comments, strings and a property named `exports` do not count.
+pub(super) fn has_commonjs_exports(root: Node, src: &str) -> bool {
+    let mut stack = vec![root];
+    while let Some(node) = stack.pop() {
+        let found = match node.kind() {
+            "identifier" => text(node, src) == "exports",
+            "member_expression" => {
+                let part = |f| node.child_by_field_name(f).map(|n| text(n, src));
+                part("object") == Some("module") && part("property") == Some("exports")
+            }
+            "export_statement" => {
+                let mut c = node.walk();
+                node.children(&mut c).any(|k| k.kind() == "=")
+            }
+            _ => false,
+        };
+        if found {
+            return true;
+        }
+        let mut c = node.walk();
+        stack.extend(node.children(&mut c));
+    }
+    false
+}
+
+/// Public members of a declaration exported by `export default <name>`. `extract` emits only the
+/// `default` binding for it, so promotion matching needs these to know they were already public.
+pub(super) fn default_export_members(root: Node, src: &str, ts: bool) -> Vec<PublicSymbol> {
+    let mut locals: HashMap<String, Node> = HashMap::new();
+    for node in named_children(root) {
+        collect_local(node, src, &mut locals);
+    }
+    let mut out = Vec::new();
+    for node in named_children(root) {
+        if node.kind() != "export_statement" {
+            continue;
+        }
+        let Some(value) = node.child_by_field_name("value") else {
+            continue;
+        };
+        if let Some(decl) = locals.get(text(value, src)) {
+            let name = Some(text(value, src));
+            declaration(
+                *decl,
+                src,
+                ts,
+                Scope::Public,
+                name,
+                Some("default"),
+                &mut out,
+            );
+        }
+    }
+    out.retain(|s| s.parent.is_some());
+    out
+}
+
 fn collect_local<'a>(node: Node<'a>, src: &str, locals: &mut HashMap<String, Node<'a>>) {
     if matches!(node.kind(), "lexical_declaration" | "variable_declaration") {
         for d in named_children(node) {
