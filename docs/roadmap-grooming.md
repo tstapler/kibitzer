@@ -1,8 +1,8 @@
 # Backlog grooming and ranked roadmap (2026-12-24)
 
-Snapshot of `master` at [`074038d`](https://github.com/tstapler/kibitzer/commit/074038d69e28992090d28028d3a05018343b4123).
+Written against `master` at [`074038d`](https://github.com/tstapler/kibitzer/commit/074038d69e28992090d28028d3a05018343b4123) on 2026-12-24 and refreshed on 2026-12-26 for PRs that merged since (through #305, `578282b`); sections 1-3 and 6.3 carry the refreshed state.
 [`roadmap.md`](roadmap.md) holds the user journeys; this page says what to do next and how to prove it worked.
-No PR or code was changed to produce it.
+This page itself changes no code (the same PR makes small status edits in `roadmap.md`, ADR-004, the SCIP decisions and the G1 draft).
 [#268](https://github.com/tstapler/kibitzer/pull/268) (smell injection) merged as `4464081` while this was being written.
 
 **VERIFIED** means the cited file, issue, PR or log was opened, or the command run, for this page.
@@ -96,7 +96,10 @@ Every functional change also needs the backtest `CLAUDE.md` requires: before/aft
 
 - **Done:** labeler-judged precision for the Go `syntax-rules` checks merged in [#288](https://github.com/tstapler/kibitzer/pull/288),
   [#290](https://github.com/tstapler/kibitzer/pull/290) and [#301](https://github.com/tstapler/kibitzer/pull/301)
-  ([results](ppv-results.md)). VERIFIED.
+  ([results](ppv-results.md)). VERIFIED. The #301 re-measure (kibitzer 0.1.34 at `f2d9cea`, after #293; seed 11, labelers E and F, eight rules)
+  found no Go rule under the 40% bar on the actionable axis: Wilson upper bounds of 84% to 99% strict and 63% to 96% lenient
+  ([section](ppv-results.md#re-measure-after-293-go-seed-11-labelers-e-and-f)). [#300](https://github.com/tstapler/kibitzer/pull/300) (`8d054fb`)
+  then demoted the three failing rules (`consolidate-conditional`, `flag-argument`, `replace-magic-literal`) to opt-in via `enable_rules`.
 - **Still open:** `seeded-recall.py ppv` needs false positives per scanned unit, which triage does not record, and
   [`seeded-recall-results.md`](seeded-recall-results.md) gives no combined PPV. VERIFIED.
 - **Value:** turns recall plus corpus noise into one default-on criterion.
@@ -147,6 +150,8 @@ In order of what each could reveal (INFERRED):
 | #138 return and field types | Opt-in; the doc names these untracked edges as a blocker to default-on | Repeat the adjudication on more packages, with the owner |
 
 ### Standing promotion rule
+
+Since 2026-12-24 on the Rust side: [#303](https://github.com/tstapler/kibitzer/pull/303) (`1d87d96`) made `sentinel-return-rust` a Rust default after a precision pass; [#302](https://github.com/tstapler/kibitzer/pull/302) (`f92f457`) did a precision pass on `rust-error-context`, which stays opt-in. [#296](https://github.com/tstapler/kibitzer/pull/296) (non-Rust parity extraction plan, plan only) and [#289](https://github.com/tstapler/kibitzer/pull/289) (rule-language design note) are merged; no implementation of either is ranked on this page.
 
 Owner rule (2026-12-24): promote a check to default-on when the Wilson 95% upper bound of its false-positive rate is at most 40%, with `needs_discussion` counted false, and a fresh independent labeler confirms the labels; the 30-finding minimum is waived ([record](test-no-assertion-promotion.md)).
 
