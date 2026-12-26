@@ -1,5 +1,7 @@
 # `extract-variable` rule — known false positives
 
+> **Go: off by default since 2026-12-26.** Enable it with `enable_rules` ([syntax-rules.md](syntax-rules.md#go-opt-in-rules)). Other languages are unchanged.
+
 Tracks false-positive firings of the `extract-variable` rule in `syntax-rules*`
 (`src/checkers/rules.rs`: `walk_dense_expressions`, `expression_nesting`). Check new
 occurrences against this list before re-investigating from scratch.

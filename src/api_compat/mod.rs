@@ -121,19 +121,22 @@ pub(crate) struct ApiChange {
     pub after: Option<String>,
 }
 
-/// Whether the API-compat check covers a language. Exhaustive on purpose: adding a `Language`
-/// variant fails to compile here until its compatibility-check decision is made explicit.
+/// Whether the API-compat check covers a language; the decision lives in `language_caps` (exhaustive
+/// there), this adds the reason for each uncovered language.
 pub(crate) fn supports(lang: Language) -> Result<(), &'static str> {
+    if crate::language_caps::LanguageCapabilities::for_language(lang).api_compat {
+        return Ok(());
+    }
     match lang {
+        Language::Java => Err("Java is not covered yet: needs access-modifier extraction"),
+        Language::Kotlin => Err("Kotlin is not covered yet: needs visibility extraction"),
+        Language::Bash => Err("shell scripts have no declared public API"),
         Language::Go
         | Language::Rust
         | Language::Python
         | Language::JavaScript
         | Language::TypeScript
-        | Language::Tsx => Ok(()),
-        Language::Java => Err("Java is not covered yet: needs access-modifier extraction"),
-        Language::Kotlin => Err("Kotlin is not covered yet: needs visibility extraction"),
-        Language::Bash => Err("shell scripts have no declared public API"),
+        | Language::Tsx => Err("the capability table marks this language uncovered"),
     }
 }
 

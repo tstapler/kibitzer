@@ -1665,11 +1665,7 @@ fn qualified_config(language: Language) -> Option<QualifiedImportLangConfig> {
 
 /// Whether `build` extracts imports for `language` (and so a file needs an `ImportPart`).
 pub(crate) fn has_import_graph(language: Language) -> bool {
-    is_js_like(Some(language))
-        || matches!(
-            language,
-            Language::Go | Language::Java | Language::Kotlin | Language::Python | Language::Rust
-        )
+    crate::language_caps::LanguageCapabilities::for_language(language).import_graph
 }
 
 /// Extracts `file`'s raw imports from an already-parsed `tree`; `None` for a language the
