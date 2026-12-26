@@ -1023,7 +1023,7 @@ mod tests {
     #[test]
     #[allow(non_snake_case)]
     fn backtest_should_ReturnRawFindings_When_FixtureHasCoveringIgnore() {
-        let content = "package main\n\n// kibitzer:ignore flag-argument -- legacy api pinned\nfunc f(b bool) {\n\tif b {\n\t\tprintln(\"x\")\n\t}\n}\n";
+        let content = "package main\n\n// kibitzer:ignore long-parameter-list -- legacy api pinned\nfunc f(a, b, c, d, e, g, h int) {\n}\n";
         let lines = vec![tool_use(
             "w1",
             "Write",
@@ -1041,7 +1041,7 @@ mod tests {
             report
                 .findings
                 .iter()
-                .any(|f| f.message.contains("[flag-argument]")),
+                .any(|f| f.message.contains("[long-parameter-list]")),
             "backtest must measure raw checker output, ignores included: {:?}",
             report
                 .findings
