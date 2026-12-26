@@ -292,9 +292,12 @@ fn test_no_assertion_should_ReportZero_When_HelperAssertsViaTFatal() {
 
 #[test]
 fn test_no_assertion_should_AcceptBlankTypedVar_When_GoValueCannotRunUserCode() {
-    let src = "package p\n\nimport \"testing\"\n\nfunc TestNew(t *testing.T) {\n\tvar _ Iface = new(T)\n}\n\nfunc TestConv(t *testing.T) {\n\tvar _ Iface = (*T)(nil)\n}\n\nfunc TestLit(t *testing.T) {\n\tvar _ Iface = &T{}\n}\n\nfunc TestLitFields(t *testing.T) {\n\tvar _ Iface = T{a: 1, b: x.y}\n}\n\nfunc TestNestedLit(t *testing.T) {\n\tvar _ Iface = &T{x: []int{1, 2}}\n}\n\nfunc TestCallInLit(t *testing.T) {\n\tvar _ Iface = T{f()}\n}\n\nfunc TestCallInNested(t *testing.T) {\n\tvar _ Iface = &T{x: []int{g()}}\n}\n\nfunc TestParenName(t *testing.T) {\n\tvar _ Iface = (mk)(1)\n}\n\nfunc TestFuncLit(t *testing.T) {\n\tvar _ Iface = (func(x int) I { sideEffect(); return nil })(1)\n}\n\nfunc TestCall(t *testing.T) {\n\tvar _ Iface = mk()\n}\n\nfunc TestDiscard(t *testing.T) {\n\tvar _ = run()\n}\n\nfunc TestNamed(t *testing.T) {\n\tvar x Iface = new(T)\n\t_ = x\n}\n";
+    let src = "package p\n\nimport \"testing\"\n\nfunc TestNew(t *testing.T) {\n\tvar _ Iface = new(T)\n}\n\nfunc TestNewGeneric(t *testing.T) {\n\tvar _ Iface = new(G[int])\n}\n\nfunc TestConv(t *testing.T) {\n\tvar _ Iface = (*T)(nil)\n}\n\nfunc TestConvGeneric(t *testing.T) {\n\tvar _ Iface = (*G[int])(nil)\n}\n\nfunc TestLit(t *testing.T) {\n\tvar _ Iface = &T{}\n}\n\nfunc TestLitGeneric(t *testing.T) {\n\tvar _ Iface = &G[int]{}\n}\n\nfunc TestLitGenericVal(t *testing.T) {\n\tvar _ Iface = G[int]{}\n}\n\nfunc TestLitFields(t *testing.T) {\n\tvar _ Iface = T{a: 1, b: x.y}\n}\n\nfunc TestNestedLit(t *testing.T) {\n\tvar _ Iface = &T{x: []int{1, 2}}\n}\n\nfunc TestCallInLit(t *testing.T) {\n\tvar _ Iface = T{f()}\n}\n\nfunc TestCallInNested(t *testing.T) {\n\tvar _ Iface = &T{x: []int{g()}}\n}\n\nfunc TestParenName(t *testing.T) {\n\tvar _ Iface = (mk)(1)\n}\n\nfunc TestFuncLit(t *testing.T) {\n\tvar _ Iface = (func(x int) I { sideEffect(); return nil })(1)\n}\n\nfunc TestCall(t *testing.T) {\n\tvar _ Iface = mk()\n}\n\nfunc TestMakeNil(t *testing.T) {\n\tvar _ Iface = Make[int](nil)\n}\n\nfunc TestMakeX(t *testing.T) {\n\tvar _ Iface = Make[int](x)\n}\n\nfunc TestPkgMake(t *testing.T) {\n\tvar _ Iface = pkg.Make[int](1)\n}\n\nfunc TestMakeTwo(t *testing.T) {\n\tvar _ Iface = Make[int, string](1)\n}\n\nfunc TestLitMake(t *testing.T) {\n\tvar _ Iface = &T{A: Make[int](1)}\n}\n\nfunc TestLitG(t *testing.T) {\n\tvar _ Iface = &T{A: g[int](1)}\n}\n\nfunc TestDiscard(t *testing.T) {\n\tvar _ = run()\n}\n\nfunc TestNamed(t *testing.T) {\n\tvar x Iface = new(T)\n\t_ = x\n}\n";
     let got = run_source("test-no-assertion-go", Path::new("impl_test.go"), src, None);
-    assert_eq!(lines(&got), [25, 29, 33, 37, 41, 45, 49]);
+    assert_eq!(
+        lines(&got),
+        [41, 45, 49, 53, 57, 61, 65, 69, 73, 77, 81, 85, 89]
+    );
 }
 
 #[test]

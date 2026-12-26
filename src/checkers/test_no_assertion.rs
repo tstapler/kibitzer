@@ -1667,6 +1667,15 @@ fn is_blank_typed_var(node: tree_sitter::Node, source: &str) -> bool {
             .is_some_and(|v| inert_go_value(v, source))
 }
 
+fn contains_call_or_func_literal(node: tree_sitter::Node) -> bool {
+    let mut found = false;
+    walk_preorder(node, &mut |n| {
+        found |= matches!(n.kind(), "call_expression" | "func_literal");
+        !found
+    });
+    found
+}
+
 /// An expression made only of literals, `nil`, names, `new(..)`, `&lit` and type conversions, with
 /// every nested element and argument inert too. Any other call, a func literal or a channel receive
 /// can run user code, so it is not inert.
@@ -1712,9 +1721,23 @@ fn inert_go_value(node: tree_sitter::Node, source: &str) -> bool {
         | "qualified_type"
         | "pointer_type"
         | "package_identifier" => true,
-        "type_conversion_expression" => node
-            .child_by_field_name("operand")
-            .is_none_or(|o| inert_go_value(o, source)),
+        // tree-sitter-go reads the one-argument generic call `Make[int](x)` as a conversion whose
+        // type is a `generic_type`; only a pointer, slice, array, map or channel type is a real one.
+        "type_conversion_expression" => {
+            node.child_by_field_name("type").is_some_and(|t| {
+                matches!(
+                    t.kind(),
+                    "parenthesized_type"
+                        | "pointer_type"
+                        | "slice_type"
+                        | "array_type"
+                        | "map_type"
+                        | "channel_type"
+                )
+            }) && node
+                .child_by_field_name("operand")
+                .is_none_or(|o| inert_go_value(o, source))
+        }
         "call_expression" => {
             let Some(func) = node.child_by_field_name("function") else {
                 return false;
@@ -1732,10 +1755,10 @@ fn inert_go_value(node: tree_sitter::Node, source: &str) -> bool {
                             .child_by_field_name("operator")
                             .is_some_and(|o| node_text(o, source) == "*"))
                 });
-            (is_new || is_type_conversion)
-                && node
-                    .child_by_field_name("arguments")
-                    .is_none_or(|a| inert_go_value(a, source))
+            // `new(G[int])`: its argument is a type, which tree-sitter may read as an index expression.
+            let args = node.child_by_field_name("arguments");
+            (is_new && args.is_none_or(|a| !contains_call_or_func_literal(a)))
+                || (is_type_conversion && args.is_none_or(|a| inert_go_value(a, source)))
         }
         _ => false,
     }
