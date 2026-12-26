@@ -780,7 +780,13 @@ fn extract_params(node: Node, language: Language, source: &str) -> Vec<(String, 
                 out.push((name, NormalizedType::from_rust(node_text(ty, source)).0));
             }
         }
-        _ => {}
+        Language::JavaScript
+        | Language::Python
+        | Language::Java
+        | Language::Kotlin
+        | Language::Bash => {
+            debug_assert!(false, "params set for {language:?} without an arm")
+        }
     }
     out
 }
@@ -1282,6 +1288,9 @@ pub fn extract_symbols_for_file(
     tree: &Tree,
     package_path: &str,
 ) -> Vec<SymbolNode> {
+    if !LanguageCapabilities::for_language(language).symbols {
+        return Vec::new();
+    }
     let cfg = lang_symbol_config(language);
     let mut symbols = Vec::new();
     RUST_STRUCT_FIELD_CONTAINERS.with(|c| *c.borrow_mut() = None);
@@ -1688,11 +1697,22 @@ pub fn extract_struct_field_types_for_file(
     if !LanguageCapabilities::for_language(language).struct_field_types {
         return out;
     }
-    if language == Language::Rust {
-        crate::rust_fields::struct_fields(tree.root_node(), source, &mut out);
-        return out;
+    match language {
+        Language::Rust => crate::rust_fields::struct_fields(tree.root_node(), source, &mut out),
+        Language::Go => walk_struct_fields(tree.root_node(), language, source, &mut out),
+        Language::TypeScript
+        | Language::Tsx
+        | Language::JavaScript
+        | Language::Python
+        | Language::Java
+        | Language::Kotlin
+        | Language::Bash => {
+            debug_assert!(
+                false,
+                "struct_field_types set for {language:?} without an arm"
+            )
+        }
     }
-    walk_struct_fields(tree.root_node(), language, source, &mut out);
     out
 }
 
@@ -3803,6 +3823,26 @@ mod tests {
         assert_eq!(sites[0].target_text, "io.Reader");
         assert_eq!(sites[0].kind_hint, Some(TypeRelationKind::Implements));
         assert!(sites[0].dotted_text_is_go_package_qualifier);
+    }
+
+    #[test]
+    fn every_params_and_struct_field_flag_has_a_dispatch_arm() {
+        let params_arms = [
+            Language::Go,
+            Language::TypeScript,
+            Language::Tsx,
+            Language::Rust,
+        ];
+        let field_arms = [Language::Go, Language::Rust];
+        for &lang in Language::ALL {
+            let caps = LanguageCapabilities::for_language(lang);
+            assert_eq!(caps.params, params_arms.contains(&lang), "{lang:?} params");
+            assert_eq!(
+                caps.struct_field_types,
+                field_arms.contains(&lang),
+                "{lang:?} struct_field_types"
+            );
+        }
     }
 
     #[test]

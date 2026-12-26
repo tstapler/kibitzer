@@ -131,7 +131,12 @@ pub(crate) fn supports(lang: Language) -> Result<(), &'static str> {
         Language::Java => Err("Java is not covered yet: needs access-modifier extraction"),
         Language::Kotlin => Err("Kotlin is not covered yet: needs visibility extraction"),
         Language::Bash => Err("shell scripts have no declared public API"),
-        _ => Err("not covered by the capability table"),
+        Language::Go
+        | Language::Rust
+        | Language::Python
+        | Language::JavaScript
+        | Language::TypeScript
+        | Language::Tsx => Err("the capability table marks this language uncovered"),
     }
 }
 
