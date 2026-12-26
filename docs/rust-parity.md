@@ -1,6 +1,6 @@
 # Rust check parity
 
-Last verified: 2026-12-26
+Last verified: 2026-12-24
 
 Which kibitzer checks serve a Rust project, which do not apply to Rust and why, and which are
 planned. The tables are generated from `src/rust_parity.rs`, and `cargo test rust_parity` fails
