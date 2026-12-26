@@ -3,6 +3,7 @@
 // Consumed by the test-quality checkers and the report (later tasks); reachable only from tests until then.
 #![allow(dead_code)]
 
+mod discarded_result;
 mod go;
 mod java;
 pub mod oracle_tag;

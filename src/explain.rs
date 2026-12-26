@@ -151,6 +151,7 @@ fn check_page(name: &str, config: &Config) -> Vec<String> {
         out.push(format!("Why: {reason}"));
     }
     out.extend(default_lines(name));
+    out.extend(strict_lines(name));
     out.extend(suppress_lines(name));
     out.push(match false_positive_doc_url(name) {
         Some(url) => format!("false-positive doc: {url}"),
@@ -164,6 +165,18 @@ fn check_page(name: &str, config: &Config) -> Vec<String> {
         },
     );
     out
+}
+
+/// How to narrow the Go test check to likely defects. The option is read from the config only, so
+/// `kibitzer check native` does not honor it.
+fn strict_lines(name: &str) -> Vec<String> {
+    if name != "test-no-assertion-go" {
+        return Vec::new();
+    }
+    vec![
+        "Strict mode: set \"options\": {\"strict_only\": true} on this check in .kibitzer/inspect.json to report only empty stubs and discarded results.".to_string(),
+        "strict_only is read by `kibitzer run` and the config only; `kibitzer check native` ignores it.".to_string(),
+    ]
 }
 
 fn rust_name_line(name: &str) -> Option<String> {
@@ -331,6 +344,15 @@ mod tests {
                 "{name}"
             );
         }
+    }
+
+    #[test]
+    fn explain_should_MentionStrictOnly_When_TestNoAssertionGo() {
+        let body = text(&explain("test-no-assertion-go", &defaults()).1);
+        assert!(body.contains("strict_only"), "{body}");
+        assert!(body.contains("kibitzer check native"), "{body}");
+        let other = text(&explain("test-no-assertion-rust", &defaults()).1);
+        assert!(!other.contains("strict_only"), "{other}");
     }
 
     #[test]
