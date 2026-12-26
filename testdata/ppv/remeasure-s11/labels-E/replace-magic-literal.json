@@ -1,0 +1,242 @@
+[
+ {
+  "id": "replace-magic-literal-001",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "\"db\" repeated as suffix/filename in a small dump tool; low value"
+ },
+ {
+  "id": "replace-magic-literal-002",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "metric key \"leadership_setup_failed\" repeated 7x across ha.go paths; typo-prone"
+ },
+ {
+  "id": "replace-magic-literal-003",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "bare HTTP 500 repeated 9x; http.StatusInternalServerError applies"
+ },
+ {
+  "id": "replace-magic-literal-004",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "\"dc1\" in integration-test topology fixture"
+ },
+ {
+  "id": "replace-magic-literal-005",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "byte offset 11 in table-test fixtures"
+ },
+ {
+  "id": "replace-magic-literal-006",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "metric Namespace \"etcd_debugging\" repeated 7x in one metrics file"
+ },
+ {
+  "id": "replace-magic-literal-007",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "years multiplier in test fixture durations"
+ },
+ {
+  "id": "replace-magic-literal-008",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "\"blocked\" is one segment of distinct declarative metric name paths"
+ },
+ {
+  "id": "replace-magic-literal-009",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "kingpin Default(\"false\") flag defaults; idiomatic"
+ },
+ {
+  "id": "replace-magic-literal-010",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "40-bit series-ref width repeated in shift/mask logic; a named bit-width constant is natural"
+ },
+ {
+  "id": "replace-magic-literal-011",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "sentinel value in test"
+ },
+ {
+  "id": "replace-magic-literal-012",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "unrelated meanings of 15 (day, slice index) in test file"
+ },
+ {
+  "id": "replace-magic-literal-013",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "same diagnostic summary repeated 4x in one function"
+ },
+ {
+  "id": "replace-magic-literal-014",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "repeated trace log message; not worth a constant"
+ },
+ {
+  "id": "replace-magic-literal-015",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "\"no_store\" is a schema/field key used with its own meaning per site"
+ },
+ {
+  "id": "replace-magic-literal-016",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "same fallback string returned from 4 branches"
+ },
+ {
+  "id": "replace-magic-literal-017",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "\"GET\" repeated 10x; http.MethodGet exists"
+ },
+ {
+  "id": "replace-magic-literal-018",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "\", \" separators are two error-message concatenations on 2 lines; fine"
+ },
+ {
+  "id": "replace-magic-literal-019",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "logger name prefix repeated in adjacent lines of one init func; low value"
+ },
+ {
+  "id": "replace-magic-literal-020",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "error-message string repeated 3x across a file; low value"
+ },
+ {
+  "id": "replace-magic-literal-021",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "timestamp fixture in test"
+ },
+ {
+  "id": "replace-magic-literal-022",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "bare 400 repeated 31x; http.StatusBadRequest applies"
+ },
+ {
+  "id": "replace-magic-literal-023",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "HCL spec attribute name; hcl schema literals"
+ },
+ {
+  "id": "replace-magic-literal-024",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "fuzz corpus sample values"
+ },
+ {
+  "id": "replace-magic-literal-025",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "port number in test fixture"
+ },
+ {
+  "id": "replace-magic-literal-026",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "validation error detail repeated 3x; low value"
+ },
+ {
+  "id": "replace-magic-literal-027",
+  "match": "no",
+  "actionable": "na",
+  "reason": "1024 occurs only as a unit multiplier inside two already-named const declarations"
+ },
+ {
+  "id": "replace-magic-literal-028",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "sample timestamps in merge test fixtures"
+ },
+ {
+  "id": "replace-magic-literal-029",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "zap log field key repeated; low value"
+ },
+ {
+  "id": "replace-magic-literal-030",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "time values in tsdb test fixtures"
+ },
+ {
+  "id": "replace-magic-literal-031",
+  "match": "no",
+  "actionable": "na",
+  "reason": "1024 occurs only as unit multiplier inside two already-named size variables"
+ },
+ {
+  "id": "replace-magic-literal-032",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "ID 102 in test fixtures"
+ },
+ {
+  "id": "replace-magic-literal-033",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "port 80 in test fixtures"
+ },
+ {
+  "id": "replace-magic-literal-034",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "date fixture in test"
+ },
+ {
+  "id": "replace-magic-literal-035",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "24*365 hours rebuilt twice though duration365d const exists in same file"
+ },
+ {
+  "id": "replace-magic-literal-036",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "same diagnostic summary repeated 6x in one file"
+ },
+ {
+  "id": "replace-magic-literal-037",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "MiB multipliers in test table"
+ },
+ {
+  "id": "replace-magic-literal-038",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "HTTP status in test table"
+ },
+ {
+  "id": "replace-magic-literal-039",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "byte offset in test fixtures"
+ },
+ {
+  "id": "replace-magic-literal-040",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "schema field name; used as API key at each site"
+ }
+]

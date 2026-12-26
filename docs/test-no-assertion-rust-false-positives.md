@@ -1,8 +1,11 @@
 # test-no-assertion-rust: backtest and known false positives
 
 **Opt-in (off by default)**: enable with `kibitzer check enable test-no-assertion-rust`. It shipped default-on in
-Epic 1 and was demoted on 2026-12-22 under ADR-006 (n >= 30 across >= 2 repos, Wilson 95% upper
-bound <= 40%): 1 false of 24 findings; the sample is under 30.
+Epic 1 and was demoted on 2026-12-22 under ADR-006. Re-measured 2026-12-25 under the owner's per-language rule
+(`docs/test-no-assertion-promotion.md`): **196 of 253 findings are false positives or `needs_discussion` (77.5%, Wilson 95% upper
+bound 82.2%)**, so it stays opt-in. The 24 ripgrep and servo findings below were re-labeled by an independent labeler (5 are
+not true positives, not 1); deno adds 229 findings, 190 of them false positives or `needs_discussion`, mostly pty `console.expect*` matchers (100) and
+embedded JS that throws on mismatch (71).
 
 Advisory, `**/*.rs`. Reuses the `test-no-assertion` checker with the Rust `TestCodeProfile`
 (`src/test_code/rust.rs`): flags a `#[test]` / `#[tokio::test]` fn whose body and same-file
@@ -31,13 +34,16 @@ same-file `test_*_inner` helper with no assertion), and `assert` must be an iden
 inside a string. That added 4 servo findings (`hang_monitor_tests.rs`, all true positives: the helper
 only checks that nothing hangs).
 
-Triage of all 24 final findings: 1 false positive (`test_validate_classifier`: the oracle is
-`.validate().expect(..)`), 23 true positives (smoke tests: `println!`/`unwrap()` only,
-`test_exit` shutdown tests, compile-time trait checks such as `is_supported::<T>()`).
-**FP rate 1/24 = 4%** (bar: 20%). The v0 numbers are not a rate: 34 of ripgrep's 39 were
+Original triage of the 24 findings: 1 false positive (`test_validate_classifier`: the oracle is
+`.validate().expect(..)`), 23 true positives. **Superseded**: the independent re-label found ripgrep `queries`
+(a local `t!` macro expanding to `assert_eq!`), servo `c_api_tests` and `c_integration_tests` (the assertion is in `tests/capi/lib.rs`)
+and `compile_test` (`compiletest::run_tests`) are false positives too, and 2 more are `needs_discussion`.
+Triage files: `docs/backtest-triage/{burntsushi-ripgrep,servo-servo,denoland-deno}/test-no-assertion-rust.jsonl`. The v0 numbers are not a rate: 34 of ripgrep's 39 were
 `glue.rs` builder tests (`.test()` asserts inside the same-file `SearcherTester`).
 
 ## Known limits
 
 - `.expect(..)` / `.unwrap()` on a validating call is not counted as an oracle.
+- Not recognized as oracles (the dominant deno causes): a pty `console.expect*` / `expect_*` matcher, JavaScript run through
+  `execute_script` / `run_test2` that throws on mismatch, a local macro that expands to `assert_eq!`, and a helper in another crate or file that asserts.
 - Helpers defined in another file are unresolved, so a test that only calls them is flagged.

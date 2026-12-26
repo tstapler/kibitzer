@@ -129,6 +129,12 @@ class RunnableCheckerTests(unittest.TestCase):
             clean = self._fake(tmp, "exit 0\n")
             self.assertEqual(triage.run_checker(Path(tmp), "x", None, clean, "architecture"), [])
 
+    def test_dot_slash_prefix_is_stripped_so_keys_match_the_store(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fake = self._fake(tmp, "echo './crates/a.rs:3: [r] msg'; exit 1\n")
+            found = triage.run_checker(Path(tmp), "x", None, fake, "architecture")
+            self.assertEqual(found[0]["file"], "crates/a.rs")
+
     def test_exit_one_with_header_before_findings_is_not_an_error(self):
         with tempfile.TemporaryDirectory() as tmp:
             fake = self._fake(tmp, "printf 'header\\na.go:3: [r] msg\\nb.go:4: [r] about no checker named x\\n'; exit 1\n")
@@ -140,6 +146,77 @@ class RunnableCheckerTests(unittest.TestCase):
             fake = self._fake(tmp, "echo \"Error: no checker named 'x' registered\" >&2; exit 1\n")
             with self.assertRaises(SystemExit):
                 triage.run_checker(Path(tmp), "x", "**/*.go", fake, "native")
+
+    def _two_files(self, tmp):
+        for n in ("a.go", "b.go"):
+            (Path(tmp) / n).write_text("package a\n")
+
+    def test_a_run_where_every_file_is_unreadable_is_an_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self._two_files(tmp)
+            fake = self._fake(tmp, 'echo "Error: reading $4: bad" >&2; exit 1\n')
+            with self.assertRaises(SystemExit):
+                triage.run_checker(Path(tmp), "x", "**/*.go", fake, "native")
+
+    def test_one_unreadable_file_among_readable_ones_is_skipped(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self._two_files(tmp)
+            fake = self._fake(tmp, '[ "$4" = a.go ] && { echo "Error: reading a.go: bad" >&2; exit 1; }\n'
+                                   'echo "b.go:1: [r] msg"; exit 1\n')
+            self.assertEqual(len(triage.run_checker(Path(tmp), "x", "**/*.go", fake, "native")), 1)
+
+    def test_a_reading_error_about_another_path_is_still_fatal(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self._two_files(tmp)
+            fake = self._fake(tmp, '[ "$4" = a.go ] && { echo "Error: reading other.go: bad" >&2; exit 1; }\n'
+                                   'echo "b.go:1: [r] msg"; exit 1\n')
+            with self.assertRaises(SystemExit):
+                triage.run_checker(Path(tmp), "x", "**/*.go", fake, "native")
+
+    def test_clean_files_are_not_counted_as_skipped(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self._two_files(tmp)
+            fake = self._fake(tmp, "exit 0\n")
+            self.assertEqual(triage.run_checker(Path(tmp), "x", "**/*.go", fake, "native"), [])
+
+    def test_skips_are_reported_with_a_count(self):
+        import contextlib, io
+        with tempfile.TemporaryDirectory() as tmp:
+            self._two_files(tmp)
+            fake = self._fake(tmp, '[ "$4" = a.go ] && { echo "Error: reading a.go: bad" >&2; exit 1; }\nexit 0\n')
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                triage.run_checker(Path(tmp), "x", "**/*.go", fake, "native")
+            self.assertIn("skipped unreadable file a.go", err.getvalue())
+            self.assertIn("1 of 2 file(s) were unreadable", err.getvalue())
+
+    def test_a_reading_error_for_a_longer_name_is_not_this_files_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self._two_files(tmp)
+            fake = self._fake(tmp, '[ "$4" = a.go ] && { echo "Error: reading a.go.bak: bad" >&2; exit 1; }\nexit 0\n')
+            with self.assertRaises(SystemExit):
+                triage.run_checker(Path(tmp), "x", "**/*.go", fake, "native")
+
+    def test_findings_on_stdout_beat_a_reading_error_on_stderr(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "a.go").write_text("package a\n")
+            fake = self._fake(tmp, "echo 'Error: reading a.go: bad' >&2; echo 'a.go:1: [r] m'; exit 1\n")
+            self.assertEqual(len(triage.run_checker(Path(tmp), "x", "**/*.go", fake, "native")), 1)
+
+    def test_empty_exit_one_without_the_reading_error_is_still_fatal(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "a.go").write_text("package a\n")
+            fake = self._fake(tmp, "echo 'Error: something else' >&2; exit 1\n")
+            with self.assertRaises(SystemExit):
+                triage.run_checker(Path(tmp), "x", "**/*.go", fake, "native")
+
+    def test_a_crashing_native_checker_is_an_error_not_zero_findings(self):
+        for body in ("exit 101\n", "exit 1\n"):
+            with tempfile.TemporaryDirectory() as tmp:
+                (Path(tmp) / "a.go").write_text("package a\n")
+                fake = self._fake(tmp, body)
+                with self.assertRaises(SystemExit):
+                    triage.run_checker(Path(tmp), "x", "**/*.go", fake, "native")
 
 
 class GateTests(unittest.TestCase):

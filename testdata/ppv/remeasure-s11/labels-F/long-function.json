@@ -1,0 +1,242 @@
+[
+ {
+  "id": "long-function-001",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "83-line select event loop with retry state; idiomatic goroutine loop"
+ },
+ {
+  "id": "long-function-002",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "41 lines of flat guard clauses; barely over threshold"
+ },
+ {
+  "id": "long-function-003",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "89 lines with nested loops over services/ports/networks building labels; label-building is extractable"
+ },
+ {
+  "id": "long-function-004",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "54 lines of linear HTTP handler steps"
+ },
+ {
+  "id": "long-function-005",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "68 lines but linear prune logic with error aggregation"
+ },
+ {
+  "id": "long-function-006",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "48 lines of linear setup in AddArea"
+ },
+ {
+  "id": "long-function-007",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "134-line flat switch over feature-flag names; each case independent"
+ },
+ {
+  "id": "long-function-008",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "50 lines, closure-based walk function, single cohesive purpose"
+ },
+ {
+  "id": "long-function-009",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "43 lines, linear wait routine"
+ },
+ {
+  "id": "long-function-010",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "42 lines of RPC guard clauses"
+ },
+ {
+  "id": "long-function-011",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "101 lines with nested closures and long instance-evaluation logic in one function"
+ },
+ {
+  "id": "long-function-012",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "76-line wire decoder switch by message type; cohesive codec"
+ },
+ {
+  "id": "long-function-013",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "50 lines of standard RPC boilerplate, repeated across endpoints by convention"
+ },
+ {
+  "id": "long-function-014",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "43 lines flat diff builder following sibling diff functions"
+ },
+ {
+  "id": "long-function-015",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "47 lines, single cohesive stale-state cleanup"
+ },
+ {
+  "id": "long-function-016",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "105-line CLI Run: parse, validate, call; conventional command shape"
+ },
+ {
+  "id": "long-function-017",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "67 lines building load assignment, cohesive"
+ },
+ {
+  "id": "long-function-018",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "56 lines tracing plus txn handling, cohesive"
+ },
+ {
+  "id": "long-function-019",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "98-line legacy state serialization, vendored-style legacy code"
+ },
+ {
+  "id": "long-function-020",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "121-line hand-rolled protobuf parse loop, performance-oriented and generated-style"
+ },
+ {
+  "id": "long-function-021",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "41-line red-black tree fixup mirroring CLRS pseudocode"
+ },
+ {
+  "id": "long-function-022",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "70 lines writing tar entries sequentially; cohesive"
+ },
+ {
+  "id": "long-function-023",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "43-line test helper generating certs"
+ },
+ {
+  "id": "long-function-024",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "67 lines sequential FSM handler"
+ },
+ {
+  "id": "long-function-025",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "80-line cobra Complete method; conventional shape"
+ },
+ {
+  "id": "long-function-026",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "78-line Validate orchestrating walk; cohesive"
+ },
+ {
+  "id": "long-function-027",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "60-line conversion function with sequential field conversions"
+ },
+ {
+  "id": "long-function-028",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "91 lines in a generator target builder mixing package filtering, tag parsing and target construction"
+ },
+ {
+  "id": "long-function-029",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "73 lines sequential state-store query"
+ },
+ {
+  "id": "long-function-030",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "69-line encoder switch by message type; cohesive codec"
+ },
+ {
+  "id": "long-function-031",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "50-line CLI helper, linear"
+ },
+ {
+  "id": "long-function-032",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "88-line mock fixture builder, test-only data construction"
+ },
+ {
+  "id": "long-function-033",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "42 lines, near threshold, sequential delete steps"
+ },
+ {
+  "id": "long-function-034",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "70-line Unreserve with sequential cleanup guards"
+ },
+ {
+  "id": "long-function-035",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "240-line declarative config schema literal; nothing meaningful to extract despite containing calls"
+ },
+ {
+  "id": "long-function-036",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "46 lines sequential keyring reload"
+ },
+ {
+  "id": "long-function-037",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "118-line Append mixing validation, series lookup, appends and metadata in one hot-path function"
+ },
+ {
+  "id": "long-function-038",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "60 lines of one-flag-one-if option stringification; flat and clear"
+ },
+ {
+  "id": "long-function-039",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "103-line RPC handler with auth, validation, batching and apply; extractable steps"
+ },
+ {
+  "id": "long-function-040",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "64 lines sequential run orchestration"
+ }
+]

@@ -24,7 +24,7 @@ use crate::node_kind::{GoKind, PythonKind, RustKind};
 use crate::test_code::{
     AssertionVocabulary, QualityMessage, TestCodeProfile, TestFn, TestKind, line_of, node_text,
 };
-use crate::tree_walk::walk_preorder;
+use crate::tree_walk::{ancestor_where, walk_preorder};
 
 const RULE: &str = "test-no-assertion";
 const SUPPORTED: &[Language] = &[
@@ -60,6 +60,9 @@ const RERAISED_VALIDATE: &str = "assert";
 /// statement: there `t.Fatal` is available, so the panic is setup-error propagation (nats
 /// `TestSystemAccountWithBadRemoteLatencyUpdate` via `createAccount`), not an oracle.
 const GUARDED_PANIC: &str = "guarded-panic";
+/// Go `var _ Iface = (*T)(nil)`: the build fails when `T` stops implementing `Iface`, so a test
+/// body made of these asserts at compile time (terraform's `Test*_impl` tests).
+const COMPILE_TIME_CHECK: &str = "compile-time-interface-check";
 /// Testing-handle methods that fail the test; passing one as a function value (`apply(t.Errorf)`)
 /// makes the receiving helper an assertion site. `Log*` and `Skip*` do not fail, so are absent.
 const GO_FAILING_METHODS: &[&str] = &["Error", "Errorf", "Fatal", "Fatalf", "Fail", "FailNow"];
@@ -347,6 +350,7 @@ impl TestNoAssertionChecker {
             }
             _ => {
                 call.callee == GUARDED_PANIC
+                    || call.callee == COMPILE_TIME_CHECK
                     || last.starts_with("Assert")
                     || last.starts_with("Fatal")
                     || last.starts_with("Fail")
@@ -1235,6 +1239,8 @@ fn calls_in(lang: Language, root: Node, source: &str, handles: &[String]) -> Vec
             && is_guarded_panic(node, source)
         {
             calls.push(Call::new(GUARDED_PANIC.to_string(), Vec::new()));
+        } else if lang == Language::Go && is_blank_typed_var(node, source) {
+            calls.push(Call::new(COMPILE_TIME_CHECK.to_string(), Vec::new()));
         } else if lang == Language::Go && node.kind() == "composite_literal" {
             calls.extend(handle_holder_calls(node, source, handles));
         } else if lang == Language::Go
@@ -1647,6 +1653,159 @@ fn is_helper_process_mode(func: Node, source: &str, name: &str, env_vars: &[Stri
             .any(|n| n.to_ascii_lowercase().contains("helper"))
 }
 
+/// `var _ Iface = expr`: a blank-named, explicitly typed var spec whose value cannot run user
+/// code (`new(T)`, `(*T)(nil)`, `&T{}`, `T{}`). An untyped `var _ = f()` or `var _ I = mk()`
+/// calls a function at run time, so it is not an interface check.
+fn is_blank_typed_var(node: tree_sitter::Node, source: &str) -> bool {
+    GoKind::of(node) == GoKind::VarSpec
+        && node.child_by_field_name("type").is_some()
+        && node
+            .child_by_field_name("name")
+            .is_some_and(|n| node_text(n, source) == "_")
+        && node
+            .child_by_field_name("value")
+            .is_some_and(|v| inert_go_value(v, source))
+}
+
+/// `(*X)` (a parenthesized pointer type) or a bare slice, array, map, channel or func type. A
+/// parenthesized name, qualified or generic type (`(Make[int])`) may be a function and is not.
+fn is_inert_conversion_type(t: tree_sitter::Node) -> bool {
+    match t.kind() {
+        "parenthesized_type" => t.named_child(0).is_some_and(|i| i.kind() == "pointer_type"),
+        "pointer_type" | "slice_type" | "array_type" | "map_type" | "channel_type"
+        | "function_type" => true,
+        _ => false,
+    }
+}
+
+fn is_literal_operand(n: tree_sitter::Node, source: &str) -> bool {
+    matches!(
+        n.kind(),
+        "nil"
+            | "int_literal"
+            | "float_literal"
+            | "interpreted_string_literal"
+            | "raw_string_literal"
+            | "true"
+            | "false"
+    ) || (n.kind() == "composite_literal" && inert_go_value(n, source))
+}
+
+fn args_are_literals(args: tree_sitter::Node, source: &str) -> bool {
+    let mut c = args.walk();
+    let kids: Vec<_> = args.named_children(&mut c).collect();
+    kids.iter().all(|k| is_literal_operand(*k, source))
+}
+
+/// `new` is shadowed when the file mentions an identifier `new` anywhere except as the callee of a
+/// call: a parameter, result, short var, range/if/switch binding, var block, func (generic or not)
+/// or field. Then `new(T)` may be a user call. A declaration in a sibling file is not visible.
+fn declares_local_new(node: tree_sitter::Node, source: &str) -> bool {
+    let mut root = node;
+    while let Some(parent) = root.parent() {
+        root = parent;
+    }
+    let mut shadowed = false;
+    walk_preorder(root, &mut |n| {
+        if matches!(n.kind(), "identifier" | "field_identifier") && node_text(n, source) == "new" {
+            let callee = n.parent().is_some_and(|p| {
+                p.kind() == "call_expression" && p.child_by_field_name("function") == Some(n)
+            });
+            shadowed |= !callee;
+        }
+        !shadowed
+    });
+    shadowed
+}
+
+fn contains_call_or_func_literal(node: tree_sitter::Node) -> bool {
+    let mut found = false;
+    walk_preorder(node, &mut |n| {
+        found |= matches!(n.kind(), "call_expression" | "func_literal");
+        !found
+    });
+    found
+}
+
+/// An expression made only of literals, `nil`, names, `new(..)`, `&lit` and type conversions, with
+/// every nested element and argument inert too. Any other call, a func literal or a channel receive
+/// can run user code, so it is not inert.
+fn inert_go_value(node: tree_sitter::Node, source: &str) -> bool {
+    let all_inert = |n: tree_sitter::Node| {
+        let mut c = n.walk();
+        let kids: Vec<_> = n.named_children(&mut c).collect();
+        kids.iter().all(|k| inert_go_value(*k, source))
+    };
+    match node.kind() {
+        "expression_list"
+        | "parenthesized_expression"
+        | "argument_list"
+        | "literal_value"
+        | "literal_element"
+        | "keyed_element"
+        | "composite_literal" => {
+            if node.kind() == "composite_literal" {
+                return node
+                    .child_by_field_name("body")
+                    .is_none_or(|body| inert_go_value(body, source));
+            }
+            all_inert(node)
+        }
+        "unary_expression" => {
+            node.child_by_field_name("operator")
+                .is_none_or(|o| node_text(o, source) != "<-")
+                && all_inert(node)
+        }
+        "selector_expression" => node
+            .child_by_field_name("operand")
+            .is_none_or(|o| inert_go_value(o, source)),
+        "nil"
+        | "identifier"
+        | "field_identifier"
+        | "int_literal"
+        | "float_literal"
+        | "interpreted_string_literal"
+        | "raw_string_literal"
+        | "true"
+        | "false"
+        | "type_identifier"
+        | "qualified_type"
+        | "pointer_type"
+        | "package_identifier" => true,
+        // Minimal whitelist: a pointer type, `(*X)`, or a bare slice/array/map/chan/func type applied
+        // to a literal. tree-sitter-go also parses `Make[int](x)`, `(Make[int])(x)` and `(G[T])(x)`
+        // as conversions, and those are calls.
+        "type_conversion_expression" => {
+            node.child_by_field_name("type")
+                .is_some_and(|t| is_inert_conversion_type(t))
+                && node
+                    .child_by_field_name("operand")
+                    .is_none_or(|o| is_literal_operand(o, source))
+        }
+        "call_expression" => {
+            let Some(func) = node.child_by_field_name("function") else {
+                return false;
+            };
+            // `new(T)`, or `(*T)(nil)` where the callee is a parenthesized pointer/composite type.
+            // `(mk)(1)` and `(func(){..})(1)` have a parenthesized name or func literal: calls.
+            let is_new = node_text(func, source) == "new" && !declares_local_new(node, source);
+            let is_type_conversion = func.kind() == "parenthesized_expression"
+                && func.named_child(0).is_some_and(|inner| {
+                    is_inert_conversion_type(inner)
+                        || (inner.kind() == "unary_expression"
+                            && inner
+                                .child_by_field_name("operator")
+                                .is_some_and(|o| node_text(o, source) == "*"))
+                });
+            // `new(G[int])`: its argument is a type, which tree-sitter may read as an index expression.
+            let args = node.child_by_field_name("arguments");
+            (is_new && args.is_none_or(|a| !contains_call_or_func_literal(a)))
+                || (is_type_conversion && args.is_none_or(|a| args_are_literals(a, source)))
+        }
+        _ => false,
+    }
+}
+
 /// `if <cond> { ...panic(...)... }` (or its `else`) where the condition tests behaviour, or any
 /// guard at all when lexically inside a `go` statement.
 fn is_guarded_panic(if_node: Node, source: &str) -> bool {
@@ -1673,7 +1832,7 @@ fn is_guarded_panic(if_node: Node, source: &str) -> bool {
 }
 
 fn inside_go_statement(node: Node) -> bool {
-    std::iter::successors(node.parent(), |n| n.parent()).any(|n| n.kind() == "go_statement")
+    ancestor_where(node, |n| n.kind() == "go_statement").is_some()
 }
 
 /// Parameter names of a Go function or method in order, `""` standing in for an unnamed one.

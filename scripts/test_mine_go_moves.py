@@ -141,6 +141,13 @@ class MineMovesTests(unittest.TestCase):
             moves = mine(root)
             self.assertEqual([(m["F"], m["G"]) for m in moves], [("a.go", "caf\u00e9.go")])
 
+    def test_a_path_containing_space_b_slash_is_attributed_to_the_right_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self.repo(tmp)
+            (root / "x b").mkdir()
+            self._move_handle(root, dest="x b/c.go")
+            self.assertEqual([(m["F"], m["G"]) for m in mine(root)], [("a.go", "x b/c.go")])
+
     def test_a_quoted_path_is_skipped_without_crashing(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = self.repo(tmp)

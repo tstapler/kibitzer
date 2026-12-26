@@ -164,10 +164,15 @@ fn god_class_findings_for_package(pkg: &PackageNode, model: &ArchModel) -> Vec<A
             if wmc <= WMC_THRESHOLD || atfd <= ATFD_THRESHOLD || tcc >= TCC_THRESHOLD {
                 return None;
             }
+            // Anchored so a `**/*.go` scope (or the Rust-only default entry's `**/*.rs`) can place it.
+            let anchor = ids
+                .iter()
+                .filter_map(|id| symbols_by_id.get(id))
+                .min_by_key(|s| (&s.file, s.line));
             Some(ArchFinding {
                 related_files: Vec::new(),
-                file: None,
-                line: None,
+                file: anchor.map(|s| s.file.clone()),
+                line: anchor.map(|s| s.line),
                 message: format!(
                     "[god-class] {}::{type_name} has WMC={wmc} (over {WMC_THRESHOLD}), \
                      ATFD={atfd} (over {ATFD_THRESHOLD}), TCC={tcc:.2} (under \

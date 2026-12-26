@@ -1,5 +1,7 @@
 # test-no-assertion-python on servo/servo: triage summary
 
+> Superseded 2026-12-25: re-measured on the current build with an independent labeler; see `docs/test-no-assertion-promotion.md`. The shard in this directory now holds only findings the current build still reports (older records are in git history).
+
 Repo commit `7821ec2dd43aeeefb1b65c4530732e6a1877f7f5`; kibitzer tip `28492c7` (debug build). Verdicts live in
 `test-no-assertion-python.jsonl` (60 records; each note starts with its stratum tag `[A]` or `[B]`; counts below
 derived with `jq` over that shard).

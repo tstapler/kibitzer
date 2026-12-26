@@ -1,0 +1,242 @@
+{
+ "replace-magic-literal-001": {
+  "repo": "prom",
+  "file": "scrape/metrics.go",
+  "line": 164,
+  "commit": "c052a79dc7fd0f2df2219ffe336f510b0d149b72"
+ },
+ "replace-magic-literal-002": {
+  "repo": "nomad",
+  "file": "command/service_info.go",
+  "line": 298,
+  "commit": "df630b26e78a212e5f707e0b52381434f24e8be9"
+ },
+ "replace-magic-literal-003": {
+  "repo": "etcd",
+  "file": "client/pkg/srv/srv_test.go",
+  "line": 53,
+  "commit": "0155117751ed44874dc64d688c45eeb26c7d0e07"
+ },
+ "replace-magic-literal-004": {
+  "repo": "etcd",
+  "file": "server/storage/backend/backend.go",
+  "line": 831,
+  "commit": "0155117751ed44874dc64d688c45eeb26c7d0e07"
+ },
+ "replace-magic-literal-005": {
+  "repo": "vault",
+  "file": "command/client/auth/auth.go",
+  "line": 184,
+  "commit": "7649ad40d88b4ff0744212c9c682c2b8085b9230"
+ },
+ "replace-magic-literal-006": {
+  "repo": "helm",
+  "file": "internal/plugin/installer/oci_installer.go",
+  "line": 107,
+  "commit": "9b88efd62a6908fb11215f8e8b50c3c62a246df0"
+ },
+ "replace-magic-literal-007": {
+  "repo": "helm",
+  "file": "pkg/downloader/chart_downloader.go",
+  "line": 188,
+  "commit": "9b88efd62a6908fb11215f8e8b50c3c62a246df0"
+ },
+ "replace-magic-literal-008": {
+  "repo": "consul",
+  "file": "agent/proxycfg/testing_terminating_gateway.go",
+  "line": 55,
+  "commit": "19c343ed7a350decff33607865ad8a4022c581e9"
+ },
+ "replace-magic-literal-009": {
+  "repo": "consul",
+  "file": "sdk/nftables/nftables.go",
+  "line": 209,
+  "commit": "19c343ed7a350decff33607865ad8a4022c581e9"
+ },
+ "replace-magic-literal-010": {
+  "repo": "k8s",
+  "file": "staging/src/k8s.io/dynamic-resource-allocation/structured/internal/allocatortesting/allocator_testing.go",
+  "line": 3205,
+  "commit": "0ba07e0866bb1e3d67464b2d3e01f6bde6fe9963"
+ },
+ "replace-magic-literal-011": {
+  "repo": "k8s",
+  "file": "pkg/apis/core/validation/validation.go",
+  "line": 25,
+  "commit": "0ba07e0866bb1e3d67464b2d3e01f6bde6fe9963"
+ },
+ "replace-magic-literal-012": {
+  "repo": "etcd",
+  "file": "tools/etcd-dump-db/main.go",
+  "line": 87,
+  "commit": "0155117751ed44874dc64d688c45eeb26c7d0e07"
+ },
+ "replace-magic-literal-013": {
+  "repo": "terraform",
+  "file": "internal/states/statemgr/testing.go",
+  "line": 29,
+  "commit": "44fcc1316e98d4a03cc348c05e6d5ba8e36bf51c"
+ },
+ "replace-magic-literal-014": {
+  "repo": "helm",
+  "file": "pkg/repo/v1/repotest/server.go",
+  "line": 170,
+  "commit": "9b88efd62a6908fb11215f8e8b50c3c62a246df0"
+ },
+ "replace-magic-literal-015": {
+  "repo": "vault",
+  "file": "builtin/logical/transit/path_sign_verify.go",
+  "line": 141,
+  "commit": "7649ad40d88b4ff0744212c9c682c2b8085b9230"
+ },
+ "replace-magic-literal-016": {
+  "repo": "vault",
+  "file": "builtin/logical/pki/path_roles.go",
+  "line": 399,
+  "commit": "7649ad40d88b4ff0744212c9c682c2b8085b9230"
+ },
+ "replace-magic-literal-017": {
+  "repo": "nomad",
+  "file": "command/agent/namespace_endpoint.go",
+  "line": 15,
+  "commit": "df630b26e78a212e5f707e0b52381434f24e8be9"
+ },
+ "replace-magic-literal-018": {
+  "repo": "helm",
+  "file": "pkg/action/show.go",
+  "line": 98,
+  "commit": "9b88efd62a6908fb11215f8e8b50c3c62a246df0"
+ },
+ "replace-magic-literal-019": {
+  "repo": "etcd",
+  "file": "tools/etcd-dump-db/backend.go",
+  "line": 100,
+  "commit": "0155117751ed44874dc64d688c45eeb26c7d0e07"
+ },
+ "replace-magic-literal-020": {
+  "repo": "prom",
+  "file": "model/textparse/openmetricsparse.go",
+  "line": 616,
+  "commit": "c052a79dc7fd0f2df2219ffe336f510b0d149b72"
+ },
+ "replace-magic-literal-021": {
+  "repo": "helm",
+  "file": "pkg/storage/driver/sql.go",
+  "line": 374,
+  "commit": "9b88efd62a6908fb11215f8e8b50c3c62a246df0"
+ },
+ "replace-magic-literal-022": {
+  "repo": "nomad",
+  "file": "command/agent/bindata_assetfs.go",
+  "line": 135,
+  "commit": "df630b26e78a212e5f707e0b52381434f24e8be9"
+ },
+ "replace-magic-literal-023": {
+  "repo": "consul",
+  "file": "agent/proxycfg/testing_tproxy.go",
+  "line": 669,
+  "commit": "19c343ed7a350decff33607865ad8a4022c581e9"
+ },
+ "replace-magic-literal-024": {
+  "repo": "k8s",
+  "file": "pkg/kubelet/cm/cpumanager/policy_test.go",
+  "line": 373,
+  "commit": "0ba07e0866bb1e3d67464b2d3e01f6bde6fe9963"
+ },
+ "replace-magic-literal-025": {
+  "repo": "nomad",
+  "file": "nomad/mock/job.go",
+  "line": 107,
+  "commit": "df630b26e78a212e5f707e0b52381434f24e8be9"
+ },
+ "replace-magic-literal-026": {
+  "repo": "vault",
+  "file": "builtin/logical/pki/path_root.go",
+  "line": 246,
+  "commit": "7649ad40d88b4ff0744212c9c682c2b8085b9230"
+ },
+ "replace-magic-literal-027": {
+  "repo": "nomad",
+  "file": "nomad/mock/job.go",
+  "line": 34,
+  "commit": "df630b26e78a212e5f707e0b52381434f24e8be9"
+ },
+ "replace-magic-literal-028": {
+  "repo": "terraform",
+  "file": "tools/protobuf-compile/protobuf-compile.go",
+  "line": 53,
+  "commit": "44fcc1316e98d4a03cc348c05e6d5ba8e36bf51c"
+ },
+ "replace-magic-literal-029": {
+  "repo": "k8s",
+  "file": "staging/src/k8s.io/api/resource/v1beta2/types_swagger_doc_generated.go",
+  "line": 222,
+  "commit": "0ba07e0866bb1e3d67464b2d3e01f6bde6fe9963"
+ },
+ "replace-magic-literal-030": {
+  "repo": "terraform",
+  "file": "internal/stacks/stackmigrate/resources.go",
+  "line": 316,
+  "commit": "44fcc1316e98d4a03cc348c05e6d5ba8e36bf51c"
+ },
+ "replace-magic-literal-031": {
+  "repo": "vault",
+  "file": "physical/raft/testing.go",
+  "line": 27,
+  "commit": "7649ad40d88b4ff0744212c9c682c2b8085b9230"
+ },
+ "replace-magic-literal-032": {
+  "repo": "terraform",
+  "file": "internal/plugin6/grpc_provider.go",
+  "line": 59,
+  "commit": "44fcc1316e98d4a03cc348c05e6d5ba8e36bf51c"
+ },
+ "replace-magic-literal-033": {
+  "repo": "consul",
+  "file": "agent/consul/state/catalog_test.go",
+  "line": 2847,
+  "commit": "19c343ed7a350decff33607865ad8a4022c581e9"
+ },
+ "replace-magic-literal-034": {
+  "repo": "prom",
+  "file": "promql/engine_test.go",
+  "line": 107,
+  "commit": "c052a79dc7fd0f2df2219ffe336f510b0d149b72"
+ },
+ "replace-magic-literal-035": {
+  "repo": "prom",
+  "file": "tsdb/chunkenc/bstream.go",
+  "line": 108,
+  "commit": "c052a79dc7fd0f2df2219ffe336f510b0d149b72"
+ },
+ "replace-magic-literal-036": {
+  "repo": "prom",
+  "file": "promql/promqltest/test.go",
+  "line": 743,
+  "commit": "c052a79dc7fd0f2df2219ffe336f510b0d149b72"
+ },
+ "replace-magic-literal-037": {
+  "repo": "consul",
+  "file": "agent/xds/clusters.go",
+  "line": 525,
+  "commit": "19c343ed7a350decff33607865ad8a4022c581e9"
+ },
+ "replace-magic-literal-038": {
+  "repo": "etcd",
+  "file": "server/etcdserver/api/v2store/store_ttl_test.go",
+  "line": 105,
+  "commit": "0155117751ed44874dc64d688c45eeb26c7d0e07"
+ },
+ "replace-magic-literal-039": {
+  "repo": "k8s",
+  "file": "pkg/apis/core/validation/validation.go",
+  "line": 566,
+  "commit": "0ba07e0866bb1e3d67464b2d3e01f6bde6fe9963"
+ },
+ "replace-magic-literal-040": {
+  "repo": "terraform",
+  "file": "internal/backend/testing.go",
+  "line": 110,
+  "commit": "44fcc1316e98d4a03cc348c05e6d5ba8e36bf51c"
+ }
+}

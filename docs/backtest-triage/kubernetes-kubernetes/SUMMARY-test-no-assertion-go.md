@@ -1,5 +1,7 @@
 # test-no-assertion-go on kubernetes/kubernetes: triage summary
 
+> Superseded 2026-12-25: re-measured on the current build with an independent labeler; see `docs/test-no-assertion-promotion.md`. The shard in this directory now holds only findings the current build still reports (older records are in git history).
+
 Repo commit `0ba07e0866bb1e3d67464b2d3e01f6bde6fe9963`. Verdicts live in
 `test-no-assertion-go.jsonl` (47 records, one per finding; counts below
 derived with `jq` over that shard).

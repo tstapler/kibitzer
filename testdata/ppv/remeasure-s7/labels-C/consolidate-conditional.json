@@ -1,0 +1,242 @@
+[
+ {
+  "id": "consolidate-conditional-001",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "sequential field/guard checks (Equal-style or distinct reasons); separate ifs read clearer"
+ },
+ {
+  "id": "consolidate-conditional-002",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "sequential field/guard checks (Equal-style or distinct reasons); separate ifs read clearer"
+ },
+ {
+  "id": "consolidate-conditional-003",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "sequential field/guard checks (Equal-style or distinct reasons); separate ifs read clearer"
+ },
+ {
+  "id": "consolidate-conditional-004",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "n==nil and seen[n] both return false, trivially ||-able"
+ },
+ {
+  "id": "consolidate-conditional-005",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "!ok and lc==nil both bare return; redundant guards"
+ },
+ {
+  "id": "consolidate-conditional-006",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "sequential field/guard checks (Equal-style or distinct reasons); separate ifs read clearer"
+ },
+ {
+  "id": "consolidate-conditional-007",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "err!=nil and port-range both return same error"
+ },
+ {
+  "id": "consolidate-conditional-008",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "user==nil and NoPassword return same ErrAuthFailed"
+ },
+ {
+  "id": "consolidate-conditional-009",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "sequential field/guard checks (Equal-style or distinct reasons); separate ifs read clearer"
+ },
+ {
+  "id": "consolidate-conditional-010",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "sequential field/guard checks (Equal-style or distinct reasons); separate ifs read clearer"
+ },
+ {
+  "id": "consolidate-conditional-011",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "sequential field/guard checks (Equal-style or distinct reasons); separate ifs read clearer"
+ },
+ {
+  "id": "consolidate-conditional-012",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "sequential field/guard checks (Equal-style or distinct reasons); separate ifs read clearer"
+ },
+ {
+  "id": "consolidate-conditional-013",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "sequential field/guard checks (Equal-style or distinct reasons); separate ifs read clearer"
+ },
+ {
+  "id": "consolidate-conditional-014",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "sequential field/guard checks (Equal-style or distinct reasons); separate ifs read clearer"
+ },
+ {
+  "id": "consolidate-conditional-015",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "sequential field/guard checks (Equal-style or distinct reasons); separate ifs read clearer"
+ },
+ {
+  "id": "consolidate-conditional-016",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "both guards return false and reduce to a==nil||b==nil"
+ },
+ {
+  "id": "consolidate-conditional-017",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "sequential field/guard checks (Equal-style or distinct reasons); separate ifs read clearer"
+ },
+ {
+  "id": "consolidate-conditional-018",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "two early returns with no value; one condition suffices"
+ },
+ {
+  "id": "consolidate-conditional-019",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "sequential field/guard checks (Equal-style or distinct reasons); separate ifs read clearer"
+ },
+ {
+  "id": "consolidate-conditional-020",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "sequential field/guard checks (Equal-style or distinct reasons); separate ifs read clearer"
+ },
+ {
+  "id": "consolidate-conditional-021",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "sequential field/guard checks (Equal-style or distinct reasons); separate ifs read clearer"
+ },
+ {
+  "id": "consolidate-conditional-022",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "!ok and watermark flag both return true"
+ },
+ {
+  "id": "consolidate-conditional-023",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "sequential field/guard checks (Equal-style or distinct reasons); separate ifs read clearer"
+ },
+ {
+  "id": "consolidate-conditional-024",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "sequential field/guard checks (Equal-style or distinct reasons); separate ifs read clearer"
+ },
+ {
+  "id": "consolidate-conditional-025",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "sequential field/guard checks (Equal-style or distinct reasons); separate ifs read clearer"
+ },
+ {
+  "id": "consolidate-conditional-026",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "!ok and nil list both return false"
+ },
+ {
+  "id": "consolidate-conditional-027",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "identical error returned from two guards"
+ },
+ {
+  "id": "consolidate-conditional-028",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "sequential field/guard checks (Equal-style or distinct reasons); separate ifs read clearer"
+ },
+ {
+  "id": "consolidate-conditional-029",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "sequential field/guard checks (Equal-style or distinct reasons); separate ifs read clearer"
+ },
+ {
+  "id": "consolidate-conditional-030",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "APIVersion==\"\" / Kind==\"\" both return nil"
+ },
+ {
+  "id": "consolidate-conditional-031",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "sequential field/guard checks (Equal-style or distinct reasons); separate ifs read clearer"
+ },
+ {
+  "id": "consolidate-conditional-032",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "sequential field/guard checks (Equal-style or distinct reasons); separate ifs read clearer"
+ },
+ {
+  "id": "consolidate-conditional-033",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "sequential field/guard checks (Equal-style or distinct reasons); separate ifs read clearer"
+ },
+ {
+  "id": "consolidate-conditional-034",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "two flags both return true in closure"
+ },
+ {
+  "id": "consolidate-conditional-035",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "sequential field/guard checks (Equal-style or distinct reasons); separate ifs read clearer"
+ },
+ {
+  "id": "consolidate-conditional-036",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "sequential field/guard checks (Equal-style or distinct reasons); separate ifs read clearer"
+ },
+ {
+  "id": "consolidate-conditional-037",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "APIVersion==\"\" / Kind==\"\" both return nil"
+ },
+ {
+  "id": "consolidate-conditional-038",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "empty header / nil map both return false"
+ },
+ {
+  "id": "consolidate-conditional-039",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "sequential field/guard checks (Equal-style or distinct reasons); separate ifs read clearer"
+ },
+ {
+  "id": "consolidate-conditional-040",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "sequential field/guard checks (Equal-style or distinct reasons); separate ifs read clearer"
+ }
+]

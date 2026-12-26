@@ -33,14 +33,7 @@ const ANCHOR_FIXTURES: &[(&str, &str, Source)] = &[
         "x_test.go",
         go_near_identical_tests,
     ),
-    ("java-ignored-error", "C.java", java_ignored_error),
     ("java-error-context", "C.java", java_error_context),
-    (
-        "java-swallowed-interrupt",
-        "C.java",
-        java_swallowed_interrupt,
-    ),
-    ("java-lost-exception-cause", "C.java", java_lost_cause),
     ("sentinel-return-java", "C.java", || {
         "class Foo {\n  int bar() {\n    try { a(); } catch (Exception e) { return -1; }\n    return 0;\n  }\n}\n".into()
     }),
@@ -61,6 +54,14 @@ const ANCHOR_FIXTURES: &[(&str, &str, Source)] = &[
     ("file-complexity-rust", "x.rs", rust_three_complex_functions),
     ("rust-ignored-error", "x.rs", || {
         "fn f() {\n    let _ = std::fs::remove_file(\"x\");\n}\n".into()
+    }),
+    ("sentinel-return-rust", "x.rs", || {
+        "fn f() -> Option<i32> {\n    let a = g()?;\n    let Some(b) = h(a) else { return None };\n    Some(b)\n}\n"
+            .into()
+    }),
+    ("bulk-fetch-linear-scan-rust", "x.rs", || {
+        "fn f(id: u64) {\n    let xs = list_users();\n    xs.iter().find(|u| u.id == id);\n}\n"
+            .into()
     }),
     ("bash-file-size", "x.sh", || long_file("#")),
     ("syntax-rules-go", "x.go", || {
@@ -173,6 +174,10 @@ const ANCHOR_EXEMPT: &[(&str, &str)] = &[
         "go-encapsulate-variable",
         "whole-repo architecture check needing a two-package model, not a single-file fixture; \
          end-to-end suppression is covered in tests/encapsulate_variable_cli.rs",
+    ),
+    (
+        "god-class",
+        "whole-repo architecture check over a repo's sources, reports a type at its declaration, not a single-file fixture",
     ),
     (
         "remove-setting-method-rust",
@@ -339,21 +344,8 @@ fn go_near_identical_tests() -> String {
     )
 }
 
-fn java_ignored_error() -> String {
-    "class Foo {\n  void bar() {\n    try { doThing(); } catch (IOException e) { }\n  }\n}\n".into()
-}
-
 fn java_error_context() -> String {
     "class Foo {\n  void wrap() { try { doThing(); } catch (IOException e) { throw new RuntimeException(\"wrap failed\", e); } }\n  void g() {\n    try { doThing(); } catch (IOException e) { throw e; }\n  }\n}\n".into()
-}
-
-fn java_swallowed_interrupt() -> String {
-    "class Foo {\n  void bar() {\n    try { a(); } catch (InterruptedException e) { }\n  }\n}\n"
-        .into()
-}
-
-fn java_lost_cause() -> String {
-    "class Foo {\n  void bar() {\n    try { a(); } catch (IOException e) { throw new RuntimeException(\"boom\"); }\n  }\n}\n".into()
 }
 
 /// A file one line over the 500-line threshold, built from comment lines in the leader's syntax.
@@ -523,7 +515,12 @@ fn anchor_conformance_should_DropFinding_When_DirectiveOnReportedLineOrRowAbove(
     let mut failures = Vec::new();
     for check in defaults.iter().filter(|c| fixture_for(&c.name).is_some()) {
         let (_, path, source) = fixture_for(&check.name).unwrap();
-        failures.extend(conformance_failures(check, path, &source()));
+        let mut check = check.clone();
+        if check.name == "syntax-rules-go" {
+            // The Go fixture's finding is the opt-in `replace-magic-literal`.
+            check.options = Some(serde_json::json!({"enable_rules": ["replace-magic-literal"]}));
+        }
+        failures.extend(conformance_failures(&check, path, &source()));
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }

@@ -31,6 +31,7 @@ pub(super) static RUST_FIXTURES: &[(&str, Fixture)] = &[
     ("list_supertypes", type_edges),
     ("list_subtypes", type_edges),
     ("hotspots", hotspots),
+    ("affected", affected),
     ("split-refactor-ops", split_refactor_ops),
     ("primitive-obsession-rust", primitive_obsession_rust),
     ("file-complexity-rust", file_complexity_rust),
@@ -477,10 +478,16 @@ fn lost_error_cause_rust() -> usize {
 }
 
 fn package_size_rust() -> usize {
-    let half = "pub struct S;\n".repeat(1001);
+    let part = "pub struct S;\n".repeat(1600);
     let repo = TempRepo::new(
         "rust-parity-module-size",
-        &[CARGO, ("src/big/a.rs", &half), ("src/big/b.rs", &half)],
+        &[
+            CARGO,
+            ("src/big/a.rs", &part),
+            ("src/big/b.rs", &part),
+            ("src/big/c.rs", &part),
+            ("src/big/d.rs", &part),
+        ],
     );
     run(&repo, "package-size-rust", &ArchitectureConfig::default()).len()
 }
@@ -522,6 +529,51 @@ fn hotspots() -> usize {
     let ranked = crate::hotspots::analyze(repo.root(), 100, 10, false, &[]).expect("analyzes");
     match ranked.first() {
         Some(top) if top.file == "src/a.rs" => ranked.len(),
+        _ => 0,
+    }
+}
+
+/// Crates affected by editing `core-lib` when `app` depends on it and `tool` does not, else 0.
+fn affected() -> usize {
+    let manifest =
+        |name: &str, deps: &str| format!("[package]\nname = \"{name}\"\n\n[dependencies]\n{deps}");
+    let repo = TempRepo::new(
+        "rust-parity-affected",
+        &[
+            ("core/Cargo.toml", &manifest("core-lib", "")),
+            ("core/src/lib.rs", "pub fn c() {}\n"),
+            (
+                "app/Cargo.toml",
+                &manifest("app", "core-lib = { path = \"../core\" }\n"),
+            ),
+            ("app/src/main.rs", "fn main() {}\n"),
+            ("tool/Cargo.toml", &manifest("tool", "")),
+            ("tool/src/main.rs", "fn main() {}\n"),
+        ],
+    );
+    let git = |args: &[&str]| {
+        let mut command = crate::git_cmd::git_command(repo.root());
+        command
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+            .args(args);
+        let output = crate::git_cmd::bounded_output(command, std::time::Duration::from_secs(30))
+            .expect("git runs");
+        assert!(output.status.success(), "git {args:?}");
+    };
+    git(&["init", "-q"]);
+    git(&["add", "."]);
+    git(&["commit", "-q", "-m", "init"]);
+    std::fs::write(
+        repo.root().join("core/src/lib.rs"),
+        "pub fn c() { let _ = 1; }\n",
+    )
+    .expect("edits");
+    let changed = [crate::affected::ChangedFile {
+        path: "core/src/lib.rs".into(),
+        status: crate::affected::ChangeStatus::Modified,
+    }];
+    match crate::affected_rust::affected_crates(repo.root(), &changed) {
+        Ok(Ok(crates)) if crates.iter().map(String::as_str).eq(["app", "core-lib"]) => crates.len(),
         _ => 0,
     }
 }

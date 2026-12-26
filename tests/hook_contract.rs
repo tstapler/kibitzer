@@ -301,6 +301,7 @@ fn hook_should_TeachIgnoreSyntaxOnExit2_When_NativeBlockingFindingIsAnchored() {
             "name": "syntax-rules-go",
             "checker": "syntax-rules",
             "severity": "blocking",
+            "options": {"enable_rules": ["flag-argument"]},
         }),
     );
     let source = format!("package main\n\n{FLAG_FUNC}");
@@ -498,6 +499,7 @@ fn hook_should_OmitCoveredFinding_When_InlineIgnoreAboveIt() {
             "name": "syntax-rules-go",
             "checker": "syntax-rules",
             "severity": "advisory",
+            "options": {"enable_rules": ["flag-argument"]},
         }),
     );
     let uncovered = format!("package main\n\n{FLAG_FUNC}");
@@ -565,6 +567,7 @@ fn hook_should_EmitBlockingSuppressedAdvisory_When_WriteSilencesBlockingFinding(
             "name": "syntax-rules-go",
             "checker": "syntax-rules",
             "severity": "blocking",
+            "options": {"enable_rules": ["flag-argument"]},
         }),
     );
     let covered = format!(

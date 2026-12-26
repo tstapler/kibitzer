@@ -1,12 +1,12 @@
 # Rust check parity
 
-Last verified: 2026-12-23
+Last verified: 2026-12-24
 
 Which kibitzer checks serve a Rust project, which do not apply to Rust and why, and which are
 planned. The tables are generated from `src/rust_parity.rs`, and `cargo test rust_parity` fails
 if this page drifts from them or if a registered check has no row.
 
-> Every `Planned` row cites its own open issue (#216 to #233). The umbrella
+> There are no `Planned` rows left; a future one cites its own open issue. The umbrella
 > [#184](https://github.com/tstapler/kibitzer/issues/184) is closed.
 
 ## What you get by default
@@ -24,6 +24,11 @@ A Rust project gets these checks with no configuration, because their scope incl
 - `single-call-site-delegation-rust`: a private function or method whose whole body forwards to one call and that has exactly one call site (`docs/single-call-site-delegation-false-positives.md`).
 - `api-compat-rust`: breaking changes to public Rust API between a file's base and edited version.
 - `feature-envy-rust`: a method that reads another struct's fields far more than its own (whole-repo, batch run; see [feature-envy-false-positives](feature-envy-false-positives.md)).
+- `god-class`: a struct whose inherent methods together exceed WMC 47, ATFD 5 and TCC 0.33
+  (`docs/god-class-false-positives.md`). Whole-repo, batch run; the default is scoped to `**/*.rs`,
+  so the Go arm of the same name (anchored to `.go` files) stays opt-in.
+- `bulk-fetch-linear-scan-rust`: a `list*`/`get_all*`/`fetch_all*` result searched with `.find`/`.position` (or a returning `for` loop) for one parameter match ([false-positive record](bulk-fetch-linear-scan-rust-false-positives.md)).
+- `sentinel-return-rust`: an explicit `return None`/`return Err(..)` that hand-propagates a failure in a function that also uses `?` ([false-positive record](sentinel-return-rust-false-positives.md)).
 - `remove-middle-man-rust`: a type whose inherent methods nearly all forward to one field
   (`docs/remove-middle-man-false-positives.md`). It is a whole-repo check, so it runs in batch
   mode, not per edit; turn it off with `kibitzer check disable remove-middle-man-rust`.
@@ -112,23 +117,6 @@ registry and compared with this page by a test, so it cannot drift:
 }
 ```
 
-#### `sentinel-return-rust`
-
-```json
-{
-  "checks": [
-    {
-      "name": "sentinel-return-rust",
-      "checker": "sentinel-return-rust",
-      "severity": "advisory",
-      "scope": [
-        "**/*.rs"
-      ]
-    }
-  ]
-}
-```
-
 #### `rust-error-context`
 
 ```json
@@ -202,23 +190,6 @@ registry and compared with this page by a test, so it cannot drift:
     {
       "name": "table-driven-test-candidate-rust",
       "checker": "table-driven-test-candidate-rust",
-      "severity": "advisory",
-      "scope": [
-        "**/*.rs"
-      ]
-    }
-  ]
-}
-```
-
-#### `bulk-fetch-linear-scan-rust`
-
-```json
-{
-  "checks": [
-    {
-      "name": "bulk-fetch-linear-scan-rust",
-      "checker": "bulk-fetch-linear-scan-rust",
       "severity": "advisory",
       "scope": [
         "**/*.rs"
@@ -337,20 +308,6 @@ a module may import only later layers. Rust modules match by `::` segment.
     {
       "name": "naming-rules",
       "architecture_checker": "naming-rules",
-      "severity": "advisory"
-    }
-  ]
-}
-```
-
-#### `god-class`
-
-```json
-{
-  "checks": [
-    {
-      "name": "god-class",
-      "architecture_checker": "god-class",
       "severity": "advisory"
     }
   ]
@@ -553,9 +510,9 @@ anything); `disabled` only when you never want the check.
 Whole-repo model checks cannot take `kibitzer:ignore` (a comment is reported as an unknown
 rule). The Rust opt-ins `parameter-object-rust`, `pull-up-method-rust` and
 `extract-superclass-rust` have their own names, so `kibitzer check disable <name>` turns off the
-Rust side alone. `god-class` keeps one name for every language, so Rust cannot be disabled
-independently of Go with `check disable --rust`; a `scope` entry such as `"!**/*.rs"` skips Rust
-(findings in excluded files are dropped). Details in `docs/suppressing-checks.md`, "Whole-repo
+Rust side alone. `god-class` keeps one name for every language and is on by default only for
+Rust: `kibitzer check disable god-class` turns it off, and a `scope` entry such as `"!**/*.rs"`
+skips Rust (findings in excluded files are dropped). Details in `docs/suppressing-checks.md`, "Whole-repo
 model checks and `scope`".
 
 ## Walkthrough
@@ -650,15 +607,15 @@ that still needs the owner's approval.
 | `go-encapsulate-collection` | Not applicable for Rust | (reason: The borrow checker already stops callers mutating a collection field they only hold by shared reference.) | n/a |
 | `go-encapsulate-variable` | Supported |  | n/a |
 | `go-type-switch-clustering` | Not applicable for Rust | (reason: Rust `match` is exhaustive, so the compiler already reports a missing variant instead of a clustering check.) | n/a |
-| `go-bulk-fetch-linear-scan` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
+| `go-bulk-fetch-linear-scan` | Supported |  | n/a |
 | `go-table-driven-test-candidate` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `java-ignored-error` | Supported |  | n/a |
 | `java-error-context` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `java-swallowed-interrupt` | Not applicable for Rust | (reason: Rust has no checked thread interruption, so there is no swallowed interrupt to flag.) | n/a |
 | `java-lost-exception-cause` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
-| `sentinel-return-java` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
-| `sentinel-return-kotlin` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
-| `sentinel-return-javascript` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
+| `sentinel-return-java` | Supported |  | n/a |
+| `sentinel-return-kotlin` | Supported |  | n/a |
+| `sentinel-return-javascript` | Supported |  | n/a |
 | `go-file-size` | Not applicable for Rust | (reason: Applies to Go files only; Rust files use `rust-file-size`.) | n/a |
 | `go-package-size` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `parameter-object` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
@@ -702,7 +659,7 @@ Registered checks that no default entry runs.
 | Check | Status | Detail | Owner approval |
 |---|---|---|---|
 | `duplicate-code-fuzzy` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
-| `bulk-fetch-linear-scan-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
+| `bulk-fetch-linear-scan-rust` | Supported |  | n/a |
 | `table-driven-test-candidate-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `package-size-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `lost-error-cause-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
@@ -715,7 +672,6 @@ Registered checks that no default entry runs.
 | `content-rules` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `naming-rules` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `lcom` | Not applicable for Rust | (reason: Shared-field cohesion does not separate responsibilities in Rust data types, newtypes, handles and facade structs: 2 of 26 prototype findings on ripgrep, deno and servo were worth acting on.) | n/a |
-| `god-class` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `extract-superclass-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `parameter-object-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `pull-up-method-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
@@ -752,9 +708,28 @@ count and date here).
 | `hotspots` | Supported |  | n/a |
 | `list_callers` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `list_callees` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
-| `affected` | Planned-unapproved | (see #232) | no |
+| `affected` | Supported |  | n/a |
 | `split-refactor-ops` | Supported |  | n/a |
 | `unwrap-expect-context` | Not applicable for Rust | (reason: Unwrap and expect misuse is already covered by the clippy `unwrap_used` and `expect_used` lints.) | n/a |
+| `primitive-obsession-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
+| `file-complexity-rust` | Supported |  | n/a |
+| `sentinel-return-rust` | Supported |  | n/a |
+| `rust-ignored-error` | Supported |  | n/a |
+| `feature-envy-rust` | Supported |  | n/a |
+| `remove-middle-man-rust` | Supported |  | n/a |
+| `isp-fat-interface-rust` | Supported |  | n/a |
+| `single-call-site-delegation-rust` | Supported |  | n/a |
+| `god-class` | Supported |  | n/a |
+| `rust-error-context` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
+| `split-loop-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
+| `test-no-assertion-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
+| `api-compat-rust` | Supported |  | n/a |
+| `api-compat-go` | Not applicable for Rust | (reason: Checks that language's public API; Rust is covered by `api-compat-rust`.) | n/a |
+| `api-compat-python` | Not applicable for Rust | (reason: Checks that language's public API; Rust is covered by `api-compat-rust`.) | n/a |
+| `api-compat-javascript` | Not applicable for Rust | (reason: Checks that language's public API; Rust is covered by `api-compat-rust`.) | n/a |
+| `api-compat-typescript` | Not applicable for Rust | (reason: Checks that language's public API; Rust is covered by `api-compat-rust`.) | n/a |
+| `api-compat-tsx` | Not applicable for Rust | (reason: Checks that language's public API; Rust is covered by `api-compat-rust`.) | n/a |
+| `go-package-size-hook` | Not applicable for Rust | (reason: Applies to Go packages only; it has no Rust counterpart.) | n/a |
 
 `kibitzer architecture hotspots` scores `.rs` files as revisions x summed cyclomatic complexity.
 `kibitzer hotspots <path>` is shorthand for it with the default flags.
@@ -768,24 +743,78 @@ score 5848: crates/globset/src/lib.rs (34 revisions x complexity 172)
 
 `crates/ignore/src/default_types.rs` has the most commits (108) but no functions, so it scores
 nothing. A shallow clone has no churn to rank.
-| `primitive-obsession-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
-| `file-complexity-rust` | Supported |  | n/a |
-| `sentinel-return-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
-| `rust-ignored-error` | Supported |  | n/a |
-| `feature-envy-rust` | Supported |  | n/a |
-| `remove-middle-man-rust` | Supported |  | n/a |
-| `isp-fat-interface-rust` | Supported |  | n/a |
-| `single-call-site-delegation-rust` | Supported |  | n/a |
-| `rust-error-context` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
-| `split-loop-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
-| `test-no-assertion-rust` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
-| `api-compat-rust` | Supported |  | n/a |
-| `api-compat-go` | Not applicable for Rust | (reason: Checks that language's public API; Rust is covered by `api-compat-rust`.) | n/a |
-| `api-compat-python` | Not applicable for Rust | (reason: Checks that language's public API; Rust is covered by `api-compat-rust`.) | n/a |
-| `api-compat-javascript` | Not applicable for Rust | (reason: Checks that language's public API; Rust is covered by `api-compat-rust`.) | n/a |
-| `api-compat-typescript` | Not applicable for Rust | (reason: Checks that language's public API; Rust is covered by `api-compat-rust`.) | n/a |
-| `api-compat-tsx` | Not applicable for Rust | (reason: Checks that language's public API; Rust is covered by `api-compat-rust`.) | n/a |
-| `go-package-size-hook` | Not applicable for Rust | (reason: Applies to Go packages only; it has no Rust counterpart.) | n/a |
+
+`kibitzer architecture affected --base <ref>` is a command, not a per-file check, so it needs no
+config and is available by default. For Rust it maps changed files inside a crate directory (`.rs`, `Cargo.toml`, and
+fixtures such as `.json`/`.sql` read by `include_str!`) to Cargo crates, closes over reverse dependencies between workspace crates (read from each
+`Cargo.toml`, including `[dev-dependencies]`, `[build-dependencies]` and `package = "..."`
+renames), and prints one crate name per line, ready for `cargo test -p <crate>`.
+Language selection is manifest-based, never guessed from stray source files. `--lang auto` (the
+default) detects every language present (Go: a `go.mod` or `go.work`; Rust: a `Cargo.toml` crate,
+at any depth), runs each one's analyzer over its own roots (a nested module or crate is a root), and
+prints the union, sorted and deduplicated. Go modules and packages come from git's file listing: `.gitignore`d paths, `vendor/`,
+`node_modules/` and `testdata/` never count, while `build/`, `dist/`, `target/`, `venv/` and the
+other batch-scan skip names do when a `go.mod` tree contains them. Cargo
+is stricter about names: a crate under a directory called `build/`, `vendor/`, `out/`, `dist/` or
+`testdata/` is a real crate when a workspace lists it in `members` or a kept crate depends on it by
+`path`; only unclaimed ones are ignored, and `target/`, `node_modules/` and `.gitignore`d paths never
+count. If either analyzer bails out, the merged result is `__ALL__`. The bail-out globs are
+per language: `Cargo.lock`, `rust-toolchain(.toml)` and `.cargo/config(.toml)` fire only when Rust is
+in scope, `go.mod`, `go.sum`, `go.work`, `go.work.sum`, `vendor.mod` and `vendor.sum` only when Go is in scope, and a `go.mod` or `Cargo.lock` under a
+fixture directory (`testdata/`, `vendor/`, `target/`) never fires (`*.proto` fires for both). A `package` clause change bails out only
+for a `.go` file the Go analyzer owns, and `--lang rust` never runs the Go analyzer. With no manifest
+of either language, loose `.go` files are modelled anyway (GOPATH-style repos), also beside a Rust
+crate when the diff touches a `.go` file (a real Go change must not read as the enclosing crate or as
+nothing); a Rust crate with untouched stray `.go` files leaves them out. **Mixed-repo contract:** `auto`
+prints Go import paths and crate names in one sorted list, so in a repo with both Go and Cargo
+manifests an unguarded `go test $(kibitzer architecture affected --base ...)` receives crate names
+too: pass `--lang go` for `go test`, `--lang rust` for `cargo test -p`. It bails out with `__ALL__` when a changed file
+is a `Cargo.lock`, `rust-toolchain(.toml)`, `.cargo/config(.toml)`, or a manifest declaring
+`[workspace]`, and when a workspace crate's manifest was deleted. A `Cargo.toml` nested inside another crate that no workspace lists in `members` (or reaches by `path` dependency) is treated as a test fixture: its files belong to the enclosing crate, and deleting it is not a removed package. The exceptions are standalone crates, which are reported by name rather than dropped: one named in an ancestor workspace's `exclude`, or one with its own `[workspace]` (such as `fuzz/`); deleting one bails out to `__ALL__`. This over-approximates: such a crate is not in the root workspace, so `cargo test -p <name>` from the root cannot build it, and a nested fixture that declares its own `[workspace]` is reported like a real crate. Other over-approximations: a Go-only edit also reports a root Rust crate when the diff touches a non-Rust file under that crate's directory, and a stray `.go` file next to a `go.work`-only root reports the package `.`. A file a crate pulls in from outside its directory with `#[path]`, `include!`, `include_str!` or `include_bytes!` (found by a `git grep` prefilter and a literal scan), or names in `[lib]`/`[[bin]]`/`[[test]]`/`[[example]]`/`[[bench]]` `path` or `build =`, seeds that crate as well as its own directory's crate. A non-Rust file under a crate directory (including a nested Go module under a root-package crate) also seeds that crate. `affected.extra_bail_out_globs` extends
+the list. On the last 60 non-merge ripgrep commits (`3fce3b5`), 46 touched Rust or Cargo
+files: 22 bailed out (all on `Cargo.lock` or the workspace manifest), and the other 24 matched a
+`cargo metadata` reverse-dependency oracle, with `fuzz` (excluded from the workspace, depends on
+`globset` by path) as the only difference, in 3 commits (`e7b0f89`, `f55548b`, `068a63e`). Before the
+standalone-crate fix, kibitzer did not print `fuzz` in those commits either (the earlier version of
+this sentence said it did); it now does, so there kibitzer lists one more crate than the oracle.
+Go packages under `testdata/` (and `vendor/`) are never listed for any `--lang` (earlier versions listed
+them; `go test ./...` ignores them). An edit under `testdata/` names the package in the directory above it. In a repo whose only Go is a
+standalone `testdata/m` module (which `master` printed as `fx`) and with no Rust crate holding it, the same edit prints `__ALL__`:
+such a module can only be tested by hand, so an empty set would read as "nothing to run". In a repo with real Go, a
+`testdata/` edit with no package above it still prints nothing (listed under Known limits).
+Never-empty rules (an empty set reads as "skip the tests" to a `[ -z "$PKGS" ]` guard): a path
+changed both in a commit and in the working tree keeps both entries, so a later delete or rename is
+not masked; a typechange (file replaced by a symlink) counts as an edit; an unrecognized git status
+letter, or any changed path that is not valid UTF-8, prints `__ALL__`; `[patch.*]` and `[replace]`
+`path` values claim their crates and add dependency edges to every crate depending on the patched
+name; a crate whose `[package] name` cannot be parsed (or whose manifest cannot be read) prints
+`__ALL__` when it is touched or when anything else seeds a crate it might depend on; a `.rs` file
+that no crate owns (reached through `#[path]` or `[[bin]] path`) and a `clippy.toml`/`.clippy.toml`/`rustfmt.toml`/`.rustfmt.toml`
+at a workspace root (or outside every crate) print `__ALL__`. A moved or dirty submodule (a gitlink in
+`git diff --raw`, a nested repository, or a `.gitmodules` change) prints `__ALL__` because its crates and packages are
+not part of this repo's graph. A changed `.go` file the model cannot attribute (parse error, merge-conflict
+markers, `Code generated` header) still seeds its directory's package, from a sibling file or the `go.mod`
+import path; with neither, it prints `__ALL__`. `Cargo.toml` is read by a line scan that first joins
+multi-line arrays, inline tables and strings, so a multi-line `package` rename is seen; a `name` it cannot read
+(escapes, a multi-line string) leaves the crate unnamed and prints `__ALL__`, never a blank line. The `git diff`
+that looks for `package` clause changes pins `--src-prefix=a/ --dst-prefix=b/ --no-ext-diff`, so `diff.noprefix`,
+`diff.mnemonicPrefix` and external diff drivers do not hide a change, `core.quotepath=false` keeps non-ASCII paths readable, the path is
+read from the header by length so `a b/z.go` is not cut at ` b/`, a header it cannot read (a path with a tab or quote) over-approximates
+to `__ALL__`, and the path list is batched under the OS argument limit, so a mass change cannot fail the call. Every `git` call goes
+through the scrubbed helper (`git_cmd::git_command`), which also drops `GIT_LITERAL_PATHSPECS`, `GIT_GLOB_PATHSPECS`,
+`GIT_NOGLOB_PATHSPECS` and `GIT_ICASE_PATHSPECS` (they change what `'*.go'` matches) next to `GIT_DIR`, `GIT_WORK_TREE` and the other
+repo-redirecting variables; a git failure after the base resolves prints `__ALL__` instead of exiting 1 with empty output.
+The `git grep` prefilter for `include*!`/`path = "..."` runs with `-a`, so a `.gitattributes` `-diff`/`binary` rule on `*.rs` cannot
+hide a reference. `include*!` and `#[path]` references are read by a small tokenizer (comments, raw strings, line
+continuations, `\u{..}` escapes, `concat!` pieces, `env!("CARGO_MANIFEST_DIR")` as the crate-dir anchor); a reference it cannot
+resolve (a `macro_rules!` parameter, an identifier, an unknown `env!`) marks the crate opaque, and any non-Rust change outside that
+crate's directory then seeds it. Git runs with colour and pager state forced off, so `color.ui=always` cannot wrap listed paths. With `core.sparseCheckout` on and a tracked
+`.go`/`.rs`/manifest file left out of the working tree, it prints `__ALL__` (the graph is built from files on disk, so importers in
+excluded directories would be missing). Go: imports of an external test package (`package b_test` in `b/`) now make `b` depend on what
+they import; a changed file under `<dir>/testdata/` names the package in `<dir>` and its importers instead of printing an empty set.
+Gaps: module granularity inside a crate, `#[cfg]`/feature-gated dependencies (counted as
+always on), and path dependencies the lexical path normalisation cannot resolve (for example
+through a symlink). `[workspace.dependencies]` renames are modelled.
 
 ## Mapping table
 
@@ -815,15 +844,15 @@ check serves every language.
 | `go-encapsulate-collection` | (no Rust equivalent) | not yet available |
 | `go-encapsulate-variable` | same name | default |
 | `go-type-switch-clustering` | (no Rust equivalent) | not yet available |
-| `go-bulk-fetch-linear-scan` | `bulk-fetch-linear-scan-rust` | opt-in |
+| `go-bulk-fetch-linear-scan` | `bulk-fetch-linear-scan-rust` | default |
 | `go-table-driven-test-candidate` | `table-driven-test-candidate-rust` | opt-in |
 | `java-ignored-error` | `rust-ignored-error` | default |
 | `java-error-context` | `rust-error-context` | opt-in |
 | `java-swallowed-interrupt` | (no Rust equivalent) | not yet available |
 | `java-lost-exception-cause` | `lost-error-cause-rust` | opt-in |
-| `sentinel-return-java` | `sentinel-return-rust` | opt-in |
-| `sentinel-return-kotlin` | `sentinel-return-rust` | opt-in |
-| `sentinel-return-javascript` | `sentinel-return-rust` | opt-in |
+| `sentinel-return-java` | `sentinel-return-rust` | default |
+| `sentinel-return-kotlin` | `sentinel-return-rust` | default |
+| `sentinel-return-javascript` | `sentinel-return-rust` | default |
 | `go-package-size` | `package-size-rust` | opt-in |
 | `parameter-object` | `parameter-object-rust` | opt-in |
 | `rust-file-size` | same name | default |
@@ -831,7 +860,7 @@ check serves every language.
 | `syntax-rules-rust` | same name | default |
 | `comment-quality-rust` | same name | default |
 | `duplicate-code-fuzzy` | same name | opt-in |
-| `bulk-fetch-linear-scan-rust` | same name | opt-in |
+| `bulk-fetch-linear-scan-rust` | same name | default |
 | `table-driven-test-candidate-rust` | same name | opt-in |
 | `package-size-rust` | same name | opt-in |
 | `lost-error-cause-rust` | same name | opt-in |
@@ -844,7 +873,6 @@ check serves every language.
 | `content-rules` | same name | opt-in |
 | `naming-rules` | same name | opt-in |
 | `lcom` | (no Rust equivalent) | not yet available |
-| `god-class` | same name | opt-in |
 | `extract-superclass-rust` | same name | opt-in |
 | `parameter-object-rust` | same name | opt-in |
 | `pull-up-method-rust` | same name | opt-in |
@@ -857,12 +885,13 @@ check serves every language.
 | `go-package-focus` | (no Rust equivalent) | not yet available |
 | `primitive-obsession-rust` | same name | opt-in |
 | `file-complexity-rust` | same name | default |
-| `sentinel-return-rust` | same name | opt-in |
+| `sentinel-return-rust` | same name | default |
 | `rust-ignored-error` | same name | default |
 | `feature-envy-rust` | same name | default |
 | `remove-middle-man-rust` | same name | default |
 | `isp-fat-interface-rust` | same name | default |
 | `single-call-site-delegation-rust` | same name | default |
+| `god-class` | same name | default |
 | `rust-error-context` | same name | opt-in |
 | `split-loop-rust` | same name | opt-in |
 | `test-no-assertion-rust` | same name | opt-in |
@@ -913,7 +942,7 @@ its `impl` is matched when its name is unique.
 
 | Consumer | Rust effect |
 |---|---|
-| `god_class.rs` | Fires, through the Rust arm (opt-in). |
+| `god_class.rs` | Fires, through the Rust arm (on by default, scoped to `**/*.rs`). |
 | `extract_superclass.rs` | Fires only under `extract-superclass-rust`; `extract-superclass` filters to `.go`. |
 | `architecture_checks.rs` (`lcom`) | Inert: filters methods to `.go`. |
 | `feature_envy.rs`, `extract_class.rs`, `encapsulate_variable.rs`, `go_package_focus.rs`, `split_sim/sections.rs` | Inert: each selects Go files or packages first. |
@@ -948,6 +977,32 @@ files it covers.
 ## What changed
 
 One dated entry per check turned on by default for Rust, newest first.
+
+### 2026-12-24: `god-class` is now on by default for Rust (v0.1.35)
+
+- **What changed**: `god-class` runs on every Rust run, scoped to `**/*.rs`. It flags a struct whose
+  inherent methods exceed WMC 47, ATFD 5 and TCC 0.33 together. The Go arm of the same name stays
+  opt-in (its findings are anchored to `.go` files, which the default's `**/*.rs` scope drops, also
+  in a mixed repo). Enums and fieldless structs are not judged (TCC is 0 by construction for
+  them); tuple structs are. It finds types that read many fields of other structs plus a few huge
+  state objects, not god classes in general: ATFD silences about 88% of large, low-cohesion types,
+  and private or `pub(crate)` methods are invisible.
+- **Why**: owner approval 2026-12-24 (the 30-finding bar is waived: open-source corpora have had
+  their defects removed in review). Hand-built examples, the corpus triage and the limits of that
+  evidence: [god-class-false-positives.md](god-class-false-positives.md#rust).
+- **Turn it off**: `kibitzer check disable god-class`, or a `!glob` in its `scope`.
+
+### 2026-12-24: `bulk-fetch-linear-scan-rust` is now on by default for Rust (v0.1.35)
+
+- **What changed**: the Rust port of `go-bulk-fetch-linear-scan` moves from opt-in to default.
+  It flags a `list*`/`get_all*`/`find_all*`/`fetch_all*`/`load_all*` result searched with
+  `.find`/`.position`, or a `for` loop that returns or breaks, on `element.key == parameter`.
+- **Why**: owner decision 2026-12-24 (30-finding bar waived for public corpora). 4 positive and 6
+  negative hand-built examples behave as intended, 1 triaged corpus finding in 4,160 Rust files, and
+  no demonstrated false-positive problem:
+  [the false-positive doc](bulk-fetch-linear-scan-rust-false-positives.md).
+- **Turn it off**: `kibitzer check disable bulk-fetch-linear-scan-rust`, or a `!glob` in its `scope`.
+- **Promotion commit**: `feat(rust): promote bulk-fetch-linear-scan-rust to a Rust default`.
 
 ### 2026-12-23: `single-call-site-delegation-rust` is now on by default for Rust (v0.1.34)
 
@@ -1007,6 +1062,12 @@ One dated entry per check turned on by default for Rust, newest first.
   [remove-middle-man-false-positives.md](remove-middle-man-false-positives.md).
 - **Turn it off**: `kibitzer check disable remove-middle-man-rust`, or a `!glob` in its `scope`.
 - **Promotion commit**: `feat(rust): add remove-middle-man-rust as a Rust default`.
+
+### 2026-12-25: `sentinel-return-rust` is now on by default for Rust (v0.1.35)
+
+- **What changed**: it was demoted to opt-in on 2026-12-22; it now runs on every Rust run again, after a precision pass.
+- **Why**: independent blind labeler, 75 findings sampled from 583 on 13 public repos: 6 false and 8 needs_discussion (14 of 75, 18.7%, Wilson 95% upper bound 28.9%). Details and the earlier lax-rubric 0/22 are in [docs/sentinel-return-rust-false-positives.md](sentinel-return-rust-false-positives.md).
+- **Turn it off**: `kibitzer check disable sentinel-return-rust`, or `// kibitzer:ignore sentinel-return-rust -- <why>` at one site.
 
 ### 2026-12-23: `go-encapsulate-variable` is now on by default for Rust (v0.1.34)
 
@@ -1077,6 +1138,8 @@ Conventions:
   Reversed 2026-12-23 (owner approval): build them, on by default where the evidence supports it.
   `single-call-site-delegation` is now `Supported` as `single-call-site-delegation-rust`, on by
   default (see [What changed](#what-changed)).
+  Reversed 2026-12-23 (owner approval): the deferred rows are to be built. `affected` is now
+  `Supported` ([#232](https://github.com/tstapler/kibitzer/issues/232)).
 - D1 (umbrella issue `Rust check parity: tracking`): approved; the issue is
   [#184](https://github.com/tstapler/kibitzer/issues/184), now closed. The code constant
   `UMBRELLA_ISSUE` was removed; each `Planned` row carries its own issue.

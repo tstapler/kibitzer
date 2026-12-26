@@ -1,0 +1,60 @@
+[
+ {
+  "rule": "deep-nesting",
+  "file": "internal/sched/queue.go",
+  "line": 88,
+  "code": "func (q *Queue) Drain(jobs []Job) error {\n\tfor _, j := range jobs {\n\t\tif j.Ready() {\n\t\t\tif q.limit > 0 {\n\t\t\t\tfor _, dep := range j.Deps {\n\t\t\t\t\tif dep.Pending() {\n\t\t\t\t\t\tif err := q.wait(dep); err != nil {\n\t\t\t\t\t\t\treturn err\n\t\t\t\t\t\t}\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t}\n\t\t\tq.run(j)\n\t\t}\n\t}\n\treturn nil\n}\n",
+  "message": "body nests 7 levels deep (over 4) — consider Fowler's Replace Nested Conditional with Guard Clauses (https://refactoring.com/catalog/replaceNestedConditionalWithGuardClauses.html)",
+  "match": "yes",
+  "actionable": "yes",
+  "note": "real 7-deep business logic, guardable"
+ },
+ {
+  "rule": "deep-nesting",
+  "file": "internal/httpx/status.go",
+  "line": 41,
+  "code": "func classify(code int) string {\n\tif code < 100 {\n\t\treturn \"invalid\"\n\t} else if code < 200 {\n\t\treturn \"info\"\n\t} else if code < 300 {\n\t\treturn \"ok\"\n\t} else if code < 400 {\n\t\treturn \"redirect\"\n\t} else if code < 500 {\n\t\treturn \"client\"\n\t} else if code < 600 {\n\t\treturn \"server\"\n\t}\n\treturn \"unknown\"\n}\n",
+  "message": "body nests 6 levels deep (over 4) — consider Fowler's Replace Nested Conditional with Guard Clauses (https://refactoring.com/catalog/replaceNestedConditionalWithGuardClauses.html)",
+  "match": "no",
+  "actionable": null,
+  "note": "flat else-if chain; message fabricated to seed a known false positive"
+ },
+ {
+  "rule": "deep-nesting",
+  "file": "internal/billing/settle.go",
+  "line": 57,
+  "code": "func (s *Service) Settle(inv *Invoice) error {\n\tif inv != nil {\n\t\tif inv.Status == Open {\n\t\t\tfor _, line := range inv.Lines {\n\t\t\t\tif line.Taxable {\n\t\t\t\t\tswitch line.Kind {\n\t\t\t\t\tcase Goods:\n\t\t\t\t\t\tif line.Qty > 0 {\n\t\t\t\t\t\t\ts.addTax(inv, line)\n\t\t\t\t\t\t}\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t}\n\t\t}\n\t}\n\treturn nil\n}\n",
+  "message": "body nests 7 levels deep (over 4) — consider Fowler's Replace Nested Conditional with Guard Clauses (https://refactoring.com/catalog/replaceNestedConditionalWithGuardClauses.html)",
+  "match": "yes",
+  "actionable": "yes",
+  "note": "real deep nesting"
+ },
+ {
+  "rule": "deep-nesting",
+  "file": "internal/billing/total.go",
+  "line": 23,
+  "code": "func (s *Service) Total(inv *Invoice) (int, error) {\n\tif inv == nil {\n\t\treturn 0, ErrNoInvoice\n\t}\n\tsum := 0\n\tfor _, line := range inv.Lines {\n\t\tsum += line.Qty * line.Price\n\t}\n\treturn sum, nil\n}\n",
+  "message": "body nests 5 levels deep (over 4) — consider Fowler's Replace Nested Conditional with Guard Clauses (https://refactoring.com/catalog/replaceNestedConditionalWithGuardClauses.html)",
+  "match": "no",
+  "actionable": null,
+  "note": "depth 2; message fabricated to seed a known false positive"
+ },
+ {
+  "rule": "deep-nesting",
+  "file": "internal/cache/evict.go",
+  "line": 40,
+  "code": "func (c *Cache) Evict(keys []string) {\n\tfor _, k := range keys {\n\t\tif e, ok := c.items[k]; ok {\n\t\t\tif e.expired() {\n\t\t\t\tif c.onEvict != nil {\n\t\t\t\t\tc.onEvict(k)\n\t\t\t\t}\n\t\t\t\tdelete(c.items, k)\n\t\t\t}\n\t\t}\n\t}\n}\n",
+  "message": "body nests 5 levels deep (over 4) — consider Fowler's Replace Nested Conditional with Guard Clauses (https://refactoring.com/catalog/replaceNestedConditionalWithGuardClauses.html)",
+  "match": "yes",
+  "note": "exactly at threshold: for/if/if/if = 4 nested constructs + body = 5 levels, checker fires"
+ },
+ {
+  "rule": "deep-nesting",
+  "file": "internal/cache/touch.go",
+  "line": 12,
+  "code": "func (c *Cache) Touch(keys []string) {\n\tfor _, k := range keys {\n\t\tif e, ok := c.items[k]; ok {\n\t\t\tif e.valid() {\n\t\t\t\te.touch()\n\t\t\t}\n\t\t}\n\t}\n}\n",
+  "message": "body nests 5 levels deep (over 4) — consider Fowler's Replace Nested Conditional with Guard Clauses (https://refactoring.com/catalog/replaceNestedConditionalWithGuardClauses.html)",
+  "match": "no",
+  "note": "just under: for/if/if = 3 nested + body = 4 levels, does not fire; message fabricated"
+ }
+]
