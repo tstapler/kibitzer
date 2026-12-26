@@ -34,7 +34,7 @@ fn nested_ifs() -> String {
 fn per_function_rules_skip_go_test_code_but_not_production() {
     let long = func("f()", &long_body());
     let nested = func("f()", &nested_ifs());
-    let flag = func("f(on bool)", "\tif on {\n\t\tx()\n\t}");
+    let flag = func("f(on bool)", "\tif on {\n\t\tx()\n\t}\n\ty(on)");
     let params = func("f(a, b, c, d, e, g, h int)", "");
     for path in ["pkg/x_test.go", "pkg/testing.go", "pkg/testing_proxy.go"] {
         assert!(!fires(path, &long, "long-function"), "{path}");
@@ -104,13 +104,15 @@ fn decompose_conditional_ignores_len_calls_in_a_flat_run() {
     let flat_len =
         "len(a) == 0 && len(b) == 0 && len(c) == 0 && len(d) == 0 && len(e) == 0 && len(g) == 0";
     assert!(!decompose("x.go", flat_len));
+    let nested_calls = "a(x()) && b(x()) && c(x()) && d(x()) && e(x()) && g(x())";
+    assert!(decompose("x.go", nested_calls));
     let flat_calls = "a.Ok() && b.Ok() && c.Ok() && d.Ok() && e.Ok() && g.Ok()";
     assert!(decompose("x.go", flat_calls));
 }
 
 #[test]
 fn decompose_conditional_exempts_equality_methods_and_literal_range_tests() {
-    let chain = "a.X != b.X || !strings.EqualFold(a.Y, b.Y) || a.Z != b.Z || !sameKeys(a, b) || a.W != b.W || a.V != b.V";
+    let chain = "a.X != b.X || !strings.EqualFold(a.Y, b.Y) || a.Z != b.Z || !sameKeys(a, norm(b)) || a.W != b.W || a.V != b.V";
     let in_equal = func(
         "(a *T) Equal(b *T) bool",
         &format!("\tif {chain} {{\n\t\treturn false\n\t}}\n\treturn true"),
@@ -204,10 +206,90 @@ fn replace_magic_literal_treats_go_test_helper_files_as_test_code() {
     assert!(!magic("pkg/testing.go", &src));
 }
 
+#[test]
+fn consolidate_conditional_skips_guard_ladders_that_precede_real_work() {
+    let ladder = "\tif a == nil {\n\t\treturn false\n\t}\n\tif b == nil {\n\t\treturn false\n\t}\n";
+    let before_work = func(
+        "f(a, b *T) bool",
+        &format!("{ladder}\tx := a.V + b.V\n\treturn x > 0"),
+    );
+    assert!(!fires("x.go", &before_work, "consolidate-conditional"));
+    // Same guards closing the function: one boolean expression would do.
+    let closing = func("f(a, b *T) bool", &format!("{ladder}\treturn true"));
+    assert!(fires("x.go", &closing, "consolidate-conditional"));
+    let in_equal = func("(a *T) Equal(b *T) bool", &format!("{ladder}\treturn true"));
+    assert!(!fires("x.go", &in_equal, "consolidate-conditional"));
+}
+
+#[test]
+fn decompose_conditional_exempts_flat_lists_of_single_call_predicates() {
+    let list = "strings.Contains(s, \"a\") || strings.Contains(s, \"b\") || strings.Contains(s, \"c\") || strings.Contains(s, \"d\") || strings.Contains(s, \"e\") || strings.Contains(s, \"f\")";
+    assert!(!decompose("x.go", list));
+    let nested = "f(g(a)) || f(g(b)) || f(g(c)) || f(g(d)) || f(g(e)) || f(g(h))";
+    assert!(decompose("x.go", nested));
+}
+
+#[test]
+fn flag_argument_needs_the_flag_read_more_than_once() {
+    let once = func("f(on bool)", "\tif on {\n\t\tx()\n\t}");
+    assert!(!fires("x.go", &once, "flag-argument"));
+    let twice = func(
+        "f(on bool)",
+        "\tif on {\n\t\tx()\n\t}\n\tif !on {\n\t\ty()\n\t}",
+    );
+    assert!(fires("x.go", &twice, "flag-argument"));
+}
+
+#[test]
+fn long_function_exempts_a_dispatch_switch_body() {
+    let cases: String = (0..30)
+        .map(|i| format!("\tcase {i}:\n\t\tx = {i}\n\t\ty = {i}\n"))
+        .collect();
+    let dispatch = func("f(k int)", &format!("\tswitch k {{\n{cases}\t}}"));
+    assert!(!fires("x.go", &dispatch, "long-function"));
+    let with_tail = func(
+        "f(k int)",
+        &format!("\tswitch k {{\n\tcase 1:\n\t\tx = 1\n\t}}\n{}", long_body()),
+    );
+    assert!(fires("x.go", &with_tail, "long-function"));
+}
+
+#[test]
+fn long_parameter_list_exempts_dependency_constructors_only() {
+    let deps = "a *A, b *B, c C, d D, e E, g G, h H";
+    assert!(!fires(
+        "x.go",
+        &func(&format!("NewThing({deps})"), ""),
+        "long-parameter-list"
+    ));
+    assert!(fires(
+        "x.go",
+        &func(&format!("buildThing({deps})"), ""),
+        "long-parameter-list"
+    ));
+    let scalars = "a, b, c, d, e, g, h string";
+    assert!(fires(
+        "x.go",
+        &func(&format!("NewThing({scalars})"), ""),
+        "long-parameter-list"
+    ));
+}
+
+#[test]
+fn replace_magic_literal_skips_numbers_but_not_strings_or_prod_numbers_in_tests() {
+    let nums = uses("4242", "use(LIT)");
+    assert!(magic("pkg/x.go", &nums));
+    assert!(!magic(
+        "pkg/x_test.go",
+        &format!("{nums}{nums}{nums}{nums}")
+    ));
+}
+
 mod opt_in {
     use super::*;
 
-    const FLAG_FN: &str = "package m\nfunc f(b bool) {\n\tif b {\n\t\tprintln(\"x\")\n\t}\n}\n";
+    const FLAG_FN: &str =
+        "package m\nfunc f(b bool) {\n\tif b {\n\t\tprintln(\"x\")\n\t}\n\tprintln(b)\n}\n";
 
     fn default_findings(src: &str) -> Vec<Finding> {
         let tree = crate::test_support::parse_go(src).expect("parse");
@@ -254,7 +336,7 @@ mod opt_in {
         let nested = func("f()", &nested_ifs());
         let decompose = func(
             "f() bool",
-            "\tif a.Ok() && b.Ok() && c.Ok() && d.Ok() && e.Ok() && g.Ok() {\n\t\treturn true\n\t}\n\treturn false",
+            "\tif a.Ok(x()) && b.Ok(x()) && c.Ok(x()) && d.Ok(x()) && e.Ok(x()) && g.Ok(x()) {\n\t\treturn true\n\t}\n\treturn false",
         );
         let extract = func("f() Val", "\treturn a(b(c(d(e(g())))))");
         for (rule, src) in [
@@ -295,7 +377,7 @@ mod opt_in {
         let nested = func("f()", &nested_ifs());
         let decompose = func(
             "f() bool",
-            "\tif a.Ok() && b.Ok() && c.Ok() && d.Ok() && e.Ok() && g.Ok() {\n\t\treturn true\n\t}\n\treturn false",
+            "\tif a.Ok(x()) && b.Ok(x()) && c.Ok(x()) && d.Ok(x()) && e.Ok(x()) && g.Ok(x()) {\n\t\treturn true\n\t}\n\treturn false",
         );
         let extract = func("f() Val", "\treturn a(b(c(d(e(g())))))");
         for (rule, src) in [

@@ -1731,6 +1731,14 @@ impl SyntaxRulesChecker {
             .then(|| ScopeMap::build(self.lang, tree, ctx.source));
         let filter = self.literal_filter(kind, scopes.as_ref(), &excluded, &collector.slog_key_ids);
         emit_literal_findings(&collector, &cfg, &filter, &mut findings);
+        // Go test numbers are fixtures (ports, timestamps, table values); test strings are
+        // already skipped the same way.
+        if cfg.precision_exemptions && self.skip_tests && kind.test {
+            findings.retain(|f| {
+                !f.message
+                    .starts_with("[replace-magic-literal] numeric literal")
+            });
+        }
         Ok(findings)
     }
 }
@@ -2289,6 +2297,7 @@ fn check_declaration(decl: Node, cfg: &LangRuleConfig, src: &[u8], findings: &mu
         if body_lines > LONG_FUNCTION_LINES
             && !is_flat_data_literal_body(body, cfg)
             && !(cfg.precision_exemptions && is_data_dominated(body, body_lines, cfg))
+            && !(cfg.precision_exemptions && go_precision::is_dispatch_body(body, body_lines))
         {
             findings.push(Finding {
                 line,
@@ -2319,7 +2328,10 @@ fn check_declaration(decl: Node, cfg: &LangRuleConfig, src: &[u8], findings: &mu
             (LONG_PARAM_LIST_COUNT, 0)
         };
         let count = (cfg.param_counter)(params) - blanks;
-        if count > limit {
+        if count > limit
+            && !(cfg.precision_exemptions
+                && go_precision::is_dependency_constructor(decl, params, src))
+        {
             findings.push(Finding {
                 line,
                 message: format!(
@@ -2334,8 +2346,13 @@ fn check_declaration(decl: Node, cfg: &LangRuleConfig, src: &[u8], findings: &mu
         {
             let mut branched_on = HashMap::new();
             collect_condition_identifiers(body, cfg, src, &mut branched_on);
+            let mut references = HashMap::new();
+            collect_identifiers(body, src, &mut references);
             for name in bool_params {
-                if branched_on.contains_key(&name) {
+                let single_read = references
+                    .get(&name)
+                    .is_some_and(|n| go_precision::is_single_read(*n));
+                if branched_on.contains_key(&name) && !(cfg.precision_exemptions && single_read) {
                     findings.push(Finding {
                         line,
                         message: format!(
@@ -2509,7 +2526,7 @@ fn walk_dense_expressions(
             let exempt = cfg.precision_exemptions
                 && (in_test_file
                     || (!mixes_logical_operators(condition, cfg)
-                        && (!go_precision::contains_call_beyond_len_cap(condition, src)
+                        && (go_precision::terms_are_simple_predicates(condition, src)
                             || go_precision::in_equality_function(node, cfg, src)))
                     || go_precision::is_literal_comparison_chain(condition));
             if decisions >= DECOMPOSE_CONDITIONAL_THRESHOLD && !exempt {
@@ -3398,9 +3415,9 @@ mod tests {
     }
 
     #[test]
-    fn flags_replace_magic_literal_in_test_file_at_ten_occurrences() {
+    fn skips_go_numeric_literal_in_test_file_even_at_ten_occurrences() {
         let src = go_repeated("86400", 10);
-        assert_eq!(default_go_findings("pkg/foo_test.go", &src).len(), 1);
+        assert!(default_go_findings("pkg/foo_test.go", &src).is_empty());
     }
 
     #[test]
@@ -3661,11 +3678,9 @@ mod tests {
         let opts = scope_aware(6);
         let nine = go_in_functions("86400", &[9]);
         assert!(magic_literal_findings_with(&*opts, "a_test.go", &nine).is_empty());
+        // Go test numbers are fixtures (`go_precision`), so the floor is moot for them.
         let ten = go_in_functions("86400", &[10]);
-        assert_eq!(
-            magic_literal_findings_with(&*opts, "a_test.go", &ten).len(),
-            1
-        );
+        assert!(magic_literal_findings_with(&*opts, "a_test.go", &ten).is_empty());
     }
 
     #[test]
@@ -4453,7 +4468,7 @@ mod tests {
     #[test]
     fn flags_bool_param_branched_on_directly() {
         let findings = check_source(
-            "package main\nfunc f(verbose bool) {\n\tif verbose {\n\t\tprintln(\"v\")\n\t}\n}\n",
+            "package main\nfunc f(verbose bool) {\n\tif verbose {\n\t\tprintln(\"v\")\n\t}\n\tprintln(verbose)\n}\n",
         )
         .unwrap();
         assert!(
@@ -4466,7 +4481,7 @@ mod tests {
     #[test]
     fn grouped_bool_param_names_are_each_checked() {
         let findings =
-            check_source("package main\nfunc f(a, ok bool) {\n\tif ok {\n\t\tprintln(a)\n\t}\n}\n")
+            check_source("package main\nfunc f(a, ok bool) {\n\tif ok {\n\t\tprintln(a)\n\t}\n\tprintln(ok)\n}\n")
                 .unwrap();
         assert!(
             findings
@@ -5620,7 +5635,9 @@ mod tests {
 
     #[test]
     fn decompose_conditional_should_fire_when_condition_has_five_logical_operators() {
-        let f = go_decompose("\tif a() && b() && c() && d() && e() && g() {\n\t\treturn true\n\t}");
+        let f = go_decompose(
+            "\tif a(x()) && b(x()) && c(x()) && d(x()) && e(x()) && g(x()) {\n\t\treturn true\n\t}",
+        );
         assert_eq!(f.len(), 1);
         assert!(f[0].message.contains("5 logical"));
     }
@@ -5641,7 +5658,7 @@ mod tests {
 
     #[test]
     fn decompose_conditional_should_not_fire_in_go_test_file() {
-        let src = "package m\nfunc f() bool {\n\tif a() && b() && c() && d() && e() && g() {\n\t\treturn true\n\t}\n\treturn false\n}\n";
+        let src = "package m\nfunc f() bool {\n\tif a(x()) && b(x()) && c(x()) && d(x()) && e(x()) && g(x()) {\n\t\treturn true\n\t}\n\treturn false\n}\n";
         let checker = SyntaxRulesChecker::with_all_rules(Language::Go);
         let run = |path: &str| {
             let mut parser = tree_sitter::Parser::new();
@@ -5727,7 +5744,7 @@ mod tests {
         }
     }
 
-    const GO_SMELLS_BODY: &str = "func f(a, b, c bool) bool {\n\tif a {\n\t\treturn true\n\t}\n\tif b {\n\t\treturn true\n\t}\n\tdone := false\n\tfor !done {\n\t\tif c {\n\t\t\tdone = true\n\t\t}\n\t}\n\treturn false\n}\n";
+    const GO_SMELLS_BODY: &str = "func f(a, b, c bool) bool {\n\tdone := false\n\tfor !done {\n\t\tif c {\n\t\t\tdone = true\n\t\t}\n\t}\n\tif a {\n\t\treturn true\n\t}\n\tif b {\n\t\treturn true\n\t}\n\treturn false\n}\n";
 
     #[test]
     fn go_conditional_smells_fire_through_check_full() {

@@ -319,6 +319,8 @@ fn check_block_for_duplicate_returns(
     findings: &mut Vec<Finding>,
 ) {
     let container = (cfg.statement_container)(block);
+    let go_exempt = cfg.precision_exemptions;
+    let in_equality = go_exempt && go_precision::in_equality_function(block, cfg, src);
     let mut run: Vec<RunEntry> = Vec::new();
     let mut cursor = container.walk();
     let mut after_comment = false;
@@ -334,13 +336,13 @@ fn check_block_for_duplicate_returns(
                 run.push(RunEntry { stmt, value, guard });
             }
             Some((value, guard)) => {
-                flush_run(&mut run, findings);
+                flush_run(&mut run, findings, go_exempt, in_equality);
                 run.push(RunEntry { stmt, value, guard });
             }
-            None => flush_run(&mut run, findings),
+            None => flush_run(&mut run, findings, go_exempt, in_equality),
         }
     }
-    flush_run(&mut run, findings);
+    flush_run(&mut run, findings, go_exempt, in_equality);
 }
 
 /// One `if cond { return V }` in a run; `guard` marks a Go field-by-field equality guard.
@@ -350,10 +352,22 @@ struct RunEntry<'t> {
     guard: bool,
 }
 
-fn flush_run(run: &mut Vec<RunEntry>, findings: &mut Vec<Finding>) {
+fn flush_run(
+    run: &mut Vec<RunEntry>,
+    findings: &mut Vec<Finding>,
+    go_exempt: bool,
+    in_equality: bool,
+) {
     // A run made only of equality guards is an `Equal` method's body: idiomatic, so not reported.
+    // Nor is any run inside an equality function, or a guard ladder that precedes real work.
     let all_guards = run.iter().all(|e| e.guard);
-    if run.len() >= CONSOLIDATE_CONDITIONAL_MIN_RUN && !all_guards {
+    let exempt = all_guards
+        || (go_exempt
+            && (in_equality
+                || run
+                    .last()
+                    .is_some_and(|e| go_precision::precedes_real_work(e.stmt))));
+    if run.len() >= CONSOLIDATE_CONDITIONAL_MIN_RUN && !exempt {
         let first = &run[0];
         let shown = if first.value.is_empty() {
             "(no value)"
