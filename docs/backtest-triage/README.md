@@ -110,7 +110,7 @@ Every verdict is copied from the quoted doc; none was made for this table.
 | `bulk-fetch-linear-scan-rust` | default | 0/1/0 | 1 | 1 | 0 | 1 | 0 | 0 | 100% | [bulk-fetch-linear-scan-rust-false-positives.md](../bulk-fetch-linear-scan-rust-false-positives.md) |
 | `god-class` | default | 0/0/2 | 2 | 2 | 2 | 0 | 0 | 0 | 66% | [god-class-false-positives.md](../god-class-false-positives.md) |
 | `primitive-obsession-rust` | opt-in | 0/1/3 | 4 | 3 | 2 | 1 | 0 | 1 | 79% | [primitive-obsession-rust-false-positives.md](../primitive-obsession-rust-false-positives.md) |
-| `sentinel-return-rust` | opt-in | 4/53/182 | 239 | 4 | 4 | 0 | 0 | 235 | 49% | [sentinel-return-rust-false-positives.md](../sentinel-return-rust-false-positives.md) |
+| `sentinel-return-rust` | default | 3/50/120 | 173 | 29 | 28 | 0 | 1 | 144 | 17% | [sentinel-return-rust-false-positives.md](../sentinel-return-rust-false-positives.md) |
 | `rust-error-context` | opt-in | 1/0/12 | 13 | 13 | 13 | 0 | 0 | 0 | 23% | [rust-error-context-false-positives.md](../rust-error-context-false-positives.md) |
 | `lost-error-cause-rust` | opt-in | 0/248/409 | 657 | 0 | 0 | 0 | 0 | 657 | n/a | [lost-error-cause-rust-false-positives.md](../lost-error-cause-rust-false-positives.md) |
 | `package-size-rust` | opt-in | 6*/77*/62* | 145 | 0 | 0 | 0 | 0 | 145 | n/a | [package-size-rust-false-positives.md](../package-size-rust-false-positives.md) |
@@ -131,7 +131,7 @@ Gaps, by cause (a gap is stated rather than filled with an invented verdict):
   findings; its only documented findings are in `libm`, outside the corpus), `isp-fat-interface-rust` (0
   findings; the 5 raw findings the doc judged no longer fire).
 - **Sampled but not listed.** `rust-ignored-error` (52 sampled), `lost-error-cause-rust`
-  (30 sampled, seed 2), `sentinel-return-rust` servo (18 of 53 sampled), `file-complexity-rust` servo (20 of the
+  (30 sampled, seed 2), `file-complexity-rust` servo (20 of the
   then-299, seed 1), `syntax-rules-rust` (only the older `replace-magic-literal` and `flag-argument` records exist). The
   doc gives the rate but not which findings were read, so no record is written.
 - **Not keyable.** `package-size-rust` findings name a module, with no `file:line`, and
@@ -142,7 +142,7 @@ Gaps, by cause (a gap is stated rather than filled with an invented verdict):
   `split-loop-rust` `libm` findings, and the registry-crate `primitive-obsession-rust` findings have no
   store directory here.
 - **Partly labelled.** `feature-envy-rust` (4 of 39 unread), `primitive-obsession-rust` (1 of 4: deno `Boundary`),
-  `sentinel-return-rust` (49 of 53 servo and all 182 deno unlabelled). The 4 feature-envy "mapper or unpacker" findings
+  `sentinel-return-rust` is labelled by sample, not census (29 of 173 on these three repos; the 75-finding sample across 10 repos is in the check's doc). The 4 feature-envy "mapper or unpacker" findings
   and the "unclear" one are stored as `needs_discussion`, because the doc gives no verdict word for them.
 - **Triage data that predates this table.** The `syntax-rules-rust` row's 46 triaged findings are earlier
   `replace-magic-literal` and `flag-argument` records, not Rust-doc backfill.
@@ -150,7 +150,7 @@ Gaps, by cause (a gap is stated rather than filled with an invented verdict):
 Round trip, for the checks whose findings are all triaged (`backtest-triage.py run`, exit 0, `NEW (untriaged): 0`):
 `single-call-site-delegation-rust` (deno 4, servo 2), `encapsulate-variable` (deno 10, servo 1),
 `remove-middle-man-rust` (ripgrep 2), `god-class` (deno 2), `bulk-fetch-linear-scan-rust` (servo 1),
-`file-complexity-rust` (ripgrep 19), and the opt-in `rust-error-context`, `sentinel-return-rust` (ripgrep) and
+`file-complexity-rust` (ripgrep 19), the opt-in `rust-error-context`, and `sentinel-return-rust` (ripgrep) and
 `test-no-assertion-rust`. `run --mode architecture` strips the leading `./` the architecture checkers print, so
 those keys match the store.
 
@@ -250,3 +250,8 @@ and the caveat that these are refactors people did, not proof the old placement 
   still belongs in `docs/<checker-name>-false-positives.md` (see
   `.claude/skills/kibitzer-sample-review`) once its root cause is confirmed —
   that's the artifact that actually informs a future fix.
+
+## Java exception-check verdicts (2026-12-25)
+
+The `java-lost-exception-cause`, `java-ignored-error` and `java-swallowed-interrupt` shards under `apache-cassandra/` and `apache-kafka/` were labeled by four LLM agents (Sonnet) applying a rubric the author wrote, and the same agents did the full triage and the confirmation. They are not an independent labeler in the owner's sense. The kafka shards come from a shallow clone of `https://github.com/apache/kafka.git` at commit `36e4530`; the PR reviewer had no kafka clone, so the kafka counts were not reproduced.
+

@@ -17,6 +17,13 @@ mod go_precision;
 
 /// A function/method body spanning more lines than this is flagged by `long-function`.
 const LONG_FUNCTION_LINES: usize = 40;
+/// Go rules that stay off unless a repo names them in `options.enable_rules`: an independent
+/// labeler re-measure found each above the 40% false-positive bar (docs/ppv-results.md).
+pub(crate) const GO_OPT_IN_RULES: &[&str] = &[
+    "consolidate-conditional",
+    "flag-argument",
+    "replace-magic-literal",
+];
 /// A function/method body whose control-flow nesting depth exceeds this is flagged by
 /// `deep-nesting`. Depth 1 is the function body itself; each nested
 /// if/for/switch/select adds one; closures add one only past the language's
@@ -1484,6 +1491,8 @@ struct SyntaxRulesOptions {
     scope_aware: Option<bool>,
     min_occurrences_local: Option<usize>,
     closure_free_levels: Option<usize>,
+    /// Names from `GO_OPT_IN_RULES` to turn on (Go only).
+    enable_rules: Option<Vec<String>>,
 }
 
 pub struct SyntaxRulesChecker {
@@ -1501,6 +1510,8 @@ pub struct SyntaxRulesChecker {
     min_occurrences_local: usize,
     /// Overrides the language's `closure_free_levels` for `deep-nesting`.
     closure_free_levels: Option<usize>,
+    /// Opt-in Go rules the repo turned on.
+    enabled_opt_in: Vec<String>,
 }
 
 /// Which repetition threshold applies given where a literal's uses sit.
@@ -1536,7 +1547,21 @@ impl SyntaxRulesChecker {
             scope_aware: false,
             min_occurrences_local: MAGIC_LITERAL_LOCAL_MIN_OCCURRENCES,
             closure_free_levels: None,
+            enabled_opt_in: Vec::new(),
         }
+    }
+
+    /// Drops the findings of Go opt-in rules the repo has not enabled.
+    fn drop_opt_in_rules(&self, findings: &mut Vec<Finding>) {
+        if self.lang != Language::Go {
+            return;
+        }
+        findings.retain(|f| {
+            !GO_OPT_IN_RULES.iter().any(|rule| {
+                f.message.starts_with(&format!("[{rule}]"))
+                    && !self.enabled_opt_in.iter().any(|e| e == rule)
+            })
+        });
     }
 
     fn literal_filter<'a>(
@@ -1584,7 +1609,7 @@ impl Checker for SyntaxRulesChecker {
     }
 
     fn description(&self) -> &str {
-        "native syntactic rule catalog: long-function, deep-nesting, long-parameter-list, flag-argument, unreachable-code, replace-magic-literal, extract-variable, decompose-conditional, consolidate-conditional, remove-control-flag (see docs/syntax-rules.md)"
+        "native syntactic rule catalog: long-function, deep-nesting, long-parameter-list, flag-argument, unreachable-code, replace-magic-literal, extract-variable, decompose-conditional, consolidate-conditional, remove-control-flag (see docs/syntax-rules.md; for Go, consolidate-conditional, flag-argument and replace-magic-literal are opt-in via `enable_rules`)"
     }
 
     fn language(&self) -> Option<Language> {
@@ -1603,6 +1628,18 @@ impl Checker for SyntaxRulesChecker {
         if opts.min_occurrences_local.is_some_and(|n| n < 2) {
             anyhow::bail!("`min_occurrences_local` must be >= 2");
         }
+        let enable = opts.enable_rules.unwrap_or_default();
+        if let Some(bad) = enable
+            .iter()
+            .find(|r| self.lang != Language::Go || !GO_OPT_IN_RULES.contains(&r.as_str()))
+        {
+            anyhow::bail!(
+                "`enable_rules` entry `{bad}` is not an opt-in rule for this language (Go opt-in rules: {})",
+                GO_OPT_IN_RULES.join(", ")
+            );
+        }
+        let mut enabled_opt_in = self.enabled_opt_in.clone();
+        enabled_opt_in.extend(enable);
         Ok(Some(Box::new(SyntaxRulesChecker {
             lang: self.lang,
             min_occurrences: opts.min_occurrences.unwrap_or(self.min_occurrences),
@@ -1616,10 +1653,19 @@ impl Checker for SyntaxRulesChecker {
                 .min_occurrences_local
                 .unwrap_or(self.min_occurrences_local),
             closure_free_levels: opts.closure_free_levels.or(self.closure_free_levels),
+            enabled_opt_in,
         })))
     }
 
     fn check(&self, file: &Path, ctx: &CheckContext) -> Result<Vec<Finding>> {
+        let mut findings = self.check_all(file, ctx)?;
+        self.drop_opt_in_rules(&mut findings);
+        Ok(findings)
+    }
+}
+
+impl SyntaxRulesChecker {
+    fn check_all(&self, file: &Path, ctx: &CheckContext) -> Result<Vec<Finding>> {
         let tree = ctx
             .tree
             .context("syntax-rules checker requires a parsed tree")?;
@@ -3134,7 +3180,7 @@ mod tests {
             source: src,
             tree: Some(&tree),
         };
-        SyntaxRulesChecker::new(lang)
+        SyntaxRulesChecker::with_all_rules(lang)
             .check(Path::new("<source>"), &ctx)
             .expect("check() should not error")
     }
@@ -3152,7 +3198,7 @@ mod tests {
 
     #[test]
     fn description_lists_the_catalog_without_the_reverted_hide_delegate_rule() {
-        let checker = SyntaxRulesChecker::new(Language::Rust);
+        let checker = SyntaxRulesChecker::with_all_rules(Language::Rust);
         let description = checker.description();
         assert!(description.contains("replace-magic-literal"));
         assert!(description.contains("extract-variable"));
@@ -3284,14 +3330,14 @@ mod tests {
     }
 
     fn configured(options: serde_json::Value) -> Box<dyn Checker> {
-        SyntaxRulesChecker::new(Language::Go)
+        SyntaxRulesChecker::with_all_rules(Language::Go)
             .configure(&options)
             .unwrap()
             .expect("syntax-rules is configurable")
     }
 
     fn default_go_findings(path: &str, src: &str) -> Vec<Finding> {
-        magic_literal_findings_with(&SyntaxRulesChecker::new(Language::Go), path, src)
+        magic_literal_findings_with(&SyntaxRulesChecker::with_all_rules(Language::Go), path, src)
     }
 
     #[test]
@@ -3619,7 +3665,7 @@ mod tests {
     #[test]
     #[allow(non_snake_case)]
     fn configure_should_Reject_When_LocalThresholdBelowTwo() {
-        let checker = SyntaxRulesChecker::new(Language::Go);
+        let checker = SyntaxRulesChecker::with_all_rules(Language::Go);
         assert!(
             checker
                 .configure(&serde_json::json!({"min_occurrences_local": 1}))
@@ -3632,7 +3678,7 @@ mod tests {
     fn build_literal_finding_should_AttributeClosureUsesToEnclosingFunction_When_Rust() {
         // 3 uses split between a fn body and its closure = ONE function, below local (6)
         let src = "fn f() {\n let a = 86400;\n let g = || 86400;\n let b = 86400;\n}\n";
-        let checker = SyntaxRulesChecker::new(Language::Rust)
+        let checker = SyntaxRulesChecker::with_all_rules(Language::Rust)
             .configure(&serde_json::json!({"scope_aware": true}))
             .unwrap()
             .unwrap();
@@ -3653,7 +3699,7 @@ mod tests {
 
     #[test]
     fn configure_rejects_unknown_key_and_invalid_min_occurrences() {
-        let checker = SyntaxRulesChecker::new(Language::Go);
+        let checker = SyntaxRulesChecker::with_all_rules(Language::Go);
         assert!(checker.configure(&serde_json::json!({"typo": 1})).is_err());
         assert!(
             checker
@@ -5416,7 +5462,7 @@ mod tests {
 
         #[test]
         fn go_closure_does_not_count_by_default() {
-            let c = SyntaxRulesChecker::new(Language::Go);
+            let c = SyntaxRulesChecker::with_all_rules(Language::Go);
             assert!(!deep(go_findings(&c, GO_CLOSURE_3_IFS)));
         }
 
@@ -5429,7 +5475,7 @@ mod tests {
         #[test]
         fn go_closures_nested_past_the_free_levels_count() {
             let src = "package main\nfunc f() {\n\tg(func() {\n\t\tg(func() {\n\t\t\tg(func() {\n\t\t\t\tif a {\n\t\t\t\t\tif b {\n\t\t\t\t\t\tif c {\n\t\t\t\t\t\t\tx()\n\t\t\t\t\t\t}\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t})\n\t\t})\n\t})\n}\n";
-            let c = SyntaxRulesChecker::new(Language::Go);
+            let c = SyntaxRulesChecker::with_all_rules(Language::Go);
             assert!(deep(go_findings(&c, src)));
             let wide = configured(serde_json::json!({"closure_free_levels": 3}));
             assert!(!deep(go_findings(&*wide, src)));
@@ -5438,7 +5484,7 @@ mod tests {
         #[test]
         fn closure_free_levels_option_rejects_non_numbers() {
             assert!(
-                SyntaxRulesChecker::new(Language::Go)
+                SyntaxRulesChecker::with_all_rules(Language::Go)
                     .configure(&serde_json::json!({"closure_free_levels": "x"}))
                     .is_err()
             );
@@ -5447,7 +5493,7 @@ mod tests {
         #[test]
         fn go_real_control_flow_still_counts_inside_closures() {
             let src = "package main\nfunc f() {\n\tg(func() {\n\t\tif a {\n\t\t\tif b {\n\t\t\t\tif c {\n\t\t\t\t\tif d {\n\t\t\t\t\t\tx()\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t}\n\t\t}\n\t})\n}\n";
-            let c = SyntaxRulesChecker::new(Language::Go);
+            let c = SyntaxRulesChecker::with_all_rules(Language::Go);
             assert!(deep(go_findings(&c, src)));
         }
 
@@ -5590,7 +5636,7 @@ mod tests {
     #[test]
     fn decompose_conditional_should_not_fire_in_go_test_file() {
         let src = "package m\nfunc f() bool {\n\tif a() && b() && c() && d() && e() && g() {\n\t\treturn true\n\t}\n\treturn false\n}\n";
-        let checker = SyntaxRulesChecker::new(Language::Go);
+        let checker = SyntaxRulesChecker::with_all_rules(Language::Go);
         let run = |path: &str| {
             let mut parser = tree_sitter::Parser::new();
             parser
@@ -5659,7 +5705,7 @@ mod tests {
 
     #[test]
     fn description_and_catalog_include_all_three_conditional_rules() {
-        let desc = SyntaxRulesChecker::new(Language::Go)
+        let desc = SyntaxRulesChecker::with_all_rules(Language::Go)
             .description()
             .to_string();
         for id in [
@@ -6187,3 +6233,15 @@ func f(ctx context.Context, a, b, c string) {
 
 #[cfg(test)]
 mod go_precision_tests;
+
+// Kept after the test module: the `rules_should_GiveAnOwner...` drift guard cuts this file at the first `#[cfg(test)]`.
+#[cfg(test)]
+impl SyntaxRulesChecker {
+    /// Every opt-in rule on, for tests that exercise those rules directly.
+    pub(crate) fn with_all_rules(lang: Language) -> Self {
+        Self {
+            enabled_opt_in: GO_OPT_IN_RULES.iter().map(|r| r.to_string()).collect(),
+            ..Self::new(lang)
+        }
+    }
+}

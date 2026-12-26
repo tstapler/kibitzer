@@ -8,7 +8,7 @@ fn run(path: &str, src: &str) -> Vec<Finding> {
         source: src,
         tree: Some(&tree),
     };
-    SyntaxRulesChecker::new(Language::Go)
+    SyntaxRulesChecker::with_all_rules(Language::Go)
         .check(Path::new(path), &ctx)
         .unwrap()
 }
@@ -202,4 +202,112 @@ fn replace_magic_literal_treats_go_test_helper_files_as_test_code() {
     let src = uses("4242", "use(LIT)");
     assert!(magic("pkg/x.go", &src));
     assert!(!magic("pkg/testing.go", &src));
+}
+
+mod opt_in {
+    use super::*;
+
+    const FLAG_FN: &str = "package m\nfunc f(b bool) {\n\tif b {\n\t\tprintln(\"x\")\n\t}\n}\n";
+
+    fn default_findings(src: &str) -> Vec<Finding> {
+        let tree = crate::test_support::parse_go(src).expect("parse");
+        let ctx = CheckContext {
+            source: src,
+            tree: Some(&tree),
+        };
+        SyntaxRulesChecker::new(Language::Go)
+            .check(Path::new("a.go"), &ctx)
+            .unwrap()
+    }
+
+    #[test]
+    fn go_opt_in_rules_are_off_by_default_but_on_when_named() {
+        assert!(
+            !default_findings(FLAG_FN)
+                .iter()
+                .any(|f| f.message.starts_with("[flag-argument]"))
+        );
+        assert!(fires("a.go", FLAG_FN, "flag-argument"));
+        let on = SyntaxRulesChecker::new(Language::Go)
+            .configure(&serde_json::json!({"enable_rules": ["flag-argument"]}))
+            .unwrap()
+            .unwrap();
+        let tree = crate::test_support::parse_go(FLAG_FN).expect("parse");
+        let ctx = CheckContext {
+            source: FLAG_FN,
+            tree: Some(&tree),
+        };
+        let found = on.check(Path::new("a.go"), &ctx).unwrap();
+        assert!(
+            found
+                .iter()
+                .any(|f| f.message.starts_with("[flag-argument]"))
+        );
+    }
+
+    #[test]
+    fn every_go_opt_in_rule_is_off_by_default_and_on_with_the_all_rules_checker() {
+        let consolidate = "package m\nfunc f(a, b int) bool {\n\tif a == 1 {\n\t\treturn false\n\t}\n\tif b == 2 {\n\t\treturn false\n\t}\n\treturn true\n}\n";
+        let magic = "package m\nfunc F() int {\n\treturn 4242 + 4242 + 4242 + 4242\n}\nfunc G() int {\n\treturn 4242 + 4242 + 4242 + 4242\n}\n";
+        for (rule, src) in [
+            ("consolidate-conditional", consolidate),
+            ("flag-argument", FLAG_FN),
+            ("replace-magic-literal", magic),
+        ] {
+            assert!(fires("a.go", src, rule), "{rule}: fixture must fire");
+            let tag = format!("[{rule}]");
+            assert!(
+                !default_findings(src)
+                    .iter()
+                    .any(|f| f.message.starts_with(&tag)),
+                "{rule} must be off by default"
+            );
+        }
+    }
+
+    #[test]
+    fn other_go_rules_stay_on_by_default() {
+        let long = func("f()", &long_body());
+        assert!(
+            default_findings(&long)
+                .iter()
+                .any(|f| f.message.starts_with("[long-function]"))
+        );
+    }
+
+    #[test]
+    fn enable_rules_rejects_unknown_names_and_non_go_languages() {
+        let go = SyntaxRulesChecker::new(Language::Go);
+        assert!(
+            go.configure(&serde_json::json!({"enable_rules": ["long-function"]}))
+                .is_err()
+        );
+        let ts = SyntaxRulesChecker::new(Language::TypeScript);
+        assert!(
+            ts.configure(&serde_json::json!({"enable_rules": ["flag-argument"]}))
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn non_go_flag_argument_is_not_demoted() {
+        let src = "function f(b: boolean) {\n  if (b) {\n    g();\n  }\n}\n";
+        let mut parser = tree_sitter::Parser::new();
+        parser
+            .set_language(&tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into())
+            .unwrap();
+        let tree = parser.parse(src, None).expect("parse");
+        let ctx = CheckContext {
+            source: src,
+            tree: Some(&tree),
+        };
+        let found = SyntaxRulesChecker::new(Language::TypeScript)
+            .check(Path::new("a.ts"), &ctx)
+            .unwrap();
+        assert!(
+            found
+                .iter()
+                .any(|f| f.message.starts_with("[flag-argument]"))
+        );
+    }
 }

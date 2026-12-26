@@ -60,6 +60,10 @@ const ANCHOR_FIXTURES: &[(&str, &str, Source)] = &[
     ("rust-ignored-error", "x.rs", || {
         "fn f() {\n    let _ = std::fs::remove_file(\"x\");\n}\n".into()
     }),
+    ("sentinel-return-rust", "x.rs", || {
+        "fn f() -> Option<i32> {\n    let a = g()?;\n    let Some(b) = h(a) else { return None };\n    Some(b)\n}\n"
+            .into()
+    }),
     ("bulk-fetch-linear-scan-rust", "x.rs", || {
         "fn f(id: u64) {\n    let xs = list_users();\n    xs.iter().find(|u| u.id == id);\n}\n"
             .into()
@@ -520,7 +524,12 @@ fn anchor_conformance_should_DropFinding_When_DirectiveOnReportedLineOrRowAbove(
     let mut failures = Vec::new();
     for check in defaults.iter().filter(|c| fixture_for(&c.name).is_some()) {
         let (_, path, source) = fixture_for(&check.name).unwrap();
-        failures.extend(conformance_failures(check, path, &source()));
+        let mut check = check.clone();
+        if check.name == "syntax-rules-go" {
+            // The Go fixture's finding is the opt-in `replace-magic-literal`.
+            check.options = Some(serde_json::json!({"enable_rules": ["replace-magic-literal"]}));
+        }
+        failures.extend(conformance_failures(&check, path, &source()));
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }

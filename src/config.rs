@@ -1159,6 +1159,7 @@ fn rust_checks() -> Vec<Check> {
     vec![
         native_check("file-complexity-rust", Severity::Advisory, &["**/*.rs"]),
         native_check("rust-ignored-error", Severity::Advisory, &["**/*.rs"]),
+        native_check("sentinel-return-rust", Severity::Advisory, &["**/*.rs"]),
         whole_repo_check("feature-envy-rust", "feature-envy-rust"),
         native_check(
             "bulk-fetch-linear-scan-rust",
@@ -2089,9 +2090,10 @@ mod tests {
             checker_name,
             Path::new("fixture.go"),
             "package main\nfunc f() {\n\ta := 42\n\tb := 42\n\tc := 42\n}\n",
-            None,
+            Some(&serde_json::json!({"enable_rules": ["replace-magic-literal"]})),
         )
         .unwrap();
+        // replace-magic-literal is opt-in for Go, so the dispatch needs `enable_rules`.
         assert!(
             findings
                 .iter()

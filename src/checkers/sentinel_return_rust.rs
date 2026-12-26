@@ -110,7 +110,7 @@ fn scan(node: Node, source: &str, has_try: &mut bool, sentinels: &mut Vec<(usize
     let mut cursor = node.walk();
     for child in node.children(&mut cursor) {
         match child.kind() {
-            "closure_expression" | "function_item" | "impl_item" | "mod_item" => {}
+            "closure_expression" | "async_block" | "function_item" | "impl_item" | "mod_item" => {}
             "try_expression" => {
                 *has_try = true;
                 scan(child, source, has_try, sentinels);
@@ -164,13 +164,8 @@ fn is_propagation_site(ret: Node, source: &str) -> bool {
     let mut cur = ret.parent();
     while let Some(n) = cur {
         match n.kind() {
-            "closure_expression" | "function_item" => return false,
-            "match_arm" => {
-                let pat = n
-                    .child_by_field_name("pattern")
-                    .map_or("", |p| text(p, source));
-                return pat.starts_with("Err(") || pat.trim() == "None" || pat.trim() == "Err(_)";
-            }
+            "closure_expression" | "async_block" | "function_item" => return false,
+            "match_arm" => return is_plain_failure_arm(n, source),
             "let_declaration" => {
                 let in_else = n
                     .child_by_field_name("alternative")
@@ -178,7 +173,7 @@ fn is_propagation_site(ret: Node, source: &str) -> bool {
                 let pat = n
                     .child_by_field_name("pattern")
                     .map_or("", |p| text(p, source));
-                return in_else && (pat.starts_with("Some(") || pat.starts_with("Ok("));
+                return in_else && is_plain_unwrap_pattern(pat);
             }
             "if_expression" => {
                 let in_consequence = n
@@ -191,17 +186,98 @@ fn is_propagation_site(ret: Node, source: &str) -> bool {
                     if cond.contains("&&") || cond.contains("||") {
                         return false;
                     }
+                    let cond = cond.trim();
+                    // `!x.is_none()` fails on the other branch.
+                    if cond.starts_with('!') {
+                        return false;
+                    }
                     return cond.contains("Err(") && cond.contains("let ")
                         || cond.contains("let None")
-                        || cond.contains(".is_none()")
-                        || cond.contains(".is_err()");
+                        || cond.ends_with(".is_none()")
+                        || cond.ends_with(".is_err()");
                 }
+                return false;
             }
-            _ => {}
+            "block" | "expression_statement" => {}
+            // Any other wrapper (an `else`, a nested `match`, a loop) means the failure branch has
+            // further logic of its own, so `?` could not replace it.
+            _ => return false,
         }
         cur = n.parent();
     }
     false
+}
+
+/// `Some(x)` / `Ok(x)` / `Some((a, b))` with only plain bindings inside: a refutable inner pattern
+/// (`Some(Enum::V(p))`) cannot be replaced by `ok_or(..)?`.
+fn is_plain_unwrap_pattern(pat: &str) -> bool {
+    let pat = pat.trim();
+    let Some(inner) = ["Some(", "Ok("]
+        .iter()
+        .find_map(|p| pat.strip_prefix(p))
+        .and_then(|r| r.strip_suffix(')'))
+    else {
+        return false;
+    };
+    let inner = inner
+        .trim()
+        .trim_start_matches("mut ")
+        .trim_start_matches("ref ");
+    !inner.is_empty()
+        && inner.chars().all(|c| {
+            c == '_'
+                || c == ','
+                || c == ' '
+                || c == '('
+                || c == ')'
+                || c.is_ascii_lowercase()
+                || c.is_ascii_digit()
+        })
+}
+
+/// A bare binding or `_`: matches every value, so it is a catch-all when it is an arm pattern.
+fn is_catch_all(pat: &str) -> bool {
+    let pat = pat.trim();
+    !pat.is_empty()
+        && !pat.starts_with(|c: char| c.is_ascii_digit())
+        && pat
+            .chars()
+            .all(|c| c == '_' || c.is_ascii_lowercase() || c.is_ascii_digit())
+}
+
+fn is_failure_pattern(pat: &str) -> bool {
+    let pat = pat.trim();
+    pat == "None"
+        || pat
+            .strip_prefix("Err(")
+            .and_then(|r| r.strip_suffix(')'))
+            .is_some_and(is_catch_all)
+}
+
+/// The arm is the plain failure arm of its match: an unguarded `None`/`Err(e)`/`Err(_)` and no
+/// sibling arm that handles a failure (specific variant, guard, catch-all) differently, so `?`
+/// could replace the whole match.
+fn is_plain_failure_arm(arm: Node, source: &str) -> bool {
+    let Some(pat) = arm.child_by_field_name("pattern") else {
+        return false;
+    };
+    if pat.child_by_field_name("condition").is_some() || !is_failure_pattern(text(pat, source)) {
+        return false;
+    }
+    let Some(block) = arm.parent() else {
+        return false;
+    };
+    block
+        .named_children(&mut block.walk())
+        .filter(|a| a.kind() == "match_arm" && a.id() != arm.id())
+        .all(|other| {
+            let Some(p) = other.child_by_field_name("pattern") else {
+                return true;
+            };
+            let t = text(p, source);
+            let t = t.trim();
+            !(t.starts_with("Err(") || t == "None" || is_catch_all(t))
+        })
 }
 
 fn sentinel_kind(ret: Node, source: &str) -> Option<&'static str> {
@@ -287,6 +363,55 @@ mod tests {
     }
 
     #[test]
+    fn match_arms_that_cannot_be_replaced_by_question_mark_are_not_flagged() {
+        let wrap = |arms: &str| {
+            format!("fn f(x: &str) -> Result<i32, E> {{ let a = g(x)?; match h(a) {{ {arms} }} }}")
+        };
+        assert_eq!(
+            run(&wrap("Ok(b) => Ok(b), Err(e) => return Err(e),")).len(),
+            1,
+            "control"
+        );
+        for arms in [
+            "Ok(b) => Ok(b), Err(MyErr::NotFound) => return Err(E::Missing), Err(e) => Err(e.into()),",
+            "Ok(b) => Ok(b), Err(e) if e.retry() => return Err(E::Retry), Err(e) => Err(e.into()),",
+            "Ok(b) => Ok(b), Err(MyErr::A) => Ok(0), Err(e) => return Err(e),",
+            "Ok(b) => Ok(b), Err(e) if e.kind() == K::NotFound => Ok(0), Err(e) => return Err(e),",
+        ] {
+            assert!(run(&wrap(arms)).is_empty(), "{arms}");
+        }
+        assert!(run("fn f() -> Result<i32, E> { g()?; match h() { Ok(b) => Ok(b), Err(E::A(x)) => return Err(x) } }").is_empty());
+    }
+
+    #[test]
+    fn plain_failure_arm_with_extra_ok_arms_still_fires() {
+        let src = "fn f() -> Result<i32, E> { g()?; match h() { Ok(Some(b)) => Ok(b), Ok(None) => Ok(0), Err(e) => return Err(e) } }";
+        assert_eq!(run(src).len(), 1);
+        assert_eq!(run("fn f() -> Option<i32> { g()?; let v = match m() { Some(v) => v, None => return None }; Some(v) }").len(), 1);
+    }
+
+    #[test]
+    fn failure_arm_nested_in_a_conditional_is_not_flagged() {
+        let src = "fn f() -> Result<i32, E> { g()?; let v = match h() { Ok(v) => v, Err(e) => { if e.benign() { 0 } else { return Err(e) } } }; Ok(v) }";
+        assert!(run(src).is_empty());
+        let src = "fn f() -> Result<i32, E> { g()?; let v = match h() { Ok(v) => v, Err(e) => { if e.benign() { return Ok(0); } else { return Err(e) } } }; Ok(v) }";
+        assert!(run(src).is_empty());
+        let src = "fn f() -> Result<i32, E> { g()?; let v = match h() { Ok(v) => v, Err(e) => { return Err(e); } }; Ok(v) }";
+        assert_eq!(run(src).len(), 1, "braced sole statement still fires");
+    }
+
+    #[test]
+    fn is_none_buried_in_a_condition_is_a_guard_not_a_propagation() {
+        let src = "fn f(s: S) -> Result<i32, E> { g()?; if s.fork.as_ref().is_some_and(|o| o.path.is_none()) { return Err(E::Bad); } Ok(1) }";
+        assert!(run(src).is_empty());
+    }
+
+    #[test]
+    fn async_block_is_its_own_exit_scope() {
+        assert!(run("fn f() -> Result<(), E> { g()?; let _ = async { let Some(v) = h() else { return None }; v }; Ok(()) }").is_empty());
+    }
+
+    #[test]
     fn deeply_nested_input_is_skipped_not_a_stack_overflow() {
         let depth = 3000;
         let src = format!(
@@ -302,5 +427,30 @@ mod tests {
                 "{e}"
             ),
         }
+    }
+
+    #[test]
+    fn negated_is_none_and_refutable_inner_patterns_are_not_flagged() {
+        let wrap = |body: &str| format!("fn f(x: Option<i32>) -> Option<i32> {{ {body} Some(1) }}");
+        let fires = |body: &str| {
+            !crate::test_support::check_rust_source(&SentinelReturnRustChecker, &wrap(body))
+                .unwrap()
+                .is_empty()
+        };
+        assert!(
+            fires("let a = x?; if x.is_none() { return None; }"),
+            "control"
+        );
+        assert!(!fires("let a = x?; if !x.is_none() { return None; }"));
+        assert!(
+            fires("let a = x?; let Some(b) = g(a) else { return None };"),
+            "control"
+        );
+        assert!(!fires(
+            "let a = x?; let Some(E::V(b)) = g(a) else { return None };"
+        ));
+        assert!(fires(
+            "let a = x?; let Some((b, c)) = g(a) else { return None };"
+        ));
     }
 }
