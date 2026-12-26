@@ -1,6 +1,6 @@
 # Rust check parity
 
-Last verified: 2026-12-24
+Last verified: 2026-12-26
 
 Which kibitzer checks serve a Rust project, which do not apply to Rust and why, and which are
 planned. The tables are generated from `src/rust_parity.rs`, and `cargo test rust_parity` fails
@@ -984,8 +984,8 @@ One dated entry per check turned on by default for Rust, newest first.
   them); tuple structs are. It finds types that read many fields of other structs plus a few huge
   state objects, not god classes in general: ATFD silences about 88% of large, low-cohesion types,
   and private or `pub(crate)` methods are invisible.
-- **Why**: owner approval 2026-12-24 (the 30-finding bar is waived: open-source corpora have had
-  their defects removed in review). Hand-built examples, the corpus triage and the limits of that
+- **Why**: owner rule 2026-12-24 (the 30-finding bar is waived; the 40% upper bound and the
+  independent labeler are not; open-source corpora have had their defects removed in review). Hand-built examples, the corpus triage and the limits of that
   evidence: [god-class-false-positives.md](god-class-false-positives.md#rust).
 - **Turn it off**: `kibitzer check disable god-class`, or a `!glob` in its `scope`.
 

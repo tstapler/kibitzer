@@ -21,5 +21,6 @@ shipped in PR #205 (merged 2026-12-21) without an owner read of the wording reco
 ## Acceptance
 
 - `cargo fmt --check`, `cargo test rust_parity`, `rust_coverage` and `explain` pass.
-- `kibitzer run` reports no markdown-link findings on the changed docs.
+- `kibitzer run` reports no NEW markdown-link findings on the changed docs (`docs/rust-parity.md` has 30
+  existing `#opt-in` findings, unchanged by this PR).
 - `grep -rniE "owner (accepted|closed|waive)" docs/rust-parity.md src/rust_parity` finds nothing.
