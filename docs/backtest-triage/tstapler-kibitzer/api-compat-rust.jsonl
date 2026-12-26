@@ -1,4 +1,5 @@
 {"file": "src/architecture_checks.rs", "line": 21, "note": "real contract change visible to callers/implementers (commit 603c887205ff, replay vs parent)", "rule": "api-compat-rust", "verdict": "true_positive"}
+{"file": "src/architecture_checks.rs", "line": 186, "note": "made public: private at the parent commit, public at the commit (commit 3af1d37f5, replay vs parent)", "rule": "api-compat-rust", "verdict": "true_positive"}
 {"file": "src/cache.rs", "line": 84, "note": "real contract change visible to callers/implementers (commit e0a0f70318c6, replay vs parent)", "rule": "api-compat-rust", "verdict": "true_positive"}
 {"file": "src/cache.rs", "line": 106, "note": "real contract change visible to callers/implementers (commit e0a0f70318c6, replay vs parent)", "rule": "api-compat-rust", "verdict": "true_positive"}
 {"file": "src/check.rs", "line": 22, "note": "real contract change visible to callers/implementers (commit 0a061ff60592, replay vs parent)", "rule": "api-compat-rust", "verdict": "true_positive"}

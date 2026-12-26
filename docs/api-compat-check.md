@@ -198,6 +198,33 @@ False-positive classes found by the first replays, each fixed and covered by a t
 | Typing an untyped Python signature | `def main(args)` to `args: Namespace` | annotations and defaults ignored |
 | Return annotation added in JS/TS/Python | `close()` to `close(): number` | not a change |
 | `const` turned into a re-export | `visuallyHidden` | not a change |
+
+### Private made public
+
+Run 2026-12-26: the pre-change build (`d3e1c29`) and the build with promotion detection replayed
+the same commits. The only differences are added "was private and is now public" findings, except
+two go-git "interface method added" breaking findings that a promotion replaced (the interface
+already had the unexported method, so nothing outside the package could implement it).
+
+| Language | Repos (commits replayed) | Promotions | False positive | Needs discussion |
+|---|---|---|---|---|
+| Go | go-git (1000), stapler-squad (1100) | 27 | 0 | 0 |
+| Rust | kibitzer (333), ripgrep (500), zerobrew (255) | 5 | 0 | 0 |
+| Python | dotfiles (150), stelekit (11), rich (600), click (600) | 3 | 0 | 0 |
+| JavaScript | svelte (400) | 11 | 0 | 1 |
+| TypeScript | stapler-squad (150) | 3 | 0 | 0 |
+| TSX | stapler-squad (150) | 6 | 0 | 0 |
+
+A finding is a false positive when the declaration was not private at the parent commit or is not
+public at the commit. 0 of 55 (one-sided 95% upper bound 5%); the per-language samples are much
+smaller, so Rust (0 of 5, bound 45%) and Python (0 of 3, bound 63%) say little on their own. The
+verdicts were labeled by the change's author, not an independent labeler. The "needs discussion"
+case is svelte's `SSRState.#title`, replaced by a new public `title` string. 51 records are stored
+under `docs/backtest-triage/` (4 key collisions). These figures cover promotions only: the
+removal and signature-change rate on JavaScript is still unmeasured.
+
+`kibitzer check backtest api-compat-<lang>` over local session transcripts reported no promotions
+(Rust: 62 other findings; the other five: none).
 | Symbol moved within a Go package | `Repository` split into another file | sibling files consulted |
 | Rename hint on empty parameter lists | `startup()` "renamed to" `endpoint()` | hint needs parameters |
 | Vanilla-extract `.css.ts` exports | 13 removed style constants | skipped |

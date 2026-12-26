@@ -1,0 +1,1 @@
+{"file": "bootstrap-pyinfra/deploys/security_updates.py", "line": 102, "note": "made public: private at the parent commit, public at the commit (commit f2da0f832, replay vs parent)", "rule": "api-compat-python", "verdict": "true_positive"}
