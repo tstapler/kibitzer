@@ -276,22 +276,27 @@ arguments (e.g. a multi-argument factory call) can still reach the threshold.
 
 ### Go opt-in rules
 
-For Go, three rules are **off by default**: `consolidate-conditional`, `flag-argument` and `replace-magic-literal`.
-An independent two-labeler re-measure on current `master` (seed 11, 40 findings each; [ppv-results.md](ppv-results.md),
-"Re-measure after #293") found each far above the 40% false-positive bar on the actionable axis (Wilson upper bound,
-strict/lenient: 96%/91%, 99%/96%, 90%/82%) even after the precision exemptions below. The other Go rules, and these
-three rules in every other language, are unchanged. Turn them back on per repo with `enable_rules` in the
-`syntax-rules-go` check's options (works with no other config):
+For Go, eight rules are **off by default**: `consolidate-conditional`, `flag-argument` and `replace-magic-literal`
+(demoted first, after the re-measure found each above the 40% false-positive bar), then `long-function`,
+`long-parameter-list`, `decompose-conditional`, `deep-nesting` and `extract-variable` (demoted 2026-12-26 on the owner's
+direction). An independent two-labeler re-measure on current `master` (seed 11, 40 findings each, 23 for
+`extract-variable`; [ppv-results.md](ppv-results.md), "Re-measure after #293") gave Wilson upper bounds on the
+actionable axis (strict/lenient) of 96%/91%, 99%/96% and 90%/82% for the first three, and 96%/69%, 86%/67%, 86%/65%,
+84%/63% and 87%/63% for the later five: none under 40%, so under the promotion evidence rule none stays default-on, even
+after the precision exemptions below. The other Go rules, and these rules in every other language, are unchanged. Turn
+them back on per repo with `enable_rules` in the `syntax-rules-go` check's options (works with no other config):
 
 ```json
 {"checks": [{"name": "syntax-rules-go", "checker": "syntax-rules", "scope": ["**/*.go"],
-             "options": {"enable_rules": ["flag-argument", "consolidate-conditional", "replace-magic-literal"]}}]}
+             "options": {"enable_rules": ["flag-argument", "consolidate-conditional", "replace-magic-literal", "long-function", "long-parameter-list", "decompose-conditional", "deep-nesting", "extract-variable"]}}]}
 ```
 
 An unknown name, or any `enable_rules` on a non-Go `syntax-rules-<lang>`, is rejected at config load. Opt-in findings
 are dropped by rule id after the checker runs, so an existing `kibitzer:ignore <rule>` comment for one of them is reported as `[unused-ignore]` (it suppresses nothing) until the rule is enabled again; keep it if you plan to enable the rule.
 
 ### Go precision exemptions
+
+The exemptions below apply to a rule whenever it runs for Go, including the opt-in rules once enabled.
 
 Backed by the 32-finding-per-rule double-labeled PPV samples (`docs/ppv-results.md`;
 rule counts below are findings where both labelers said false positive). Go only.

@@ -249,10 +249,23 @@ mod opt_in {
     fn every_go_opt_in_rule_is_off_by_default_and_on_with_the_all_rules_checker() {
         let consolidate = "package m\nfunc f(a, b int) bool {\n\tif a == 1 {\n\t\treturn false\n\t}\n\tif b == 2 {\n\t\treturn false\n\t}\n\treturn true\n}\n";
         let magic = "package m\nfunc F() int {\n\treturn 4242 + 4242 + 4242 + 4242\n}\nfunc G() int {\n\treturn 4242 + 4242 + 4242 + 4242\n}\n";
+        let long = func("f()", &long_body());
+        let params = func("f(a, b, c, d, e, g, h int)", "");
+        let nested = func("f()", &nested_ifs());
+        let decompose = func(
+            "f() bool",
+            "\tif a.Ok() && b.Ok() && c.Ok() && d.Ok() && e.Ok() && g.Ok() {\n\t\treturn true\n\t}\n\treturn false",
+        );
+        let extract = func("f() Val", "\treturn a(b(c(d(e(g())))))");
         for (rule, src) in [
             ("consolidate-conditional", consolidate),
             ("flag-argument", FLAG_FN),
             ("replace-magic-literal", magic),
+            ("long-function", long.as_str()),
+            ("long-parameter-list", params.as_str()),
+            ("decompose-conditional", decompose.as_str()),
+            ("deep-nesting", nested.as_str()),
+            ("extract-variable", extract.as_str()),
         ] {
             assert!(fires("a.go", src, rule), "{rule}: fixture must fire");
             let tag = format!("[{rule}]");
@@ -267,25 +280,82 @@ mod opt_in {
 
     #[test]
     fn other_go_rules_stay_on_by_default() {
-        let long = func("f()", &long_body());
+        let unreachable = func("f() int", "\treturn 1\n\tx()");
         assert!(
-            default_findings(&long)
+            default_findings(&unreachable)
                 .iter()
-                .any(|f| f.message.starts_with("[long-function]"))
+                .any(|f| f.message.starts_with("[unreachable-code]"))
         );
+    }
+
+    #[test]
+    fn the_five_later_go_opt_in_rules_fire_when_named_in_enable_rules() {
+        let long = func("f()", &long_body());
+        let params = func("f(a, b, c, d, e, g, h int)", "");
+        let nested = func("f()", &nested_ifs());
+        let decompose = func(
+            "f() bool",
+            "\tif a.Ok() && b.Ok() && c.Ok() && d.Ok() && e.Ok() && g.Ok() {\n\t\treturn true\n\t}\n\treturn false",
+        );
+        let extract = func("f() Val", "\treturn a(b(c(d(e(g())))))");
+        for (rule, src) in [
+            ("long-function", long),
+            ("long-parameter-list", params),
+            ("decompose-conditional", decompose),
+            ("deep-nesting", nested),
+            ("extract-variable", extract),
+        ] {
+            let on = SyntaxRulesChecker::new(Language::Go)
+                .configure(&serde_json::json!({"enable_rules": [rule]}))
+                .unwrap()
+                .unwrap();
+            let tree = crate::test_support::parse_go(&src).expect("parse");
+            let ctx = CheckContext {
+                source: &src,
+                tree: Some(&tree),
+            };
+            let tag = format!("[{rule}]");
+            let found = on.check(Path::new("a.go"), &ctx).unwrap();
+            assert!(
+                found.iter().any(|f| f.message.starts_with(&tag)),
+                "{rule} must fire once enabled"
+            );
+        }
     }
 
     #[test]
     fn enable_rules_rejects_unknown_names_and_non_go_languages() {
         let go = SyntaxRulesChecker::new(Language::Go);
         assert!(
-            go.configure(&serde_json::json!({"enable_rules": ["long-function"]}))
+            go.configure(&serde_json::json!({"enable_rules": ["unreachable-code"]}))
                 .is_err()
         );
         let ts = SyntaxRulesChecker::new(Language::TypeScript);
         assert!(
             ts.configure(&serde_json::json!({"enable_rules": ["flag-argument"]}))
                 .is_err()
+        );
+    }
+
+    #[test]
+    fn non_go_demoted_rules_still_fire_by_default() {
+        let src = format!("function f() {{\n{}}}\n", "  x = x + 1;\n".repeat(45));
+        let mut parser = tree_sitter::Parser::new();
+        parser
+            .set_language(&tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into())
+            .unwrap();
+        let tree = parser.parse(&src, None).expect("parse");
+        let ctx = CheckContext {
+            source: &src,
+            tree: Some(&tree),
+        };
+        let found = SyntaxRulesChecker::new(Language::TypeScript)
+            .check(Path::new("a.ts"), &ctx)
+            .unwrap();
+        assert!(
+            found
+                .iter()
+                .any(|f| f.message.starts_with("[long-function]"))
         );
     }
 
