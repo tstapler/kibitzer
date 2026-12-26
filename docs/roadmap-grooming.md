@@ -10,7 +10,7 @@ It does not mean the underlying measurement was re-run. **INFERRED** means reaso
 
 ## 1. Open issues
 
-Six were open (`gh issue list --state open`), with no duplicates. The actions below were taken on 2026-12-24
+Six were open as of 2026-12-24 (`gh issue list --state open`), with no duplicates. The actions below were taken on 2026-12-24
 with the owner's approval.
 
 | Issue | State on `master` | Proposed action |
@@ -20,24 +20,18 @@ with the owner's approval.
 | [#117](https://github.com/tstapler/kibitzer/issues/117) delegation vs interface methods | Explicit `implements` is handled; Go structural satisfaction is not ([module docs](https://github.com/tstapler/kibitzer/blob/074038d/src/single_call_site_delegation.rs#L10-L16)). VERIFIED | Retitled to the Go gap |
 | [#138](https://github.com/tstapler/kibitzer/issues/138) Go package focus | Checker (opt-in) and `kibitzer go build-cost` shipped; most adjudicated findings were false ([doc](go-package-focus.md)). VERIFIED | Narrowed to adjudication review and return/field types |
 | [#213](https://github.com/tstapler/kibitzer/issues/213) Rust coverage-note wording | Owner accepted the wording | Closed |
-| [#232](https://github.com/tstapler/kibitzer/issues/232) port `affected` to Rust | Draft [#248](https://github.com/tstapler/kibitzer/pull/248) | Finish the PR (Section 2) |
+| [#232](https://github.com/tstapler/kibitzer/issues/232) port `affected` to Rust | Closed 2026-12-25; done in [#248](https://github.com/tstapler/kibitzer/pull/248) (`1f8e11a`) and [#305](https://github.com/tstapler/kibitzer/pull/305) (`578282b`). VERIFIED | Done |
 
 ## 2. Open PRs
 
-Causes are from the CI job logs and `gh pr view`. VERIFIED.
-
-| PR | Blocker |
-|---|---|
-| [#265](https://github.com/tstapler/kibitzer/pull/265) lost-error-cause-rust | Conflicting; CI fails a clippy lint that #270 fixed on `master`, so rebase |
-| [#269](https://github.com/tstapler/kibitzer/pull/269) package-size-rust | Same as #265. Its doc also says "v0.1.34", which was released without it |
-| [#267](https://github.com/tstapler/kibitzer/pull/267) pull-up-method-rust | Conflicting |
-| [#266](https://github.com/tstapler/kibitzer/pull/266) god-class | The temp-dir lint is fixed in `c62e357`; CI was still running when last checked |
-| [#248](https://github.com/tstapler/kibitzer/pull/248) Rust `affected` | A test runs `git commit` with no author identity in CI (`src/affected.rs:1053`) |
+All five PRs open on 2026-12-24 merged by 2026-12-25 (`gh pr view`): [#265](https://github.com/tstapler/kibitzer/pull/265) `6aa9683`,
+[#269](https://github.com/tstapler/kibitzer/pull/269) `7e2250f`, [#267](https://github.com/tstapler/kibitzer/pull/267) `a7c8705`,
+[#266](https://github.com/tstapler/kibitzer/pull/266) `2b5751d`, [#248](https://github.com/tstapler/kibitzer/pull/248) `1f8e11a`. VERIFIED.
 
 The owner's 2026-12-23 rule drops ADR-006's 30-finding sample for Rust promotions
 ([record](rust-parity.md#what-changed)). Several checks shipped under it in v0.1.34, including
 `feature-envy-rust`, `remove-setting-method-rust` and `isp-fat-interface-rust`, with no measured rate;
-`bulk-fetch-linear-scan-rust` is merged and unreleased. Among the drafts, #267 had zero corpus findings and
+`bulk-fetch-linear-scan-rust` is merged (v0.1.35). Among the since-merged PRs, #267 had zero corpus findings and
 #266 three; #265 sampled 27.5% and 32.5% false. Track `report_false_positive` entries, shipped checks first
 (INFERRED recommendation).
 
@@ -47,7 +41,7 @@ The owner's 2026-12-23 rule drops ADR-006's 30-finding sample for Rust promotion
 |---|---|---|
 | [ADR-004](../project_plans/arch-model-incremental/decisions/ADR-004-first-hook-check-chosen-by-early-go-no-go.md) D-1(a) | Build the resident model, default off, no hook check | Epics 3-4 unblocked. First consumer: MCP queries. Set an adoption target; the latency values (300 ms, 200 ms, 500 ms) are still working values |
 | PathOrder output order ([#241](https://github.com/tstapler/kibitzer/pull/241)) | Accepted | SM-4 deviation closed |
-| [G1](../project_plans/test-effectiveness-critique/decisions/G1-decision.DRAFT.md): `test-no-assertion-go` | Build a strict-only mode, then evaluate | New work; the G1 preconditions are still missing |
+| [G1](../project_plans/test-effectiveness-critique/decisions/G1-decision.DRAFT.md): `test-no-assertion-go` | Build a strict-only mode, then evaluate ([#285](https://github.com/tstapler/kibitzer/pull/285), open draft) | Gate G1 was dropped on 2026-12-24 ([`test-no-assertion-promotion.md`](test-no-assertion-promotion.md)); the per-language evidence rule replaces it. [#299](https://github.com/tstapler/kibitzer/pull/299) merged with all arms opt-in |
 | SCIP [D-S1 to D-S3](../project_plans/scip-overlay/decisions.md) | All recommendations accepted | No rework |
 | #213 Rust coverage-note wording | Good as is | Issue closed |
 
@@ -60,9 +54,9 @@ The owner's 2026-12-23 rule drops ADR-006's 30-finding sample for Rust promotion
 | Measurement | PPV denominator, recall beyond Go `syntax-rules`, steering effect |
 | Precision | `duplicate-code-cross-file` fragments, #117 |
 | Recall | Class-C gaps from the seeded suite |
-| Rust parity | #232/#248 and the promotion PRs. #232 is the only per-check parity issue still open |
+| Rust parity | Promotions merged; track false-positive reports |
 | Architecture and packages | Epics 3-4 for MCP, #138 |
-| Stale docs | [`roadmap.md`](roadmap.md) predates #247 (whole-repo inline ignores: A3, O4, Section 3), shows `affected` as unapproved (C4) and a finished triage as in progress (M2) |
+| Stale docs | [`roadmap.md`](roadmap.md) predates #247 (whole-repo inline ignores: A3, O4, Section 3), shows `affected` as unapproved and cites #248 as draft though it merged (C4, `roadmap.md:95`) and a finished triage as in progress (M2) |
 
 ## 5. What past outcomes say
 
@@ -72,7 +66,7 @@ The owner's 2026-12-23 rule drops ADR-006's 30-finding sample for Rust promotion
   Separately, 2 of 587 resolved Go, TS, JS and Rust edits were applicable (Rust could not count). VERIFIED.
 - **Seeded recall is 189/350 (54%)** with 349/349 clean twins quiet; without exclusions, 189/362 (52%) and
   361/362 ([results](seeded-recall-results.md), kibitzer 0.1.33, one author). VERIFIED.
-- **Injection recall is 100%** on 10 Go `syntax-rules` mutations, with a no-op control at 0/188
+- **Injection recall is 100%** on 10 Go `syntax-rules` mutations (Go `syntax-rules` slice only; extended by [#278](https://github.com/tstapler/kibitzer/pull/278) and [#281](https://github.com/tstapler/kibitzer/pull/281)), with a no-op control at 0/188
   ([injection doc](https://github.com/tstapler/kibitzer/blob/4464081/docs/smell-injection.md)). These are blatant
   smells, so it is a ceiling, not recall on organic code. VERIFIED.
 
@@ -98,10 +92,13 @@ Every functional change also needs the backtest `CLAUDE.md` requires: before/aft
 - **Proof:** from transcripts and the hook log, the share of findings fixed, suppressed, reported or ignored, by check.
   A with/without-steering comparison must block the CLI in the control arm.
 
-### 3. Give PPV a denominator
+### 3. Give PPV a denominator (partly done)
 
-- **Evidence:** `seeded-recall.py ppv` needs false positives per scanned unit, which triage does not record
-  ([results](seeded-recall-results.md)). VERIFIED.
+- **Done:** labeler-judged precision for the Go `syntax-rules` checks merged in [#288](https://github.com/tstapler/kibitzer/pull/288),
+  [#290](https://github.com/tstapler/kibitzer/pull/290) and [#301](https://github.com/tstapler/kibitzer/pull/301)
+  ([results](ppv-results.md)). VERIFIED.
+- **Still open:** `seeded-recall.py ppv` needs false positives per scanned unit, which triage does not record, and
+  [`seeded-recall-results.md`](seeded-recall-results.md) gives no combined PPV. VERIFIED.
 - **Value:** turns recall plus corpus noise into one default-on criterion.
 - **Proof:** triage output carries unit counts; publish PPV for default checks at stated prevalences. Seeded recall
   reflects one author, and injection recall is a ceiling, so label an injection-based PPV as an upper bound.
@@ -123,9 +120,7 @@ In order of what each could reveal (INFERRED):
 | Gap | Why | Proof |
 |---|---|---|
 | `duplicate-code-cross-file` | Seeded 0/6 is a harness artifact: one target file per call | Multi-file cases with a third copy; recall with interval |
-| Go `go-*` checkers on real code | Default ones range from 1/6 to 6/6 seeded; none injected | Extend `inject-smells.py`; no-op control stays 0 |
 | Native `*-rust` checkers | The seeded table covers `syntax-rules-rust` and no other `-rust` checker, though several are newly default | Seeded Rust cases with clean twins |
-| Python and TypeScript `syntax-rules` injection | Go hit 100%, so expect little unless a parser path differs | Same harness and control per language |
 
 ### 6. Report a run-level count of hidden findings
 
@@ -148,8 +143,12 @@ In order of what each could reveal (INFERRED):
 
 | Item | Why it is low | Proof if taken up |
 |---|---|---|
-| #117 Go structural interfaces | Opt-in check, 31 of 32 false in the ADR-004 sample, and the triage notes attribute none to interface satisfaction | A sample that shows this cause |
+| #117 Go structural interfaces | Opt-in check; 31 of 32 false in the ADR-004 sample (candidate 4, [results](arch-model-incremental.md#story-501-results-tasks-501b-501c-501f); 26 of 32 if every `needs_discussion` counts as a true positive), and the triage notes attribute none to interface satisfaction | A sample that shows this cause |
 | #138 return and field types | Opt-in; the doc names these untracked edges as a blocker to default-on | Repeat the adjudication on more packages, with the owner |
+
+### Standing promotion rule
+
+Owner rule (2026-12-24): promote a check to default-on when the Wilson 95% upper bound of its false-positive rate is at most 40%, with `needs_discussion` counted false, and a fresh independent labeler confirms the labels; the 30-finding minimum is waived ([record](test-no-assertion-promotion.md)).
 
 ### Not recommended
 

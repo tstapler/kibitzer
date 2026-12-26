@@ -76,4 +76,4 @@ PR #130 (`sdd/test-effectiveness-critique-impl`), rounds in `docs/backtest-triag
 
 ## Owner direction, 2026-12-24
 
-For `test-no-assertion-go`: build a strict-only mode (emit only `empty-stub` and `discarded-result` findings), then evaluate it for default-on. This is not a G1 verdict: the parameters above are unfilled and the preconditions are still missing.
+For `test-no-assertion-go`: build a strict-only mode (emit only `empty-stub` and `discarded-result` findings), then evaluate it for default-on. This is not a G1 verdict. Gate G1 was dropped on 2026-12-24; see `docs/test-no-assertion-promotion.md`.
