@@ -73,6 +73,9 @@ Confirmed 2026-12-24 by a follow-up user message: criteria 0-4 (zero-based, as `
 indexes them: the answer block and P1-P4) are all waived by the owner. They are waived, not met;
 no owner read was done.
 
+Update 2026-12-26: the backlog tracker records a waiver for criterion 0 only. A user message said
+not to waive criteria 1-4 on the owner's behalf, so this session leaves them unmet.
+
 ## Constraints
 
 - Do not modify source code except `wording_pins.rs` module comment and (if wording

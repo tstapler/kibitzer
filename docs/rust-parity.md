@@ -481,7 +481,7 @@ What has been run:
 On 2026-12-24 the owner closed the P1-P4 read with "close: waive AC1-4": the 2026-12-22
 acceptance stands, and no owner read of P1-P4 was done or recorded.
 
-Current output differs from the round notes above (checked 2026-12-24, `kibitzer 0.1.34`, on a
+Output on `kibitzer 0.1.34` differed from the round notes above (checked 2026-12-24 on a
 copy of ripgrep `crates/core/main.rs`). A note over 320 characters (`MAX_NOTE_CHARS`) drops
 enabled opt-in names first (`DETAIL_LEVELS` in `src/rust_coverage.rs`), so these runs printed a
 count with no check name or outcome: `enabled opt-in: 1` with `rust-error-context` enabled (319

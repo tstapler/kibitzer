@@ -6,9 +6,9 @@ Supersedes `../validation.md`. Complexity 1: one check per requirement. No new t
 
 ## Waiver (2026-12-24)
 
-The owner closed request `e9a8c4f1` with "close: waive AC1-4". V0-V4 (criteria 0-4, zero-based)
-are **WAIVED**: no owner read of P1-P4 was done, and none of them is met. This overrides the
-BLOCKED status in the table below. V5 (OQ5): no wording change was requested.
+The owner closed request `e9a8c4f1` with "close: waive AC1-4". No owner read of P1-P4 was done. The backlog
+tracker records a waiver for criterion 0 only (V0). Criteria 1-4 (V1-V4, zero-based) remain
+**UNMET**. V5 (OQ5): no wording change was requested.
 
 ## Happy Path Scenario
 
