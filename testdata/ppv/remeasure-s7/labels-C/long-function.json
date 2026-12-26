@@ -1,0 +1,242 @@
+[
+ {
+  "id": "long-function-001",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test function (table/sequential), length is data/setup; line count over 40 confirmed from context start/end"
+ },
+ {
+  "id": "long-function-002",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test function (table/sequential), length is data/setup; line count over 40 confirmed from context start/end"
+ },
+ {
+  "id": "long-function-003",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "marginal/linear or literal-heavy prod body, not worth extracting; line count over 40 confirmed from context start/end"
+ },
+ {
+  "id": "long-function-004",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test function (table/sequential), length is data/setup; line count over 40 confirmed from context start/end"
+ },
+ {
+  "id": "long-function-005",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "marginal/linear or literal-heavy prod body, not worth extracting; line count over 40 confirmed from context start/end"
+ },
+ {
+  "id": "long-function-006",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test function (table/sequential), length is data/setup; line count over 40 confirmed from context start/end"
+ },
+ {
+  "id": "long-function-007",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "generated protobuf code; line count over 40 confirmed from context start/end"
+ },
+ {
+  "id": "long-function-008",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test function (table/sequential), length is data/setup; line count over 40 confirmed from context start/end"
+ },
+ {
+  "id": "long-function-009",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "generated protobuf code; line count over 40 confirmed from context start/end"
+ },
+ {
+  "id": "long-function-010",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "marginal/linear or literal-heavy prod body, not worth extracting; line count over 40 confirmed from context start/end"
+ },
+ {
+  "id": "long-function-011",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test function (table/sequential), length is data/setup; line count over 40 confirmed from context start/end"
+ },
+ {
+  "id": "long-function-012",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test function (table/sequential), length is data/setup; line count over 40 confirmed from context start/end"
+ },
+ {
+  "id": "long-function-013",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test function (table/sequential), length is data/setup; line count over 40 confirmed from context start/end"
+ },
+ {
+  "id": "long-function-014",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "prod fragmenting logic, 51 lines, extractable; line count over 40 confirmed from context start/end"
+ },
+ {
+  "id": "long-function-015",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test function (table/sequential), length is data/setup; line count over 40 confirmed from context start/end"
+ },
+ {
+  "id": "long-function-016",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "prod CRD install, 96 lines, several phases; line count over 40 confirmed from context start/end"
+ },
+ {
+  "id": "long-function-017",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "prod DownloadTo, 114 lines, many phases; line count over 40 confirmed from context start/end"
+ },
+ {
+  "id": "long-function-018",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "marginal/linear or literal-heavy prod body, not worth extracting; line count over 40 confirmed from context start/end"
+ },
+ {
+  "id": "long-function-019",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test function (table/sequential), length is data/setup; line count over 40 confirmed from context start/end"
+ },
+ {
+  "id": "long-function-020",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test function (table/sequential), length is data/setup; line count over 40 confirmed from context start/end"
+ },
+ {
+  "id": "long-function-021",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test function (table/sequential), length is data/setup; line count over 40 confirmed from context start/end"
+ },
+ {
+  "id": "long-function-022",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test function (table/sequential), length is data/setup; line count over 40 confirmed from context start/end"
+ },
+ {
+  "id": "long-function-023",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "marginal/linear or literal-heavy prod body, not worth extracting; line count over 40 confirmed from context start/end"
+ },
+ {
+  "id": "long-function-024",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "marginal/linear or literal-heavy prod body, not worth extracting; line count over 40 confirmed from context start/end"
+ },
+ {
+  "id": "long-function-025",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "prod marshalResources, 178 lines; line count over 40 confirmed from context start/end"
+ },
+ {
+  "id": "long-function-026",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "marginal/linear or literal-heavy prod body, not worth extracting; line count over 40 confirmed from context start/end"
+ },
+ {
+  "id": "long-function-027",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test function (table/sequential), length is data/setup; line count over 40 confirmed from context start/end"
+ },
+ {
+  "id": "long-function-028",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test function (table/sequential), length is data/setup; line count over 40 confirmed from context start/end"
+ },
+ {
+  "id": "long-function-029",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "prod Encode, 78 lines with repeated per-kind blocks; line count over 40 confirmed from context start/end"
+ },
+ {
+  "id": "long-function-030",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test function (table/sequential), length is data/setup; line count over 40 confirmed from context start/end"
+ },
+ {
+  "id": "long-function-031",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test function (table/sequential), length is data/setup; line count over 40 confirmed from context start/end"
+ },
+ {
+  "id": "long-function-032",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "marginal/linear or literal-heavy prod body, not worth extracting; line count over 40 confirmed from context start/end"
+ },
+ {
+  "id": "long-function-033",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test function (table/sequential), length is data/setup; line count over 40 confirmed from context start/end"
+ },
+ {
+  "id": "long-function-034",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "CLI create handler, 70 lines mixing decode/validate/register/monitor; line count over 40 confirmed from context start/end"
+ },
+ {
+  "id": "long-function-035",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "hand-rolled protobuf wire decoder, flat varint parsing idiom; line count over 40 confirmed from context start/end"
+ },
+ {
+  "id": "long-function-036",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test function (table/sequential), length is data/setup; line count over 40 confirmed from context start/end"
+ },
+ {
+  "id": "long-function-037",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test function (table/sequential), length is data/setup; line count over 40 confirmed from context start/end"
+ },
+ {
+  "id": "long-function-038",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "marginal/linear or literal-heavy prod body, not worth extracting; line count over 40 confirmed from context start/end"
+ },
+ {
+  "id": "long-function-039",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test function (table/sequential), length is data/setup; line count over 40 confirmed from context start/end"
+ },
+ {
+  "id": "long-function-040",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "generated protobuf code; line count over 40 confirmed from context start/end"
+ }
+]

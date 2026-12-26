@@ -1,0 +1,242 @@
+[
+ {
+  "id": "long-parameter-list-001",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "6-7 params, barely over; maintainer unlikely to refactor"
+ },
+ {
+  "id": "long-parameter-list-002",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "9 params in test-model helper, groups naturally into a request struct"
+ },
+ {
+  "id": "long-parameter-list-003",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test helper or barely over threshold (6-7); cohesive and local"
+ },
+ {
+  "id": "long-parameter-list-004",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "6-7 params, barely over; maintainer unlikely to refactor"
+ },
+ {
+  "id": "long-parameter-list-005",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "8 params, pair of sibling funcs repeat the same TLS/credential list"
+ },
+ {
+  "id": "long-parameter-list-006",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test helper or barely over threshold (6-7); cohesive and local"
+ },
+ {
+  "id": "long-parameter-list-007",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "6-7 params, barely over; maintainer unlikely to refactor"
+ },
+ {
+  "id": "long-parameter-list-008",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test helper or barely over threshold (6-7); cohesive and local"
+ },
+ {
+  "id": "long-parameter-list-009",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "implements fixed failpoint interface method"
+ },
+ {
+  "id": "long-parameter-list-010",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "6-7 params, barely over; maintainer unlikely to refactor"
+ },
+ {
+  "id": "long-parameter-list-011",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "6-7 params, barely over; maintainer unlikely to refactor"
+ },
+ {
+  "id": "long-parameter-list-012",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "6-7 params, barely over; maintainer unlikely to refactor"
+ },
+ {
+  "id": "long-parameter-list-013",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "8 params, same-typed trailing IDs invite mixups"
+ },
+ {
+  "id": "long-parameter-list-014",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "public k8s options API with variadic"
+ },
+ {
+  "id": "long-parameter-list-015",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test helper or barely over threshold (6-7); cohesive and local"
+ },
+ {
+  "id": "long-parameter-list-016",
+  "match": "no",
+  "actionable": "na",
+  "reason": "only 5 real identifiers; the 6th is the blank `_`"
+ },
+ {
+  "id": "long-parameter-list-017",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "7 params incl two adjacent bools on core plan path"
+ },
+ {
+  "id": "long-parameter-list-018",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "public API method; changing breaks callers"
+ },
+ {
+  "id": "long-parameter-list-019",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "6-7 params, barely over; maintainer unlikely to refactor"
+ },
+ {
+  "id": "long-parameter-list-020",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test helper or barely over threshold (6-7); cohesive and local"
+ },
+ {
+  "id": "long-parameter-list-021",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "6-7 params, barely over; maintainer unlikely to refactor"
+ },
+ {
+  "id": "long-parameter-list-022",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "6-7 params, barely over; maintainer unlikely to refactor"
+ },
+ {
+  "id": "long-parameter-list-023",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "6-7 params, barely over; maintainer unlikely to refactor"
+ },
+ {
+  "id": "long-parameter-list-024",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "constructor, 6 params barely over"
+ },
+ {
+  "id": "long-parameter-list-025",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "7 params repeated with sibling newRegistryClient; options struct fits"
+ },
+ {
+  "id": "long-parameter-list-026",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test helper or barely over threshold (6-7); cohesive and local"
+ },
+ {
+  "id": "long-parameter-list-027",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "10 constructor params, struct/options clearly better"
+ },
+ {
+  "id": "long-parameter-list-028",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "6-7 params, barely over; maintainer unlikely to refactor"
+ },
+ {
+  "id": "long-parameter-list-029",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "constructor wiring"
+ },
+ {
+  "id": "long-parameter-list-030",
+  "match": "no",
+  "actionable": "na",
+  "reason": "7 of 8 params are blank `_`; only 1 named identifier"
+ },
+ {
+  "id": "long-parameter-list-031",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "6-7 params, barely over; maintainer unlikely to refactor"
+ },
+ {
+  "id": "long-parameter-list-032",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test helper or barely over threshold (6-7); cohesive and local"
+ },
+ {
+  "id": "long-parameter-list-033",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "8 params incl bool and multiple deferred/change args"
+ },
+ {
+  "id": "long-parameter-list-034",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "implements fixed storage appender interface signature"
+ },
+ {
+  "id": "long-parameter-list-035",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test helper or barely over threshold (6-7); cohesive and local"
+ },
+ {
+  "id": "long-parameter-list-036",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "implements fixed interface signature"
+ },
+ {
+  "id": "long-parameter-list-037",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "constructor wiring; 7 incl. config values"
+ },
+ {
+  "id": "long-parameter-list-038",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "6-7 params, barely over; maintainer unlikely to refactor"
+ },
+ {
+  "id": "long-parameter-list-039",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "6-7 params, barely over; maintainer unlikely to refactor"
+ },
+ {
+  "id": "long-parameter-list-040",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "6-7 params, barely over; maintainer unlikely to refactor"
+ }
+]

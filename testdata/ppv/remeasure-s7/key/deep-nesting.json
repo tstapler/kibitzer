@@ -1,0 +1,308 @@
+{
+ "deep-nesting-001": {
+  "repo": "k8s",
+  "file": "staging/src/k8s.io/client-go/rest/request_test.go",
+  "line": 3380,
+  "commit": "0ba07e0866bb1e3d67464b2d3e01f6bde6fe9963"
+ },
+ "deep-nesting-002": {
+  "repo": "consul",
+  "file": "agent/consul/acl_test.go",
+  "line": 786,
+  "commit": "19c343ed7a350decff33607865ad8a4022c581e9"
+ },
+ "deep-nesting-003": {
+  "repo": "gold",
+  "file": "internal/cache/evict.go",
+  "line": 40,
+  "commit": null,
+  "gold": {
+   "match": "yes",
+   "actionable": null,
+   "source": "synthetic"
+  }
+ },
+ "deep-nesting-004": {
+  "repo": "helm",
+  "file": "internal/storage/driver/memory.go",
+  "line": 92,
+  "commit": "9b88efd62a6908fb11215f8e8b50c3c62a246df0"
+ },
+ "deep-nesting-005": {
+  "repo": "etcd",
+  "file": "tests/integration/clientv3/maintenance_test.go",
+  "line": 450,
+  "commit": "0155117751ed44874dc64d688c45eeb26c7d0e07"
+ },
+ "deep-nesting-006": {
+  "repo": "prom",
+  "file": "cmd/promtool/rules.go",
+  "line": 99,
+  "commit": "c052a79dc7fd0f2df2219ffe336f510b0d149b72"
+ },
+ "deep-nesting-007": {
+  "repo": "etcd",
+  "file": "server/etcdserver/api/v3rpc/interceptor.go",
+  "line": 91,
+  "commit": "0155117751ed44874dc64d688c45eeb26c7d0e07"
+ },
+ "deep-nesting-008": {
+  "repo": "prom",
+  "file": "tsdb/head_wal.go",
+  "line": 909,
+  "commit": "c052a79dc7fd0f2df2219ffe336f510b0d149b72"
+ },
+ "deep-nesting-009": {
+  "repo": "k8s",
+  "file": "staging/src/k8s.io/apiserver/pkg/util/openapi/enablement_test.go",
+  "line": 97,
+  "commit": "0ba07e0866bb1e3d67464b2d3e01f6bde6fe9963"
+ },
+ "deep-nesting-010": {
+  "repo": "terraform",
+  "file": "internal/terraform/reduce_plan_test.go",
+  "line": 14,
+  "commit": "44fcc1316e98d4a03cc348c05e6d5ba8e36bf51c"
+ },
+ "deep-nesting-011": {
+  "repo": "prom",
+  "file": "template/template.go",
+  "line": 122,
+  "commit": "c052a79dc7fd0f2df2219ffe336f510b0d149b72"
+ },
+ "deep-nesting-012": {
+  "repo": "consul",
+  "file": "agent/consul/state/catalog.go",
+  "line": 2209,
+  "commit": "19c343ed7a350decff33607865ad8a4022c581e9"
+ },
+ "deep-nesting-013": {
+  "repo": "terraform",
+  "file": "internal/command/arguments/apply_test.go",
+  "line": 217,
+  "commit": "44fcc1316e98d4a03cc348c05e6d5ba8e36bf51c"
+ },
+ "deep-nesting-014": {
+  "repo": "consul",
+  "file": "agent/ae/ae_test.go",
+  "line": 154,
+  "commit": "19c343ed7a350decff33607865ad8a4022c581e9"
+ },
+ "deep-nesting-015": {
+  "repo": "nomad",
+  "file": "api/acl.go",
+  "line": 931,
+  "commit": "df630b26e78a212e5f707e0b52381434f24e8be9"
+ },
+ "deep-nesting-016": {
+  "repo": "consul",
+  "file": "agent/structs/structs.deepcopy.go",
+  "line": 783,
+  "commit": "19c343ed7a350decff33607865ad8a4022c581e9"
+ },
+ "deep-nesting-017": {
+  "repo": "nomad",
+  "file": "nomad/job_endpoint.go",
+  "line": 115,
+  "commit": "df630b26e78a212e5f707e0b52381434f24e8be9"
+ },
+ "deep-nesting-018": {
+  "repo": "k8s",
+  "file": "pkg/controlplane/apiserver/server.go",
+  "line": 93,
+  "commit": "0ba07e0866bb1e3d67464b2d3e01f6bde6fe9963"
+ },
+ "deep-nesting-019": {
+  "repo": "k8s",
+  "file": "staging/src/k8s.io/apiserver/pkg/admission/plugin/webhook/validating/dispatcher.go",
+  "line": 88,
+  "commit": "0ba07e0866bb1e3d67464b2d3e01f6bde6fe9963"
+ },
+ "deep-nesting-020": {
+  "repo": "consul",
+  "file": "agent/proxycfg/proxycfg.deepcopy.go",
+  "line": 193,
+  "commit": "19c343ed7a350decff33607865ad8a4022c581e9"
+ },
+ "deep-nesting-021": {
+  "repo": "helm",
+  "file": "internal/chart/v3/util/dependencies.go",
+  "line": 66,
+  "commit": "9b88efd62a6908fb11215f8e8b50c3c62a246df0"
+ },
+ "deep-nesting-022": {
+  "repo": "nomad",
+  "file": "command/agent/alloc_endpoint_test.go",
+  "line": 1346,
+  "commit": "df630b26e78a212e5f707e0b52381434f24e8be9"
+ },
+ "deep-nesting-023": {
+  "repo": "terraform",
+  "file": "internal/terraform/node_resource_plan.go",
+  "line": 322,
+  "commit": "44fcc1316e98d4a03cc348c05e6d5ba8e36bf51c"
+ },
+ "deep-nesting-024": {
+  "repo": "nomad",
+  "file": "client/acl.go",
+  "line": 253,
+  "commit": "df630b26e78a212e5f707e0b52381434f24e8be9"
+ },
+ "deep-nesting-025": {
+  "repo": "helm",
+  "file": "internal/chart/v3/loader/load_test.go",
+  "line": 93,
+  "commit": "9b88efd62a6908fb11215f8e8b50c3c62a246df0"
+ },
+ "deep-nesting-026": {
+  "repo": "gold",
+  "file": "internal/cache/touch.go",
+  "line": 12,
+  "commit": null,
+  "gold": {
+   "match": "no",
+   "actionable": null,
+   "source": "synthetic"
+  }
+ },
+ "deep-nesting-027": {
+  "repo": "helm",
+  "file": "pkg/chart/v2/util/dependencies.go",
+  "line": 40,
+  "commit": "9b88efd62a6908fb11215f8e8b50c3c62a246df0"
+ },
+ "deep-nesting-028": {
+  "repo": "gold",
+  "file": "internal/billing/total.go",
+  "line": 23,
+  "commit": null,
+  "gold": {
+   "match": "no",
+   "actionable": null,
+   "source": "synthetic"
+  }
+ },
+ "deep-nesting-029": {
+  "repo": "etcd",
+  "file": "server/storage/backend/verify_test.go",
+  "line": 26,
+  "commit": "0155117751ed44874dc64d688c45eeb26c7d0e07"
+ },
+ "deep-nesting-030": {
+  "repo": "vault",
+  "file": "physical/cockroachdb/cockroachdb_ha.go",
+  "line": 150,
+  "commit": "7649ad40d88b4ff0744212c9c682c2b8085b9230"
+ },
+ "deep-nesting-031": {
+  "repo": "prom",
+  "file": "tsdb/head_append_v2_test.go",
+  "line": 2672,
+  "commit": "c052a79dc7fd0f2df2219ffe336f510b0d149b72"
+ },
+ "deep-nesting-032": {
+  "repo": "etcd",
+  "file": "server/etcdserver/bootstrap.go",
+  "line": 437,
+  "commit": "0155117751ed44874dc64d688c45eeb26c7d0e07"
+ },
+ "deep-nesting-033": {
+  "repo": "vault",
+  "file": "vault/acl_test.go",
+  "line": 790,
+  "commit": "7649ad40d88b4ff0744212c9c682c2b8085b9230"
+ },
+ "deep-nesting-034": {
+  "repo": "gold",
+  "file": "internal/sched/queue.go",
+  "line": 88,
+  "commit": null,
+  "gold": {
+   "match": "yes",
+   "actionable": "yes",
+   "source": "synthetic"
+  }
+ },
+ "deep-nesting-035": {
+  "repo": "k8s",
+  "file": "pkg/apis/resource/validation/validation_resourceslice_test.go",
+  "line": 210,
+  "commit": "0ba07e0866bb1e3d67464b2d3e01f6bde6fe9963"
+ },
+ "deep-nesting-036": {
+  "repo": "vault",
+  "file": "vault/identity_store_entities.go",
+  "line": 750,
+  "commit": "7649ad40d88b4ff0744212c9c682c2b8085b9230"
+ },
+ "deep-nesting-037": {
+  "repo": "prom",
+  "file": "tsdb/head_append_v2_test.go",
+  "line": 1934,
+  "commit": "c052a79dc7fd0f2df2219ffe336f510b0d149b72"
+ },
+ "deep-nesting-038": {
+  "repo": "vault",
+  "file": "tools/pipeline/internal/pkg/github/collect_artifact_shas_test.go",
+  "line": 323,
+  "commit": "7649ad40d88b4ff0744212c9c682c2b8085b9230"
+ },
+ "deep-nesting-039": {
+  "repo": "nomad",
+  "file": "api/acl.go",
+  "line": 630,
+  "commit": "df630b26e78a212e5f707e0b52381434f24e8be9"
+ },
+ "deep-nesting-040": {
+  "repo": "gold",
+  "file": "internal/billing/settle.go",
+  "line": 57,
+  "commit": null,
+  "gold": {
+   "match": "yes",
+   "actionable": "yes",
+   "source": "synthetic"
+  }
+ },
+ "deep-nesting-041": {
+  "repo": "terraform",
+  "file": "internal/backend/remote/backend_common.go",
+  "line": 490,
+  "commit": "44fcc1316e98d4a03cc348c05e6d5ba8e36bf51c"
+ },
+ "deep-nesting-042": {
+  "repo": "terraform",
+  "file": "internal/states/remote/state_test.go",
+  "line": 592,
+  "commit": "44fcc1316e98d4a03cc348c05e6d5ba8e36bf51c"
+ },
+ "deep-nesting-043": {
+  "repo": "helm",
+  "file": "pkg/cmd/load_plugins.go",
+  "line": 239,
+  "commit": "9b88efd62a6908fb11215f8e8b50c3c62a246df0"
+ },
+ "deep-nesting-044": {
+  "repo": "etcd",
+  "file": "tests/common/member_test.go",
+  "line": 32,
+  "commit": "0155117751ed44874dc64d688c45eeb26c7d0e07"
+ },
+ "deep-nesting-045": {
+  "repo": "vault",
+  "file": "sdk/database/helper/connutil/sql_test.go",
+  "line": 15,
+  "commit": "7649ad40d88b4ff0744212c9c682c2b8085b9230"
+ },
+ "deep-nesting-046": {
+  "repo": "gold",
+  "file": "internal/httpx/status.go",
+  "line": 41,
+  "commit": null,
+  "gold": {
+   "match": "no",
+   "actionable": null,
+   "source": "synthetic"
+  }
+ }
+}

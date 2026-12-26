@@ -1,0 +1,278 @@
+[
+ {
+  "id": "deep-nesting-001",
+  "match": "no",
+  "actionable": "na",
+  "reason": "closure-only: 3 control levels, t.Run and callback closures counted"
+ },
+ {
+  "id": "deep-nesting-002",
+  "match": "no",
+  "actionable": "na",
+  "reason": "closure-only: max 2-3 control levels, rest are t.Run/func literals"
+ },
+ {
+  "id": "deep-nesting-003",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "control-flow nesting counted >=5 levels incl. function body; guard clauses/extraction plausible"
+ },
+ {
+  "id": "deep-nesting-004",
+  "match": "no",
+  "actionable": "na",
+  "reason": "closure-only: for,for,if=4 levels; reaches 5 only via Iter callback closure"
+ },
+ {
+  "id": "deep-nesting-005",
+  "match": "no",
+  "actionable": "na",
+  "reason": "closure-only: for,for,if=4 levels; 5 only via t.Run closure"
+ },
+ {
+  "id": "deep-nesting-006",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "control-flow nesting counted >=5 levels incl. function body; guard clauses/extraction plausible"
+ },
+ {
+  "id": "deep-nesting-007",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "control-flow nesting counted >=5 levels incl. function body; guard clauses/extraction plausible"
+ },
+ {
+  "id": "deep-nesting-008",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "WAL replay hot path; nesting intrinsic to sharded decode loop"
+ },
+ {
+  "id": "deep-nesting-009",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test body"
+ },
+ {
+  "id": "deep-nesting-010",
+  "match": "no",
+  "actionable": "na",
+  "reason": "no control flow at all; only nested composite literals"
+ },
+ {
+  "id": "deep-nesting-011",
+  "match": "no",
+  "actionable": "na",
+  "reason": "closure-only: if,for,if inside template func literal = 4 levels"
+ },
+ {
+  "id": "deep-nesting-012",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "control-flow nesting counted >=5 levels incl. function body; guard clauses/extraction plausible"
+ },
+ {
+  "id": "deep-nesting-013",
+  "match": "no",
+  "actionable": "na",
+  "reason": "closure-only: for,if,if=4 levels; 5 only via t.Run closure"
+ },
+ {
+  "id": "deep-nesting-014",
+  "match": "no",
+  "actionable": "na",
+  "reason": "closure-only: nested t.Run closures, max 2 control levels"
+ },
+ {
+  "id": "deep-nesting-015",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "UnmarshalJSON aux type-switch boilerplate"
+ },
+ {
+  "id": "deep-nesting-016",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "generated deepcopy"
+ },
+ {
+  "id": "deep-nesting-017",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "control-flow nesting counted >=5 levels incl. function body; guard clauses/extraction plausible"
+ },
+ {
+  "id": "deep-nesting-018",
+  "match": "no",
+  "actionable": "na",
+  "reason": "closure-only: max ctl nesting if,if,if,if=4 inside hook closure"
+ },
+ {
+  "id": "deep-nesting-019",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "control-flow nesting counted >=5 levels incl. function body; guard clauses/extraction plausible"
+ },
+ {
+  "id": "deep-nesting-020",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "generated deepcopy"
+ },
+ {
+  "id": "deep-nesting-021",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "control-flow nesting counted >=5 levels incl. function body; guard clauses/extraction plausible"
+ },
+ {
+  "id": "deep-nesting-022",
+  "match": "no",
+  "actionable": "na",
+  "reason": "closure-only: for,select/if inside go func closures, 3 levels"
+ },
+ {
+  "id": "deep-nesting-023",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "control-flow nesting counted >=5 levels incl. function body; guard clauses/extraction plausible"
+ },
+ {
+  "id": "deep-nesting-024",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "control-flow nesting counted >=5 levels incl. function body; guard clauses/extraction plausible"
+ },
+ {
+  "id": "deep-nesting-025",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test file loop"
+ },
+ {
+  "id": "deep-nesting-026",
+  "match": "no",
+  "actionable": "na",
+  "reason": "miscounted: func body 1 + for + if + if = 4 levels, not 5"
+ },
+ {
+  "id": "deep-nesting-027",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "control-flow nesting counted >=5 levels incl. function body; guard clauses/extraction plausible"
+ },
+ {
+  "id": "deep-nesting-028",
+  "match": "no",
+  "actionable": "na",
+  "reason": "miscounted: if and for are siblings, 2 levels"
+ },
+ {
+  "id": "deep-nesting-029",
+  "match": "no",
+  "actionable": "na",
+  "reason": "closure-only: for,if inside closures, max 3 levels"
+ },
+ {
+  "id": "deep-nesting-030",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "idiomatic for/select/switch lock loop"
+ },
+ {
+  "id": "deep-nesting-031",
+  "match": "no",
+  "actionable": "na",
+  "reason": "closure-only: for,for,if=4 levels; 6 only via t.Run and helper closures"
+ },
+ {
+  "id": "deep-nesting-032",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "control-flow nesting counted >=5 levels incl. function body; guard clauses/extraction plausible"
+ },
+ {
+  "id": "deep-nesting-033",
+  "match": "no",
+  "actionable": "na",
+  "reason": "closure-only: for,for,if=4 levels; 5 only via t.Run closure"
+ },
+ {
+  "id": "deep-nesting-034",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "control-flow nesting counted >=5 levels incl. function body; guard clauses/extraction plausible"
+ },
+ {
+  "id": "deep-nesting-035",
+  "match": "no",
+  "actionable": "na",
+  "reason": "closure-only/literals: only for-in-func-literal in table, 2 control levels"
+ },
+ {
+  "id": "deep-nesting-036",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "control-flow nesting counted >=5 levels incl. function body; guard clauses/extraction plausible"
+ },
+ {
+  "id": "deep-nesting-037",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test body"
+ },
+ {
+  "id": "deep-nesting-038",
+  "match": "no",
+  "actionable": "na",
+  "reason": "closure-only: for,if inside t.Run and handler closures, 3 levels"
+ },
+ {
+  "id": "deep-nesting-039",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "UnmarshalJSON aux type-switch boilerplate"
+ },
+ {
+  "id": "deep-nesting-040",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "control-flow nesting counted >=5 levels incl. function body; guard clauses/extraction plausible"
+ },
+ {
+  "id": "deep-nesting-041",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "control-flow nesting counted >=5 levels incl. function body; guard clauses/extraction plausible"
+ },
+ {
+  "id": "deep-nesting-042",
+  "match": "no",
+  "actionable": "na",
+  "reason": "closure-only: for,if,if=4 levels; 5 only via t.Run closure"
+ },
+ {
+  "id": "deep-nesting-043",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "control-flow nesting counted >=5 levels incl. function body; guard clauses/extraction plausible"
+ },
+ {
+  "id": "deep-nesting-044",
+  "match": "no",
+  "actionable": "na",
+  "reason": "closure-only: for,for,if=4 levels; rest are t.Run/Eventually closures"
+ },
+ {
+  "id": "deep-nesting-045",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test body"
+ },
+ {
+  "id": "deep-nesting-046",
+  "match": "no",
+  "actionable": "na",
+  "reason": "miscounted: else-if chain is flat, 2 levels"
+ }
+]

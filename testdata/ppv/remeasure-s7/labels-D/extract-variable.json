@@ -1,0 +1,212 @@
+[
+ {
+  "id": "extract-variable-001",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test helper containsHelper one-liner"
+ },
+ {
+  "id": "extract-variable-002",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test-storage helper condition duplicated for test util, short"
+ },
+ {
+  "id": "extract-variable-003",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "inline deletion-age computation deeply nested; extract elapsed variable"
+ },
+ {
+  "id": "extract-variable-004",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "reset detection nests call args inside ||/&&; extract bool"
+ },
+ {
+  "id": "extract-variable-005",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test assertion condition"
+ },
+ {
+  "id": "extract-variable-006",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test assertion condition"
+ },
+ {
+  "id": "extract-variable-007",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "short-circuit guard with explanatory comment"
+ },
+ {
+  "id": "extract-variable-008",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test-storage helper condition duplicated for test util, short"
+ },
+ {
+  "id": "extract-variable-009",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "single-expression byte-count conversion"
+ },
+ {
+  "id": "extract-variable-010",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "e2e test helper predicate"
+ },
+ {
+  "id": "extract-variable-011",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "key-size validation across key types hard to scan; extract expected size"
+ },
+ {
+  "id": "extract-variable-012",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "nested constructor/builder calls forming a declarative type definition; clear as written"
+ },
+ {
+  "id": "extract-variable-013",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "self-signed check nests && ||, extract isSelfSigned"
+ },
+ {
+  "id": "extract-variable-014",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "completion-command detection with inline comment in condition; extract bool"
+ },
+ {
+  "id": "extract-variable-015",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "nested constructor/builder calls forming a declarative type definition; clear as written"
+ },
+ {
+  "id": "extract-variable-016",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test expected-error predicate with comment"
+ },
+ {
+  "id": "extract-variable-017",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "path segment count nested in Split(Trim()); extract segments"
+ },
+ {
+  "id": "extract-variable-018",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "short validation condition"
+ },
+ {
+  "id": "extract-variable-019",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "single-expression byte-count conversion"
+ },
+ {
+  "id": "extract-variable-020",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "nested constructor/builder calls forming a declarative type definition; clear as written"
+ },
+ {
+  "id": "extract-variable-021",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "strategic patch option logic, extract needsSetOrder"
+ },
+ {
+  "id": "extract-variable-022",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "nested constructor/builder calls forming a declarative type definition; clear as written"
+ },
+ {
+  "id": "extract-variable-023",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "repeated null/empty checks for key and SHA; extract helper/vars"
+ },
+ {
+  "id": "extract-variable-024",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "nested constructor/builder calls forming a declarative type definition; clear as written"
+ },
+ {
+  "id": "extract-variable-025",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "extract filepath.Ext(file.Name()) variable, computed twice"
+ },
+ {
+  "id": "extract-variable-026",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "short platform-specific guard"
+ },
+ {
+  "id": "extract-variable-027",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "IsError-style predicate nests many checks; name the cases"
+ },
+ {
+  "id": "extract-variable-028",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "head presence checks, readable as is"
+ },
+ {
+  "id": "extract-variable-029",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "struct equality with NaN handling; idiomatic"
+ },
+ {
+  "id": "extract-variable-030",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "ValidateCABundle call buried in len()>0 condition; extract"
+ },
+ {
+  "id": "extract-variable-031",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test helper"
+ },
+ {
+  "id": "extract-variable-032",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "strategic patch option logic, extract needsSetOrder"
+ },
+ {
+  "id": "extract-variable-033",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test polling helper"
+ },
+ {
+  "id": "extract-variable-034",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "job controller completion-index condition; extract variable"
+ },
+ {
+  "id": "extract-variable-035",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "range check expression repeated in message; extract millis variable"
+ }
+]

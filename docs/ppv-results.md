@@ -155,6 +155,54 @@ fresh, independent labeler's sample. `match` is a necessary diagnostic (it separ
 taste call) but is not sufficient. Whether closures count as nesting is an owner decision between changing
 the checker and changing the catalog wording; the labelers' reading is not authoritative.
 
+## Re-measure after #286/#287 (Go, seed 7, labelers C and D)
+
+**This is a measurement. It promotes and demotes nothing.** Master at c5b1b08 (includes #286, #287, #288),
+`kibitzer 0.1.34` release build, `syntax-rules` on `*.go`, default config. Eight repos: etcd, nomad, helm,
+terraform, kubernetes, prometheus, vault, consul. Seed 7, up to 40 findings per rule spread over repos,
+two new `general-purpose` labelers (C, D) per rule batch, no prior labels seen. `deep-nesting` also carried the
+6 gold items. Labelers were told the function body is level 1 and to write "closure-only" in the reason when
+a finding reaches the threshold only by counting a closure; `match` was otherwise judged per the catalog text.
+Scored with `ppv-label.py score`; bounds are Wilson 95% on the failure rate, bar 40%.
+
+| rule | n | match y/disp/n | useful y/disp/n | actionable strict upper | lenient upper | status | k |
+|---|---|---|---|---|---|---|---|
+| consolidate-conditional | 40 | 39/1/0 | 8/7/25 | 90% | 76% | FAIL | 0.59 |
+| decompose-conditional | 40 | 40/0/0 | 9/9/22 | 88% | 69% | INCONCLUSIVE (tool: n~13) | 0.50 |
+| deep-nesting | 40 | 21/2/17 | 8/6/26 | 90% | 78% | FAIL (gold 6/6, 6/6) | 0.73 |
+| extract-variable | 35 (all) | 35/0/0 | 12/5/18 | 79% | 67% | INCONCLUSIVE (tool: n~25) | 0.71 |
+| flag-argument | 40 | 40/0/0 | 0/3/37 | 100% | 97% | FAIL | -0.03 |
+| long-function | 40 | 40/0/0 | 5/7/28 | 95% | 82% | FAIL | 0.49 |
+| long-parameter-list | 40 | 38/2/0 | 7/3/30 | 91% | 86% | FAIL | 0.67 |
+| replace-magic-literal | 40 | 38/0/2 | 6/6/28 | 93% | 82% | FAIL | 0.65 |
+| unreachable-code | 1 (all) | 1/0/0 | 1/0/0 | 79% | 79% | insufficient findings | n/a |
+
+Versus v1 (strict upper bounds 66-100%, none passing; **not the same measure**: v1 `true_positive` asked whether a finding is a real smell, v2 `actionable` asks whether a maintainer would accept the fix, which is why `flag-argument` went from 8 of 32 true positives to 0 of 40 useful, on a different seed and repo set before #286/#287): the `match` axis passes the bar for every rule except
+`deep-nesting` (63% strict; 17 of 40 are `no match`, nearly all closure-only). The gating `actionable` axis
+does not pass anywhere: strict 79-100%, lenient 67-97%. The gap is mostly not checker error (match is 95%+ for
+seven rules); labelers judge most real matches not worth acting on (test code, idiomatic Go, generated
+or table-driven code). `unreachable-code` fires once across the eight repos, so it cannot be measured; the
+#286 false positives are gone, but this run says nothing about its precision.
+
+Limits: both labelers are the same model; one language; n=35-40, wide intervals; the `useful` axis counts every
+`no match` as not useful, so it is not independent of `match`; `flag-argument` k is uninformative (nearly all "no").
+The batch-2 labelers took about 1.5 minutes each and said they relied on packet messages for most counts, so a
+separate audit re-judged 6 findings per rule blind to the labels and recounted 23 of the packet messages
+(literal counts, operator counts, consecutive same-value `if`s): all 23 were accurate. The audit's own
+`actionable` calls agreed with C and D 3-6 of 6 per rule with no systematic bias. Two caveats from it: both
+labelers marked a generated Consul `structs.deepcopy.go` `deep-nesting` finding as matching (generated files
+should be `no match`), so `deep-nesting` match is slightly overstated; and `extract-variable` match rests on the
+tool's depth metric, which the audit could not reproduce exactly (several hits are flat guard chains a person
+would call two levels deep). The headline does not flip under plausible corrections: counting every disputed
+`extract-variable` item as useful gives about 49% useful, still far from the roughly 60% needed for a failure
+bound near 40%. Labelers C and D split on blank `_` parameters in
+long-parameter-list. The sampler is per-repo round-robin, not a uniform draw, and "disputed" counts as failure
+in strict.
+
+Decisive n: no rule is near the bar on `actionable` (lenient 67% at best), so more findings would mostly confirm
+FAIL. Only `extract-variable` and `decompose-conditional` are INCONCLUSIVE by the tool; `extract-variable` is
+exhausted (35 findings in eight repos).
+
 ## Reproducing
 
 ```
@@ -163,3 +211,5 @@ python3 -I scripts/ppv-label.py sample --repos etcd=… helm=… --glob '*.go' \
 # a labeler writes DIR/labels-<name>/<rule>.json
 python3 -I scripts/ppv-label.py score --dir DIR --labelers A B
 ```
+
+Data for this section (packets, key, both labelers' labels, repo paths made relative) is committed under `testdata/ppv/remeasure-s7/`; `python3 -I scripts/ppv-label.py score --dir testdata/ppv/remeasure-s7 --labelers C D` reproduces the table.
