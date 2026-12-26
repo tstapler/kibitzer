@@ -19,7 +19,11 @@ Go smoke tests whose only oracle is "does not panic, hang or race" are not false
 the owner ruled they are legitimate tests; they are why Go stays opt-in. Escape hatch for helpers the checker cannot see:
 `assertion_helpers` in the check's `options`.
 
-Known limit of the Go compile-time oracle: the `new(T)` form is recognised by line prefix, so a file that declares its own `new`
-(`func new(`, `var new `, `new :=`, `new = `, `new, `) keeps its `var _ I = new(T)` findings. A declaration in an unusual layout
-(for example inside a one-line block) is missed, and then `new(T)` is still accepted. Accepted values are `new(..)`, `(*X)(<literal>)`, `&T{..}` and
-`T{..}` with inert elements; anything that may call a function (including `Make[int](x)` and `(Make[int])(x)`) stays flagged.
+Go compile-time oracle (`var _ Iface = <value>` in a test body counts as an assertion): what it accepts and its limits.
+
+- Accepted values: `new(T)` / `new(G[int])`, `(*X)(<literal>)`, `&T{..}` and `T{..}` with inert elements (literals, `nil`, names, selectors, nested inert composites).
+- `new(..)` is accepted only when the file has no identifier `new` outside a call's callee position (a parameter, result, short var,
+  range/if/switch binding, var block, `func new`, generic or not, or a field). A `new` declared in a sibling file of the package is not visible.
+- `(*fp)(nil)` where `fp` is a func-pointer variable is accepted: it is syntactically identical to a pointer conversion.
+- Named-type conversions are deliberately not accepted and stay flagged: `http.HandlerFunc(nil)`, `F(nil)`, `io.Reader(nil)`, `T(0)`.
+  So are parenthesized names and generic calls such as `(Make[int])(x)` and `Make[int](x)`, which may run user code.

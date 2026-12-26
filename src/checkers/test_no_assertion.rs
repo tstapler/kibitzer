@@ -1697,17 +1697,25 @@ fn args_are_literals(args: tree_sitter::Node, source: &str) -> bool {
     kids.iter().all(|k| is_literal_operand(*k, source))
 }
 
-/// A file that declares its own `new` makes `new(T)` a user call. Line-prefix match, so a comment
-/// never trips it; an odd layout it misses only keeps a finding silent, which the oracle already risks.
-fn declares_local_new(source: &str) -> bool {
-    source.lines().any(|l| {
-        let t = l.trim_start();
-        ["func new(", "var new ", "new :=", "new = ", "new, "]
-            .iter()
-            .any(|p| t.starts_with(p))
-            || t.contains(", new :=")
-            || t.contains(", new =")
-    })
+/// `new` is shadowed when the file mentions an identifier `new` anywhere except as the callee of a
+/// call: a parameter, result, short var, range/if/switch binding, var block, func (generic or not)
+/// or field. Then `new(T)` may be a user call. A declaration in a sibling file is not visible.
+fn declares_local_new(node: tree_sitter::Node, source: &str) -> bool {
+    let mut root = node;
+    while let Some(parent) = root.parent() {
+        root = parent;
+    }
+    let mut shadowed = false;
+    walk_preorder(root, &mut |n| {
+        if matches!(n.kind(), "identifier" | "field_identifier") && node_text(n, source) == "new" {
+            let callee = n.parent().is_some_and(|p| {
+                p.kind() == "call_expression" && p.child_by_field_name("function") == Some(n)
+            });
+            shadowed |= !callee;
+        }
+        !shadowed
+    });
+    shadowed
 }
 
 fn contains_call_or_func_literal(node: tree_sitter::Node) -> bool {
@@ -1780,7 +1788,7 @@ fn inert_go_value(node: tree_sitter::Node, source: &str) -> bool {
             };
             // `new(T)`, or `(*T)(nil)` where the callee is a parenthesized pointer/composite type.
             // `(mk)(1)` and `(func(){..})(1)` have a parenthesized name or func literal: calls.
-            let is_new = node_text(func, source) == "new" && !declares_local_new(source);
+            let is_new = node_text(func, source) == "new" && !declares_local_new(node, source);
             let is_type_conversion = func.kind() == "parenthesized_expression"
                 && func.named_child(0).is_some_and(|inner| {
                     is_inert_conversion_type(inner)

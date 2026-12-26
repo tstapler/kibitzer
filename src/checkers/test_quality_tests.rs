@@ -304,9 +304,51 @@ fn test_no_assertion_should_AcceptBlankTypedVar_When_GoValueCannotRunUserCode() 
 
 #[test]
 fn test_no_assertion_should_FlagBlankTypedVar_When_FileDeclaresItsOwnNew() {
-    let src = "package p\n\nimport \"testing\"\n\nfunc new(x T) I { return nil }\n\nfunc TestImpl(t *testing.T) {\n\tvar _ I = new(T)\n}\n";
+    for (name, decl, flagged) in [
+        ("VarBlock", "var (\n\tnew func(T) I\n)\n", true),
+        ("Generic", "func new[X any](x X) I { return nil }\n", true),
+        (
+            "Range",
+            "func use(v []int) {\n\tfor new := range v {\n\t\t_ = new\n\t}\n}\n",
+            true,
+        ),
+        (
+            "IfInit",
+            "func use2(mk I) {\n\tif new := mk; true {\n\t\t_ = new\n\t}\n}\n",
+            true,
+        ),
+        (
+            "TypeSwitch",
+            "func use3(v any) {\n\tswitch new := v.(type) {\n\tcase int:\n\t\t_ = new\n\t}\n}\n",
+            true,
+        ),
+        ("Param", "func use4(new func(T) I) {}\n", true),
+        (
+            "Result",
+            "func use5() (new func(T) I) { return nil }\n",
+            true,
+        ),
+        ("Short", "func use6() {\n\tnew := mk\n\t_ = new\n}\n", true),
+        ("Plain", "func plain() I { return nil }\n", false),
+    ] {
+        let src = format!(
+            "package p\n\nimport \"testing\"\n\n{decl}\nfunc TestImpl(t *testing.T) {{\n\tvar _ I = new(T)\n}}\n"
+        );
+        let got = run_source(
+            "test-no-assertion-go",
+            Path::new("impl_test.go"),
+            &src,
+            None,
+        );
+        assert_eq!(!got.is_empty(), flagged, "{name}: {got:?}");
+    }
+}
+
+#[test]
+fn test_no_assertion_should_AcceptNew_When_OnlyCallsAndComments() {
+    let src = "package p\n\nimport \"testing\"\n\n// create a new value, new state\nfunc TestImpl(t *testing.T) {\n\tvar _ I = new(T)\n\tvar _ J = new(U)\n}\n";
     let got = run_source("test-no-assertion-go", Path::new("impl_test.go"), src, None);
-    assert_eq!(lines(&got), [7]);
+    assert!(got.is_empty(), "{got:?}");
 }
 
 #[test]

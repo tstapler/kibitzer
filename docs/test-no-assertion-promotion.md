@@ -49,8 +49,8 @@ G1 is dropped; the per-language rule above replaces it. The hook cap (`config::t
 | Language | Corpus | n | TP | FP | needs_discussion | FP rate | Wilson 95% upper | Independent labeler | Decision |
 |---|---|---|---|---|---|---|---|---|---|
 | Go | kubernetes 26, stapler-squad 33 | 59 | 58 | 0 | 1 | 1.7% | 9.0% | agreed on 58 of 59 | |
-| Go, held out | hugo 7, etcd 8, prometheus 2, caddy 2, terraform 7 | 26 | 23 | 3 | 0 | 11.5% | 29.0% | sole labeler | |
-| **Go pooled, original rubric** | 7 repos | 85 | 81 | 3 | 1 | 4.7% | 11.5% | | **opt-in** (owner ruling above) |
+| Go, held out | hugo 7, etcd 8, prometheus 2, caddy 2, terraform 8 | 27 | 23 | 4 | 0 | 14.8% | 32.5% | sole labeler | |
+| **Go pooled, original rubric** | 7 repos | 86 | 81 | 4 | 1 | 5.8% | 12.9% | | **opt-in** (owner ruling above) |
 | Python | servo 29, cassandra 19 | 48 | 36 | 12 | 0 | 25.0% | 38.8% | agreed on 48 of 48 | opt-in (see below) |
 | Python, held-out sample | django 20, home-assistant 20 | 40 | 13 | 27 | 0 | 67.5% | 79.9% | sole labeler | |
 | Python pooled | 4 repos | 88 | 49 | 39 | 0 | 44.3% | 54.7% | | **opt-in** |
@@ -60,8 +60,8 @@ G1 is dropped; the per-language rule above replaces it. The hook cap (`config::t
 ### Go: passed under the original rubric, not promoted after the owner's ruling
 
 - Rule 1: `GO_CASES` fixtures in `src/checkers/test_quality_tests.rs` and the new blank-typed-var test (positives and negatives) pass.
-- Rule 2: every finding of both corpora and the held-out repos is labeled (85 records).
-- Rule 3 under the original rubric (smoke tests are true positives): pooled 4 of 85 (3 terraform false positives and the single `needs_discussion`), Wilson upper bound 11.5%; the documented corpus alone is 1 of 59, 9.0%. Under the owner's ruling this fails (see the top of this page).
+- Rule 2: every finding of both corpora and the held-out repos is labeled (86 records).
+- Rule 3 under the original rubric (smoke tests are true positives): pooled 5 of 86 (4 terraform false positives and the single `needs_discussion`), Wilson upper bound 12.9%; the documented corpus alone is 1 of 59, 9.0%. Under the owner's ruling this fails (see the top of this page).
 - Rule 4: the independent labelers returned 31 + 32 true positives and 1 false positive on the pre-fix kubernetes and stapler-squad findings.
   The one disagreement is `kubernetes` `TestTimeout` (`test/utils/ktesting/examples/without_ktesting/example_test.go`), a deliberately failing
   demo behind `//go:build example`; kept as `needs_discussion`.
@@ -71,10 +71,10 @@ G1 is dropped; the per-language rule above replaces it. The hook cap (`config::t
   (`COMPILE_TIME_CHECK` in `src/checkers/test_no_assertion.rs`), and only when the value cannot run user code: `new(T)`, `(*T)(nil)`,
   `&T{}`, `T{}`, `nil`. `var _ Iface = New()` and an untyped `var _ = f()` call a function at run time and are still flagged. Effect measured
   against the baseline build, same repos and commits: kubernetes 26 to 26, caddy 2 to 2, etcd 8 to 8, hugo 7 to 7, prometheus 2 to 2,
-  terraform 46 to 7 (39 removed), stapler-squad 38 to 33 (5 removed); no finding was added. The 3 terraform findings that remain are
-  `Test*_impl` tests with a call on the right (the independent labelers called them false positives); they are recorded as such.
+  terraform 46 to 8 (38 removed), stapler-squad 38 to 33 (5 removed); no finding was added. The 4 terraform findings that remain are
+  `Test*_impl` tests with a call on the right, or in a file that has a parameter named `new` (`internal/terraform/hook_test.go`); the independent labelers called them false positives and they are recorded as such.
 - Spot read by the author: 4 of the 23 held-out true positives (etcd empty stub, etcd discarded result, hugo smoke test, prometheus race test) confirmed from source.
-- Limits: the documented Go corpus was tuned against, so its 0 false positives are post-fix. Held-out evidence is 23 findings in 5 repos, and
+- Limits: the documented Go corpus was tuned against, so its 0 false positives are post-fix. Held-out evidence is 27 findings in 5 repos, and
   small repos contribute 2 to 8 findings each. Earlier same-family held-out rounds are in `docs/backtest-triage/oracle-tagger/` and
   `project_plans/test-effectiveness-critique/decisions/G1-decision.DRAFT.md`.
 
@@ -103,7 +103,7 @@ Stays opt-in.
 
 ## Disagreements and their reconciliation
 
-Of the 512 triage records that carry both an author and an independent verdict, 14 differ and 498 agree (`jq` over `docs/backtest-triage/*/test-no-assertion-*.jsonl`: 578 records, 66 of them from the held-out Go and Python samples that have only the independent verdict). The author read the source for each disagreement:
+Of the 512 triage records that carry both an author and an independent verdict, 14 differ and 498 agree (`jq` over `docs/backtest-triage/*/test-no-assertion-*.jsonl`: 579 records, 67 of them from the held-out Go and Python samples that have only the independent verdict). The author read the source for each disagreement:
 
 | Finding | Author | Independent | Final |
 |---|---|---|---|
@@ -121,7 +121,7 @@ Of the 512 triage records that carry both an author and an independent verdict, 
 ```sh
 find ~/code/github.com/hashicorp/terraform -name '*.go' -not -path '*/.git/*' -print0 \
   | xargs -0 -n1 -P8 kibitzer check native test-no-assertion-go
-python3 -c 'from math import sqrt; k,n=4,85; p=k/n; z=1.96; d=1+z*z/n; c=p+z*z/(2*n); h=z*sqrt(p*(1-p)/n+z*z/(4*n*n)); print((c-h)/d,(c+h)/d)'
+python3 -c 'from math import sqrt; k,n=5,86; p=k/n; z=1.96; d=1+z*z/n; c=p+z*z/(2*n); h=z*sqrt(p*(1-p)/n+z*z/(4*n*n)); print((c-h)/d,(c+h)/d)'
 ```
 
 Enable an arm with `kibitzer check enable test-no-assertion-rust`, or add its entry to `checks` in `.kibitzer/inspect.json`
