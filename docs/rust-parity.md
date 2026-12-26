@@ -366,15 +366,18 @@ bare `note:` line; `kibitzer check list --language rust --json` prints one objec
 with a `status` keyword (never the label text). Set `notes` to `off`, `summary` or `full` in
 `.kibitzer/inspect.json`, or pass `--notes`.
 
-The one-line `note:` summary reports only what a Rust author can act on: the checks that ran
-(named, the first six then `+N more`) with their findings, opt-in checks available to enable,
-checks disabled or not run, and two pointers: `kibitzer check list --language rust` for the full
-status list and a false-positive pointer (ignore one site with `kibitzer:ignore`, or report a
-general error at an absolute URL, since a repo-relative path does not resolve for a Homebrew
-install). For example (one line):
+The one-line `note:` summary reports only what a Rust author can act on: the count of checks that
+ran and their findings (check names appear only when the line fits `MAX_NOTE_CHARS`, 320),
+opt-in checks available to enable, checks newly on by default, and a pointer to
+`kibitzer check list --language rust` for the full status list. A separate `hint:` line carries the
+false-positive pointer (ignore one site with `kibitzer:ignore`, or report a general error at an
+absolute URL, since a repo-relative path does not resolve for a Homebrew install); it prints only
+when the run has Rust findings. Real output from `kibitzer 0.1.35` on a copy of ripgrep
+`crates/core/main.rs` (2026-12-26; 231 characters for the `note:` line):
 
 ```text
-note: Rust: 6 checks ran on 1 file (inline-ignore, duplicate-code, ...), 9 findings; 9 opt-in checks available but off (enable: kibitzer check enable <name>); all Rust checks: kibitzer check list --language rust; false positive? ignore one site: kibitzer:ignore <rule> -- <why>; report a general error: https://github.com/tstapler/kibitzer/blob/master/docs/reporting-false-positives.md
+note: Rust: 18 checks ran on 1 file, 15 findings; 19 opt-in checks available but off (enable: kibitzer check enable <name>); new default in v0.1.34: 6; new default in v0.1.35: 3; all Rust checks: kibitzer check list --language rust
+hint: finding wrong? one-off or accepted: add kibitzer:ignore <rule> -- <why> above the line; a check that is wrong in general: report it (https://github.com/tstapler/kibitzer/blob/master/docs/reporting-false-positives.md)
 ```
 
 "N opt-in checks available but off" is a count of checks you
@@ -417,8 +420,8 @@ was not measured on a large repo.
 ## Notes wording
 
 The `note:` line is checked with fresh readers, each shown one real line and asked what it
-means and what to do next. The owner accepted the wording in `src/rust_parity/coverage.rs`
-as passing the formal gate (Task 1.9f) on 2026-12-22.
+means and what to do next. The wording lives in `src/rust_parity/coverage.rs`. The formal gate
+(Task 1.9f) needed an owner read as well; no owner decision on the wording is recorded.
 
 - Round 1 (3 readers): P1 and P2 passed, P3 0 of 3, P4 half. Caused: naming the checks that
   ran, spelling out "available but off" so the opt-in count is not read as findings, a
@@ -437,7 +440,7 @@ as passing the formal gate (Task 1.9f) on 2026-12-22.
   route moved to separate `hint:` lines that print only when they apply: one per run naming the
   `architecture.*` key for each idle enabled check, and one when the run has Rust findings
   (report a general error; per-site `kibitzer:ignore` is already taught by the `[kibitzer]`
-  footer). The limit is back to 310 characters (measured 246 by default, 306 with one idle
+  footer). The limit was 310 characters at this point (measured 246 by default, 306 with one idle
   check). The JSON form carries the same hints under `hints`.
 - A reader's "9 findings vs 10 printed lines" was checked: the 10 lines are 9 findings plus the
   one-line `kibitzer:ignore` hint, so the count matches the finding entries.
@@ -468,8 +471,7 @@ What has been run:
 
 - Run: rounds 1 to 4, each with fresh agents shown the real formatter output; round 4 passed
   P1-P4 for all three readers. The gate needs four reviewers, three fresh agents and the owner.
-- Owner: accepted the current wording as passing on 2026-12-22. No separate P1-P4 answers were
-  recorded. The literal-string pin tests (`summary_wording_should_MatchPinnedText_When_ConstantsRead`,
+- Owner: no owner read or decision on P1-P4 is recorded. The literal-string pin tests (`summary_wording_should_MatchPinnedText_When_ConstantsRead`,
   `doc_legend_should_EqualLabelConstants_When_Rendered`, both in `src/rust_parity/wording_pins.rs`) make a
   wording change edit the constant and its pin together.
 - Dependencies of the gate script: built are Tasks 1.8b, 1.8c, 1.8e, 1.8f, 1.8g, 1.9c, 1.9e
@@ -477,6 +479,13 @@ What has been run:
 - Reader material is rebuilt from the current binary on demand (ripgrep `crates/core/main.rs`,
   default and layering-enabled config, `kibitzer check list --language rust`, `kibitzer explain rust`);
   keep it complete, since an earlier truncated copy misled readers.
+
+Output on `kibitzer 0.1.35` (checked 2026-12-26 on a copy of ripgrep `crates/core/main.rs`): the
+default `note:` line is 231 characters and 250 with `rust-error-context` enabled, and in that
+second run the line prints `enabled opt-in: 1` without the check name. A line over `MAX_NOTE_CHARS`
+(320) drops detail in the order of `DETAIL_LEVELS` in `src/rust_coverage.rs`, enabled opt-in names
+first; why the name is absent at 250 characters was not investigated. Earlier figures in these
+round notes (246, 295, 306) were measured on earlier builds and are not current.
 
 ## How to suppress
 
@@ -975,8 +984,8 @@ One dated entry per check turned on by default for Rust, newest first.
   them); tuple structs are. It finds types that read many fields of other structs plus a few huge
   state objects, not god classes in general: ATFD silences about 88% of large, low-cohesion types,
   and private or `pub(crate)` methods are invisible.
-- **Why**: owner approval 2026-12-24 (the 30-finding bar is waived: open-source corpora have had
-  their defects removed in review). Hand-built examples, the corpus triage and the limits of that
+- **Why**: owner rule 2026-12-24 (the 30-finding bar is waived; the 40% upper bound and the
+  independent labeler are not; open-source corpora have had their defects removed in review). Hand-built examples, the corpus triage and the limits of that
   evidence: [god-class-false-positives.md](god-class-false-positives.md#rust).
 - **Turn it off**: `kibitzer check disable god-class`, or a `!glob` in its `scope`.
 

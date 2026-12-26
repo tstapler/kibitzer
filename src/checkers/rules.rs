@@ -18,11 +18,17 @@ mod go_precision;
 /// A function/method body spanning more lines than this is flagged by `long-function`.
 const LONG_FUNCTION_LINES: usize = 40;
 /// Go rules that stay off unless a repo names them in `options.enable_rules`: an independent
-/// labeler re-measure found each above the 40% false-positive bar (docs/ppv-results.md).
+/// labeler re-measure found each above the 40% false-positive bar or unable to show it under
+/// the bar (docs/ppv-results.md).
 pub(crate) const GO_OPT_IN_RULES: &[&str] = &[
     "consolidate-conditional",
     "flag-argument",
     "replace-magic-literal",
+    "long-function",
+    "long-parameter-list",
+    "decompose-conditional",
+    "deep-nesting",
+    "extract-variable",
 ];
 /// A function/method body whose control-flow nesting depth exceeds this is flagged by
 /// `deep-nesting`. Depth 1 is the function body itself; each nested
@@ -1609,7 +1615,7 @@ impl Checker for SyntaxRulesChecker {
     }
 
     fn description(&self) -> &str {
-        "native syntactic rule catalog: long-function, deep-nesting, long-parameter-list, flag-argument, unreachable-code, replace-magic-literal, extract-variable, decompose-conditional, consolidate-conditional, remove-control-flag (see docs/syntax-rules.md; for Go, consolidate-conditional, flag-argument and replace-magic-literal are opt-in via `enable_rules`)"
+        "native syntactic rule catalog: long-function, deep-nesting, long-parameter-list, flag-argument, unreachable-code, replace-magic-literal, extract-variable, decompose-conditional, consolidate-conditional, remove-control-flag (see docs/syntax-rules.md; for Go, consolidate-conditional, flag-argument, replace-magic-literal, long-function, long-parameter-list, decompose-conditional, deep-nesting and extract-variable are opt-in via `enable_rules`)"
     }
 
     fn language(&self) -> Option<Language> {
