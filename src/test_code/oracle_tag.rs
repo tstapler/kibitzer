@@ -175,11 +175,15 @@ pub fn tag_go(
         .collect();
     let comments = format!("{leading_comment}\n{}", scanned.comments);
 
-    if inner.trim().is_empty()
+    let stub_shaped = inner.trim().is_empty()
+        || is_parallel_only(&stmts)
         || is_logged_stub(&stmts, &f.body)
         || delegates_only_to_stubs(&stmts, helper_source)
-        || loops_over_stub_subtests(&scanned.code, inner, helper_source)
-    {
+        || loops_over_stub_subtests(&scanned.code, inner, helper_source);
+    if stub_shaped && says_deliberate(&comments) {
+        return None;
+    }
+    if stub_shaped {
         Some(OracleTag::EmptyStub)
     } else if is_compile_check(&stmts, &f.name, inner)
         || is_compile_note(&stmts, &scanned.comments)
@@ -195,6 +199,25 @@ pub fn tag_go(
     } else {
         None
     }
+}
+
+/// Comment wording that says an empty body is chosen (coverage placeholder, "so go test prints no
+/// warning"), unless it also says TODO.
+static DELIBERATE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)\bdummy\b|on purpose|does nothing|accurate coverage|\bbypass|without it|no warning|to avoid|placeholder|already (?:tested|covered) (?:in|by)")
+        .expect("valid regex")
+});
+
+fn says_deliberate(comments: &str) -> bool {
+    DELIBERATE.is_match(comments) && !STUB_PHRASE.is_match(comments)
+}
+
+/// The body is only `t.Parallel()`, which cannot fail.
+fn is_parallel_only(stmts: &[Stmt]) -> bool {
+    !stmts.is_empty()
+        && stmts
+            .iter()
+            .all(|s| matches!(s, Stmt::Call(c) if c == "t.Parallel"))
 }
 
 /// A `t.Log*` call means the author looks at what the code returned, so "just compiles" is not the

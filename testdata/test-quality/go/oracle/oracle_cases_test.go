@@ -551,3 +551,50 @@ func TestMismatch_returnPrefixedName(t *testing.T) {
 		returnedBad = true
 	}
 }
+
+// added for accurate coverage estimation, please remove it once any unit-test is added
+func TestStub_deliberateCoverage(t *testing.T) {
+}
+
+func TestStub_deliberateInBody(t *testing.T) {
+	// dummy test so go test prints no warning
+}
+
+func TestStub_doesNothingOnPurpose(t *testing.T) {
+	// does nothing on purpose
+}
+
+func TestStub_alreadyTestedElsewhere(t *testing.T) {
+	// already tested in TestOther
+}
+
+func TestStub_todoPlaceholder(t *testing.T) {
+	// TODO: placeholder, write this
+}
+
+func TestStub_parallelOnly(t *testing.T) {
+	t.Parallel()
+}
+
+func TestMismatch_unexpectedErrorLogged(t *testing.T) {
+	_, err := run()
+	if err != nil {
+		t.Logf("unexpected error: %v", err)
+	}
+}
+
+func TestMismatch_expectedErrorTolerated(t *testing.T) {
+	_, err := run()
+	if err != nil {
+		t.Logf("expected error: %v", err)
+	}
+}
+
+func TestMismatch_inRangeLoop(t *testing.T) {
+	for _, tc := range cases {
+		got := f(tc.in)
+		if got != tc.want {
+			t.Logf("got %v, want %v", got, tc.want)
+		}
+	}
+}

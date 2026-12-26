@@ -17,7 +17,7 @@ static COMPLAINT: LazyLock<Regex> = LazyLock::new(|| {
 });
 /// Wording that says the logged outcome is tolerated, so logging it is deliberate.
 static TOLERATED: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)as expected|expected[ ,]+(in|when|if|because|without|behaviou?r)|expected error:|expected to (fail|error)|test env|\bmay\b|\bmight\b|acceptable|not (an? )?(error|failure)|\bis ok\b|\bokay\b")
+    Regex::new(r"(?i)as expected|\bexpected[ ,]+(in|when|if|because|without|behaviou?r)|\bexpected error:|\bexpected to (fail|error)|test env|\bmay\b|\bmight\b|acceptable|not (an? )?(error|failure)|\bis ok\b|\bokay\b")
         .expect("valid regex")
 });
 static IF_KEYWORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bif\b").expect("valid regex"));

@@ -231,6 +231,22 @@ opt-in:
 Each strict finding ends with `[tag=empty-stub]` or `[tag=discarded-result]`; no environment
 variable is needed.
 
+`strict_only` is read only through `kibitzer run` (and the MCP `run_checks`) from the check's
+`options` in `.kibitzer/inspect.json`. `kibitzer check native` does not read config options and
+ignores it; to get the same findings from `check native`, set `KIBITZER_ORACLE_TAGS=1` and keep the
+lines tagged `empty-stub` or `discarded-result`. `kibitzer explain test-no-assertion-go` prints how
+to enable it.
+
+Two exclusions keep deliberate choices out of the strict set:
+
+- An empty or comment-only body is not an `empty-stub` when its comment (or the comment above the
+  function) says the placeholder is chosen: dummy, on purpose, does nothing, accurate coverage,
+  bypass, without it, no warning, to avoid, placeholder, already tested in. A comment that also says
+  TODO keeps the finding. A body that is only `t.Parallel()` is an `empty-stub`.
+- Wording that tolerates the outcome keeps a logged mismatch out of `discarded-result`. The match is
+  anchored at a word boundary, so `unexpected error: %v` counts as a complaint while
+  `expected error: %v` is tolerated.
+
 ### Backtest (2026-12-24)
 
 Labels are by the implementing agent, who wrote the detector. They are not independent and were not
@@ -267,6 +283,35 @@ test that states a no-panic intent counts as false even when its name also sugge
   (`6eb8c09`) on the corpus and the 130 repos. With the variable set, output can now carry
   `[tag=discarded-result]`.
 - Recall against all likely defects in the unseen repos was not measured.
+
+### Re-backtest after the deliberate-stub exclusion (2026-12-26)
+
+A later independent review of 37 findings on 16 Go repos (22 true, 15 false, Wilson upper bound
+56.5%) kept the check opt-in; this change addresses the false positives it found. Before is the
+branch head `27b1f39` (merged with `master` `fcc1d13`), after adds the exclusion. Counts are
+findings tagged `empty-stub` or `discarded-result`, from `kibitzer check native test-no-assertion-go`
+over each tracked `*_test.go` file with `KIBITZER_ORACLE_TAGS=1` (equal to the strict set;
+`scripts/corpus-backtest.sh` clears the environment and cannot pass the variable, so a loop was used).
+
+| Repo | Before | After |
+|---|---|---|
+| kubernetes, prometheus, hugo, etcd, caddy, terraform, stapler-squad | 16 | 16 |
+| talos | 10 | 1 |
+| jaeger | 3 | 0 |
+| tailscale | 3 | 2 |
+| kubevirt | 1 | 0 |
+| grafana | 3 | 2 |
+| Total | 36 | 21 |
+
+Only removals, no new findings. All 15 removed findings are empty-body tests whose comment says the
+placeholder is chosen: 9 talos `TestEmpty` ("added for accurate coverage estimation, please remove
+it once any unit-test is added"), 3 jaeger `TestDummy` ("so `go test -v .` does not print no
+tests to run"), tailscale `TestNothing` ("does nothing on purpose"), kubevirt `TestApitesting`
+("dummy file to bypass ginkgo check"), grafana `TestValidateQueries_ParserError_ValidationContinues`
+("Already tested in ..."). I opened each and the removal is correct. The one remaining talos
+`TestEmpty` (`// replace with real test`) is still reported. The labels are the author's own, not
+independent, and the 16 findings in the first seven repos were not re-labelled. This does not make
+the check eligible for default-on.
 
 ### Default-on recommendation
 
