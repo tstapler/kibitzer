@@ -216,6 +216,145 @@ are not listed here; they are in the next section.
 | simonrozsival (maintainer) | 2026 | GitHub issue, dotnet/android | [issue 13012](https://github.com/dotnet/android/issues/13012) | Practitioner low-value test pruning rules | VERIFIED (GitHub API record); practitioner, not peer reviewed |
 | alexey-milovidov | 2026 | GitHub PR, ClickHouse | [PR 122485](https://github.com/ClickHouse/ClickHouse/pull/122485) | Removed 111 low-value integration test files; cost-driven | VERIFIED (GitHub API record); practitioner, not peer reviewed |
 
+## `test-no-assertion-go` strict mode
+
+`strict_only` reports only the findings that are likely defects: tagged `empty-stub` (empty or
+TODO-only body) or `discarded-result` (a mismatch that is only logged, or a name that promises an
+outcome over a result assigned to `_`). It is off by default, Go only, and the check itself stays
+opt-in:
+
+```json
+{"checks": [{"name": "test-no-assertion-go", "checker": "test-no-assertion-go",
+  "severity": "advisory", "scope": ["**/*.go"], "options": {"strict_only": true}}]}
+```
+
+Each strict finding ends with `[tag=empty-stub]` or `[tag=discarded-result]`; no environment
+variable is needed.
+
+`strict_only` is read only through `kibitzer run` (and the MCP `run_checks`) from the check's
+`options` in `.kibitzer/inspect.json`. `kibitzer check native` does not read config options and
+ignores it; to get the same findings from `check native`, set `KIBITZER_ORACLE_TAGS=1` and keep the
+lines tagged `empty-stub` or `discarded-result`. `kibitzer explain test-no-assertion-go` prints how
+to enable it.
+
+Two exclusions keep deliberate choices out of the strict set:
+
+- An empty or comment-only body is not an `empty-stub` when its comment (or the comment above the
+  function) says the placeholder is chosen: dummy, on purpose, does nothing, accurate coverage,
+  prints no warning, to bypass ... check, without it ... prints, to avoid, placeholder or
+  place-holder, intentionally, only for clarity, already tested in. Looser phrases ("does nothing
+  yet", a bare "bypass" or "without it") do not silence a finding. A comment that also says TODO,
+  FIXME, XXX or HACK keeps the finding. A body that is only `t.Parallel()` is an `empty-stub`.
+- Wording that tolerates the outcome keeps a logged mismatch out of `discarded-result`. The match is
+  anchored at a word boundary and tolerates repeated whitespace and a missing colon, so
+  `unexpected error: %v` counts as a complaint while `expected  error: %v` and `expected error %v`
+  are tolerated. A log line that starts with skip, running, testing, case or subtest, or says
+  "expected case", is narration and not a mismatch.
+
+### Backtest (2026-12-24)
+
+Labels are by the implementing agent, who wrote the detector. They are not independent and were not
+blind to the tag, so they cannot justify default-on. Per-finding labels:
+[author-labels.jsonl](backtest-triage/test-no-assertion-strict/author-labels.jsonl). False positive
+here means the test is not a likely defect: it has an oracle, or its author chose to have none. A
+test that states a no-panic intent counts as false even when its name also suggests an outcome.
+
+| Set | Strict findings | All findings | False | FP rate | Wilson 95% |
+|---|---|---|---|---|---|
+| Corpus: kubernetes `0ba07e08`, prometheus `c052a79d`, stapler-squad `d320c038` | 11 | 66 | 6 | 54.5% | 28.0-78.7% |
+| 128 repos not used for tuning ([list](backtest-triage/test-no-assertion-strict/unseen-repos.txt)) | 46 | 1,426 | 20 | 43.5% | 30.2-57.8% |
+| Pooled, all triaged | 57 | 1,492 | 26 | 45.6% | 33.4-58.4% |
+| `empty-stub` only, pooled | 20 | - | 2 | 10.0% | 2.8-30.1% |
+| `discarded-result` only, pooled | 37 | - | 24 | 64.9% | 48.8-78.2% |
+
+- The unseen list is the first 130, by GitHub stars, of the Go repos under 250 MB that were neither
+  cloned locally nor named in an earlier round. It was fixed and the detector committed before any
+  count was seen. Two of the 130, `apache/casbin` and `podman-container-tools/podman`, turned out
+  to be renames of repos used in earlier rounds and are removed (their one finding, S31 in the
+  labels, is excluded). 41,636 test files; 19 repos had a strict finding.
+- 18 of the 46 unseen findings come from one repo (`infiniflow/ragflow`). Without it: 13 of 28
+  false (46.4%, 29.5-64.2%). Findings cluster, so the intervals are optimistic.
+- Counting the six name-promises-but-comment-says-no-panic tests as defects instead (S01, S06,
+  S21, S38, S47, S56) gives 20 of 57 false (35.1%, 24.0-48.1%), still over the bar.
+- After the scan, review fixes changed the detector (method chains, `Fprint*`, `wantErr`,
+  composite literals). A rescan gave the same 58 strict findings, casbin's included.
+- On the labelled rounds 1-10 (tuning data, not evidence of accuracy) the two tags match 86 of 99
+  strict labels, with 2 wrong tags.
+- `kibitzer check backtest test-no-assertion-go`: 1,910 transcripts, 23 snapshots, 0 findings
+  (438 edits could not be reconstructed).
+  This says nothing about precision.
+- With `strict_only` unset and no `KIBITZER_ORACLE_TAGS`, output is identical to `master`
+  (`6eb8c09`) on the corpus and the 130 repos. With the variable set, output can now carry
+  `[tag=discarded-result]`.
+- Recall against all likely defects in the unseen repos was not measured.
+
+### Re-backtest after the deliberate-stub exclusion (2026-12-26)
+
+A later independent review of 37 findings on 16 Go repos (22 true, 15 false, Wilson upper bound
+56.5%) kept the check opt-in; this change addresses the false positives it found. Before is the
+branch head `27b1f39` (merged with `master` `fcc1d13`), after adds the exclusion. Counts are
+findings tagged `empty-stub` or `discarded-result`, from `kibitzer check native test-no-assertion-go`
+over each tracked `*_test.go` file with `KIBITZER_ORACLE_TAGS=1` (equal to the strict set;
+`scripts/corpus-backtest.sh` clears the environment and cannot pass the variable, so a loop was used).
+
+| Repo | Before | After |
+|---|---|---|
+| kubernetes, prometheus, hugo, etcd, caddy, terraform, stapler-squad | 16 | 16 |
+| talos | 10 | 1 |
+| jaeger | 3 | 0 |
+| tailscale | 3 | 2 |
+| kubevirt | 1 | 0 |
+| grafana | 3 | 2 |
+| Total | 36 | 21 |
+
+Only removals, no new findings. All 15 removed findings are empty-body tests whose comment says the
+placeholder is chosen: 9 talos `TestEmpty` ("added for accurate coverage estimation, please remove
+it once any unit-test is added"), 3 jaeger `TestDummy` ("Without it `go test -v .` prints
+"testing: warning: no tests to run""), tailscale `TestNothing` ("does nothing on purpose"), kubevirt `TestApitesting`
+("dummy file to bypass ginkgo check"), grafana `TestValidateQueries_ParserError_ValidationContinues`
+("Already tested in ..."). I opened each and the removal is correct. The one remaining talos
+`TestEmpty` (`// replace with real test`) is still reported. The labels are the author's own, not
+independent, and the 16 findings in the first seven repos were not re-labelled. This does not make
+the check eligible for default-on.
+
+Round 2 (merged with `master` `97b9ff7`; before is the previous PR head merged, after adds FIXME
+handling, the skip-narration rule, whitespace-tolerant `expected error` and the tightened and
+extended placeholder words). Same method, plus vitess and argo-cd:
+
+| Repo | Before | After |
+|---|---|---|
+| kubernetes, etcd, stapler-squad | 15 | 15 |
+| prometheus | 1 | 0 |
+| hugo, caddy, terraform, jaeger, kubevirt | 0 | 0 |
+| talos | 1 | 1 |
+| tailscale | 2 | 2 |
+| grafana | 2 | 2 |
+| vitess | 1 | 0 |
+| argo-cd | 2 | 0 |
+| Total | 24 | 20 |
+
+The four removals are correct: prometheus `tsdb/goversion` `Test` ("intentionally blank"), vitess
+`TestNothing` (place-holder comment), and argo-cd `TestNamespacedGetLogsAllow` and
+`TestGetLogsAllowNoSwitch` ("empty test is here only for clarity ... covered in TestAppLogs"). No
+new findings. Labels remain the author's own.
+
+### Default-on recommendation
+
+**Keep opt-in.** The rule for `test-no-assertion-*` (owner, 2026-12-24) is: hand-built positives and
+negatives behave, every corpus finding is triaged, the Wilson 95% upper bound of the false-positive
+rate is at most 40%, and an independent labeler's sample confirms it.
+
+| Condition | Strict mode |
+|---|---|
+| Hand-built positives and negatives | Pass (`testdata/test-quality/go/oracle/`) |
+| Every corpus finding triaged | Done, by the author (11 of 11) |
+| Upper bound at most 40% | **Fail**: 58.4% pooled |
+| Independent labeler confirms | Not done |
+
+`discarded-result` is the cause: most of what it matches are deliberate no-panic tests and tolerated
+errors. `empty-stub` alone is under the bar on these labels (upper bound 30.1%) and is the candidate
+to send to an independent labeler, if a narrower mode is wanted.
+
 ## Unverified / not relied on
 
 These sources and claims are UNVERIFIED in the research. They appear in no

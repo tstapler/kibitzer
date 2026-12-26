@@ -258,7 +258,7 @@ What it says:
 Consequence (the owner's promotion rule, see above): a
 default-on check that still exceeds 40% after being fixed and re-measured is demoted. The three FAIL rows
 (`consolidate-conditional`, `flag-argument`, `replace-magic-literal`) are demoted to opt-in for Go in a separate PR.
-The five inconclusive rows remain default-on pending an owner decision.
+The five inconclusive rows were demoted too (see the update below).
 
 ## Reproducing
 
@@ -270,3 +270,15 @@ python3 -I scripts/ppv-label.py score --dir DIR --labelers A B
 ```
 
 Data for this section (packets, key, both labelers' labels, repo paths made relative) is committed under `testdata/ppv/remeasure-s7/`; `python3 -I scripts/ppv-label.py score --dir testdata/ppv/remeasure-s7 --labelers C D` reproduces the table.
+
+Update 2026-12-26: the five INCONCLUSIVE rows (`long-function`, `long-parameter-list`, `decompose-conditional`,
+`deep-nesting`, `extract-variable`) are also demoted to opt-in for Go, on the owner's direction. Their lenient Wilson
+upper bounds are 63-69% and strict 84-96%; none is under the 40% bar, so the promotion evidence rule leaves none
+default-on. Other languages are unchanged; see "Go opt-in rules" in `syntax-rules.md`.
+
+Backtest of the demotion (`kibitzer check native syntax-rules <file>` per file, baseline = `master` fcc1d13 release build vs
+head, over etcd, `kubernetes/pkg/kubelet`, syncthing, caddy and gin; 2,849 `.go` files, 1,105 of them in etcd): the five
+rules had 1,689 default findings (long-function 1,197, deep-nesting 371, long-parameter-list 101, decompose-conditional 15,
+extract-variable 5); head reports 0 findings on those files, and no finding that the baseline lacked. Non-Go
+(`syntax-rules-rust`, `-typescript`, `-python` on ripgrep, vscode `src/vs/base`, django `db`: 665, 1,445 and 514 findings) is
+byte-identical.
