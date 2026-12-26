@@ -203,6 +203,63 @@ Decisive n: no rule is near the bar on `actionable` (lenient 67% at best), so mo
 FAIL. Only `extract-variable` and `decompose-conditional` are INCONCLUSIVE by the tool; `extract-variable` is
 exhausted (35 findings in eight repos).
 
+## Re-measure after #293 (Go, seed 11, labelers E and F)
+
+`kibitzer` 0.1.34 release build of `master` at f2d9cea (includes #286, #287, #291 closure handling, #293 Go precision fixes),
+`syntax-rules` on `*.go`, default config. The same eight repos as the seed-7 re-measure. Seed 11, up to 40 findings per
+rule, two new `general-purpose` labelers (E, F) who were told not to read the earlier labels or the fixes; each labeler
+labeled all eight rules, split across two agent runs per labeler. Both are the same model family as the author of the
+checks, and blinding was by instruction only (not enforced), so "independent" here means fresh labelers with no
+shared context, not a different labeler population. The `deep-nesting` packet also carried the six gold items from
+`testdata/ppv-gold/go-deep-nesting.json`; both labelers got 6 of 6. Data (packets, key, both labelers' labels, repo
+paths made relative) is under `testdata/ppv/remeasure-s11/`;
+`python3 -I scripts/ppv-label.py score --dir testdata/ppv/remeasure-s11 --labelers E F` reproduces the table.
+`unreachable-code` fires about once across the corpus and was not sampled.
+
+| rule | n | useful yes/disputed/no | strict UB | lenient UB | verdict (actionable axis) | match-axis strict UB |
+|---|---|---|---|---|---|---|
+| consolidate-conditional | 40 | 4/3/33 | 96% | 91% | FAIL | 9% |
+| flag-argument | 40 | 2/2/36 | 99% | 96% | FAIL | 13% |
+| replace-magic-literal | 40 | 8/4/28 | 90% | 82% | FAIL | 20% |
+| long-function | 40 | 4/14/22 | 96% | 69% | INCONCLUSIVE | 9% |
+| long-parameter-list | 40 | 10/9/21 | 86% | 67% | INCONCLUSIVE | 9% |
+| decompose-conditional | 40 | 10/10/20 | 86% | 65% | INCONCLUSIVE | 9% |
+| deep-nesting | 40 | 11/10/19 | 84% | 63% | INCONCLUSIVE | 9% |
+| extract-variable | 23 (all) | 6/7/10 | 87% | 63% | INCONCLUSIVE | 14% |
+
+Bounds are Wilson 95% on the failure rate; the bar is 40% on the `actionable` axis (the promotion axis). The
+inconclusive rows are inconclusive only in the tool's sense that a larger n could in principle bring a bound under
+40%; none is near it (best lenient bound 63%), so more findings would mostly confirm FAIL.
+
+What it says:
+
+- No Go rule passes the bar on the actionable axis. The match axis ("is this what the rule defines") passes for every
+  rule (strict bound at most 20%). `deep-nesting` had 17 of 40 "no match" in the earlier seed-7 re-measure, mostly
+  closure-only nesting; it has 0 of 40 now.
+- Against the seed-7 re-measure the actionable counts moved little: `deep-nesting` 8 to 11 useful, `long-function`
+  shifted from 28 to 22 "no", `long-parameter-list` 7 to 10, `consolidate-conditional` fell from 8 to 4. The samples
+  and labelers differ (and the sample is a per-repo round-robin, not a uniform draw), so these differences are not
+  evidence that any single fix did or did not help.
+- Agreement (Cohen's kappa, classification): consolidate-conditional 0.68, decompose-conditional 0.48, deep-nesting 0.50,
+  extract-variable 0.37, flag-argument 0.54, long-function 0.21, long-parameter-list 0.54, replace-magic-literal 0.72.
+  `long-function` agreement is weak: most of its "useful" calls are "disputed".
+- The match axis is close to vacuous: apart from the gold items, only 3 of about 300 findings were marked
+  no-match (E: 1 `flag-argument`, 2 `replace-magic-literal`; F: 2 `replace-magic-literal`), so "passes" there says little.
+  The gold items sit together under one source root and may be recognizable as synthetic.
+- E and F disagree systematically on the actionable axis: E marks more findings actionable (`long-function` 17 vs 5,
+  `decompose-conditional` 18 vs 12, `deep-nesting` 23 vs 15). E's reasons are templated (`deep-nesting`: 5 distinct
+  reasons over 46 items), consistent with its script-based counting.
+- `extract-variable` has 23 findings now against 35 in the seed-7 re-measure; that drop is after the #293 exemptions.
+- Labeler caveats: E counted `deep-nesting` levels with its own small Go-AST script (it did not run kibitzer) and,
+  for `decompose-conditional` and `extract-variable`, counted operators by eye on a sample. Neither labeler's
+  output was audited by a third party here, unlike the seed-7 round. `extract-variable` is exhausted (23 findings).
+- The labelers' working notes (`labels-F/*.txt`) are not committed.
+
+Consequence (the owner's promotion rule, see above): a
+default-on check that still exceeds 40% after being fixed and re-measured is demoted. The three FAIL rows
+(`consolidate-conditional`, `flag-argument`, `replace-magic-literal`) are demoted to opt-in for Go in a separate PR.
+The five inconclusive rows remain default-on pending an owner decision.
+
 ## Reproducing
 
 ```

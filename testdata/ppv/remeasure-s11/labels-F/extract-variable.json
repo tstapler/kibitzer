@@ -1,0 +1,140 @@
+[
+ {
+  "id": "extract-variable-001",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "Nine nested constructor calls in one return; named intermediates would clarify the decorator stack"
+ },
+ {
+  "id": "extract-variable-002",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "Short commented platform check; readable as is"
+ },
+ {
+  "id": "extract-variable-003",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "Mixed && and || without grouping in one condition is hard to parse"
+ },
+ {
+  "id": "extract-variable-004",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "Plain validation guard of five levels; fine"
+ },
+ {
+  "id": "extract-variable-005",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "Self-signed test is a nameable concept inside a dense boolean"
+ },
+ {
+  "id": "extract-variable-006",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "Declarative field-definition DSL; nesting is the structure"
+ },
+ {
+  "id": "extract-variable-007",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "Repeated non-null-and-non-empty idiom would be clearer as helper or variables"
+ },
+ {
+  "id": "extract-variable-008",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "Six-level boolean over three options; named variables would help"
+ },
+ {
+  "id": "extract-variable-009",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "One-line path-segment check with explanatory comment above"
+ },
+ {
+  "id": "extract-variable-010",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "Declarative type-definition DSL; nesting is the structure"
+ },
+ {
+  "id": "extract-variable-011",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "Short commented condition; acceptable"
+ },
+ {
+  "id": "extract-variable-012",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "Single-expression predicate with comment; function is already the extraction"
+ },
+ {
+  "id": "extract-variable-013",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "Long but commented series-liveness condition; fine"
+ },
+ {
+  "id": "extract-variable-014",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "Commented short-circuit condition; acceptable"
+ },
+ {
+  "id": "extract-variable-015",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "One-line Equal with NaN handling would read better with a float-equal helper"
+ },
+ {
+  "id": "extract-variable-016",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "Same match condition duplicated in two loops; extract once"
+ },
+ {
+  "id": "extract-variable-017",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "Declarative type-definition DSL; nesting is the structure"
+ },
+ {
+  "id": "extract-variable-018",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "Six-level condition with inline comment marker; name the completion-vs-test cases"
+ },
+ {
+  "id": "extract-variable-019",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "Flat nil-chain guard; only the last operand nests"
+ },
+ {
+  "id": "extract-variable-020",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "Tiny one-line predicate"
+ },
+ {
+  "id": "extract-variable-021",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "Key-type/size validation is dense; a size-by-type lookup would be clearer"
+ },
+ {
+  "id": "extract-variable-022",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "Duplicate of the finding 16 condition in the second loop"
+ },
+ {
+  "id": "extract-variable-023",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "Declarative type-definition DSL; nesting is the structure"
+ }
+]

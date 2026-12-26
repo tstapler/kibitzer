@@ -1,0 +1,242 @@
+[
+ {
+  "id": "flag-argument-001",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "deltaBuckets is a pervasive encoding toggle in a generic 250-line function; splitting would duplicate it"
+ },
+ {
+  "id": "flag-argument-002",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "persist gates a single trailing persistCheck call"
+ },
+ {
+  "id": "flag-argument-003",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "flag only picks severity/suggestion in a 10-line helper"
+ },
+ {
+  "id": "flag-argument-004",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "SetEnabled(bool) is an idiomatic setter that starts/stops the drainer"
+ },
+ {
+  "id": "flag-argument-005",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "includeFiles is a simple filter predicate in a 37-line function"
+ },
+ {
+  "id": "flag-argument-006",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "enforce gates one enforcement block among audit/warn evaluation; not a clean split"
+ },
+ {
+  "id": "flag-argument-007",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "isLoginMFA only gates one extra field in one case"
+ },
+ {
+  "id": "flag-argument-008",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "persist is combined with other conditions at two persistence points in a 349-line merge function"
+ },
+ {
+  "id": "flag-argument-009",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "negative only selects sign handling inside a bucket merge; a split would duplicate the algorithm"
+ },
+ {
+  "id": "flag-argument-010",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "sorted is passed down recursively and gates one sort step"
+ },
+ {
+  "id": "flag-argument-011",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "flag gates one bookmark event, not a different behavior path"
+ },
+ {
+  "id": "flag-argument-012",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "dryRun selects a waiter implementation in a 3-line factory; idiomatic"
+ },
+ {
+  "id": "flag-argument-013",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "noShutdownDelay gates one transition block in a fsm handler"
+ },
+ {
+  "id": "flag-argument-014",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "table chooses between two fetch paths in a small helper"
+ },
+ {
+  "id": "flag-argument-015",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "healthy is also stored as state; branch logic is a small state machine, not an API toggle"
+ },
+ {
+  "id": "flag-argument-016",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "serviceExists gates an early lookup in a 15-line helper"
+ },
+ {
+  "id": "flag-argument-017",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "logerr only gates log statements"
+ },
+ {
+  "id": "flag-argument-018",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "destroying chooses between two simplification modes, but the function is a coherent unit"
+ },
+ {
+  "id": "flag-argument-019",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "useMilli selects the value accessor in a 15-line helper"
+ },
+ {
+  "id": "flag-argument-020",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "flag is also forwarded to helpers and gates one fallback"
+ },
+ {
+  "id": "flag-argument-021",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "related gates an optional extra fetch inside a Visit callback"
+ },
+ {
+  "id": "flag-argument-022",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "validate-to-enum mapping function; already the conversion"
+ },
+ {
+  "id": "flag-argument-023",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "diff gates one print in an output function"
+ },
+ {
+  "id": "flag-argument-024",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "skipSchemaValidation gates one validation step in a linter"
+ },
+ {
+  "id": "flag-argument-025",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "wantKeyword gates one result shape in a shim"
+ },
+ {
+  "id": "flag-argument-026",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "decrypt flips search/replace strings, regex and the main operation; two named functions would be clearer than decrypt+strip booleans"
+ },
+ {
+  "id": "flag-argument-027",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "interactive branches in four places in a 167-line arg parser, producing different parsing flows"
+ },
+ {
+  "id": "flag-argument-028",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "upgrade gates one option in a 121-line installer"
+ },
+ {
+  "id": "flag-argument-029",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "negative mirrors the sign handling inside a bucket merge"
+ },
+ {
+  "id": "flag-argument-030",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "recursive is a standard tree-removal parameter mirroring the API"
+ },
+ {
+  "id": "flag-argument-031",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "negative mirrors sign handling inside a bucket merge"
+ },
+ {
+  "id": "flag-argument-032",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "lock/unlock flag toggles one field in a 12-line platform shim; idiomatic"
+ },
+ {
+  "id": "flag-argument-033",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "haveVersionArg selects the parser and an error message in a short helper"
+ },
+ {
+  "id": "flag-argument-034",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "tainted relaxes two checks inside a 209-line lookup used internally"
+ },
+ {
+  "id": "flag-argument-035",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "skipSchemaValidation gates a single validation step"
+ },
+ {
+  "id": "flag-argument-036",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "enabled stored as one of two constants; trivial 7-line function"
+ },
+ {
+  "id": "flag-argument-037",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "statusUpdate gates two small blocks in a txn function"
+ },
+ {
+  "id": "flag-argument-038",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "recursedForFailover branch is a single late block in a long compile function"
+ },
+ {
+  "id": "flag-argument-039",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "displayNS picks table columns; small formatter"
+ },
+ {
+  "id": "flag-argument-040",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "tlsEnabled gates one validation error in a small validator"
+ }
+]
