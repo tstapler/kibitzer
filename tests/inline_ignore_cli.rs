@@ -311,7 +311,7 @@ fn kibitzer_check_native_should_BypassInlineIgnores_When_RunDirectly() {
     // `check native` takes no config, and `flag-argument` is opt-in for Go: use a default-on rule.
     std::fs::write(
         &file,
-        "package main\n\n// kibitzer:ignore long-parameter-list -- legacy api pinned\nfunc f(a, b, c, d, e, g, h int) {\n}\n",
+        "package main\n\nfunc f() int {\n\treturn 1\n\t// kibitzer:ignore unreachable-code -- kept for the migration\n\tg()\n}\n",
     )
     .unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_kibitzer"))
@@ -320,7 +320,7 @@ fn kibitzer_check_native_should_BypassInlineIgnores_When_RunDirectly() {
         .output()
         .unwrap();
     let stdout = String::from_utf8(out.stdout).unwrap();
-    assert!(stdout.contains("[long-parameter-list]"), "{stdout}");
+    assert!(stdout.contains("[unreachable-code]"), "{stdout}");
     assert!(!out.status.success());
     let _ = std::fs::remove_dir_all(&dir);
 }

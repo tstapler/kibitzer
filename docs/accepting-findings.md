@@ -41,7 +41,7 @@ it however makes the entry easy to find later, e.g. `flag-argument-main-rs-42.js
 
 - **`rule`** — the rule id, not the checker name, when the two differ. Most native
   checkers self-prefix their message with `[rule-id]` (`syntax-rules-*`'s
-  `flag-argument`/`long-function`/`deep-nesting`, `comment-quality-*`'s
+  `flag-argument`/`long-function`/`deep-nesting` (for Go these are opt-in, see `syntax-rules.md`), `comment-quality-*`'s
   `verbose-comment`/`commented-out-code`/`over-commented`, etc.) — copy that bracketed
   id verbatim. A checker whose messages don't self-prefix one (`primitive-obsession`,
   `duplicate-code`, `file-complexity`, `go-blank-imports`, `go-ignored-error`,

@@ -3,6 +3,7 @@
 // Consumed by the test-quality checkers and the report (later tasks); reachable only from tests until then.
 #![allow(dead_code)]
 
+mod discarded_result;
 mod go;
 mod java;
 pub mod oracle_tag;
@@ -168,6 +169,10 @@ impl TestCodeProfile {
     pub fn for_path(path: &Path) -> Option<TestCodeProfile> {
         let ext = path.extension()?.to_str()?;
         Language::from_extension(ext).map(Self::for_language)
+    }
+
+    pub(crate) fn test_path_predicate(&self) -> Option<fn(&Path) -> bool> {
+        self.is_test_file
     }
 
     pub fn is_test_file(&self, path: &Path) -> bool {

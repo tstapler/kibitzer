@@ -1,5 +1,7 @@
 # Seeded-recall results
 
+> Go recall for `long-function`, `deep-nesting`, `long-parameter-list`, `flag-argument`, `extract-variable`, `decompose-conditional`, `consolidate-conditional` and `replace-magic-literal` was measured with those rules on. They are opt-in for Go as of 2026-12-26 and do not fire under the default config.
+
 First run of the suite in `testdata/seeded-recall/` (protocol and case format: its README) against
 kibitzer 0.1.33 (`scripts/seeded-recall.py run`). Corpus runs measure false positives; this measures
 recall on authored smells. Everything below is a measurement of agreement with one author's idea of each
