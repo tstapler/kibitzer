@@ -6,13 +6,13 @@
 
 ## Problem Statement
 
-PR #205 (`feat/rust-check-parity` E1-d2) merged on 2026-12-21 (03:57 UTC) with the Task 1.9f gate
-recorded as "owner accepted the current wording as passing on 2026-12-22. No separate
+PR #205 (`feat/rust-check-parity` E1-d2) merged on 2026-12-21 (03:57 UTC) before the Task 1.9f owner
+read. A later commit (`7a0b6cc`, 2026-12-22) recorded the gate as "owner accepted the current wording as passing on 2026-12-22. No separate
 P1-P4 answers were recorded." The formal gate requires all four reviewers (three fresh
 agents AND the owner) to each answer scripted prompts P1-P4 against the documented pass
 criteria, with answers recorded in `docs/rust-parity.md` under "Notes wording". The
 three agent rounds (1-4) completed and passed. The owner's read did not produce recorded
-P1-P4 answers before the merge, leaving the gate technically incomplete.
+P1-P4 answers, leaving the gate technically incomplete.
 
 Downstream effects (the first was fixed by commit `a47f69b`):
 - `src/rust_parity/wording_pins.rs` still carries the comment "The wording is PROVISIONAL

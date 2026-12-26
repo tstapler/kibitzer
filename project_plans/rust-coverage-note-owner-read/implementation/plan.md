@@ -96,7 +96,7 @@ What it corrects, checked while planning:
 | 246 characters by default, 295 with an idle check | 300 and 225 |
 
 - Code: `DETAIL_LEVELS`, `groups()` and `line()` in `src/rust_coverage.rs`.
-- Default and idle output: `/tmp/claude-1000/s/912155862548/scratchpad/owner-read-output.txt`.
+- Default and idle output: a session scratch file (not committed).
 - Enabled opt-in output: `kibitzer check enable rust-error-context`, then `kibitzer run .`, on a
   copy of the same demo crate.
 - `git diff v0.1.34 HEAD -- src` changes only `wording_pins.rs`, so the installed binary matches
