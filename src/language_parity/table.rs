@@ -1,0 +1,466 @@
+//! The per-language gap table (plan section 1.2), re-derived from the live registry:
+//! `kibitzer check list` (`Checker::language()` and state), `config::default_checks()` and the
+//! `LanguageCapabilities` table. Cell order is Go, TypeScript, JavaScript, Python, Java, Kotlin.
+
+use super::{Cap, FamilyRow, LangParity, Reach, UMBRELLA_ISSUE};
+
+const fn reg(names: &'static [&'static str]) -> LangParity {
+    LangParity::Supported {
+        via: Reach::Registered(names),
+        new_cell: false,
+    }
+}
+
+const fn model(names: &'static [&'static str], needs: &'static [Cap]) -> LangParity {
+    LangParity::Supported {
+        via: Reach::Model { names, needs },
+        new_cell: false,
+    }
+}
+
+const fn same(key: &'static str) -> LangParity {
+    LangParity::Supported {
+        via: Reach::SameAs(key),
+        new_cell: false,
+    }
+}
+
+const G: LangParity = LangParity::Planned(UMBRELLA_ISSUE);
+
+const fn gate(task: &'static str) -> LangParity {
+    LangParity::EvidenceGate {
+        gate: task,
+        gate_done: false,
+    }
+}
+
+const fn na(reason: &'static str) -> LangParity {
+    LangParity::NotApplicable(reason)
+}
+
+const fn row(key: &'static str, cells: [LangParity; 6]) -> FamilyRow {
+    FamilyRow { key, cells }
+}
+
+const NO_CATCH: &str =
+    "Go returns an error value and has no catch block, so there is no sentinel return inside one.";
+const NO_CAUSE_CHAIN: &str =
+    "Go has no exception cause chain; wrapping an error is covered by `go-error-context`.";
+const NO_INTERRUPT: &str =
+    "This language has no checked thread-interrupt exception that a catch block can swallow.";
+const NO_TYPES: &str =
+    "JavaScript has no declared parameter or field types, so there is no primitive type to flag.";
+const GO_IMPORTS: &str = "Blank imports are a Go construct; this language has no import-for-side-effect pitfall of this shape.";
+const GO_BUILD: &str =
+    "Measures Go package build cost, which has no equivalent in this language's module system.";
+const NO_INTERFACES: &str =
+    "JavaScript has no interface declarations, so there is no fat interface to split.";
+const NO_CTORS: &str =
+    "Go has no constructors or inheritance, so there is no constructor body to pull up.";
+
+const DUPLICATE_CODE: LangParity = reg(&["duplicate-code", "duplicate-code-cross-file"]);
+const PULL_UP_METHOD: LangParity = model(&["pull-up-method"], HIERARCHY);
+
+const GO_FIELDS: &[Cap] = &[Cap::StructFieldTypes, Cap::FieldAccesses];
+const HIERARCHY: &[Cap] = &[Cap::TypeRelations];
+const MIDDLE_MAN: &[Cap] = &[Cap::CallGraph];
+
+/// TypeScript cells whose registered names cover `.ts` but not `.tsx` (no `-tsx` name exists yet).
+pub static TSX_GAPS: &[&str] = &["sentinel-return"];
+
+/// One row per check family of the gap table, in plan order.
+pub static LANGUAGE_PARITY: &[FamilyRow] = &[
+    row(
+        "syntax-rules",
+        [
+            reg(&["syntax-rules-go"]),
+            reg(&["syntax-rules-typescript", "syntax-rules-tsx"]),
+            reg(&["syntax-rules-javascript"]),
+            reg(&["syntax-rules-python"]),
+            reg(&["syntax-rules-java"]),
+            reg(&["syntax-rules-kotlin"]),
+        ],
+    ),
+    row(
+        "syntax-rules-conditional",
+        [same("syntax-rules"), G, G, G, G, G],
+    ),
+    row(
+        "comment-quality",
+        [
+            reg(&["comment-quality-go"]),
+            reg(&["comment-quality-typescript", "comment-quality-tsx"]),
+            reg(&["comment-quality-javascript"]),
+            reg(&["comment-quality-python"]),
+            reg(&["comment-quality-java"]),
+            reg(&["comment-quality-kotlin"]),
+        ],
+    ),
+    row(
+        "file-size",
+        [
+            reg(&["go-file-size"]),
+            reg(&["typescript-file-size", "tsx-file-size"]),
+            reg(&["javascript-file-size"]),
+            reg(&["python-file-size"]),
+            reg(&["java-file-size"]),
+            reg(&["kotlin-file-size"]),
+        ],
+    ),
+    row("duplicate-code", [DUPLICATE_CODE; 6]),
+    row("duplicate-code-fuzzy", [reg(&["duplicate-code-fuzzy"]); 6]),
+    row("inline-ignore", [reg(&["inline-ignore"]); 6]),
+    row(
+        "api-compat",
+        [
+            reg(&["api-compat-go"]),
+            reg(&["api-compat-typescript", "api-compat-tsx"]),
+            reg(&["api-compat-javascript"]),
+            reg(&["api-compat-python"]),
+            G,
+            G,
+        ],
+    ),
+    row(
+        "sentinel-return",
+        [
+            na(NO_CATCH),
+            reg(&["sentinel-return-typescript"]),
+            reg(&["sentinel-return-javascript"]),
+            reg(&["sentinel-return-python"]),
+            reg(&["sentinel-return-java"]),
+            reg(&["sentinel-return-kotlin"]),
+        ],
+    ),
+    row(
+        "test-no-assertion",
+        [
+            reg(&["test-no-assertion-go"]),
+            G,
+            G,
+            reg(&["test-no-assertion-python"]),
+            G,
+            reg(&["test-no-assertion-kotlin"]),
+        ],
+    ),
+    row(
+        "ignored-error",
+        [
+            reg(&["go-ignored-error"]),
+            G,
+            G,
+            G,
+            reg(&["java-ignored-error"]),
+            G,
+        ],
+    ),
+    row(
+        "error-context",
+        [
+            reg(&["go-error-context"]),
+            G,
+            G,
+            G,
+            reg(&["java-error-context"]),
+            G,
+        ],
+    ),
+    row(
+        "lost-exception-cause",
+        [
+            na(NO_CAUSE_CHAIN),
+            G,
+            G,
+            G,
+            reg(&["java-lost-exception-cause"]),
+            G,
+        ],
+    ),
+    row(
+        "swallowed-interrupt",
+        [
+            na(NO_INTERRUPT),
+            na(NO_INTERRUPT),
+            na(NO_INTERRUPT),
+            na(NO_INTERRUPT),
+            reg(&["java-swallowed-interrupt"]),
+            gate("T4.1a"),
+        ],
+    ),
+    row(
+        "file-complexity",
+        [reg(&["file-complexity"]), G, G, G, G, G],
+    ),
+    row(
+        "primitive-obsession",
+        [
+            reg(&["primitive-obsession"]),
+            G,
+            na(NO_TYPES),
+            gate("T4.1b"),
+            G,
+            G,
+        ],
+    ),
+    row(
+        "bulk-fetch-linear-scan",
+        [reg(&["go-bulk-fetch-linear-scan"]), G, G, G, G, G],
+    ),
+    row(
+        "table-driven-test",
+        [
+            reg(&["go-table-driven-test-candidate"]),
+            gate("T4.1c"),
+            gate("T4.1c"),
+            gate("T4.1c"),
+            gate("T4.1c"),
+            gate("T4.1c"),
+        ],
+    ),
+    row("split-loop", [reg(&["split-loop-go"]), G, G, G, G, G]),
+    row(
+        "type-switch",
+        [
+            model(
+                &["go-type-switch-density", "go-type-switch-clustering"],
+                &[Cap::Symbols],
+            ),
+            gate("T4.1d"),
+            gate("T4.1d"),
+            gate("T4.1d"),
+            gate("T4.1d"),
+            gate("T4.1d"),
+        ],
+    ),
+    row(
+        "introduce-special-case",
+        [
+            reg(&["introduce-special-case"]),
+            gate("T4.1e"),
+            gate("T4.1e"),
+            gate("T4.1e"),
+            gate("T4.1e"),
+            gate("T4.1e"),
+        ],
+    ),
+    row(
+        "encapsulate-collection",
+        [
+            reg(&["go-encapsulate-collection"]),
+            gate("T4.1f"),
+            gate("T4.1f"),
+            gate("T4.1f"),
+            gate("T4.1f"),
+            gate("T4.1f"),
+        ],
+    ),
+    row(
+        "blank-imports",
+        [
+            reg(&["go-blank-imports"]),
+            na(GO_IMPORTS),
+            na(GO_IMPORTS),
+            na(GO_IMPORTS),
+            na(GO_IMPORTS),
+            na(GO_IMPORTS),
+        ],
+    ),
+    row(
+        "package-size",
+        [
+            model(&["go-package-size"], &[Cap::ImportGraph]),
+            G,
+            G,
+            G,
+            G,
+            G,
+        ],
+    ),
+    row(
+        "package-focus",
+        [
+            model(&["go-package-focus"], &[Cap::ImportGraph]),
+            na(GO_BUILD),
+            na(GO_BUILD),
+            na(GO_BUILD),
+            na(GO_BUILD),
+            na(GO_BUILD),
+        ],
+    ),
+    row(
+        "parameter-object",
+        [
+            model(&["parameter-object"], &[Cap::Params]),
+            model(&["parameter-object"], &[Cap::Params]),
+            G,
+            G,
+            G,
+            G,
+        ],
+    ),
+    row(
+        "feature-envy",
+        [model(&["feature-envy"], GO_FIELDS), G, G, G, G, G],
+    ),
+    row(
+        "god-class",
+        [model(&["god-class"], GO_FIELDS), G, G, G, G, G],
+    ),
+    row(
+        "lcom",
+        [
+            model(&["lcom"], GO_FIELDS),
+            gate("T4.1g"),
+            gate("T4.1g"),
+            gate("T4.1g"),
+            gate("T4.1g"),
+            gate("T4.1g"),
+        ],
+    ),
+    row(
+        "isp-fat-interface",
+        [
+            model(&["isp-fat-interface"], &[Cap::Symbols]),
+            G,
+            na(NO_INTERFACES),
+            gate("T4.1h"),
+            G,
+            G,
+        ],
+    ),
+    row(
+        "remove-middle-man",
+        [
+            model(&["remove-middle-man"], MIDDLE_MAN),
+            model(&["remove-middle-man"], MIDDLE_MAN),
+            model(&["remove-middle-man"], MIDDLE_MAN),
+            G,
+            G,
+            G,
+        ],
+    ),
+    row(
+        "single-call-site-delegation",
+        [
+            model(&["single-call-site-delegation"], MIDDLE_MAN),
+            model(&["single-call-site-delegation"], MIDDLE_MAN),
+            model(&["single-call-site-delegation"], MIDDLE_MAN),
+            G,
+            G,
+            G,
+        ],
+    ),
+    row(
+        "remove-setting-method",
+        [
+            model(&["remove-setting-method"], &[Cap::FieldAccesses]),
+            G,
+            G,
+            G,
+            G,
+            G,
+        ],
+    ),
+    row(
+        "encapsulate-variable",
+        [
+            model(&["go-encapsulate-variable"], &[Cap::FieldAccesses]),
+            G,
+            G,
+            G,
+            G,
+            G,
+        ],
+    ),
+    row(
+        "extract-superclass",
+        [model(&["extract-superclass"], HIERARCHY), G, G, G, G, G],
+    ),
+    row(
+        "pull-up-method",
+        [
+            PULL_UP_METHOD,
+            PULL_UP_METHOD,
+            PULL_UP_METHOD,
+            G,
+            PULL_UP_METHOD,
+            PULL_UP_METHOD,
+        ],
+    ),
+    row(
+        "pull-up-constructor-body",
+        [
+            na(NO_CTORS),
+            model(&["pull-up-constructor-body"], HIERARCHY),
+            model(&["pull-up-constructor-body"], HIERARCHY),
+            G,
+            model(&["pull-up-constructor-body"], HIERARCHY),
+            model(&["pull-up-constructor-body"], HIERARCHY),
+        ],
+    ),
+    row(
+        "pull-up-field",
+        [model(&["pull-up-field"], GO_FIELDS), G, G, G, G, G],
+    ),
+    row(
+        "push-down-method",
+        [
+            model(&["push-down-method"], &[Cap::TypeRelations, Cap::CallGraph]),
+            model(&["push-down-method"], &[Cap::TypeRelations, Cap::CallGraph]),
+            model(&["push-down-method"], &[Cap::TypeRelations, Cap::CallGraph]),
+            G,
+            G,
+            G,
+        ],
+    ),
+    row(
+        "push-down-field",
+        [model(&["push-down-field"], GO_FIELDS), G, G, G, G, G],
+    ),
+    row(
+        "remove-subclass",
+        [
+            model(&["remove-subclass"], HIERARCHY),
+            model(&["remove-subclass"], HIERARCHY),
+            model(&["remove-subclass"], HIERARCHY),
+            G,
+            G,
+            G,
+        ],
+    ),
+    row(
+        "collapse-hierarchy",
+        [
+            model(&["collapse-hierarchy"], HIERARCHY),
+            model(&["collapse-hierarchy"], HIERARCHY),
+            model(&["collapse-hierarchy"], HIERARCHY),
+            G,
+            G,
+            G,
+        ],
+    ),
+    row(
+        "unreferenced-private-symbol",
+        [
+            model(&["unreferenced-private-symbol"], MIDDLE_MAN),
+            model(&["unreferenced-private-symbol"], MIDDLE_MAN),
+            model(&["unreferenced-private-symbol"], MIDDLE_MAN),
+            G,
+            G,
+            G,
+        ],
+    ),
+    row("structural", [STRUCTURAL; 6]),
+];
+
+const STRUCTURAL: LangParity = model(
+    &[
+        "import-cycles",
+        "instability",
+        "layering",
+        "coupling",
+        "component-deps",
+        "dip-concrete-coupling",
+    ],
+    &[Cap::ImportGraph],
+);

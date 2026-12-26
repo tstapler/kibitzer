@@ -83,7 +83,7 @@ fn validate_default_rows(rows: &[ParityRow], defaults: &BTreeSet<String>) -> Vec
         }
     }
     for name in defaults {
-        if !seen.contains(name.as_str()) {
+        if !seen.contains(name.as_str()) && !crate::language_parity::exempts_rust_row(name) {
             errors.push(format!(
                 "default check `{name}` has no DEFAULT_PARITY row: classify it as Supported/NotApplicable/Planned"
             ));
@@ -107,7 +107,7 @@ fn validate_non_default_rows(rows: &[ParityRow], registered: &BTreeSet<String>) 
         }
     }
     for name in registered {
-        if !seen.contains(name.as_str()) {
+        if !seen.contains(name.as_str()) && !crate::language_parity::exempts_rust_row(name) {
             errors.push(format!(
                 "registered check `{name}` has no NON_DEFAULT_PARITY row: classify it as Supported/NotApplicable/Planned"
             ));
@@ -122,26 +122,7 @@ fn is_issue_ref(s: &str) -> bool {
 
 fn validate_reason_and_issue(r: &ParityRow) -> Vec<String> {
     match r.parity {
-        RustParity::NotApplicable(reason) => {
-            let mut errors = Vec::new();
-            if reason.trim().is_empty() {
-                errors.push(format!("`{}`: NotApplicable reason is empty", r.name));
-                return errors;
-            }
-            let quality = |ok: bool, what: &str| {
-                (!ok).then(|| format!("`{}`: N/A reason {what}: {reason:?}", r.name))
-            };
-            errors.extend(quality(reason.len() <= 200, "exceeds 200 characters"));
-            errors.extend(quality(
-                !reason.contains("TODO") && !reason.contains("#TBD"),
-                "contains a placeholder",
-            ));
-            errors.extend(quality(
-                reason.chars().next().is_some_and(char::is_uppercase),
-                "does not start with a capital letter",
-            ));
-            errors
-        }
+        RustParity::NotApplicable(reason) => reason_quality_errors(r.name, reason),
         RustParity::Planned { issue, .. } if !is_issue_ref(issue) => {
             vec![format!(
                 "`{}`: Planned needs an issue ref like #123, got {issue:?}",

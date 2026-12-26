@@ -1,0 +1,69 @@
+//! `LANG_FIXTURES`: one positive fixture per `Supported` cell a project PR adds (`new_cell`),
+//! so the guard proves the cell fires instead of trusting its classification. Day-one cells
+//! are proven by the registry; the entries below show the harness on one cell per language.
+
+use super::Column;
+use crate::checker::Finding;
+use crate::test_support::{
+    check_go_source, check_java_source, check_javascript_source, check_kotlin_source,
+    check_python_source, check_typescript_source,
+};
+
+pub(super) type Fixture = fn() -> usize;
+
+/// `(family key, column, fixture)`; the fixture returns the finding count (0 fails the guard).
+pub(super) static LANG_FIXTURES: &[(&str, Column, Fixture)] = &[
+    ("ignored-error", Column::Go, go_ignored_error),
+    ("sentinel-return", Column::TypeScript, sentinel_typescript),
+    ("sentinel-return", Column::JavaScript, sentinel_javascript),
+    ("sentinel-return", Column::Python, sentinel_python),
+    ("sentinel-return", Column::Java, sentinel_java),
+    ("sentinel-return", Column::Kotlin, sentinel_kotlin),
+];
+
+fn run(
+    name: &str,
+    check: fn(&dyn crate::checker::Checker, &str) -> anyhow::Result<Vec<Finding>>,
+    src: &str,
+) -> usize {
+    let checker = crate::checker::lookup(name).expect("checker registered");
+    check(checker.as_ref(), src).expect("checker runs").len()
+}
+
+fn go_ignored_error() -> usize {
+    let src = "package main\nfunc f() (int, error) { return 0, nil }\nfunc g() {\n\tresult, _ := f()\n\t_ = result\n}\n";
+    run("go-ignored-error", check_go_source, src)
+}
+
+const JS_SENTINEL: &str = "function f() { try { g(); } catch (e) { return -1; } return 0; }";
+
+fn sentinel_typescript() -> usize {
+    run(
+        "sentinel-return-typescript",
+        check_typescript_source,
+        JS_SENTINEL,
+    )
+}
+
+fn sentinel_javascript() -> usize {
+    run(
+        "sentinel-return-javascript",
+        check_javascript_source,
+        JS_SENTINEL,
+    )
+}
+
+fn sentinel_python() -> usize {
+    let src = "def f():\n    try:\n        g()\n    except ValueError:\n        return -1\n    return 0\n";
+    run("sentinel-return-python", check_python_source, src)
+}
+
+fn sentinel_java() -> usize {
+    let src = "class A { int f() { try { g(); } catch (Exception e) { return -1; } return 0; } }";
+    run("sentinel-return-java", check_java_source, src)
+}
+
+fn sentinel_kotlin() -> usize {
+    let src = "fun f(): Int { try { g() } catch (e: Exception) { return -1 }; return 0 }";
+    run("sentinel-return-kotlin", check_kotlin_source, src)
+}
