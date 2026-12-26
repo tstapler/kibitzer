@@ -134,6 +134,8 @@ make_presets() { # make_presets <cap>
 test_preset_repos() {
   [ "$(BT_PRESETS=$BT_ROOT/scripts/corpus-presets.json bt_preset go repos | paste -sd,)" = kubernetes/kubernetes,prometheus/prometheus ] \
     && [ "$(BT_PRESETS=$BT_ROOT/scripts/corpus-presets.json bt_preset jvm repos | wc -l)" = 4 ] \
+    && [ "$(BT_PRESETS=$BT_ROOT/scripts/corpus-presets.json bt_preset js repos)" = eslint/eslint ] \
+    && [ -n "$(BT_PRESETS=$BT_ROOT/scripts/corpus-presets.json bt_manifest_cap eslint/eslint)" ] \
     && ! BT_PRESETS=$BT_ROOT/scripts/corpus-presets.json bt_preset nosuch repos 2>/dev/null
 }
 test_preset_lang_and_repos_subset() {

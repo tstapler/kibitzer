@@ -76,6 +76,16 @@
     "servo/servo",
     "denoland/deno"
    ]
+  },
+  "js": {
+   "repos": [
+    "eslint/eslint"
+   ],
+   "disable": [
+    "duplicate-code-cross-file"
+   ],
+   "timeout": 7200,
+   "noise_cpu_pct": 8.51
   }
  },
  "repos": {
@@ -141,8 +151,8 @@
   },
   "BurntSushi/ripgrep": {
    "language": "Rust",
-   "max_tracked_files": 350,
-   "max_clone_mb": 50
+   "max_tracked_files": 310,
+   "max_clone_mb": 20
   },
   "kubernetes/website": {
    "language": "Markdown",
@@ -166,8 +176,8 @@
   },
   "microsoft/vscode-docs": {
    "language": "Markdown",
-   "max_tracked_files": 11400,
-   "max_clone_mb": 4850
+   "max_tracked_files": 12200,
+   "max_clone_mb": 5300
   },
   "rust-lang/book": {
    "language": "Markdown",
@@ -178,6 +188,11 @@
    "language": "Markdown",
    "max_tracked_files": 400,
    "max_clone_mb": 50
+  },
+  "eslint/eslint": {
+   "language": "JavaScript",
+   "max_tracked_files": 3100,
+   "max_clone_mb": 55
   }
  }
 }
