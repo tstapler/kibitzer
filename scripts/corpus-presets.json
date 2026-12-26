@@ -1,0 +1,183 @@
+{
+ "_comment": "Corpus presets and per-repo caps. presets feed --lang in rust-backtest.sh and registry-diff-gate.sh (disable: checks off in their whole-registry runs, timeout: seconds per gate run); max_tracked_files makes bt_snapshot fail (never truncate) when a repo outgrows its measured size (measured 2026-12-26, +30%); max_clone_mb is the shallow-clone estimate (+50%) that clone-backtest-repos.sh checks against free disk; noise_cpu_pct is the measured CPU-seconds spread of docs/backtesting.md (BT_TIME_METRIC=cpu).",
+ "presets": {
+  "go": {
+   "repos": [
+    "kubernetes/kubernetes",
+    "prometheus/prometheus"
+   ],
+   "disable": [
+    "duplicate-code-cross-file"
+   ],
+   "timeout": 7200,
+   "noise_cpu_pct": 2.79
+  },
+  "python": {
+   "repos": [
+    "django/django",
+    "home-assistant/core"
+   ],
+   "disable": [
+    "duplicate-code-cross-file"
+   ],
+   "timeout": 7200,
+   "noise_cpu_pct": 4.15
+  },
+  "java": {
+   "repos": [
+    "apache/cassandra",
+    "spring-projects/spring-framework"
+   ],
+   "disable": [
+    "duplicate-code-cross-file"
+   ],
+   "timeout": 7200,
+   "noise_cpu_pct": 13.24
+  },
+  "kotlin": {
+   "repos": [
+    "ktorio/ktor",
+    "android/nowinandroid"
+   ],
+   "disable": [
+    "duplicate-code-cross-file"
+   ],
+   "timeout": 7200,
+   "noise_cpu_pct": 0.44
+  },
+  "ts": {
+   "repos": [
+    "microsoft/vscode",
+    "angular/angular",
+    "denoland/deno"
+   ],
+   "disable": [
+    "duplicate-code-cross-file"
+   ],
+   "timeout": 7200,
+   "noise_cpu_pct": 16.48
+  },
+  "jvm": {
+   "repos": [
+    "apache/cassandra",
+    "spring-projects/spring-framework",
+    "ktorio/ktor",
+    "android/nowinandroid"
+   ],
+   "disable": [
+    "duplicate-code-cross-file"
+   ],
+   "timeout": 7200,
+   "noise_cpu_pct": 13.24
+  },
+  "rust": {
+   "repos": [
+    "BurntSushi/ripgrep",
+    "servo/servo",
+    "denoland/deno"
+   ]
+  }
+ },
+ "repos": {
+  "kubernetes/kubernetes": {
+   "language": "Go",
+   "max_tracked_files": 40700,
+   "max_clone_mb": 4250
+  },
+  "prometheus/prometheus": {
+   "language": "Go",
+   "max_tracked_files": 2300,
+   "max_clone_mb": 100
+  },
+  "django/django": {
+   "language": "Python",
+   "max_tracked_files": 9300,
+   "max_clone_mb": 150
+  },
+  "home-assistant/core": {
+   "language": "Python",
+   "max_tracked_files": 41600,
+   "max_clone_mb": 550
+  },
+  "apache/cassandra": {
+   "language": "Java",
+   "max_tracked_files": 11400,
+   "max_clone_mb": 300
+  },
+  "spring-projects/spring-framework": {
+   "language": "Java",
+   "max_tracked_files": 15000,
+   "max_clone_mb": 150
+  },
+  "ktorio/ktor": {
+   "language": "Kotlin",
+   "max_tracked_files": 4400,
+   "max_clone_mb": 200
+  },
+  "android/nowinandroid": {
+   "language": "Kotlin",
+   "max_tracked_files": 950,
+   "max_clone_mb": 100
+  },
+  "microsoft/vscode": {
+   "language": "TypeScript",
+   "max_tracked_files": 24300,
+   "max_clone_mb": 1350
+  },
+  "angular/angular": {
+   "language": "TypeScript",
+   "max_tracked_files": 15400,
+   "max_clone_mb": 350
+  },
+  "denoland/deno": {
+   "language": "TypeScript",
+   "max_tracked_files": 19300,
+   "max_clone_mb": 300
+  },
+  "servo/servo": {
+   "language": "Rust",
+   "max_tracked_files": 254300,
+   "max_clone_mb": 2700
+  },
+  "BurntSushi/ripgrep": {
+   "language": "Rust",
+   "max_tracked_files": 350,
+   "max_clone_mb": 50
+  },
+  "kubernetes/website": {
+   "language": "Markdown",
+   "max_tracked_files": 17100,
+   "max_clone_mb": 1200
+  },
+  "gitlabhq/gitlabhq": {
+   "language": "Markdown",
+   "max_tracked_files": 99000,
+   "max_clone_mb": 1450
+  },
+  "docker/docs": {
+   "language": "Markdown",
+   "max_tracked_files": 3300,
+   "max_clone_mb": 150
+  },
+  "mdn/content": {
+   "language": "Markdown",
+   "max_tracked_files": 21200,
+   "max_clone_mb": 350
+  },
+  "microsoft/vscode-docs": {
+   "language": "Markdown",
+   "max_tracked_files": 11400,
+   "max_clone_mb": 4850
+  },
+  "rust-lang/book": {
+   "language": "Markdown",
+   "max_tracked_files": 3500,
+   "max_clone_mb": 50
+  },
+  "rust-lang/rustc-dev-guide": {
+   "language": "Markdown",
+   "max_tracked_files": 400,
+   "max_clone_mb": 50
+  }
+ }
+}

@@ -2,7 +2,7 @@
 # Whole-registry diff gate (rust-check-parity Task 1.6d, DoD-P 7f).
 #
 #   scripts/registry-diff-gate.sh <expected-diff-file> [--base REV] [--base-bin PATH]
-#       [--head-bin PATH] [--repos a/b,c/d] [--extra-repos x/y] [--no-assessment]
+#       [--head-bin PATH] [--repos a/b,c/d] [--lang L] [--extra-repos x/y] [--no-assessment]
 #       [--extra-disable CHECK[,CHECK]] [--extra-timeout SECS]
 #   scripts/registry-diff-gate.sh --self-test
 #
@@ -18,6 +18,11 @@
 # must show NO diff unless listed. --extra-disable switches the named checks off for the extra
 # repos only (duplicate-code-cross-file is O(files^2) and cannot finish on cassandra/vscode);
 # --extra-timeout (or BT_EXTRA_RUN_TIMEOUT) replaces BT_RUN_TIMEOUT for them.
+#
+# --lang L (go python java kotlin ts jvm rust) runs the preset from scripts/corpus-presets.json
+# instead of --repos (with --repos, a subset of it); a preset with `disable` switches those checks off for its repos exactly as
+# --extra-disable does (the cross-file duplicate index cannot finish on repos this large), unless
+# --extra-disable is given.
 #
 # A check name present in only one build is probed per build: a checker the baseline does not
 # know is simply not configured there, so a new sibling shows up as `+` findings and must be
@@ -81,19 +86,6 @@ proc.wait(timeout=30)
 PY
 }
 
-# gate_without <config-in> <config-out> <check>[,<check>...]: copy of a gate config with the
-# named checks dropped from `checks` and listed in `disabled` (which also turns off defaults).
-gate_without() {
-  python3 -I - "$1" "$2" "$3" <<'PY'
-import json, sys
-cfg = json.load(open(sys.argv[1]))
-drop = set(sys.argv[3].split(","))
-cfg["checks"] = [c for c in cfg["checks"] if c["name"] not in drop]
-cfg["disabled"] = sorted(set(cfg.get("disabled", [])) | drop)
-json.dump(cfg, open(sys.argv[2], "w"), indent=1)
-PY
-}
-
 # gate_run_repo <repo> <base-bin> <head-bin> <out-dir> <assess 0|1> [<config-prefix> [<timeout>]]:
 # all four runs of one repo. The config prefix selects <prefix>base.json/<prefix>head.json.
 gate_run_repo() {
@@ -115,7 +107,7 @@ gate_run_repo() {
 }
 
 gate_main() {
-  local expected="" base_rev="" base_bin="" head_bin="" repos="" extra="" assess=1
+  local expected="" base_rev="" base_bin="" head_bin="" repos="" lang="" extra="" assess=1
   local extra_disable="" extra_timeout=${BT_EXTRA_RUN_TIMEOUT:-}
   while [ $# -gt 0 ]; do
     case $1 in
@@ -123,6 +115,7 @@ gate_main() {
       --base-bin) base_bin=$2; shift 2 ;;
       --head-bin) head_bin=$2; shift 2 ;;
       --repos) repos=$2; shift 2 ;;
+      --lang) lang=$2; shift 2 ;;
       --extra-repos) extra=$2; shift 2 ;;
       --no-assessment) assess=0; shift ;;
       --extra-disable) extra_disable=$2; shift 2 ;;
@@ -132,6 +125,12 @@ gate_main() {
       *) expected=$1; shift ;;
     esac
   done
+  repos=$(bt_repo_csv "$repos" "$lang") || return 2
+  local preset_extra=0
+  if [ -n "$lang" ] && [ -z "$extra_disable" ]; then
+    extra_disable=$(bt_preset "$lang" disable | paste -sd, -)
+    [ -z "$extra_disable" ] || { preset_extra=1; extra_timeout=${extra_timeout:-$(bt_preset "$lang" timeout)}; }
+  fi
   [ -f "$expected" ] || { bt_log "ERROR: expected-diff file '$expected' not found (an empty file means no diff allowed)"; return 2; }
   if [ -z "$base_bin" ]; then
     base_rev=${base_rev:-$(git -C "$BT_ROOT" merge-base HEAD master)}
@@ -146,8 +145,8 @@ gate_main() {
   bt_make_config "$out/base.json" "$base_bin" "${pairs[@]}"
   bt_make_config "$out/head.json" "$head_bin" "${pairs[@]}"
   if [ -n "$extra_disable" ]; then
-    gate_without "$out/base.json" "$out/x-base.json" "$extra_disable"
-    gate_without "$out/head.json" "$out/x-head.json" "$extra_disable"
+    bt_without "$out/base.json" "$out/x-base.json" "$extra_disable"
+    bt_without "$out/head.json" "$out/x-head.json" "$extra_disable"
   fi
   echo "gate: base=$base_bin head=$head_bin expected=$expected"
   echo "registered names (union of builds): ${#pairs[@]}; configured at baseline: $(wc -l <"$out/base.json.pairs"), at head: $(wc -l <"$out/head.json.pairs")"
@@ -156,6 +155,7 @@ gate_main() {
   if [ -n "$repos" ]; then IFS=, read -ra repo_list <<<"$repos"; else repo_list=("${BT_RUST_REPOS[@]}"); fi
   local -a extra_list=()
   [ -z "$extra" ] || { IFS=, read -ra extra_list <<<"$extra"; repo_list+=("${extra_list[@]}"); }
+  [ "$preset_extra" = 0 ] || extra_list+=("${repo_list[@]}")
 
   local repo start
   start=$(date +%s)

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Self-tests for scripts/rust-backtest.sh and scripts/registry-diff-gate.sh (validation.md rows
-# for Story 1.6). Usage: scripts/rust-backtest-selftest.sh [backtest|gate|cache|all]
+# for Story 1.6). Usage: scripts/rust-backtest-selftest.sh [backtest|gate|cache|presets|all]
 # Uses KIBITZER_BIN (default: release build of the current tree) on tiny fixture repos; no
 # corpus clone is touched.
 set -euo pipefail
@@ -126,6 +126,73 @@ test_time_check_fails() {
 }
 test_time_noise_mode() { bt_time_report r 1 "$WORK/t.base" /dev/null | grep -q "NOISE r 2.00%"; }
 
+# Presets and caps (T0.4a/b): a fixture manifest stands in for scripts/corpus-presets.json.
+make_presets() { # make_presets <cap>
+  printf '{"presets":{"fx":{"repos":["fix/proj"],"exts":[".rs"],"noise_pct":7.5,"noise_cpu_pct":2.5,"disable":["synthetic-extra"],"timeout":99},"nonoise":{"repos":["fix/proj"]}},"repos":{"fix/proj":{"max_tracked_files":%s}}}\n' "$1" >"$WORK/presets.json"
+  export BT_PRESETS=$WORK/presets.json
+}
+test_preset_repos() {
+  [ "$(BT_PRESETS=$BT_ROOT/scripts/corpus-presets.json bt_preset go repos | paste -sd,)" = kubernetes/kubernetes,prometheus/prometheus ] \
+    && [ "$(BT_PRESETS=$BT_ROOT/scripts/corpus-presets.json bt_preset jvm repos | wc -l)" = 4 ] \
+    && ! BT_PRESETS=$BT_ROOT/scripts/corpus-presets.json bt_preset nosuch repos 2>/dev/null
+}
+test_preset_lang_and_repos_subset() {
+  make_presets 100
+  ! bt_repo_csv a/b fx 2>/dev/null && [ "$(bt_repo_csv "" fx)" = fix/proj ] && [ "$(bt_repo_csv fix/proj fx)" = fix/proj ] \
+    && [ "$(bt_repo_csv a/b "")" = a/b ]
+}
+test_without_drops_and_disables() {
+  printf '{"checks":[{"name":"a"},{"name":"b"}],"disabled":["z"]}\n' >"$WORK/cfg.json"
+  bt_without "$WORK/cfg.json" "$WORK/cfg2.json" a,y
+  python3 -I -c 'import json,sys; c=json.load(open(sys.argv[1])); assert [x["name"] for x in c["checks"]]==["b"] and c["disabled"]==["a","y","z"], c' "$WORK/cfg2.json"
+}
+test_run_records_cpu_seconds() {
+  bt_run "$BIN" cpu-time "$BT_CORPUS_CONFIG" "$CODE_ROOT/fix/proj" "$WORK/cpu"
+  grep -Eq '^[0-9]+\.[0-9]$' "$WORK/cpu.cpu" && grep -Eq '^[0-9]+\.[0-9]$' "$WORK/cpu.secs"
+}
+test_snapshot_cap() {
+  make_presets 1
+  ! (bt_snapshot fix/proj >/dev/null 2>"$WORK/cap.err") && grep -q "max_tracked_files 1" "$WORK/cap.err" || return 1
+  make_presets 100
+  bt_snapshot fix/proj >/dev/null 2>&1
+}
+test_noise_preset() {
+  make_presets 100
+  (BT_NOISE_FROM_ENV="" BT_NOISE_PCT=15.8; bt_noise_for fx; [ "$BT_NOISE_PCT" = 7.5 ]) || return 1
+  (BT_NOISE_FROM_ENV="" BT_NOISE_PCT=15.8; bt_noise_for nonoise; [ "$BT_NOISE_PCT" = 15.8 ]) || return 1
+  # shellcheck disable=SC2034  # read by bt_noise_for
+  (BT_NOISE_FROM_ENV="" BT_NOISE_PCT=15.8 BT_TIME_METRIC=cpu; bt_noise_for fx; [ "$BT_NOISE_PCT" = 2.5 ]) || return 1
+  # shellcheck disable=SC2034  # read by bt_noise_for
+  (BT_NOISE_FROM_ENV=1 BT_NOISE_PCT=3; bt_noise_for fx; [ "$BT_NOISE_PCT" = 3 ])
+}
+test_gate_lang_preset() {
+  make_presets 100
+  : >"$WORK/empty.txt"
+  gate "$WORK/empty.txt" --lang fx --no-assessment || { cat "$WORK/gate.log" >&2; return 1; }
+  grep -q "extra repo fix/proj: disabled \\[synthetic-extra\\], timeout 99s" "$WORK/gate.log" || { cat "$WORK/gate.log" >&2; return 1; }
+  ! BT_OUT=$WORK/gate-out-$RANDOM bash "$SELF_DIR/registry-diff-gate.sh" "$WORK/empty.txt" --base-bin "$BASE_BIN" --head-bin "$HEAD_BIN" \
+    --lang fx --repos other/x --no-assessment >"$WORK/gate.log" 2>&1 && grep -q "not in the 'fx' preset" "$WORK/gate.log"
+}
+
+# shellcheck disable=SC2030,SC2031  # the subshell keeps its env overrides out of the other tests
+test_clone_guard_and_args() (
+  local origin=$WORK/origin root=$WORK/clone-root clone=$SELF_DIR/clone-backtest-repos.sh
+  mkdir -p "$origin/a" "$WORK/src-ab"
+  printf 'x\n' >"$WORK/src-ab/f.txt"
+  git_fixture "$WORK/src-ab"
+  git clone -q --bare "$WORK/src-ab" "$origin/a/b.git"
+  printf '{"presets":{},"repos":{"a/b":{"max_clone_mb":500,"max_tracked_files":0},"c/d":{"max_clone_mb":500}}}\n' >"$WORK/clone-presets.json"
+  export BT_PRESETS=$WORK/clone-presets.json CODE_ROOT=$root CLONE_BASE_URL=file://$origin
+  # not enough free space: refuse (exit 3) and clone nothing
+  CLONE_FREE_MB=1000 bash "$clone" a/b >/dev/null 2>"$WORK/clone.err" && return 1
+  [ ! -e "$root/a/b" ] && grep -q "only 1000 MB is free" "$WORK/clone.err" || return 1
+  # room: clones only the named repo, and warns that it is over its cap
+  CLONE_FREE_MB=999999 bash "$clone" a/b >/dev/null 2>"$WORK/clone.err" || return 1
+  [ -d "$root/a/b/.git" ] && [ ! -e "$root/c" ] && grep -q "over its max_tracked_files 0" "$WORK/clone.err" || return 1
+  # nothing missing: the guard is not consulted
+  CLONE_FREE_MB=1 bash "$clone" a/b >/dev/null 2>&1
+)
+
 # Old-schema cache discard (Task 1.2e): the baseline binary populates cache.json (no `schema`
 # key); the head binary pointed at the same cache dir must discard it, not serve it, and its
 # rebuilt model carries the Rust params/trait methods while Go symbols stay identical.
@@ -191,7 +258,7 @@ main() {
   BIN=${KIBITZER_BIN:-$(bt_build_head)}
   make_corpus
   make_different_build
-  if [ "$which" != gate ] && [ "$which" != cache ]; then
+  if [ "$which" != gate ] && [ "$which" != cache ] && [ "$which" != presets ]; then
     expect enumeration_should_ExcludeTargetAndThirdParty_When_ServoScanned "excluded dir present in snapshot" test_enumeration
     expect corpus_script_should_CloneMissingRepos_When_CorpusRepoAbsent "clone not triggered" test_clone_missing
     expect corpus_run_should_NotExecuteClonedRepoCommandCheck_When_InspectJsonHasCommand "sentinel check wrong" test_sentinel
@@ -204,10 +271,25 @@ main() {
     expect time_mode_should_ReportSpread_When_NoiseRun "noise spread wrong" test_time_noise_mode
     expect sample_should_SkipNoteHintAndIndentedLines_When_RunOutputHasThem "non-finding line sampled or counted" test_sample_skips_non_findings
   fi
+  if [ "$which" = all ] || [ "$which" = presets ]; then
+    # shellcheck disable=SC2031  # the clone test's override lives in its own subshell
+    local saved_presets=$BT_PRESETS
+    expect presets_should_ResolveRepos_When_LangGiven "real manifest presets wrong" test_preset_repos
+    expect repos_should_BeASubsetOfThePreset_When_LangGiven "subset check or resolution wrong" test_preset_lang_and_repos_subset
+    expect without_should_DropChecksAndDisableDefaults_When_PresetListsThem "config rewrite wrong" test_without_drops_and_disables
+    expect run_should_RecordCpuSeconds_When_RunFinishes "no cpu.cpu file or not a number" test_run_records_cpu_seconds
+    expect snapshot_should_Fail_When_RepoOverItsFileCap "cap not enforced or cap too strict" test_snapshot_cap
+    expect clone_should_RefuseAndCloneNothing_When_FreeSpaceBelowEstimate "df guard or repo selection wrong" test_clone_guard_and_args
+    expect noise_should_UsePresetValue_When_NoEnvOverride "noise resolution wrong" test_noise_preset
+    BASE_BIN=$BIN HEAD_BIN=$BIN
+    expect gate_should_ApplyPresetDisable_When_LangGiven "preset disable not applied" test_gate_lang_preset
+    # shellcheck disable=SC2031
+    export BT_PRESETS=$saved_presets
+  fi
   if [ "$which" = all ] || [ "$which" = cache ]; then
     expect cache_should_BeDiscardedAndRebuilt_When_OldSchemaCacheMeetsHeadBinary "old-schema cache survived or model not rebuilt" test_old_schema_cache_discarded
   fi
-  if [ "$which" != backtest ] && [ "$which" != cache ]; then
+  if [ "$which" != backtest ] && [ "$which" != cache ] && [ "$which" != presets ]; then
     BASE_BIN=$BIN HEAD_BIN=$WORK/different-bin
     expect registry_diff_gate_should_Fail_When_ExpectedDiffEmptyAndBuildsDiffer "gate passed vacuously" test_gate_empty_fails
     expect registry_diff_gate_should_Fail_When_OnlyPartOfTheDiffIsListed "unlisted diff tolerated" test_gate_partial_fails

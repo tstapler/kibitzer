@@ -61,6 +61,48 @@ Licence SPDX ids were read from the GitHub API and the `LICENSE` files. Home Ass
 the timing-heavy one (21k `.py` files, one process per file); pass `--repos django/django`
 for a quick Python run. No new Rust repo was added: ripgrep, servo and deno already cover it.
 
+## Language presets, file caps and the disk guard
+
+`scripts/corpus-presets.json` is the one place that names which repos make up a language and how big
+each may get. `--lang L` on `scripts/rust-backtest.sh` (single check, `--time`) and
+`scripts/registry-diff-gate.sh` runs the preset; with `--repos` too, those repos must belong to it.
+
+| `--lang` | Repos |
+|---|---|
+| `go` | `kubernetes/kubernetes`, `prometheus/prometheus` |
+| `python` | `django/django`, `home-assistant/core` |
+| `java` | `apache/cassandra`, `spring-projects/spring-framework` |
+| `kotlin` | `ktorio/ktor`, `android/nowinandroid` |
+| `jvm` | the `java` and `kotlin` repos together |
+| `ts` | `microsoft/vscode`, `angular/angular`, `denoland/deno` |
+| `rust` | `BurntSushi/ripgrep`, `servo/servo`, `denoland/deno` (the default with no flag) |
+
+There is no JavaScript preset: the corpus has no JavaScript-only repo (T0.4e). Every non-Rust preset
+switches `duplicate-code-cross-file` off in its whole-registry runs and gates (`disable` in the JSON;
+the index is O(files^2) and cannot finish on repos this size) and gives each gate run 7,200 s
+(`timeout`; `angular/angular` did not finish a whole-registry gate in 2,400 s with the machine at a load
+average of 100). A preset's `noise_pct`, when present, is the measured spread `--time` uses as its noise
+floor instead of the Rust 15.8% (see `docs/backtesting.md`, "Timing budget").
+
+First gate runs (2026-12-26, `registry-diff-gate.sh --lang L --repos R`, the same release build as base
+and head, so an empty diff proves the pipeline and nothing more; load average 60 to 140 on 24 cores, so
+times are only indicative):
+
+| Preset | Repo | Result | Wall time, base / head |
+|---|---|---|---|
+| go | `prometheus/prometheus` | GATE PASS, 121 names | 968 s / 949 s |
+| python | `django/django` | GATE PASS, 2,067 findings in 15 checks | 438 s / 427 s |
+| java | `spring-projects/spring-framework` | GATE PASS | 1,125 s / 1,128 s |
+| kotlin | `ktorio/ktor` | GATE PASS | 497 s / 504 s |
+| ts | `angular/angular` | GATE PASS, 15,416 findings in 43 checks | 2,772 s / 2,773 s (a first run at the 2,400 s timeout timed out) |
+
+The snapshot step never truncates a repo: each repo has a `max_tracked_files` (measured on 2026-12-26,
+plus 30%) and a snapshot of a repo over it fails with a message, so a clone that outgrew the numbers
+in this doc is noticed rather than silently sampled. `max_clone_mb` (measured size plus 50%) feeds
+`scripts/clone-backtest-repos.sh`, which now clones only the repos named on its command line (before,
+it cloned the whole list whatever it was given) and refuses, exit 3 with nothing cloned, when the
+missing repos plus a 20 GB reserve (`CLONE_RESERVE_MB`) do not fit in the free space of `CODE_ROOT`.
+
 ## Language-agnostic harness: `scripts/corpus-backtest.sh`
 
 `scripts/rust-backtest.sh` is baseline-vs-head and Rust-only. `scripts/corpus-backtest.sh`
