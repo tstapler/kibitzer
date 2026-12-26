@@ -398,3 +398,156 @@ func TestCompile_commentButLogsResult(t *testing.T) {
 	port, token, err := LocalTCPPortAndToken()
 	t.Logf("got %v, %s, %v", port, token, err)
 }
+
+func TestMismatch_loggedOnly(t *testing.T) {
+	for _, tt := range []struct{ in, want string }{{"a", "A"}} {
+		got := strings.ToUpper(tt.in)
+		if got != tt.want {
+			t.Logf("want %q got %q", tt.want, got)
+		}
+	}
+}
+
+func TestMismatch_callbackDuplicate(t *testing.T) {
+	seen := map[string]bool{}
+	visit(func(s string) {
+		if _, ok := seen[s]; ok {
+			t.Logf("callback called twice for %q", s)
+		}
+		seen[s] = true
+	})
+}
+
+func TestMismatch_printedFailureExpectation(t *testing.T) {
+	_, err := retry()
+	if err == nil {
+		fmt.Printf("should fail: %v\n", err)
+	}
+}
+
+func TestMismatch_toleratedError(t *testing.T) {
+	if err := start(); err != nil {
+		t.Logf("start failed, expected in CI: %v", err)
+	}
+}
+
+func TestMismatch_informationalCount(t *testing.T) {
+	got := list()
+	if len(got) > 0 {
+		t.Logf("found %d entries", len(got))
+	}
+}
+
+func TestMismatch_verboseDump(t *testing.T) {
+	got := list()
+	if testing.Verbose() && len(got) != 0 {
+		t.Log("want to see", got)
+	}
+}
+
+func TestParse_ReturnsDefault(t *testing.T) {
+	_ = Parse("x")
+}
+
+func TestShutdown_ShouldCloseCleanly(t *testing.T) {
+	s := newServer()
+	_ = s.Close()
+}
+
+func TestChain_ReturnsFlag(t *testing.T) {
+	cmd := newCmd()
+	_ = cmd.Flags().Set("a", "b")
+	run(cmd)
+}
+
+func TestHandler_Error(t *testing.T) {
+	serve(func(w io.Writer) {
+		_, _ = fmt.Fprintln(w, "{}")
+	})
+}
+
+func TestEnv_Error(t *testing.T) {
+	err := os.Setenv("A", "b")
+	_ = err
+}
+
+func TestBuild_NotNil(t *testing.T) {
+	s := NewServer()
+	_ = s
+}
+
+func TestMismatch_wantErrBranch(t *testing.T) {
+	for _, tt := range cases {
+		err := parse(tt.in)
+		if tt.wantErr {
+			t.Logf("error: %v", err)
+		}
+	}
+}
+
+func TestMismatch_expectedToGet(t *testing.T) {
+	got := get()
+	if got != "x" {
+		t.Logf("expected to get x, got %q", got)
+	}
+}
+
+func TestMismatch_returnNil(t *testing.T) {
+	walk(func(s string) error {
+		if s != "x" {
+			t.Logf("want x got %q", s)
+			return nil
+		}
+		return visit(s)
+	})
+}
+
+func TestMismatch_compositeInCondition(t *testing.T) {
+	raw := `a"}{`
+	q := '"'
+	got := pair(raw, q)
+	if got != [2]int{1, 2} {
+		t.Logf("want %v", got)
+	}
+}
+
+func TestMismatch_inRaceTest(t *testing.T) {
+	var wg sync.WaitGroup
+	for i := 0; i < 4; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if v := get(); v < 0 {
+				t.Logf("unexpected %d", v)
+			}
+		}()
+	}
+	wg.Wait()
+}
+
+func TestWait_ReturnsState(t *testing.T) {
+	state := loop.Wait()
+	_ = state
+}
+
+func TestKeystroke_EmptyFile(t *testing.T) {
+	edits := svc.format(
+		ctx,
+		"x",
+	)
+	_ = edits
+}
+
+func TestRebind_ReturnsValue(t *testing.T) {
+	err := os.Setenv("A", "b")
+	err = Parse[int]("a",
+		"b")
+	_ = err
+}
+
+func TestMismatch_returnPrefixedName(t *testing.T) {
+	if got != 1 {
+		t.Log("want 1")
+		returnedBad = true
+	}
+}
