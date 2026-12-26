@@ -6,9 +6,9 @@ use std::collections::HashSet;
 
 use tree_sitter::Node;
 
-use super::{Param, PublicSymbol, clean, header, line_of, named_children, text};
+use super::{Param, PublicSymbol, Scope, clean, header, line_of, named_children, text};
 
-pub(super) fn extract(root: Node, src: &str) -> Vec<PublicSymbol> {
+pub(super) fn extract(root: Node, src: &str, scope: Scope) -> Vec<PublicSymbol> {
     let declared = dunder_all(root, src);
     let mut out = Vec::new();
     for node in named_children(root) {
@@ -17,6 +17,7 @@ pub(super) fn extract(root: Node, src: &str) -> Vec<PublicSymbol> {
             continue;
         };
         let public = match &declared {
+            _ if scope == Scope::All => true,
             Some(all) => all.contains(name),
             None => !name.starts_with('_'),
         };
@@ -32,7 +33,7 @@ pub(super) fn extract(root: Node, src: &str) -> Vec<PublicSymbol> {
                     header(def, src, "body"),
                     line_of(def),
                 ));
-                methods(def, src, name, &mut out);
+                methods(def, src, name, scope, &mut out);
             }
             _ => {}
         }
@@ -95,7 +96,7 @@ fn param_shape(p: Node, src: &str) -> String {
     )
 }
 
-fn methods(class: Node, src: &str, owner: &str, out: &mut Vec<PublicSymbol>) {
+fn methods(class: Node, src: &str, owner: &str, scope: Scope, out: &mut Vec<PublicSymbol>) {
     let Some(body) = class.child_by_field_name("body") else {
         return;
     };
@@ -107,7 +108,7 @@ fn methods(class: Node, src: &str, owner: &str, out: &mut Vec<PublicSymbol>) {
         let Some(name) = def.child_by_field_name("name").map(|n| text(n, src)) else {
             continue;
         };
-        if name.starts_with('_') && name != "__init__" {
+        if scope == Scope::Public && name.starts_with('_') && name != "__init__" {
             continue;
         }
         let decorators = text(member, src);
@@ -118,6 +119,23 @@ fn methods(class: Node, src: &str, owner: &str, out: &mut Vec<PublicSymbol>) {
         }
         out.push(function(def, src, format!("{owner}.{name}"), "method").member_of(owner, None));
     }
+}
+
+/// Whether `__all__` is (partly) built at runtime, so the listed names are not the whole API.
+pub(super) fn dunder_all_is_partial(root: Node, src: &str) -> bool {
+    named_children(root).into_iter().any(|stmt| {
+        let line = text(stmt, src);
+        if stmt.kind() != "expression_statement" || !line.starts_with("__all__") {
+            return false;
+        }
+        let Some(expr) = named_children(stmt).into_iter().next() else {
+            return false;
+        };
+        let literal = expr
+            .child_by_field_name("right")
+            .is_some_and(|r| matches!(r.kind(), "list" | "tuple"));
+        !literal
+    })
 }
 
 /// Names listed in a top-level `__all__ = [...]` (or `+=`), if the module declares one.
