@@ -170,6 +170,10 @@ impl TestCodeProfile {
         Language::from_extension(ext).map(Self::for_language)
     }
 
+    pub(crate) fn test_path_predicate(&self) -> Option<fn(&Path) -> bool> {
+        self.is_test_file
+    }
+
     pub fn is_test_file(&self, path: &Path) -> bool {
         self.is_test_file.is_some_and(|f| f(path))
     }

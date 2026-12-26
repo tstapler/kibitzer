@@ -27,12 +27,6 @@ use crate::test_code::{
 use crate::tree_walk::{ancestor_where, walk_preorder};
 
 const RULE: &str = "test-no-assertion";
-const SUPPORTED: &[Language] = &[
-    Language::Go,
-    Language::Python,
-    Language::Kotlin,
-    Language::Rust,
-];
 /// Same-file helper hops followed from a test body: test -> helper -> helper.
 const MAX_HELPER_DEPTH: usize = 2;
 const MAX_HELPER_DEPTH_RUST: usize = 4;
@@ -1987,8 +1981,9 @@ fn handles_in(lang: Language, root: Node, source: &str) -> Vec<String> {
 
 inventory::submit! {
     crate::checker::CheckerFactory(|| {
-        SUPPORTED
+        Language::ALL
             .iter()
+            .filter(|&&lang| crate::language_caps::LanguageCapabilities::for_language(lang).test_no_assertion)
             .map(|&lang| Box::new(TestNoAssertionChecker::new(lang)) as Box<dyn Checker>)
             .collect()
     })

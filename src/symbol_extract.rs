@@ -36,6 +36,7 @@ use tree_sitter::{Node, Tree};
 
 use crate::arch_model::{AccessKind, SymbolKind, SymbolNode, TypeRelationKind};
 use crate::checker::Language;
+use crate::language_caps::LanguageCapabilities;
 use crate::node_kind::{
     GoKind, JavaKind, JavaScriptKind, KotlinKind, RustKind, TsxKind, TypeScriptKind,
 };
@@ -347,6 +348,11 @@ fn lang_symbol_config(lang: Language) -> LangSymbolConfig {
             is_exported: |_, _| false,
         },
     }
+}
+
+/// Node kinds that introduce a function or method symbol in `lang`.
+pub(crate) fn function_kinds(lang: Language) -> &'static [&'static str] {
+    lang_symbol_config(lang).function_kinds
 }
 
 fn node_text<'a>(node: Node, source: &'a str) -> &'a str {
@@ -697,6 +703,9 @@ fn contains_anonymous_function(node: Node) -> bool {
 // SEAM(typed-node-kind-migration): TS/TSX parameter kinds are matched by raw string
 // since both grammars share the same spellings — see ADR-001.
 fn extract_params(node: Node, language: Language, source: &str) -> Vec<(String, String)> {
+    if !LanguageCapabilities::for_language(language).params {
+        return Vec::new();
+    }
     let Some(list) = node.child_by_field_name("parameters") else {
         return Vec::new();
     };
@@ -1377,10 +1386,7 @@ pub struct RawCallSite {
 /// existing per-language coverage" note) — every other `Language` variant returns no
 /// call sites here even though `symbol_extract_for_file` already covers it.
 pub(crate) fn call_graph_supports(language: Language) -> bool {
-    matches!(
-        language,
-        Language::Go | Language::TypeScript | Language::Tsx | Language::JavaScript
-    )
+    LanguageCapabilities::for_language(language).call_graph
 }
 
 /// Languages whose call sites are extracted into `ArchModel::call_edges`: `call_graph_supports`
@@ -1388,7 +1394,7 @@ pub(crate) fn call_graph_supports(language: Language) -> bool {
 /// `call_graph_supports` so `unreferenced-private-symbol` and the `middle-man` family, which
 /// gate on it, keep skipping Rust.
 pub(crate) fn call_edges_supported(language: Language) -> bool {
-    call_graph_supports(language) || language == Language::Rust
+    LanguageCapabilities::for_language(language).call_edges
 }
 
 /// Reads a `call_expression`'s target text: the bare identifier for `Foo()`, or the full
@@ -1679,11 +1685,11 @@ pub fn extract_struct_field_types_for_file(
     tree: &Tree,
 ) -> Vec<(String, String, String)> {
     let mut out = Vec::new();
-    if language == Language::Rust {
-        crate::rust_fields::struct_fields(tree.root_node(), source, &mut out);
+    if !LanguageCapabilities::for_language(language).struct_field_types {
         return out;
     }
-    if language != Language::Go {
+    if language == Language::Rust {
+        crate::rust_fields::struct_fields(tree.root_node(), source, &mut out);
         return out;
     }
     walk_struct_fields(tree.root_node(), language, source, &mut out);
@@ -1713,7 +1719,7 @@ pub struct RawFieldAccessSite {
 /// access in TS/JS/Java/Kotlin) would each need their own handling, deferred rather than
 /// guessed at.
 fn field_access_supports(language: Language) -> bool {
-    matches!(language, Language::Go | Language::Rust)
+    LanguageCapabilities::for_language(language).field_accesses
 }
 
 /// The enclosing method context `walk_field_accesses` threads through the walk: `None`
@@ -2148,16 +2154,7 @@ pub struct RawTypeRelationSite {
 /// Languages `extract_type_relation_sites_for_file` walks. Mirrors `call_graph_supports`/
 /// `field_access_supports`'s per-feature capability-list convention.
 pub fn type_relation_supports(language: Language) -> bool {
-    matches!(
-        language,
-        Language::Go
-            | Language::TypeScript
-            | Language::Tsx
-            | Language::JavaScript
-            | Language::Java
-            | Language::Kotlin
-            | Language::Rust
-    )
+    LanguageCapabilities::for_language(language).type_relations
 }
 
 fn walk_type_relations(
