@@ -58,6 +58,8 @@ mod install;
 mod isp_fat_interface;
 mod isp_fat_interface_rust;
 mod jaccard;
+mod language_caps;
+mod language_profile;
 mod lsp;
 mod markdown_text;
 mod mcp;
