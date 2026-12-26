@@ -240,7 +240,7 @@ Applies to every `<base>-<lang>` check that a corpus task wants to promote (plan
 `project_plans/non-rust-parity-extraction/implementation/plan.md`, section 6.3; the owner's 2026-12-24
 promotion rule). Order of work: (1) copy the family's row below into `docs/<check>-<lang>-false-positives.md`
 under `## Rubric`, fill the language slots, and commit it; (2) only then draw the sample
-(`scripts/rust-backtest.sh <check> --lang L --seed N`, or `backtest-triage.py sample`); (3) hand the labeler the
+(`scripts/corpus-backtest.sh <check> --lang <lang> --sample N --seed N`, or `backtest-triage.py sample`); (3) hand the labeler the
 prompt below; (4) `mark` the labeler's verdicts into the store; (5) pool with `gate`. Record the rubric commit SHA
 in the doc. A rubric edited after judging voids those labels: re-draw with a new seed and a fresh labeler.
 
@@ -281,7 +281,7 @@ Return one JSON object per line and nothing else:
 Label every line of the sample; if you cannot open a file, return verdict "needs_discussion" and say why in the note.
 ```
 
-After the labels come back, `mark` them (the `note` goes in unchanged) and pool the repos:
+After the labels come back, `mark` them (the `note` goes in unchanged). The labeler returns only `file`, `line`, `verdict` and `note`, so the author supplies `--rule` (the check's rule id, which the sample's own lines carry as `rule`) and `--repo-slug` for each `mark` call; map each returned `file:line` back to its sample line to read the rule, never infer it from the note. Then pool the repos:
 
 ```sh
 scripts/backtest-triage.py gate --repo-slug apache-cassandra spring-projects-spring-framework \

@@ -308,7 +308,9 @@ def cmd_run(args: argparse.Namespace) -> None:
     if args.rule:
         findings = [f for f in findings if f["rule"] == args.rule]
 
-    store = scope_store(load_shard(args.repo_slug, args.rule) if args.rule else load_all(args.repo_slug), as_globs(args.glob))
+    # An architecture run reports whole-repo findings whatever --glob says, so only a native run may scope the store.
+    store = scope_store(load_shard(args.repo_slug, args.rule) if args.rule else load_all(args.repo_slug),
+                        as_globs(args.glob) if args.mode == "native" else [])
     by_verdict, new, stale = diff_against_store(findings, store)
 
     print(f"=== {args.repo_slug} / {args.checker}" + (f" [{args.rule}]" if args.rule else "") + " ===")
@@ -471,7 +473,7 @@ def cmd_sample(args: argparse.Namespace) -> None:
     findings = run_checker(repo_dir, args.checker, args.glob, args.kibitzer_bin, args.mode)
     if args.rule:
         findings = [f for f in findings if f["rule"] == args.rule]
-    store = scope_store(load_shard(args.repo_slug, args.rule) if args.rule else load_all(args.repo_slug), as_globs(args.glob))
+    store = load_shard(args.repo_slug, args.rule) if args.rule else load_all(args.repo_slug)
     _, new, _ = diff_against_store(findings, store)
     # Sort first so the draw depends only on (--seed, the finding set), not checker output order.
     new.sort(key=lambda f: (f["file"], f["line"], f["rule"]))

@@ -313,6 +313,21 @@ class LanguageSuffixedCheckTests(unittest.TestCase):
             binary = fake_kibitzer(tmp, 'echo "$4:1: [long-function] m"; exit 1\n')
             self.assertEqual([f["file"] for f in triage.run_checker(repo, "syntax-rules-typescript", "*.ts", binary)], ["b.ts"])
 
+    def test_an_architecture_run_does_not_scope_the_store_by_glob(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(triage, "TRIAGE_DIR", Path(tmp) / "store"):
+            binary = fake_kibitzer(tmp, 'echo "a.rs:1: [long-function] m"; exit 1\n')
+            triage.save_shard("s", "long-function", {("a.rs", 1, "long-function"): record("a.rs", 1, "long-function", "true_positive")})
+            code, out = self._run(tmp, binary, ["*.ts"], mode="architecture")
+            self.assertIn("1 previously triaged", out)
+            self.assertIn("NEW (untriaged): 0", out)
+
+    def test_overlapping_globs_check_each_file_once(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = self._mixed_repo(tmp)
+            binary = fake_kibitzer(tmp, 'echo "$4:1: [long-function] m"; exit 1\n')
+            found = triage.run_native_outputs(repo, "syntax-rules-typescript", ["*.ts", "b.*", "*.ts"], binary)
+            self.assertEqual(len(found), 1)
+
     def test_list_and_gate_can_be_scoped_to_one_language(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(triage, "TRIAGE_DIR", Path(tmp)):
             triage.save_shard("s", "long-function", {
