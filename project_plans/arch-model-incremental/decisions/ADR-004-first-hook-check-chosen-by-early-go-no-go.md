@@ -1,6 +1,6 @@
 # ADR-004: The first hook-path architecture check is chosen by an early, measured go/no-go (feature-envy for Go only if it clears the bar)
 
-**Status**: Proposed (accepted when Story 5.0.1 records its result in this ADR AND the owner's D-1(a) answer is recorded, Task 5.0.1e)
+**Status**: Accepted (Story 5.0.1 result recorded 2026-12-22; D-1(a) answered 2026-12-24)
 **Date**: 2026-12-22 (revised after review; the earlier "feature-envy is already backtested" rationale was wrong)
 
 ## Context
@@ -59,12 +59,17 @@ Full method, per-repo volumes, deviations and gaps are in `docs/arch-model-incre
 
 **Effect on the decision.** The pre-registered pivot's trigger ("no candidate clears the bar") is met. Its steps (resident model behind `architecture.incremental=false`, deliverable relabelled to faster full export plus a resident model for later MCP/LSP use, third success metric reported unmet, Story 5.3.1 skipped, Stories 5.2.1-5.4.1 deferred) take effect when the owner answers D-1(a). Nothing in Epic 3 or 4 may start before that answer.
 
-### Task 5.0.1e: PENDING OWNER DECISION D-1(a)
+### Task 5.0.1e: D-1(a), answered below
 
-Not decided. Options (from the plan):
+Options (from the plan):
 
 - (i) Continue Epics 3-4 under the relabelled claim, resident model default OFF, no hook check. Cost: about 3.03M CU (47 percent of the project). Value claim: MCP/LSP/export consumers, none of which exist yet.
 - (ii) Continue and ship a non-placement check. No candidate cleared, so this has nothing to ship; shown for completeness.
 - (iii) Stop after Epic 2 (plus the already-landed owned `EdgeIndex`, Story 5.1.1a). Keeps the one-parse-per-file seam, deterministic order and the oracle; defers the resident model until a consumer with measured demand exists.
 
 Recommendation, from the evidence only: (iii). No candidate came within 48 points of the 30 percent bound, the incidence count (2 of 587) does not support the problem, and the gated epics' only stated consumer is a hook check that cannot ship. (i) is the choice if the owner wants the resident model for MCP/LSP regardless of hook checks; it should then name that consumer and a measurable adoption target first, since no number in this ADR supports it. (ii) is not available.
+
+### Owner answers, 2026-12-24
+
+- **D-1(a): option (i), against the recommendation above.** Continue Epics 3-4 under the relabelled claim: resident model default OFF, no hook check. First consumer: MCP queries. No measurable adoption target has been set yet.
+- **PathOrder:** the output-order change from #241 is accepted (SM-4 deviation). The +5 percent wall/RSS gate and the SLO working values were not asked about.
