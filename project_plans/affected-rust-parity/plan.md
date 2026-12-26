@@ -2,6 +2,10 @@
 
 **Date**: 2026-12-24
 
+> **Superseded, not implemented.** #248 ported `affected` first: crate names rather than
+> module keys, a `--lang` flag, and different bail-outs. See
+> [rust-parity.md](../../docs/rust-parity.md) for what shipped.
+
 ## Overview
 
 Port `kibitzer architecture affected` from Go-only to also cover Rust projects. All core

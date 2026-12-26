@@ -1,5 +1,9 @@
 # Validation: affected-rust-parity
 
+> **Superseded, not implemented.** #248 ported `affected` first: crate names rather than
+> module keys, a `--lang` flag, and different bail-outs. See
+> [rust-parity.md](../../docs/rust-parity.md) for what shipped.
+
 **Date**: 2026-12-24
 
 ## Adversarial review
