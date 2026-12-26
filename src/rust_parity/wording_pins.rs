@@ -1,6 +1,6 @@
 //! Literal-string pins of the Rust summary wording and the doc/constant legend check (Task 1.9f).
-//! The wording is PROVISIONAL until the formal gate passes (owner read pending); these tests only
-//! make a wording change edit the constant and its pin together.
+//! A wording change edits the constant and its pin together; no owner decision on the wording is
+//! recorded (docs/rust-parity.md#notes-wording).
 
 #![allow(non_snake_case)]
 
