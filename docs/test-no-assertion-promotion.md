@@ -25,7 +25,7 @@ G1 is dropped; the per-language rule above replaces it. The hook cap (`config::t
 
 ## Method
 
-- Build under test: `origin/master` a7c8705 plus the change in this PR. "Baseline" below is a7c8705 without it.
+- Build under test: this PR merged with `origin/master` 031e7c3. "Baseline" below is a release build of a7c8705 (master when the measurements started); the head Go findings were re-collected after merging 031e7c3.
 - Findings: `kibitzer check native test-no-assertion-<lang> <file>` over every `*_test.go` / `*.py` / `*.kt` / `*.rs` file of each repo
   (the collector script is not committed; the command is the one in `docs/backtest-repos.md`). `.venv/` inside the servo clone is excluded.
 - Corpus repos are the ones in `docs/backtest-repos.md` for the language, plus extra repos where the documented corpus is thin or the rule had
@@ -103,7 +103,7 @@ Stays opt-in.
 
 ## Disagreements and their reconciliation
 
-14 of 517 findings had different author and independent labels (the remaining 503 agreed). The author read the source for each:
+Of the 512 triage records that carry both an author and an independent verdict, 14 differ and 498 agree (`jq` over `docs/backtest-triage/*/test-no-assertion-*.jsonl`: 578 records, 66 of them from the held-out Go and Python samples that have only the independent verdict). The author read the source for each disagreement:
 
 | Finding | Author | Independent | Final |
 |---|---|---|---|
@@ -121,7 +121,7 @@ Stays opt-in.
 ```sh
 find ~/code/github.com/hashicorp/terraform -name '*.go' -not -path '*/.git/*' -print0 \
   | xargs -0 -n1 -P8 kibitzer check native test-no-assertion-go
-python3 -c 'from math import sqrt; k,n=1,82; p=k/n; z=1.96; d=1+z*z/n; c=p+z*z/(2*n); h=z*sqrt(p*(1-p)/n+z*z/(4*n*n)); print((c-h)/d,(c+h)/d)'
+python3 -c 'from math import sqrt; k,n=4,85; p=k/n; z=1.96; d=1+z*z/n; c=p+z*z/(2*n); h=z*sqrt(p*(1-p)/n+z*z/(4*n*n)); print((c-h)/d,(c+h)/d)'
 ```
 
 Enable an arm with `kibitzer check enable test-no-assertion-rust`, or add its entry to `checks` in `.kibitzer/inspect.json`

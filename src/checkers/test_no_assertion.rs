@@ -1667,18 +1667,43 @@ fn is_blank_typed_var(node: tree_sitter::Node, source: &str) -> bool {
             .is_some_and(|v| inert_go_value(v, source))
 }
 
-/// An expression list made only of literals, `nil`, `new(..)`, `&lit` and type conversions.
+/// An expression made only of literals, `nil`, names, `new(..)`, `&lit` and type conversions, with
+/// every nested element and argument inert too. Any other call, a func literal or a channel receive
+/// can run user code, so it is not inert.
 fn inert_go_value(node: tree_sitter::Node, source: &str) -> bool {
+    let all_inert = |n: tree_sitter::Node| {
+        let mut c = n.walk();
+        let kids: Vec<_> = n.named_children(&mut c).collect();
+        kids.iter().all(|k| inert_go_value(*k, source))
+    };
     match node.kind() {
-        "expression_list" | "parenthesized_expression" | "unary_expression" | "argument_list" => {
-            let mut c = node.walk();
-            let kids: Vec<_> = node.named_children(&mut c).collect();
-            !kids.is_empty() && kids.iter().all(|k| inert_go_value(*k, source))
+        "expression_list"
+        | "parenthesized_expression"
+        | "argument_list"
+        | "literal_value"
+        | "literal_element"
+        | "keyed_element"
+        | "composite_literal" => {
+            if node.kind() == "composite_literal" {
+                return node
+                    .child_by_field_name("body")
+                    .is_none_or(|body| inert_go_value(body, source));
+            }
+            all_inert(node)
         }
-        "composite_literal"
-        | "nil"
+        "unary_expression" => {
+            node.child_by_field_name("operator")
+                .is_none_or(|o| node_text(o, source) != "<-")
+                && all_inert(node)
+        }
+        "selector_expression" => node
+            .child_by_field_name("operand")
+            .is_none_or(|o| inert_go_value(o, source)),
+        "nil"
         | "identifier"
+        | "field_identifier"
         | "int_literal"
+        | "float_literal"
         | "interpreted_string_literal"
         | "raw_string_literal"
         | "true"
@@ -1686,17 +1711,28 @@ fn inert_go_value(node: tree_sitter::Node, source: &str) -> bool {
         | "type_identifier"
         | "qualified_type"
         | "pointer_type"
-        | "selector_expression" => true,
-        "type_conversion_expression" => true,
+        | "package_identifier" => true,
+        "type_conversion_expression" => node
+            .child_by_field_name("operand")
+            .is_none_or(|o| inert_go_value(o, source)),
         "call_expression" => {
             let Some(func) = node.child_by_field_name("function") else {
                 return false;
             };
-            let name = node_text(func, source);
-            let is_new = name == "new";
-            // `(*T)(nil)`: the callee is a parenthesized type, so this is a conversion.
-            let is_conversion = func.kind() == "parenthesized_expression";
-            (is_new || is_conversion)
+            // `new(T)`, or `(*T)(nil)` where the callee is a parenthesized pointer/composite type.
+            // `(mk)(1)` and `(func(){..})(1)` have a parenthesized name or func literal: calls.
+            let is_new = node_text(func, source) == "new";
+            let is_type_conversion = func.kind() == "parenthesized_expression"
+                && func.named_child(0).is_some_and(|inner| {
+                    matches!(
+                        inner.kind(),
+                        "pointer_type" | "slice_type" | "array_type" | "map_type" | "channel_type"
+                    ) || (inner.kind() == "unary_expression"
+                        && inner
+                            .child_by_field_name("operator")
+                            .is_some_and(|o| node_text(o, source) == "*"))
+                });
+            (is_new || is_type_conversion)
                 && node
                     .child_by_field_name("arguments")
                     .is_none_or(|a| inert_go_value(a, source))

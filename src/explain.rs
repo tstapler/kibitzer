@@ -217,6 +217,11 @@ fn default_lines(name: &str) -> Vec<String> {
         Coverage::Unmapped => {
             vec!["Default: not classified for Rust (plugin or `command` check)".into()]
         }
+        Coverage::NotApplicable(_)
+            if !crate::config::default_checks().iter().any(|c| c.name == name) =>
+        {
+            vec!["Default: off (an opt-in check for another language; add its entry to \"checks\" in .kibitzer/inspect.json)".into()]
+        }
         Coverage::Planned { .. } | Coverage::NotApplicable(_) => {
             vec!["Default: nothing to enable for Rust".into()]
         }
