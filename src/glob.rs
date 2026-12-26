@@ -52,9 +52,34 @@ pub fn matches_scope(rel_path: &str, scopes: &[String]) -> bool {
         .any(|pat| glob_to_regex(pat).is_match(rel_path))
 }
 
+/// `matches_scope(path, &[pattern])` with the pattern compiled once, for a caller testing many
+/// paths against few patterns.
+pub fn compile_single(pattern: &str) -> impl Fn(&str) -> bool + use<> {
+    let (negative, body) = match pattern.strip_prefix('!') {
+        Some(rest) => (true, rest),
+        None => (false, pattern),
+    };
+    let re = glob_to_regex(body);
+    move |path| re.is_match(path) != negative
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn compile_single_agrees_with_matches_scope_for_positive_and_negated_patterns() {
+        for pattern in ["**/*.go", "go.mod", "!vendor/**", "a/*/b.rs"] {
+            let matcher = compile_single(pattern);
+            for path in ["x.go", "a/x.go", "go.mod", "vendor/x.go", "a/q/b.rs", "zz"] {
+                assert_eq!(
+                    matcher(path),
+                    matches_scope(path, &[pattern.to_string()]),
+                    "{pattern} {path}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn matches_double_star_prefix() {

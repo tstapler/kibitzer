@@ -1,0 +1,308 @@
+{
+ "deep-nesting-001": {
+  "repo": "terraform",
+  "file": "internal/command/cliconfig/provider_installation.go",
+  "line": 55,
+  "commit": "44fcc1316e98d4a03cc348c05e6d5ba8e36bf51c"
+ },
+ "deep-nesting-002": {
+  "repo": "kubernetes",
+  "file": "pkg/volume/util/fsquota/project.go",
+  "line": 76,
+  "commit": "0ba07e0866bb1e3d67464b2d3e01f6bde6fe9963"
+ },
+ "deep-nesting-003": {
+  "repo": "kubernetes",
+  "file": "pkg/apis/core/validation/validation.go",
+  "line": 7007,
+  "commit": "0ba07e0866bb1e3d67464b2d3e01f6bde6fe9963"
+ },
+ "deep-nesting-004": {
+  "repo": "consul",
+  "file": "agent/proxycfg/snapshot.go",
+  "line": 877,
+  "commit": "19c343ed7a350decff33607865ad8a4022c581e9"
+ },
+ "deep-nesting-005": {
+  "repo": "nomad",
+  "file": "scheduler/feasible/feasible.go",
+  "line": 231,
+  "commit": "df630b26e78a212e5f707e0b52381434f24e8be9"
+ },
+ "deep-nesting-006": {
+  "repo": "helm",
+  "file": "pkg/action/install.go",
+  "line": 900,
+  "commit": "9b88efd62a6908fb11215f8e8b50c3c62a246df0"
+ },
+ "deep-nesting-007": {
+  "repo": "etcd",
+  "file": "tools/etcd-dump-db/scan.go",
+  "line": 25,
+  "commit": "0155117751ed44874dc64d688c45eeb26c7d0e07"
+ },
+ "deep-nesting-008": {
+  "repo": "terraform",
+  "file": "internal/command/views/json/diagnostic.go",
+  "line": 159,
+  "commit": "44fcc1316e98d4a03cc348c05e6d5ba8e36bf51c"
+ },
+ "deep-nesting-009": {
+  "repo": "vault",
+  "file": "physical/zookeeper/zookeeper.go",
+  "line": 631,
+  "commit": "7649ad40d88b4ff0744212c9c682c2b8085b9230"
+ },
+ "deep-nesting-010": {
+  "repo": "kubernetes",
+  "file": "staging/src/k8s.io/code-generator/cmd/go-to-protobuf/protobuf/parser.go",
+  "line": 528,
+  "commit": "0ba07e0866bb1e3d67464b2d3e01f6bde6fe9963"
+ },
+ "deep-nesting-011": {
+  "repo": "etcd",
+  "file": "server/etcdserver/api/v3rpc/interceptor.go",
+  "line": 315,
+  "commit": "0155117751ed44874dc64d688c45eeb26c7d0e07"
+ },
+ "deep-nesting-012": {
+  "repo": "gold",
+  "file": "internal/cache/touch.go",
+  "line": 12,
+  "commit": null,
+  "gold": {
+   "match": "no",
+   "actionable": null,
+   "source": "synthetic"
+  }
+ },
+ "deep-nesting-013": {
+  "repo": "terraform",
+  "file": "internal/initwd/from_module.go",
+  "line": 51,
+  "commit": "44fcc1316e98d4a03cc348c05e6d5ba8e36bf51c"
+ },
+ "deep-nesting-014": {
+  "repo": "consul",
+  "file": "agent/grpc-external/services/resource/write_status.go",
+  "line": 116,
+  "commit": "19c343ed7a350decff33607865ad8a4022c581e9"
+ },
+ "deep-nesting-015": {
+  "repo": "gold",
+  "file": "internal/billing/settle.go",
+  "line": 57,
+  "commit": null,
+  "gold": {
+   "match": "yes",
+   "actionable": "yes",
+   "source": "synthetic"
+  }
+ },
+ "deep-nesting-016": {
+  "repo": "prometheus",
+  "file": "cmd/prometheus/main.go",
+  "line": 232,
+  "commit": "c052a79dc7fd0f2df2219ffe336f510b0d149b72"
+ },
+ "deep-nesting-017": {
+  "repo": "nomad",
+  "file": "command/job_start.go",
+  "line": 72,
+  "commit": "df630b26e78a212e5f707e0b52381434f24e8be9"
+ },
+ "deep-nesting-018": {
+  "repo": "kubernetes",
+  "file": "pkg/apis/admissionregistration/validation/validation.go",
+  "line": 1513,
+  "commit": "0ba07e0866bb1e3d67464b2d3e01f6bde6fe9963"
+ },
+ "deep-nesting-019": {
+  "repo": "consul",
+  "file": "command/connect/redirecttraffic/redirect_traffic.go",
+  "line": 155,
+  "commit": "19c343ed7a350decff33607865ad8a4022c581e9"
+ },
+ "deep-nesting-020": {
+  "repo": "vault",
+  "file": "sdk/framework/filter.go",
+  "line": 15,
+  "commit": "7649ad40d88b4ff0744212c9c682c2b8085b9230"
+ },
+ "deep-nesting-021": {
+  "repo": "vault",
+  "file": "command/client/agent/config/config.go",
+  "line": 841,
+  "commit": "7649ad40d88b4ff0744212c9c682c2b8085b9230"
+ },
+ "deep-nesting-022": {
+  "repo": "helm",
+  "file": "pkg/action/uninstall.go",
+  "line": 62,
+  "commit": "9b88efd62a6908fb11215f8e8b50c3c62a246df0"
+ },
+ "deep-nesting-023": {
+  "repo": "etcd",
+  "file": "tools/check-grpc-experimental/main.go",
+  "line": 43,
+  "commit": "0155117751ed44874dc64d688c45eeb26c7d0e07"
+ },
+ "deep-nesting-024": {
+  "repo": "helm",
+  "file": "pkg/chart/common.go",
+  "line": 184,
+  "commit": "9b88efd62a6908fb11215f8e8b50c3c62a246df0"
+ },
+ "deep-nesting-025": {
+  "repo": "consul",
+  "file": "agent/consul/leader_connect_ca.go",
+  "line": 1535,
+  "commit": "19c343ed7a350decff33607865ad8a4022c581e9"
+ },
+ "deep-nesting-026": {
+  "repo": "prometheus",
+  "file": "discovery/aws/ecs.go",
+  "line": 656,
+  "commit": "c052a79dc7fd0f2df2219ffe336f510b0d149b72"
+ },
+ "deep-nesting-027": {
+  "repo": "nomad",
+  "file": "client/agent_endpoint.go",
+  "line": 81,
+  "commit": "df630b26e78a212e5f707e0b52381434f24e8be9"
+ },
+ "deep-nesting-028": {
+  "repo": "gold",
+  "file": "internal/sched/queue.go",
+  "line": 88,
+  "commit": null,
+  "gold": {
+   "match": "yes",
+   "actionable": "yes",
+   "source": "synthetic"
+  }
+ },
+ "deep-nesting-029": {
+  "repo": "gold",
+  "file": "internal/billing/total.go",
+  "line": 23,
+  "commit": null,
+  "gold": {
+   "match": "no",
+   "actionable": null,
+   "source": "synthetic"
+  }
+ },
+ "deep-nesting-030": {
+  "repo": "etcd",
+  "file": "client/v3/naming/endpoints/endpoints_impl.go",
+  "line": 125,
+  "commit": "0155117751ed44874dc64d688c45eeb26c7d0e07"
+ },
+ "deep-nesting-031": {
+  "repo": "helm",
+  "file": "pkg/chart/common/util/coalesce.go",
+  "line": 140,
+  "commit": "9b88efd62a6908fb11215f8e8b50c3c62a246df0"
+ },
+ "deep-nesting-032": {
+  "repo": "nomad",
+  "file": "nomad/client_agent_endpoint.go",
+  "line": 130,
+  "commit": "df630b26e78a212e5f707e0b52381434f24e8be9"
+ },
+ "deep-nesting-033": {
+  "repo": "terraform",
+  "file": "internal/command/init.go",
+  "line": 699,
+  "commit": "44fcc1316e98d4a03cc348c05e6d5ba8e36bf51c"
+ },
+ "deep-nesting-034": {
+  "repo": "prometheus",
+  "file": "tsdb/chunkenc/float_histogram_st.go",
+  "line": 325,
+  "commit": "c052a79dc7fd0f2df2219ffe336f510b0d149b72"
+ },
+ "deep-nesting-035": {
+  "repo": "kubernetes",
+  "file": "pkg/api/pod/util.go",
+  "line": 1989,
+  "commit": "0ba07e0866bb1e3d67464b2d3e01f6bde6fe9963"
+ },
+ "deep-nesting-036": {
+  "repo": "helm",
+  "file": "internal/sympath/walk.go",
+  "line": 67,
+  "commit": "9b88efd62a6908fb11215f8e8b50c3c62a246df0"
+ },
+ "deep-nesting-037": {
+  "repo": "gold",
+  "file": "internal/httpx/status.go",
+  "line": 41,
+  "commit": null,
+  "gold": {
+   "match": "no",
+   "actionable": null,
+   "source": "synthetic"
+  }
+ },
+ "deep-nesting-038": {
+  "repo": "vault",
+  "file": "vault/logical_system_use_case_billing.go",
+  "line": 474,
+  "commit": "7649ad40d88b4ff0744212c9c682c2b8085b9230"
+ },
+ "deep-nesting-039": {
+  "repo": "terraform",
+  "file": "internal/states/statefile/version4.go",
+  "line": 311,
+  "commit": "44fcc1316e98d4a03cc348c05e6d5ba8e36bf51c"
+ },
+ "deep-nesting-040": {
+  "repo": "prometheus",
+  "file": "cmd/promtool/analyze.go",
+  "line": 84,
+  "commit": "c052a79dc7fd0f2df2219ffe336f510b0d149b72"
+ },
+ "deep-nesting-041": {
+  "repo": "nomad",
+  "file": "command/alloc_status.go",
+  "line": 840,
+  "commit": "df630b26e78a212e5f707e0b52381434f24e8be9"
+ },
+ "deep-nesting-042": {
+  "repo": "etcd",
+  "file": "client/v3/watch.go",
+  "line": 304,
+  "commit": "0155117751ed44874dc64d688c45eeb26c7d0e07"
+ },
+ "deep-nesting-043": {
+  "repo": "vault",
+  "file": "physical/consul/consul.go",
+  "line": 175,
+  "commit": "7649ad40d88b4ff0744212c9c682c2b8085b9230"
+ },
+ "deep-nesting-044": {
+  "repo": "prometheus",
+  "file": "rules/group.go",
+  "line": 504,
+  "commit": "c052a79dc7fd0f2df2219ffe336f510b0d149b72"
+ },
+ "deep-nesting-045": {
+  "repo": "consul",
+  "file": "agent/consul/internal_endpoint.go",
+  "line": 151,
+  "commit": "19c343ed7a350decff33607865ad8a4022c581e9"
+ },
+ "deep-nesting-046": {
+  "repo": "gold",
+  "file": "internal/cache/evict.go",
+  "line": 40,
+  "commit": null,
+  "gold": {
+   "match": "yes",
+   "actionable": null,
+   "source": "synthetic"
+  }
+ }
+}

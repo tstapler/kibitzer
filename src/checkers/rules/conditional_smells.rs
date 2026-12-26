@@ -3,6 +3,7 @@
 //! `extract-variable` in `walk_dense_expressions`). See `docs/syntax-rules.md`.
 
 use super::*;
+use crate::tree_walk::{ancestor_where, any_descendant};
 
 /// Fewest consecutive same-value `if`-returns that count as a consolidatable run.
 const CONSOLIDATE_CONDITIONAL_MIN_RUN: usize = 2;
@@ -11,17 +12,18 @@ pub(super) fn walk_go_conditional_smells(
     node: Node,
     cfg: &LangRuleConfig,
     src: &[u8],
+    in_test_code: bool,
     findings: &mut Vec<Finding>,
 ) {
     if cfg.function_kinds.contains(&node.kind()) {
         check_control_flags(node, src, findings);
     }
-    if node.kind() == cfg.block_kind {
+    if node.kind() == cfg.block_kind && !(cfg.precision_exemptions && in_test_code) {
         check_block_for_duplicate_returns(node, cfg, src, findings);
     }
     let mut cursor = node.walk();
     for child in node.children(&mut cursor) {
-        walk_go_conditional_smells(child, cfg, src, findings);
+        walk_go_conditional_smells(child, cfg, src, in_test_code, findings);
     }
 }
 
@@ -215,23 +217,18 @@ fn exits_iteration_after(write_ident: Node, loop_node: Node) -> bool {
 /// A write inside a `switch`/`select`/inner `for` nested in the loop: a bare `break` there only
 /// leaves that inner construct, so "replace the flag with `break`" would be wrong advice.
 fn inside_nested_breakable(node: Node, loop_node: Node) -> bool {
-    let mut cur = node.parent();
-    while let Some(n) = cur {
-        if n.id() == loop_node.id() {
-            return false;
-        }
-        if matches!(
-            n.kind(),
-            "expression_switch_statement"
-                | "type_switch_statement"
-                | "select_statement"
-                | "for_statement"
-        ) {
-            return true;
-        }
-        cur = n.parent();
-    }
-    false
+    // `loop_node` is itself a `for_statement`, so it must be tested first.
+    ancestor_where(node, |n| {
+        n.id() == loop_node.id()
+            || matches!(
+                n.kind(),
+                "expression_switch_statement"
+                    | "type_switch_statement"
+                    | "select_statement"
+                    | "for_statement"
+            )
+    })
+    .is_some_and(|n| n.id() != loop_node.id())
 }
 
 fn collect_identifier_occurrences<'t, 'n>(
@@ -253,14 +250,7 @@ fn collect_identifier_occurrences<'t, 'n>(
 }
 
 fn enclosing_closure(node: Node) -> Option<usize> {
-    let mut cur = node.parent();
-    while let Some(n) = cur {
-        if n.kind() == "func_literal" {
-            return Some(n.id());
-        }
-        cur = n.parent();
-    }
-    None
+    ancestor_where(node, |n| n.kind() == "func_literal").map(|n| n.id())
 }
 
 /// `x = true` / `x = false` as a whole assignment statement (single target, single value).
@@ -329,7 +319,7 @@ fn check_block_for_duplicate_returns(
     findings: &mut Vec<Finding>,
 ) {
     let container = (cfg.statement_container)(block);
-    let mut run: Vec<(Node, String)> = Vec::new();
+    let mut run: Vec<RunEntry> = Vec::new();
     let mut cursor = container.walk();
     let mut after_comment = false;
     for stmt in container.named_children(&mut cursor) {
@@ -340,10 +330,12 @@ fn check_block_for_duplicate_returns(
         let candidate = single_return_if(stmt, cfg, src).filter(|_| !after_comment);
         after_comment = false;
         match candidate {
-            Some(value) if run.last().is_some_and(|(_, v)| *v == value) => run.push((stmt, value)),
-            Some(value) => {
+            Some((value, guard)) if run.last().is_some_and(|e| e.value == value) => {
+                run.push(RunEntry { stmt, value, guard });
+            }
+            Some((value, guard)) => {
                 flush_run(&mut run, findings);
-                run.push((stmt, value));
+                run.push(RunEntry { stmt, value, guard });
             }
             None => flush_run(&mut run, findings),
         }
@@ -351,16 +343,25 @@ fn check_block_for_duplicate_returns(
     flush_run(&mut run, findings);
 }
 
-fn flush_run(run: &mut Vec<(Node, String)>, findings: &mut Vec<Finding>) {
-    if run.len() >= CONSOLIDATE_CONDITIONAL_MIN_RUN {
-        let (first, value) = &run[0];
-        let shown = if value.is_empty() {
+/// One `if cond { return V }` in a run; `guard` marks a Go field-by-field equality guard.
+struct RunEntry<'t> {
+    stmt: Node<'t>,
+    value: String,
+    guard: bool,
+}
+
+fn flush_run(run: &mut Vec<RunEntry>, findings: &mut Vec<Finding>) {
+    // A run made only of equality guards is an `Equal` method's body: idiomatic, so not reported.
+    let all_guards = run.iter().all(|e| e.guard);
+    if run.len() >= CONSOLIDATE_CONDITIONAL_MIN_RUN && !all_guards {
+        let first = &run[0];
+        let shown = if first.value.is_empty() {
             "(no value)"
         } else {
-            value
+            &first.value
         };
         findings.push(Finding {
-            line: first.start_position().row + 1,
+            line: first.stmt.start_position().row + 1,
             message: format!(
                 "[consolidate-conditional] {} consecutive if statements each return `{shown}` — combine into a single condition (Fowler's Consolidate Conditional Expression: https://refactoring.com/catalog/consolidateConditionalExpression.html)",
                 run.len()
@@ -374,7 +375,7 @@ fn flush_run(run: &mut Vec<(Node, String)>, findings: &mut Vec<Finding>) {
 /// and no init statement, else `None`. Also `None` (breaking any run) when the condition
 /// is commented (see `has_comment`), calls a function (merging reorders side effects) or shares an identifier with the
 /// returned value (the `if err != nil { return err }` guard-clause idiom).
-fn single_return_if(stmt: Node, cfg: &LangRuleConfig, src: &[u8]) -> Option<String> {
+fn single_return_if(stmt: Node, cfg: &LangRuleConfig, src: &[u8]) -> Option<(String, bool)> {
     if stmt.kind() != cfg.if_kind
         || stmt.child_by_field_name("alternative").is_some()
         || stmt.child_by_field_name("initializer").is_some()
@@ -403,25 +404,18 @@ fn single_return_if(stmt: Node, cfg: &LangRuleConfig, src: &[u8]) -> Option<Stri
         return None;
     }
     let text = value.and_then(|v| v.utf8_text(src).ok()).unwrap_or("");
-    Some(text.split_whitespace().collect::<Vec<_>>().join(" "))
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let guard = cfg.precision_exemptions && go_precision::is_equality_guard(condition, &text);
+    Some((text, guard))
 }
 
 /// A commented guard documents its own reason, so merging it would lose that explanation.
 fn has_comment(node: Node) -> bool {
-    if is_comment(node) {
-        return true;
-    }
-    let mut cursor = node.walk();
-    node.children(&mut cursor).any(has_comment)
+    any_descendant(node, is_comment)
 }
 
 fn contains_call(node: Node, cfg: &LangRuleConfig) -> bool {
-    if cfg.call_kinds.contains(&node.kind()) {
-        return true;
-    }
-    let mut cursor = node.walk();
-    node.children(&mut cursor)
-        .any(|child| contains_call(child, cfg))
+    any_descendant(node, |n| cfg.call_kinds.contains(&n.kind()))
 }
 
 #[cfg(test)]
@@ -433,7 +427,7 @@ mod tests {
         let tree = crate::test_support::parse_go(&src).expect("parse");
         let cfg = lang_config(Language::Go);
         let mut out = Vec::new();
-        walk_go_conditional_smells(tree.root_node(), &cfg, src.as_bytes(), &mut out);
+        walk_go_conditional_smells(tree.root_node(), &cfg, src.as_bytes(), false, &mut out);
         out.retain(|f| f.message.contains(&format!("[{rule}]")));
         out
     }

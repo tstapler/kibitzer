@@ -236,6 +236,50 @@ struct QualifiedImportLangConfig {
     collect_imports: fn(root: Node, src: &[u8], out: &mut Vec<ImportTarget>),
 }
 
+/// Imports of every Go external-test file (`package X_test`) in `files`, as `(X's package key,
+/// import path, line)`. The shared graph leaves these files out (an xtest importing the package
+/// it tests would read as a cycle), but the package's test binary does depend on what they
+/// import, so a consumer that asks "what must be re-tested" (`architecture affected`) needs
+/// them. Unreadable or unparsable files are skipped.
+pub(crate) fn go_external_test_imports(
+    repo_root: &Path,
+    files: &[PathBuf],
+) -> Vec<(String, String, usize, PathBuf)> {
+    let cfg = go_lang_config();
+    let mut parser = tree_sitter::Parser::new();
+    if parser.set_language(&(cfg.language)()).is_err() {
+        return Vec::new();
+    }
+    let mut cache = PackageIdentityCache::new();
+    let mut out = Vec::new();
+    for file in files {
+        if !file.to_string_lossy().ends_with("_test.go") {
+            continue;
+        }
+        let Ok(Some(source)) = read_source(file) else {
+            continue;
+        };
+        let Some(tree) = parser.parse(&source, None) else {
+            continue;
+        };
+        let src = source.as_bytes();
+        if !(cfg.excludes_from_graph)(&tree, src) {
+            continue;
+        }
+        let Some(pkg) = (cfg.package_identity)(repo_root, file, &tree, src, &mut cache) else {
+            continue;
+        };
+        let mut imports = Vec::new();
+        (cfg.collect_imports)(tree.root_node(), src, &mut imports);
+        out.extend(
+            imports
+                .into_iter()
+                .map(|(path, line)| (pkg.clone(), path, line, file.clone())),
+        );
+    }
+    out
+}
+
 /// Dot-to-slash package-identity normalization, shared by Java and Kotlin (whose
 /// dotted `package`/`import` paths need to match Go's already-`/`-separated identities
 /// and this codebase's `/`-segment `Component.paths` globs — see Story 4.2.2's
@@ -413,6 +457,13 @@ fn go_package_identity(
     let dir = file.parent()?;
     let (module_path, module_dir) = go_module_for_dir(dir, repo_root, cache)?;
     go_package_import_path(&module_path, &module_dir, file)
+}
+
+/// The import path of the Go package in `dir` (module path plus `dir` relative to its nearest
+/// `go.mod`), without parsing any file in it. `None` with no `go.mod` up to `repo_root`.
+pub(crate) fn go_import_path_for_dir(repo_root: &Path, dir: &Path) -> Option<String> {
+    let (module_path, module_dir) = find_go_mod_upward(dir, repo_root)?;
+    go_package_import_path(&module_path, &module_dir, &dir.join("_"))
 }
 
 /// True for a file declaring `package X_test` (an external test package): a separate

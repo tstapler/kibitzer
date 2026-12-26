@@ -1,0 +1,1 @@
+[{"id": "unreachable-code-001", "match": "yes", "actionable": "yes", "reason": "return at line 226 makes the retry loop dead; should be t.Skip or removed"}]

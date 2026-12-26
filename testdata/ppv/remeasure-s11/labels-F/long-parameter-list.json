@@ -1,0 +1,242 @@
+[
+ {
+  "id": "long-parameter-list-001",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "7 identifiers, but operation-request builder with distinct typed inputs; moderate overage"
+ },
+ {
+  "id": "long-parameter-list-002",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "8 identifiers; several allocSets passed together plus tg/result could be a struct"
+ },
+ {
+  "id": "long-parameter-list-003",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "13 identifiers; 13 params including four adjacent bools invites call-site mistakes"
+ },
+ {
+  "id": "long-parameter-list-004",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "7 identifiers, but internal append helper with timestamp/histogram args, modest overage"
+ },
+ {
+  "id": "long-parameter-list-005",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "8 identifiers, but private command method with distinct dependencies"
+ },
+ {
+  "id": "long-parameter-list-006",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "7 identifiers, but serve wiring with distinct handlers and flags"
+ },
+ {
+  "id": "long-parameter-list-007",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "7 identifiers, but constructor taking distinct stack dependencies"
+ },
+ {
+  "id": "long-parameter-list-008",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "7 identifiers, but internal forwarding helper, modest overage"
+ },
+ {
+  "id": "long-parameter-list-009",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "10 identifiers; near-identical 10-arg logging helper duplicated with its sibling; request-stats struct fits"
+ },
+ {
+  "id": "long-parameter-list-010",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "7 identifiers, but FSM handler with distinct inputs, modest overage"
+ },
+ {
+  "id": "long-parameter-list-011",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "10 identifiers; CRL builder passes many related maps and configs that belong in a context struct"
+ },
+ {
+  "id": "long-parameter-list-012",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "9 identifiers; exec helper with tty/stdio/command bundle that suits an options struct"
+ },
+ {
+  "id": "long-parameter-list-013",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "10 identifiers; sibling of the other 10-arg stats logger; a stats struct fits"
+ },
+ {
+  "id": "long-parameter-list-014",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "8 identifiers; allocSets passed positionally in a row; easy to mix up"
+ },
+ {
+  "id": "long-parameter-list-015",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "7 identifiers, but constructor wiring distinct dependencies"
+ },
+ {
+  "id": "long-parameter-list-016",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "11 identifiers; restore function takes 11 positional flag values that mirror a config struct"
+ },
+ {
+  "id": "long-parameter-list-017",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "7 identifiers, but signature fixed by the rest.Updater interface"
+ },
+ {
+  "id": "long-parameter-list-018",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "7 identifiers, but internal generator method with distinct inputs, modest overage"
+ },
+ {
+  "id": "long-parameter-list-019",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "9 identifiers; OCSP retry helper threads many request pieces positionally"
+ },
+ {
+  "id": "long-parameter-list-020",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "7 identifiers, but signature fixed by the rest.Updater interface"
+ },
+ {
+  "id": "long-parameter-list-021",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "7 identifiers, but git init helper with string args; modest overage"
+ },
+ {
+  "id": "long-parameter-list-022",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "8 identifiers, but private constructor helper taking TLS/credential strings; modest overage"
+ },
+ {
+  "id": "long-parameter-list-023",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "7 identifiers, but constructor wiring distinct dependencies"
+ },
+ {
+  "id": "long-parameter-list-024",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "7 identifiers, but constructor wiring distinct dependencies"
+ },
+ {
+  "id": "long-parameter-list-025",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "7 identifiers, but internal helper, modest overage"
+ },
+ {
+  "id": "long-parameter-list-026",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "8 identifiers, but kubelet internal method with distinct context args"
+ },
+ {
+  "id": "long-parameter-list-027",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "8 identifiers, but test helper with assertion params"
+ },
+ {
+  "id": "long-parameter-list-028",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "8 identifiers, but constructor for a set type, modest overage"
+ },
+ {
+  "id": "long-parameter-list-029",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "7 identifiers, but generic notify routine whose params are function callbacks"
+ },
+ {
+  "id": "long-parameter-list-030",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "7 identifiers, but signature fixed by grpc.UnaryClientInterceptor"
+ },
+ {
+  "id": "long-parameter-list-031",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "8 identifiers, but metrics monitor with simple scalar args"
+ },
+ {
+  "id": "long-parameter-list-032",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "10 identifiers; 10 positional params, many adjacent strings (name/canonicalID/externalID/issuer) easy to swap"
+ },
+ {
+  "id": "long-parameter-list-033",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "8 identifiers, but installer entrypoint with distinct inputs, modest overage"
+ },
+ {
+  "id": "long-parameter-list-034",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "7 identifiers, but internal parse helper, modest overage"
+ },
+ {
+  "id": "long-parameter-list-035",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "8 identifiers, but math helper with histograms and positions; modest overage"
+ },
+ {
+  "id": "long-parameter-list-036",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "8 identifiers, but private scrape helper, modest overage"
+ },
+ {
+  "id": "long-parameter-list-037",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "7 identifiers, but private helper, modest overage"
+ },
+ {
+  "id": "long-parameter-list-038",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "8 identifiers, but installer method with distinct inputs, modest overage"
+ },
+ {
+  "id": "long-parameter-list-039",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "7 identifiers, but transaction entrypoint with distinct deps, modest overage"
+ },
+ {
+  "id": "long-parameter-list-040",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "7 identifiers, but AWS client config lookup, modest overage"
+ }
+]

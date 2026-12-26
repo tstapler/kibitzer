@@ -1666,7 +1666,9 @@ mod tests {
         let with_directive = format!("package main\n\n{directive}{body}");
         // Digits are stripped so findings that cite line numbers compare modulo the shift.
         let normalized = |source: &str, checker: &str| -> Vec<String> {
-            crate::checker::run_checker_configured(checker, &PathBuf::from("a.go"), source, None)
+            let opts = serde_json::json!({"enable_rules": ["replace-magic-literal"]});
+            let opts = (checker == "syntax-rules").then_some(&opts);
+            crate::checker::run_checker_configured(checker, &PathBuf::from("a.go"), source, opts)
                 .unwrap()
                 .into_iter()
                 .map(|f| f.message.chars().filter(|c| !c.is_ascii_digit()).collect())
