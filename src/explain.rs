@@ -60,6 +60,7 @@ const FALSE_POSITIVE_DOCS: &[&str] = &[
     "split-loop",
     "split-loop-rust",
     "table-driven-test-candidate-rust",
+    "test-no-assertion",
     "test-no-assertion-rust",
 ];
 
@@ -81,6 +82,9 @@ pub(crate) fn false_positive_doc_url(name: &str) -> Option<String> {
         "remove-setting-method-rust" => "remove-setting-method",
         "remove-middle-man-rust" => "remove-middle-man",
         "single-call-site-delegation-rust" => "single-call-site-delegation",
+        "test-no-assertion-go" | "test-no-assertion-python" | "test-no-assertion-kotlin" => {
+            "test-no-assertion"
+        }
         other => other,
     };
     FALSE_POSITIVE_DOCS.contains(&name).then(|| docs_url(name))
@@ -212,6 +216,11 @@ fn default_lines(name: &str) -> Vec<String> {
         Coverage::Supported => vec!["Default: on".into()],
         Coverage::Unmapped => {
             vec!["Default: not classified for Rust (plugin or `command` check)".into()]
+        }
+        Coverage::NotApplicable(_)
+            if !crate::config::default_checks().iter().any(|c| c.name == name) =>
+        {
+            vec!["Default: off (an opt-in check for another language; add its entry to \"checks\" in .kibitzer/inspect.json)".into()]
         }
         Coverage::Planned { .. } | Coverage::NotApplicable(_) => {
             vec!["Default: nothing to enable for Rust".into()]
