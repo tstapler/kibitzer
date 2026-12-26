@@ -1,5 +1,7 @@
 # Smell injection: recall on real code
 
+> Go results for `long-function`, `deep-nesting`, `long-parameter-list`, `flag-argument`, `extract-variable`, `decompose-conditional`, `consolidate-conditional` and `replace-magic-literal` were measured with those rules on. They are opt-in for Go as of 2026-12-26 and do not fire under the default config.
+
 `scripts/inject-smells.py` measures a checker's recall on code that reviewers already accepted. It
 takes real corpus files, inserts one smell into one function, and counts a **hit** when the target
 rule reports a finding inside that function and the function had no such finding before. This
