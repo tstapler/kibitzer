@@ -1,11 +1,17 @@
 #!/usr/bin/env bash
 # Baseline-vs-head corpus backtest for one named checker (rust-check-parity Story 1.6).
 #
-#   scripts/rust-backtest.sh <check> [--base REV] [--head-bin PATH] [--repos a/b,c/d]
+#   scripts/rust-backtest.sh <check> [--base REV] [--head-bin PATH] [--repos a/b,c/d | --lang L]
 #                                    [--seed N] [--sample-size N] [--no-store]
 #   scripts/rust-backtest.sh --self-test
 #   scripts/rust-backtest.sh --time [--noise] [--runs N] [--checks a,b] [--base REV]
-#                                   [--head-bin PATH] [--repos a/b,c/d]
+#                                   [--head-bin PATH] [--repos a/b,c/d | --lang L]
+#
+# --lang L (go python java kotlin ts js jvm rust) runs the preset in scripts/corpus-presets.json; with
+# --repos too, those repos must belong to the preset. The same file holds each repo's tracked-file
+# cap (a snapshot of a repo over its cap fails instead of being truncated), each preset's measured
+# noise floor, and `disable`: checks switched off in whole-registry runs and gates for that preset
+# (the cross-file duplicate index cannot finish on repos this large).
 #
 # What it does, per corpus repo (default: BurntSushi/ripgrep, servo/servo, denoland/deno):
 #   1. builds <REV> (default: merge-base with master) in a git worktree with its OWN
@@ -38,6 +44,7 @@ BT_ROOT=$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --show-toplevel)
 BT_CACHE=${KIBITZER_BACKTEST_CACHE:-$HOME/.cache/kibitzer-rust-backtest}
 CODE_ROOT=${CODE_ROOT:-$HOME/code/github.com}
 BT_CORPUS_CONFIG=$BT_ROOT/scripts/corpus-config.json
+BT_PRESETS=${BT_PRESETS:-$BT_ROOT/scripts/corpus-presets.json}
 BT_EXCLUDE_DIRS="target third_party vendor node_modules tests .kibitzer .claude"
 BT_SNAPSHOT_VERSION=x2
 # Files over this size are skipped: vendored bundles (deno cli/tsc/00_typescript.js is 9 MB)
@@ -51,9 +58,70 @@ BT_RUST_REPOS=(BurntSushi/ripgrep servo/servo denoland/deno)
 # floor in percent, worst of servo/deno, see docs/backtesting.md (owner decision D2 pending). Override per run via env.
 BT_BUDGET_TOTAL_PCT=${BT_BUDGET_TOTAL_PCT:-10}
 BT_BUDGET_CHECK_PCT=${BT_BUDGET_CHECK_PCT:-5}
+BT_NOISE_FROM_ENV=${BT_NOISE_PCT:+1}
 BT_NOISE_PCT=${BT_NOISE_PCT:-15.8}
 
 bt_log() { echo "[backtest] $*" >&2; }
+
+# bt_preset <lang> <repos|noise|noise_cpu|disable|timeout> -> the preset's field, one value per
+# line (empty when the field is unset); exit 2 for an unknown preset.
+bt_preset() {
+  python3 -I - "$BT_PRESETS" "$1" "$2" <<'PY'
+import json, sys
+path, lang, field = sys.argv[1:4]
+presets = json.load(open(path))["presets"]
+if lang not in presets:
+    sys.exit(f"unknown --lang '{lang}' (presets: {' '.join(sorted(presets))})")
+value = presets[lang].get({"noise": "noise_pct", "noise_cpu": "noise_cpu_pct"}.get(field, field))
+for item in value if isinstance(value, list) else ([] if value is None else [value]):
+    print(item)
+PY
+}
+
+# bt_noise_for <lang>: sets BT_NOISE_PCT to the preset's measured noise floor unless the caller
+# exported BT_NOISE_PCT or the preset has none yet.
+bt_noise_for() {
+  local measured
+  [ -z "$BT_NOISE_FROM_ENV" ] || return 0
+  measured=$(bt_preset "$1" "$([ "${BT_TIME_METRIC:-wall}" = cpu ] && echo noise_cpu || echo noise)")
+  [ -z "$measured" ] || BT_NOISE_PCT=$measured
+}
+
+# bt_manifest_cap <owner/repo> -> the repo's max_tracked_files, empty when it has no entry.
+bt_manifest_cap() {
+  python3 -I - "$BT_PRESETS" "$1" <<'PY'
+import json, sys
+cap = json.load(open(sys.argv[1]))["repos"].get(sys.argv[2], {}).get("max_tracked_files")
+print("" if cap is None else cap)
+PY
+}
+
+# bt_repo_csv <repos-csv> <lang> -> the repo list to run, comma-joined: --lang alone is the preset,
+# --repos alone is as given, both is a subset of the preset (a repo outside it is an error), neither is
+# the empty string (the Rust default).
+bt_repo_csv() {
+  local repos=$1 lang=$2 preset repo
+  [ -n "$lang" ] || { echo "$repos"; return; }
+  preset=$(bt_preset "$lang" repos) || return 2
+  if [ -z "$repos" ]; then echo "$preset" | paste -sd, -; return; fi
+  for repo in ${repos//,/ }; do
+    grep -qxF "$repo" <<<"$preset" || { bt_log "ERROR: $repo is not in the '$lang' preset ($(paste -sd, - <<<"$preset"))"; return 2; }
+  done
+  echo "$repos"
+}
+
+# bt_without <config-in> <config-out> <check>[,<check>...]: copy of a corpus config with the named
+# checks dropped from `checks` and listed in `disabled` (which also turns off defaults).
+bt_without() {
+  python3 -I - "$1" "$2" "$3" <<'PY'
+import json, sys
+cfg = json.load(open(sys.argv[1]))
+drop = set(sys.argv[3].split(","))
+cfg["checks"] = [c for c in cfg["checks"] if c["name"] not in drop]
+cfg["disabled"] = sorted(set(cfg.get("disabled", [])) | drop)
+json.dump(cfg, open(sys.argv[2], "w"), indent=1)
+PY
+}
 
 bt_require_repo() {
   local repo=$1
@@ -103,6 +171,13 @@ bt_snapshot() {
   bt_require_repo "$repo"
   src=$CODE_ROOT/$repo
   sha=$(git -C "$src" rev-parse HEAD)
+  local cap tracked
+  cap=$(bt_manifest_cap "$repo")
+  tracked=$(git -C "$src" ls-files -z | tr -cd '\0' | wc -c)
+  if [ -n "$cap" ] && [ "$tracked" -gt "$cap" ]; then
+    bt_log "ERROR: $repo has $tracked tracked files, over its max_tracked_files $cap in $BT_PRESETS; raise the cap deliberately (the snapshot is never truncated)"
+    return 1
+  fi
   dest=$BT_CACHE/snapshots/${repo//\//_}-${sha:0:12}-$BT_SNAPSHOT_VERSION
   if [ ! -f "$dest.done" ]; then
     rm -rf "$dest"
@@ -141,7 +216,7 @@ print(f"{total} {rs} {skipped} {big}", file=sys.stderr)
     touch "$dest.done"
   fi
   read -r total rs skipped big <"$dest.counts"
-  bt_log "snapshot $repo @${sha:0:10}: $total files ($rs .rs), $skipped excluded by dir (dirs: $BT_EXCLUDE_DIRS), $big over $BT_MAX_FILE_BYTES bytes; whole tree, no file-count cap"
+  bt_log "snapshot $repo @${sha:0:10}: $total files ($rs .rs; $tracked tracked, cap ${cap:-none}), $skipped excluded by dir (dirs: $BT_EXCLUDE_DIRS), $big over $BT_MAX_FILE_BYTES bytes; whole tree, never truncated"
   echo "$dest"
 }
 
@@ -201,10 +276,14 @@ bt_run() {
   bt_iso "$tag"
   start=$(date +%s.%N)
   rm -f "$out.timeout"
-  (cd "$BT_ISO/home" && timeout "$BT_RUN_TIMEOUT" "${BT_ENV[@]}" "$bin" run "$snap" --config "$cfg" >"$out.out" 2>"$out.err") || {
+  # `time` of the group reports the CPU seconds (user + system, children included) next to wall time:
+  # on a shared machine wall time carries other jobs' load, CPU time mostly does not.
+  local TIMEFORMAT='%U %S'
+  { time (cd "$BT_ISO/home" && timeout "$BT_RUN_TIMEOUT" "${BT_ENV[@]}" "$bin" run "$snap" --config "$cfg" >"$out.out" 2>"$out.err"); } 2>"$out.cpu.raw" || {
     [ $? -ne 124 ] || touch "$out.timeout"
   }
   awk -v s="$start" -v e="$(date +%s.%N)" 'BEGIN{printf "%.1f\n", e-s}' >"$out.secs"
+  awk 'NF == 2 {printf "%.1f\n", $1 + $2}' "$out.cpu.raw" >"$out.cpu"
   echo "$BT_ISO/cache" >"$out.cache"
 }
 
@@ -300,9 +379,11 @@ PY
 bt_series() {
   local bin=$1 tag=$2 cfg=$3 snap=$4 out=$5 runs=$6 i
   : >"$out.times"
+  : >"$out.cputimes"
   for ((i = 1; i <= runs; i++)); do
     bt_run "$bin" "$tag" "$cfg" "$snap" "$out.r$i"
     cat "$out.r$i.secs" >>"$out.times"
+    cat "$out.r$i.cpu" >>"$out.cputimes"
     [ ! -e "$out.r$i.timeout" ] || bt_log "WARNING: run $i of $tag hit BT_RUN_TIMEOUT ($BT_RUN_TIMEOUT s); its time is a floor"
   done
 }
@@ -342,9 +423,13 @@ sys.exit(1 if bad else 0)
 PY
 }
 
-# bt_time_main <noise:0|1> <runs> <checks-csv> <base-rev> <head-bin> <repos-csv>
+# bt_time_main <noise:0|1> <runs> <checks-csv> <base-rev> <head-bin> <repos-csv> [<lang>]
+# BT_TIME_METRIC=cpu (a preset's noise_cpu_pct applies) judges CPU seconds (user + system) instead of wall seconds.
 bt_time_main() {
-  local noise=$1 runs=$2 checks=$3 base_rev=$4 head_bin=$5 repos=$6
+  local noise=$1 runs=$2 checks=$3 base_rev=$4 head_bin=$5 repos=$6 lang=${7:-}
+  local ext=times
+  [ "${BT_TIME_METRIC:-wall}" != cpu ] || ext=cputimes
+  [ -z "$lang" ] || bt_noise_for "$lang"
   base_rev=${base_rev:-$(git -C "$BT_ROOT" merge-base HEAD master)}
   local base_bin
   base_bin=$(bt_build_rev "$base_rev")
@@ -354,7 +439,7 @@ bt_time_main() {
   local out=${BT_OUT:-$BT_CACHE/out/time-$(date +%Y%m%d-%H%M%S)} rc=0
   mkdir -p "$out"
   if [ "$noise" = 1 ]; then head_bin=$base_bin; else "$head_bin" check names >"$out/names.txt"; fi
-  echo "time mode: noise=$noise runs=$runs base=$base_rev ($base_bin) head=$head_bin; sequential, isolated HOME/XDG per run; budget total ${BT_BUDGET_TOTAL_PCT}% check ${BT_BUDGET_CHECK_PCT}% noise ${BT_NOISE_PCT}%"
+  echo "time mode: metric=${BT_TIME_METRIC:-wall} noise=$noise runs=$runs base=$base_rev ($base_bin) head=$head_bin; sequential, isolated HOME/XDG per run; budget total ${BT_BUDGET_TOTAL_PCT}% check ${BT_BUDGET_CHECK_PCT}% noise ${BT_NOISE_PCT}%"
   if [ "$noise" = 0 ] && [ -z "$checks" ]; then
     local field name
     while IFS=$'\t' read -r field name; do
@@ -364,23 +449,35 @@ bt_time_main() {
   fi
   bt_make_config "$out/base.json" "$base_bin"
   bt_make_config "$out/head.json" "$head_bin"
+  local off
+  off=$([ -z "$lang" ] || bt_preset "$lang" disable | paste -sd, -)
+  if [ -n "$off" ]; then
+    bt_without "$out/base.json" "$out/base.json.tmp" "$off" && mv "$out/base.json.tmp" "$out/base.json"
+    bt_without "$out/head.json" "$out/head.json.tmp" "$off" && mv "$out/head.json.tmp" "$out/head.json"
+    echo "preset '$lang' switches off for the whole-registry runs: $off"
+  fi
   local repo snap tag
   for repo in "${repo_list[@]}"; do
     snap=$(bt_snapshot "$repo")
     tag=${repo//\//_}
     if [ "$noise" = 1 ]; then
       bt_series "$base_bin" "$tag-noise" "$out/base.json" "$snap" "$out/$tag.base" "$runs"
-      bt_time_report "$repo" 1 "$out/$tag.base.times" /dev/null || rc=1
+      bt_time_report "$repo [wall]" 1 "$out/$tag.base.times" /dev/null || rc=1
+      bt_time_report "$repo [cpu]" 1 "$out/$tag.base.cputimes" /dev/null || rc=1
       continue
     fi
     : >"$out/$tag.base.times"
     : >"$out/$tag.head.times"
+    : >"$out/$tag.base.cputimes"
+    : >"$out/$tag.head.cputimes"
     local i
     for ((i = 1; i <= runs; i++)); do
       bt_run "$base_bin" "$tag-base" "$out/base.json" "$snap" "$out/$tag.base.r$i"
       bt_run "$head_bin" "$tag-head" "$out/head.json" "$snap" "$out/$tag.head.r$i"
       cat "$out/$tag.base.r$i.secs" >>"$out/$tag.base.times"
       cat "$out/$tag.head.r$i.secs" >>"$out/$tag.head.times"
+      cat "$out/$tag.base.r$i.cpu" >>"$out/$tag.base.cputimes"
+      cat "$out/$tag.head.r$i.cpu" >>"$out/$tag.head.cputimes"
     done
     local -a report_args=()
     local c field
@@ -392,10 +489,10 @@ bt_time_main() {
         BT_DISABLE_DEFAULTS_EXCEPT=$c BT_DEFAULT_NAMES=$out/names.txt bt_make_config "$out/$c.head.json" "$head_bin" "$field:$c"
         bt_series "$base_bin" "$tag-$c-base" "$out/$c.base.json" "$snap" "$out/$tag.$c.base" "$runs"
         bt_series "$head_bin" "$tag-$c-head" "$out/$c.head.json" "$snap" "$out/$tag.$c.head" "$runs"
-        report_args+=("$c" "$out/$tag.$c.base.times" "$out/$tag.$c.head.times")
+        report_args+=("$c" "$out/$tag.$c.base.$ext" "$out/$tag.$c.head.$ext")
       done
     fi
-    bt_time_report "$repo" 0 "$out/$tag.base.times" "$out/$tag.head.times" "${report_args[@]}" || rc=1
+    bt_time_report "$repo" 0 "$out/$tag.base.$ext" "$out/$tag.head.$ext" "${report_args[@]}" || rc=1
   done
   echo "outputs: $out"
   return $rc
@@ -411,13 +508,14 @@ bt_field_for() {
 }
 
 bt_main() {
-  local check="" base_rev="" head_bin="" repos="" seed=1 n=50 store=1
+  local check="" base_rev="" head_bin="" repos="" lang="" seed=1 n=50 store=1
   local time_mode=0 noise=0 runs=3 checks=""
   while [ $# -gt 0 ]; do
     case $1 in
       --base) base_rev=$2; shift 2 ;;
       --head-bin) head_bin=$2; shift 2 ;;
       --repos) repos=$2; shift 2 ;;
+      --lang) lang=$2; shift 2 ;;
       --seed) seed=$2; shift 2 ;;
       --sample-size) n=$2; shift 2 ;;
       --no-store) store=0; shift ;;
@@ -430,7 +528,8 @@ bt_main() {
       *) check=$1; shift ;;
     esac
   done
-  if [ "$time_mode" = 1 ]; then bt_time_main "$noise" "$runs" "$checks" "$base_rev" "$head_bin" "$repos"; return; fi
+  repos=$(bt_repo_csv "$repos" "$lang") || return 2
+  if [ "$time_mode" = 1 ]; then bt_time_main "$noise" "$runs" "$checks" "$base_rev" "$head_bin" "$repos" "$lang"; return; fi
   [ -n "$check" ] || { sed -n '2,6p' "${BASH_SOURCE[0]}" >&2; return 2; }
   base_rev=${base_rev:-$(git -C "$BT_ROOT" merge-base HEAD master)}
   local base_bin

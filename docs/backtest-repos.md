@@ -19,6 +19,7 @@ into `~/code/github.com/<owner>/<repo>` per the repo-placement convention in
 | `servo/servo`            | Rust             | Large browser-engine Rust codebase, heavy real-world generics/trait use. |
 | `BurntSushi/ripgrep`     | Rust             | Small, famously clean, idiomatic Rust codebase — a useful low-noise counterpoint to `servo`'s size. |
 | `denoland/deno`          | Rust + TypeScript | Covers both a large Rust codebase and its own TS standard library/runtime code in one repo. |
+| `eslint/eslint`          | JavaScript       | The corpus's JavaScript-only repo (owner pick, T0.4e, 2026-12-26): pure JS with JSDoc, 1,492 tracked `.js` (475 outside `tests/`; 1,519 with `.cjs`/`.mjs`), MIT; `syntax-rules-javascript` scans 1,468 files with no errors or timeouts. Over `webpack/webpack` (19k `.js`, mostly test fixtures) and `mrdoob/three.js` (563 MB tree). Rejected: `nodejs/node` (licence reported as NOASSERTION, 1.7 GB), `facebook/react` (Flow annotations). |
 | `microsoft/vscode`       | TypeScript       | Canonical large-scale, well-regarded TypeScript application codebase — the JS/TS pick requested 2026-09-07. |
 | `prometheus/prometheus`  | Go (+ TS/React UI) | Second Go repo: a different domain (monitoring server, TSDB, PromQL parser) and a leaner, single-module style than `kubernetes`; Apache-2.0. Added 2026-12-24. |
 | `django/django`          | Python           | Large, mature Python library with real modules, class hierarchies and a decade of review; BSD-3-Clause. Added 2026-12-24 (the corpus had no Python application). |
@@ -52,14 +53,58 @@ are what the numbers in this repo were measured against, not what a fresh clone 
 | `spring-projects/spring-framework` | `e10abffd4398bfd17280ced2a992d348c8f0de8a` | 2026-12-24 | 83 MB / 17 MB | 11,477 | 9,305 `.java`, 396 `.kt` |
 | `ktorio/ktor` | `9114b4f6d02a7ada26502525c3a144e9742e5e83` | 2026-12-24 | 82 MB / 23 MB | 3,333 | 2,495 `.kt`, 170 `.kts` |
 | `angular/angular` | `70ea353a47673476d46724308220a7db1747e77d` | 2026-12-23 | 149 MB / 59 MB | 11,817 | 6,294 `.ts`, 30 `.tsx`, 181 `.mts` |
+| `eslint/eslint` | `1f911d79da7333141dcb4cc2ab6cd57da2aa9a11` | 2026-12-26 | 30 MB / 7 MB | 2,378 | 1,492 `.js`, 27 `.cjs`/`.mjs` |
 | `prometheus/prometheus` | `c052a79dc7fd0f2df2219ffe336f510b0d149b72` | 2026-10-16 | 34 MB / 7 MB | 1,707 | 746 `.go`, 100 `.ts`, 148 `.tsx` |
 
 Licences are the `LICENSE` file in each clone (BSD-3-Clause, Apache-2.0, MIT; no copyleft).
-The six add about 0.8 GB on a `/home` that was 96% full, so clone them only where there is
+The six (before `eslint`) add about 0.8 GB on a `/home` that was 96% full, so clone them only where there is
 room (`df -h`); `scripts/clone-backtest-repos.sh <owner/repo>...` clones just the named repos.
 Licence SPDX ids were read from the GitHub API and the `LICENSE` files. Home Assistant is
 the timing-heavy one (21k `.py` files, one process per file); pass `--repos django/django`
 for a quick Python run. No new Rust repo was added: ripgrep, servo and deno already cover it.
+
+## Language presets, file caps and the disk guard
+
+`scripts/corpus-presets.json` is the one place that names which repos make up a language and how big
+each may get. `--lang L` on `scripts/rust-backtest.sh` (single check, `--time`) and
+`scripts/registry-diff-gate.sh` runs the preset; with `--repos` too, those repos must belong to it.
+
+| `--lang` | Repos |
+|---|---|
+| `go` | `kubernetes/kubernetes`, `prometheus/prometheus` |
+| `python` | `django/django`, `home-assistant/core` |
+| `java` | `apache/cassandra`, `spring-projects/spring-framework` |
+| `kotlin` | `ktorio/ktor`, `android/nowinandroid` |
+| `jvm` | the `java` and `kotlin` repos together |
+| `js` | `eslint/eslint` |
+| `ts` | `microsoft/vscode`, `angular/angular`, `denoland/deno` |
+| `rust` | `BurntSushi/ripgrep`, `servo/servo`, `denoland/deno` (the default with no flag) |
+
+Every non-Rust preset
+switches `duplicate-code-cross-file` off in its whole-registry runs and gates (`disable` in the JSON;
+the index is O(files^2) and cannot finish on repos this size) and gives each gate run 7,200 s
+(`timeout`; `angular/angular` did not finish a whole-registry gate in 2,400 s with the machine at a load
+average of 100). A preset's `noise_pct`, when present, is the measured spread `--time` uses as its noise
+floor instead of the Rust 15.8% (see `docs/backtesting.md`, "Timing budget").
+
+First gate runs (2026-12-26, `registry-diff-gate.sh --lang L --repos R`, the same release build as base
+and head, so an empty diff proves the pipeline and nothing more; load average 60 to 140 on 24 cores, so
+times are only indicative):
+
+| Preset | Repo | Result | Wall time, base / head |
+|---|---|---|---|
+| go | `prometheus/prometheus` | GATE PASS, 121 names | 968 s / 949 s |
+| python | `django/django` | GATE PASS, 2,067 findings in 15 checks | 438 s / 427 s |
+| java | `spring-projects/spring-framework` | GATE PASS | 1,125 s / 1,128 s |
+| kotlin | `ktorio/ktor` | GATE PASS | 497 s / 504 s |
+| js | `eslint/eslint` | GATE PASS, 1,893 findings in 16 checks (the snapshot skips `tests/` by the harness's directory exclusion: 1,166 of 2,378 tracked files) | 92 s / 92 s |
+| ts | `angular/angular` | GATE PASS, 15,416 findings in 43 checks | 2,772 s / 2,773 s (a first run at the 2,400 s timeout timed out) |
+
+The snapshot step never truncates a repo: each repo has a `max_tracked_files` (measured on 2026-12-26,
+plus 30%) and a snapshot of a repo over it fails with a message, so a clone that outgrew the numbers
+in this doc is noticed rather than silently sampled. `max_clone_mb` (measured size plus 50%) feeds
+`scripts/clone-backtest-repos.sh`, which now reads its repo list and sizes from the manifest and refuses, exit 3 with nothing cloned, when the
+missing repos plus a 20 GB reserve (`CLONE_RESERVE_MB`) do not fit in the free space of `CODE_ROOT`; it also warns when a fresh clone has more tracked files than the cap.
 
 ## Language-agnostic harness: `scripts/corpus-backtest.sh`
 

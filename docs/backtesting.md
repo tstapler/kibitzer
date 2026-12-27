@@ -176,6 +176,36 @@ recalibration on a quiet machine (`--time --noise`, then set `BT_NOISE_PCT`) tig
 toward the fixed budget. Each story records its timing line (per-build medians, total delta,
 per-check additions, pass/fail) in its PR and `docs/<name>-false-positives.md`.
 
+### Timing on the language presets (E0, T0.4d)
+
+`scripts/rust-backtest.sh --time --lang L` runs the presets of `docs/backtest-repos.md`. Every run now also
+records CPU seconds (user + system of the `kibitzer run` and its children, from the shell's `time`);
+`BT_TIME_METRIC=cpu` judges those instead of wall seconds, and `--noise` prints both spreads. Wall time is
+unusable for calibration on this shared machine: while the figures below were taken the load average was 60
+to 140 on 24 cores, and one build's three identical runs spread by 29% to 104% of wall time. CPU time of the
+same runs spread by 0.4% to 16.5%.
+
+Noise = (max - min) / median of 3 sequential baseline runs, release build `fcc1d13`, whole default registry
+except `duplicate-code-cross-file` (switched off by the preset), `scripts/corpus-config.json`, one repo per
+preset (the smallest that finishes), the five original presets run concurrently (the `js` row was measured later, alone, with 5 runs, so it is a quieter figure). The Rust precedent above ran the same
+way, so these are upper bounds on a quiet machine too, and one machine state each.
+
+| Preset (repo) | CPU runs (s) | CPU spread | Wall spread | Threshold, one check: max(5%, 2 x CPU spread) |
+|---|---|---|---|---|
+| go (`prometheus/prometheus`) | 241.7, 240.4, 235.0 | 2.79% | 56.14% | 5.58% |
+| python (`django/django`) | 102.5, 98.4, 98.8 | 4.15% | 28.88% | 8.30% |
+| java (`spring-projects/spring-framework`) | 321.9, 296.8, 282.6 | 13.24% | 104.42% | 26.48% |
+| kotlin (`ktorio/ktor`) | 113.4, 113.2, 112.9 | 0.44% | 35.18% | 5.00% |
+| js (`eslint/eslint`) | 42.3, 42.4, 41.9, 42.9, 39.3 (5 runs) | 8.51% | 37.50% | 17.02% |
+| ts (`angular/angular`) | 738.0, 624.9, 686.3 | 16.48% | 97.80% | 32.96% |
+
+`noise_cpu_pct` in `scripts/corpus-presets.json` holds the CPU figures (`jvm` takes the larger of java and
+kotlin) and `--time --lang L` with `BT_TIME_METRIC=cpu` uses them for both thresholds. `noise_pct` (wall)
+is deliberately left unset, so a wall-time `--lang` run keeps the Rust 15.8% floor until someone measures
+it on a quiet machine. The Java spread is the least trustworthy: its three runs fell from 322 s to 283 s as
+the load dropped, so part of it is contention rather than the checkers; re-measure it on a quiet machine
+before trusting a threshold tighter than 26%.
+
 **Unit benchmark, `RustProdContext` on a servo-sized file** (`rust_syntax::tests::
 rust_prod_context_should_Finish_When_ServoSizedFile`, Task 1.2c's precondition): a generated
 300,000-byte file (servo's largest `.rs` is 294,558 bytes) with 90,769 nodes, `is_production`
