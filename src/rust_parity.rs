@@ -569,6 +569,28 @@ pub fn mapping_line(table: Table, r: &ParityRow) -> String {
     format!("| `{}` | {} | {} |", r.name, rust, on)
 }
 
+/// The shared N/A-reason quality bar (non-empty, at most 200 chars, no placeholder, capitalised);
+/// the language parity guard reuses it.
+#[cfg(test)]
+pub(crate) fn reason_quality_errors(subject: &str, reason: &str) -> Vec<String> {
+    if reason.trim().is_empty() {
+        return vec![format!("`{subject}`: NotApplicable reason is empty")];
+    }
+    let quality =
+        |ok: bool, what: &str| (!ok).then(|| format!("`{subject}`: N/A reason {what}: {reason:?}"));
+    let mut errors = Vec::new();
+    errors.extend(quality(reason.len() <= 200, "exceeds 200 characters"));
+    errors.extend(quality(
+        !reason.contains("TODO") && !reason.contains("#TBD"),
+        "contains a placeholder",
+    ));
+    errors.extend(quality(
+        reason.chars().next().is_some_and(char::is_uppercase),
+        "does not start with a capital letter",
+    ));
+    errors
+}
+
 #[cfg(test)]
 mod fixtures;
 #[cfg(test)]

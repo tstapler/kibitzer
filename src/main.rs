@@ -59,6 +59,8 @@ mod isp_fat_interface;
 mod isp_fat_interface_rust;
 mod jaccard;
 mod language_caps;
+#[allow(dead_code)] // consumed at runtime from Story 0.3e
+mod language_parity;
 mod language_profile;
 mod lsp;
 mod markdown_text;
