@@ -594,6 +594,234 @@ class RealBinaryLanguageTests(unittest.TestCase):
                     self.assertEqual(self.verdict(lang, rule), "miss", f"{lang} {rule}")
 
 
+JS = inject.LANGS["javascript"]
+JAVA = inject.LANGS["java"]
+KT = inject.LANGS["kotlin"]
+CFAMILY = inject.cfamily
+JS_SRC = ("export function top(a, b) {\n  return a + b;\n}\n\nconst arrow = (x) => {\n  return x;\n};\n\n"
+          "class K {\n  static async s(t) {\n    if (t) {\n      return t;\n    }\n    return 1;\n  }\n\n  get g() {\n    return 2;\n  }\n}\n")
+JAVA_SRC = ("package p;\n\nimport java.util.List;\n\npublic class K<T> {\n    public static <U> List<U> top(List<U> a, int b) throws Exception {\n"
+            "        return a;\n    }\n\n    private void m(int v) {\n        if (v > 0) {\n            return;\n        } else if (v < 0) {\n"
+            "            return;\n        }\n        synchronized (this) {\n            v++;\n        }\n    }\n\n"
+            "    abstract void absent(int v);\n\n    K(int v) {\n        v++;\n    }\n}\n")
+KT_SRC = ("package p\n\nclass K {\n    private fun m(v: Int): Int {\n        if (v > 0) {\n            return v\n        }\n        return 2\n    }\n\n"
+          "    fun <T> g(t: T): T = t\n\n    suspend fun cb(f: (Int) -> Unit) {\n        f(1)\n    }\n}\n\n"
+          "fun top(a: Int, b: String = \"x\"): Int {\n    return a\n}\n")
+CFAMILY_TOOLS = {"javascript": "node", "java": "javac", "kotlin": "kotlinc"}
+
+
+class CFamilyTests(unittest.TestCase):
+    def names(self, lang, src):
+        return [src.splitlines()[f[0]].strip() for f in lang.discover(src)]
+
+    def test_javascript_finds_functions_and_methods_but_not_arrows_or_getters(self):
+        self.assertEqual(self.names(JS, JS_SRC), ["export function top(a, b) {", "static async s(t) {"])
+
+    def test_java_finds_methods_but_not_control_flow_constructors_or_abstract_methods(self):
+        self.assertEqual(self.names(JAVA, JAVA_SRC), [
+            "public static <U> List<U> top(List<U> a, int b) throws Exception {", "private void m(int v) {"])
+
+    def test_kotlin_finds_block_bodied_funs_but_not_expression_bodies_or_function_typed_params(self):
+        self.assertEqual(self.names(KT, KT_SRC), ["private fun m(v: Int): Int {", "fun top(a: Int, b: String = \"x\"): Int {"])
+
+    def test_body_indent_and_index_come_from_the_first_body_line(self):
+        fn = JAVA.discover(JAVA_SRC)[0]
+        self.assertEqual((fn[4], fn[5]), ("        ", 6))
+
+    def test_pathological_headers_do_not_blow_up_discovery(self):
+        import time
+        cases = [(KT, "fun f(a: Int)" + " " * 3000 + ":" + " " * 3000 + "x"),
+                 (JAVA, "    " + "public " * 3000 + "int f(int a)" + " " * 3000 + "x"),
+                 (KT, "fun f(a: Int)" + " " * 190 + ":" + " " * 190 + "x"),
+                 (JAVA, "    " + "public " * 50 + "int f(int a)" + " " * 50 + "x")]
+        for lang, line in cases:
+            start = time.monotonic()
+            lang.discover(line + "\n")
+            self.assertLess(time.monotonic() - start, 0.5)
+
+    def test_kotlin_return_type_tail_is_still_captured(self):
+        src = "class K {\n    fun f(a: Int)  :  List<Int>  {\n        return x\n    }\n}\n"
+        self.assertEqual([fn[3] for fn in KT.discover(src)], [":  List<Int>"])
+
+    def test_java_constructors_are_not_functions_to_mutate(self):
+        src = "class K {\n    public K(int a) {\n        b();\n    }\n    public int f(int a) {\n        return a;\n    }\n}\n"
+        self.assertEqual([fn[0] for fn in JAVA.discover(src)], [4])
+
+    def test_a_finding_on_an_annotation_line_counts_as_inside_the_annotated_function(self):
+        src = "class K {\n    @Override\n    @SuppressWarnings(\"x\")\n    public int f(int a) {\n        return a;\n    }\n}\n"
+        fn = JAVA.discover(src)[0]
+        self.assertEqual((fn[0], fn[6]), (3, 1))
+        script = ('grep -q extra7 code.java && { echo "code.java:2: [long-parameter-list] m"; exit 1; }\nexit 0\n')
+        patched = type("L", (), dict(vars(JAVA)))
+        patched.normalise = lambda source: source
+        with tempfile.TemporaryDirectory() as tmp:
+            verdict = inject.run_trial(fake_binary(tmp, script), "long-parameter-list", JAVA.mutations["long-parameter-list"],
+                                       src, random.Random(1), tmp, patched)[0]
+        self.assertEqual(verdict, "hit")
+
+    def test_pending_rules_are_in_the_catalog_but_not_in_the_default_rules(self):
+        for lang in (JS, JAVA, KT):
+            self.assertIn("consolidate-conditional", lang.mutations)
+            self.assertIn("control-remove-control-flag", lang.mutations)
+            self.assertEqual(set(lang.mutations) - set(lang.default_rules), set(CFAMILY.PENDING), lang.name)
+            self.assertEqual(set(lang.pending), set(CFAMILY.PENDING))
+        self.assertNotIn("flag-argument", JS.mutations)       # a no-op on plain JavaScript
+        self.assertNotIn("control-flag-argument", JS.mutations)
+
+    def test_mutation_strengths_are_pinned(self):
+        for lang, src in ((JS, JS_SRC), (JAVA, JAVA_SRC), (KT, KT_SRC)):
+            fn = lang.discover(src)[0]
+            apply = lambda n: lang.mutations[n](src.splitlines(), fn)
+            self.assertIn("extra7", apply("long-parameter-list"), lang.name)
+            self.assertEqual(apply("deep-nesting").count("if (true) {"), 6, lang.name)
+            self.assertEqual(apply("control-deep-nesting").count("if (true) {"), 3, lang.name)
+            self.assertEqual(apply("replace-magic-literal").count("31536000"), 3, lang.name)
+            self.assertEqual(apply("control-replace-magic-literal").count("31536000"), 2, lang.name)
+            self.assertGreaterEqual(apply("long-function").count("kibitzerSink("), 120, lang.name)
+            self.assertEqual(apply("consolidate-conditional").count("return"), src.count("return") + 3, lang.name)
+            self.assertEqual(apply("control-consolidate-conditional").count("return"), src.count("return") + 2, lang.name)
+            self.assertIn("while (!done)", apply("remove-control-flag"), lang.name)
+            self.assertIn("kibitzerSink(done", apply("control-remove-control-flag"), lang.name)
+        self.assertIn("boolean verbose", JAVA.mutations["flag-argument"](JAVA_SRC.splitlines(), JAVA.discover(JAVA_SRC)[0]))
+        self.assertIn("verbose: Boolean = false", KT.mutations["flag-argument"](KT_SRC.splitlines(), KT.discover(KT_SRC)[0]))
+
+    def test_the_parameter_and_length_controls_stop_at_the_threshold(self):
+        src = "class K {\n    int h(int a, List<String> b) {\n        return a;\n    }\n}\n"
+        fn = JAVA.discover(src)[0]
+        out = JAVA.mutations["control-long-parameter-list"](src.splitlines(), fn)
+        self.assertEqual(inject_langs._param_count(out.splitlines()[1].split("(", 1)[1].rsplit(")", 1)[0]), 5)
+        self.assertEqual(len(JAVA.mutations["control-long-function"](src.splitlines(), fn).splitlines()), len(src.splitlines()) + 40 - 3)
+
+    def test_a_clashing_parameter_name_is_not_mutated(self):
+        src = "class K {\n    int h(boolean verbose) {\n        return 1;\n    }\n}\n"
+        fn = JAVA.discover(src)[0]
+        for rule in ("flag-argument", "control-flag-argument"):
+            self.assertIsNone(JAVA.mutations[rule](src.splitlines(), fn), rule)
+
+    def test_candidates_exclude_tests_generated_files_and_other_extensions(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for rel in ("src/Main.java", "src/FooTest.java", "src/test/Helper.java", "src/GenIT.java", "src/Gen.java.txt",
+                        "src/main/kotlin/Main.kt", "src/commonTest/kotlin/X.kt", "src/UtilTests.kt", "lib/a.js", "lib/a.min.js",
+                        "lib/a.test.js", "lib/__tests__/b.js", "lib/c.jsx"):
+                (root / rel).parent.mkdir(parents=True, exist_ok=True)
+                (root / rel).write_text("// plain\n" + "x\n" * 40)
+            (root / "lib/gen.js").write_text("// Code generated by x. DO NOT EDIT\n" + "x\n" * 40)
+            for lang, expect in ((JAVA, ["Main.java"]), (KT, ["Main.kt"]), (JS, ["a.js"])):
+                got = sorted(Path(p).name for p in inject.candidate_files(root, random.Random(1), 20, lang))
+                self.assertEqual(got, expect, lang.name)
+
+    def test_a_broken_tool_is_an_error_not_valid_source(self):
+        orig = CFAMILY.subprocess.run
+        for lang, tool in CFAMILY_TOOLS.items():
+            if shutil.which(tool) is None:
+                continue
+            CFAMILY.subprocess.run = lambda *a, **k: type("D", (), dict(returncode=137, stdout="", stderr="killed"))
+            try:
+                with self.assertRaises(RuntimeError, msg=lang):
+                    inject.LANGS[lang].normalise("x\n")
+            finally:
+                CFAMILY.subprocess.run = orig
+
+    def test_a_missing_tool_is_an_error(self):
+        orig = CFAMILY.shutil.which
+        CFAMILY.shutil.which = lambda name: None
+        try:
+            for lang in (JS, JAVA, KT):
+                with self.assertRaises(RuntimeError, msg=lang.name):
+                    lang.normalise("x\n")
+        finally:
+            CFAMILY.shutil.which = orig
+
+    @unittest.skipIf(shutil.which("node") is None, "node not installed")
+    def test_every_javascript_mutation_parses_and_a_syntax_error_is_rejected(self):
+        for name, mutate in JS.mutations.items():
+            for fn in JS.discover(JS_SRC):
+                self.assertIsNotNone(JS.normalise(mutate(JS_SRC.splitlines(), fn)), f"{name} on {fn[0]}")
+        self.assertIsNone(JS.normalise("function f( {\n"))
+
+    @unittest.skipIf(shutil.which("javac") is None, "javac not installed")
+    def test_every_java_mutation_parses_and_a_syntax_error_is_rejected(self):
+        for name, mutate in JAVA.mutations.items():
+            for fn in JAVA.discover(JAVA_SRC):
+                self.assertIsNotNone(JAVA.normalise(mutate(JAVA_SRC.splitlines(), fn)), f"{name} on {fn[0]}")
+        self.assertIsNone(JAVA.normalise("class A { void f( { } }\n"))
+        self.assertIsNotNone(JAVA.normalise("class A { int f() { return missing(); } }\n"), "a semantic error is not a syntax error")
+
+    @unittest.skipIf(shutil.which("kotlinc") is None, "kotlinc not installed")
+    def test_kotlin_mutations_parse_and_a_syntax_error_is_rejected(self):
+        fn = KT.discover(KT_SRC)[0]
+        for name in ("long-parameter-list", "flag-argument", "deep-nesting", "consolidate-conditional", "remove-control-flag"):
+            self.assertIsNotNone(KT.normalise(KT.mutations[name](KT_SRC.splitlines(), fn)), name)
+        self.assertIsNone(KT.normalise("fun f(a: Int): Int {\n    return g(\n}\n"))
+        self.assertIsNotNone(KT.normalise("fun f(): Int {\n    return missing()\n}\n"), "a semantic error is not a syntax error")
+
+    def test_a_trial_writes_the_language_extension_and_uses_its_checker(self):
+        for lang, src in ((JS, JS_SRC), (JAVA, JAVA_SRC), (KT, KT_SRC)):
+            script = (f'[ "$3" = {lang.checker} ] || exit 3\nn=$(grep -n extra7 code{lang.ext} | head -1 | cut -d: -f1)\n'
+                      f'[ -n "$n" ] && {{ echo "code{lang.ext}:$n: [long-parameter-list] m"; exit 1; }}\nexit 0\n')
+            patched = type("L", (), dict(vars(lang)))
+            patched.normalise = lambda source: source
+            with tempfile.TemporaryDirectory() as tmp:
+                verdict = inject.run_trial(fake_binary(tmp, script), "long-parameter-list",
+                                           lang.mutations["long-parameter-list"], src, random.Random(1), tmp, patched)[0]
+            self.assertEqual(verdict, "hit", lang.name)
+
+    @unittest.skipIf(shutil.which("node") is None, "node not installed")
+    def test_a_javascript_run_skips_the_pending_rules_unless_asked(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "repo"
+            repo.mkdir()
+            (repo / "ok.js").write_text("export function f(a) {\n  return a;\n}\n" + "// pad\n" * 30)
+            out_json = Path(tmp) / "o.json"
+            rc, _, _ = run_main("run", "--lang", "javascript", "--repos", str(repo), "--bin", fake_binary(tmp, "exit 0\n"),
+                                "--json", str(out_json))
+            default = set(json.loads(out_json.read_text())["rules"])
+            rc2, _, _ = run_main("run", "--lang", "javascript", "--repos", str(repo), "--bin", fake_binary(tmp, "exit 0\n"),
+                                 "--rules", "consolidate-conditional", "--json", str(out_json))
+            asked = set(json.loads(out_json.read_text())["rules"])
+        self.assertEqual(default, set(JS.default_rules))
+        self.assertEqual(asked, {"consolidate-conditional"})
+        self.assertEqual((rc, rc2), (0, 0))
+
+    def test_a_missing_tool_refuses_the_run(self):
+        original = inject.shutil.which
+        inject.shutil.which = lambda name: None if name == "kotlinc" else original(name)
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                rc, _, err = run_main("run", "--lang", "kotlin", "--repos", tmp, "--bin", fake_binary(tmp, "exit 0\n"))
+        finally:
+            inject.shutil.which = original
+        self.assertIn("kotlinc", str(rc) + err)
+
+
+@unittest.skipUnless(REAL, "needs a kibitzer binary (KIBITZER_BIN)")
+class RealBinaryCFamilyTests(unittest.TestCase):
+    """Pins that each JavaScript/Java/Kotlin mutation triggers its rule and each near miss does not."""
+    SAMPLES = {"javascript": "export function f(a) {\n  return a;\n}\n",
+               "java": "class A {\n    int f(int a) {\n        return a;\n    }\n}\n",
+               "kotlin": "fun f(a: Int): Int {\n    return a\n}\n"}
+
+    def verdict(self, lang, rule):
+        L = inject.LANGS[lang]
+        patched = type("L", (), dict(vars(L)))
+        patched.normalise = lambda source: source   # the parse tools are covered by CFamilyTests; kotlinc is slow
+        with tempfile.TemporaryDirectory() as tmp:
+            return inject.run_trial(REAL, rule, L.mutations[rule], self.SAMPLES[lang], random.Random(1), tmp, patched)[0]
+
+    def test_mutations_hit_and_their_near_misses_miss(self):
+        for lang in self.SAMPLES:
+            for rule in inject.LANGS[lang].default_rules:
+                expected = "hit" if not (rule == "noop" or rule.startswith("control-")) else "miss"
+                self.assertEqual(self.verdict(lang, rule), expected, f"{lang} {rule}")
+
+    def test_the_pending_rules_are_not_implemented_yet_outside_go(self):
+        # When T1.5 lands a language's rule this fails: move the rule out of PENDING and drop it here.
+        for lang in self.SAMPLES:
+            for rule in ("consolidate-conditional", "remove-control-flag"):
+                self.assertEqual(self.verdict(lang, rule), "miss", f"{lang} {rule}")
+
+
 @unittest.skipIf(shutil.which("gofmt") is None, "gofmt not installed")
 class RunTests(unittest.TestCase):
     def run_cli(self, script, *extra, rules="long-parameter-list"):
