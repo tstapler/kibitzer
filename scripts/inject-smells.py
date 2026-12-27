@@ -35,6 +35,9 @@ _spec.loader.exec_module(recall)
 _lspec = importlib.util.spec_from_file_location("inject_langs", Path(__file__).with_name("inject-langs.py"))
 langs = importlib.util.module_from_spec(_lspec)
 _lspec.loader.exec_module(langs)
+_cspec = importlib.util.spec_from_file_location("inject_langs_cfamily", Path(__file__).with_name("inject-langs-cfamily.py"))
+cfamily = importlib.util.module_from_spec(_cspec)
+_cspec.loader.exec_module(cfamily)
 
 SYNTAX_RULES = "syntax-rules"
 # Params may not contain parentheses: a func-typed parameter would be cut at its first `)`.
@@ -214,8 +217,8 @@ GO = SimpleNamespace(
     name="go", ext=".go", checker=SYNTAX_RULES, discover=lambda source: top_level_funcs(source.splitlines()), normalise=gofmt, mutations=MUTATIONS,
     # The checker skips generated files for several rules, so they would only add false misses.
     is_candidate=lambda path, text: not GENERATED_RE.search(text), skip_dirs=SKIP_DIRS)
-LANGS = {"go": GO, **langs.LANGS}
-TITLES = {"go": "Go", "python": "Python", "typescript": "TypeScript"}
+LANGS = {"go": GO, **langs.LANGS, **cfamily.LANGS}
+TITLES = {"go": "Go", "python": "Python", "typescript": "TypeScript", "javascript": "JavaScript", "java": "Java", "kotlin": "Kotlin"}
 
 
 def findings(binary, source, scratch, checker=SYNTAX_RULES, ext=".go"):
@@ -300,7 +303,8 @@ def run_trial(binary, rule, mutate, original, rng, scratch, lang=GO):
         if marker:
             marked = on_marked_lines(after, formatted, marker)
             return (HIT if any(f[1] == target for f in marked) else MISS), ""
-        return judge(target, before, after, (fn[0] + 1, fn[1] + 1), (fn[0] + 1, fn[1] + 1 + grown)), ""
+        lo = (fn[6] if len(fn) > 6 else fn[0]) + 1   # a finding on an annotated function sits on its first annotation
+        return judge(target, before, after, (lo, fn[1] + 1), (lo, fn[1] + 1 + grown)), ""
     return SKIP, "no applicable function"
 
 
@@ -354,14 +358,14 @@ def print_report(report):
 def resolve_inputs(args):
     binary = shutil.which(args.bin) or args.bin
     lang = LANGS[args.lang]
-    needs = {"go": "gofmt", "typescript": "tsc"}.get(lang.name)
+    needs = {"go": "gofmt", "typescript": "tsc"}.get(lang.name) or getattr(lang, "needs", None)
     if not Path(binary).exists() or (needs and shutil.which(needs) is None):
         sys.exit(f"need a kibitzer binary{f' and {needs} on PATH' if needs else ''}")
     repos = [Path(r).expanduser() for r in args.repos]
     missing = [str(r) for r in repos if not r.is_dir()]
     if missing:
         sys.exit(f"repo path not found: {', '.join(missing)}")
-    rules = list(dict.fromkeys(args.rules.split(","))) if args.rules else list(lang.mutations)
+    rules = list(dict.fromkeys(args.rules.split(","))) if args.rules else list(getattr(lang, "default_rules", lang.mutations))
     unknown = [r for r in rules if r not in lang.mutations]
     if unknown:
         sys.exit(f"unknown mutation(s): {', '.join(unknown)}")
@@ -398,7 +402,8 @@ def main(argv=None):
     run.add_argument("--per-repo", type=int, default=40)
     run.add_argument("--seed", type=int, default=1)
     run.add_argument("--bin", default="kibitzer")
-    run.add_argument("--rules", help="comma-separated subset (default: all, including noop)")
+    run.add_argument("--rules", help="comma-separated subset (default: every mutation of the language except those a "
+                                     "checker does not implement yet, which are marked pending; include noop)")
     run.add_argument("--json")
     run.set_defaults(func=cmd_run)
     args = ap.parse_args(argv)
