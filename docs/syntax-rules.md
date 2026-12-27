@@ -344,6 +344,43 @@ is a cause the labelers' reasons clustered on; the `precision_exemptions` flag g
   (`0o755`, `0644`). The message exemption is the broadest: a repeated `errors.New("not found")` that really
   wants a sentinel error is no longer reported.
 
+Third round, from the s11 re-measure (`testdata/ppv/remeasure-s11/`, labelers E and F; 186 findings both labelers
+judged not actionable). Each item is a structural class the labels clustered on; all are gated by
+`precision_exemptions` and none changes a threshold.
+
+- **`consolidate-conditional`**: a run of same-value guard returns is not reported when more than one statement
+  (or any non-`return` statement) follows it, or when it sits in an equality function (`Equal`, `Equivalent`).
+  A guard ladder ahead of real work is the guard-clause style `deep-nesting` recommends; a run that ends the
+  block (`if a { return true }; if b { return true }; return false`) still folds into one return and still
+  fires. 26 of 33 both-no findings, 4 of 4 both-yes kept.
+- **`decompose-conditional`**: a flat single-operator chain whose terms are each a comparison or one predicate
+  call that takes arguments (`strings.Contains(s, "x")`, `reflect.DeepEqual(a, b)`) is exempt: a comparison
+  written as a call. No-argument method calls (`a.Ok()`, the `create_table.go` shape labeled true positive) and
+  nested calls still count. 9 of 20 both-no, 10 of 10 both-yes kept.
+- **`flag-argument`**: a flag read exactly once in the body (the one branch) gates a block rather than selecting
+  a mode, so it is not reported. 25 of 35 both-no; both both-yes findings read the flag more than once, kept.
+- **`long-function`**: a body at least three quarters of which is one `switch`/`select` with four or more cases
+  (wire codec, option parser) is a dispatch table, where Extract Function only relocates cases. 2 of 22 both-no.
+- **`long-parameter-list`**: a `New*`/`new*` function with at most two scalar parameters wires collaborators;
+  its signature is the dependency list. 4 of 21 both-no.
+- **`replace-magic-literal`**: numeric literals in Go test code are fixtures (ports, timestamps, table values) and
+  are not reported, as test strings already were (`skip_tests: false` restores them). 14 of 26 both-no.
+
+Not addressed, with reason: `deep-nesting` (19 both-no, all exactly 5 levels; no structural class beyond the
+threshold itself) and `extract-variable` (10 both-no: builder/constructor DSL nesting and short commented
+one-liners at exactly the threshold; a call-only-nesting exemption was not built). `long-function` barely over
+40 lines (6) and interface-fixed signatures in `long-parameter-list` (3, needs type information) also remain.
+
+Backtest (`kibitzer run` per repo, all eight rules enabled via `enable_rules`; `kubernetes`, `consul`, `nomad`,
+`vault`, `terraform`, `prometheus`, `etcd`, `helm` at the s11 commits; baseline = `origin/master` `97b9ff7`, both
+builds with the 20-line per-file summary cap lifted so findings cannot shift into view): 20,408 -> 17,755
+findings, 0 added. Per rule: `consolidate-conditional` 154 -> 67, `decompose-conditional` 54 -> 41,
+`flag-argument` 1,511 -> 464, `long-function` 11,975 -> 11,717, `long-parameter-list` 645 -> 546,
+`replace-magic-literal` 4,017 -> 2,868, `deep-nesting` 2,024 and `extract-variable` 28 unchanged.
+In-sample effect on the labeled s11 findings (joined by file:line:rule): 80 of 186 both-no findings removed,
+0 of 55 both-yes removed (3 disputed removed). In-sample: not promotion evidence. Promotion still needs a fresh
+independent re-measure.
+
 Remaining after these, with no cause the checker can see: `flag-argument` (0 of 40 useful to either labeler on
 non-test code: the flag chooses a small internal path or mirrors an interface), linear production bodies in
 `long-function`, `UnmarshalJSON` and select-loop nesting in `deep-nesting`, builder-DSL nesting in
