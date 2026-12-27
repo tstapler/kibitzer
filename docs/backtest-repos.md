@@ -19,7 +19,7 @@ into `~/code/github.com/<owner>/<repo>` per the repo-placement convention in
 | `servo/servo`            | Rust             | Large browser-engine Rust codebase, heavy real-world generics/trait use. |
 | `BurntSushi/ripgrep`     | Rust             | Small, famously clean, idiomatic Rust codebase — a useful low-noise counterpoint to `servo`'s size. |
 | `denoland/deno`          | Rust + TypeScript | Covers both a large Rust codebase and its own TS standard library/runtime code in one repo. |
-| `eslint/eslint`          | JavaScript       | The corpus's JavaScript-only repo (owner pick, T0.4e, 2026-12-26): pure JS with JSDoc, 1,521 `.js` (478 non-test), MIT; `syntax-rules-javascript` scans 1,468 files with no errors or timeouts. Over `webpack/webpack` (19k `.js`, mostly test fixtures) and `mrdoob/three.js` (563 MB tree). Rejected: `nodejs/node` (licence reported as NOASSERTION, 1.7 GB), `facebook/react` (Flow annotations). |
+| `eslint/eslint`          | JavaScript       | The corpus's JavaScript-only repo (owner pick, T0.4e, 2026-12-26): pure JS with JSDoc, 1,492 tracked `.js` (475 outside `tests/`; 1,519 with `.cjs`/`.mjs`), MIT; `syntax-rules-javascript` scans 1,468 files with no errors or timeouts. Over `webpack/webpack` (19k `.js`, mostly test fixtures) and `mrdoob/three.js` (563 MB tree). Rejected: `nodejs/node` (licence reported as NOASSERTION, 1.7 GB), `facebook/react` (Flow annotations). |
 | `microsoft/vscode`       | TypeScript       | Canonical large-scale, well-regarded TypeScript application codebase — the JS/TS pick requested 2026-09-07. |
 | `prometheus/prometheus`  | Go (+ TS/React UI) | Second Go repo: a different domain (monitoring server, TSDB, PromQL parser) and a leaner, single-module style than `kubernetes`; Apache-2.0. Added 2026-12-24. |
 | `django/django`          | Python           | Large, mature Python library with real modules, class hierarchies and a decade of review; BSD-3-Clause. Added 2026-12-24 (the corpus had no Python application). |
@@ -53,7 +53,7 @@ are what the numbers in this repo were measured against, not what a fresh clone 
 | `spring-projects/spring-framework` | `e10abffd4398bfd17280ced2a992d348c8f0de8a` | 2026-12-24 | 83 MB / 17 MB | 11,477 | 9,305 `.java`, 396 `.kt` |
 | `ktorio/ktor` | `9114b4f6d02a7ada26502525c3a144e9742e5e83` | 2026-12-24 | 82 MB / 23 MB | 3,333 | 2,495 `.kt`, 170 `.kts` |
 | `angular/angular` | `70ea353a47673476d46724308220a7db1747e77d` | 2026-12-23 | 149 MB / 59 MB | 11,817 | 6,294 `.ts`, 30 `.tsx`, 181 `.mts` |
-| `eslint/eslint` | `1f911d79da7333141dcb4cc2ab6cd57da2aa9a11` | 2026-12-26 | 30 MB / 7 MB | 2,378 | 1,521 `.js` |
+| `eslint/eslint` | `1f911d79da7333141dcb4cc2ab6cd57da2aa9a11` | 2026-12-26 | 30 MB / 7 MB | 2,378 | 1,492 `.js`, 27 `.cjs`/`.mjs` |
 | `prometheus/prometheus` | `c052a79dc7fd0f2df2219ffe336f510b0d149b72` | 2026-10-16 | 34 MB / 7 MB | 1,707 | 746 `.go`, 100 `.ts`, 148 `.tsx` |
 
 Licences are the `LICENSE` file in each clone (BSD-3-Clause, Apache-2.0, MIT; no copyleft).

@@ -19,7 +19,7 @@
 # repos only (duplicate-code-cross-file is O(files^2) and cannot finish on cassandra/vscode);
 # --extra-timeout (or BT_EXTRA_RUN_TIMEOUT) replaces BT_RUN_TIMEOUT for them.
 #
-# --lang L (go python java kotlin ts jvm rust) runs the preset from scripts/corpus-presets.json
+# --lang L (go python java kotlin ts js jvm rust) runs the preset from scripts/corpus-presets.json
 # instead of --repos (with --repos, a subset of it); a preset with `disable` switches those checks off for its repos exactly as
 # --extra-disable does (the cross-file duplicate index cannot finish on repos this large), unless
 # --extra-disable is given.

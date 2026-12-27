@@ -7,7 +7,7 @@
 #   scripts/rust-backtest.sh --time [--noise] [--runs N] [--checks a,b] [--base REV]
 #                                   [--head-bin PATH] [--repos a/b,c/d | --lang L]
 #
-# --lang L (go python java kotlin ts jvm rust) runs the preset in scripts/corpus-presets.json; with
+# --lang L (go python java kotlin ts js jvm rust) runs the preset in scripts/corpus-presets.json; with
 # --repos too, those repos must belong to the preset. The same file holds each repo's tracked-file
 # cap (a snapshot of a repo over its cap fails instead of being truncated), each preset's measured
 # noise floor, and `disable`: checks switched off in whole-registry runs and gates for that preset
