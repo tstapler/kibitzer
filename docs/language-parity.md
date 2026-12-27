@@ -4,7 +4,7 @@ Last verified: 2026-12-26
 
 Which check families serve each language besides Rust. This page is generated from `src/language_parity.rs` (run `cargo test language_parity::tests::bless_doc -- --ignored` to rewrite it); `cargo test language_parity` fails if it drifts from the table or if a registered check has no row. Rust has its own page, [rust-parity.md](rust-parity.md).
 
-Codes: `D` default on, `O` registered but off by default, `G` a port that is not built yet (tracked by the umbrella issue until Task T5.4), `E` an analogue that needs evidence before anyone builds it, `N` not applicable (reason below). `D` and `O` are derived from the check registry, not stored. Cells for the shared whole-repo checks (rows 24 to 43) come from the extractor capability table and are confirmed by a one-file fixture in a later task (T0.3g).
+Codes: `D` default on, `O` registered but off by default, `G` a port that is not built yet (tracked by the umbrella issue until Task T5.4), `E` an analogue that needs evidence before anyone builds it, `N` not applicable (reason below). `D` and `O` are derived from the check registry, not stored. Cells for the shared whole-repo checks (rows 24 to 43) come from the extractor capability table and are confirmed by a one-file fixture in a later task (T0.3g). `syntax-rules-go` is `D` at name level only: 8 of its 10 Go rules are opt-in through `enable_rules` (#299, #300, #309).
 
 ## Matrix
 
@@ -48,14 +48,14 @@ Codes: `D` default on, `O` registered but off by default, `G` a port that is not
 | 36 | `pull-up-method` | D | D | D | G | D | D |
 | 37 | `pull-up-constructor-body` | N | D | D | G | D | D |
 | 38 | `pull-up-field` | D | G | G | G | G | G |
-| 39 | `push-down-method` | D | D | D | G | G | G |
+| 39 | `push-down-method` | D | G | G | G | G | G |
 | 40 | `push-down-field` | D | G | G | G | G | G |
 | 41 | `remove-subclass` | D | D | D | G | G | G |
-| 42 | `collapse-hierarchy` | D | D | D | G | G | G |
+| 42 | `collapse-hierarchy` | D | G | G | G | G | G |
 | 43 | `unreferenced-private-symbol` | O | O | O | G | G | G |
 | 44 | `structural` | O | O | O | O | O | O |
 
-Totals over 44 families and 264 cells: D 74, O 36, G 107, E 28, N 19.
+Totals over 44 families and 264 cells: D 70, O 36, G 111, E 28, N 19.
 
 ## Registered names
 
@@ -99,10 +99,10 @@ Totals over 44 families and 264 cells: D 74, O 36, G 107, E 28, N 19.
 | `pull-up-method` | Go: `pull-up-method`; TypeScript: `pull-up-method`; JavaScript: `pull-up-method`; Java: `pull-up-method`; Kotlin: `pull-up-method` |
 | `pull-up-constructor-body` | TypeScript: `pull-up-constructor-body`; JavaScript: `pull-up-constructor-body`; Java: `pull-up-constructor-body`; Kotlin: `pull-up-constructor-body` |
 | `pull-up-field` | Go: `pull-up-field` |
-| `push-down-method` | Go: `push-down-method`; TypeScript: `push-down-method`; JavaScript: `push-down-method` |
+| `push-down-method` | Go: `push-down-method` |
 | `push-down-field` | Go: `push-down-field` |
 | `remove-subclass` | Go: `remove-subclass`; TypeScript: `remove-subclass`; JavaScript: `remove-subclass` |
-| `collapse-hierarchy` | Go: `collapse-hierarchy`; TypeScript: `collapse-hierarchy`; JavaScript: `collapse-hierarchy` |
+| `collapse-hierarchy` | Go: `collapse-hierarchy` |
 | `unreferenced-private-symbol` | Go: `unreferenced-private-symbol`; TypeScript: `unreferenced-private-symbol`; JavaScript: `unreferenced-private-symbol` |
 | `structural` | Go: `import-cycles`, `instability`, `layering`, `coupling`, `component-deps`, `dip-concrete-coupling`; TypeScript: `import-cycles`, `instability`, `layering`, `coupling`, `component-deps`, `dip-concrete-coupling`; JavaScript: `import-cycles`, `instability`, `layering`, `coupling`, `component-deps`, `dip-concrete-coupling`; Python: `import-cycles`, `instability`, `layering`, `coupling`, `component-deps`, `dip-concrete-coupling`; Java: `import-cycles`, `instability`, `layering`, `coupling`, `component-deps`, `dip-concrete-coupling`; Kotlin: `import-cycles`, `instability`, `layering`, `coupling`, `component-deps`, `dip-concrete-coupling` |
 
@@ -247,6 +247,8 @@ Totals over 44 families and 264 cells: D 74, O 36, G 107, E 28, N 19.
 | `pull-up-field` | Python | Planned: #298 |
 | `pull-up-field` | Java | Planned: #298 |
 | `pull-up-field` | Kotlin | Planned: #298 |
+| `push-down-method` | TypeScript | Planned: #298 (TS/JS class methods are never exported, so the model prunes them and the check never fires) |
+| `push-down-method` | JavaScript | Planned: #298 (TS/JS class methods are never exported, so the model prunes them and the check never fires) |
 | `push-down-method` | Python | Planned: #298 |
 | `push-down-method` | Java | Planned: #298 |
 | `push-down-method` | Kotlin | Planned: #298 |
@@ -258,6 +260,8 @@ Totals over 44 families and 264 cells: D 74, O 36, G 107, E 28, N 19.
 | `remove-subclass` | Python | Planned: #298 |
 | `remove-subclass` | Java | Planned: #298 |
 | `remove-subclass` | Kotlin | Planned: #298 |
+| `collapse-hierarchy` | TypeScript | Planned: #298 (TS/JS class methods are never exported, so the model prunes them and the check never fires) |
+| `collapse-hierarchy` | JavaScript | Planned: #298 (TS/JS class methods are never exported, so the model prunes them and the check never fires) |
 | `collapse-hierarchy` | Python | Planned: #298 |
 | `collapse-hierarchy` | Java | Planned: #298 |
 | `collapse-hierarchy` | Kotlin | Planned: #298 |

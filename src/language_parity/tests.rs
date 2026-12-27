@@ -11,9 +11,9 @@ use crate::config::{Check, default_checks};
 
 const DOC: &str = include_str!("../../docs/language-parity.md");
 
-/// Cell counts the plan's gap table (section 1.3) fixes: D, O, G, E, N.
+/// Cell counts of the plan's gap table (section 1.3) after the 2026-12-26 TS/JS fixture re-check: D, O, G, E, N.
 const EXPECTED_TOTALS: [(char, usize); 5] =
-    [('D', 74), ('O', 36), ('G', 107), ('E', 28), ('N', 19)];
+    [('D', 70), ('O', 36), ('G', 111), ('E', 28), ('N', 19)];
 
 fn exempt_names() -> BTreeSet<&'static str> {
     EXEMPT.iter().map(|e| e.name).collect()
@@ -279,7 +279,7 @@ fn prove_model(at: &str, column: Column, names: &[&str], needs: &[Cap]) -> Vec<S
     for language in column.languages() {
         let caps = LanguageCapabilities::for_language(*language);
         for need in needs {
-            if !need.holds(caps) {
+            if !need.holds(*language, caps) {
                 errors.push(format!("{at}: {need:?} is not emitted for {language:?}"));
             }
         }
@@ -533,9 +533,10 @@ fn lang_fixtures_should_Fail_When_NewCellHasNoFixtureOrFixtureIsSilent() {
 // ---- Rust guard exemption (T0.3h) ----------------------------------------------------------
 
 #[test]
-fn rust_guard_should_Exempt_When_NonRustPerFileNameIsCovered() {
-    assert!(exempts_rust_row("sentinel-return-typescript"));
-    assert!(exempts_rust_row("go-ignored-error"));
+fn rust_guard_should_NotExempt_When_NameIsRowedRustOrAgnostic() {
+    // Every non-Rust name registered today already has a Rust row, so none is exempt yet.
+    assert!(!exempts_rust_row("sentinel-return-typescript"));
+    assert!(!exempts_rust_row("go-ignored-error"));
     // Rust names, language-agnostic names and model checks keep their Rust rows.
     for name in [
         "sentinel-return-rust",
@@ -549,22 +550,119 @@ fn rust_guard_should_Exempt_When_NonRustPerFileNameIsCovered() {
 }
 
 #[test]
-fn rust_guard_should_NotExempt_When_NoRowCoversTheName() {
+fn rust_guard_should_NotExempt_When_NoRowCoversTheNameOrRustRowExists() {
+    let rows = [row_with("r", "inline-ignore")];
     assert!(!rust_row_exempt(
         "new-check-python",
         Some(Language::Python),
-        LANGUAGE_PARITY
+        LANGUAGE_PARITY,
+        &[]
     ));
     assert!(rust_row_exempt(
         "inline-ignore",
         Some(Language::Go),
-        &[row_with("r", "inline-ignore")]
+        &rows,
+        &[]
     ));
     assert!(!rust_row_exempt(
         "inline-ignore",
         Some(Language::Rust),
-        &[row_with("r", "inline-ignore")]
+        &rows,
+        &[]
     ));
+    assert!(!rust_row_exempt(
+        "inline-ignore",
+        Some(Language::Go),
+        &rows,
+        &["inline-ignore"]
+    ));
+}
+
+#[test]
+fn rust_rowed_should_EqualNonRustNamesWithARustRow_When_TablesCompared() {
+    let actual: BTreeSet<&str> = crate::rust_parity::all_rows()
+        .map(|(_, r)| r.name)
+        .filter(|n| {
+            matches!(
+                crate::checker::lookup(n).and_then(|c| c.language()),
+                Some(l) if l != Language::Rust
+            )
+        })
+        .collect();
+    let frozen: BTreeSet<&str> = RUST_ROWED.iter().copied().collect();
+    assert_eq!(
+        frozen, actual,
+        "RUST_ROWED must list exactly the non-Rust names with a Rust row"
+    );
+}
+
+// ---- capability lists for the shared hierarchy checks (fixture-verified 2026-12-26) ---------
+
+fn cell_needs(key: &str) -> &'static [Cap] {
+    let row = LANGUAGE_PARITY.iter().find(|r| r.key == key).expect(key);
+    match row.cell(Column::Go) {
+        LangParity::Supported {
+            via: Reach::Model { needs, .. },
+            ..
+        } => needs,
+        other => panic!("{key}: {other:?}"),
+    }
+}
+
+#[test]
+fn hierarchy_caps_should_RefuseCellsTheCheckCannotServe_When_LanguageFlipped() {
+    // remove-subclass reads `is_constant_return`, which needs the call graph (Java, Kotlin: never).
+    for column in [Column::Java, Column::Kotlin] {
+        assert!(
+            !prove_model(
+                "x",
+                column,
+                &["remove-subclass"],
+                cell_needs("remove-subclass")
+            )
+            .is_empty()
+        );
+    }
+    // push-down-method and collapse-hierarchy never fire on TS/JS (class methods are unexported);
+    // collapse-hierarchy also skips Java and Kotlin outright.
+    for key in ["push-down-method", "collapse-hierarchy"] {
+        for column in [
+            Column::TypeScript,
+            Column::JavaScript,
+            Column::Java,
+            Column::Kotlin,
+        ] {
+            assert!(
+                !prove_model("x", column, &[key], cell_needs(key)).is_empty(),
+                "{key} {column:?}"
+            );
+        }
+        assert!(
+            prove_model("x", Column::Go, &[key], cell_needs(key)).is_empty(),
+            "{key}"
+        );
+    }
+    assert!(
+        prove_model(
+            "x",
+            Column::TypeScript,
+            &["remove-subclass"],
+            cell_needs("remove-subclass")
+        )
+        .is_empty()
+    );
+}
+
+#[test]
+fn gap_notes_should_AnnotateOnlyPlannedCells_When_TableRendered() {
+    for (key, column, note) in GAP_NOTES {
+        let row = LANGUAGE_PARITY.iter().find(|r| r.key == *key).expect(key);
+        assert!(
+            matches!(row.cell(*column), LangParity::Planned(_)),
+            "{key} {column:?}"
+        );
+        assert!(DOC.contains(note), "{note}");
+    }
 }
 
 // ---- generated doc ---------------------------------------------------------------------------

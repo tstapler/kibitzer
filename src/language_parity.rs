@@ -17,8 +17,8 @@ use crate::language_caps::LanguageCapabilities;
 
 mod exempt;
 mod table;
-pub use exempt::EXEMPT;
-pub use table::LANGUAGE_PARITY;
+pub use exempt::{EXEMPT, RUST_ROWED};
+pub use table::{GAP_NOTES, LANGUAGE_PARITY};
 
 /// Bumped on every change to the table; `docs/language-parity.md` is generated from it.
 pub const TABLE_LAST_VERIFIED: &str = "2026-12-26";
@@ -98,11 +98,16 @@ pub enum Cap {
     CallGraph,
     TypeRelations,
     ImportGraph,
+    /// Methods survive the model's exported-only prune. Not an extractor flag: TS/JS class
+    /// methods are never `exported` (`js_ts_is_exported` needs an `export_statement` parent), so
+    /// `push-down-method` and `collapse-hierarchy` never see them (one-file fixtures, 2026-12-26).
+    ExportedMethods,
 }
 
 impl Cap {
-    pub fn holds(self, caps: LanguageCapabilities) -> bool {
+    pub fn holds(self, language: Language, caps: LanguageCapabilities) -> bool {
         match self {
+            Cap::ExportedMethods => language == Language::Go,
             Cap::Symbols => caps.symbols,
             Cap::Params => caps.params,
             Cap::StructFieldTypes => caps.struct_field_types,
@@ -327,11 +332,19 @@ pub fn cell_code(
 /// Rust guard need not carry a `Not applicable for Rust` row for it (Task T0.3h).
 pub fn exempts_rust_row(name: &str) -> bool {
     let language = crate::checker::lookup(name).and_then(|c| c.language());
-    rust_row_exempt(name, language, LANGUAGE_PARITY)
+    rust_row_exempt(name, language, LANGUAGE_PARITY, RUST_ROWED)
 }
 
-pub(crate) fn rust_row_exempt(name: &str, language: Option<Language>, rows: &[FamilyRow]) -> bool {
-    matches!(language, Some(l) if l != Language::Rust)
+/// `rowed` names keep their Rust row: an alias row such as `go-error-context` is what tells a
+/// Rust user which check serves them, so deleting it must still fail the Rust guard.
+pub(crate) fn rust_row_exempt(
+    name: &str,
+    language: Option<Language>,
+    rows: &[FamilyRow],
+    rowed: &[&str],
+) -> bool {
+    !rowed.contains(&name)
+        && matches!(language, Some(l) if l != Language::Rust)
         && rows.iter().any(|r| {
             r.cells.iter().any(|c| match c {
                 LangParity::Supported { via, .. } => via.names().contains(&name),
@@ -401,10 +414,20 @@ pub fn names_line(rows: &[FamilyRow], index: usize) -> String {
     format!("| `{}` | {} |", row.key, per_column.join("; "))
 }
 
+pub fn gap_note(key: &str, column: Column) -> Option<&'static str> {
+    GAP_NOTES
+        .iter()
+        .find(|(k, c, _)| *k == key && *c == column)
+        .map(|(_, _, note)| *note)
+}
+
 pub fn gap_line(row: &FamilyRow, column: Column) -> Option<String> {
     let detail = match row.cell(column) {
         LangParity::NotApplicable(reason) => format!("Not applicable: {reason}"),
-        LangParity::Planned(issue) => format!("Planned: {issue}"),
+        LangParity::Planned(issue) => match gap_note(row.key, column) {
+            Some(note) => format!("Planned: {issue} ({note})"),
+            None => format!("Planned: {issue}"),
+        },
         LangParity::EvidenceGate { gate, .. } => format!("Evidence gate: {gate}"),
         LangParity::Supported { .. } => return None,
     };
@@ -432,7 +455,8 @@ pub fn render_doc(rows: &[FamilyRow], defaults: &[Check]) -> String {
          before anyone builds it, `N` not applicable (reason below). `D` and `O` are derived from \
          the check registry, not stored. Cells for the shared whole-repo checks (rows 24 to 43) \
          come from the extractor capability table and are confirmed by a one-file fixture in a \
-         later task (T0.3g).\n\n",
+         later task (T0.3g). `syntax-rules-go` is `D` at name level only: 8 of its 10 Go rules are \
+         opt-in through `enable_rules` (#299, #300, #309).\n\n",
     );
     out.push_str("## Matrix\n\n");
     out.push_str("| # | Family | Go | TypeScript | JavaScript | Python | Java | Kotlin |\n");

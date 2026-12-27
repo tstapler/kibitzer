@@ -402,6 +402,33 @@ fn default_parity_should_Fail_When_RowNotInDefaultChecks() {
 }
 
 #[test]
+fn parity_should_Fail_When_AliasRowForNonRustNameIsDeleted() {
+    // A language-parity row must not excuse a missing Rust alias row (e.g. `go-error-context`).
+    for name in ["go-error-context", "file-complexity", "primitive-obsession"] {
+        let rows: Vec<ParityRow> = DEFAULT_PARITY
+            .iter()
+            .copied()
+            .filter(|r| r.name != name)
+            .collect();
+        let errors = validate_default_rows(&rows, &default_names());
+        assert!(
+            errors.iter().any(|e| e.contains(name)),
+            "{name}: {errors:?}"
+        );
+    }
+    let rows: Vec<ParityRow> = NON_DEFAULT_PARITY
+        .iter()
+        .copied()
+        .filter(|r| r.name != "java-ignored-error")
+        .collect();
+    let errors = validate_non_default_rows(&rows, &non_default_registry());
+    assert!(
+        errors.iter().any(|e| e.contains("java-ignored-error")),
+        "{errors:?}"
+    );
+}
+
+#[test]
 fn non_default_parity_should_PassOnHead_When_TablesMatchRegistries() {
     assert_no_errors(validate_non_default_rows(
         NON_DEFAULT_PARITY,

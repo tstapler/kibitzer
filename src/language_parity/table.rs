@@ -2,7 +2,7 @@
 //! `kibitzer check list` (`Checker::language()` and state), `config::default_checks()` and the
 //! `LanguageCapabilities` table. Cell order is Go, TypeScript, JavaScript, Python, Java, Kotlin.
 
-use super::{Cap, FamilyRow, LangParity, Reach, UMBRELLA_ISSUE};
+use super::{Cap, Column, FamilyRow, LangParity, Reach, UMBRELLA_ISSUE};
 
 const fn reg(names: &'static [&'static str]) -> LangParity {
     LangParity::Supported {
@@ -63,6 +63,11 @@ const PULL_UP_METHOD: LangParity = model(&["pull-up-method"], HIERARCHY);
 
 const GO_FIELDS: &[Cap] = &[Cap::StructFieldTypes, Cap::FieldAccesses];
 const HIERARCHY: &[Cap] = &[Cap::TypeRelations];
+/// `is_constant_return` is only computed where the call graph is (Java and Kotlin never fire).
+const REMOVE_SUBCLASS: &[Cap] = &[Cap::TypeRelations, Cap::CallGraph];
+const PUSH_DOWN: &[Cap] = &[Cap::TypeRelations, Cap::CallGraph, Cap::ExportedMethods];
+/// Skips Java and Kotlin subtypes explicitly; TS/JS methods are pruned before it runs.
+const COLLAPSE: &[Cap] = &[Cap::TypeRelations, Cap::ExportedMethods];
 const MIDDLE_MAN: &[Cap] = &[Cap::CallGraph];
 
 /// TypeScript cells whose registered names cover `.ts` but not `.tsx` (no `-tsx` name exists yet).
@@ -404,14 +409,7 @@ pub static LANGUAGE_PARITY: &[FamilyRow] = &[
     ),
     row(
         "push-down-method",
-        [
-            model(&["push-down-method"], &[Cap::TypeRelations, Cap::CallGraph]),
-            model(&["push-down-method"], &[Cap::TypeRelations, Cap::CallGraph]),
-            model(&["push-down-method"], &[Cap::TypeRelations, Cap::CallGraph]),
-            G,
-            G,
-            G,
-        ],
+        [model(&["push-down-method"], PUSH_DOWN), G, G, G, G, G],
     ),
     row(
         "push-down-field",
@@ -420,9 +418,9 @@ pub static LANGUAGE_PARITY: &[FamilyRow] = &[
     row(
         "remove-subclass",
         [
-            model(&["remove-subclass"], HIERARCHY),
-            model(&["remove-subclass"], HIERARCHY),
-            model(&["remove-subclass"], HIERARCHY),
+            model(&["remove-subclass"], REMOVE_SUBCLASS),
+            model(&["remove-subclass"], REMOVE_SUBCLASS),
+            model(&["remove-subclass"], REMOVE_SUBCLASS),
             G,
             G,
             G,
@@ -430,14 +428,7 @@ pub static LANGUAGE_PARITY: &[FamilyRow] = &[
     ),
     row(
         "collapse-hierarchy",
-        [
-            model(&["collapse-hierarchy"], HIERARCHY),
-            model(&["collapse-hierarchy"], HIERARCHY),
-            model(&["collapse-hierarchy"], HIERARCHY),
-            G,
-            G,
-            G,
-        ],
+        [model(&["collapse-hierarchy"], COLLAPSE), G, G, G, G, G],
     ),
     row(
         "unreferenced-private-symbol",
@@ -464,3 +455,14 @@ const STRUCTURAL: LangParity = model(
     ],
     &[Cap::ImportGraph],
 );
+
+const TS_JS_METHODS: &str =
+    "TS/JS class methods are never exported, so the model prunes them and the check never fires";
+
+/// Why a `Planned` cell is a gap although the plan table had it as built.
+pub static GAP_NOTES: &[(&str, Column, &str)] = &[
+    ("push-down-method", Column::TypeScript, TS_JS_METHODS),
+    ("push-down-method", Column::JavaScript, TS_JS_METHODS),
+    ("collapse-hierarchy", Column::TypeScript, TS_JS_METHODS),
+    ("collapse-hierarchy", Column::JavaScript, TS_JS_METHODS),
+];
