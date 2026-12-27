@@ -86,3 +86,46 @@ fn unknown_language_is_an_error_listing_valid_names() {
         assert!(stderr.contains(name), "{stderr}");
     }
 }
+
+const SECTION: &str = "Language parity coverage";
+
+#[test]
+fn parity_section_is_absent_for_no_flag_and_rust() {
+    let dir = TestDir::new("kibitzer-list-parity-none-");
+    assert!(!list(&dir, &[]).contains(SECTION));
+    assert!(!list(&dir, &["--language", "rust"]).contains(SECTION));
+}
+
+#[test]
+fn parity_section_lists_families_for_each_non_rust_language() {
+    let dir = TestDir::new("kibitzer-list-parity-");
+    for (arg, label) in [
+        ("go", "Go"),
+        ("typescript", "TypeScript"),
+        ("javascript", "JavaScript"),
+        ("python", "Python"),
+        ("java", "Java"),
+        ("kotlin", "Kotlin"),
+    ] {
+        let out = list(&dir, &["--language", arg]);
+        let header = format!("{SECTION}: {label} ");
+        let section: Vec<&str> = out
+            .lines()
+            .skip_while(|l| !l.starts_with(&header))
+            .collect();
+        assert!(section.len() > 10, "{arg}: {out}");
+        assert!(
+            section[1..].iter().all(|l| l.starts_with("  D ")
+                || l.starts_with("  O ")
+                || l.starts_with("  G ")
+                || l.starts_with("  E ")
+                || l.starts_with("  N ")),
+            "{arg}: {out}"
+        );
+        assert!(!out.contains("Rust coverage"), "{arg}: {out}");
+    }
+    assert_eq!(
+        list(&dir, &["--language", "ts"]),
+        list(&dir, &["--language", "typescript"])
+    );
+}

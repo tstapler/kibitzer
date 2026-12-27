@@ -522,7 +522,9 @@ enum CheckCommand {
     /// or `--status`) a per-check Rust coverage section follows.
     List {
         /// Only list this language's checks plus language-agnostic ones; `rust` also adds the
-        /// Rust coverage section even when the repo has no `.rs` file.
+        /// Rust coverage section even when the repo has no `.rs` file, and the other table
+        /// languages (go, typescript, javascript, python, java, kotlin) add a per-family
+        /// parity section.
         #[arg(long)]
         language: Option<String>,
         /// Only list coverage lines with this status slug (for example `opt-in-off`).
@@ -838,7 +840,10 @@ fn main() -> Result<ExitCode> {
                 // Canonical name so aliases like `rs` reach the Rust coverage section.
                 let language = wanted.map(|l| format!("{l:?}"));
                 let enabled = enabled_checker_names();
-                for checker in checker::registry() {
+                // `inventory` iterates in link order, which differs between builds.
+                let mut checkers = checker::registry();
+                checkers.sort_by(|a, b| a.name().cmp(b.name()));
+                for checker in checkers {
                     let language_name = checker
                         .language()
                         .map(|l| format!("{l:?}"))
@@ -866,6 +871,11 @@ fn main() -> Result<ExitCode> {
                 if let Some(section) = rust_coverage_section(language.as_deref(), status.as_deref())
                 {
                     println!("{section}");
+                }
+                if let Some(section) = wanted
+                    .and_then(|l| language_parity::list::section(l, &config::default_checks()))
+                {
+                    print!("{section}");
                 }
                 Ok(ExitCode::SUCCESS)
             }
