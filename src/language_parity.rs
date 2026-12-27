@@ -21,7 +21,7 @@ pub use exempt::{EXEMPT, RUST_ROWED};
 pub use table::{GAP_NOTES, LANGUAGE_PARITY};
 
 /// Bumped on every change to the table; `docs/language-parity.md` is generated from it.
-pub const TABLE_LAST_VERIFIED: &str = "2026-12-26";
+pub const TABLE_LAST_VERIFIED: &str = "2026-12-27";
 
 /// The umbrella issue every `Planned` cell cites until Task T5.4 splits them per epic.
 pub const UMBRELLA_ISSUE: &str = "#298";
@@ -454,8 +454,8 @@ pub fn render_doc(rows: &[FamilyRow], defaults: &[Check]) -> String {
          yet (tracked by the umbrella issue until Task T5.4), `E` an analogue that needs evidence \
          before anyone builds it, `N` not applicable (reason below). `D` and `O` are derived from \
          the check registry, not stored. Cells for the shared whole-repo checks (rows 24 to 43) \
-         come from the extractor capability table and are confirmed by a one-file fixture in a \
-         later task (T0.3g). `syntax-rules-go` is `D` at name level only: 8 of its 10 Go rules are \
+         come from the extractor capability table and are confirmed by per-language fixtures \
+         (`testdata/language-parity-model/`, Task T0.3g). `syntax-rules-go` is `D` at name level only: 8 of its 10 Go rules are \
          opt-in through `enable_rules` (#299, #300, #309).\n\n",
     );
     out.push_str("## Matrix\n\n");
@@ -503,5 +503,7 @@ pub fn render_doc(rows: &[FamilyRow], defaults: &[Check]) -> String {
 
 #[cfg(test)]
 mod fixtures;
+#[cfg(test)]
+mod model_fixtures;
 #[cfg(test)]
 mod tests;
