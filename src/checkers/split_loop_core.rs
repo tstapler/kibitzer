@@ -21,6 +21,8 @@ pub(crate) trait SplitLoopSpec {
     /// Check name, used in finding messages.
     fn name(&self) -> &'static str;
     fn is_loop(&self, node: Node) -> bool;
+    /// Go selector fields (`item.sum`) are `field_identifier`s and must not count, or a field
+    /// named like an accumulator would link or suppress it.
     fn is_identifier(&self, node: Node) -> bool;
     /// Variables introduced or steered by the loop header.
     fn header_variables(&self, for_node: Node, src: &[u8]) -> BTreeSet<String>;
@@ -95,13 +97,13 @@ pub(crate) fn visit<S: SplitLoopSpec>(spec: &S, node: Node, src: &[u8], out: &mu
 }
 
 /// One accumulator update: the accumulator name and the identifiers its update depends on.
-pub(crate) struct Update {
-    pub(crate) name: String,
-    pub(crate) deps: BTreeSet<String>,
+struct Update {
+    name: String,
+    deps: BTreeSet<String>,
     /// `(branching node id, branch index)` for each enclosing `if`/`switch` arm.
-    pub(crate) branches: Vec<(usize, usize)>,
+    branches: Vec<(usize, usize)>,
     /// `x++` / `x += 1`: a tally that rides along with some other loop job (sum+count).
-    pub(crate) counter: bool,
+    counter: bool,
 }
 
 /// An enclosing `if`/`switch` guard: the identifiers it mentions and where they sit.
@@ -114,7 +116,7 @@ pub(crate) struct Guard {
 
 #[derive(Default)]
 pub(crate) struct BodyScan {
-    pub(crate) updates: Vec<Update>,
+    updates: Vec<Update>,
     /// Per-iteration locals (`:=`/`var` in the body) → identifiers of their definitions.
     pub(crate) locals: BTreeMap<String, BTreeSet<String>>,
     /// Byte spans of statements/guards whose identifier occurrences are accounted for.
@@ -378,4 +380,87 @@ pub(crate) fn commit_update(
         branches,
         counter,
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::parse_go;
+
+    struct FakeSpec;
+
+    impl SplitLoopSpec for FakeSpec {
+        fn name(&self) -> &'static str {
+            "fake-spec"
+        }
+        fn is_loop(&self, node: Node) -> bool {
+            node.kind() == "for_statement"
+        }
+        fn is_identifier(&self, node: Node) -> bool {
+            node.kind() == "identifier"
+        }
+        fn header_variables(&self, _: Node, _: &[u8]) -> BTreeSet<String> {
+            BTreeSet::new()
+        }
+        fn scan_statements(
+            &self,
+            node: Node,
+            src: &[u8],
+            guards: &mut Vec<Guard>,
+            scan: &mut BodyScan,
+        ) {
+            if node.kind() == "assignment_statement" {
+                let name = node
+                    .child_by_field_name("left")
+                    .unwrap()
+                    .utf8_text(src)
+                    .unwrap();
+                let deps = identifier_set(self, node.child_by_field_name("right").unwrap(), src);
+                commit_update(scan, guards, node, name.to_string(), deps, false);
+            } else {
+                scan_children(self, node, src, guards, scan);
+            }
+        }
+        fn arm_index(&self, _: Node, _: Node, _: usize) -> Option<usize> {
+            None
+        }
+    }
+
+    fn max_depth(node: Node) -> usize {
+        let mut cursor = node.walk();
+        node.children(&mut cursor)
+            .map(|c| 1 + max_depth(c))
+            .max()
+            .unwrap_or(0)
+    }
+
+    fn node_count(node: Node) -> usize {
+        let mut cursor = node.walk();
+        1 + node.children(&mut cursor).map(node_count).sum::<usize>()
+    }
+
+    #[test]
+    fn findings_carry_the_spec_name_and_accumulators() {
+        let src = "package p\nfunc F() {\n\tfor {\n\t\ta += x()\n\t\tb += y()\n\t}\n}\n";
+        let tree = parse_go(src).unwrap();
+        let mut out = Vec::new();
+        visit(&FakeSpec, tree.root_node(), src.as_bytes(), &mut out);
+        assert_eq!(out.len(), 1, "got: {out:?}");
+        assert_eq!(out[0].line, 3);
+        assert!(
+            out[0].message.starts_with("[fake-spec] "),
+            "got: {:?}",
+            out[0]
+        );
+        assert!(out[0].message.contains("(a, b)"), "got: {:?}", out[0]);
+    }
+
+    #[test]
+    fn size_limits_are_exclusive_upper_bounds() {
+        let tree = parse_go("package p\nfunc F() { f(g(h(1)), 2) }\n").unwrap();
+        let root = tree.root_node();
+        let (depth, count) = (max_depth(root), node_count(root));
+        assert!(!exceeds_depth(root, depth) && exceeds_depth(root, depth - 1));
+        assert!(!exceeds_node_count(root, count) && exceeds_node_count(root, count - 1));
+    }
 }

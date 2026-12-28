@@ -13,6 +13,8 @@ use crate::checkers::split_loop_core::{
 pub(crate) use crate::checkers::split_loop_core::{MAX_TREE_DEPTH, exceeds_depth};
 use crate::node_kind::GoKind;
 
+const CHECK_NAME: &str = "split-loop-go";
+
 /// Fowler's Split Loop: a loop body advancing two or more accumulators that don't feed each
 /// other is doing two jobs. Precision over recall: accumulators are `x op= e`, `x++`/`x--`,
 /// `x = append(x, ..)` and `x[k] = e`; they are linked by shared dependencies, guards and
@@ -21,7 +23,7 @@ pub struct SplitLoopChecker;
 
 impl Checker for SplitLoopChecker {
     fn name(&self) -> &str {
-        "split-loop-go"
+        CHECK_NAME
     }
 
     fn description(&self) -> &str {
@@ -66,7 +68,7 @@ struct GoSplitLoop;
 
 impl SplitLoopSpec for GoSplitLoop {
     fn name(&self) -> &'static str {
-        "split-loop-go"
+        CHECK_NAME
     }
 
     fn is_loop(&self, node: Node) -> bool {
@@ -352,6 +354,7 @@ mod tests {
     fn assert_flagged_at(f: &[Finding], line: usize, names: &str) {
         assert_eq!(f.len(), 1, "got: {f:?}");
         assert_eq!(f[0].line, line, "got: {f:?}");
+        assert!(f[0].message.starts_with("[split-loop-go] "), "got: {f:?}");
         assert!(f[0].message.contains(&format!("({names})")), "got: {f:?}");
     }
 
@@ -550,6 +553,32 @@ mod tests {
         let unrelated_read =
             findings("var a, b int\nfor range items {\n\ta += x()\n\tb += y()\n\tuse(z)\n}");
         assert_flagged(&unrelated_read, 2, "a, b");
+    }
+
+    #[test]
+    fn flags_independent_accumulators_beside_unlinked_locals() {
+        // A local named like an accumulator is never one; only `a`, `b` are reported.
+        let f = findings(
+            "var a, b int\nfor range items {\n\tx := 0\n\tx += x1()\n\ta += x()\n\tb += y()\n}",
+        );
+        assert_flagged(&f, 2, "a, b");
+        let only_local =
+            findings("var a int\nfor range items {\n\tx := 0\n\tx += x1()\n\ta += x()\n}");
+        assert!(only_local.is_empty(), "got: {only_local:?}");
+    }
+
+    #[test]
+    fn a_blank_identifier_does_not_link_accumulators() {
+        let f = findings("var a, b int\nfor _, v := range items {\n\ta += x(_)\n\tb += y(_)\n}");
+        assert_flagged(&f, 2, "a, b");
+    }
+
+    #[test]
+    fn a_guard_that_reads_its_own_accumulator_keeps_it_accounted() {
+        let f = findings(
+            "var a, b int\nfor range items {\n\tif a > 0 {\n\t\ta += x()\n\t}\n\tb += y()\n}",
+        );
+        assert_flagged(&f, 2, "a, b");
     }
 
     #[test]
