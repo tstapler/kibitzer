@@ -16,7 +16,7 @@ use crate::tree_walk::walk_preorder;
 
 const NAME: &str = "bulk-fetch-linear-scan-rust";
 
-/// Segments after the prefix that mark a conversion or filesystem listing, not a fetch
+/// `non_fetch` segments mark a conversion or filesystem listing, not a fetch
 /// (`list_to_vec`, `list_from_iter`, `list_dir`).
 const SPEC: BulkFetchSpec = BulkFetchSpec {
     prefixes: &["list", "get_all", "find_all", "fetch_all", "load_all"],
