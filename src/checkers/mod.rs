@@ -7,6 +7,7 @@ pub mod claude_skill_frontmatter;
 pub mod claude_skill_xref;
 pub mod comment_quality;
 pub mod complexity;
+mod complexity_spec;
 pub mod duplicate_code;
 pub mod duplicate_code_fuzzy;
 pub mod duplicate_cross_file_checker;

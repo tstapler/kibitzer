@@ -69,6 +69,7 @@ mod mcp_bridge;
 mod mcp_socket;
 mod mermaid;
 mod middle_man;
+mod model_arm;
 mod node_kind;
 mod opt_in;
 mod parameter_object;
