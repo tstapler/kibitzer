@@ -1,0 +1,278 @@
+[
+ {
+  "id": "deep-nesting-001",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "Counted 7 nested constructs in a 249-line HCL decoder; guard clauses/helpers would cut it"
+ },
+ {
+  "id": "deep-nesting-002",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "Cascading err==nil ifs five deep with cleanup; classic guard-clause candidate"
+ },
+ {
+  "id": "deep-nesting-003",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "Five-deep only in one legacy-field branch of a long flat validator"
+ },
+ {
+  "id": "deep-nesting-004",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "Labelled-break search loop, five levels only barely"
+ },
+ {
+  "id": "deep-nesting-005",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "Labelled continue in a claim-matching loop; five levels barely"
+ },
+ {
+  "id": "deep-nesting-006",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "Five levels via stat/abs/verify branches; each branch returns early already"
+ },
+ {
+  "id": "deep-nesting-007",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "Dev tool page scanner; loops with continue/break read fine"
+ },
+ {
+  "id": "deep-nesting-008",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "Seven nested levels in a 246-line diagnostic builder; extractable"
+ },
+ {
+  "id": "deep-nesting-009",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "Retry goroutine with select inside a loop; idiomatic, five levels barely"
+ },
+ {
+  "id": "deep-nesting-010",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "Code-generator loop with continue guards; five levels"
+ },
+ {
+  "id": "deep-nesting-011",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "Six levels inside a GoAttach closure; loop body can be extracted"
+ },
+ {
+  "id": "deep-nesting-012",
+  "match": "no",
+  "actionable": "na",
+  "reason": "for/if/if is body plus 3 constructs = 4 levels, not over 4"
+ },
+ {
+  "id": "deep-nesting-013",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "Seven levels in a 388-line function; extractable blocks"
+ },
+ {
+  "id": "deep-nesting-014",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "Switch with nested loop and inner switch; validation, five levels barely"
+ },
+ {
+  "id": "deep-nesting-015",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "Seven-deep pyramid of if/for/if/switch; guard clauses obviously flatten it"
+ },
+ {
+  "id": "deep-nesting-016",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "Flag-parsing switch inside two loops; idiomatic"
+ },
+ {
+  "id": "deep-nesting-017",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "CLI Run with six nested levels; guards/helpers would flatten"
+ },
+ {
+  "id": "deep-nesting-018",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "Validation loops, five levels barely"
+ },
+ {
+  "id": "deep-nesting-019",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "Optional branch inside flag-config builder; five levels barely"
+ },
+ {
+  "id": "deep-nesting-020",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "Four nested ok-checks inside a closure; early-return guards simplify"
+ },
+ {
+  "id": "deep-nesting-021",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "Parse fallback with switch; five levels barely"
+ },
+ {
+  "id": "deep-nesting-022",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "Seven nested levels in a Run function with dry-run branch"
+ },
+ {
+  "id": "deep-nesting-023",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "main() setup with a single deep branch; five levels barely"
+ },
+ {
+  "id": "deep-nesting-024",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "Recursive reflection walker; switch/loop nesting is the natural shape"
+ },
+ {
+  "id": "deep-nesting-025",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "Five levels in a long signing switch; barely over"
+ },
+ {
+  "id": "deep-nesting-026",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "Six nested loops/ifs just to find one ID; extract helper"
+ },
+ {
+  "id": "deep-nesting-027",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "Select inside goroutine loop; idiomatic Go stream pump"
+ },
+ {
+  "id": "deep-nesting-028",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "Seven-deep pyramid with simple conditions; guard clauses flatten it"
+ },
+ {
+  "id": "deep-nesting-029",
+  "match": "no",
+  "actionable": "na",
+  "reason": "Only an early return and one loop; two levels"
+ },
+ {
+  "id": "deep-nesting-030",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "Event loop with select, loop and switch; idiomatic"
+ },
+ {
+  "id": "deep-nesting-031",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "Coalescing recursion over maps; five levels barely"
+ },
+ {
+  "id": "deep-nesting-032",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "Same select-in-goroutine stream pump as the client copy"
+ },
+ {
+  "id": "deep-nesting-033",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "Schema-building loops; five levels barely"
+ },
+ {
+  "id": "deep-nesting-034",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "Switch/case/if nesting for header logic; five levels barely"
+ },
+ {
+  "id": "deep-nesting-035",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "for/switch/for/switch table of volume kinds; flat returns inside"
+ },
+ {
+  "id": "deep-nesting-036",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "Symlink-aware walker mirroring filepath.Walk; five levels barely"
+ },
+ {
+  "id": "deep-nesting-037",
+  "match": "no",
+  "actionable": "na",
+  "reason": "else-if chain is flat, only two levels"
+ },
+ {
+  "id": "deep-nesting-038",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "Six nested map type-assert ifs and loops; guards with continue simplify"
+ },
+ {
+  "id": "deep-nesting-039",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "State serialization loops; five levels barely"
+ },
+ {
+  "id": "deep-nesting-040",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "Six levels of for/for/if/if in an analyzer; extract per-series handling"
+ },
+ {
+  "id": "deep-nesting-041",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "Switch inside loops in output formatter; five levels barely"
+ },
+ {
+  "id": "deep-nesting-042",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "Select/case/if inside watch setup; five levels barely"
+ },
+ {
+  "id": "deep-nesting-043",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "Nested address/scheme/debug ifs could be merged with && and guards"
+ },
+ {
+  "id": "deep-nesting-044",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "Concurrent-eval loops with select in a closure; idiomatic"
+ },
+ {
+  "id": "deep-nesting-045",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "Body of a blockingQuery callback; five levels barely"
+ },
+ {
+  "id": "deep-nesting-046",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "Four nested ifs in a loop; flatten with continue guards"
+ }
+]

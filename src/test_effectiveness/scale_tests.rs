@@ -758,7 +758,7 @@ const SMALL_ENTRIES: u64 = 20_000;
 #[test]
 fn parse_scale_should_ParseEveryFormatToTheRequestedEntryCount_When_SmallInputs() {
     for format in ALL_FORMATS {
-        let out = run_parse_scale(format, SMALL_ENTRIES);
+        let out = fresh_process(format.name(), SMALL_ENTRIES);
         assert_entries_close(format, SMALL_ENTRIES, out.entries);
         assert!(verdict(format, SMALL_ENTRIES, &out).is_empty());
     }

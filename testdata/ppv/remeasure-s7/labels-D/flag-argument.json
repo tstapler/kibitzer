@@ -1,0 +1,242 @@
+[
+ {
+  "id": "flag-argument-001",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "bool param directly in if condition; local/private or interface-driven, split not worth it"
+ },
+ {
+  "id": "flag-argument-002",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "bool param directly in if condition; local/private or interface-driven, split not worth it"
+ },
+ {
+  "id": "flag-argument-003",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "bool param directly in if condition; local/private or interface-driven, split not worth it"
+ },
+ {
+  "id": "flag-argument-004",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "bool param directly in if condition inside test code/helper; fine as is"
+ },
+ {
+  "id": "flag-argument-005",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "bool param directly in if condition; local/private or interface-driven, split not worth it"
+ },
+ {
+  "id": "flag-argument-006",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "bool param directly branched, but part of established API/interface signature"
+ },
+ {
+  "id": "flag-argument-007",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "three adjacent bool flags (grabStateLock/keepHALock/performCleanup) steer lock behavior; a split is plausible"
+ },
+ {
+  "id": "flag-argument-008",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "bool param directly in if condition; local/private or interface-driven, split not worth it"
+ },
+ {
+  "id": "flag-argument-009",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "bool param directly in if condition inside test code/helper; fine as is"
+ },
+ {
+  "id": "flag-argument-010",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "bool param directly in if condition; local/private or interface-driven, split not worth it"
+ },
+ {
+  "id": "flag-argument-011",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "bool picks value vs timestamp output, effectively two functions sharing a loop"
+ },
+ {
+  "id": "flag-argument-012",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "bool param directly in if condition; local/private or interface-driven, split not worth it"
+ },
+ {
+  "id": "flag-argument-013",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "bool param directly in if condition; local/private or interface-driven, split not worth it"
+ },
+ {
+  "id": "flag-argument-014",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "bool param directly in if condition; local/private or interface-driven, split not worth it"
+ },
+ {
+  "id": "flag-argument-015",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "bool param directly in if condition inside test code/helper; fine as is"
+ },
+ {
+  "id": "flag-argument-016",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "bool param directly branched, but part of established API/interface signature"
+ },
+ {
+  "id": "flag-argument-017",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "bool param directly in if condition inside test code/helper; fine as is"
+ },
+ {
+  "id": "flag-argument-018",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "bool param directly in if condition inside test code/helper; fine as is"
+ },
+ {
+  "id": "flag-argument-019",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "bool param directly branched, but part of established API/interface signature"
+ },
+ {
+  "id": "flag-argument-020",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "bool param directly in if condition; local/private or interface-driven, split not worth it"
+ },
+ {
+  "id": "flag-argument-021",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "bool param directly in if condition; local/private or interface-driven, split not worth it"
+ },
+ {
+  "id": "flag-argument-022",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "bool param directly in if condition inside test code/helper; fine as is"
+ },
+ {
+  "id": "flag-argument-023",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "bool param directly in if condition; local/private or interface-driven, split not worth it"
+ },
+ {
+  "id": "flag-argument-024",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "bool param directly in if condition; local/private or interface-driven, split not worth it"
+ },
+ {
+  "id": "flag-argument-025",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "bool branched in forked reflect deep-equal, threaded recursively; vendored code"
+ },
+ {
+  "id": "flag-argument-026",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "bool param directly in if condition inside test code/helper; fine as is"
+ },
+ {
+  "id": "flag-argument-027",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "bool param directly in if condition inside test code/helper; fine as is"
+ },
+ {
+  "id": "flag-argument-028",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "bool param directly in if condition; local/private or interface-driven, split not worth it"
+ },
+ {
+  "id": "flag-argument-029",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "bool param directly in if condition inside test code/helper; fine as is"
+ },
+ {
+  "id": "flag-argument-030",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "bool param directly in if condition inside test code/helper; fine as is"
+ },
+ {
+  "id": "flag-argument-031",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "bool param directly in if condition; local/private or interface-driven, split not worth it"
+ },
+ {
+  "id": "flag-argument-032",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "bool param directly in if condition; local/private or interface-driven, split not worth it"
+ },
+ {
+  "id": "flag-argument-033",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "bool param directly in if condition inside test code/helper; fine as is"
+ },
+ {
+  "id": "flag-argument-034",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "bool param directly in if condition inside test code/helper; fine as is"
+ },
+ {
+  "id": "flag-argument-035",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "bool param directly in if condition inside test code/helper; fine as is"
+ },
+ {
+  "id": "flag-argument-036",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "bool param directly branched, but part of established API/interface signature"
+ },
+ {
+  "id": "flag-argument-037",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "bool param directly in if condition; local/private or interface-driven, split not worth it"
+ },
+ {
+  "id": "flag-argument-038",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "bool param directly in if condition; local/private or interface-driven, split not worth it"
+ },
+ {
+  "id": "flag-argument-039",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "bool branched in thin Windows syscall wrapper mirroring the Win32 API"
+ },
+ {
+  "id": "flag-argument-040",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "bool param directly in if condition; local/private or interface-driven, split not worth it"
+ }
+]

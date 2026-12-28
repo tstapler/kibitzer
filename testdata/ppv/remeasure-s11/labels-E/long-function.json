@@ -1,0 +1,242 @@
+[
+ {
+  "id": "long-function-001",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "83 lines with several event/refresh phases"
+ },
+ {
+  "id": "long-function-002",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "41 lines, barely over threshold"
+ },
+ {
+  "id": "long-function-003",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "89-line refresh with separable list/inspect phases"
+ },
+ {
+  "id": "long-function-004",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "54-line handler mixing parsing, lookup and response shaping"
+ },
+ {
+  "id": "long-function-005",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "68 lines mixing listing, sorting and deletion"
+ },
+ {
+  "id": "long-function-006",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "48-line registration, cohesive"
+ },
+ {
+  "id": "long-function-007",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "flat switch over feature names; cohesive"
+ },
+ {
+  "id": "long-function-008",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "closure-based walker, cohesive"
+ },
+ {
+  "id": "long-function-009",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "43 lines, barely over"
+ },
+ {
+  "id": "long-function-010",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "42 lines, barely over"
+ },
+ {
+  "id": "long-function-011",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "101-line Instances with distinct evaluation phases"
+ },
+ {
+  "id": "long-function-012",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "wire-format decoder, linear and cohesive"
+ },
+ {
+  "id": "long-function-013",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "50-line RPC forwarding endpoint matches sibling endpoints"
+ },
+ {
+  "id": "long-function-014",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "43 lines, barely over"
+ },
+ {
+  "id": "long-function-015",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "47-line cleanup loop, cohesive"
+ },
+ {
+  "id": "long-function-016",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "105-line CLI Run mixing flag parsing, fetch and formatting"
+ },
+ {
+  "id": "long-function-017",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "67-line assignment builder with separable loops"
+ },
+ {
+  "id": "long-function-018",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "56-line request path, cohesive"
+ },
+ {
+  "id": "long-function-019",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "98-line State() with distinct merge phases"
+ },
+ {
+  "id": "long-function-020",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "protobuf-style unmarshal loop, mirrors generated code"
+ },
+ {
+  "id": "long-function-021",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "41-line textbook red-black fixup keyed to CLRS line comments"
+ },
+ {
+  "id": "long-function-022",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "70-line tar writer with separable file/dir/template steps"
+ },
+ {
+  "id": "long-function-023",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test helper, linear setup"
+ },
+ {
+  "id": "long-function-024",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "67-line FSM handler with multiple independent steps"
+ },
+ {
+  "id": "long-function-025",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "80-line Complete doing many option derivations"
+ },
+ {
+  "id": "long-function-026",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "78-line Validate with distinct setup/walk/report phases"
+ },
+ {
+  "id": "long-function-027",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "hand-written conversion, linear field mapping"
+ },
+ {
+  "id": "long-function-028",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "91-line target builder with separable steps"
+ },
+ {
+  "id": "long-function-029",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "73-line query with extractable per-service work"
+ },
+ {
+  "id": "long-function-030",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "wire-format encoder, linear"
+ },
+ {
+  "id": "long-function-031",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "50-line tool script, linear"
+ },
+ {
+  "id": "long-function-032",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test mock builder, linear defaults"
+ },
+ {
+  "id": "long-function-033",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "42 lines, barely over"
+ },
+ {
+  "id": "long-function-034",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "70-line Unreserve with separable claim cleanup phases"
+ },
+ {
+  "id": "long-function-035",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "declarative config schema literal; extracting is meaningless"
+ },
+ {
+  "id": "long-function-036",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "46 lines, cohesive"
+ },
+ {
+  "id": "long-function-037",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "hot-path appender, long by performance design"
+ },
+ {
+  "id": "long-function-038",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "flat flag-to-args appender chain"
+ },
+ {
+  "id": "long-function-039",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "103-line Delete with distinct validation and apply phases"
+ },
+ {
+  "id": "long-function-040",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "64-line query with separable phases"
+ }
+]

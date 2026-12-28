@@ -83,7 +83,7 @@ fn validate_default_rows(rows: &[ParityRow], defaults: &BTreeSet<String>) -> Vec
         }
     }
     for name in defaults {
-        if !seen.contains(name.as_str()) {
+        if !seen.contains(name.as_str()) && !crate::language_parity::exempts_rust_row(name) {
             errors.push(format!(
                 "default check `{name}` has no DEFAULT_PARITY row: classify it as Supported/NotApplicable/Planned"
             ));
@@ -107,7 +107,7 @@ fn validate_non_default_rows(rows: &[ParityRow], registered: &BTreeSet<String>) 
         }
     }
     for name in registered {
-        if !seen.contains(name.as_str()) {
+        if !seen.contains(name.as_str()) && !crate::language_parity::exempts_rust_row(name) {
             errors.push(format!(
                 "registered check `{name}` has no NON_DEFAULT_PARITY row: classify it as Supported/NotApplicable/Planned"
             ));
@@ -122,26 +122,7 @@ fn is_issue_ref(s: &str) -> bool {
 
 fn validate_reason_and_issue(r: &ParityRow) -> Vec<String> {
     match r.parity {
-        RustParity::NotApplicable(reason) => {
-            let mut errors = Vec::new();
-            if reason.trim().is_empty() {
-                errors.push(format!("`{}`: NotApplicable reason is empty", r.name));
-                return errors;
-            }
-            let quality = |ok: bool, what: &str| {
-                (!ok).then(|| format!("`{}`: N/A reason {what}: {reason:?}", r.name))
-            };
-            errors.extend(quality(reason.len() <= 200, "exceeds 200 characters"));
-            errors.extend(quality(
-                !reason.contains("TODO") && !reason.contains("#TBD"),
-                "contains a placeholder",
-            ));
-            errors.extend(quality(
-                reason.chars().next().is_some_and(char::is_uppercase),
-                "does not start with a capital letter",
-            ));
-            errors
-        }
+        RustParity::NotApplicable(reason) => reason_quality_errors(r.name, reason),
         RustParity::Planned { issue, .. } if !is_issue_ref(issue) => {
             vec![format!(
                 "`{}`: Planned needs an issue ref like #123, got {issue:?}",
@@ -225,6 +206,13 @@ fn extractor_output_len(extractor: &str, repo: &TempRepo) -> Result<usize, Strin
         "type_edges" => Ok(model()?.type_edges.len()),
         "rust_split_plan" => split_plan_edits(repo),
         "field_accesses" => Ok(model()?.field_accesses.len()),
+        "cargo_manifest" => std::fs::read_to_string(repo.root().join("Cargo.toml"))
+            .map(|text| {
+                crate::affected_rust::parse_manifest(&text)
+                    .package
+                    .map_or(0, |n| n.len())
+            })
+            .map_err(|e| format!("{e:#}")),
         "cross_module_writes" => {
             let repo = super::fixtures::encapsulate_variable_repo();
             let model = crate::arch_model::build_model_from_files(
@@ -414,6 +402,33 @@ fn default_parity_should_Fail_When_RowNotInDefaultChecks() {
 }
 
 #[test]
+fn parity_should_Fail_When_AliasRowForNonRustNameIsDeleted() {
+    // A language-parity row must not excuse a missing Rust alias row (e.g. `go-error-context`).
+    for name in ["go-error-context", "file-complexity", "primitive-obsession"] {
+        let rows: Vec<ParityRow> = DEFAULT_PARITY
+            .iter()
+            .copied()
+            .filter(|r| r.name != name)
+            .collect();
+        let errors = validate_default_rows(&rows, &default_names());
+        assert!(
+            errors.iter().any(|e| e.contains(name)),
+            "{name}: {errors:?}"
+        );
+    }
+    let rows: Vec<ParityRow> = NON_DEFAULT_PARITY
+        .iter()
+        .copied()
+        .filter(|r| r.name != "java-ignored-error")
+        .collect();
+    let errors = validate_non_default_rows(&rows, &non_default_registry());
+    assert!(
+        errors.iter().any(|e| e.contains("java-ignored-error")),
+        "{errors:?}"
+    );
+}
+
+#[test]
 fn non_default_parity_should_PassOnHead_When_TablesMatchRegistries() {
     assert_no_errors(validate_non_default_rows(
         NON_DEFAULT_PARITY,
@@ -520,14 +535,11 @@ fn not_applicable_reasons_should_MeetQualityBar_When_TablesRendered() {
 
 #[test]
 fn planned_rows_should_HaveIssueRef_When_RowIsPlanned() {
-    let mut planned_rows = 0;
     for (_, r) in all_rows() {
         if let RustParity::Planned { issue, .. } = r.parity {
-            planned_rows += 1;
             assert!(is_issue_ref(issue), "`{}` has {issue:?}", r.name);
         }
     }
-    assert!(planned_rows > 0);
 }
 
 #[test]
@@ -553,7 +565,6 @@ fn planned_rows_should_CiteOwnIssue_When_NotTheClosedUmbrella() {
             assert!(seen.insert(issue), "`{}` shares issue {issue}", r.name);
         }
     }
-    assert!(!seen.is_empty());
 }
 
 #[test]
@@ -572,30 +583,6 @@ fn hierarchy_rows_should_HaveNotApplicableReason_When_NoRustAnalogue() {
             "{name}"
         );
     }
-}
-
-#[test]
-fn deferred_rows_should_BeFlaggedUnapproved_When_OwnerHasNotApprovedThem() {
-    let name = "affected";
-    let (_, r) = all_rows().find(|(_, r)| r.name == name).expect(name);
-    assert!(
-        matches!(
-            r.parity,
-            RustParity::Planned {
-                needs_approval: true,
-                ..
-            }
-        ),
-        "{name}"
-    );
-}
-
-#[test]
-fn rust_parity_rows_should_BePlanned_When_BehaviorLandsInLaterStories() {
-    let name = "affected";
-    let r = FEATURE_PARITY.iter().find(|r| r.name == name).expect(name);
-    assert!(matches!(r.parity, RustParity::Planned { .. }), "{name}");
-    assert!(DEFAULT_PARITY.iter().all(|d| d.name != name));
 }
 
 #[test]

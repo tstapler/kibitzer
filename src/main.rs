@@ -1,5 +1,8 @@
 mod accepted_findings;
 mod affected;
+mod affected_lang;
+mod affected_rust;
+mod affected_rust_refs;
 mod api_compat;
 mod arch_assemble;
 mod arch_diagram;
@@ -61,6 +64,10 @@ mod install;
 mod isp_fat_interface;
 mod isp_fat_interface_rust;
 mod jaccard;
+mod language_caps;
+#[allow(dead_code)] // consumed at runtime from Story 0.3e
+mod language_parity;
+mod language_profile;
 mod lsp;
 mod markdown_text;
 mod mcp;
@@ -69,12 +76,15 @@ mod mcp_socket;
 mod mermaid;
 mod middle_man;
 mod node_kind;
+mod opt_in;
 mod parameter_object;
 mod plugin;
 mod pull_up_common;
 mod pull_up_constructor_body;
+mod pull_up_crate;
 mod pull_up_field;
 mod pull_up_method;
+mod pull_up_rust;
 mod push_down_field;
 mod push_down_method;
 mod refactor;
@@ -102,6 +112,7 @@ mod scratch;
 mod single_call_site_delegation;
 mod split_sim;
 mod status;
+mod std_traits;
 mod steering;
 mod symbol_extract;
 mod task_stop;
@@ -423,18 +434,23 @@ enum ArchitectureAction {
         #[arg(long = "exclude-glob", value_name = "GLOB")]
         exclude_globs: Vec<String>,
     },
-    /// Diffs the working tree against `--base`, walks `ArchModel.import_edges` in
-    /// reverse from the changed files' packages, and prints the affected package set
-    /// (or the `__ALL__` bail-out sentinel) — see `affected.rs`. Unlike every other
-    /// `ArchitectureAction` variant, this subcommand's stdout is load-bearing for a CI
-    /// consumer (`go test $(kibitzer architecture affected --base ...)`), not a
-    /// "report, don't gate" prioritization list.
+    /// Prints the packages (Go) and crates (Rust) affected by the working-tree diff against
+    /// `--base`: those holding a changed file plus everything that depends on them (Go import
+    /// graph, Cargo manifest graph), or the `__ALL__` bail-out sentinel when the diff cannot be
+    /// safely narrowed — see `affected.rs`. Unlike every other `ArchitectureAction` variant,
+    /// this subcommand's stdout is load-bearing for a CI consumer
+    /// (`go test $(kibitzer architecture affected --base ... --lang go)`), not a "report,
+    /// don't gate" prioritization list.
     ///
-    /// Prints one package per line, or the literal `__ALL__` if the diff can't be
+    /// Prints one package or crate per line, or the literal `__ALL__` if the diff can't be
     /// safely narrowed. IMPORTANT: guard callers with `[ -z "$PKGS" ] && exit 0`
     /// before passing output to `go test $PKGS` — an unguarded empty result silently
     /// becomes `go test` with no args, which runs whatever package `cwd` resolves to
-    /// instead of skipping.
+    /// instead of skipping. The default (`--lang auto`) analyzes every language the repo has
+    /// (Go from `go.mod`/`go.work`, Rust from `Cargo.toml`, at any depth) and prints Go import
+    /// paths and crate names in ONE sorted list: in a repo with both, an unguarded
+    /// `go test $(...)` also receives crate names, so pass `--lang go` or `--lang rust` to feed
+    /// a single toolchain.
     Affected {
         /// Any path inside the repo to analyze (the repo root or a subdirectory).
         #[arg(long, default_value = ".")]
@@ -442,6 +458,10 @@ enum ArchitectureAction {
         /// The base ref (branch, tag, or SHA) to diff the working tree against.
         #[arg(long)]
         base: String,
+        /// Which languages to analyze: `auto` (default; every language with a manifest in the
+        /// repo, results merged), `go`, or `rust` (crate names for `cargo test -p`).
+        #[arg(long, value_enum, default_value_t = affected::AffectedLang::Auto)]
+        lang: affected::AffectedLang,
     },
     /// Read-only what-if for splitting one Go package into several: reports import cycles
     /// the split would create, identifiers that would need exporting, callers to rewrite,
@@ -481,11 +501,17 @@ enum ArchitectureAction {
 
 #[derive(Subcommand)]
 enum CheckCommand {
-    /// Turn an opt-in Rust check on in `.kibitzer/inspect.json` (or re-enable a default you
-    /// disabled). Exit codes: 0 done or no-op, 1 unknown name, 2 refused, 3 config not plain
-    /// JSON, 4 write failed.
+    /// Turn an opt-in check on in `.kibitzer/inspect.json` (or re-enable a default you
+    /// disabled); `<family> --lang <language>` acts on that language's checks of a family.
+    /// Exit codes: 0 done or no-op, 1 unknown name, 2 refused, 3 config not plain JSON,
+    /// 4 write failed.
     Enable {
+        /// A check name, or a check family (e.g. `sentinel-return`) together with `--lang`.
         name: String,
+        /// Act on this language's checks of a family (go, typescript, tsx, javascript, python,
+        /// java, kotlin), or narrow a whole-repo opt-in check to it.
+        #[arg(long)]
+        lang: Option<String>,
         /// Print the change and write nothing.
         #[arg(long)]
         dry_run: bool,
@@ -493,10 +519,14 @@ enum CheckCommand {
     /// Turn a check off in `.kibitzer/inspect.json`. A Go/Java name disables only that entry;
     /// pass `--rust` to disable its Rust sibling instead.
     Disable {
+        /// A check name, or a check family (e.g. `sentinel-return`) together with `--lang`.
         name: String,
         /// Resolve a Go/Java name to its Rust sibling first.
         #[arg(long)]
         rust: bool,
+        /// Act on this language's checks of a family, or narrow a whole-repo opt-in check to it.
+        #[arg(long)]
+        lang: Option<String>,
         /// Print the change and write nothing.
         #[arg(long)]
         dry_run: bool,
@@ -513,10 +543,13 @@ enum CheckCommand {
     /// or `--status`) a per-check Rust coverage section follows.
     List {
         /// Only list this language's checks plus language-agnostic ones; `rust` also adds the
-        /// Rust coverage section even when the repo has no `.rs` file.
+        /// Rust coverage section even when the repo has no `.rs` file, and the other table
+        /// languages (go, typescript, javascript, python, java, kotlin) add a per-family
+        /// parity section.
         #[arg(long)]
         language: Option<String>,
-        /// Only list coverage lines with this status slug (for example `opt-in-off`).
+        /// Only list coverage lines with this status slug (for example `opt-in-off`); ignored by the
+        /// non-Rust parity section.
         #[arg(long)]
         status: Option<String>,
         /// Print the Rust coverage as one JSON array (needs `--language rust`) instead of text.
@@ -829,7 +862,10 @@ fn main() -> Result<ExitCode> {
                 // Canonical name so aliases like `rs` reach the Rust coverage section.
                 let language = wanted.map(|l| format!("{l:?}"));
                 let enabled = enabled_checker_names();
-                for checker in checker::registry() {
+                // `inventory` iterates in link order, which differs between builds.
+                let mut checkers = checker::registry();
+                checkers.sort_by(|a, b| a.name().cmp(b.name()));
+                for checker in checkers {
                     let language_name = checker
                         .language()
                         .map(|l| format!("{l:?}"))
@@ -858,22 +894,44 @@ fn main() -> Result<ExitCode> {
                 {
                     println!("{section}");
                 }
+                if let Some(section) = wanted
+                    .and_then(|l| language_parity::list::section(l, &config::default_checks()))
+                {
+                    print!("{section}");
+                }
                 Ok(ExitCode::SUCCESS)
             }
-            CheckCommand::Enable { name, dry_run } => {
+            CheckCommand::Enable {
+                name,
+                lang,
+                dry_run,
+            } => {
                 let cwd = std::env::current_dir().unwrap_or_default();
-                let code =
-                    check_enable::run(check_enable::Action::Enable, &name, false, dry_run, &cwd);
+                let code = check_enable::run(
+                    check_enable::Action::Enable,
+                    &name,
+                    false,
+                    lang.as_deref(),
+                    dry_run,
+                    &cwd,
+                );
                 Ok(ExitCode::from(code))
             }
             CheckCommand::Disable {
                 name,
                 rust,
+                lang,
                 dry_run,
             } => {
                 let cwd = std::env::current_dir().unwrap_or_default();
-                let code =
-                    check_enable::run(check_enable::Action::Disable, &name, rust, dry_run, &cwd);
+                let code = check_enable::run(
+                    check_enable::Action::Disable,
+                    &name,
+                    rust,
+                    lang.as_deref(),
+                    dry_run,
+                    &cwd,
+                );
                 Ok(ExitCode::from(code))
             }
             CheckCommand::Names => {
@@ -1081,8 +1139,8 @@ fn main() -> Result<ExitCode> {
                     exclude_tests,
                     exclude_globs,
                 } => run_hotspots(&path, limit, top, exclude_tests, &exclude_globs),
-                ArchitectureAction::Affected { path, base } => {
-                    run_affected(&path, &base, config.as_deref())
+                ArchitectureAction::Affected { path, base, lang } => {
+                    run_affected(&path, &base, config.as_deref(), lang)
                 }
                 ArchitectureAction::SplitSim {
                     package,
@@ -1415,7 +1473,12 @@ fn run_hotspots(
 /// *successful computation* (a narrowed list, an empty list, or the `__ALL__` bail-out
 /// are all valid answers); only a genuine failure to compute an answer at all (bad
 /// repo, git spawn failure, unresolvable `--base`) is non-zero.
-fn run_affected(path: &Path, base: &str, config_override: Option<&Path>) -> Result<ExitCode> {
+fn run_affected(
+    path: &Path,
+    base: &str,
+    config_override: Option<&Path>,
+    lang: affected::AffectedLang,
+) -> Result<ExitCode> {
     let (config, repo_root) = if let Some(file) = config_override {
         (config::read_config(file)?.affected, path.to_path_buf())
     } else {
@@ -1424,7 +1487,7 @@ fn run_affected(path: &Path, base: &str, config_override: Option<&Path>) -> Resu
             None => (config::AffectedConfig::default(), path.to_path_buf()),
         }
     };
-    match affected::compute_affected(&repo_root, base, &config)? {
+    match affected::compute_affected_for(&repo_root, base, &config, lang)? {
         affected::AffectedResult::Packages(packages) if packages.is_empty() => {
             // Distinct `AFFECTED:` prefix (not the usual `[kibitzer] ...` shape) so
             // this line is easy to `grep` for in CI logs — the empty-set case is the

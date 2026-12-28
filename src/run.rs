@@ -625,6 +625,7 @@ mod tests {
             crate::check_enable::Action::Enable,
             "duplicate-code-fuzzy",
             false,
+            None,
             false,
             &dir,
         );

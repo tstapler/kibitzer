@@ -159,3 +159,13 @@ edits unreconstructable): no findings.
   helpers count toward none of the three metrics and a god class whose bulk is private is missed.
 - A struct whose fields are all behind one wrapper type has few distinct `self` fields and is judged
   on those.
+
+## Go arm: promotion triage (2026-12-25), stays opt-in
+
+All 14 findings on kubernetes (12) and prometheus (2) were triaged and independently labeled blind:
+2 true, 3 needs_discussion, 9 false; FP+ND 12 of 14 = 85.7%, Wilson 95% upper bound 96.0%, against the
+40% limit. Genuine hits: `Kubelet`, `kubeGenericRuntimeManager`. False: test doubles and e2e helpers,
+the CSI gRPC adapter, the scheduler plugin dispatch table, the PromQL evaluator, `headAppender`. Records:
+`docs/backtest-triage/{kubernetes-kubernetes,prometheus-prometheus}/god-class.jsonl`; procedure and
+reconciliation in `docs/backtest-triage/go-arms-2026-12-25.md`.
+Caveat: the labelers used few tool calls (the isp labeler 4), so their reading was shallow, and "rubric written first, author labeled first" is the author's account, not verifiable from the repo.

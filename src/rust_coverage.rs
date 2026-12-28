@@ -1382,7 +1382,6 @@ mod tests {
             "duplicate-code-fuzzy",
             "split-loop-rust",
             "primitive-obsession-rust",
-            "sentinel-return-rust",
             "rust-error-context",
             "test-no-assertion-rust",
             "lost-error-cause-rust",

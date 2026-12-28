@@ -34,6 +34,12 @@ All 15 remaining findings were read. None is false under this definition: an emp
 
 A fresh independent labeler sampled the post-fix build on `apache/cassandra` only (the kafka clone was not available to them), with strict labeling: a borderline site counts as false. Result: 13 of 14 false = 92.9% (68.5%-98.7%); with borderlines flipped, 57.1% (32.6%-78.6%). These numbers supersede the author-labeled rates above for the default-on decision. The labeler's per-site labels are not available here; the classes below are summarized from their report. Over the 40% bar, so the check is **opt-in** as of this change.
 
+## Re-measure (2026-12-25, unchanged checker)
+
+No checker change. All 15 findings (cassandra 14 at `c103032`, kafka 1 at `36e4530`) were labeled blind by LLM labeler agents (rubric written by the author; see the caveat below) (verdicts in `docs/backtest-triage/apache-cassandra/java-ignored-error.jsonl` and `docs/backtest-triage/apache-kafka/java-ignored-error.jsonl`): 1 true, 12 false, 2 borderline. FP rate: 14 of 15 = 93.3% (Wilson 95% 70.2%-98.8%) with the 2 borderlines counted as false positives; 12 of 15 = 80.0% (54.8%-93.0%) with them counted as true positives. For the 40% bar to hold on 15 findings, the Wilson upper bound would need at most about 2 false positives; 12 are false, so the check stays **opt-in**.
+
+**Labeler caveat:** the four labelers were LLM agents (Sonnet) applying a rubric the author wrote, and the same agents did both the full triage and the confirmation. This is not an independent labeler in the owner's sense (a separate party that never sees the author's rubric or labels), so these rates do not satisfy the promotion rule's independence requirement. No decision depends on it: all three checks stay opt-in. **Kafka clone:** a shallow `git clone --depth 1 https://github.com/apache/kafka.git` of trunk at commit `36e4530`; the kafka count was not reproduced by the PR reviewer, who had no kafka clone.
+
 ## Known false classes
 
 Work needed before re-promotion (not fixed in this PR):

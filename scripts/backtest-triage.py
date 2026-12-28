@@ -146,6 +146,21 @@ def _corpus_git(root: Path, *args: str) -> subprocess.CompletedProcess:
     )
 
 
+def as_globs(glob: str | list[str] | None) -> list[str]:
+    """`--glob` is repeatable (a language can register several: JavaScript has four); a lone string works too."""
+    return [glob] if isinstance(glob, str) else list(glob or [])
+
+
+def in_scope(rel_path: str, globs: list[str]) -> bool:
+    return not globs or any(matches_recursive_glob(Path(rel_path), g) for g in globs)
+
+
+def scope_store(store: dict[Key, dict], globs: list[str]) -> dict[Key, dict]:
+    """A repo's shards mix languages (the rule id `long-function` is shared by every `syntax-rules-<lang>`),
+    so a per-language run, list or gate sees only the records whose file matches its glob(s)."""
+    return {key: rec for key, rec in store.items() if in_scope(rec["file"], globs)}
+
+
 def corpus_files(repo_dir: Path, glob: str) -> list[str]:
     """Files matching `glob`, honoring .gitignore and SKIP_DIRS like `kibitzer run`.
 
@@ -192,8 +207,8 @@ def _require_runnable(result: subprocess.CompletedProcess, checker: str) -> None
         sys.exit(f"checker {checker!r} exited 1 with no output: {output.strip()[:200]}")
 
 
-def run_native_outputs(repo_dir: Path, checker: str, glob: str, kibitzer_bin: str) -> list[str]:
-    files = corpus_files(repo_dir, glob)
+def run_native_outputs(repo_dir: Path, checker: str, glob: str | list[str], kibitzer_bin: str) -> list[str]:
+    files = sorted({f for g in as_globs(glob) for f in corpus_files(repo_dir, g)})
 
     def check_one(rel_path: str) -> str | None:
         """Checker stdout, or None for a file kibitzer could not read."""
@@ -222,7 +237,7 @@ def run_native_outputs(repo_dir: Path, checker: str, glob: str, kibitzer_bin: st
 
 
 def run_checker(
-    repo_dir: Path, checker: str, glob: str | None, kibitzer_bin: str, mode: str = "native"
+    repo_dir: Path, checker: str, glob: str | list[str] | None, kibitzer_bin: str, mode: str = "native"
 ) -> list[dict]:
     if mode == "architecture":
         # Whole-repo checker (see `check::lookup_any_architecture_checker`) — one
@@ -293,7 +308,9 @@ def cmd_run(args: argparse.Namespace) -> None:
     if args.rule:
         findings = [f for f in findings if f["rule"] == args.rule]
 
-    store = load_shard(args.repo_slug, args.rule) if args.rule else load_all(args.repo_slug)
+    # An architecture run reports whole-repo findings whatever --glob says, so only a native run may scope the store.
+    store = scope_store(load_shard(args.repo_slug, args.rule) if args.rule else load_all(args.repo_slug),
+                        as_globs(args.glob) if args.mode == "native" else [])
     by_verdict, new, stale = diff_against_store(findings, store)
 
     print(f"=== {args.repo_slug} / {args.checker}" + (f" [{args.rule}]" if args.rule else "") + " ===")
@@ -352,7 +369,7 @@ def cmd_mark(args: argparse.Namespace) -> None:
 
 
 def cmd_list(args: argparse.Namespace) -> None:
-    store = load_shard(args.repo_slug, args.rule) if args.rule else load_all(args.repo_slug)
+    store = scope_store(load_shard(args.repo_slug, args.rule) if args.rule else load_all(args.repo_slug), as_globs(args.glob))
     for rec in sorted(store.values(), key=lambda r: (r["file"], r["line"], r["rule"])):
         if args.verdict and rec["verdict"] != args.verdict:
             continue
@@ -403,12 +420,12 @@ def wilson_upper(k: int, n: int, z: float = 1.96) -> float:
     return (centre + half) / d
 
 
-def gate_counts(slugs: list[str], rule: str | None, borderline: str) -> tuple[int, int, int]:
+def gate_counts(slugs: list[str], rule: str | None, borderline: str, globs: list[str] | None = None) -> tuple[int, int, int]:
     """(false positives, judged n, borderline) pooled over `slugs`. `borderline`
     (`needs_discussion`) counts as a false positive, a true positive, or is excluded."""
     fp = judged = borderline_n = 0
     for slug in slugs:
-        store = load_shard(slug, rule) if rule else load_all(slug)
+        store = scope_store(load_shard(slug, rule) if rule else load_all(slug), globs or [])
         for rec in store.values():
             verdict = rec["verdict"]
             if verdict not in VERDICTS:
@@ -428,8 +445,9 @@ def cmd_gate(args: argparse.Namespace) -> None:
     args.repo_slug = list(dict.fromkeys(args.repo_slug))
     if args.min_n < 0 or not 0 < args.alpha < 1:
         sys.exit("--min-n must be >= 0 and --alpha in (0, 1)")
-    fp, n, borderline_n = gate_counts(args.repo_slug, args.rule, args.borderline)
-    scope = ", ".join(args.repo_slug) + (f" [{args.rule}]" if args.rule else "")
+    globs = as_globs(args.glob)
+    fp, n, borderline_n = gate_counts(args.repo_slug, args.rule, args.borderline, globs)
+    scope = ", ".join(args.repo_slug) + (f" [{args.rule}]" if args.rule else "") + (f" ({', '.join(globs)})" if globs else "")
     print(f"=== gate: {scope} ===")
     if n == 0:
         print("no triaged findings", file=sys.stderr)
@@ -481,7 +499,12 @@ def main() -> None:
         help="'architecture' runs a whole-repo checker (check::lookup_any_architecture_checker) "
         "once against the repo root instead of looping per file",
     )
-    p_run.add_argument("--glob", help="e.g. '*.go' — required for --mode native, ignored for architecture")
+    p_run.add_argument(
+        "--glob", action="append",
+        help="e.g. '*.go' — required for --mode native; repeat it for a language with several globs "
+        "(JavaScript: '*.js' '*.jsx' '*.mjs' '*.cjs'). Also scopes the triage store to matching files, so a "
+        "per-language run in a mixed-language repo does not report another language's records as STALE",
+    )
     p_run.add_argument("--rule", help="filter to one rule id, e.g. flag-argument")
     p_run.add_argument("--show-known", action="store_true", help="also print already-triaged findings")
     p_run.add_argument(
@@ -509,6 +532,7 @@ def main() -> None:
     p_list.add_argument("--repo-slug", required=True)
     p_list.add_argument("--rule", help="filter to one rule id's shard")
     p_list.add_argument("--verdict", choices=VERDICTS)
+    p_list.add_argument("--glob", action="append", help="only records whose file matches (repeatable)")
     p_list.set_defaults(func=cmd_list)
 
     p_gate = sub.add_parser(
@@ -525,6 +549,7 @@ def main() -> None:
         help="clopper-pearson (+ --max-fp 0.30 --min-n 32) is the write-time go/no-go bar "
         "(docs/arch-model-incremental.md); wilson (+ --max-fp 0.40 --min-n 30) is the ADR-006 ship rule",
     )
+    p_gate.add_argument("--glob", action="append", help="pool only records whose file matches (repeatable): one language of a mixed repo")
     p_gate.add_argument("--max-fp", type=float, default=0.30)
     p_gate.add_argument("--min-n", type=int, default=32)
     p_gate.add_argument("--alpha", type=float, default=0.05)
@@ -541,7 +566,7 @@ def main() -> None:
     p_sample.add_argument("--repo-dir", required=True)
     p_sample.add_argument("--checker", required=True)
     p_sample.add_argument("--mode", choices=("native", "architecture"), default="native")
-    p_sample.add_argument("--glob")
+    p_sample.add_argument("--glob", action="append")
     p_sample.add_argument("--rule")
     p_sample.add_argument("--n", type=int, required=True)
     p_sample.add_argument("--seed", type=int, required=True)

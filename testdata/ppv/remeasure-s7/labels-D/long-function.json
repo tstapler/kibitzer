@@ -1,0 +1,242 @@
+[
+ {
+  "id": "long-function-001",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "length real but linear/short body; maintainers would leave as is"
+ },
+ {
+  "id": "long-function-002",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "table-driven test, data dominates"
+ },
+ {
+  "id": "long-function-003",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "length real but linear/short body; maintainers would leave as is"
+ },
+ {
+  "id": "long-function-004",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "table-driven test, data dominates"
+ },
+ {
+  "id": "long-function-005",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "length real but linear/short body; maintainers would leave as is"
+ },
+ {
+  "id": "long-function-006",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "length real but linear/short body; maintainers would leave as is"
+ },
+ {
+  "id": "long-function-007",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "generated protobuf code"
+ },
+ {
+  "id": "long-function-008",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "table-driven test"
+ },
+ {
+  "id": "long-function-009",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "generated protobuf code"
+ },
+ {
+  "id": "long-function-010",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "length real but linear/short body; maintainers would leave as is"
+ },
+ {
+  "id": "long-function-011",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "133-line scenario test, extractable setup/phases"
+ },
+ {
+  "id": "long-function-012",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "length real but linear/short body; maintainers would leave as is"
+ },
+ {
+  "id": "long-function-013",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "length real but linear/short body; maintainers would leave as is"
+ },
+ {
+  "id": "long-function-014",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "length real but linear/short body; maintainers would leave as is"
+ },
+ {
+  "id": "long-function-015",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "128-line non-table test, extractable phases"
+ },
+ {
+  "id": "long-function-016",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "96-line production CRD install loop with multiple concerns"
+ },
+ {
+  "id": "long-function-017",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "114-line production download flow with several stages"
+ },
+ {
+  "id": "long-function-018",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "mostly a registration map literal of functions"
+ },
+ {
+  "id": "long-function-019",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "154-line scenario test with long sequential phases"
+ },
+ {
+  "id": "long-function-020",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "length real but linear/short body; maintainers would leave as is"
+ },
+ {
+  "id": "long-function-021",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "table-driven test"
+ },
+ {
+  "id": "long-function-022",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "table test cases"
+ },
+ {
+  "id": "long-function-023",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "length real but linear/short body; maintainers would leave as is"
+ },
+ {
+  "id": "long-function-024",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test mock constructor, linear field setup"
+ },
+ {
+  "id": "long-function-025",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "178-line production marshal function, clearly extractable"
+ },
+ {
+  "id": "long-function-026",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "length real but linear/short body; maintainers would leave as is"
+ },
+ {
+  "id": "long-function-027",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test with nested t.Run, linear"
+ },
+ {
+  "id": "long-function-028",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "length real but linear/short body; maintainers would leave as is"
+ },
+ {
+  "id": "long-function-029",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "78-line production encode with distinct phases"
+ },
+ {
+  "id": "long-function-030",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "239-line test with setup closure and many cases; splittable"
+ },
+ {
+  "id": "long-function-031",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "length real but linear/short body; maintainers would leave as is"
+ },
+ {
+  "id": "long-function-032",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "length real but linear/short body; maintainers would leave as is"
+ },
+ {
+  "id": "long-function-033",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "length real but linear/short body; maintainers would leave as is"
+ },
+ {
+  "id": "long-function-034",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "70-line production command handler with multiple stages"
+ },
+ {
+  "id": "long-function-035",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "hand-rolled protobuf wire decoder mirrors generated code"
+ },
+ {
+  "id": "long-function-036",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "181-line sequential test, extractable phases"
+ },
+ {
+  "id": "long-function-037",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "151-line ACL test, repetitive blocks extractable"
+ },
+ {
+  "id": "long-function-038",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "length real but linear/short body; maintainers would leave as is"
+ },
+ {
+  "id": "long-function-039",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test with small table and run helper"
+ },
+ {
+  "id": "long-function-040",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "generated protobuf code"
+ }
+]

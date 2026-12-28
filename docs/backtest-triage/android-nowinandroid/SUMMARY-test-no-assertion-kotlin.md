@@ -1,5 +1,7 @@
 # test-no-assertion-kotlin on android/nowinandroid
 
+> Superseded 2026-12-25: re-measured on the current build with an independent labeler; see `docs/test-no-assertion-promotion.md`. The shard in this directory now holds only findings the current build still reports (older records are in git history).
+
 Corpus: `android/nowinandroid` at `a49ed25`; the only repo in the backtest corpus with Kotlin tests (52 test files, 240 `@Test` functions). Verdicts: `test-no-assertion.jsonl` (the triage script names the shard by rule id).
 
 | Run | Findings | TP | FP | Precision |

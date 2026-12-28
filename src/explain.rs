@@ -60,6 +60,7 @@ const FALSE_POSITIVE_DOCS: &[&str] = &[
     "split-loop",
     "split-loop-rust",
     "table-driven-test-candidate-rust",
+    "test-no-assertion",
     "test-no-assertion-rust",
 ];
 
@@ -81,6 +82,9 @@ pub(crate) fn false_positive_doc_url(name: &str) -> Option<String> {
         "remove-setting-method-rust" => "remove-setting-method",
         "remove-middle-man-rust" => "remove-middle-man",
         "single-call-site-delegation-rust" => "single-call-site-delegation",
+        "test-no-assertion-go" | "test-no-assertion-python" | "test-no-assertion-kotlin" => {
+            "test-no-assertion"
+        }
         other => other,
     };
     FALSE_POSITIVE_DOCS.contains(&name).then(|| docs_url(name))
@@ -147,6 +151,7 @@ fn check_page(name: &str, config: &Config) -> Vec<String> {
         out.push(format!("Why: {reason}"));
     }
     out.extend(default_lines(name));
+    out.extend(strict_lines(name));
     out.extend(suppress_lines(name));
     out.push(match false_positive_doc_url(name) {
         Some(url) => format!("false-positive doc: {url}"),
@@ -160,6 +165,18 @@ fn check_page(name: &str, config: &Config) -> Vec<String> {
         },
     );
     out
+}
+
+/// How to narrow the Go test check to likely defects. The option is read from the config only, so
+/// `kibitzer check native` does not honor it.
+fn strict_lines(name: &str) -> Vec<String> {
+    if name != "test-no-assertion-go" {
+        return Vec::new();
+    }
+    vec![
+        "Strict mode: set \"options\": {\"strict_only\": true} on this check in .kibitzer/inspect.json to report only empty stubs and discarded results.".to_string(),
+        "strict_only is read by `kibitzer run` and the config only; `kibitzer check native` ignores it.".to_string(),
+    ]
 }
 
 fn rust_name_line(name: &str) -> Option<String> {
@@ -178,11 +195,11 @@ fn rust_name_line(name: &str) -> Option<String> {
 /// Whole-repo checks whose findings a `kibitzer:ignore` comment is documented and tested to
 /// dismiss (`tests/god_class_cli.rs`); the other model checks keep the generic advice.
 fn takes_site_ignore(name: &str) -> bool {
-    name == "god-class"
+    matches!(name, "god-class" | "package-size-rust")
 }
 
 fn default_lines(name: &str) -> Vec<String> {
-    if let Some(entry) = crate::config::java_opt_in_entry(name) {
+    if let Some(entry) = crate::opt_in::entry_for(name) {
         let snippet = serde_json::to_string_pretty(&serde_json::json!({ "checks": [entry] }))
             .unwrap_or_default();
         let mut out = vec![
@@ -221,7 +238,14 @@ fn default_lines(name: &str) -> Vec<String> {
 
 fn suppress_lines(name: &str) -> Vec<String> {
     let mut out = vec!["Suppress:".to_string()];
-    if takes_site_ignore(name) {
+    if name == "package-size-rust" {
+        out.push(
+            "  one site: add `kibitzer:ignore package-size-rust -- <why>` at the head of the module root file the finding is anchored to".into(),
+        );
+        out.push(format!(
+            "  whole check: kibitzer check disable {name}, or narrow its \"scope\" in .kibitzer/inspect.json"
+        ));
+    } else if takes_site_ignore(name) {
         out.push(
             "  one site: add `kibitzer:ignore god-class -- <why>` above the flagged type".into(),
         );
@@ -308,6 +332,10 @@ mod tests {
                 Label::ALL.iter().any(|l| body.contains(l.as_str())),
                 "{name}: no closed label in {body}"
             );
+            assert!(
+                !body.contains("opt-in check for another language"),
+                "{name}"
+            );
             assert!(lines.last().unwrap().contains("report_false_positive"));
             assert_eq!(
                 lines.last().unwrap().contains("kibitzer:ignore"),
@@ -315,6 +343,27 @@ mod tests {
                 "{name}"
             );
         }
+    }
+
+    #[test]
+    fn explain_should_MentionStrictOnly_When_TestNoAssertionGo() {
+        let body = text(&explain("test-no-assertion-go", &defaults()).1);
+        assert!(body.contains("strict_only"), "{body}");
+        assert!(body.contains("kibitzer check native"), "{body}");
+        let other = text(&explain("test-no-assertion-rust", &defaults()).1);
+        assert!(!other.contains("strict_only"), "{other}");
+    }
+
+    #[test]
+    fn explain_should_DescribeFileHeadIgnore_When_PackageSizeRust() {
+        let (code, lines) = explain("package-size-rust", &defaults());
+        assert_eq!(code, EXIT_OK);
+        let body = text(&lines);
+        assert!(
+            body.contains("kibitzer:ignore package-size-rust -- <why>"),
+            "{body}"
+        );
+        assert!(!body.contains("not available for whole-repo"), "{body}");
     }
 
     #[test]

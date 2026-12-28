@@ -5,7 +5,7 @@
 use tree_sitter::Node;
 
 use super::{
-    ChangeKind, Param, PublicSymbol, clean, header, line_of, named_children, normalize, text,
+    ChangeKind, Param, PublicSymbol, Scope, clean, header, line_of, named_children, normalize, text,
 };
 
 /// `mut x: T` and `mut self` bind mutably inside the body; callers cannot see it.
@@ -19,9 +19,13 @@ fn is_pub(node: Node, src: &str) -> bool {
         .any(|c| c.kind() == "visibility_modifier" && text(c, src) == "pub")
 }
 
-pub(super) fn extract(root: Node, src: &str) -> Vec<PublicSymbol> {
+fn visible(node: Node, src: &str, scope: Scope) -> bool {
+    scope == Scope::All || is_pub(node, src)
+}
+
+pub(super) fn extract(root: Node, src: &str, scope: Scope) -> Vec<PublicSymbol> {
     let mut out = Vec::new();
-    items(root, src, "", &mut out);
+    items(root, src, "", scope, &mut out);
     out
 }
 
@@ -37,30 +41,31 @@ fn name_of<'a>(node: Node, src: &'a str) -> Option<&'a str> {
     node.child_by_field_name("name").map(|n| text(n, src))
 }
 
-fn items(parent: Node, src: &str, prefix: &str, out: &mut Vec<PublicSymbol>) {
+fn items(parent: Node, src: &str, prefix: &str, scope: Scope, out: &mut Vec<PublicSymbol>) {
     let siblings = named_children(parent);
     let pub_types: Vec<&str> = siblings
         .iter()
         .filter(|n| {
-            matches!(n.kind(), "struct_item" | "enum_item" | "union_item") && is_pub(**n, src)
+            matches!(n.kind(), "struct_item" | "enum_item" | "union_item")
+                && visible(**n, src, scope)
         })
         .filter_map(|n| name_of(*n, src))
         .collect();
     for node in siblings {
         match node.kind() {
-            "impl_item" => impl_block(node, src, prefix, &pub_types, out),
+            "impl_item" => impl_block(node, src, prefix, &pub_types, scope, out),
             "function_item" | "struct_item" | "enum_item" | "trait_item" | "type_item"
             | "const_item" | "static_item" | "mod_item" | "union_item"
-                if is_pub(node, src) =>
+                if visible(node, src, scope) =>
             {
-                public_item(node, src, prefix, out);
+                public_item(node, src, prefix, scope, out);
             }
             _ => {}
         }
     }
 }
 
-fn public_item(node: Node, src: &str, prefix: &str, out: &mut Vec<PublicSymbol>) {
+fn public_item(node: Node, src: &str, prefix: &str, scope: Scope, out: &mut Vec<PublicSymbol>) {
     let Some(name) = name_of(node, src) else {
         return;
     };
@@ -74,7 +79,7 @@ fn public_item(node: Node, src: &str, prefix: &str, out: &mut Vec<PublicSymbol>)
                 header(node, src, "body"),
                 line_of(node),
             ));
-            struct_fields(node, src, &key, out);
+            struct_fields(node, src, &key, scope, out);
         }
         "enum_item" => {
             out.push(PublicSymbol::new(
@@ -102,7 +107,7 @@ fn public_item(node: Node, src: &str, prefix: &str, out: &mut Vec<PublicSymbol>)
                 line_of(node),
             ));
             if let Some(body) = node.child_by_field_name("body") {
-                items(body, src, &key, out);
+                items(body, src, &key, scope, out);
             }
         }
         kind => {
@@ -153,6 +158,7 @@ fn impl_block(
     src: &str,
     prefix: &str,
     pub_types: &[&str],
+    scope: Scope,
     out: &mut Vec<PublicSymbol>,
 ) {
     if node.child_by_field_name("trait").is_some() {
@@ -172,7 +178,7 @@ fn impl_block(
     };
     for member in named_children(body) {
         if member.kind() == "function_item"
-            && is_pub(member, src)
+            && visible(member, src, scope)
             && let Some(name) = name_of(member, src)
         {
             out.push(
@@ -182,13 +188,13 @@ fn impl_block(
     }
 }
 
-fn struct_fields(node: Node, src: &str, owner: &str, out: &mut Vec<PublicSymbol>) {
+fn struct_fields(node: Node, src: &str, owner: &str, scope: Scope, out: &mut Vec<PublicSymbol>) {
     let Some(body) = node.child_by_field_name("body") else {
         return;
     };
     for field in named_children(body) {
         if field.kind() == "field_declaration"
-            && is_pub(field, src)
+            && visible(field, src, scope)
             && let Some(name) = name_of(field, src)
         {
             let sym = PublicSymbol::new(

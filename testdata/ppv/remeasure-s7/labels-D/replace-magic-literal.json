@@ -1,0 +1,242 @@
+[
+ {
+  "id": "replace-magic-literal-001",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "1.1 native-histogram bucket factor in declarative metric opts, self-documenting by field name"
+ },
+ {
+  "id": "replace-magic-literal-002",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "repeated error message strings; not magic values"
+ },
+ {
+  "id": "replace-magic-literal-003",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test fixture port numbers"
+ },
+ {
+  "id": "replace-magic-literal-004",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "0.9 FillPercent repeated 7x in backend code"
+ },
+ {
+  "id": "replace-magic-literal-005",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "metric key \"authenticated\" repeated 19x in one function"
+ },
+ {
+  "id": "replace-magic-literal-006",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "0o755 dir perm is idiomatic Go"
+ },
+ {
+  "id": "replace-magic-literal-007",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "\".prov\" suffix repeated 6x in downloader"
+ },
+ {
+  "id": "replace-magic-literal-008",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test fixture port"
+ },
+ {
+  "id": "replace-magic-literal-009",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "\"inet\" nft family repeated 28x in rule setup"
+ },
+ {
+  "id": "replace-magic-literal-010",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test expression string"
+ },
+ {
+  "id": "replace-magic-literal-011",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "count includes import line but field name \"path\" repeats ~19x; idiomatic field paths in validation"
+ },
+ {
+  "id": "replace-magic-literal-012",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "\"db\" filename repeated 8x in small tool"
+ },
+ {
+  "id": "replace-magic-literal-013",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test failure format string"
+ },
+ {
+  "id": "replace-magic-literal-014",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "0o644 in test helper"
+ },
+ {
+  "id": "replace-magic-literal-015",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "field name \"signature_context\" repeated across schema and handlers"
+ },
+ {
+  "id": "replace-magic-literal-016",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "\"not_after\" field name repeated 6x across schema/handlers"
+ },
+ {
+  "id": "replace-magic-literal-017",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "405 literal should be http.StatusMethodNotAllowed"
+ },
+ {
+  "id": "replace-magic-literal-018",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "\"%s\\n\" format string trivial"
+ },
+ {
+  "id": "replace-magic-literal-019",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "format string in debug dump tool"
+ },
+ {
+  "id": "replace-magic-literal-020",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "error format string"
+ },
+ {
+  "id": "replace-magic-literal-021",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "log message string"
+ },
+ {
+  "id": "replace-magic-literal-022",
+  "match": "no",
+  "actionable": "na",
+  "reason": "generated bindata_assetfs.go"
+ },
+ {
+  "id": "replace-magic-literal-023",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test fixture port"
+ },
+ {
+  "id": "replace-magic-literal-024",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test CPU topology fixture"
+ },
+ {
+  "id": "replace-magic-literal-025",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "mock job fixture string"
+ },
+ {
+  "id": "replace-magic-literal-026",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "\"certificate\" response key repeated 13x"
+ },
+ {
+  "id": "replace-magic-literal-027",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "mock fixture name"
+ },
+ {
+  "id": "replace-magic-literal-028",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "protoc argument lists in build tool, readable as is"
+ },
+ {
+  "id": "replace-magic-literal-029",
+  "match": "no",
+  "actionable": "na",
+  "reason": "generated swagger doc file"
+ },
+ {
+  "id": "replace-magic-literal-030",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "diagnostic message strings"
+ },
+ {
+  "id": "replace-magic-literal-031",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test helper config key"
+ },
+ {
+  "id": "replace-magic-literal-032",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "\"config\" attribute name repeated 7x despite configBlockPath existing"
+ },
+ {
+  "id": "replace-magic-literal-033",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test fixture port 8000"
+ },
+ {
+  "id": "replace-magic-literal-034",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test timeout durations"
+ },
+ {
+  "id": "replace-magic-literal-035",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "bit shift width in bit-stream encoding"
+ },
+ {
+  "id": "replace-magic-literal-036",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "\"%w\" format string"
+ },
+ {
+  "id": "replace-magic-literal-037",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "error message string"
+ },
+ {
+  "id": "replace-magic-literal-038",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test durations"
+ },
+ {
+  "id": "replace-magic-literal-039",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "same error message repeated 51x in volume validation"
+ },
+ {
+  "id": "replace-magic-literal-040",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test failure format string"
+ }
+]

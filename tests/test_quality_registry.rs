@@ -47,7 +47,7 @@ fn write_config(dir: &Path, json: &str) {
 }
 
 #[test]
-fn default_checks_should_NotContainTestQualityEntries_When_BeforeG1() {
+fn default_checks_should_NotContainTestQualityEntries_When_UntilPromoted() {
     let dir = temp_dir("nodefault");
     std::fs::write(dir.join("a_test.go"), VACUOUS_GO).unwrap();
     let stdout = run(&dir);
@@ -71,7 +71,7 @@ fn kibitzer_run_should_ReportFinding_When_InspectJsonEnablesTestNoAssertion() {
 }
 
 #[test]
-fn s6_check_list_should_ShowDefaultOff_When_BeforeG1() {
+fn s6_check_list_should_ShowDefaultOff_When_UntilPromoted() {
     let dir = temp_dir("list-off");
     let out = kibitzer(&dir, &["check", "list"]);
     let stdout = String::from_utf8_lossy(&out.stdout);
@@ -89,7 +89,7 @@ fn s6_check_list_should_ShowDefaultOff_When_BeforeG1() {
         py.contains("language: Python") && py.ends_with("state: off)"),
         "{py}"
     );
-    // Rust is off too: 1/24 false is below ADR-006's sample floor (docs/rust-parity.md).
+    // Rust is off too: 77.5% false positives on the corpus (docs/test-no-assertion-promotion.md).
     let rust = stdout
         .lines()
         .find(|l| l.starts_with("test-no-assertion-rust:"))
@@ -215,4 +215,46 @@ fn ux_h6_copied_ignore_line_should_Suppress_When_WhyReplaced() {
     std::fs::write(dir.join("a_test.go"), source).unwrap();
     let stdout = run(&dir);
     assert!(!stdout.contains("[test-no-assertion]"), "{stdout}");
+}
+
+#[test]
+fn kibitzer_run_should_ReportOnlyLikelyDefects_When_StrictOnlyIsSet() {
+    let source = "package p\n\nimport \"testing\"\n\nfunc TestEmpty(t *testing.T) {}\n\n\
+        func TestSmoke(t *testing.T) {\n\tRun()\n}\n\n\
+        func TestParse_ReturnsDefault(t *testing.T) {\n\t_ = Parse(\"x\")\n}\n";
+    let dir = temp_dir("strict");
+    std::fs::write(dir.join("a_test.go"), source).unwrap();
+    write_config(
+        &dir,
+        r#"{"checks":[{"name":"test-no-assertion-go","checker":"test-no-assertion-go","severity":"advisory","options":{"strict_only":true}}]}"#,
+    );
+    let stdout = run(&dir);
+    assert!(stdout.contains("TestEmpty:"), "{stdout}");
+    assert!(stdout.contains("[tag=empty-stub]"), "{stdout}");
+    assert!(stdout.contains("[tag=discarded-result]"), "{stdout}");
+    assert!(!stdout.contains("TestSmoke"), "{stdout}");
+}
+
+#[test]
+fn check_config_should_RejectStrictOnly_When_NotGoOrNotBoolean() {
+    for (checker, value) in [
+        ("test-no-assertion-python", "true"),
+        ("test-no-assertion-go", "\"yes\""),
+    ] {
+        let dir = temp_dir("strictbad");
+        std::fs::write(dir.join("a_test.go"), VACUOUS_GO).unwrap();
+        write_config(
+            &dir,
+            &format!(
+                r#"{{"checks":[{{"name":"{checker}","checker":"{checker}","severity":"advisory","options":{{"strict_only":{value}}}}}]}}"#
+            ),
+        );
+        let out = kibitzer(&dir, &["run", "."]);
+        let all = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(all.contains("strict_only"), "{all}");
+    }
 }

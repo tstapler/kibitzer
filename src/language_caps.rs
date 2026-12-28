@@ -1,0 +1,158 @@
+//! Per-language extractor capability table: the one place that says which datum each
+//! extractor emits for a language. Exhaustive `match`, so a new `Language` variant fails to
+//! compile until its row is decided. Plain `bool` fields keep the table data-like, so it can
+//! later be serialised or described by a rule language.
+
+use crate::checker::Language;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct LanguageCapabilities {
+    /// Architecture-model symbols (Bash has empty kinds).
+    pub symbols: bool,
+    /// `extract_params` yields parameters.
+    pub params: bool,
+    /// Struct field types (`extract_struct_field_types_for_file`).
+    pub struct_field_types: bool,
+    /// Field-access sites (`field_access_supports`).
+    pub field_accesses: bool,
+    /// Call sites feeding `call_graph_supports` consumers; Rust is excluded on purpose.
+    pub call_graph: bool,
+    /// Call edges kept in the model: `call_graph` plus Rust.
+    pub call_edges: bool,
+    /// Type relations (`type_relation_supports`).
+    pub type_relations: bool,
+    /// Import graph (`has_import_graph`).
+    pub import_graph: bool,
+    /// `api_compat::supports` is `Ok`.
+    pub api_compat: bool,
+    /// `test-no-assertion` is registered for the language.
+    pub test_no_assertion: bool,
+}
+
+const NONE: LanguageCapabilities = LanguageCapabilities {
+    symbols: false,
+    params: false,
+    struct_field_types: false,
+    field_accesses: false,
+    call_graph: false,
+    call_edges: false,
+    type_relations: false,
+    import_graph: false,
+    api_compat: false,
+    test_no_assertion: false,
+};
+
+impl LanguageCapabilities {
+    pub(crate) fn for_language(language: Language) -> Self {
+        match language {
+            Language::Go => Self {
+                symbols: true,
+                params: true,
+                struct_field_types: true,
+                field_accesses: true,
+                call_graph: true,
+                call_edges: true,
+                type_relations: true,
+                import_graph: true,
+                api_compat: true,
+                test_no_assertion: true,
+            },
+            Language::TypeScript | Language::Tsx => Self {
+                symbols: true,
+                params: true,
+                call_graph: true,
+                call_edges: true,
+                type_relations: true,
+                import_graph: true,
+                api_compat: true,
+                ..NONE
+            },
+            Language::JavaScript => Self {
+                symbols: true,
+                call_graph: true,
+                call_edges: true,
+                type_relations: true,
+                import_graph: true,
+                api_compat: true,
+                ..NONE
+            },
+            Language::Python => Self {
+                symbols: true,
+                import_graph: true,
+                api_compat: true,
+                test_no_assertion: true,
+                ..NONE
+            },
+            Language::Java => Self {
+                symbols: true,
+                type_relations: true,
+                import_graph: true,
+                ..NONE
+            },
+            Language::Kotlin => Self {
+                symbols: true,
+                type_relations: true,
+                import_graph: true,
+                test_no_assertion: true,
+                ..NONE
+            },
+            Language::Rust => Self {
+                symbols: true,
+                params: true,
+                struct_field_types: true,
+                field_accesses: true,
+                call_edges: true,
+                type_relations: true,
+                import_graph: true,
+                api_compat: true,
+                test_no_assertion: true,
+                ..NONE
+            },
+            Language::Bash => NONE,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Frozen results of the pre-table predicates (`a7c8705`..`fcc1d13`), one row per
+    /// `Language::ALL` entry, in this field order.
+    #[rustfmt::skip]
+    fn frozen(lang: Language) -> [bool; 10] {
+        // symbols, params, struct_field_types, field_accesses, call_graph, call_edges,
+        // type_relations, import_graph, api_compat, test_no_assertion
+        match lang {
+            Language::Go => [true, true, true, true, true, true, true, true, true, true],
+            Language::TypeScript | Language::Tsx => [true, true, false, false, true, true, true, true, true, false],
+            Language::JavaScript => [true, false, false, false, true, true, true, true, true, false],
+            Language::Python => [true, false, false, false, false, false, false, true, true, true],
+            Language::Java => [true, false, false, false, false, false, true, true, false, false],
+            Language::Kotlin => [true, false, false, false, false, false, true, true, false, true],
+            Language::Rust => [true, true, true, true, false, true, true, true, true, true],
+            Language::Bash => [false; 10],
+        }
+    }
+
+    #[test]
+    fn table_matches_frozen_predicate_results_for_every_language() {
+        assert_eq!(Language::ALL.len(), 9);
+        for &lang in Language::ALL {
+            let c = LanguageCapabilities::for_language(lang);
+            let got = [
+                c.symbols,
+                c.params,
+                c.struct_field_types,
+                c.field_accesses,
+                c.call_graph,
+                c.call_edges,
+                c.type_relations,
+                c.import_graph,
+                c.api_compat,
+                c.test_no_assertion,
+            ];
+            assert_eq!(got, frozen(lang), "{lang:?}");
+        }
+    }
+}

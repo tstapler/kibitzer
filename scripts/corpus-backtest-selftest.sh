@@ -62,6 +62,13 @@ test_findings_format_and_filtering() {
     && grep -q '^-dash.py:' "$f"
 }
 
+test_globs_are_not_expanded_against_the_cwd() {
+  local cwd=$WORK/cwd listed
+  mkdir -p "$cwd" && : >"$cwd/top.py"
+  listed=$(cd "$cwd" && cb_files "$CODE_ROOT/fix/proj" '*.py' | tr '\0' '\n')
+  grep -qx 'pkg/a.py' <<<"$listed"
+}
+
 test_file_count_excludes_vendor_and_size_cap() {
   run syntax-rules-python --lang python --repos fix/proj --max-file-bytes 10 >"$WORK/stdout" || true
   grep -qE '^fix/proj@[0-9a-f]{10} +0 +0 +0 +0 ' "$WORK/stdout"
@@ -274,6 +281,7 @@ make_sixty_fixture
 make_kt_fixture
 expect findings_format_and_filtering "findings are repo-relative file:line: [rule] lines, vendor and other languages excluded" test_findings_format_and_filtering
 expect size_cap "files over --max-file-bytes are skipped" test_file_count_excludes_vendor_and_size_cap
+expect glob_cwd "a file in the cwd matching the glob must not replace the pathspec" test_globs_are_not_expanded_against_the_cwd
 expect sentinel "a repo-local .kibitzer/inspect.json command check is never executed" test_sentinel_not_run
 expect unknown_check "an unregistered check name is an error, not 0 findings" test_unknown_check_fails
 expect missing_repo "a missing repo is reported and the exit status is non-zero" test_missing_repo_skipped_nonzero

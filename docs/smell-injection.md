@@ -1,5 +1,7 @@
 # Smell injection: recall on real code
 
+> Go results for `long-function`, `deep-nesting`, `long-parameter-list`, `flag-argument`, `extract-variable`, `decompose-conditional`, `consolidate-conditional` and `replace-magic-literal` were measured with those rules on. They are opt-in for Go as of 2026-12-26 and do not fire under the default config.
+
 `scripts/inject-smells.py` measures a checker's recall on code that reviewers already accepted. It
 takes real corpus files, inserts one smell into one function, and counts a **hit** when the target
 rule reports a finding inside that function and the function had no such finding before. This
@@ -13,7 +15,7 @@ python3 -I scripts/inject-smells.py run --repos ~/code/github.com/etcd-io/etcd .
 python3 -I scripts/test_inject_smells.py
 ```
 
-Scope: Go (default; `--lang python|typescript` below), the `syntax-rules` checker (ten rules) plus four per-file `go-*` checkers (below), plus controls: `noop` (a trailing
+Scope: Go (default; `--lang python|typescript|javascript|java|kotlin` below), the `syntax-rules` checker (ten rules) plus four per-file `go-*` checkers (below), plus controls: `noop` (a trailing
 comment on the function header; it must score 0 hits, and the run exits 2 if it does not). The
 function is chosen at random per (seed, file, rule), so a run on a rule subset picks the same
 functions as a full run. Exit code 2 also covers any checker error and a run that measured nothing.
@@ -166,6 +168,55 @@ control against the real binary on small samples (a decorated, documented Python
 generic TypeScript method among them), not on corpus code. These tests are run by hand: no CI job
 runs any `scripts/test_*.py` file.
 
+## JavaScript, Java and Kotlin (`--lang javascript|java|kotlin`)
+
+`syntax-rules-javascript`, `-java` and `-kotlin`; language support is in `scripts/inject-langs-cfamily.py`.
+Same method as Python and TypeScript: a regex finds one-line function headers whose closing brace sits
+alone at the header's indentation, a mutation is a self-contained block inserted before the first body
+statement, and every rule in the table has a near-miss control that must score 0 hits. Validity is
+"still parses": `node --check`, `javac` stopped after parsing, and `kotlinc` with no `syntax error`
+diagnostic (a corpus file's unresolved references are not syntax errors). A tool that fails in any other
+way stops the run, as `tsc` does. `kotlinc` costs about 2 s a call, so keep `--per-repo` small for Kotlin.
+
+```
+python3 -I scripts/inject-smells.py run --lang java --repos ~/code/github.com/apache/cassandra \
+    ~/code/github.com/spring-projects/spring-framework --per-repo 25 --bin target/release/kibitzer
+```
+
+Two Java findings from the first runs: the discovery regex backtracked exponentially on some headers (a run spent 77 CPU minutes on one file, fixed by requiring a single space between return-type tokens), and a constructor matched as a method whose return type is its modifier (`public Foo(int a) {`), where `long-parameter-list` never fires, so 3 of 21 early trials missed; constructors are now skipped. `cassandra` puts `{` on its own line, so almost every function is skipped there (25 of 25 files in the first run); the Java rows are effectively `spring-framework`.
+
+A hit is a new finding of the target rule anywhere in the function's window (header or first annotation line to the end of the grown body), not strictly on the mutation line; a finding of that rule already present before the mutation makes the trial saturated, not a hit. The `noop` control appends `// kibitzer-inject-noop` to the function header, so it is behaviourally, not byte-for-byte, a no-op. Discovery ignores lines over 400 characters (regex backtracking bound).
+
+A checker reports a function with annotations (`@Override`, `@OptIn(...)`) at its first annotation line, so
+the hit window starts there, not at the `fun`/method header. The first Kotlin run judged from the header and
+missed 7 of 9 long-parameter-list, 1 of 9 deep-nesting and 2 of 9 long-function hits for that reason; those
+numbers are retracted and the table below is the rerun.
+
+Results (2026-12-26, `fcc1d13` release build, seed 1, whole-function windows, controls must be 0):
+
+| Language | Repos | Trials per rule | Mutations | Controls | noop |
+|---|---|---|---|---|---|
+| JavaScript | `denoland/deno`, `microsoft/vscode` | 30 per repo | all seven rules 100% (35 to 39 judged each, Wilson 95% lower bound 0.90 to 0.91) | 0/38 to 0/39 each | 0/39 |
+| Kotlin | `ktorio/ktor`, `android/nowinandroid` | 12 per repo | all eight rules 100% (11 to 13 judged each, lower bound 0.74 to 0.77) | 0/12 to 0/13 each | 0/13 |
+| Java | `spring-projects/spring-framework`, `apache/cassandra` | 40 per repo | all eight rules 100% (31 to 32 judged each, lower bound 0.89) | 0/31 to 0/32 each | 0/32 |
+
+The numbers are small for Kotlin (about 2 s per `kotlinc` call and the machine at load 60 to 140), so the
+interval is wide; the claim is "no miss seen", not "at least 95%".
+
+Rules: the eight core rules and their controls, as for TypeScript. `flag-argument` is not in the
+JavaScript catalog (`docs/syntax-rules.md`: a no-op on untyped parameters). The two Tier 1 conditional
+smells, `consolidate-conditional` and `remove-control-flag` (plan T1.5), are in all three catalogs with
+their controls but are **pending**: `syntax-rules` implements them for Go only, so they are left out of
+the default rule set and score 0 hits until a language's check lands. Select them with `--rules`; when a
+language's check lands, move its rules out of `PENDING` in `inject-langs-cfamily.py` and drop them from
+`RealBinaryCFamilyTests.test_the_pending_rules_are_not_implemented_yet_outside_go`. Their shapes are
+copied from the Go mutations and have not been run against any non-Go checker.
+
+Per-checker Tier 1 families (`split-loop`, `bulk-fetch-linear-scan`, `primitive-obsession`,
+`test-no-assertion`) have no mutations yet: none of them is registered for these languages, so a mutation
+could not be tested. Add one in each port's PR (plan T1.1c to T1.4b) next to its checker, using the
+`MARKER` approach of the `go-*` rules.
+
 ## What changed during review
 
 Two review rounds changed the first version of this harness, and the first version's numbers should
@@ -198,7 +249,7 @@ not be quoted.
   are mutated; generics-heavy and multi-line headers are never targeted.
 - **Default config only.** The checker runs on a copy named `code.go` in a temp directory, so a
   repo's `.kibitzer/inspect.json` thresholds and overrides do not apply.
-- **Go, Python and TypeScript only, per-file checkers.** Go also has four `go-*` checkers; Java, Kotlin, Rust, JavaScript, Bash and the architecture (whole-repo) checkers are not covered. Python and TypeScript cover `syntax-rules` only.
+- **Go, Python, TypeScript, JavaScript, Java and Kotlin only, per-file checkers.** Go also has four `go-*` checkers; Rust, Bash and the architecture (whole-repo) checkers are not covered. Every language except Go covers `syntax-rules` only.
 - **Blind-authoring is an assertion.** The mutations were written from catalog descriptions, not
   from checker thresholds; nothing in the repository history can show that.
 

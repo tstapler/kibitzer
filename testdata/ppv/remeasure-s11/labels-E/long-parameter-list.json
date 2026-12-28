@@ -1,0 +1,242 @@
+[
+ {
+  "id": "long-parameter-list-001",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "7 params with view/args group"
+ },
+ {
+  "id": "long-parameter-list-002",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "8 params incl. five allocSets that belong in a struct"
+ },
+ {
+  "id": "long-parameter-list-003",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "13 params with five bools; options struct clearly warranted"
+ },
+ {
+  "id": "long-parameter-list-004",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "7 params, small cohesive internal helper"
+ },
+ {
+  "id": "long-parameter-list-005",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "8 params mixing state/views/hooks; internal helper"
+ },
+ {
+  "id": "long-parameter-list-006",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "7 params, one-off serve wiring"
+ },
+ {
+  "id": "long-parameter-list-007",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "7-param constructor wiring dependencies"
+ },
+ {
+  "id": "long-parameter-list-008",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "7 params, small forwarding helper"
+ },
+ {
+  "id": "long-parameter-list-009",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "10 scalar stats params, duplicated in sibling logger fn"
+ },
+ {
+  "id": "long-parameter-list-010",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "7 params, single-caller FSM handler"
+ },
+ {
+  "id": "long-parameter-list-011",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "10 params in internal CRL builder"
+ },
+ {
+  "id": "long-parameter-list-012",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "9 params incl. tty/escape/streams; internal impl"
+ },
+ {
+  "id": "long-parameter-list-013",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "10 scalar stats params duplicated in sibling logger fn"
+ },
+ {
+  "id": "long-parameter-list-014",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "8 params incl. five allocSets; internal helper"
+ },
+ {
+  "id": "long-parameter-list-015",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "7-param dependency-injection constructor, idiomatic"
+ },
+ {
+  "id": "long-parameter-list-016",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "11 string params passed from flags; options struct natural"
+ },
+ {
+  "id": "long-parameter-list-017",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "signature fixed by rest.Updater interface"
+ },
+ {
+  "id": "long-parameter-list-018",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "7 params, same-package helper"
+ },
+ {
+  "id": "long-parameter-list-019",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "9 params in retry helper; internal"
+ },
+ {
+  "id": "long-parameter-list-020",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "signature fixed by rest.Updater interface"
+ },
+ {
+  "id": "long-parameter-list-021",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "7 params in one-off init helper"
+ },
+ {
+  "id": "long-parameter-list-022",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "8 params with TLS/credential cluster; options struct natural"
+ },
+ {
+  "id": "long-parameter-list-023",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "7-param constructor wiring dependencies"
+ },
+ {
+  "id": "long-parameter-list-024",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "7-param constructor wiring dependencies"
+ },
+ {
+  "id": "long-parameter-list-025",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "7 params, perf-oriented internal helper"
+ },
+ {
+  "id": "long-parameter-list-026",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "8 params in internal pull helper"
+ },
+ {
+  "id": "long-parameter-list-027",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "test assertion helper, params are inputs"
+ },
+ {
+  "id": "long-parameter-list-028",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "8-param constructor, positional is idiomatic here"
+ },
+ {
+  "id": "long-parameter-list-029",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "generic notify routine with callbacks; options struct awkward"
+ },
+ {
+  "id": "long-parameter-list-030",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "signature fixed by grpc.UnaryClientInterceptor"
+ },
+ {
+  "id": "long-parameter-list-031",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "8 params, several same-typed scalars; internal helper"
+ },
+ {
+  "id": "long-parameter-list-032",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "10 params with many same-typed strings; error-prone"
+ },
+ {
+  "id": "long-parameter-list-033",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "8 params incl. loader/registry/initializer; internal"
+ },
+ {
+  "id": "long-parameter-list-034",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "7 params in storage helper, cohesive"
+ },
+ {
+  "id": "long-parameter-list-035",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "8 params in internal helper with repeated t/h pairs"
+ },
+ {
+  "id": "long-parameter-list-036",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "8 params in internal helper"
+ },
+ {
+  "id": "long-parameter-list-037",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "7 params, would be duplicated of sibling; low value"
+ },
+ {
+  "id": "long-parameter-list-038",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "8 params in internal installer helper"
+ },
+ {
+  "id": "long-parameter-list-039",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "7 params, public-ish API with flags; acceptable"
+ },
+ {
+  "id": "long-parameter-list-040",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "7 string-ish params but single call chain; fine"
+ }
+]

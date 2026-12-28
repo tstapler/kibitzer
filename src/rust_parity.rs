@@ -136,6 +136,7 @@ const LCOM_NOISE: &str = "Shared-field cohesion does not separate responsibiliti
 pub static DEFAULT_PARITY: &[ParityRow] = &[
     supported("file-complexity-rust", Reach::ScopeGlob),
     supported("rust-ignored-error", Reach::ScopeGlob),
+    supported("sentinel-return-rust", Reach::ScopeGlob),
     supported("isp-fat-interface-rust", Reach::ScopeGlob),
     supported("feature-envy-rust", Reach::ScopeGlob),
     supported("bulk-fetch-linear-scan-rust", Reach::ScopeGlob),
@@ -215,16 +216,19 @@ pub static DEFAULT_PARITY: &[ParityRow] = &[
     )
     .rust("table-driven-test-candidate-rust"),
     supported("java-error-context", Reach::OptIn("rust-error-context")).rust("rust-error-context"),
-    supported("sentinel-return-java", Reach::OptIn("sentinel-return-rust"))
-        .rust("sentinel-return-rust"),
+    supported(
+        "sentinel-return-java",
+        Reach::Sibling("sentinel-return-rust"),
+    )
+    .rust("sentinel-return-rust"),
     supported(
         "sentinel-return-kotlin",
-        Reach::OptIn("sentinel-return-rust"),
+        Reach::Sibling("sentinel-return-rust"),
     )
     .rust("sentinel-return-rust"),
     supported(
         "sentinel-return-javascript",
-        Reach::OptIn("sentinel-return-rust"),
+        Reach::Sibling("sentinel-return-rust"),
     )
     .rust("sentinel-return-rust"),
     other_language(
@@ -353,7 +357,6 @@ pub static NON_DEFAULT_PARITY: &[ParityRow] = &[
     supported("duplicate-code-fuzzy", Reach::ScopeGlob),
     supported("split-loop-rust", Reach::ScopeGlob),
     supported("primitive-obsession-rust", Reach::ScopeGlob),
-    supported("sentinel-return-rust", Reach::ScopeGlob),
     supported("rust-error-context", Reach::ScopeGlob),
     supported("test-no-assertion-rust", Reach::ScopeGlob),
     supported("lost-error-cause-rust", Reach::ScopeGlob),
@@ -448,7 +451,7 @@ pub static FEATURE_PARITY: &[ParityRow] = &[
     supported("hotspots", Reach::ExtractorEmits("complexity")).group(Group::Feature),
     supported("list_callers", Reach::ScipArtifact).group(Group::Feature),
     supported("list_callees", Reach::ScipArtifact).group(Group::Feature),
-    unapproved("affected", "#232").group(Group::Feature),
+    supported("affected", Reach::ExtractorEmits("cargo_manifest")).group(Group::Feature),
     supported("split-refactor-ops", Reach::ExtractorEmits("rust_split_plan")).group(Group::Feature),
     not_applicable(
         "unwrap-expect-context",
@@ -564,6 +567,28 @@ pub fn mapping_line(table: Table, r: &ParityRow) -> String {
         _ => "not yet available",
     };
     format!("| `{}` | {} | {} |", r.name, rust, on)
+}
+
+/// The shared N/A-reason quality bar (non-empty, at most 200 chars, no placeholder, capitalised);
+/// the language parity guard reuses it.
+#[cfg(test)]
+pub(crate) fn reason_quality_errors(subject: &str, reason: &str) -> Vec<String> {
+    if reason.trim().is_empty() {
+        return vec![format!("`{subject}`: NotApplicable reason is empty")];
+    }
+    let quality =
+        |ok: bool, what: &str| (!ok).then(|| format!("`{subject}`: N/A reason {what}: {reason:?}"));
+    let mut errors = Vec::new();
+    errors.extend(quality(reason.len() <= 200, "exceeds 200 characters"));
+    errors.extend(quality(
+        !reason.contains("TODO") && !reason.contains("#TBD"),
+        "contains a placeholder",
+    ));
+    errors.extend(quality(
+        reason.chars().next().is_some_and(char::is_uppercase),
+        "does not start with a capital letter",
+    ));
+    errors
 }
 
 #[cfg(test)]

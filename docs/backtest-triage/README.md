@@ -56,6 +56,15 @@ scripts/backtest-triage.py mark \
 scripts/backtest-triage.py list --repo-slug kubernetes-kubernetes --verdict false_positive
 ```
 
+Per-language checks (`<base>-<lang>`, for example `syntax-rules-kotlin`, `split-loop-typescript`) use the
+same commands; two things differ from a Go-only repo. A repo's shards are keyed by the rule id the check
+prints, and every `syntax-rules-<lang>` prints the same ids (`long-function`), so one shard can hold
+records from several languages of a mixed repo (`denoland-deno`: Rust and TypeScript). Pass `--glob` to
+`run`, `sample`, `list` and `gate` to scope the store to one language, and repeat it for a language that
+registers several globs (`--glob '*.kt' --glob '*.kts'`, JavaScript `'*.js' '*.jsx' '*.mjs' '*.cjs'`):
+without it, the other language's records show as STALE in `run` and are pooled by `gate`. A check that
+prints no `[rule]` prefix is keyed by its own name, hyphens and language suffix included.
+
 `run` exits 1 if there are any NEW (untriaged) findings — usable as a
 "nothing new to review" gate once a repo's backlog is fully triaged, though
 with 12k+ findings across the current corpus that's a long way off; for now
@@ -110,7 +119,7 @@ Every verdict is copied from the quoted doc; none was made for this table.
 | `bulk-fetch-linear-scan-rust` | default | 0/1/0 | 1 | 1 | 0 | 1 | 0 | 0 | 100% | [bulk-fetch-linear-scan-rust-false-positives.md](../bulk-fetch-linear-scan-rust-false-positives.md) |
 | `god-class` | default | 0/0/2 | 2 | 2 | 2 | 0 | 0 | 0 | 66% | [god-class-false-positives.md](../god-class-false-positives.md) |
 | `primitive-obsession-rust` | opt-in | 0/1/3 | 4 | 3 | 2 | 1 | 0 | 1 | 79% | [primitive-obsession-rust-false-positives.md](../primitive-obsession-rust-false-positives.md) |
-| `sentinel-return-rust` | opt-in | 4/53/182 | 239 | 4 | 4 | 0 | 0 | 235 | 49% | [sentinel-return-rust-false-positives.md](../sentinel-return-rust-false-positives.md) |
+| `sentinel-return-rust` | default | 3/50/120 | 173 | 29 | 28 | 0 | 1 | 144 | 17% | [sentinel-return-rust-false-positives.md](../sentinel-return-rust-false-positives.md) |
 | `rust-error-context` | opt-in | 1/0/12 | 13 | 13 | 13 | 0 | 0 | 0 | 23% | [rust-error-context-false-positives.md](../rust-error-context-false-positives.md) |
 | `lost-error-cause-rust` | opt-in | 0/248/409 | 657 | 0 | 0 | 0 | 0 | 657 | n/a | [lost-error-cause-rust-false-positives.md](../lost-error-cause-rust-false-positives.md) |
 | `package-size-rust` | opt-in | 6*/77*/62* | 145 | 0 | 0 | 0 | 0 | 145 | n/a | [package-size-rust-false-positives.md](../package-size-rust-false-positives.md) |
@@ -131,7 +140,7 @@ Gaps, by cause (a gap is stated rather than filled with an invented verdict):
   findings; its only documented findings are in `libm`, outside the corpus), `isp-fat-interface-rust` (0
   findings; the 5 raw findings the doc judged no longer fire).
 - **Sampled but not listed.** `rust-ignored-error` (52 sampled), `lost-error-cause-rust`
-  (30 sampled, seed 2), `sentinel-return-rust` servo (18 of 53 sampled), `file-complexity-rust` servo (20 of the
+  (30 sampled, seed 2), `file-complexity-rust` servo (20 of the
   then-299, seed 1), `syntax-rules-rust` (only the older `replace-magic-literal` and `flag-argument` records exist). The
   doc gives the rate but not which findings were read, so no record is written.
 - **Not keyable.** `package-size-rust` findings name a module, with no `file:line`, and
@@ -142,7 +151,7 @@ Gaps, by cause (a gap is stated rather than filled with an invented verdict):
   `split-loop-rust` `libm` findings, and the registry-crate `primitive-obsession-rust` findings have no
   store directory here.
 - **Partly labelled.** `feature-envy-rust` (4 of 39 unread), `primitive-obsession-rust` (1 of 4: deno `Boundary`),
-  `sentinel-return-rust` (49 of 53 servo and all 182 deno unlabelled). The 4 feature-envy "mapper or unpacker" findings
+  `sentinel-return-rust` is labelled by sample, not census (29 of 173 on these three repos; the 75-finding sample across 10 repos is in the check's doc). The 4 feature-envy "mapper or unpacker" findings
   and the "unclear" one are stored as `needs_discussion`, because the doc gives no verdict word for them.
 - **Triage data that predates this table.** The `syntax-rules-rust` row's 46 triaged findings are earlier
   `replace-magic-literal` and `flag-argument` records, not Rust-doc backfill.
@@ -150,7 +159,7 @@ Gaps, by cause (a gap is stated rather than filled with an invented verdict):
 Round trip, for the checks whose findings are all triaged (`backtest-triage.py run`, exit 0, `NEW (untriaged): 0`):
 `single-call-site-delegation-rust` (deno 4, servo 2), `encapsulate-variable` (deno 10, servo 1),
 `remove-middle-man-rust` (ripgrep 2), `god-class` (deno 2), `bulk-fetch-linear-scan-rust` (servo 1),
-`file-complexity-rust` (ripgrep 19), and the opt-in `rust-error-context`, `sentinel-return-rust` (ripgrep) and
+`file-complexity-rust` (ripgrep 19), the opt-in `rust-error-context`, and `sentinel-return-rust` (ripgrep) and
 `test-no-assertion-rust`. `run --mode architecture` strips the leading `./` the architecture checkers print, so
 those keys match the store.
 
@@ -225,6 +234,64 @@ and the caveat that these are refactors people did, not proof the old placement 
 6. The owner spot-checks every disputed finding plus 10 random ones before the registration
    commit.
 
+## Rubric templates and the labeler prompt (non-Rust parity)
+
+Applies to every `<base>-<lang>` check that a corpus task wants to promote (plan
+`project_plans/non-rust-parity-extraction/implementation/plan.md`, section 6.3; the owner's 2026-12-24
+promotion rule). Order of work: (1) copy the family's row below into `docs/<check>-<lang>-false-positives.md`
+under `## Rubric`, fill the language slots, and commit it; (2) only then draw the sample
+(`scripts/corpus-backtest.sh <check> --lang <lang> --sample N --seed N`, or `backtest-triage.py sample`); (3) hand the labeler the
+prompt below; (4) `mark` the labeler's verdicts into the store; (5) pool with `gate`. Record the rubric commit SHA
+in the doc. A rubric edited after judging voids those labels: re-draw with a new seed and a fresh labeler.
+
+Verdicts for every family: `true_positive` = the finding names a real instance of the smell and the suggested
+change is applicable and would improve the code a maintainer owns; `false_positive` = the shape is not there,
+the idiom is exempt, the code is generated, test or vendored, or the suggested change would alter behavior or
+not compile; `needs_discussion` = a reasonable maintainer could go either way (counted as a false positive by
+`gate`). Read the whole enclosing function or type, not the flagged line.
+
+| Family (checks) | `true_positive` when | `false_positive` when | Slots to fill per language, before judging |
+|---|---|---|---|
+| Conditional smells (`consolidate-conditional`, `remove-control-flag`) | consecutive guards return the same value and merge into one condition without changing evaluation order; the flag is only written and read as the loop condition and a `break`/`return` would do | a guard has a side effect or a different return; the flag is read in the body or after the loop; a labeled break would be needed | the language's early-exit statements; what counts as a "call in the condition" |
+| `split-loop` | one loop accumulates two or more independent results and splitting it gives two loops each with one purpose | the accumulators share a read of the loop state, the loop breaks early on one of them, or one pass is needed for a stream or iterator | the language's accumulate and append idioms; whether the iterable can be traversed twice |
+| `file-complexity` | the file is hard to read because of the nesting or decision density the message reports | the density is a table, generated code, a parser or state machine whose shape is the point, or one flat `switch`/`match` | the node kinds counted (`nesting_kinds`); whether a flat dispatch is exempt |
+| `primitive-obsession` | a field or parameter of a primitive type can be confused with another in the same record or signature and a newtype or value object would prevent a real mix-up | a plain data, wire, DTO or build-config record, a derive or annotation-generated type, or a single `String` | the language's value-object idiom (newtype, record, data class, branded type); serialization exemptions |
+| `bulk-fetch-linear-scan` | a list is fetched in bulk and then searched per item in a loop, and a keyed lookup or a single query exists or is easy to add | the list is small by construction, the scan is the only access path, or the callee has no keyed variant | which calls count as bulk fetches; the language's find and index idioms |
+| `test-no-assertion` | a test has no assertion, verification, expected-exception or failure-on-condition call | the oracle is a helper that asserts (follow it), a framework `expect` annotation, a snapshot or golden check, or a **deliberate no-panic, hang or race smoke test (owner ruling 2026-12-25: legitimate, so false)** | the framework's assertion vocabulary (JUnit, AssertJ, Jest, pytest, `testing`); how tests are identified |
+| `api-compat` | a public symbol is removed or its signature changes incompatibly between the two revisions | the symbol is not public in that language's sense (access modifier, `_` prefix, `internal`, package-private, export list), is test-only, or the change is compatible | the language's visibility rules and what counts as breaking |
+| Error idioms (`*-ignored-error`, `*-error-context`, `*-lost-*-cause`, `*-swallowed-*`, `sentinel-return-*`) | the error is dropped, passed through bare, or its cause is lost in a position where the caller or log could use it | an idiomatic empty handler (best-effort cleanup, cancel-then-wait, reflection fallback), a callee that cannot fail, or a documented sentinel contract | the language's error model and its idiomatic suppressions |
+| Model smells (`feature-envy`, `god-class`, `isp-fat-interface`, `remove-middle-man`, `single-call-site-delegation`, `remove-setting-method`, `encapsulate-variable`, `extract-superclass`, `parameter-object`, `package-size`) | the type or package really shows the smell by the check's own definition and the named refactor is applicable | a framework-imposed shape (DTO, handler, generated adapter), a deliberate facade, or an interface fixed by an external contract | which declarations the model sees; which framework shapes to exempt |
+
+Judge on the same footing as the check: a finding the check cannot fix by design (value-flow it does not
+model) is still a `false_positive`; note the class so the FP doc can list it.
+
+### Labeler prompt
+
+Give a fresh agent (not one that wrote or reviewed the check) this prompt with the three inputs filled in. It
+must not receive the checker source, the author's labels, the expected rate or this section's other rows.
+
+```text
+You are labeling findings from a static-analysis check, for a decision about whether the check ships on by default.
+Inputs: (1) the rubric file <path> at commit <sha>; (2) the sample: <path>, one finding per line as `file:line: message`;
+(3) read-only checkouts at the pinned commits: <repo>=<dir>@<sha> ...
+For each finding open the file at that commit and read the whole enclosing function or type, then apply the rubric
+exactly as written. Do not edit the rubric, search for the checker's source, or look for other labels.
+Return one JSON object per line and nothing else:
+{"file": "...", "line": N, "verdict": "true_positive|false_positive|needs_discussion", "note": "one sentence naming the deciding fact"}
+Label every line of the sample; if you cannot open a file, return verdict "needs_discussion" and say why in the note.
+```
+
+After the labels come back, `mark` them (the `note` goes in unchanged). The labeler returns only `file`, `line`, `verdict` and `note`, so the author supplies `--rule` (the check's rule id, which the sample's own lines carry as `rule`) and `--repo-slug` for each `mark` call; map each returned `file:line` back to its sample line to read the rule, never infer it from the note. Then pool the repos:
+
+```sh
+scripts/backtest-triage.py gate --repo-slug apache-cassandra spring-projects-spring-framework \
+  --rule <rule> --glob '*.java' --method wilson --max-fp 0.40 --min-n 0
+```
+
+`--min-n 0` because the owner waived the 30-finding bar on 2026-12-24 (`docs/god-class-false-positives.md`); report
+the per-repo counts next to the pooled bound, since whether the two-repo requirement still applies is open (plan Q9).
+The `Judge` line of the backtest record names the labeler's agent identity and the rubric SHA.
+
 ## Caveats
 
 - **Each record's `commit` is the ground truth for what was actually
@@ -250,3 +317,8 @@ and the caveat that these are refactors people did, not proof the old placement 
   still belongs in `docs/<checker-name>-false-positives.md` (see
   `.claude/skills/kibitzer-sample-review`) once its root cause is confirmed —
   that's the artifact that actually informs a future fix.
+
+## Java exception-check verdicts (2026-12-25)
+
+The `java-lost-exception-cause`, `java-ignored-error` and `java-swallowed-interrupt` shards under `apache-cassandra/` and `apache-kafka/` were labeled by four LLM agents (Sonnet) applying a rubric the author wrote, and the same agents did the full triage and the confirmation. They are not an independent labeler in the owner's sense. The kafka shards come from a shallow clone of `https://github.com/apache/kafka.git` at commit `36e4530`; the PR reviewer had no kafka clone, so the kafka counts were not reproduced.
+

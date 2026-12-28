@@ -1,0 +1,242 @@
+[
+ {
+  "id": "decompose-conditional-001",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "Five operators but a three-line comment already spells out each exit condition"
+ },
+ {
+  "id": "decompose-conditional-002",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "Three parallel resource clauses; repetitive but readable"
+ },
+ {
+  "id": "decompose-conditional-003",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "Test mock matching three op/callType pairs; trivial"
+ },
+ {
+  "id": "decompose-conditional-004",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "Six-operator wrapping-token special case mixes && and || and deserves a named predicate"
+ },
+ {
+  "id": "decompose-conditional-005",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "Confusing nil logic across six operators; a named equality helper would help"
+ },
+ {
+  "id": "decompose-conditional-006",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "Ordering rule is documented by a long comment above"
+ },
+ {
+  "id": "decompose-conditional-007",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "Three scenarios enumerated in comment right above the condition"
+ },
+ {
+  "id": "decompose-conditional-008",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "Sixteen-field IsSame comparison; flat list is the clearest form"
+ },
+ {
+  "id": "decompose-conditional-009",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "Idempotence fast-path with explanatory comment"
+ },
+ {
+  "id": "decompose-conditional-010",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "Series-liveness condition; flat and commented elsewhere"
+ },
+ {
+  "id": "decompose-conditional-011",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "Flat list of eight error substrings; readable"
+ },
+ {
+  "id": "decompose-conditional-012",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "Flat list of curve parameter comparisons"
+ },
+ {
+  "id": "decompose-conditional-013",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "Flat list of retryable error substrings"
+ },
+ {
+  "id": "decompose-conditional-014",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "Twelve-field IsSame comparison; flat list is clearest"
+ },
+ {
+  "id": "decompose-conditional-015",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "Three parallel decision/predicate pairs"
+ },
+ {
+  "id": "decompose-conditional-016",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "Same confusing nil logic as the toolchain diff; name it"
+ },
+ {
+  "id": "decompose-conditional-017",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "Flat && early-return check with a comment"
+ },
+ {
+  "id": "decompose-conditional-018",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "Exactly-one-of-three flags encoded as eight operators; obscure"
+ },
+ {
+  "id": "decompose-conditional-019",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "Mixed && and || state-transition rule with no grouping across seven operators"
+ },
+ {
+  "id": "decompose-conditional-020",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "Flat field-by-field comparison with a comment"
+ },
+ {
+  "id": "decompose-conditional-021",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "Four-way localhost check; short and clear"
+ },
+ {
+  "id": "decompose-conditional-022",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "Follow-vs-other-flags condition explained by comment above"
+ },
+ {
+  "id": "decompose-conditional-023",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "Eighteen-field IsSame comparison; flat list is clearest"
+ },
+ {
+  "id": "decompose-conditional-024",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "Seven-clause schema check is a nameable predicate"
+ },
+ {
+  "id": "decompose-conditional-025",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "Three parallel nil-or-empty clauses with a clear error message"
+ },
+ {
+  "id": "decompose-conditional-026",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "Same unscheduled-pod test written twice for two pods; extract helper"
+ },
+ {
+  "id": "decompose-conditional-027",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "Action list compared against empty target label; clear as is"
+ },
+ {
+  "id": "decompose-conditional-028",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "Exactly-one-of-three flags expressed with eight operators"
+ },
+ {
+  "id": "decompose-conditional-029",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "State-transition validity is a nameable predicate"
+ },
+ {
+  "id": "decompose-conditional-030",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "Reschedule eligibility mixes domain rules across five operators"
+ },
+ {
+  "id": "decompose-conditional-031",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "Key-type lists repeated across checks; a per-type table or helper would help"
+ },
+ {
+  "id": "decompose-conditional-032",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "Already decomposed into named predicate calls"
+ },
+ {
+  "id": "decompose-conditional-033",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "Three parallel optional-selector clauses; clear"
+ },
+ {
+  "id": "decompose-conditional-034",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "Three-way exclusivity check; short and readable"
+ },
+ {
+  "id": "decompose-conditional-035",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "Flat status equality check"
+ },
+ {
+  "id": "decompose-conditional-036",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "Short-circuit explained by comment"
+ },
+ {
+  "id": "decompose-conditional-037",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "Hot-path check explicitly marked and commented"
+ },
+ {
+  "id": "decompose-conditional-038",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "Single negated disjunction of config flags"
+ },
+ {
+  "id": "decompose-conditional-039",
+  "match": "yes",
+  "actionable": "no",
+  "reason": "Allowlist rule preceded by long explanatory comment"
+ },
+ {
+  "id": "decompose-conditional-040",
+  "match": "yes",
+  "actionable": "yes",
+  "reason": "Mixed &&/|| PVC-usage test with two cases deserves a named helper"
+ }
+]

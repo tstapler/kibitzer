@@ -6,6 +6,7 @@ use tree_sitter::Node;
 use crate::checker::{CheckContext, Checker, Finding, Language};
 use crate::checkers::file_size::is_generated;
 use crate::node_kind::GoKind;
+use crate::tree_walk::ancestor_where;
 
 /// Flags `if err != nil { return err }` — a bare passthrough that discards the call
 /// site's context — but only in files that already demonstrate an `fmt.Errorf(...,
@@ -215,16 +216,13 @@ fn wrapped_earlier_in_enclosing_function(if_stmt: Node, err_name: &str, src: &[u
 }
 
 fn enclosing_function_body(node: Node) -> Option<Node> {
-    let mut current = node.parent()?;
-    loop {
-        if matches!(
-            GoKind::of(current),
+    ancestor_where(node, |n| {
+        matches!(
+            GoKind::of(n),
             GoKind::FunctionDeclaration | GoKind::MethodDeclaration | GoKind::FuncLiteral
-        ) {
-            return current.child_by_field_name("body");
-        }
-        current = current.parent()?;
-    }
+        )
+    })
+    .and_then(|f| f.child_by_field_name("body"))
 }
 
 fn find_prior_wrap(node: Node, err_name: &str, src: &[u8], before: usize, found: &mut bool) {

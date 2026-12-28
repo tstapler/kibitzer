@@ -1,0 +1,242 @@
+{
+ "consolidate-conditional-001": {
+  "repo": "prometheus",
+  "file": "util/stats/query_stats.go",
+  "line": 314,
+  "commit": "c052a79dc7fd0f2df2219ffe336f510b0d149b72"
+ },
+ "consolidate-conditional-002": {
+  "repo": "kubernetes",
+  "file": "staging/src/k8s.io/code-generator/cmd/go-to-protobuf/protobuf/parser.go",
+  "line": 531,
+  "commit": "0ba07e0866bb1e3d67464b2d3e01f6bde6fe9963"
+ },
+ "consolidate-conditional-003": {
+  "repo": "terraform",
+  "file": "internal/tfdiags/contextual.go",
+  "line": 458,
+  "commit": "44fcc1316e98d4a03cc348c05e6d5ba8e36bf51c"
+ },
+ "consolidate-conditional-004": {
+  "repo": "nomad",
+  "file": "nomad/structs/config/vault.go",
+  "line": 217,
+  "commit": "df630b26e78a212e5f707e0b52381434f24e8be9"
+ },
+ "consolidate-conditional-005": {
+  "repo": "terraform",
+  "file": "internal/addrs/module_instance.go",
+  "line": 241,
+  "commit": "44fcc1316e98d4a03cc348c05e6d5ba8e36bf51c"
+ },
+ "consolidate-conditional-006": {
+  "repo": "kubernetes",
+  "file": "staging/src/k8s.io/apimachinery/pkg/labels/labels.go",
+  "line": 147,
+  "commit": "0ba07e0866bb1e3d67464b2d3e01f6bde6fe9963"
+ },
+ "consolidate-conditional-007": {
+  "repo": "consul",
+  "file": "agent/proxycfg/api_gateway.go",
+  "line": 755,
+  "commit": "19c343ed7a350decff33607865ad8a4022c581e9"
+ },
+ "consolidate-conditional-008": {
+  "repo": "kubernetes",
+  "file": "staging/src/k8s.io/apiserver/pkg/server/options/encryptionconfig/controller/controller.go",
+  "line": 189,
+  "commit": "0ba07e0866bb1e3d67464b2d3e01f6bde6fe9963"
+ },
+ "consolidate-conditional-009": {
+  "repo": "prometheus",
+  "file": "tsdb/head.go",
+  "line": 1469,
+  "commit": "c052a79dc7fd0f2df2219ffe336f510b0d149b72"
+ },
+ "consolidate-conditional-010": {
+  "repo": "vault",
+  "file": "tools/codechecker/pkg/godoctests/analyzer.go",
+  "line": 59,
+  "commit": "7649ad40d88b4ff0744212c9c682c2b8085b9230"
+ },
+ "consolidate-conditional-011": {
+  "repo": "vault",
+  "file": "tools/pipeline/internal/pkg/golang/diff_godebug.go",
+  "line": 83,
+  "commit": "7649ad40d88b4ff0744212c9c682c2b8085b9230"
+ },
+ "consolidate-conditional-012": {
+  "repo": "prometheus",
+  "file": "rules/group.go",
+  "line": 882,
+  "commit": "c052a79dc7fd0f2df2219ffe336f510b0d149b72"
+ },
+ "consolidate-conditional-013": {
+  "repo": "consul",
+  "file": "envoyextensions/xdscommon/envoy_versioning.go",
+  "line": 73,
+  "commit": "19c343ed7a350decff33607865ad8a4022c581e9"
+ },
+ "consolidate-conditional-014": {
+  "repo": "nomad",
+  "file": "nomad/structs/alloc.go",
+  "line": 343,
+  "commit": "df630b26e78a212e5f707e0b52381434f24e8be9"
+ },
+ "consolidate-conditional-015": {
+  "repo": "vault",
+  "file": "tools/pipeline/internal/pkg/golang/diff_godebug.go",
+  "line": 71,
+  "commit": "7649ad40d88b4ff0744212c9c682c2b8085b9230"
+ },
+ "consolidate-conditional-016": {
+  "repo": "consul",
+  "file": "internal/resource/equality.go",
+  "line": 64,
+  "commit": "19c343ed7a350decff33607865ad8a4022c581e9"
+ },
+ "consolidate-conditional-017": {
+  "repo": "prometheus",
+  "file": "discovery/kubernetes/endpointslice.go",
+  "line": 530,
+  "commit": "c052a79dc7fd0f2df2219ffe336f510b0d149b72"
+ },
+ "consolidate-conditional-018": {
+  "repo": "consul",
+  "file": "agent/grpc-internal/resolver/resolver.go",
+  "line": 222,
+  "commit": "19c343ed7a350decff33607865ad8a4022c581e9"
+ },
+ "consolidate-conditional-019": {
+  "repo": "consul",
+  "file": "envoyextensions/extensioncommon/resources.go",
+  "line": 398,
+  "commit": "19c343ed7a350decff33607865ad8a4022c581e9"
+ },
+ "consolidate-conditional-020": {
+  "repo": "kubernetes",
+  "file": "pkg/scheduler/backend/queue/scheduling_queue.go",
+  "line": 2143,
+  "commit": "0ba07e0866bb1e3d67464b2d3e01f6bde6fe9963"
+ },
+ "consolidate-conditional-021": {
+  "repo": "prometheus",
+  "file": "promql/functions.go",
+  "line": 560,
+  "commit": "c052a79dc7fd0f2df2219ffe336f510b0d149b72"
+ },
+ "consolidate-conditional-022": {
+  "repo": "vault",
+  "file": "vault/identity_store_entities.go",
+  "line": 1386,
+  "commit": "7649ad40d88b4ff0744212c9c682c2b8085b9230"
+ },
+ "consolidate-conditional-023": {
+  "repo": "nomad",
+  "file": "command/agent/consul/service_client.go",
+  "line": 412,
+  "commit": "df630b26e78a212e5f707e0b52381434f24e8be9"
+ },
+ "consolidate-conditional-024": {
+  "repo": "terraform",
+  "file": "internal/legacy/terraform/state.go",
+  "line": 163,
+  "commit": "44fcc1316e98d4a03cc348c05e6d5ba8e36bf51c"
+ },
+ "consolidate-conditional-025": {
+  "repo": "prometheus",
+  "file": "web/api/v1/codec.go",
+  "line": 40,
+  "commit": "c052a79dc7fd0f2df2219ffe336f510b0d149b72"
+ },
+ "consolidate-conditional-026": {
+  "repo": "kubernetes",
+  "file": "pkg/serviceaccount/externaljwt/plugin/keycache.go",
+  "line": 183,
+  "commit": "0ba07e0866bb1e3d67464b2d3e01f6bde6fe9963"
+ },
+ "consolidate-conditional-027": {
+  "repo": "nomad",
+  "file": "api/jobs.go",
+  "line": 785,
+  "commit": "df630b26e78a212e5f707e0b52381434f24e8be9"
+ },
+ "consolidate-conditional-028": {
+  "repo": "nomad",
+  "file": "e2e/v3/volumes3/host3.go",
+  "line": 158,
+  "commit": "df630b26e78a212e5f707e0b52381434f24e8be9"
+ },
+ "consolidate-conditional-029": {
+  "repo": "consul",
+  "file": "acl/policy.go",
+  "line": 164,
+  "commit": "19c343ed7a350decff33607865ad8a4022c581e9"
+ },
+ "consolidate-conditional-030": {
+  "repo": "helm",
+  "file": "pkg/chart/v2/lint/rules/deprecations.go",
+  "line": 44,
+  "commit": "9b88efd62a6908fb11215f8e8b50c3c62a246df0"
+ },
+ "consolidate-conditional-031": {
+  "repo": "nomad",
+  "file": "drivers/docker/driver.go",
+  "line": 322,
+  "commit": "df630b26e78a212e5f707e0b52381434f24e8be9"
+ },
+ "consolidate-conditional-032": {
+  "repo": "terraform",
+  "file": "internal/states/checks.go",
+  "line": 198,
+  "commit": "44fcc1316e98d4a03cc348c05e6d5ba8e36bf51c"
+ },
+ "consolidate-conditional-033": {
+  "repo": "etcd",
+  "file": "server/auth/store.go",
+  "line": 338,
+  "commit": "0155117751ed44874dc64d688c45eeb26c7d0e07"
+ },
+ "consolidate-conditional-034": {
+  "repo": "vault",
+  "file": "command/server/operator_raft_snapshot_inspect.go",
+  "line": 211,
+  "commit": "7649ad40d88b4ff0744212c9c682c2b8085b9230"
+ },
+ "consolidate-conditional-035": {
+  "repo": "terraform",
+  "file": "internal/tfdiags/rpc_friendly.go",
+  "line": 59,
+  "commit": "44fcc1316e98d4a03cc348c05e6d5ba8e36bf51c"
+ },
+ "consolidate-conditional-036": {
+  "repo": "kubernetes",
+  "file": "staging/src/k8s.io/apiextensions-apiserver/pkg/controller/nonstructuralschema/nonstructuralschema_controller.go",
+  "line": 156,
+  "commit": "0ba07e0866bb1e3d67464b2d3e01f6bde6fe9963"
+ },
+ "consolidate-conditional-037": {
+  "repo": "terraform",
+  "file": "internal/tfdiags/contextual.go",
+  "line": 187,
+  "commit": "44fcc1316e98d4a03cc348c05e6d5ba8e36bf51c"
+ },
+ "consolidate-conditional-038": {
+  "repo": "helm",
+  "file": "internal/chart/v3/lint/rules/deprecations.go",
+  "line": 44,
+  "commit": "9b88efd62a6908fb11215f8e8b50c3c62a246df0"
+ },
+ "consolidate-conditional-039": {
+  "repo": "vault",
+  "file": "command/base/base_predict.go",
+  "line": 427,
+  "commit": "7649ad40d88b4ff0744212c9c682c2b8085b9230"
+ },
+ "consolidate-conditional-040": {
+  "repo": "consul",
+  "file": "agent/envoyextensions/builtin/ext-authz/structs.go",
+  "line": 472,
+  "commit": "19c343ed7a350decff33607865ad8a4022c581e9"
+ }
+}
