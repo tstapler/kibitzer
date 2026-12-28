@@ -671,4 +671,10 @@ mod tests {
         let small = findings("var a, b int\nfor range items {\n\ta += x()\n\tb += y()\n}");
         assert_flagged(&small, 2, "a, b");
     }
+
+    #[test]
+    fn accumulators_fed_by_different_item_parts_stay_separate() {
+        let f = findings("var a, b int\nfor k, v := range m {\n\ta += k\n\tb += v\n}");
+        assert_flagged(&f, 2, "a, b");
+    }
 }

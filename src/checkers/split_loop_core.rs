@@ -31,6 +31,15 @@ pub(crate) trait SplitLoopSpec {
     fn scan_statements(&self, node: Node, src: &[u8], guards: &mut Vec<Guard>, scan: &mut BodyScan);
     /// Which arm of a branching `parent` the `child` is, so exclusive arms can be told apart.
     fn arm_index(&self, parent: Node, child: Node, index: usize) -> Option<usize>;
+    /// Loops the spec still wants scanned but not reported (Rust test code).
+    fn is_reportable(&self, _loop_node: Node, _src: &[u8]) -> bool {
+        true
+    }
+    /// When true, every accumulator fed by any per-iteration input forms one group; when false
+    /// (Go) only accumulators sharing an input do.
+    fn links_all_item_fed(&self) -> bool {
+        false
+    }
 }
 
 /// True when `root`'s subtree is deeper than `limit`. Iterative, so safe on any input.
@@ -78,6 +87,7 @@ fn exceeds_node_count(root: Node, limit: usize) -> bool {
 /// Every flagged loop under `node`, in source order.
 pub(crate) fn visit<S: SplitLoopSpec>(spec: &S, node: Node, src: &[u8], out: &mut Vec<Finding>) {
     if spec.is_loop(node)
+        && spec.is_reportable(node, src)
         && let Some(names) = independent_accumulators(spec, node, src)
     {
         out.push(Finding {
@@ -196,7 +206,7 @@ fn independent_accumulators<S: SplitLoopSpec>(
     }
     link_partitioned_accumulators(&scan.updates, &names, &mut parent);
     let shared_inputs: BTreeSet<&String> = header_vars.iter().chain(scan.locals.keys()).collect();
-    link_shared_inputs(&names, &by_name, &scan, &shared_inputs, &mut parent);
+    link_shared_inputs(spec, &names, &by_name, &scan, &shared_inputs, &mut parent);
     let mut roots = BTreeSet::new();
     for i in 0..names.len() {
         roots.insert(union_find::root(&mut parent, i));
@@ -230,7 +240,8 @@ fn link_partitioned_accumulators(updates: &[Update], names: &[String], parent: &
 /// local derived in the body) are parallel projections of one record, not separate jobs —
 /// e.g. `env = append(env, ..port..); ports = append(ports, ..port..)` — so they count as
 /// one group. Only loop-scoped names count; shared package names like `fmt` do not.
-fn link_shared_inputs(
+fn link_shared_inputs<S: SplitLoopSpec>(
+    spec: &S,
     names: &[String],
     by_name: &BTreeMap<String, BTreeSet<String>>,
     scan: &BodyScan,
@@ -246,6 +257,15 @@ fn link_shared_inputs(
                 .collect()
         })
         .collect();
+    if spec.links_all_item_fed() {
+        let item_fed: Vec<usize> = (0..names.len())
+            .filter(|&i| !inputs[i].is_empty())
+            .collect();
+        for pair in item_fed.windows(2) {
+            union_find::union(parent, pair[0], pair[1]);
+        }
+        return;
+    }
     for i in 0..names.len() {
         for j in i + 1..names.len() {
             if !inputs[i].is_disjoint(&inputs[j]) {
