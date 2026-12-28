@@ -50,7 +50,7 @@ fn run_checks_for_trigger_should_EmitBlockingSuppressedAdvisory_When_AddedDirect
 }
 
 const GO_IGNORE: &str = "// kibitzer:ignore flag-argument -- legacy API, callers pinned\n";
-const GO_FUNC: &str = "func f(b bool) {\n\tif b {\n\t\tprintln(\"x\")\n\t}\n}\n";
+const GO_FUNC: &str = "func f(b bool) {\n\tif b {\n\t\tprintln(\"x\", b)\n\t}\n}\n";
 
 /// `package main`, then `directive` on `directive_row` and `func f(b bool)` (a
 /// `[flag-argument]` finding) on row 20; every other row is blank.

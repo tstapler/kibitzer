@@ -315,7 +315,7 @@ mod tests {
             out,
             vec!["3: [ignore-syntax] unknown rule 'flag-arg' - did you mean 'flag-argument'?"]
         );
-        let src = "package main\n\n// kibitzer:ignore flag-argument,flag-arg -- legacy api pinned\nfunc f(b bool) {\n\tif b {\n\t\tprintln(\"x\")\n\t}\n}\n";
+        let src = "package main\n\n// kibitzer:ignore flag-argument,flag-arg -- legacy api pinned\nfunc f(b bool) {\n\tif b {\n\t\tprintln(\"x\", b)\n\t}\n}\n";
         let opts = serde_json::json!({"enable_rules": ["flag-argument"]});
         let findings = crate::checker::run_checker_configured(
             "syntax-rules",
