@@ -164,6 +164,7 @@ def main():
             asked_on, asked_off = queries(on), queries(off)
             if round_no:
                 # The edited file's own symbols: a model that missed the edit differs here.
+                # Only Go, TS and JS: `get_impact` by file is unsupported elsewhere.
                 asked_on.append(("get_impact", {"path": str(on), "file": rel}))
                 asked_off.append(("get_impact", {"path": str(off), "file": rel}))
             for index, ((tool, args_on), (_, args_off)) in enumerate(zip(asked_on, asked_off)):

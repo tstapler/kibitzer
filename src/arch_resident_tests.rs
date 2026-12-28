@@ -375,8 +375,7 @@ fn a_thousand_apply_revert_cycles_should_keep_the_size_flat() {
 }
 
 /// Sets a file's mtime well outside the racy window.
-fn age(path: &Path) {
-    let old = SystemTime::now() - Duration::from_secs(3600);
+fn age(path: &Path, old: SystemTime) {
     std::fs::File::options()
         .write(true)
         .open(path)
@@ -389,14 +388,15 @@ fn age(path: &Path) {
 fn a_same_length_rewrite_of_an_old_file_should_be_applied_in_place() {
     let repo = Repo::new();
     let path = repo.root.join("a/a.go");
+    let old = SystemTime::now() - Duration::from_secs(3600);
     for file in ["go.mod", "a/a.go", "b/b.go"] {
-        age(&repo.root.join(file));
+        age(&repo.root.join(file), old);
     }
     let mut tree = Worktree::build(&repo.root).unwrap();
     assert_eq!(tree.sweep(1.0).unwrap(), Swept { changed: 0 });
     // Same length and same mtime: only the change time gives it away.
     repo.write("a/a.go", "package a\n\nfunc Ran() {}\n");
-    age(&path);
+    age(&path, old);
     assert_eq!(tree.sweep(1.0).unwrap(), Swept { changed: 1 });
     assert_eq!(*tree.state.model(true), repo.full());
 }
@@ -409,7 +409,7 @@ fn a_query_after_an_edit_should_run_the_oracle() {
     repo.write("c/c.go", "package c\n\nfunc C() {}\n");
     answer(&registry, &repo);
     let give_up = Instant::now() + Duration::from_secs(20);
-    while registry.report().oracle_runs == 0 {
+    while registry.report().oracle_runs == 0 || registry.oracle_busy.load(Ordering::SeqCst) {
         assert!(Instant::now() < give_up, "the oracle never ran");
         std::thread::sleep(Duration::from_millis(5));
     }

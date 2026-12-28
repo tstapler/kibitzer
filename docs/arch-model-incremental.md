@@ -366,6 +366,10 @@ clones, one opted in. Times in ms, p50 / p95.
 | ripgrep (1.9 MB), 20 rounds | 84, 0 | 44 / 76 (n=64) | 1015 / 1334 | 73 / 118 (n=20) | 1132 / 1431 | 2.5 s |
 | stapler-squad (19.4 MB), 8 rounds | 36, 0 | 216 / 562 (n=28) | 9336 / 14719 | 516 / 648 (n=8) | 9979 / 12505 | 60.7 s |
 
+Each round appends to one source file; the ripgrep edits cannot change the answers checked for
+Rust (`get_impact` by file is unsupported there), so for Rust the history replay is the
+evidence that edits are applied.
+
 In the stapler-squad run 34 of 71 queries fell back (33 `no_answer_yet`, 1
 `daemon_not_running`), because the script keeps querying while the model warms.
 

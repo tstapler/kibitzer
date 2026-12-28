@@ -1197,6 +1197,23 @@ mod stale_daemon_tests {
     }
 
     #[test]
+    fn arch_query_should_LeaveANewerDaemonRunning() {
+        let dir = temp_dir("newer");
+        let socket = dir.join("k.sock");
+        let (handle, saw_shutdown) = fake_daemon(&socket, |_| {
+            r#"{"ok":true,"version":"999.0.0","protocol":1,"results":[]}"#.to_string()
+        });
+        std::fs::set_permissions(&socket, std::os::unix::fs::PermissionsExt::from_mode(0o600))
+            .unwrap();
+        let out = arch_exchange(&socket, &Request::ArchStatus);
+        // The fake accepts two connections; a newer daemon gets only the ping.
+        let _ = UnixStream::connect(&socket);
+        handle.join().unwrap();
+        assert_eq!(out.err(), Some("daemon_version_mismatch"));
+        assert!(!saw_shutdown.load(Ordering::SeqCst));
+    }
+
+    #[test]
     fn arch_query_should_SendNothing_When_SocketIsWorldAccessible() {
         let dir = temp_dir("open-socket");
         let socket = dir.join("k.sock");

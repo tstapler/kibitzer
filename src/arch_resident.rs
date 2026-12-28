@@ -89,7 +89,7 @@ impl Limits {
             budget_bytes: config.resident_budget_mb.min(MAX_BUDGET_MB) << 20,
             idle: Duration::from_secs(config.resident_idle_minutes.clamp(1, 1440) * 60),
             deadline: Duration::from_millis(config.query_deadline_ms),
-            warmup_concurrency: config.warmup_concurrency,
+            warmup_concurrency: config.warmup_concurrency.min(4),
             sample_every: config.oracle_sample_every,
             shadow_updates: config.oracle_shadow_updates,
             bulk_fraction: config.sweep_bulk_fraction,
@@ -535,6 +535,8 @@ impl ArchRegistry {
                     "[kibitzer] arch: rebuilding {}: {reason:?}",
                     repo_root.display()
                 );
+                // Before unlocking, so a queued query cannot read the half-updated state.
+                *cell = Cell::Warming;
                 drop(cell);
                 self.remove_slot(repo_root, &slot);
                 match self.slot_or_warm(repo_root, limits) {
@@ -543,11 +545,13 @@ impl ArchRegistry {
                 }
             }
             Ok(Err(SweepError::Io(error))) => {
+                *cell = Cell::Warming;
                 drop(cell);
                 self.remove_slot(repo_root, &slot);
                 Lookup::Skipped(SkipReason::BuildFailed { error })
             }
             Err(_) => {
+                *cell = Cell::Warming;
                 drop(cell);
                 self.remove_slot(repo_root, &slot);
                 eprintln!(
@@ -604,7 +608,7 @@ impl ArchRegistry {
                 return skip(SkipReason::WarmupBusy);
             }
             if inner.slots.len() >= MAX_SLOTS {
-                evict_oldest(&mut inner, repo_root);
+                evict_oldest(&mut inner, repo_root, 0);
             }
             let slot = Arc::new(Slot {
                 cell: Mutex::new(Cell::Warming),
@@ -715,7 +719,7 @@ impl ArchRegistry {
         }
         let total = inner.slots.values().map(budget_of).max().unwrap_or(budget);
         while inner.slots.values().map(size).sum::<usize>() > total {
-            if !evict_oldest(&mut inner, current) {
+            if !evict_oldest(&mut inner, current, 1) {
                 break;
             }
         }
@@ -868,12 +872,14 @@ pub(crate) fn serve(
     }
 }
 
-/// Evicts the least recently used slot other than `keep`.
-fn evict_oldest(inner: &mut Inner, keep: &Path) -> bool {
+/// Evicts the least recently used slot of at least `min_bytes`, other than `keep`.
+fn evict_oldest(inner: &mut Inner, keep: &Path, min_bytes: usize) -> bool {
     let oldest = inner
         .slots
         .iter()
-        .filter(|(repo, slot)| repo.as_path() != keep && slot.bytes.load(Ordering::SeqCst) > 0)
+        .filter(|(repo, slot)| {
+            repo.as_path() != keep && slot.bytes.load(Ordering::SeqCst) >= min_bytes
+        })
         .min_by_key(|(_, slot)| *lock(&slot.last_used))
         .map(|(repo, _)| repo.clone());
     oldest.is_some_and(|repo| inner.slots.remove(&repo).is_some())
