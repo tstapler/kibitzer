@@ -238,6 +238,8 @@ fn flag_argument_needs_the_flag_read_more_than_once() {
         "\tif on {\n\t\tx()\n\t}\n\tif !on {\n\t\ty()\n\t}",
     );
     assert!(fires("x.go", &twice, "flag-argument"));
+    let if_else = func("f(on bool)", "\tif on {\n\t\tx()\n\t} else {\n\t\ty()\n\t}");
+    assert!(fires("x.go", &if_else, "flag-argument"));
 }
 
 #[test]

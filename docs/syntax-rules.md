@@ -357,8 +357,8 @@ judged not actionable). Each item is a structural class the labels clustered on;
   call that takes arguments (`strings.Contains(s, "x")`, `reflect.DeepEqual(a, b)`) is exempt: a comparison
   written as a call. No-argument method calls (`a.Ok()`, the `create_table.go` shape labeled true positive) and
   nested calls still count. 9 of 20 both-no, 10 of 10 both-yes kept.
-- **`flag-argument`**: a flag read exactly once in the body (the one branch) gates a block rather than selecting
-  a mode, so it is not reported. 25 of 35 both-no; both both-yes findings read the flag more than once, kept.
+- **`flag-argument`**: a flag read exactly once in the body, and not as the condition of an `if … else`, gates a block
+  rather than selecting a mode, so it is not reported. 25 of 35 both-no; both both-yes findings read the flag more than once, kept. (Measured before the `if … else` carve-out, which can only keep more findings.)
 - **`long-function`**: a body at least three quarters of which is one `switch`/`select` with four or more cases
   (wire codec, option parser) is a dispatch table, where Extract Function only relocates cases. 2 of 22 both-no.
 - **`long-parameter-list`**: a `New*`/`new*` function with at most two scalar parameters wires collaborators;

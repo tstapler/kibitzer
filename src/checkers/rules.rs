@@ -2346,12 +2346,15 @@ fn check_declaration(decl: Node, cfg: &LangRuleConfig, src: &[u8], findings: &mu
         {
             let mut branched_on = HashMap::new();
             collect_condition_identifiers(body, cfg, src, &mut branched_on);
+            let mut selects_mode = HashMap::new();
+            collect_else_condition_identifiers(body, cfg, src, &mut selects_mode);
             let mut references = HashMap::new();
             collect_identifiers(body, src, &mut references);
             for name in bool_params {
                 let single_read = references
                     .get(&name)
-                    .is_some_and(|n| go_precision::is_single_read(*n));
+                    .is_some_and(|n| go_precision::is_single_read(*n))
+                    && !selects_mode.contains_key(&name);
                 if branched_on.contains_key(&name) && !(cfg.precision_exemptions && single_read) {
                     findings.push(Finding {
                         line,
@@ -2362,6 +2365,26 @@ fn check_declaration(decl: Node, cfg: &LangRuleConfig, src: &[u8], findings: &mu
                 }
             }
         }
+    }
+}
+
+/// Identifiers in the condition of an `if` that has an `else`: the flag picks between two
+/// behaviours, so a single read still selects a mode.
+fn collect_else_condition_identifiers(
+    node: Node,
+    cfg: &LangRuleConfig,
+    src: &[u8],
+    out: &mut HashMap<String, usize>,
+) {
+    if node.kind() == cfg.if_kind
+        && node.child_by_field_name("alternative").is_some()
+        && let Some(condition) = node.child_by_field_name("condition")
+    {
+        collect_identifiers(condition, src, out);
+    }
+    let mut cursor = node.walk();
+    for child in node.children(&mut cursor) {
+        collect_else_condition_identifiers(child, cfg, src, out);
     }
 }
 
