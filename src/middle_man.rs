@@ -516,6 +516,16 @@ mod rust_tests {
     const THREE: &str = "    pub fn a(&self) -> u8 { self.inner.a() }\n    pub fn b(&mut self) -> u8 { self.inner.b() }\n    pub fn c(&self) -> u8 { self.inner.c() }\n";
 
     #[test]
+    fn silent_for_a_non_rust_file_with_the_same_delegation_shape() {
+        let go = "package pkg\n\ntype T struct{}\n\ntype S struct { inner T; other T }\n\nfunc (s *S) A() { s.inner.A() }\nfunc (s *S) B() { s.inner.B() }\nfunc (s *S) C() { s.inner.C() }\n";
+        let repo = TempRepo::new("remove-middle-man-rust-go", &[("pkg/a.go", go)]);
+        let found = repo
+            .run_registry_entry(RUST_NAME, &ArchitectureConfig::default())
+            .expect("check runs");
+        assert!(found.is_empty(), "{found:?}");
+    }
+
+    #[test]
     fn fires_on_a_facade_whose_methods_all_forward_to_one_field() {
         let found = run(&facade("Facade", THREE));
         assert_eq!(found.len(), 1, "{found:?}");
