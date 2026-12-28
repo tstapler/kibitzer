@@ -527,7 +527,8 @@ enum CheckCommand {
         /// parity section.
         #[arg(long)]
         language: Option<String>,
-        /// Only list coverage lines with this status slug (for example `opt-in-off`).
+        /// Only list coverage lines with this status slug (for example `opt-in-off`); ignored by the
+        /// non-Rust parity section.
         #[arg(long)]
         status: Option<String>,
         /// Print the Rust coverage as one JSON array (needs `--language rust`) instead of text.

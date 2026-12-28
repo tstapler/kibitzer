@@ -96,32 +96,107 @@ fn parity_section_is_absent_for_no_flag_and_rust() {
     assert!(!list(&dir, &["--language", "rust"]).contains(SECTION));
 }
 
+const FAMILIES: [&str; 44] = [
+    "syntax-rules",
+    "syntax-rules-conditional",
+    "comment-quality",
+    "file-size",
+    "duplicate-code",
+    "duplicate-code-fuzzy",
+    "inline-ignore",
+    "api-compat",
+    "sentinel-return",
+    "test-no-assertion",
+    "ignored-error",
+    "error-context",
+    "lost-exception-cause",
+    "swallowed-interrupt",
+    "file-complexity",
+    "primitive-obsession",
+    "bulk-fetch-linear-scan",
+    "table-driven-test",
+    "split-loop",
+    "type-switch",
+    "introduce-special-case",
+    "encapsulate-collection",
+    "blank-imports",
+    "package-size",
+    "package-focus",
+    "parameter-object",
+    "feature-envy",
+    "god-class",
+    "lcom",
+    "isp-fat-interface",
+    "remove-middle-man",
+    "single-call-site-delegation",
+    "remove-setting-method",
+    "encapsulate-variable",
+    "extract-superclass",
+    "pull-up-method",
+    "pull-up-constructor-body",
+    "pull-up-field",
+    "push-down-method",
+    "push-down-field",
+    "remove-subclass",
+    "collapse-hierarchy",
+    "unreferenced-private-symbol",
+    "structural",
+];
+
+/// Cell codes per language, in `FAMILIES` order; pinned from the gap table in `language_parity/table.rs`.
+const EXPECTED: [(&str, &str, &str); 7] = [
+    ("go", "Go", "DDDDDODDNODDNNDDDDODDDDDODOOOOOOODDDNDDDDDOO"),
+    (
+        "typescript",
+        "TypeScript",
+        "DGDDDODDOGGGGNGGGEGEEENGNDGGEGOOGGGDDGGGDGOO",
+    ),
+    (
+        "tsx",
+        "TypeScript",
+        "DGDDDODDOGGGGNGGGEGEEENGNDGGEGOOGGGDDGGGDGOO",
+    ),
+    (
+        "javascript",
+        "JavaScript",
+        "DGDDDODDDGGGGNGNGEGEEENGNGGGENOOGGGDDGGGDGOO",
+    ),
+    (
+        "python",
+        "Python",
+        "DGDDDODDOOGGGNGEGEGEEENGNGGGEEGGGGGGGGGGGGGO",
+    ),
+    (
+        "java",
+        "Java",
+        "DGDDDODGDGODOOGGGEGEEENGNGGGEGGGGGGDDGGGGGGO",
+    ),
+    (
+        "kotlin",
+        "Kotlin",
+        "DGDDDODGDOGGGEGGGEGEEENGNGGGEGGGGGGDDGGGGGGO",
+    ),
+];
+
 #[test]
-fn parity_section_lists_families_for_each_non_rust_language() {
+fn parity_section_matches_the_gap_table_for_each_non_rust_language() {
     let dir = TestDir::new("kibitzer-list-parity-");
-    for (arg, label) in [
-        ("go", "Go"),
-        ("typescript", "TypeScript"),
-        ("javascript", "JavaScript"),
-        ("python", "Python"),
-        ("java", "Java"),
-        ("kotlin", "Kotlin"),
-    ] {
+    for (arg, label, codes) in EXPECTED {
         let out = list(&dir, &["--language", arg]);
         let header = format!("{SECTION}: {label} ");
         let section: Vec<&str> = out
             .lines()
             .skip_while(|l| !l.starts_with(&header))
+            .skip(1)
             .collect();
-        assert!(section.len() > 10, "{arg}: {out}");
-        assert!(
-            section[1..].iter().all(|l| l.starts_with("  D ")
-                || l.starts_with("  O ")
-                || l.starts_with("  G ")
-                || l.starts_with("  E ")
-                || l.starts_with("  N ")),
-            "{arg}: {out}"
-        );
+        assert_eq!(section.len(), FAMILIES.len(), "{arg}: {out}");
+        for ((line, family), code) in section.iter().zip(FAMILIES).zip(codes.chars()) {
+            let prefix = format!("  {code} {family}: ");
+            assert!(
+                line.starts_with(&prefix),
+                "{arg}: want {prefix:?}, got {line:?}"
+            );
+        }
         assert!(!out.contains("Rust coverage"), "{arg}: {out}");
     }
     assert_eq!(
