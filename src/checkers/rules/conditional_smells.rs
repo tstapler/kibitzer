@@ -27,6 +27,7 @@ pub(super) const GO_SPEC: ConditionalSmellsSpec = ConditionalSmellsSpec {
     identifier_kind: "identifier",
     bool_literal_kinds: &["true", "false"],
     closure_kind: "func_literal",
+    // Go has one loop node, so `loop_kind` and the loop entry of `nested_breakable_kinds` agree.
     loop_kind: "for_statement",
     assignment_kind: "assignment_statement",
     target_list_kind: "expression_list",
@@ -595,6 +596,28 @@ mod tests {
         let f =
             flag("done := false\nfor !done {\n\tswitch x {\n\tcase 1:\n\t\tdone = true\n\t}\n}");
         assert!(f.is_empty());
+    }
+
+    #[test]
+    fn remove_control_flag_should_fire_when_write_is_followed_only_by_break() {
+        let f = flag(
+            "done := false\nfor !done {\n\tif x() {\n\t\tdone = true\n\t\tbreak\n\t}\n\tg()\n}",
+        );
+        assert_eq!(f.len(), 1);
+    }
+
+    #[test]
+    fn remove_control_flag_should_not_fire_when_flag_set_inside_type_switch() {
+        let f = flag(
+            "done := false\nfor !done {\n\tswitch v := y.(type) {\n\tcase int:\n\t\t_ = v\n\t\tdone = true\n\t}\n}",
+        );
+        assert!(f.is_empty(), "{f:?}");
+    }
+
+    #[test]
+    fn remove_control_flag_should_not_fire_when_flag_set_in_closure_inside_loop() {
+        let f = flag("done := false\nfor !done {\n\tgo func() {\n\t\tdone = true\n\t}()\n}");
+        assert!(f.is_empty(), "{f:?}");
     }
 
     #[test]
