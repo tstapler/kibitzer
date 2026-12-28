@@ -1,5 +1,6 @@
 //! Shared vocabulary for the `primitive-obsession` family: the primitive type names.
-//! Node-kind comparisons stay in the per-language files (typed `GoKind` seam).
+//! Node-kind comparisons stay in the per-language files: CI's node-kind completeness gate
+//! rejects spec-supplied kind strings in the Go file, so the spec is deliberately thin.
 //! The detection algorithms differ per language and stay in their own files.
 
 pub(super) struct PrimitiveSpec {

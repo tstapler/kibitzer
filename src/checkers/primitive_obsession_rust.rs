@@ -108,6 +108,19 @@ fn check_struct(node: Node, source: &str) -> Option<Finding> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::checker::Checker;
+
+    #[test]
+    fn pins_primitive_list_and_globs() {
+        assert_eq!(
+            SPEC.primitive_types,
+            &[
+                "String", "u8", "u16", "u32", "u64", "u128", "usize", "i8", "i16", "i32", "i64",
+                "i128", "isize", "f32", "f64", "bool", "char",
+            ]
+        );
+        assert_eq!(PrimitiveObsessionRustChecker.file_globs(), &["**/*.rs"]);
+    }
 
     fn run(src: &str) -> Vec<Finding> {
         crate::test_support::check_rust_source(&PrimitiveObsessionRustChecker, src).unwrap()

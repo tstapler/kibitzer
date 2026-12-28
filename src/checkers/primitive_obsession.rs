@@ -230,6 +230,19 @@ fn describe_param<'a>(decl: Node<'a>, src: &'a [u8]) -> Param<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::checker::Checker;
+
+    #[test]
+    fn pins_primitive_list_and_globs() {
+        assert_eq!(
+            SPEC.primitive_types,
+            &[
+                "string", "int", "int8", "int16", "int32", "int64", "uint", "uint8", "uint16",
+                "uint32", "uint64", "float32", "float64", "bool", "byte", "rune",
+            ]
+        );
+        assert_eq!(PrimitiveObsessionChecker.file_globs(), &["**/*.go"]);
+    }
 
     #[test]
     fn flags_multi_name_declaration() {
