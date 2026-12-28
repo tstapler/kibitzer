@@ -16,6 +16,7 @@ use crate::glob::matches_scope;
 use crate::language_caps::LanguageCapabilities;
 
 mod exempt;
+pub mod list;
 mod table;
 pub use exempt::{EXEMPT, RUST_ROWED};
 pub use table::{GAP_NOTES, LANGUAGE_PARITY};
