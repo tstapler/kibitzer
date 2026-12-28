@@ -17,6 +17,7 @@ use crate::architecture_checks::{ArchFinding, ArchitectureChecker};
 use crate::checkers::rust_errors::{FindingParts, MessageBuilder};
 use crate::config::{ArchitectureConfig, Severity};
 use crate::import_graph::ImportGraph;
+use crate::model_arm::ModelArm;
 use crate::symbol_extract::RUST_PATTERN_PREFIX;
 
 /// Go's ubiquitous first parameter; pairing it with any business parameter would flag
@@ -36,13 +37,6 @@ type Param = (String, String);
 
 const RUST_NAME: &str = "parameter-object-rust";
 
-/// Which files one registered name looks at; the two never cluster together.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Arm {
-    NonRust,
-    Rust,
-}
-
 pub struct ParameterObjectChecker;
 pub struct ParameterObjectRustChecker;
 
@@ -61,7 +55,9 @@ impl ArchitectureChecker for ParameterObjectRustChecker {
         config: &ArchitectureConfig,
         model: Option<&ArchModel>,
     ) -> Vec<ArchFinding> {
-        model.map_or_else(Vec::new, |model| findings_for(model, config, Arm::Rust))
+        model.map_or_else(Vec::new, |model| {
+            findings_for(model, config, ModelArm::Rust)
+        })
     }
 
     fn needs_model(&self) -> bool {
@@ -85,7 +81,9 @@ impl ArchitectureChecker for ParameterObjectChecker {
         config: &ArchitectureConfig,
         model: Option<&ArchModel>,
     ) -> Vec<ArchFinding> {
-        model.map_or_else(Vec::new, |model| findings_for(model, config, Arm::NonRust))
+        model.map_or_else(Vec::new, |model| {
+            findings_for(model, config, ModelArm::NonRust)
+        })
     }
 
     fn needs_model(&self) -> bool {
@@ -93,7 +91,7 @@ impl ArchitectureChecker for ParameterObjectChecker {
     }
 }
 
-fn findings_for(model: &ArchModel, config: &ArchitectureConfig, arm: Arm) -> Vec<ArchFinding> {
+fn findings_for(model: &ArchModel, config: &ArchitectureConfig, arm: ModelArm) -> Vec<ArchFinding> {
     let suppressed: BTreeSet<Param> = match &config.parameter_object_suppress {
         Some(pairs) => pairs.iter().cloned().collect(),
         None => DEFAULT_SUPPRESSED_PAIRS
@@ -108,8 +106,8 @@ fn findings_for(model: &ArchModel, config: &ArchitectureConfig, arm: Arm) -> Vec
         .flat_map(|pkg| pkg.symbols.iter())
         .filter(|s| matches!(s.kind, SymbolKind::Function | SymbolKind::Method))
         .filter(|s| !is_test_file(&s.file) && !in_fixture_dir(&s.file) && !s.is_test_code)
-        .filter(|s| is_rust(&s.file) == (arm == Arm::Rust))
-        .filter(|s| arm != Arm::Rust || is_rust_candidate(model, s))
+        .filter(|s| ModelArm::of_path(&s.file) == arm)
+        .filter(|s| arm != ModelArm::Rust || is_rust_candidate(model, s))
         .collect();
     functions.sort_by(|a, b| (&a.file, a.line).cmp(&(&b.file, b.line)));
 
@@ -144,12 +142,12 @@ fn findings_for(model: &ArchModel, config: &ArchitectureConfig, arm: Arm) -> Vec
             .map(|(subset, fns)| {
                 let first = functions[fns[0]];
                 let message = match arm {
-                    Arm::NonRust => format!(
+                    ModelArm::NonRust => format!(
                         "[parameter-object] {} functions share parameter group ({}) — consider Introduce Parameter Object",
                         fns.len(),
                         format_group(subset)
                     ),
-                    Arm::Rust => messages.build(&FindingParts {
+                    ModelArm::Rust => messages.build(&FindingParts {
                         check: RUST_NAME,
                         symbol: &first.name,
                         line: first.line,
@@ -187,10 +185,6 @@ fn is_interface_implementation(
         .iter()
         .all(|f| f.kind == SymbolKind::Method && usable_params(f, suppressed).len() == group.len())
         && distinct_parents.len() >= MIN_CLUSTER_FUNCTIONS
-}
-
-fn is_rust(file: &std::path::Path) -> bool {
-    file.extension().is_some_and(|e| e == "rs")
 }
 
 /// A trait dictates an `impl Trait for X` signature, so its group is not the author's to
@@ -333,7 +327,7 @@ mod tests {
         findings_for(
             &model_of(symbols),
             &ArchitectureConfig::default(),
-            Arm::NonRust,
+            ModelArm::NonRust,
         )
     }
 
@@ -341,7 +335,7 @@ mod tests {
         findings_for(
             &model_of(symbols),
             &ArchitectureConfig::default(),
-            Arm::Rust,
+            ModelArm::Rust,
         )
     }
 
@@ -405,7 +399,7 @@ mod tests {
             parameter_object_suppress: Some(vec![]),
             ..Default::default()
         };
-        assert_eq!(findings_for(&model, &config, Arm::NonRust).len(), 1);
+        assert_eq!(findings_for(&model, &config, ModelArm::NonRust).len(), 1);
     }
 
     #[test]
