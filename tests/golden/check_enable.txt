@@ -2614,8 +2614,9 @@ exit=0
   ]
 }
 $ kibitzer check enable test-no-assertion --lang java
-test-no-assertion (Java): not built yet (see #298)
-exit=2
+test-no-assertion-java: enabled (added to "checks")
+wrote <dir>/.kibitzer/inspect.json
+exit=0
 --- config
 {
   "checks": [
@@ -2625,6 +2626,14 @@ exit=2
       "severity": "advisory",
       "scope": [
         "**/*.kt"
+      ]
+    },
+    {
+      "name": "test-no-assertion-java",
+      "checker": "test-no-assertion-java",
+      "severity": "advisory",
+      "scope": [
+        "**/*.java"
       ]
     }
   ]
@@ -2642,6 +2651,14 @@ exit=0
       "severity": "advisory",
       "scope": [
         "**/*.kt"
+      ]
+    },
+    {
+      "name": "test-no-assertion-java",
+      "checker": "test-no-assertion-java",
+      "severity": "advisory",
+      "scope": [
+        "**/*.java"
       ]
     },
     {
@@ -2670,6 +2687,14 @@ exit=2
       ]
     },
     {
+      "name": "test-no-assertion-java",
+      "checker": "test-no-assertion-java",
+      "severity": "advisory",
+      "scope": [
+        "**/*.java"
+      ]
+    },
+    {
       "name": "java-ignored-error",
       "checker": "java-ignored-error",
       "severity": "advisory",
@@ -2692,6 +2717,14 @@ exit=2
       "severity": "advisory",
       "scope": [
         "**/*.kt"
+      ]
+    },
+    {
+      "name": "test-no-assertion-java",
+      "checker": "test-no-assertion-java",
+      "severity": "advisory",
+      "scope": [
+        "**/*.java"
       ]
     },
     {
@@ -2720,6 +2753,14 @@ exit=2
       ]
     },
     {
+      "name": "test-no-assertion-java",
+      "checker": "test-no-assertion-java",
+      "severity": "advisory",
+      "scope": [
+        "**/*.java"
+      ]
+    },
+    {
       "name": "java-ignored-error",
       "checker": "java-ignored-error",
       "severity": "advisory",
@@ -2742,6 +2783,14 @@ exit=1
       "severity": "advisory",
       "scope": [
         "**/*.kt"
+      ]
+    },
+    {
+      "name": "test-no-assertion-java",
+      "checker": "test-no-assertion-java",
+      "severity": "advisory",
+      "scope": [
+        "**/*.java"
       ]
     },
     {

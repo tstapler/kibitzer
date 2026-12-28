@@ -69,36 +69,43 @@ fn collect(language: Language, ctx: &CheckContext) -> Vec<TestFn> {
     let profile = profile(language);
     let mut out = Vec::new();
     walk_preorder(tree.root_node(), &mut |node| {
-        if node.kind() != "call_expression" {
-            return true;
-        }
-        let Some(func) = node.child_by_field_name("function") else {
+        let Some(test) = test_call(node, ctx.source) else {
             return true;
         };
-        if !is_test_callee(func, ctx.source) {
-            return true;
-        }
-        let Some(args) = node.child_by_field_name("arguments") else {
-            return true;
-        };
-        let Some(body) = last_function_argument(args) else {
-            return true;
-        };
-        let name = args
-            .named_child(0)
-            .map_or("", |n| node_text(n, ctx.source))
-            .trim_matches(['"', '\'', '`']);
         out.push(make_test_fn(
             &profile,
-            name,
+            test.name,
             node,
             node,
             ctx.source,
-            calls_in(body, ctx.source),
+            calls_in(test.body, ctx.source),
         ));
         false
     });
     out
+}
+
+/// An `it(...)` / `test(...)` call whose last argument is the test callback.
+pub(crate) struct TestCall<'a> {
+    pub name: &'a str,
+    pub body: Node<'a>,
+}
+
+pub(crate) fn test_call<'a>(node: Node<'a>, source: &'a str) -> Option<TestCall<'a>> {
+    if node.kind() != "call_expression" {
+        return None;
+    }
+    let func = node.child_by_field_name("function")?;
+    if !is_test_callee(func, source) {
+        return None;
+    }
+    let args = node.child_by_field_name("arguments")?;
+    let body = last_function_argument(args)?;
+    let name = args
+        .named_child(0)
+        .map_or("", |n| node_text(n, source))
+        .trim_matches(['"', '\'', '`']);
+    Some(TestCall { name, body })
 }
 
 fn last_function_argument(args: Node) -> Option<Node> {

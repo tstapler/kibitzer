@@ -19,6 +19,17 @@ pub(super) static LANG_FIXTURES: &[(&str, Column, Fixture)] = &[
     ("sentinel-return", Column::Python, sentinel_python),
     ("sentinel-return", Column::Java, sentinel_java),
     ("sentinel-return", Column::Kotlin, sentinel_kotlin),
+    (
+        "test-no-assertion",
+        Column::TypeScript,
+        test_no_assertion_typescript,
+    ),
+    (
+        "test-no-assertion",
+        Column::JavaScript,
+        test_no_assertion_javascript,
+    ),
+    ("test-no-assertion", Column::Java, test_no_assertion_java),
 ];
 
 fn run(
@@ -61,6 +72,37 @@ fn sentinel_python() -> usize {
 fn sentinel_java() -> usize {
     let src = "class A { int f() { try { g(); } catch (Exception e) { return -1; } return 0; } }";
     run("sentinel-return-java", check_java_source, src)
+}
+
+/// The test checks skip a path that is not a test file, so these take a real test file name.
+fn run_test_file(name: &str, file: &str, src: &str) -> usize {
+    let checker = crate::checker::lookup(name).expect("checker registered");
+    crate::checker::run_checker_with_cache(
+        checker.as_ref(),
+        std::path::Path::new(file),
+        src,
+        &crate::checker::GrammarCache::new(),
+    )
+    .expect("checker runs")
+    .len()
+}
+
+const JS_EMPTY_TEST: &str = "it('adds', () => { add(1, 2); });";
+
+fn test_no_assertion_typescript() -> usize {
+    run_test_file("test-no-assertion-typescript", "a.test.ts", JS_EMPTY_TEST)
+}
+
+fn test_no_assertion_javascript() -> usize {
+    run_test_file("test-no-assertion-javascript", "a.test.js", JS_EMPTY_TEST)
+}
+
+fn test_no_assertion_java() -> usize {
+    run_test_file(
+        "test-no-assertion-java",
+        "ATest.java",
+        "class ATest {\n  @Test\n  void adds() { add(1, 2); }\n}\n",
+    )
 }
 
 fn sentinel_kotlin() -> usize {

@@ -57,7 +57,18 @@ impl LanguageCapabilities {
                 api_compat: true,
                 test_no_assertion: true,
             },
-            Language::TypeScript | Language::Tsx => Self {
+            Language::TypeScript => Self {
+                symbols: true,
+                params: true,
+                call_graph: true,
+                call_edges: true,
+                type_relations: true,
+                import_graph: true,
+                api_compat: true,
+                test_no_assertion: true,
+                ..NONE
+            },
+            Language::Tsx => Self {
                 symbols: true,
                 params: true,
                 call_graph: true,
@@ -74,6 +85,7 @@ impl LanguageCapabilities {
                 type_relations: true,
                 import_graph: true,
                 api_compat: true,
+                test_no_assertion: true,
                 ..NONE
             },
             Language::Python => Self {
@@ -87,6 +99,7 @@ impl LanguageCapabilities {
                 symbols: true,
                 type_relations: true,
                 import_graph: true,
+                test_no_assertion: true,
                 ..NONE
             },
             Language::Kotlin => Self {
@@ -125,10 +138,11 @@ mod tests {
         // type_relations, import_graph, api_compat, test_no_assertion
         match lang {
             Language::Go => [true, true, true, true, true, true, true, true, true, true],
-            Language::TypeScript | Language::Tsx => [true, true, false, false, true, true, true, true, true, false],
-            Language::JavaScript => [true, false, false, false, true, true, true, true, true, false],
+            Language::TypeScript => [true, true, false, false, true, true, true, true, true, true],
+            Language::Tsx => [true, true, false, false, true, true, true, true, true, false],
+            Language::JavaScript => [true, false, false, false, true, true, true, true, true, true],
             Language::Python => [true, false, false, false, false, false, false, true, true, true],
-            Language::Java => [true, false, false, false, false, false, true, true, false, false],
+            Language::Java => [true, false, false, false, false, false, true, true, false, true],
             Language::Kotlin => [true, false, false, false, false, false, true, true, false, true],
             Language::Rust => [true, true, true, true, false, true, true, true, true, true],
             Language::Bash => [false; 10],

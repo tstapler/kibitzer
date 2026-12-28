@@ -158,6 +158,57 @@ const KOTLIN_CASES: &[Case] = &[
     ),
 ];
 
+const TYPESCRIPT_CASES: &[Case] = &[
+    ("oracles.test.ts", &[], &[]),
+    ("handles.test.ts", &[14, 18, 22], &[14, 18, 22]),
+    ("helpers.test.ts", &[31, 37, 48, 54, 57], &[31, 37, 48, 54]),
+    (
+        "empty.test.ts",
+        &[2, 3, 6, 9, 12, 19],
+        &[2, 3, 6, 9, 12, 19],
+    ),
+    ("skip_exempt.test.ts", &[], &[]),
+    (
+        "six_vacuous.test.ts",
+        &[2, 3, 4, 5, 6, 7],
+        &[2, 3, 4, 5, 6, 7],
+    ),
+];
+
+const JAVASCRIPT_CASES: &[Case] = &[
+    ("oracles.test.mjs", &[], &[]),
+    ("handles.test.js", &[14, 18, 22], &[14, 18, 22]),
+    ("helpers.test.js", &[31, 37, 48, 54, 57], &[31, 37, 48, 54]),
+    (
+        "empty.test.js",
+        &[2, 3, 6, 9, 12, 19],
+        &[2, 3, 6, 9, 12, 19],
+    ),
+    ("skip_exempt.test.js", &[], &[]),
+    (
+        "six_vacuous.test.js",
+        &[2, 3, 4, 5, 6, 7],
+        &[2, 3, 4, 5, 6, 7],
+    ),
+];
+
+const JAVA_CASES: &[Case] = &[
+    ("OraclesTest.java", &[], &[]),
+    ("ExpectedExceptionTest.java", &[17], &[17]),
+    ("HelperTest.java", &[32, 42, 47, 52, 70], &[32, 42, 52, 70]),
+    (
+        "EmptyTest.java",
+        &[2, 5, 10, 15, 20, 25],
+        &[2, 5, 10, 20, 25],
+    ),
+    ("SkipExemptTest.java", &[], &[]),
+    (
+        "SixVacuousTest.java",
+        &[2, 3, 4, 5, 6, 7],
+        &[2, 3, 4, 5, 6, 7],
+    ),
+];
+
 fn assert_cases(checker: &str, dir: &str, cases: &[Case]) {
     let precision = precision_first();
     for (file, strict, precise) in cases {
@@ -181,6 +232,29 @@ fn test_no_assertion_should_MatchLabelsOnEveryPythonFixture_When_StrictAndPrecis
 #[test]
 fn test_no_assertion_should_MatchLabelsOnEveryKotlinFixture_When_StrictAndPrecisionFirst() {
     assert_cases("test-no-assertion-kotlin", "kotlin", KOTLIN_CASES);
+}
+
+#[test]
+fn test_no_assertion_should_MatchLabelsOnEveryTypeScriptFixture_When_StrictAndPrecisionFirst() {
+    assert_cases(
+        "test-no-assertion-typescript",
+        "typescript",
+        TYPESCRIPT_CASES,
+    );
+}
+
+#[test]
+fn test_no_assertion_should_MatchLabelsOnEveryJavaScriptFixture_When_StrictAndPrecisionFirst() {
+    assert_cases(
+        "test-no-assertion-javascript",
+        "javascript",
+        JAVASCRIPT_CASES,
+    );
+}
+
+#[test]
+fn test_no_assertion_should_MatchLabelsOnEveryJavaFixture_When_StrictAndPrecisionFirst() {
+    assert_cases("test-no-assertion-java", "java", JAVA_CASES);
 }
 
 #[test]
@@ -517,7 +591,10 @@ fn registry_should_ListOneInstancePerLanguage_When_FromOneFactory() {
         names,
         [
             "test-no-assertion-go",
+            "test-no-assertion-typescript",
+            "test-no-assertion-javascript",
             "test-no-assertion-python",
+            "test-no-assertion-java",
             "test-no-assertion-kotlin",
             "test-no-assertion-rust"
         ]

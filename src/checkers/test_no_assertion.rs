@@ -3,7 +3,8 @@
 //! into `config::default_checks()` (ADR-004).
 //!
 //! One [`CheckerFactory`](crate::checker::CheckerFactory) returns one instance per supported
-//! language (`test-no-assertion-go`, `-python`, `-kotlin`, `-rust`); each reads the tree the
+//! language (`test-no-assertion-go`, `-typescript`, `-javascript`, `-python`, `-java`, `-kotlin`,
+//! `-rust`); each reads the tree the
 //! dispatcher already parsed. The rule id a finding prints and a `kibitzer:ignore` directive
 //! names is the bare `test-no-assertion`.
 //!
@@ -24,6 +25,7 @@ use crate::checker::{CheckContext, Checker, Finding, Language};
 use crate::node_kind::{GoKind, PythonKind, RustKind};
 use crate::test_code::{
     AssertionVocabulary, QualityMessage, TestCodeProfile, TestFn, TestKind, line_of, node_text,
+    ts_test_call,
 };
 use crate::tree_walk::{ancestor_where, walk_preorder};
 
@@ -75,6 +77,17 @@ const TESTIFY_SUITE_PATH: &str = "github.com/stretchr/testify/suite";
 const HOLDER_PREFIX: &str = "\0holder:";
 /// Field marker of a positional struct literal element (`T{t, 1}`); resolved to a name by index.
 const POSITIONAL_FIELD: &str = "#";
+/// Synthetic callee for an `if (...) throw ...` (TypeScript, JavaScript, Java): a test that
+/// fails by throwing on a violated condition. A throw outside an `if`, or inside a `catch`, is
+/// error propagation and not counted.
+const GUARDED_THROW: &str = "guarded-throw";
+/// Callback parameter names a JS/TS test may be handed: mocha `done`, tape / ava / node:test `t`,
+/// QUnit `assert`. Other parameter names are table-test data (`it.each`) and are not handles.
+const JS_TEST_HANDLES: &[&str] = &["done", "t", "assert"];
+/// Handle methods that do not assert (`t.log`, `t.end`), so a body of only these is still flagged.
+const JS_NON_ASSERTING_HANDLE_METHODS: &[&str] = &[
+    "log", "end", "plan", "timeout", "teardown", "comment", "diag", "skip", "todo", "context",
+];
 const OPT_HELPERS: &str = "assertion_helpers";
 const OPT_PRECISION: &str = "precision_first";
 const OPT_ISH: &str = "assertion_ish";
@@ -158,6 +171,29 @@ struct FnInfo {
     params: Vec<String>,
     /// Python only: innermost enclosing class, for `self.method` resolution.
     class: Option<String>,
+    /// TypeScript / JavaScript only: the callback of an `it(...)` call, not a named helper, so
+    /// a call to a same-named function never resolves to a test.
+    is_test_callback: bool,
+}
+
+impl FnInfo {
+    fn plain(name: &str, node: Node, calls: Vec<Call>) -> Self {
+        Self {
+            name: name.to_string(),
+            is_method: false,
+            line: line_of(node),
+            span: (node.start_byte(), node.end_byte()),
+            calls,
+            handles: Vec::new(),
+            env_entrypoint: false,
+            marks_helper: false,
+            parse_error: false,
+            receiver: None,
+            params: Vec::new(),
+            class: None,
+            is_test_callback: false,
+        }
+    }
 }
 
 pub struct TestNoAssertionChecker {
@@ -185,7 +221,10 @@ impl TestNoAssertionChecker {
     fn name_for(lang: Language) -> &'static str {
         match lang {
             Language::Go => "test-no-assertion-go",
+            Language::TypeScript => "test-no-assertion-typescript",
+            Language::JavaScript => "test-no-assertion-javascript",
             Language::Python => "test-no-assertion-python",
+            Language::Java => "test-no-assertion-java",
             Language::Kotlin => "test-no-assertion-kotlin",
             Language::Rust => "test-no-assertion-rust",
             _ => "test-no-assertion-unsupported",
@@ -194,7 +233,10 @@ impl TestNoAssertionChecker {
 
     fn globs(lang: Language) -> &'static [&'static str] {
         match lang {
+            Language::TypeScript => &["**/*.ts"],
+            Language::JavaScript => &["**/*.js", "**/*.jsx", "**/*.mjs", "**/*.cjs"],
             Language::Python => &["**/*.py"],
+            Language::Java => &["**/*.java"],
             Language::Kotlin => &["**/*.kt"],
             Language::Rust => &["**/*.rs"],
             _ => &["**/*.go"],
@@ -244,6 +286,10 @@ impl TestNoAssertionChecker {
         let (leader, placement) = match self.lang {
             Language::Python => ("#", "directly above the def (below any decorators)"),
             Language::Kotlin => ("//", "above the fun (and its annotations)"),
+            Language::Java => ("//", "above the method (and its annotations)"),
+            Language::TypeScript | Language::JavaScript => {
+                ("//", "above the it(...) or test(...) call")
+            }
             Language::Rust => ("//", "above the fn (and its attributes)"),
             _ => ("//", "above the func"),
         };
@@ -277,11 +323,11 @@ impl TestNoAssertionChecker {
                     .unwrap_or(
                         call.dynamic_dispatch
                             && ctx
-                                .resolve(self.lang, &call.callee, handles, owner)
+                                .resolve(self.lang, &call.callee, handles, owner, call.args.len())
                                 .is_none(),
                     );
             }
-            if ctx.vocab.contains(&call.callee) || self.supplemental(ctx, call) {
+            if ctx.vocab.contains(&call.callee) || self.supplemental(ctx, call, handles) {
                 return true;
             }
             if self.lang == Language::Go
@@ -316,7 +362,7 @@ impl TestNoAssertionChecker {
         if depth >= self.max_helper_depth() {
             return None;
         }
-        let helper = ctx.resolve(self.lang, &call.callee, handles, owner)?;
+        let helper = ctx.resolve(self.lang, &call.callee, handles, owner, call.args.len())?;
         let mut seen = ctx.seen.borrow_mut();
         if seen.contains(&helper.line) {
             return None;
@@ -335,9 +381,11 @@ impl TestNoAssertionChecker {
     }
 
     /// Assertion shapes the profile vocabulary cannot express with a fixed receiver name.
-    fn supplemental(&self, ctx: &Scan, call: &Call) -> bool {
+    fn supplemental(&self, ctx: &Scan, call: &Call, handles: &[String]) -> bool {
         let last = call.callee.rsplit('.').next().unwrap_or(&call.callee);
         match self.lang {
+            Language::TypeScript | Language::JavaScript => is_js_oracle(call, last, handles),
+            Language::Java => is_java_oracle(call, last),
             Language::Python => {
                 last.starts_with("assert")
                     || last == "AssertionError"
@@ -367,11 +415,21 @@ impl TestNoAssertionChecker {
         }
     }
 
-    /// JUnit4 `@Test(expected = X::class)`: the framework asserts the throw.
-    fn expects_exception(&self, test: &TestFn) -> bool {
-        self.lang == Language::Kotlin
-            && test.body.contains("@Test(")
-            && test.body.contains("expected =")
+    /// The framework supplies the oracle: JUnit4 `@Test(expected = X.class)` and TestNG
+    /// `expectedExceptions` assert the throw; a JUnit5 `@TestFactory` asserts in the dynamic tests
+    /// it returns, which a helper reference (`this::check`) can hide.
+    fn framework_asserts(&self, test: &TestFn) -> bool {
+        match self.lang {
+            Language::Kotlin => test.body.contains("@Test(") && test.body.contains("expected ="),
+            Language::Java => {
+                let compact: String = test.body.split_whitespace().collect();
+                compact.contains("@TestFactory")
+                    || (compact.contains("@Test(")
+                        && (compact.contains("expected=")
+                            || compact.contains("expectedExceptions")))
+            }
+            _ => false,
+        }
     }
 
     /// Rust test suites commonly layer helpers (`test_sniff` -> `_sup` -> `_full` -> `_with_flags`).
@@ -474,6 +532,8 @@ struct Scan {
     by_name: HashMap<String, usize>,
     /// Go only: same-file methods by bare name, whatever their receiver type.
     by_method: HashMap<String, usize>,
+    /// Java only: every same-file method of a name, for overload resolution.
+    overloads: HashMap<String, Vec<usize>>,
     /// Python only: `(class, method)` -> fn index, and class -> same-file base names.
     methods: HashMap<(String, String), usize>,
     bases: HashMap<String, Vec<String>>,
@@ -493,6 +553,7 @@ impl Scan {
         callee: &str,
         handles: &[String],
         owner: Option<&str>,
+        arity: usize,
     ) -> Option<&FnInfo> {
         if lang == Language::Go {
             return self.resolve_go(callee, handles);
@@ -510,9 +571,17 @@ impl Scan {
                 }
                 rest
             }
-            (Language::Kotlin, Some(("this", rest))) if !rest.contains('.') => rest,
+            (
+                Language::Kotlin | Language::Java | Language::TypeScript | Language::JavaScript,
+                Some(("this", rest)),
+            ) if !rest.contains('.') => rest,
             _ => return None,
         };
+        if lang == Language::Java
+            && let Some(overloads) = self.overloads.get(name)
+        {
+            return Some(&self.fns[pick_overload(&self.fns, overloads, arity)]);
+        }
         self.by_name.get(name).map(|&i| &self.fns[i])
     }
 }
@@ -710,7 +779,7 @@ impl Checker for TestNoAssertionChecker {
         let mut findings = Vec::new();
         for test in &tests {
             let checkable = matches!(test.kind, TestKind::Unit | TestKind::Integration);
-            if !checkable || profile.is_exempt(test) || self.expects_exception(test) {
+            if !checkable || profile.is_exempt(test) || self.framework_asserts(test) {
                 continue;
             }
             let Some(info) = scan
@@ -720,7 +789,7 @@ impl Checker for TestNoAssertionChecker {
             else {
                 continue;
             };
-            if self.lang == Language::Go && info.parse_error {
+            if matches!(self.lang, Language::Go | Language::Java) && info.parse_error {
                 // Fail quiet: an unparsed body may hold the assertions.
                 continue;
             }
@@ -782,6 +851,10 @@ fn build_scan(lang: Language, ctx: &CheckContext, vocab: AssertionVocabulary) ->
     };
     if let Some(tree) = ctx.tree {
         walk_preorder(tree.root_node(), &mut |node| {
+            if matches!(lang, Language::TypeScript | Language::JavaScript) {
+                fns.extend(ts_fn_info(node, ctx.source));
+                return true;
+            }
             if let Some(name) = function_name(lang, node, ctx.source) {
                 let handles = handles_in(lang, node, ctx.source);
                 let marks_helper =
@@ -799,19 +872,20 @@ fn build_scan(lang: Language, ctx: &CheckContext, vocab: AssertionVocabulary) ->
                             || is_gated_main_harness(node, ctx.source)
                             || is_helper_process_mode(node, ctx.source, name, &env_vars)),
                     marks_helper,
-                    parse_error: lang == Language::Go
+                    parse_error: matches!(lang, Language::Go | Language::Java)
                         && (node.has_error() || node.child_by_field_name("body").is_none()),
                     receiver: (lang == Language::Go)
                         .then(|| go_receiver(node, ctx.source))
                         .flatten(),
-                    params: if lang == Language::Go {
-                        go_params(node, ctx.source)
-                    } else {
-                        Vec::new()
+                    params: match lang {
+                        Language::Go => go_params(node, ctx.source),
+                        Language::Java => java_params(node, ctx.source),
+                        _ => Vec::new(),
                     },
                     class: (lang == Language::Python)
                         .then(|| enclosing_class(node, ctx.source))
                         .flatten(),
+                    is_test_callback: false,
                 });
             }
             true
@@ -819,14 +893,20 @@ fn build_scan(lang: Language, ctx: &CheckContext, vocab: AssertionVocabulary) ->
     }
     let mut by_name = HashMap::new();
     let mut by_method = HashMap::new();
+    let mut overloads: HashMap<String, Vec<usize>> = HashMap::new();
     let mut methods = HashMap::new();
     for (i, f) in fns.iter().enumerate() {
         if let Some(class) = &f.class {
             methods.entry((class.clone(), f.name.clone())).or_insert(i);
         }
-        by_name.entry(f.name.clone()).or_insert(i);
+        if !f.is_test_callback {
+            by_name.entry(f.name.clone()).or_insert(i);
+        }
         if f.is_method {
             by_method.entry(f.name.clone()).or_insert(i);
+        }
+        if lang == Language::Java {
+            overloads.entry(f.name.clone()).or_default().push(i);
         }
     }
     let suite_aliases = match ctx.tree {
@@ -845,6 +925,7 @@ fn build_scan(lang: Language, ctx: &CheckContext, vocab: AssertionVocabulary) ->
         fns,
         by_name,
         by_method,
+        overloads,
         methods,
         bases: if lang == Language::Python {
             python_bases(ctx)
@@ -1144,6 +1225,7 @@ fn function_name<'a>(lang: Language, node: Node, source: &'a str) -> Option<&'a 
             GoKind::FunctionDeclaration | GoKind::MethodDeclaration
         ),
         Language::Kotlin => node.kind() == "function_declaration",
+        Language::Java => node.kind() == "method_declaration",
         Language::Rust => RustKind::of(node) == RustKind::FunctionItem,
         _ => PythonKind::of(node) == PythonKind::FunctionDefinition,
     };
@@ -1164,6 +1246,12 @@ fn calls_in(lang: Language, root: Node, source: &str, handles: &[String]) -> Vec
     }
     if lang == Language::Rust {
         return rust_calls_in(root, source);
+    }
+    if lang == Language::Java {
+        return java_calls_in(root, source);
+    }
+    if matches!(lang, Language::TypeScript | Language::JavaScript) {
+        return ts_calls_in(root, source);
     }
     let carriers = if lang == Language::Go {
         handle_carrier_vars(root, source, handles)
@@ -1847,6 +1935,49 @@ fn inside_go_statement(node: Node) -> bool {
     ancestor_where(node, |n| n.kind() == "go_statement").is_some()
 }
 
+/// The overload a call with `arity` arguments names: the one with that many parameters, else a
+/// varargs method that accepts that many, else the first. `testX()` calling `testX(boolean)` must
+/// not resolve to itself.
+fn pick_overload(fns: &[FnInfo], overloads: &[usize], arity: usize) -> usize {
+    let is_varargs = |i: usize| fns[i].params.last().is_some_and(|p| p.ends_with("..."));
+    overloads
+        .iter()
+        .copied()
+        .find(|&i| fns[i].params.len() == arity)
+        .or_else(|| {
+            overloads
+                .iter()
+                .copied()
+                .find(|&i| is_varargs(i) && arity + 1 >= fns[i].params.len())
+        })
+        .unwrap_or(overloads[0])
+}
+
+/// Parameter names of a Java method in order; a varargs parameter counts once and ends in `...`.
+fn java_params(method: Node, source: &str) -> Vec<String> {
+    let Some(params) = method.child_by_field_name("parameters") else {
+        return Vec::new();
+    };
+    let mut cursor = params.walk();
+    params
+        .named_children(&mut cursor)
+        .filter(|p| matches!(p.kind(), "formal_parameter" | "spread_parameter"))
+        .map(|p| {
+            let mut c = p.walk();
+            let name = p
+                .named_children(&mut c)
+                .find(|n| n.kind() == "identifier" || n.kind() == "variable_declarator")
+                .map_or("", |n| node_text(n, source));
+            let varargs = if p.kind() == "spread_parameter" {
+                "..."
+            } else {
+                ""
+            };
+            format!("{name}{varargs}")
+        })
+        .collect()
+}
+
 /// Parameter names of a Go function or method in order, `""` standing in for an unnamed one.
 fn go_params(func: Node, source: &str) -> Vec<String> {
     let mut out = Vec::new();
@@ -1995,6 +2126,235 @@ fn handles_in(lang: Language, root: Node, source: &str) -> Vec<String> {
         true
     });
     handles
+}
+
+/// TypeScript / JavaScript oracles beyond the profile vocabulary (`expect*`, `assert*`, `fail`).
+fn is_js_oracle(call: &Call, last: &str, handles: &[String]) -> bool {
+    let callee = call.callee.as_str();
+    if matches!(callee, GUARDED_THROW | COMPILE_TIME_CHECK | "should")
+        || passes_handle(call, handles)
+    {
+        return true;
+    }
+    // `done()` / `t.is(..)`: the runner's own completion or assertion handle.
+    let (root, method) = callee.split_once('.').unwrap_or((callee, ""));
+    if handles.iter().any(|h| h == root) {
+        let first = method.split('.').next().unwrap_or("");
+        if method.is_empty() || !JS_NON_ASSERTING_HANDLE_METHODS.contains(&first) {
+            return true;
+        }
+    }
+    // Testing-library queries throw when nothing matches: an implicit assertion.
+    const QUERY_PREFIXES: &[&str] = &["getBy", "getAllBy", "findBy", "findAllBy"];
+    const WAITS: &[&str] = &["waitFor", "waitForElementToBeRemoved"];
+    QUERY_PREFIXES.iter().any(|p| last.starts_with(p))
+        || WAITS.contains(&last)
+        || callee.starts_with("cy.")
+        || callee
+            .split('.')
+            .any(|seg| matches!(seg, "assert" | "expect" | "should"))
+        || last.starts_with("assert")
+        || matches!(last, "verify" | "should")
+        || (last.starts_with("expect") && !last.starts_with("expected"))
+}
+
+/// Java oracles beyond the profile vocabulary: JUnit / AssertJ / Truth / Hamcrest / Mockito /
+/// MockMvc / Reactor / Awaitility / Vert.x names, matched on the last segment of the callee.
+fn is_java_oracle(call: &Call, last: &str) -> bool {
+    let callee = call.callee.as_str();
+    if callee == GUARDED_THROW || callee == "assert" {
+        return true;
+    }
+    const PREFIXES: &[&str] = &["assert", "verify", "checkThat", "until", "andExpect"];
+    const EXACT: &[&str] = &[
+        "fail",
+        "failNow",
+        "completeNow",
+        "should",
+        "then",
+        "check",
+        "await",
+        "thenThrownBy",
+        "thenCode",
+    ];
+    PREFIXES.iter().any(|p| last.starts_with(p))
+        || EXACT.contains(&last)
+            && (last != "await" || callee == "await" || callee == "Awaitility.await")
+        || (last.starts_with("expect") && !last.starts_with("expected"))
+        || callee.split('.').next() == Some("expect")
+}
+
+/// TypeScript / JavaScript functions: `it(...)` callbacks (named by the test title) and named
+/// helpers (`function f`, `const f = () => ..`, class methods).
+fn ts_fn_info(node: Node, source: &str) -> Option<FnInfo> {
+    if let Some(test) = ts_test_call(node, source) {
+        let mut info = FnInfo::plain(test.name, node, ts_calls_in(test.body, source));
+        info.handles = ts_handles(test.body, source);
+        info.is_test_callback = true;
+        return Some(info);
+    }
+    let (name, body) = match node.kind() {
+        "function_declaration" | "generator_function_declaration" | "method_definition" => {
+            (node.child_by_field_name("name")?, node)
+        }
+        "variable_declarator" => {
+            let value = node.child_by_field_name("value")?;
+            let name = node.child_by_field_name("name")?;
+            let is_fn = matches!(
+                value.kind(),
+                "arrow_function" | "function_expression" | "function"
+            );
+            if !is_fn || name.kind() != "identifier" {
+                return None;
+            }
+            (name, value)
+        }
+        _ => return None,
+    };
+    Some(FnInfo::plain(
+        node_text(name, source),
+        node,
+        ts_calls_in(body, source),
+    ))
+}
+
+/// Parameters of a test callback that are the runner's handle (`done`, `t`, `assert`).
+fn ts_handles(func: Node, source: &str) -> Vec<String> {
+    let mut names = Vec::new();
+    if let Some(p) = func.child_by_field_name("parameter") {
+        names.push(node_text(p, source).to_string());
+    }
+    if let Some(params) = func.child_by_field_name("parameters") {
+        let mut cursor = params.walk();
+        for p in params.named_children(&mut cursor) {
+            let id = if p.kind() == "identifier" {
+                Some(p)
+            } else {
+                p.child_by_field_name("pattern")
+                    .filter(|n| n.kind() == "identifier")
+            };
+            names.extend(id.map(|n| node_text(n, source).to_string()));
+        }
+    }
+    names.retain(|n| JS_TEST_HANDLES.contains(&n.as_str()));
+    names
+}
+
+/// A call's callee with a call-result receiver reduced to the member name: `expect(x).toBe` is
+/// `toBe` (the `expect` link is its own entry), `assert.equal` and `t.is` keep their receiver.
+fn ts_callee(func: Node, source: &str) -> String {
+    let mut root = func;
+    while matches!(
+        root.kind(),
+        "member_expression" | "non_null_expression" | "subscript_expression"
+    ) {
+        match root
+            .child_by_field_name("object")
+            .or_else(|| root.named_child(0))
+        {
+            Some(next) => root = next,
+            None => break,
+        }
+    }
+    let rooted_in_name = matches!(root.kind(), "identifier" | "this" | "super");
+    match (func.kind(), func.child_by_field_name("property")) {
+        ("member_expression", Some(prop)) if !rooted_in_name => node_text(prop, source).to_string(),
+        _ => node_text(func, source).split_whitespace().collect(),
+    }
+}
+
+/// Every call in a TypeScript / JavaScript function, a chain contributing one entry per link;
+/// also `x.should` reads, `if (..) throw`, and `@ts-expect-error` comments (a type-level check).
+fn ts_calls_in(root: Node, source: &str) -> Vec<Call> {
+    let mut calls = Vec::new();
+    walk_preorder(root, &mut |node| {
+        match node.kind() {
+            "call_expression" => {
+                if let Some(func) = node.child_by_field_name("function") {
+                    let mut args = Vec::new();
+                    if let Some(a) = node.child_by_field_name("arguments") {
+                        let mut cursor = a.walk();
+                        args.extend(
+                            a.named_children(&mut cursor)
+                                .map(|n| node_text(n, source).to_string()),
+                        );
+                    }
+                    calls.push(Call::new(ts_callee(func, source), args));
+                }
+            }
+            "member_expression"
+                if node
+                    .child_by_field_name("property")
+                    .is_some_and(|p| node_text(p, source) == "should") =>
+            {
+                calls.push(Call::new("should".to_string(), Vec::new()));
+            }
+            "throw_statement" if is_guarded_throw(node, root, "catch_clause") => {
+                calls.push(Call::new(GUARDED_THROW.to_string(), Vec::new()));
+            }
+            "comment" if node_text(node, source).contains("@ts-expect-error") => {
+                calls.push(Call::new(COMPILE_TIME_CHECK.to_string(), Vec::new()));
+            }
+            _ => {}
+        }
+        true
+    });
+    calls
+}
+
+/// `throw` under an `if` (and not inside a `catch`, which rethrows an error) before `root`.
+fn is_guarded_throw(throw: Node, root: Node, catch_kind: &str) -> bool {
+    let mut guarded = false;
+    let mut cur = throw.parent();
+    while let Some(n) = cur {
+        if n.id() == root.id() {
+            break;
+        }
+        if n.kind() == catch_kind {
+            return false;
+        }
+        guarded |= n.kind() == "if_statement";
+        cur = n.parent();
+    }
+    guarded
+}
+
+/// Every method call in a Java method, a chain contributing one entry per link
+/// (`mockMvc.perform(..).andExpect(..)` yields `mockMvc.perform` and `andExpect`); also
+/// `assert cond;` and `if (..) throw`.
+fn java_calls_in(root: Node, source: &str) -> Vec<Call> {
+    let mut calls = Vec::new();
+    walk_preorder(root, &mut |node| {
+        match node.kind() {
+            "method_invocation" => {
+                let name = node
+                    .child_by_field_name("name")
+                    .map_or("", |n| node_text(n, source));
+                let callee = match node.child_by_field_name("object") {
+                    Some(obj) if obj.kind() != "method_invocation" => {
+                        format!("{}.{name}", node_text(obj, source))
+                    }
+                    _ => name.to_string(),
+                };
+                let mut args = Vec::new();
+                if let Some(a) = node.child_by_field_name("arguments") {
+                    let mut cursor = a.walk();
+                    args.extend(
+                        a.named_children(&mut cursor)
+                            .map(|n| node_text(n, source).to_string()),
+                    );
+                }
+                calls.push(Call::new(callee, args));
+            }
+            "assert_statement" => calls.push(Call::new("assert".to_string(), Vec::new())),
+            "throw_statement" if is_guarded_throw(node, root, "catch_clause") => {
+                calls.push(Call::new(GUARDED_THROW.to_string(), Vec::new()));
+            }
+            _ => {}
+        }
+        true
+    });
+    calls
 }
 
 inventory::submit! {

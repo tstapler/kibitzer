@@ -421,6 +421,18 @@ pub static NON_DEFAULT_PARITY: &[ParityRow] = &[
         "Applies to Go files only; Rust files use `test-no-assertion-rust`.",
     ),
     other_language(
+        "test-no-assertion-typescript",
+        "Applies to TypeScript files only; Rust files use `test-no-assertion-rust`.",
+    ),
+    other_language(
+        "test-no-assertion-javascript",
+        "Applies to JavaScript files only; Rust files use `test-no-assertion-rust`.",
+    ),
+    other_language(
+        "test-no-assertion-java",
+        "Applies to Java files only; Rust files use `test-no-assertion-rust`.",
+    ),
+    other_language(
         "test-no-assertion-python",
         "Applies to Python files only; Rust files use `test-no-assertion-rust`.",
     ),
