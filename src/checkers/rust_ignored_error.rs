@@ -242,11 +242,20 @@ mod tests {
         };
         let out = RustIgnoredErrorChecker.check(Path::new("tests/x.rs"), &ctx);
         assert!(out.unwrap().is_empty());
-        assert!(
-            RustIgnoredErrorChecker
-                .check(Path::new("src/x.rs"), &ctx)
-                .is_err()
+        let err = RustIgnoredErrorChecker
+            .check(Path::new("src/x.rs"), &ctx)
+            .unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "rust-ignored-error checker requires a parsed tree"
         );
+    }
+
+    #[test]
+    fn bare_unwrap_in_a_multiline_chain_is_anchored_at_the_call_start() {
+        let f = run("fn f(w: W) {\n    w\n        .flush()\n        .unwrap();\n}\n");
+        assert_eq!(f.len(), 1);
+        assert_eq!(f[0].line, 2);
     }
 
     #[test]

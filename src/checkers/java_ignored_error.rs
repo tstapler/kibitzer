@@ -286,6 +286,21 @@ mod tests {
     }
 
     #[test]
+    fn missing_tree_error_names_the_check() {
+        let ctx = CheckContext {
+            source: "",
+            tree: None,
+        };
+        let err = IgnoredErrorChecker
+            .check(Path::new("X.java"), &ctx)
+            .unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "java-ignored-error checker requires a parsed tree"
+        );
+    }
+
+    #[test]
     fn allows_empty_catch_nested_in_a_catch_body() {
         let findings = check_source(
             "class Foo { void bar() { try { a(); } catch (Throwable t) { try { report(t); } catch (Throwable t2) { } } } }",
