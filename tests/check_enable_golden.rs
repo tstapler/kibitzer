@@ -321,6 +321,23 @@ fn render() -> String {
     for (i, steps) in lang_cases.iter().enumerate() {
         sequence(&mut out, &format!("lang case {i}"), go_repo, steps);
     }
+    sequence(
+        &mut out,
+        "lang god-class without go files",
+        &[("a.rs", "fn main() {}\n")],
+        &[&["check", "enable", "god-class", "--lang", "go"]],
+    );
+    sequence(
+        &mut out,
+        "lang disable with language-specific siblings",
+        NO_FILES,
+        &[
+            &["check", "disable", "duplicate-code", "--lang", "go"],
+            &["check", "disable", "syntax-rules", "--lang", "go"],
+            &["check", "disable", "type-switch", "--lang", "go"],
+            &["check", "disable", "syntax-rules-go"],
+        ],
+    );
     out
 }
 

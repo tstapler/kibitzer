@@ -2857,7 +2857,7 @@ exit=2
 }
 ##### lang case 3
 $ kibitzer check enable god-class --lang go
-god-class: the Rust arm is on by default; this repo has .go files, so added an unscoped "checks" entry to opt the Go arm in too
+god-class: the Rust arm is on by default; --lang names the Go arm, so added an unscoped "checks" entry to opt it in whether or not the repo has .go files
 wrote <dir>/.kibitzer/inspect.json
 exit=0
 --- config
@@ -3242,5 +3242,63 @@ exit=1
   "disabled": [
     "syntax-rules-kotlin",
     "kotlin-file-size"
+  ]
+}
+##### lang god-class without go files
+$ kibitzer check enable god-class --lang go
+god-class: the Rust arm is on by default; --lang names the Go arm, so added an unscoped "checks" entry to opt it in whether or not the repo has .go files
+wrote <dir>/.kibitzer/inspect.json
+exit=0
+--- config
+{
+  "checks": [
+    {
+      "name": "god-class",
+      "architecture_checker": "god-class",
+      "severity": "advisory",
+      "triggers": [
+        "batch"
+      ]
+    }
+  ]
+}
+##### lang disable with language-specific siblings
+$ kibitzer check disable duplicate-code --lang go
+duplicate-code: one name serves every language, so it cannot be turned off for Go alone; add a scope entry such as "!**/*.go" to the check in .kibitzer/inspect.json, or run `kibitzer check disable duplicate-code` to turn it off for every language
+duplicate-code-cross-file: one name serves every language, so it cannot be turned off for Go alone; add a scope entry such as "!**/*.go" to the check in .kibitzer/inspect.json, or run `kibitzer check disable duplicate-code-cross-file` to turn it off for every language
+exit=2
+--- no config
+$ kibitzer check disable syntax-rules --lang go
+syntax-rules-go: disabled (added to "disabled")
+wrote <dir>/.kibitzer/inspect.json
+exit=0
+--- config
+{
+  "disabled": [
+    "syntax-rules-go"
+  ]
+}
+$ kibitzer check disable type-switch --lang go
+go-type-switch-density: disabled (added to "disabled")
+go-type-switch-clustering: disabled (added to "disabled")
+wrote <dir>/.kibitzer/inspect.json
+exit=0
+--- config
+{
+  "disabled": [
+    "syntax-rules-go",
+    "go-type-switch-density",
+    "go-type-switch-clustering"
+  ]
+}
+$ kibitzer check disable syntax-rules-go
+syntax-rules-go: already disabled
+exit=0
+--- config
+{
+  "disabled": [
+    "syntax-rules-go",
+    "go-type-switch-density",
+    "go-type-switch-clustering"
   ]
 }

@@ -72,6 +72,8 @@ impl Outcome {
 pub struct RepoLangs {
     pub arms: Vec<Column>,
     pub rust: bool,
+    /// The arms came from `--lang`, not from scanning the repo for files.
+    pub named: bool,
 }
 
 impl Default for RepoLangs {
@@ -80,6 +82,7 @@ impl Default for RepoLangs {
         RepoLangs {
             arms: Vec::new(),
             rust: true,
+            named: false,
         }
     }
 }
@@ -131,6 +134,7 @@ impl RepoLangs {
                 })
                 .collect(),
             rust: has_any(&["rs"]),
+            named: false,
         }
     }
 
@@ -139,6 +143,7 @@ impl RepoLangs {
         RepoLangs {
             arms: vec![column],
             rust: true,
+            named: true,
         }
     }
 }
@@ -334,10 +339,16 @@ pub fn plan_family(action: Action, key: &str, column: Column, text: Option<&str>
     let mut lines = Vec::new();
     let mut current = text.map(String::from);
     let mut exit = EXIT_OK;
+    let (mut applied, mut blocked) = (Vec::new(), Vec::new());
     for name in opt_in::cell_names(row, column) {
         let out = family_step(action, name, column, code, current.as_deref());
         lines.extend(out.lines);
         exit = exit.max(out.code);
+        if out.code != EXIT_OK {
+            blocked.push(*name);
+        } else if out.new_text.is_some() {
+            applied.push(*name);
+        }
         if let Some(t) = out.new_text {
             current = Some(t);
         }
@@ -347,13 +358,22 @@ pub fn plan_family(action: Action, key: &str, column: Column, text: Option<&str>
     }
     let changed = current.as_deref() != text;
     if changed && exit != EXIT_OK {
-        lines.push("nothing written: a check in this family was refused or unreadable".to_string());
+        lines.push(partial_refusal_line(&blocked, &applied));
     }
     Outcome {
         new_text: current.filter(|_| changed && exit == EXIT_OK),
         lines,
         code: exit,
     }
+}
+
+/// Family changes are atomic, so say which name blocked and which change was dropped.
+fn partial_refusal_line(blocked: &[&str], applied: &[&str]) -> String {
+    format!(
+        "nothing written: {} could not be applied, so the change to {} was not written either",
+        blocked.join(", "),
+        applied.join(", ")
+    )
 }
 
 fn family_step(
@@ -400,13 +420,14 @@ fn default_step(action: Action, name: &str, column: Column, text: Option<&str>) 
             );
         }
     };
-    let serves_only_column = crate::checker::lookup(name).is_some_and(|c| {
-        let own = opt_in::column_globs(&[column]);
-        c.language()
-            .is_some_and(|l| column.languages().contains(&l))
-            || (!c.file_globs().is_empty()
-                && c.file_globs().iter().all(|g| own.iter().any(|o| o == g)))
-    });
+    let serves_only_column = opt_in::listed_only_in(name, column)
+        || crate::checker::lookup(name).is_some_and(|c| {
+            let own = opt_in::column_globs(&[column]);
+            c.language()
+                .is_some_and(|l| column.languages().contains(&l))
+                || (!c.file_globs().is_empty()
+                    && c.file_globs().iter().all(|g| own.iter().any(|o| o == g)))
+        });
     if action == Action::Enable {
         let was_disabled = remove_name(&mut map, "disabled", name);
         let line = if was_disabled {
@@ -771,7 +792,12 @@ fn enable_god_class(
         };
         arr.push(serde_json::from_str(&god_class_entry(&scope)).unwrap_or(Value::Null));
         let selected = arm_names(&langs.arms);
-        lines.push(if scope.is_empty() {
+        lines.push(if scope.is_empty() && langs.named {
+            format!(
+                "{prefix}: the Rust arm is on by default; --lang names the {selected} arm, so added an unscoped \"checks\" entry to opt it in whether or not the repo has {} files",
+                arm_exts(&langs.arms)
+            )
+        } else if scope.is_empty() {
             format!(
                 "{prefix}: the Rust arm is on by default; this repo has {} files, so added an unscoped \"checks\" entry to opt the {selected} arm in too",
                 arm_exts(&langs.arms)
@@ -1368,6 +1394,7 @@ mod tests {
         RepoLangs {
             arms: if go { vec![Column::Go] } else { vec![] },
             rust,
+            named: false,
         }
     }
 
@@ -1764,5 +1791,52 @@ mod tests {
         let entry = god_class_entry(&["**/*.rs".to_string(), "**/*.go".to_string()]);
         let v: Value = serde_json::from_str(&entry).unwrap();
         assert_eq!(v["scope"], json!(["**/*.rs", "**/*.go"]));
+    }
+
+    #[test]
+    fn plan_family_should_NotClaimGoFiles_When_GodClassArmIsNamedByLang() {
+        let out = plan_family(Action::Enable, "god-class", Column::Go, None);
+        let msg = out.lines.join("\n");
+        assert!(
+            msg.contains("--lang names the Go arm") && !msg.contains("this repo has"),
+            "{msg}"
+        );
+        assert!(out.new_text.is_some());
+    }
+
+    #[test]
+    fn plan_family_should_DisableLanguageSpecificName_When_LangMatchesItsSibling() {
+        for (key, name) in [
+            ("syntax-rules", "syntax-rules-go"),
+            ("type-switch", "go-type-switch-clustering"),
+        ] {
+            let out = plan_family(Action::Disable, key, Column::Go, None);
+            assert_eq!(out.code, EXIT_OK, "{key}: {:?}", out.lines);
+            let v: Value = serde_json::from_str(text_of(&out)).unwrap();
+            assert!(v["disabled"].as_array().unwrap().contains(&json!(name)));
+        }
+    }
+
+    #[test]
+    fn plan_family_should_RefuseDuplicateCode_When_NoLanguageSpecificSiblingExists() {
+        let out = plan_family(Action::Disable, "duplicate-code", Column::Go, None);
+        assert_eq!(out.code, EXIT_REFUSED);
+        assert!(out.new_text.is_none());
+        assert!(out.lines[0].contains("one name serves every language"));
+    }
+
+    #[test]
+    fn listed_only_in_should_BeFalse_When_NameIsInSeveralColumns() {
+        assert!(opt_in::listed_only_in("syntax-rules-go", Column::Go));
+        assert!(!opt_in::listed_only_in("syntax-rules-go", Column::Python));
+        assert!(!opt_in::listed_only_in("duplicate-code", Column::Go));
+    }
+
+    #[test]
+    fn partial_refusal_line_should_NameBothHalves_When_OneNameIsRefused() {
+        assert_eq!(
+            partial_refusal_line(&["b"], &["a"]),
+            "nothing written: b could not be applied, so the change to a was not written either"
+        );
     }
 }

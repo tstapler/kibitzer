@@ -72,6 +72,23 @@ pub fn cell_names(row: &FamilyRow, column: Column) -> &'static [&'static str] {
     }
 }
 
+/// Whether `name` appears in the parity table for `column` and no other column, so it can be
+/// turned off per language even when its checker (`syntax-rules`) serves several.
+pub fn listed_only_in(name: &str, column: Column) -> bool {
+    let mut in_column = false;
+    for row in LANGUAGE_PARITY {
+        for c in Column::ALL {
+            if cell_names(row, c).contains(&name) {
+                if c != column {
+                    return false;
+                }
+                in_column = true;
+            }
+        }
+    }
+    in_column
+}
+
 /// Columns where `name` is in a family cell that the registry says is opt-in (`O`).
 pub fn opt_in_columns(name: &str, defaults: &[Check]) -> Vec<Column> {
     let mut columns = Vec::new();
