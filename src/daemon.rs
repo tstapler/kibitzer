@@ -1,3 +1,4 @@
+use std::cmp::Ordering;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
@@ -515,6 +516,20 @@ pub(crate) fn resident_report() -> Option<ResidentReport> {
     }
 }
 
+/// How the replying daemon compares with this binary.
+fn age(pong: &Response) -> Ordering {
+    let parse = |v: &str| -> Option<Vec<u64>> {
+        v.split(['.', '-'])
+            .take(3)
+            .map(|p| p.parse().ok())
+            .collect()
+    };
+    let theirs = pong.version.as_deref().and_then(parse);
+    theirs
+        .cmp(&parse(DAEMON_VERSION))
+        .then(pong.protocol.unwrap_or(0).cmp(&PROTOCOL))
+}
+
 fn arch_exchange(socket_path: &Path, req: &Request) -> Result<ArchReply, &'static str> {
     if !socket_path.exists() {
         return Err("daemon_not_running");
@@ -529,14 +544,15 @@ fn arch_exchange(socket_path: &Path, req: &Request) -> Result<ArchReply, &'stati
     match exchange(socket_path, &Request::Ping, PROBE_TIMEOUT) {
         Probe::Dead => return Err("daemon_not_running"),
         Probe::Wedged => return Err("daemon_wedged"),
-        Probe::Answered(pong)
-            if pong.version.as_deref() != Some(DAEMON_VERSION)
-                || pong.protocol.unwrap_or(0) < PROTOCOL =>
-        {
-            retire_stale_daemon(socket_path);
-            return Err("daemon_too_old");
-        }
-        Probe::Answered(_) => {}
+        // Retire only an older daemon: a long-lived MCP server must not fight a newer one.
+        Probe::Answered(pong) => match age(&pong) {
+            Ordering::Less => {
+                retire_stale_daemon(socket_path);
+                return Err("daemon_too_old");
+            }
+            Ordering::Greater => return Err("daemon_version_mismatch"),
+            Ordering::Equal => {}
+        },
     }
     match exchange(socket_path, req, CHECK_TIMEOUT) {
         Probe::Answered(response) => response.arch.map(|reply| *reply).ok_or("bad_reply"),
@@ -1211,6 +1227,53 @@ mod stale_daemon_tests {
         let report = arch_exchange(&socket, &Request::ArchStatus).unwrap();
         server.join().unwrap();
         assert!(matches!(report, ArchReply::Status { .. }));
+    }
+
+    #[test]
+    fn arch_query_should_ReachTheRegistry_When_SentOverTheSocket() {
+        let dir = temp_dir("arch-route");
+        let socket = dir.join("k.sock");
+        let listener = UnixListener::bind(&socket).unwrap();
+        std::fs::set_permissions(&socket, std::os::unix::fs::PermissionsExt::from_mode(0o600))
+            .unwrap();
+        let cache = Arc::new(Mutex::new(Cache::default()));
+        let cache_path = dir.join("cache.json");
+        let server = std::thread::spawn(move || {
+            let registry = Arc::default();
+            for _ in 0..2 {
+                let (stream, _) = listener.accept().unwrap();
+                handle_conn(stream, &cache, &cache_path, &registry).unwrap();
+            }
+        });
+        let query = serde_json::from_value(serde_json::json!({
+            "tool": "get_node", "req": {"path": "/", "node": "x"}
+        }))
+        .unwrap();
+        let request = Request::ArchQuery {
+            repo_root: dir.to_path_buf(),
+            query,
+        };
+        let reply = arch_exchange(&socket, &request).unwrap();
+        server.join().unwrap();
+        // No config in the repo, so the registry refuses: the reply came from `serve`.
+        assert!(matches!(
+            reply,
+            ArchReply::Skipped {
+                skip: crate::arch_resident::SkipReason::Disabled { .. }
+            }
+        ));
+    }
+
+    #[test]
+    fn a_newer_daemon_should_NotBeRetired() {
+        let mut pong = Response::new(true);
+        assert_eq!(age(&pong), std::cmp::Ordering::Equal);
+        pong.version = Some("999.0.0".to_string());
+        assert_eq!(age(&pong), std::cmp::Ordering::Greater);
+        pong.version = Some("0.0.1".to_string());
+        assert_eq!(age(&pong), std::cmp::Ordering::Less);
+        pong.version = None;
+        assert_eq!(age(&pong), std::cmp::Ordering::Less);
     }
 
     #[test]

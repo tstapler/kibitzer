@@ -1,7 +1,7 @@
 use crate::config::ResidentConfig;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use super::*;
 use crate::arch_model::build_model_from_files;
@@ -149,10 +149,13 @@ fn a_busy_slot_should_answer_deadline_exceeded_and_stay_usable() {
         query_deadline_ms: 5,
         ..on()
     };
-    assert_eq!(
-        ask(&registry, &repo, &config),
-        Lookup::Skipped(SkipReason::DeadlineExceeded)
-    );
+    for _ in 0..BREAKER_LIMIT + 1 {
+        assert_eq!(
+            ask(&registry, &repo, &config),
+            Lookup::Skipped(SkipReason::DeadlineExceeded),
+            "waiting on a busy slot must not open the circuit"
+        );
+    }
     drop(held);
     assert_eq!(answer(&registry, &repo), repo.full());
 }
@@ -295,10 +298,23 @@ fn a_slot_over_budget_should_be_dropped_and_not_rewarmed() {
     let repo = Repo::new();
     let registry = repo.registry();
     warm(&registry, &repo);
-    registry.enforce_budget(&repo.root, 1);
+    let slot = Arc::clone(lock(&registry.inner).slots.get(&repo.root).unwrap());
+    let budget = 16;
+    slot.budget.store(budget << 20, Ordering::SeqCst);
+    slot.bytes.store(usize::MAX, Ordering::SeqCst);
+    registry.enforce_budget(&repo.root);
+    let same = ResidentConfig {
+        resident_budget_mb: budget,
+        ..on()
+    };
     assert_eq!(
-        ask(&registry, &repo, &on()),
+        ask(&registry, &repo, &same),
         Lookup::Skipped(SkipReason::OverBudget)
+    );
+    assert_eq!(
+        warm(&registry, &repo),
+        repo.full(),
+        "a raised budget retries"
     );
 }
 
@@ -307,9 +323,9 @@ fn idle_slots_should_be_evicted() {
     let repo = Repo::new();
     let registry = repo.registry();
     warm(&registry, &repo);
-    registry.evict_idle(Duration::from_secs(3600));
+    registry.evict_idle(Instant::now());
     assert_eq!(registry.report().slots.len(), 1);
-    registry.evict_idle(Duration::ZERO);
+    registry.evict_idle(Instant::now() + Duration::from_secs(3600));
     assert!(registry.report().slots.is_empty());
 }
 
@@ -356,4 +372,58 @@ fn a_thousand_apply_revert_cycles_should_keep_the_size_flat() {
         }
     }
     assert_eq!(tree.state.approx_bytes(), before);
+}
+
+/// Sets a file's mtime well outside the racy window.
+fn age(path: &Path) {
+    let old = SystemTime::now() - Duration::from_secs(3600);
+    std::fs::File::options()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_modified(old)
+        .unwrap();
+}
+
+#[test]
+fn a_same_length_rewrite_of_an_old_file_should_be_applied_in_place() {
+    let repo = Repo::new();
+    let path = repo.root.join("a/a.go");
+    for file in ["go.mod", "a/a.go", "b/b.go"] {
+        age(&repo.root.join(file));
+    }
+    let mut tree = Worktree::build(&repo.root).unwrap();
+    assert_eq!(tree.sweep(1.0).unwrap(), Swept { changed: 0 });
+    // Same length and same mtime: only the change time gives it away.
+    repo.write("a/a.go", "package a\n\nfunc Ran() {}\n");
+    age(&path);
+    assert_eq!(tree.sweep(1.0).unwrap(), Swept { changed: 1 });
+    assert_eq!(*tree.state.model(true), repo.full());
+}
+
+#[test]
+fn a_query_after_an_edit_should_run_the_oracle() {
+    let repo = Repo::new();
+    let registry = repo.registry();
+    warm(&registry, &repo);
+    repo.write("c/c.go", "package c\n\nfunc C() {}\n");
+    answer(&registry, &repo);
+    let give_up = Instant::now() + Duration::from_secs(20);
+    while registry.report().oracle_runs == 0 {
+        assert!(Instant::now() < give_up, "the oracle never ran");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(registry.report().oracle_divergences, 0);
+}
+
+#[test]
+fn a_bulk_change_should_rebuild_in_the_background() {
+    let repo = Repo::new();
+    let registry = repo.registry();
+    warm(&registry, &repo);
+    for i in 0..BULK_MIN_FILES + 1 {
+        repo.write(&format!("bulk/f{i}.go"), "package bulk\n");
+    }
+    assert_eq!(ask(&registry, &repo, &on()), Lookup::NoAnswerYet);
+    assert_eq!(warm(&registry, &repo), repo.full());
 }

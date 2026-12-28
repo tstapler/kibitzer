@@ -294,8 +294,8 @@ way, so the tool output does not depend on the setting. Nothing on the hook path
 | Key | Default | Meaning |
 |---|---|---|
 | `incremental` | `false` | Opt in. |
-| `resident_budget_mb` | 2048 | Heap budget across resident models. |
-| `resident_idle_minutes` | 30 | An unused model is dropped after this. |
+| `resident_budget_mb` | 2048 | A repo's own model may not exceed it; all models together may not exceed the largest value among loaded repos. Capped at 8192. |
+| `resident_idle_minutes` | 30 | An unused model is dropped after this (1 to 1440). |
 | `query_deadline_ms` | 500 | Wait for a busy model before falling back. |
 | `warmup_concurrency` | 1 | Warm-ups at once. |
 | `oracle_shadow_updates` | 50 | Each of a model's first N updates is compared with a full build. |
@@ -310,13 +310,14 @@ way, so the tool output does not depend on the setting. Nothing on the hook path
 |---|---|---|
 | `daemon_not_running`, `no_answer_yet` | Daemon or model still starting | Nothing |
 | `warmup_busy` | Another repo is warming | Nothing |
-| `deadline_exceeded` | The model was busy longer than `query_deadline_ms` | Raise the key if frequent; 3 in 10 minutes disables the repo |
+| `deadline_exceeded` | The model was busy longer than `query_deadline_ms` | Raise the key if frequent |
 | `too_large`, `over_budget` | Estimated or actual size exceeds the budget | Raise `resident_budget_mb`, or turn the model off |
 | `overlay_covered` | The repo configures a SCIP index, which the resident path does not apply | Nothing |
-| `disabled` | An oracle divergence, or repeated panics and timeouts | `kibitzer status --reset`; report a divergence as a bug |
+| `disabled` | An oracle divergence, or 3 panics in 10 minutes | `kibitzer status --reset`; report a divergence as a bug |
 | `untrusted`, `untrusted_socket` | Repo root or daemon socket is not owned privately by you | Fix ownership |
-| `daemon_too_old` | A daemon from another version was retired | Nothing |
-| `daemon_wedged`, `bad_reply`, `build_failed`, `panicked` | The daemon failed | Check the daemon log |
+| `daemon_too_old` | An older daemon was retired | Nothing |
+| `daemon_version_mismatch` | The daemon is newer than this MCP server | Restart the MCP server |
+| `daemon_wedged`, `bad_reply`, `build_failed`, `panicked` | The daemon failed | Report it; the daemon discards its own output |
 
 ### How it differs from the plan
 
@@ -332,6 +333,9 @@ way, so the tool output does not depend on the setting. Nothing on the hook path
   is compared when updates arrive faster than full builds finish.
 - Added beyond the plan, for the first consumer (MCP queries): the daemon query request, the
   MCP fallback, and the query counter in `kibitzer status`.
+- Known gaps: a file skipped for the Rust time cap stays skipped until it changes (the oracle
+  can then report a divergence); two file names that differ only in non-UTF-8 bytes share one
+  entry.
 - Not built: Task 2.1.1e (`--hook-path` replay), Epics 5 and 6.
 
 ### Proposed adoption target (PROPOSED, for the owner to accept or change)
@@ -381,7 +385,8 @@ Wall-time ratios, one run each: 0.66, 1.06, 0.97, 1.03, 1.03.
 ### Resident memory
 
 Daemon RSS was 77 MB (peak 84) on ripgrep and 516 MB (peak 552) on stapler-squad; a longer
-stapler-squad run was read at 759 MB peak. That is up to 44 bytes per byte of source, so the
+stapler-squad run was read at 759 MB peak. Peak RSS was 28 to 44 bytes per byte of source
+(the higher figure on the small repo, where the daemon's own baseline weighs most), so the
 pre-build estimate is 40 (`EST_BYTES_PER_SOURCE_BYTE`): with the 2048 MB default, repos over
 about 51 MB of source answer `too_large`. The in-memory item count read about 4 times under RSS,
 and is scaled by 4. Both factors rest on these two repos only (INFERRED beyond them).

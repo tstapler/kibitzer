@@ -370,3 +370,25 @@ fn replay_history() {
         nearest_rank(&full_ms, 95),
     );
 }
+
+#[test]
+fn a_body_edit_should_be_applied_without_a_rebuild() {
+    for dialect in [Dialect::Go, Dialect::Ts, Dialect::Rust] {
+        let ws = Workspace::from_fixture(dialect);
+        let paths = ws.paths();
+        let mut state = load(ws.root(), &paths);
+        let path = paths
+            .iter()
+            .find(|p| p.extension().is_some_and(|e| e != "mod" && e != "toml"))
+            .unwrap();
+        let mut source = std::fs::read_to_string(path).unwrap();
+        source.push_str("\n// edited\n");
+        assert!(matches!(
+            state.apply_file_change(path, FileChange::Upserted(source)),
+            ApplyOutcome::Applied { .. }
+        ));
+        let mut tree = Worktree::build(ws.root()).unwrap();
+        std::fs::write(path, "\n").unwrap();
+        assert_eq!(tree.sweep(1.0).unwrap().changed, 1, "{dialect:?}");
+    }
+}

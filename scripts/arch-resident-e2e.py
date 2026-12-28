@@ -57,6 +57,15 @@ class Mcp:
         self.proc.wait()
 
 
+def addition(rel, round_no):
+    """A new function at the end of the file; a comment where that would not parse."""
+    name = f"arch_e2e_{round_no}"
+    templates = {".go": f"func {name}() {{}}", ".rs": f"fn {name}() {{}}",
+                 ".ts": f"function {name}() {{}}", ".js": f"function {name}() {{}}",
+                 ".py": f"def {name}():\n    pass"}
+    return f"\n{templates.get(Path(rel).suffix, f'// {name}')}\n"
+
+
 def git(cwd, *args):
     return subprocess.run(["git", "-C", str(cwd), *args], check=True,
                           capture_output=True, text=True).stdout
@@ -149,12 +158,15 @@ def main():
         for round_no in range(rounds + 1):
             if round_no:
                 rel = files[(round_no * 7919) % len(files)]
-                comment = "#" if rel.endswith(".py") else "//"
                 for copy in (on, off):
                     with open(copy / rel, "a") as handle:
-                        handle.write(f"\n{comment} arch-e2e edit {round_no}\n")
-            for index, ((tool, args_on), (_, args_off)) in enumerate(
-                    zip(queries(on), queries(off))):
+                        handle.write(addition(rel, round_no))
+            asked_on, asked_off = queries(on), queries(off)
+            if round_no:
+                # The edited file's own symbols: a model that missed the edit differs here.
+                asked_on.append(("get_impact", {"path": str(on), "file": rel}))
+                asked_off.append(("get_impact", {"path": str(off), "file": rel}))
+            for index, ((tool, args_on), (_, args_off)) in enumerate(zip(asked_on, asked_off)):
                 resident, resident_ms = servers["on"].tool(tool, args_on)
                 reason = outcome()
                 batch, batch_ms = servers["off"].tool(tool, args_off)

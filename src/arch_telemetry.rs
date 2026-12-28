@@ -95,6 +95,9 @@ impl Markers {
         if is_symlink(&self.path) {
             return;
         }
+        // Serialized and renamed into place, so no reader sees a truncated file.
+        static WRITE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _writing = WRITE.lock().unwrap_or_else(|e| e.into_inner());
         let mut markers = self.all();
         markers.insert(
             repo_root.to_path_buf(),
@@ -108,15 +111,20 @@ impl Markers {
         if let Some(dir) = self.path.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
+        let tmp = self
+            .path
+            .with_extension(format!("tmp{}", std::process::id()));
         let file = std::fs::OpenOptions::new()
             .create(true)
             .write(true)
             .truncate(true)
             .mode(0o600)
             .custom_flags(libc::O_NOFOLLOW)
-            .open(&self.path);
-        if let (Ok(mut file), Ok(json)) = (file, serde_json::to_string(&markers)) {
-            let _ = file.write_all(json.as_bytes());
+            .open(&tmp);
+        if let (Ok(mut file), Ok(json)) = (file, serde_json::to_string(&markers))
+            && file.write_all(json.as_bytes()).is_ok()
+        {
+            let _ = std::fs::rename(&tmp, &self.path);
         }
     }
 

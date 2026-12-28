@@ -86,8 +86,8 @@ pub(crate) struct Limits {
 impl Limits {
     pub(crate) fn from_config(config: &ResidentConfig) -> Self {
         Self {
-            budget_bytes: config.resident_budget_mb.saturating_mul(1 << 20),
-            idle: Duration::from_secs(config.resident_idle_minutes.saturating_mul(60)),
+            budget_bytes: config.resident_budget_mb.min(MAX_BUDGET_MB) << 20,
+            idle: Duration::from_secs(config.resident_idle_minutes.clamp(1, 1440) * 60),
             deadline: Duration::from_millis(config.query_deadline_ms),
             warmup_concurrency: config.warmup_concurrency,
             sample_every: config.oracle_sample_every,
@@ -103,6 +103,8 @@ const EST_BYTES_PER_SOURCE_BYTE: usize = 40;
 /// Below this many changed files a sweep always applies them one by one.
 const BULK_MIN_FILES: usize = 50;
 const MAX_SLOTS: usize = 8;
+/// The most a repo's own config can ask for.
+const MAX_BUDGET_MB: usize = 8192;
 const BREAKER_LIMIT: usize = 3;
 const BREAKER_WINDOW: Duration = Duration::from_secs(600);
 /// A file modified this recently may change again within the same timestamp tick.
@@ -152,18 +154,21 @@ fn tracked(stamp: Stamp, bytes: Option<&[u8]>) -> Tracked {
     }
 }
 
-/// The content of every file a model was assembled from.
-pub(crate) type Snapshot = BTreeMap<PathBuf, Option<ContentHash>>;
+/// What a model was assembled from.
+pub(crate) struct Snapshot {
+    files: BTreeMap<PathBuf, Option<ContentHash>>,
+    manifests: BTreeMap<PathBuf, Stamp>,
+}
 
 /// Whether the worktree still holds exactly `snapshot`.
 fn worktree_matches(files: &[PathBuf], snapshot: &Snapshot) -> bool {
-    files.len() == snapshot.len()
+    files.len() == snapshot.files.len()
         && files.iter().all(|file| {
             let hash = std::fs::read(file)
                 .ok()
                 .filter(|bytes| std::str::from_utf8(bytes).is_ok())
                 .map(|bytes| content_hash(&bytes));
-            snapshot.get(file) == Some(&hash)
+            snapshot.files.get(file) == Some(&hash)
         })
 }
 
@@ -211,6 +216,14 @@ fn source_bytes(files: &[PathBuf]) -> usize {
         .filter_map(|f| std::fs::metadata(f).ok())
         .map(|m| usize::try_from(m.len()).unwrap_or(usize::MAX))
         .sum()
+}
+
+fn total_bytes(files: &[PathBuf]) -> usize {
+    files
+        .iter()
+        .filter_map(|f| std::fs::metadata(f).ok())
+        .map(|m| usize::try_from(m.len()).unwrap_or(usize::MAX))
+        .fold(0, usize::saturating_add)
 }
 
 /// One repo's state plus what the sweep compares the worktree against.
@@ -265,10 +278,11 @@ impl Worktree {
     }
 
     pub(crate) fn snapshot(&self) -> Snapshot {
-        self.stamps
-            .iter()
-            .map(|(path, t)| (path.clone(), t.hash))
-            .collect()
+        let files = self.stamps.iter();
+        Snapshot {
+            files: files.map(|(path, t)| (path.clone(), t.hash)).collect(),
+            manifests: self.manifests.clone(),
+        }
     }
 
     /// Brings the state up to date with the worktree: stat every walked file, re-read the ones
@@ -362,14 +376,16 @@ struct Slot {
     cell: Mutex<Cell>,
     bytes: AtomicUsize,
     last_used: Mutex<Instant>,
+    budget: AtomicUsize,
+    idle: Mutex<Duration>,
 }
 
 #[derive(Default)]
 struct Inner {
     slots: HashMap<PathBuf, Arc<Slot>>,
-    over_budget: HashSet<PathBuf>,
+    /// The budget each repo's model did not fit.
+    over_budget: HashMap<PathBuf, usize>,
     strikes: HashMap<PathBuf, VecDeque<Instant>>,
-    last_idle: Duration,
 }
 
 /// Counters the daemon reports to `kibitzer status`.
@@ -467,23 +483,25 @@ impl ArchRegistry {
             return Lookup::Skipped(SkipReason::OverlayCovered);
         }
         let limits = Limits::from_config(config);
-        self.start_janitor(limits.idle);
+        self.start_janitor();
         let slot = match self.slot_or_warm(repo_root, limits) {
             Ok(slot) => slot,
             Err(early) => return early,
         };
         let deadline = Instant::now() + limits.deadline;
+        // Contention is not a fault: it never counts toward the circuit breaker.
         let Some(mut cell) = lock_by(&slot.cell, deadline) else {
-            self.strike(repo_root);
             return Lookup::Skipped(SkipReason::DeadlineExceeded);
         };
         *lock(&slot.last_used) = Instant::now();
+        *lock(&slot.idle) = limits.idle;
+        slot.budget.store(limits.budget_bytes, Ordering::SeqCst);
         let resident = match &mut *cell {
             Cell::Warming => return Lookup::NoAnswerYet,
             Cell::Failed(error) => {
                 let error = error.clone();
                 drop(cell);
-                lock(&self.inner).slots.remove(repo_root);
+                self.remove_slot(repo_root, &slot);
                 return Lookup::Skipped(SkipReason::BuildFailed { error });
             }
             Cell::Ready(resident) => resident,
@@ -509,7 +527,7 @@ impl ArchRegistry {
                     }
                 }
                 drop(cell);
-                self.enforce_budget(repo_root, limits.budget_bytes);
+                self.enforce_budget(repo_root);
                 Lookup::Answer(answer)
             }
             Ok(Err(SweepError::Rebuild(reason))) => {
@@ -517,19 +535,21 @@ impl ArchRegistry {
                     "[kibitzer] arch: rebuilding {}: {reason:?}",
                     repo_root.display()
                 );
-                *cell = Cell::Warming;
                 drop(cell);
-                self.start_warmup(repo_root, Arc::clone(&slot));
-                Lookup::NoAnswerYet
+                self.remove_slot(repo_root, &slot);
+                match self.slot_or_warm(repo_root, limits) {
+                    Ok(_) => Lookup::NoAnswerYet,
+                    Err(early) => early,
+                }
             }
             Ok(Err(SweepError::Io(error))) => {
                 drop(cell);
-                lock(&self.inner).slots.remove(repo_root);
+                self.remove_slot(repo_root, &slot);
                 Lookup::Skipped(SkipReason::BuildFailed { error })
             }
             Err(_) => {
                 drop(cell);
-                lock(&self.inner).slots.remove(repo_root);
+                self.remove_slot(repo_root, &slot);
                 eprintln!(
                     "[kibitzer] arch: update panicked, dropped {}",
                     repo_root.display()
@@ -551,7 +571,8 @@ impl ArchRegistry {
             if let Some(slot) = inner.slots.get(repo_root) {
                 return Ok(Arc::clone(slot));
             }
-            if inner.over_budget.contains(repo_root) {
+            let rejected = inner.over_budget.get(repo_root);
+            if rejected.is_some_and(|budget| limits.budget_bytes <= *budget) {
                 return Err(Lookup::Skipped(SkipReason::OverBudget));
             }
         }
@@ -564,7 +585,10 @@ impl ArchRegistry {
                 });
             }
         };
-        let estimate = source_bytes(&files).saturating_mul(EST_BYTES_PER_SOURCE_BYTE);
+        // The build reads every walked file, so unparsed ones count too.
+        let estimate = source_bytes(&files)
+            .saturating_mul(EST_BYTES_PER_SOURCE_BYTE)
+            .max(total_bytes(&files));
         if estimate > limits.budget_bytes {
             return skip(SkipReason::TooLarge {
                 files: files.len(),
@@ -586,6 +610,8 @@ impl ArchRegistry {
                 cell: Mutex::new(Cell::Warming),
                 bytes: AtomicUsize::new(0),
                 last_used: Mutex::new(Instant::now()),
+                budget: AtomicUsize::new(limits.budget_bytes),
+                idle: Mutex::new(limits.idle),
             });
             inner
                 .slots
@@ -626,6 +652,8 @@ impl ArchRegistry {
                 };
                 *lock(&slot.cell) = next;
                 registry.warming.fetch_sub(1, Ordering::SeqCst);
+                // Not only after an answer: a model nobody asks for again still counts.
+                registry.enforce_budget(&root);
             });
         if spawned.is_err() {
             self.warming.fetch_sub(1, Ordering::SeqCst);
@@ -633,7 +661,7 @@ impl ArchRegistry {
         }
     }
 
-    /// Records a panic or deadline miss; three within ten minutes disable the repo.
+    /// Records a panic; three within ten minutes disable the repo.
     fn strike(&self, repo_root: &Path) {
         let open = {
             let mut inner = lock(&self.inner);
@@ -659,36 +687,48 @@ impl ArchRegistry {
         }
     }
 
-    fn enforce_budget(&self, current: &Path, budget: usize) {
+    fn remove_slot(&self, repo_root: &Path, slot: &Arc<Slot>) {
+        let mut inner = lock(&self.inner);
+        if inner
+            .slots
+            .get(repo_root)
+            .is_some_and(|s| Arc::ptr_eq(s, slot))
+        {
+            inner.slots.remove(repo_root);
+        }
+    }
+
+    /// Drops `current` if it exceeds its own budget, then the least recently used others while
+    /// the total exceeds the largest budget any slot asked for.
+    fn enforce_budget(&self, current: &Path) {
         let mut inner = lock(&self.inner);
         let size = |s: &Arc<Slot>| s.bytes.load(Ordering::SeqCst);
-        if inner.slots.get(current).is_some_and(|s| size(s) > budget) {
+        let budget_of = |s: &Arc<Slot>| s.budget.load(Ordering::SeqCst);
+        let Some(slot) = inner.slots.get(current) else {
+            return;
+        };
+        let budget = budget_of(slot);
+        if size(slot) > budget {
             inner.slots.remove(current);
-            inner.over_budget.insert(current.to_path_buf());
-            eprintln!(
-                "[kibitzer] architecture model skipped for {}: over budget ({} MB budget); raise \
-                 architecture.resident_budget_mb or set architecture.incremental=false",
-                current.display(),
-                budget >> 20
-            );
+            inner.over_budget.insert(current.to_path_buf(), budget);
             return;
         }
-        while inner.slots.values().map(size).sum::<usize>() > budget {
+        let total = inner.slots.values().map(budget_of).max().unwrap_or(budget);
+        while inner.slots.values().map(size).sum::<usize>() > total {
             if !evict_oldest(&mut inner, current) {
                 break;
             }
         }
     }
 
-    /// Drops slots unused for `idle`.
-    pub(crate) fn evict_idle(&self, idle: Duration) {
-        lock(&self.inner)
-            .slots
-            .retain(|_, slot| lock(&slot.last_used).elapsed() < idle);
+    /// Drops slots unused for their repo's idle time.
+    pub(crate) fn evict_idle(&self, now: Instant) {
+        lock(&self.inner).slots.retain(|_, slot| {
+            now.saturating_duration_since(*lock(&slot.last_used)) < *lock(&slot.idle)
+        });
     }
 
-    fn start_janitor(self: &Arc<Self>, idle: Duration) {
-        lock(&self.inner).last_idle = idle;
+    fn start_janitor(self: &Arc<Self>) {
         if self.janitor.swap(true, Ordering::SeqCst) {
             return;
         }
@@ -699,8 +739,7 @@ impl ArchRegistry {
                 let Some(registry) = registry.upgrade() else {
                     break;
                 };
-                let idle = lock(&registry.inner).last_idle;
-                registry.evict_idle(idle);
+                registry.evict_idle(Instant::now());
             }
         });
     }
@@ -723,7 +762,12 @@ impl ArchRegistry {
             .stack_size(8 << 20)
             .spawn(move || {
                 let (model, snapshot) = &served;
-                registry.compare_with_full_build(&root, include_private, model, snapshot);
+                let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    registry.compare_with_full_build(&root, include_private, model, snapshot);
+                }));
+                if ran.is_err() {
+                    eprintln!("[kibitzer] arch: oracle panicked on {}", root.display());
+                }
                 registry.oracle_busy.store(false, Ordering::SeqCst);
             });
         if spawned.is_err() {
@@ -744,7 +788,10 @@ impl ArchRegistry {
             return;
         };
         // Checked after the build: a write at any time since the model was served shows here.
-        if !walk(repo_root).is_ok_and(|after| worktree_matches(&after, snapshot)) {
+        if !walk(repo_root).is_ok_and(|after| {
+            manifest_stamps(repo_root, &after) == snapshot.manifests
+                && worktree_matches(&after, snapshot)
+        }) {
             return;
         }
         self.oracle_runs.fetch_add(1, Ordering::SeqCst);
@@ -826,7 +873,7 @@ fn evict_oldest(inner: &mut Inner, keep: &Path) -> bool {
     let oldest = inner
         .slots
         .iter()
-        .filter(|(repo, _)| repo.as_path() != keep)
+        .filter(|(repo, slot)| repo.as_path() != keep && slot.bytes.load(Ordering::SeqCst) > 0)
         .min_by_key(|(_, slot)| *lock(&slot.last_used))
         .map(|(repo, _)| repo.clone());
     oldest.is_some_and(|repo| inner.slots.remove(&repo).is_some())
