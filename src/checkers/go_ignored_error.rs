@@ -1,9 +1,10 @@
 use std::path::Path;
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use tree_sitter::{Node, Tree};
 
 use crate::checker::{CheckContext, Checker, Finding, Language};
+use crate::error_idiom::{self, ErrorIdiom, Site};
 use crate::go_call_resolution::{self, GoModule};
 use crate::node_kind::GoKind;
 
@@ -41,19 +42,26 @@ impl Checker for IgnoredErrorChecker {
     }
 
     fn check(&self, file: &Path, ctx: &CheckContext) -> Result<Vec<Finding>> {
-        let tree = ctx
-            .tree
-            .context("go-ignored-error checker requires a parsed tree")?;
+        error_idiom::scan(self, file, ctx)
+    }
+}
+
+impl ErrorIdiom for IgnoredErrorChecker {
+    fn name(&self) -> &'static str {
+        "go-ignored-error"
+    }
+
+    fn recognize(&self, file: &Path, tree: &Tree, source: &str) -> Vec<Site> {
         let module = resolve_module(file);
-        let mut findings = Vec::new();
+        let mut sites = Vec::new();
         walk(
             tree.root_node(),
             tree,
-            ctx.source.as_bytes(),
+            source.as_bytes(),
             module.as_ref(),
-            &mut findings,
+            &mut sites,
         );
-        Ok(findings)
+        sites
     }
 }
 
@@ -115,7 +123,7 @@ fn walk(
     tree: &Tree,
     src: &[u8],
     module: Option<&ResolvedModule>,
-    findings: &mut Vec<Finding>,
+    sites: &mut Vec<Site>,
 ) {
     if GoKind::of(node) == GoKind::ShortVarDeclaration
         && let Some(call) = go_call_resolution::single_rhs_call_expression(node)
@@ -131,18 +139,17 @@ fn walk(
             && last.utf8_text(src) == Ok("_")
             && !safe_to_suppress(call, tree, src, module)
         {
-            findings.push(Finding {
-                line: node.start_position().row + 1,
-                message: "discards the last return value via `_` — by convention that's \
-                          the error; if `f()` can fail, handle or explicitly justify \
-                          ignoring it"
-                    .to_string(),
-            });
+            sites.push(Site::at(
+                node,
+                "discards the last return value via `_` — by convention that's \
+                 the error; if `f()` can fail, handle or explicitly justify \
+                 ignoring it",
+            ));
         }
     }
     let mut cursor = node.walk();
     for child in node.children(&mut cursor) {
-        walk(child, tree, src, module, findings);
+        walk(child, tree, src, module, sites);
     }
 }
 

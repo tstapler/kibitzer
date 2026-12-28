@@ -29,6 +29,7 @@ mod dedup;
 mod edge_index;
 mod encapsulate_variable;
 mod encapsulate_variable_rust;
+mod error_idiom;
 mod explain;
 mod extract_class;
 mod extract_superclass;
