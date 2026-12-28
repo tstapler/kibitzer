@@ -3,57 +3,48 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use tree_sitter::Node;
 
-use crate::checker::{CheckContext, Checker, Finding, Language};
+use crate::checker::{CheckContext, Finding, Language};
 use crate::node_kind::GoKind;
+
+use super::primitive_obsession_core::{PrimitiveSpec, primitive_checker};
 
 /// Go's built-in primitive types worth flagging when two or more parameters share one.
 /// Deliberately wider than the old ast-grep rule (which only covered
 /// string/int/int32/int64/float32/float64/bool) — see
 /// .claude/rules/primitive-obsession-checklist.md for the newtype/value-object fix.
-const PRIMITIVE_TYPES: &[&str] = &[
-    "string", "int", "int8", "int16", "int32", "int64", "uint", "uint8", "uint16", "uint32",
-    "uint64", "float32", "float64", "bool", "byte", "rune",
-];
+const SPEC: PrimitiveSpec = PrimitiveSpec {
+    group_kind: "parameter_list",
+    member_kind: "parameter_declaration",
+    primitive_types: &[
+        "string", "int", "int8", "int16", "int32", "int64", "uint", "uint8", "uint16", "uint32",
+        "uint64", "float32", "float64", "bool", "byte", "rune",
+    ],
+};
+
+primitive_checker!(
+    PrimitiveObsessionChecker,
+    "primitive-obsession",
+    Language::Go,
+    &["**/*.go"],
+    "flags Go parameters that pile up the same primitive type",
+    check_file
+);
 
 /// Flags Go parameters that pile up the same primitive type (see
 /// .claude/rules/primitive-obsession-checklist.md).
-pub struct PrimitiveObsessionChecker;
-
-impl Checker for PrimitiveObsessionChecker {
-    fn name(&self) -> &str {
-        "primitive-obsession"
+fn check_file(file: &Path, ctx: &CheckContext) -> Result<Vec<Finding>> {
+    if file
+        .file_name()
+        .is_some_and(|n| n.to_string_lossy().ends_with("_test.go"))
+    {
+        return Ok(Vec::new());
     }
-
-    fn description(&self) -> &str {
-        "flags Go parameters that pile up the same primitive type"
-    }
-
-    fn language(&self) -> Option<Language> {
-        Some(Language::Go)
-    }
-
-    fn file_globs(&self) -> &[&str] {
-        &["**/*.go"]
-    }
-
-    fn check(&self, file: &Path, ctx: &CheckContext) -> Result<Vec<Finding>> {
-        if file
-            .file_name()
-            .is_some_and(|n| n.to_string_lossy().ends_with("_test.go"))
-        {
-            return Ok(Vec::new());
-        }
-        let tree = ctx
-            .tree
-            .context("primitive-obsession checker requires a parsed tree")?;
-        let mut findings = Vec::new();
-        walk(tree.root_node(), ctx.source.as_bytes(), &mut findings);
-        Ok(findings)
-    }
-}
-
-inventory::submit! {
-    crate::checker::CheckerFactory(|| vec![Box::new(PrimitiveObsessionChecker)])
+    let tree = ctx
+        .tree
+        .context("primitive-obsession checker requires a parsed tree")?;
+    let mut findings = Vec::new();
+    walk(tree.root_node(), ctx.source.as_bytes(), &mut findings);
+    Ok(findings)
 }
 
 /// Detects two shapes of same-typed-parameter piles in Go function signatures:
@@ -120,7 +111,7 @@ fn is_stdlib_callback_param_list(param_list: Node, src: &[u8]) -> bool {
 
 fn walk(node: Node, src: &[u8], findings: &mut Vec<Finding>) {
     crate::tree_walk::walk_preorder(node, &mut |n| {
-        if GoKind::of(n) == GoKind::ParameterList && !is_named_return_list(n) {
+        if n.kind() == SPEC.group_kind && !is_named_return_list(n) {
             check_parameter_list(n, src, findings);
         }
         true
@@ -162,7 +153,7 @@ fn check_parameter_list<'a>(list: Node<'a>, src: &'a [u8], findings: &mut Vec<Fi
     let mut cursor = list.walk();
     let params: Vec<Param<'a>> = list
         .children(&mut cursor)
-        .filter(|n| GoKind::of(*n) == GoKind::ParameterDeclaration)
+        .filter(|n| n.kind() == SPEC.member_kind)
         .map(|decl| describe_param(decl, src))
         .collect();
 
@@ -224,8 +215,7 @@ fn describe_param<'a>(decl: Node<'a>, src: &'a [u8]) -> Param<'a> {
 
     let primitive_type = decl.child_by_field_name("type").and_then(|ty| {
         if GoKind::of(ty) == GoKind::TypeIdentifier {
-            let text = ty.utf8_text(src).unwrap_or("");
-            PRIMITIVE_TYPES.iter().find(|&&p| p == text).copied()
+            SPEC.primitive(ty.utf8_text(src).unwrap_or(""))
         } else {
             None
         }
