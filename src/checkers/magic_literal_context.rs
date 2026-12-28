@@ -246,10 +246,13 @@ mod tests {
 
     #[test]
     fn numerics_should_KeepTestThreshold_When_InTestFile() {
-        let src = repeated(Language::Go, "86400", 12);
-        assert_eq!(count(Language::Go, "a_test.go", &src), 1);
-        let few = repeated(Language::Go, "86400", 9);
-        assert_eq!(count(Language::Go, "a_test.go", &few), 0);
+        let src = repeated(Language::Java, "86400", 12);
+        assert_eq!(count(Language::Java, "ATest.java", &src), 1);
+        let few = repeated(Language::Java, "86400", 9);
+        assert_eq!(count(Language::Java, "ATest.java", &few), 0);
+        // Go test numbers are fixtures and never flagged (`go_precision`).
+        let go = repeated(Language::Go, "86400", 12);
+        assert_eq!(count(Language::Go, "a_test.go", &go), 0);
     }
 
     #[test]

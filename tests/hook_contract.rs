@@ -488,7 +488,7 @@ fn blocking_exit_also_prints_ignore_syntax_repair_from_inline_ignore_result() {
     assert!(stderr.contains("kibitzer:ignore"), "stderr: {stderr}");
 }
 
-const FLAG_FUNC: &str = "func f(b bool) {\n\tif b {\n\t\tprintln(\"x\")\n\t}\n}\n";
+const FLAG_FUNC: &str = "func f(b bool) {\n\tif b {\n\t\tprintln(\"x\", b)\n\t}\n}\n";
 
 #[test]
 #[allow(non_snake_case)]

@@ -7,9 +7,9 @@ use crate::inline_ignores::{RuleId, SuppressionCounts};
 use std::sync::Arc;
 
 const IGNORE: &str = "// kibitzer:ignore flag-argument -- legacy api pinned\n";
-const FUNC_F: &str = "func f(b bool) {\n\tif b {\n\t\tprintln(\"x\")\n\t}\n}\n";
-const FUNC_G: &str = "func g(c bool) {\n\tif c {\n\t\tprintln(\"y\")\n\t}\n}\n";
-const FUNC_H: &str = "func h(d bool) {\n\tif d {\n\t\tprintln(\"z\")\n\t}\n}\n";
+const FUNC_F: &str = "func f(b bool) {\n\tif b {\n\t\tprintln(\"x\", b)\n\t}\n}\n";
+const FUNC_G: &str = "func g(c bool) {\n\tif c {\n\t\tprintln(\"y\", c)\n\t}\n}\n";
+const FUNC_H: &str = "func h(d bool) {\n\tif d {\n\t\tprintln(\"z\", d)\n\t}\n}\n";
 
 /// Two flag-argument findings, at the `func` lines of `f` and `g`.
 fn go_source(f_prefix: &str, g_prefix: &str) -> String {
