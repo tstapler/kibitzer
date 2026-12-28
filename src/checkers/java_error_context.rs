@@ -252,6 +252,16 @@ mod tests {
     }
 
     #[test]
+    fn anchors_the_finding_on_the_catch_keyword_not_its_body() {
+        let src = format!(
+            "class Foo {{\n{WRAPPING_CONVENTION}\nvoid g() {{\n try {{ doThing(); }}\n catch (IOException e)\n {{ throw e; }}\n}}\n}}"
+        );
+        let findings = check_source(&src).unwrap();
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].line, 5);
+    }
+
+    #[test]
     fn a_wrapping_throw_with_a_different_catch_variable_name_counts() {
         let src = "class Foo { void f() { try { a(); } catch (IOException cause) { throw new RuntimeException(\"read failed\", cause); } } void g() { try { a(); } catch (IOException e) { throw e; } } }";
         assert_eq!(check_source(src).unwrap().len(), 1);

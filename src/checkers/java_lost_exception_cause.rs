@@ -557,6 +557,16 @@ mod tests {
     }
 
     #[test]
+    fn reports_the_throw_statement_line() {
+        let findings = check_source(
+            "class Foo {\n void bar() {\n  try { a(); } catch (IOException e) {\n   throw new RuntimeException(\"boom\");\n  }\n }\n}",
+        )
+        .unwrap();
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].line, 4);
+    }
+
+    #[test]
     fn flags_message_only_wrap_with_no_reference_to_caught_exception() {
         let findings = check_source(
             "class Foo { void bar() { try { a(); } catch (IOException e) { throw new RuntimeException(\"boom\"); } } }",

@@ -506,6 +506,26 @@ mod tests {
         assert_eq!(f[0].line, 3);
     }
 
+    #[test]
+    fn skips_files_under_test_paths() {
+        let src = "fn f() -> anyhow::Result<()> { std::fs::read(\"x\")?; Ok(()) }";
+        let tree = crate::checker::GrammarCache::new()
+            .parse(Language::Rust, src)
+            .unwrap();
+        let ctx = CheckContext {
+            source: src,
+            tree: Some(&tree),
+        };
+        let at = |p: &str| {
+            RustErrorContextChecker
+                .check(Path::new(p), &ctx)
+                .unwrap()
+                .len()
+        };
+        assert_eq!(at("src/lib.rs"), 1);
+        assert_eq!(at("tests/it.rs"), 0);
+    }
+
     /// Each suppressor must beat a `std::fs::read("x")?` that would otherwise fire; the bare
     /// control proves the operand really is one the checker flags.
     #[test]
