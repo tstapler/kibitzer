@@ -7,6 +7,7 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use tree_sitter::Node;
 
+use super::bulk_fetch_core::{BulkFetchSpec, NameStyle};
 use super::rust_common::{callee_last_segment, in_test_code, is_test_path, text};
 use super::rust_errors::{FindingParts, MessageBuilder};
 use crate::checker::{CheckContext, Checker, Finding, Language};
@@ -14,7 +15,27 @@ use crate::rust_syntax::is_generated_rust;
 use crate::tree_walk::walk_preorder;
 
 const NAME: &str = "bulk-fetch-linear-scan-rust";
-const BULK_PREFIXES: &[&str] = &["list", "get_all", "find_all", "fetch_all", "load_all"];
+
+/// Segments after the prefix that mark a conversion or filesystem listing, not a fetch
+/// (`list_to_vec`, `list_from_iter`, `list_dir`).
+const SPEC: BulkFetchSpec = BulkFetchSpec {
+    prefixes: &["list", "get_all", "find_all", "fetch_all", "load_all"],
+    name_style: NameStyle::SnakeSegments {
+        non_fetch: &["to", "into", "as", "from", "dir", "dirs"],
+    },
+    loop_kinds: &["for_expression"],
+    exit_kinds: &["return_expression", "break_expression"],
+    find_methods: &["find", "position"],
+    passthrough_methods: &[
+        "unwrap",
+        "expect",
+        "ok",
+        "iter",
+        "into_iter",
+        "filter",
+        "context",
+    ],
+};
 
 pub struct BulkFetchLinearScanRustChecker;
 
@@ -70,21 +91,6 @@ inventory::submit! {
     crate::checker::CheckerFactory(|| vec![Box::new(BulkFetchLinearScanRustChecker)])
 }
 
-/// Name segments after the prefix that mark a conversion or filesystem listing, not a fetch
-/// (`list_to_vec`, `list_from_iter`, `list_dir`).
-const NON_FETCH_SEGMENTS: &[&str] = &["to", "into", "as", "from", "dir", "dirs"];
-
-fn is_bulk_name(name: &str) -> bool {
-    BULK_PREFIXES.iter().any(|p| {
-        name.strip_prefix(p).is_some_and(|rest| {
-            rest.is_empty()
-                || rest
-                    .strip_prefix('_')
-                    .is_some_and(|r| !r.split('_').any(|seg| NON_FETCH_SEGMENTS.contains(&seg)))
-        })
-    })
-}
-
 /// The bulk callee name behind `node`, a call or a variable bound to one in `vars`, seen
 /// through `?`, `.await`, `&`, `*`, `.unwrap()`, `.expect()` and iterator adapters.
 fn bulk_source<'a>(
@@ -104,14 +110,10 @@ fn bulk_source<'a>(
             "call_expression" => {
                 let func = node.child_by_field_name("function")?;
                 let name = callee_last_segment(text(func, source));
-                if is_bulk_name(name) {
+                if SPEC.is_bulk_name(name) {
                     return Some(name);
                 }
-                if !matches!(
-                    name,
-                    "unwrap" | "expect" | "ok" | "iter" | "into_iter" | "filter" | "context"
-                ) || func.kind() != "field_expression"
-                {
+                if !SPEC.is_passthrough_method(name) || func.kind() != "field_expression" {
                     return None;
                 }
                 node = func.child_by_field_name("value")?;
@@ -159,7 +161,7 @@ impl<'a> Scan<'a> {
             return None;
         }
         let field = func.child_by_field_name("field")?;
-        if !matches!(text(field, self.source), "find" | "position") {
+        if !SPEC.is_find_method(text(field, self.source)) {
             return None;
         }
         let value = func.child_by_field_name("value")?;
@@ -190,7 +192,7 @@ impl<'a> Scan<'a> {
                 && self.matches_key(cond, item)
             {
                 walk_preorder(body, &mut |inner| {
-                    hit |= matches!(inner.kind(), "return_expression" | "break_expression");
+                    hit |= SPEC.is_exit_kind(inner.kind());
                     !hit
                 });
             }
@@ -249,7 +251,7 @@ fn scan_function<'a>(func: Node, source: &'a str) -> Option<(usize, &'a str)> {
                 }
             }
             "call_expression" => found = found.or_else(|| scan.find_call(n)),
-            "for_expression" => found = found.or_else(|| scan.for_loop(n)),
+            kind if SPEC.is_loop_kind(kind) => found = found.or_else(|| scan.for_loop(n)),
             _ => {}
         }
         found.is_none()
