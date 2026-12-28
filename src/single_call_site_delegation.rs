@@ -21,6 +21,7 @@ use crate::arch_model::{ArchModel, SymbolKind, SymbolNode, TypeRelationKind};
 use crate::architecture_checks::{ArchFinding, ArchModelChecker};
 use crate::checker::Language;
 use crate::config::ArchitectureConfig;
+use crate::model_arm::ModelArm;
 
 pub struct SingleCallSiteDelegationChecker;
 
@@ -132,10 +133,6 @@ fn is_candidate(symbol: &SymbolNode) -> bool {
         && !symbol.is_test_code
 }
 
-fn is_rust_file(symbol: &SymbolNode) -> bool {
-    symbol.file.extension().is_some_and(|e| e == "rs")
-}
-
 fn finding_for(symbol: &SymbolNode, check: &str) -> ArchFinding {
     let kind = symbol.kind.function_or_method_word();
     ArchFinding {
@@ -159,7 +156,8 @@ fn single_call_site_delegation_findings(model: &ArchModel) -> Vec<ArchFinding> {
 
 /// `language` is `Rust` for the Rust sibling; anything else means the non-Rust files.
 fn findings_in(model: &ArchModel, language: Language) -> Vec<ArchFinding> {
-    let rust = language == Language::Rust;
+    let arm = ModelArm::for_language(language);
+    let rust = arm == ModelArm::Rust;
     let check = if rust {
         RUST_NAME
     } else {
@@ -172,7 +170,7 @@ fn findings_in(model: &ArchModel, language: Language) -> Vec<ArchFinding> {
         .values()
         .flat_map(|pkg| pkg.symbols.iter())
         .filter(|symbol| is_candidate(symbol))
-        .filter(|symbol| is_rust_file(symbol) == rust)
+        .filter(|symbol| ModelArm::of_path(&symbol.file) == arm)
         // Rust trait-impl methods are excluded by `is_candidate`; an inherent method does not
         // satisfy a trait just because its type implements one.
         .filter(|symbol| rust || !implements_shared_interface(symbol, &implements))

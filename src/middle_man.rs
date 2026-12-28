@@ -18,6 +18,7 @@ use crate::arch_model::{ArchModel, PackageNode, SymbolKind, SymbolNode, TypeRela
 use crate::architecture_checks::{ArchFinding, ArchModelChecker};
 use crate::checkers::is_test_file;
 use crate::config::ArchitectureConfig;
+use crate::model_arm::ModelArm;
 
 const MIDDLE_MAN_MIN_METHODS: usize = 3;
 const MIDDLE_MAN_DELEGATION_RATIO: f64 = 0.8;
@@ -34,10 +35,6 @@ pub struct MiddleManChecker;
 pub struct MiddleManRustChecker;
 
 const RUST_NAME: &str = "remove-middle-man-rust";
-
-fn is_rust_file(path: &Path) -> bool {
-    path.extension().is_some_and(|e| e == "rs")
-}
 
 impl ArchModelChecker for MiddleManChecker {
     fn name(&self) -> &str {
@@ -59,7 +56,8 @@ impl ArchModelChecker for MiddleManChecker {
             .values()
             .flat_map(|pkg| {
                 findings_for_package(pkg, &model.repo_root, "remove-middle-man", |sym| {
-                    !is_rust_file(&sym.file) && !implements_declared_interface(sym, &implementers)
+                    ModelArm::of_path(&sym.file) == ModelArm::NonRust
+                        && !implements_declared_interface(sym, &implementers)
                 })
             })
             .collect();
@@ -84,7 +82,7 @@ impl ArchModelChecker for MiddleManRustChecker {
             .values()
             .flat_map(|pkg| {
                 findings_for_package(pkg, &model.repo_root, RUST_NAME, |sym| {
-                    is_rust_file(&sym.file)
+                    ModelArm::of_path(&sym.file) == ModelArm::Rust
                         && !sym.in_trait_impl
                         && !sym.is_test_code
                         && sources.takes_self(sym)
@@ -516,6 +514,16 @@ mod rust_tests {
     }
 
     const THREE: &str = "    pub fn a(&self) -> u8 { self.inner.a() }\n    pub fn b(&mut self) -> u8 { self.inner.b() }\n    pub fn c(&self) -> u8 { self.inner.c() }\n";
+
+    #[test]
+    fn silent_for_a_non_rust_file_with_the_same_delegation_shape() {
+        let go = "package pkg\n\ntype T struct{}\n\ntype S struct { inner T; other T }\n\nfunc (s *S) A() { s.inner.A() }\nfunc (s *S) B() { s.inner.B() }\nfunc (s *S) C() { s.inner.C() }\n";
+        let repo = TempRepo::new("remove-middle-man-rust-go", &[("pkg/a.go", go)]);
+        let found = repo
+            .run_registry_entry(RUST_NAME, &ArchitectureConfig::default())
+            .expect("check runs");
+        assert!(found.is_empty(), "{found:?}");
+    }
 
     #[test]
     fn fires_on_a_facade_whose_methods_all_forward_to_one_field() {
