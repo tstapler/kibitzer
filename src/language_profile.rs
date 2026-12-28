@@ -1,6 +1,6 @@
 //! Per-language profile for new checker cores: test-path and generated-header predicates plus
-//! the comment and function node kinds. Modelled on `TestCodeProfile::for_language`; no
-//! existing detector reads it yet.
+//! the comment and function node kinds. Modelled on `TestCodeProfile::for_language`; the only
+//! existing readers are the two Go `_test.go` detectors migrated in T0.2b (`docs/ast-helpers.md`).
 
 // Consumed by new checker cores in later epics; reachable only from tests until then.
 #![allow(dead_code)]
@@ -42,6 +42,31 @@ impl LanguageProfile {
     pub(crate) fn has_generated_header(&self, source: &str) -> bool {
         (self.generated_header)(source)
     }
+}
+
+/// Paths that separate near-identical test-file rules; shared by the migration oracle tests.
+#[cfg(test)]
+pub(crate) fn edge_case_paths() -> &'static [&'static str] {
+    &[
+        "",
+        "/",
+        "_test.go",
+        "x_test.go/",
+        "x_test.go/.",
+        "a/../x_test.go",
+        "X_TEST.GO",
+        "a_test.go.bak",
+        "pkg/a_test.go",
+        "pkg/a.go",
+        "a_test.go/b.go",
+        "x_test.go/b_test.go",
+        "a\\b_test.go",
+        "\u{e9}_test.go",
+        "src/test/Foo.go",
+        "a_test.py",
+        "a.test.ts",
+        "src/a_test.rs",
+    ]
 }
 
 #[cfg(test)]

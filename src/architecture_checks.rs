@@ -3,9 +3,11 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
+use crate::checker::Language;
 use crate::config::{ArchitectureConfig, DependencyRule, Severity, component_of};
 use crate::glob::matches_scope;
 use crate::import_graph::{ImportEdge, ImportGraph};
+use crate::language_profile::LanguageProfile;
 
 /// A finding produced by a whole-repo architecture checker. Carries a file+line where
 /// the underlying import graph could attribute one (e.g. the specific import statement
@@ -958,10 +960,7 @@ fn cyclic_sccs(graph: &ImportGraph, include: &dyn Fn(&ImportEdge) -> bool) -> Ve
 /// `http/internal/test`, whose own tests import `http`) never compile together, so Go
 /// accepts the combination; see `find_cycles` for how test builds are checked.
 fn is_test_file_edge(edge: &ImportEdge) -> bool {
-    edge.file
-        .file_name()
-        .and_then(|n| n.to_str())
-        .is_some_and(|n| n.ends_with("_test.go"))
+    LanguageProfile::for_language(Language::Go).is_test_path(&edge.file)
 }
 
 // ---------------------------------------------------------------------------------
@@ -1423,6 +1422,24 @@ mod tests {
     use crate::config::Component;
     use crate::import_graph::ImportEdge;
     use std::path::PathBuf;
+
+    #[test]
+    fn is_test_file_edge_matches_the_legacy_body_on_every_edge_case_path() {
+        let legacy = |p: &std::path::Path| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.ends_with("_test.go"))
+        };
+        for p in crate::language_profile::edge_case_paths() {
+            let e = ImportEdge {
+                from: String::new(),
+                to: String::new(),
+                file: PathBuf::from(p),
+                line: 1,
+            };
+            assert_eq!(is_test_file_edge(&e), legacy(&e.file), "{p:?}");
+        }
+    }
 
     fn edge(from: &str, to: &str) -> ImportEdge {
         ImportEdge {

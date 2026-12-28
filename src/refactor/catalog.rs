@@ -10,13 +10,13 @@ use super::{
     AvailableOperation, Edit, OperationKind, RefactorOperation, RefactorPlan, TouchedFile,
 };
 use crate::arch_model::ArchModel;
+use crate::checker::Language;
 use crate::go_syntax::{self, ImportName};
+use crate::language_profile::LanguageProfile;
 use crate::refactor_core::sha256_hex;
 
 fn is_test_file(path: &Path) -> bool {
-    path.file_name()
-        .and_then(|n| n.to_str())
-        .is_some_and(|n| n.ends_with("_test.go"))
+    LanguageProfile::for_language(Language::Go).is_test_path(path)
 }
 
 /// Operations available for `package`, or `[]` when none is supported (non-Go, unknown,
@@ -234,4 +234,21 @@ fn reject_entangled(model: &ArchModel, op: &RefactorOperation, r: &Resolved) -> 
         );
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod detector_tests {
+    use super::*;
+
+    #[test]
+    fn is_test_file_matches_the_legacy_body_on_every_edge_case_path() {
+        let legacy = |p: &Path| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.ends_with("_test.go"))
+        };
+        for p in crate::language_profile::edge_case_paths() {
+            assert_eq!(is_test_file(Path::new(p)), legacy(Path::new(p)), "{p:?}");
+        }
+    }
 }
