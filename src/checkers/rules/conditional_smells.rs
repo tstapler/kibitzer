@@ -8,33 +8,72 @@ use crate::tree_walk::{ancestor_where, any_descendant};
 /// Fewest consecutive same-value `if`-returns that count as a consolidatable run.
 const CONSOLIDATE_CONDITIONAL_MIN_RUN: usize = 2;
 
-pub(super) fn walk_go_conditional_smells(
+/// Node kinds the `remove-control-flag` analysis reads. Declaration shapes
+/// (`short_var_declaration`, `var_spec`) and loop-condition lookup stay Go code until a
+/// second language needs them (ADR-001 rule of three).
+pub(super) struct ConditionalSmellsSpec {
+    pub identifier_kind: &'static str,
+    pub bool_literal_kinds: &'static [&'static str],
+    pub closure_kind: &'static str,
+    pub loop_kind: &'static str,
+    pub assignment_kind: &'static str,
+    pub target_list_kind: &'static str,
+    pub statement_list_kinds: &'static [&'static str],
+    pub iteration_exit_kinds: &'static [&'static str],
+    pub nested_breakable_kinds: &'static [&'static str],
+}
+
+pub(super) const GO_SPEC: ConditionalSmellsSpec = ConditionalSmellsSpec {
+    identifier_kind: "identifier",
+    bool_literal_kinds: &["true", "false"],
+    closure_kind: "func_literal",
+    // Go has one loop node, so `loop_kind` and the loop entry of `nested_breakable_kinds` agree.
+    loop_kind: "for_statement",
+    assignment_kind: "assignment_statement",
+    target_list_kind: "expression_list",
+    statement_list_kinds: &["block", "statement_list"],
+    iteration_exit_kinds: &["break_statement", "continue_statement"],
+    nested_breakable_kinds: &[
+        "expression_switch_statement",
+        "type_switch_statement",
+        "select_statement",
+        "for_statement",
+    ],
+};
+
+pub(super) fn walk_conditional_smells(
     node: Node,
     cfg: &LangRuleConfig,
+    spec: &ConditionalSmellsSpec,
     src: &[u8],
     in_test_code: bool,
     findings: &mut Vec<Finding>,
 ) {
     if cfg.function_kinds.contains(&node.kind()) {
-        check_control_flags(node, src, findings);
+        check_control_flags(node, spec, src, findings);
     }
     if node.kind() == cfg.block_kind && !(cfg.precision_exemptions && in_test_code) {
         check_block_for_duplicate_returns(node, cfg, src, findings);
     }
     let mut cursor = node.walk();
     for child in node.children(&mut cursor) {
-        walk_go_conditional_smells(child, cfg, src, in_test_code, findings);
+        walk_conditional_smells(child, cfg, spec, src, in_test_code, findings);
     }
 }
 
 // ---------------------------------------------------------------- remove-control-flag
 
-fn check_control_flags(decl: Node, src: &[u8], findings: &mut Vec<Finding>) {
+fn check_control_flags(
+    decl: Node,
+    spec: &ConditionalSmellsSpec,
+    src: &[u8],
+    findings: &mut Vec<Finding>,
+) {
     let Some(body) = decl.child_by_field_name("body") else {
         return;
     };
     let mut decls = Vec::new();
-    collect_bool_decls(body, src, &mut decls);
+    collect_bool_decls(body, spec, src, &mut decls);
     if decls.is_empty() {
         return;
     }
@@ -45,12 +84,12 @@ fn check_control_flags(decl: Node, src: &[u8], findings: &mut Vec<Finding>) {
         *decl_counts.entry(name.as_str()).or_default() += 1;
     }
     let mut occurrences: HashMap<&str, Vec<Node>> = HashMap::new();
-    collect_identifier_occurrences(body, src, &decl_counts, &mut occurrences);
+    collect_identifier_occurrences(body, spec, src, &decl_counts, &mut occurrences);
     for (name, ident) in &decls {
         let occ = occurrences
             .get(name.as_str())
             .map_or(&[][..], Vec::as_slice);
-        if decl_counts[name.as_str()] == 1 && is_loop_exit_flag(occ, *ident, src) {
+        if decl_counts[name.as_str()] == 1 && is_loop_exit_flag(occ, *ident, spec, src) {
             findings.push(Finding {
                 line: ident.start_position().row + 1,
                 message: format!(
@@ -63,24 +102,33 @@ fn check_control_flags(decl: Node, src: &[u8], findings: &mut Vec<Finding>) {
 
 /// Every single-name bool local in `node`'s subtree: `x := true|false`, `var x bool`,
 /// `var x = true|false`. Yields the declared name's identifier node.
-fn collect_bool_decls<'t>(node: Node<'t>, src: &[u8], out: &mut Vec<(String, Node<'t>)>) {
-    if let Some(ident) = bool_decl_ident(node, src)
+fn collect_bool_decls<'t>(
+    node: Node<'t>,
+    spec: &ConditionalSmellsSpec,
+    src: &[u8],
+    out: &mut Vec<(String, Node<'t>)>,
+) {
+    if let Some(ident) = bool_decl_ident(node, spec, src)
         && let Ok(name) = ident.utf8_text(src)
     {
         out.push((name.to_string(), ident));
     }
     let mut cursor = node.walk();
     for child in node.children(&mut cursor) {
-        collect_bool_decls(child, src, out);
+        collect_bool_decls(child, spec, src, out);
     }
 }
 
-fn bool_decl_ident<'t>(node: Node<'t>, src: &[u8]) -> Option<Node<'t>> {
+fn bool_decl_ident<'t>(
+    node: Node<'t>,
+    spec: &ConditionalSmellsSpec,
+    src: &[u8],
+) -> Option<Node<'t>> {
     match node.kind() {
         "short_var_declaration" => {
             let ident = sole_named_child(node.child_by_field_name("left")?)?;
             let value = sole_named_child(node.child_by_field_name("right")?)?;
-            (ident.kind() == "identifier" && is_bool_literal(value)).then_some(ident)
+            (ident.kind() == spec.identifier_kind && is_bool_literal(value, spec)).then_some(ident)
         }
         "var_spec" => {
             if node
@@ -97,7 +145,7 @@ fn bool_decl_ident<'t>(node: Node<'t>, src: &[u8]) -> Option<Node<'t>> {
             let literal_init = node
                 .child_by_field_name("value")
                 .and_then(sole_named_child)
-                .is_some_and(is_bool_literal);
+                .is_some_and(|v| is_bool_literal(v, spec));
             let untyped_or_bool = node.child_by_field_name("type").is_none() || typed_bool;
             (untyped_or_bool && (typed_bool || literal_init)).then_some(ident)
         }
@@ -111,39 +159,44 @@ fn sole_named_child(list: Node) -> Option<Node> {
         .flatten()
 }
 
-fn is_bool_literal(node: Node) -> bool {
-    matches!(node.kind(), "true" | "false")
+fn is_bool_literal(node: Node, spec: &ConditionalSmellsSpec) -> bool {
+    spec.bool_literal_kinds.contains(&node.kind())
 }
 
 /// True when every write to `name` is a `= true|false` inside one loop and every read is
 /// in that same loop's condition — so a direct `break`/`return` could replace the flag.
 /// Occurrences inside a closure the declaration is not itself in disqualify the flag:
 /// a captured flag (goroutine, deferred func) is not a plain loop exit.
-fn is_loop_exit_flag(all_occurrences: &[Node], decl_ident: Node, src: &[u8]) -> bool {
+fn is_loop_exit_flag(
+    all_occurrences: &[Node],
+    decl_ident: Node,
+    spec: &ConditionalSmellsSpec,
+    src: &[u8],
+) -> bool {
     let occurrences: Vec<Node> = all_occurrences
         .iter()
         .copied()
         .filter(|o| o.id() != decl_ident.id())
         .collect();
 
-    let home_closure = enclosing_closure(decl_ident);
+    let home_closure = enclosing_closure(decl_ident, spec);
     if occurrences
         .iter()
-        .any(|o| enclosing_closure(*o) != home_closure)
+        .any(|o| enclosing_closure(*o, spec) != home_closure)
     {
         return false;
     }
 
     let (writes, reads): (Vec<Node>, Vec<Node>) = occurrences
         .into_iter()
-        .partition(|o| is_bool_literal_write(*o));
+        .partition(|o| is_bool_literal_write(*o, spec));
     if writes.is_empty() || reads.is_empty() {
         return false;
     }
 
-    let mut candidates = enclosing_loops_with_condition_containing(reads[0]);
+    let mut candidates = enclosing_loops_with_condition_containing(reads[0], spec);
     for read in &reads[1..] {
-        let loops = enclosing_loops_with_condition_containing(*read);
+        let loops = enclosing_loops_with_condition_containing(*read, spec);
         candidates.retain(|c| loops.iter().any(|l| l.id() == c.id()));
     }
     // One written value only: a flag reset and re-set each iteration (`again = false` ...
@@ -159,8 +212,8 @@ fn is_loop_exit_flag(all_occurrences: &[Node], decl_ident: Node, src: &[u8]) -> 
             decl_ident.end_byte() <= l.start_byte()
                 && writes.iter().all(|w| {
                     contains(*l, *w)
-                        && !inside_nested_breakable(*w, *l)
-                        && exits_iteration_after(*w, *l)
+                        && !inside_nested_breakable(*w, *l, spec)
+                        && exits_iteration_after(*w, *l, spec)
                 })
         })
 }
@@ -176,11 +229,11 @@ fn literal_written<'a>(ident: Node, src: &'a [u8]) -> Option<&'a str> {
 
 /// True when nothing runs after the flag write in its iteration except a `break`/`continue`
 /// — otherwise a direct `break` would skip code the flag version still executes.
-fn exits_iteration_after(write_ident: Node, loop_node: Node) -> bool {
+fn exits_iteration_after(write_ident: Node, loop_node: Node, spec: &ConditionalSmellsSpec) -> bool {
     let Some(mut cur) = write_ident
         .parent()
         .and_then(|p| p.parent())
-        .filter(|a| a.kind() == "assignment_statement")
+        .filter(|a| a.kind() == spec.assignment_kind)
     else {
         return false;
     };
@@ -189,7 +242,7 @@ fn exits_iteration_after(write_ident: Node, loop_node: Node) -> bool {
         let Some(parent) = cur.parent() else {
             return false;
         };
-        if matches!(parent.kind(), "block" | "statement_list") {
+        if spec.statement_list_kinds.contains(&parent.kind()) {
             let mut later = Vec::new();
             let mut sib = cur.next_named_sibling();
             while let Some(n) = sib {
@@ -199,7 +252,7 @@ fn exits_iteration_after(write_ident: Node, loop_node: Node) -> bool {
                 sib = n.next_named_sibling();
             }
             let only_exit = later.len() == 1
-                && matches!(later[0].kind(), "break_statement" | "continue_statement")
+                && spec.iteration_exit_kinds.contains(&later[0].kind())
                 && later[0].named_child_count() == 0; // a labeled break/continue targets another loop
             if !(later.is_empty() || (first && only_exit)) {
                 return false;
@@ -216,28 +269,22 @@ fn exits_iteration_after(write_ident: Node, loop_node: Node) -> bool {
 
 /// A write inside a `switch`/`select`/inner `for` nested in the loop: a bare `break` there only
 /// leaves that inner construct, so "replace the flag with `break`" would be wrong advice.
-fn inside_nested_breakable(node: Node, loop_node: Node) -> bool {
-    // `loop_node` is itself a `for_statement`, so it must be tested first.
+fn inside_nested_breakable(node: Node, loop_node: Node, spec: &ConditionalSmellsSpec) -> bool {
+    // `loop_node` is itself a loop, so it must be tested first.
     ancestor_where(node, |n| {
-        n.id() == loop_node.id()
-            || matches!(
-                n.kind(),
-                "expression_switch_statement"
-                    | "type_switch_statement"
-                    | "select_statement"
-                    | "for_statement"
-            )
+        n.id() == loop_node.id() || spec.nested_breakable_kinds.contains(&n.kind())
     })
     .is_some_and(|n| n.id() != loop_node.id())
 }
 
 fn collect_identifier_occurrences<'t, 'n>(
     node: Node<'t>,
+    spec: &ConditionalSmellsSpec,
     src: &'n [u8],
     wanted: &HashMap<&'n str, usize>,
     out: &mut HashMap<&'n str, Vec<Node<'t>>>,
 ) {
-    if node.kind() == "identifier"
+    if node.kind() == spec.identifier_kind
         && let Ok(text) = node.utf8_text(src)
         && let Some((&name, _)) = wanted.get_key_value(text)
     {
@@ -245,20 +292,20 @@ fn collect_identifier_occurrences<'t, 'n>(
     }
     let mut cursor = node.walk();
     for child in node.children(&mut cursor) {
-        collect_identifier_occurrences(child, src, wanted, out);
+        collect_identifier_occurrences(child, spec, src, wanted, out);
     }
 }
 
-fn enclosing_closure(node: Node) -> Option<usize> {
-    ancestor_where(node, |n| n.kind() == "func_literal").map(|n| n.id())
+fn enclosing_closure(node: Node, spec: &ConditionalSmellsSpec) -> Option<usize> {
+    ancestor_where(node, |n| n.kind() == spec.closure_kind).map(|n| n.id())
 }
 
 /// `x = true` / `x = false` as a whole assignment statement (single target, single value).
-fn is_bool_literal_write(ident: Node) -> bool {
-    let Some(left) = ident.parent().filter(|p| p.kind() == "expression_list") else {
+fn is_bool_literal_write(ident: Node, spec: &ConditionalSmellsSpec) -> bool {
+    let Some(left) = ident.parent().filter(|p| p.kind() == spec.target_list_kind) else {
         return false;
     };
-    let Some(assign) = left.parent().filter(|p| p.kind() == "assignment_statement") else {
+    let Some(assign) = left.parent().filter(|p| p.kind() == spec.assignment_kind) else {
         return false;
     };
     left.named_child_count() == 1
@@ -269,14 +316,17 @@ fn is_bool_literal_write(ident: Node) -> bool {
         && assign
             .child_by_field_name("right")
             .and_then(sole_named_child)
-            .is_some_and(is_bool_literal)
+            .is_some_and(|v| is_bool_literal(v, spec))
 }
 
-fn enclosing_loops_with_condition_containing(node: Node) -> Vec<Node> {
+fn enclosing_loops_with_condition_containing<'t>(
+    node: Node<'t>,
+    spec: &ConditionalSmellsSpec,
+) -> Vec<Node<'t>> {
     let mut loops = Vec::new();
     let mut cur = node.parent();
     while let Some(n) = cur {
-        if n.kind() == "for_statement" && loop_condition(n).is_some_and(|cond| contains(cond, node))
+        if n.kind() == spec.loop_kind && loop_condition(n).is_some_and(|cond| contains(cond, node))
         {
             loops.push(n);
         }
@@ -427,7 +477,14 @@ mod tests {
         let tree = crate::test_support::parse_go(&src).expect("parse");
         let cfg = lang_config(Language::Go);
         let mut out = Vec::new();
-        walk_go_conditional_smells(tree.root_node(), &cfg, src.as_bytes(), false, &mut out);
+        walk_conditional_smells(
+            tree.root_node(),
+            &cfg,
+            &GO_SPEC,
+            src.as_bytes(),
+            false,
+            &mut out,
+        );
         out.retain(|f| f.message.contains(&format!("[{rule}]")));
         out
     }
@@ -539,6 +596,28 @@ mod tests {
         let f =
             flag("done := false\nfor !done {\n\tswitch x {\n\tcase 1:\n\t\tdone = true\n\t}\n}");
         assert!(f.is_empty());
+    }
+
+    #[test]
+    fn remove_control_flag_should_fire_when_write_is_followed_only_by_break() {
+        let f = flag(
+            "done := false\nfor !done {\n\tif x() {\n\t\tdone = true\n\t\tbreak\n\t}\n\tg()\n}",
+        );
+        assert_eq!(f.len(), 1);
+    }
+
+    #[test]
+    fn remove_control_flag_should_not_fire_when_flag_set_inside_type_switch() {
+        let f = flag(
+            "done := false\nfor !done {\n\tswitch v := y.(type) {\n\tcase int:\n\t\t_ = v\n\t\tdone = true\n\t}\n}",
+        );
+        assert!(f.is_empty(), "{f:?}");
+    }
+
+    #[test]
+    fn remove_control_flag_should_not_fire_when_flag_set_in_closure_inside_loop() {
+        let f = flag("done := false\nfor !done {\n\tgo func() {\n\t\tdone = true\n\t}()\n}");
+        assert!(f.is_empty(), "{f:?}");
     }
 
     #[test]
