@@ -486,9 +486,21 @@ impl GrammarCache {
         let tree = if language == Language::Rust {
             parse_rust_capped(&mut parser, source)?
         } else {
-            parser
+            let tree = parser
                 .parse(source, None)
-                .with_context(|| format!("parsing source with {language:?} grammar"))?
+                .with_context(|| format!("parsing source with {language:?} grammar"))?;
+            // Every tree walker recurses per level; a pathologically deep tree (a generated
+            // 20,000-term `&&` chain) would overflow the stack and abort the process.
+            if crate::rust_syntax::exceeds_depth(
+                tree.root_node(),
+                crate::rust_syntax::MAX_TREE_DEPTH,
+            ) {
+                return Err(crate::rust_syntax::RustCapExceeded(
+                    crate::rust_syntax::RustCap::Depth,
+                )
+                .into());
+            }
+            tree
         };
         self.trees.borrow_mut().insert(language, tree.clone());
         Ok(tree)
@@ -734,5 +746,16 @@ mod tests {
         ] {
             assert!(lookup(name).is_some(), "{name} should be registered");
         }
+    }
+
+    #[test]
+    fn grammar_cache_refuses_a_pathologically_deep_non_rust_tree() {
+        let chain = vec!["p(x)"; 20_000].join(" && ");
+        let src = format!("package m\nfunc f(x int) {{\n\tif {chain} {{\n\t}}\n}}\n");
+        let err = GrammarCache::new().parse(Language::Go, &src).unwrap_err();
+        assert!(matches!(
+            rust_cap_of(&err),
+            Some(crate::rust_syntax::RustCap::Depth)
+        ));
     }
 }

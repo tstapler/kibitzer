@@ -85,8 +85,13 @@ impl std::error::Error for RustCapExceeded {}
 
 /// The `note:` line for a file skipped by `cap`.
 pub fn skip_note(file: &Path, cap: RustCap) -> String {
+    let scope = if file.extension().is_some_and(|e| e == "rs") {
+        " for Rust checks"
+    } else {
+        ""
+    };
     format!(
-        "note: {} skipped for Rust checks: {} cap exceeded",
+        "note: {} skipped{scope}: {} cap exceeded",
         file.display(),
         cap.label()
     )

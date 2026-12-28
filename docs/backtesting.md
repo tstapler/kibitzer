@@ -214,9 +214,18 @@ adds its own row to the same benchmark.
 
 ### Untrusted-input caps
 
+The depth cap applies to every language, not only Rust: the tree walkers recurse per level, and a
+generated 20,000-term `&&` chain in a Go file overflowed the stack and aborted `kibitzer run`
+(reproduced on v0.1.35; `symbol_extract::walk` and `import_graph::collect_go_import_specs` recurse
+too, so the cap sits in `GrammarCache::parse` rather than in each walker). Backtest, release build,
+`kibitzer run` per repo: kubernetes (17,853 candidate files) skipped 1 file,
+`staging/src/k8s.io/cri-api/pkg/apis/runtime/v1/api.pb.go` (generated); vscode (13,138 files)
+skipped 0. A run over cassandra, django, cockroach, angular and deno was started and stopped
+unfinished, so those are not measured.
+
 A `.rs` file is third-party input. `GrammarCache::parse` (`src/checker.rs`) enforces these for
 Rust before any checker or the model builder sees a tree, and `rust_syntax::record_skip` prints
-`note: <file> skipped for Rust checks: <size|depth|time> cap exceeded` once per file and cap:
+`note: <file> skipped for Rust checks: <size|depth|time> cap exceeded` (non-Rust files skipped by the depth cap read `skipped:` without "for Rust checks") once per file and cap:
 
 | Cap | Value | Enforced | Calibration |
 |---|---|---|---|
