@@ -347,3 +347,44 @@ Missing 1 or 2 means fixing the cause or removing the feature; any divergence al
 the repo. If no repo is opted in, or fewer than 100 queries arrive in 14 days, the target is not
 measurable and the consumer assumption (ADR-004) should be revisited. The counter is a local
 log (`arch-mcp-queries.jsonl` in the cache directory, not rotated).
+
+### Measurements (MEASURED 2026-12-24)
+
+All on one shared machine at 1-minute load 27 to 57, so treat the times as upper-end and
+noisy, not as gates.
+
+**Real MCP stdio, resident against batch**
+(`scripts/arch-resident-e2e.py <kibitzer> <repo> [rounds]`): the same edits and queries on two
+clones, one opted in. Times in ms, p50 / p95.
+
+| Repo (tracked source) | Answers compared, differing | Resident | Batch, cached | Resident after an edit | Batch after an edit | First resident answer |
+|---|---|---|---|---|---|---|
+| ripgrep (1.9 MB), 20 rounds | 84, 0 | 44 / 76 (n=64) | 1015 / 1334 | 73 / 118 (n=20) | 1132 / 1431 | 2.5 s |
+| stapler-squad (19.4 MB), 8 rounds | 36, 0 | 216 / 562 (n=28) | 9336 / 14719 | 516 / 648 (n=8) | 9979 / 12505 | 60.7 s |
+
+In the stapler-squad run 34 of 71 queries fell back (33 `no_answer_yet`, 1
+`daemon_not_running`), because the script keeps querying while the model warms.
+
+**History replay** (`scripts/arch-oracle-replay.sh <repo> <commits> [subdir]`): the resident
+model equalled a full build at every replayed commit. It does not exercise the daemon.
+
+| Repo | Commits | Rebuilds | Files re-read | Commits changing a shared function name | Sweep and reassemble p50 / p95 ms | Full build p50 / p95 ms |
+|---|---|---|---|---|---|---|
+| ripgrep | 200 | 54 | 292 | 22 | 152 / 1897 | 1225 / 2376 |
+| stapler-squad | 30 | 1 | 228 | 11 | 723 / 2222 | 10726 / 21446 |
+| kubernetes `staging/src/k8s.io/apimachinery` | 14 (100 asked; shallow clone) | 3 | 33 | 0 | 206 / 4049 | 1682 / 3655 |
+
+**Batch path unchanged** (`scripts/arch-model-backtest.sh`, base `7e2250f`): the export is
+identical on ripgrep, stapler-squad, deno, servo and kubernetes, and peak RSS is within 1%.
+Wall-time ratios, one run each: 0.66, 1.06, 0.97, 1.03, 1.03.
+
+### Resident memory
+
+Daemon RSS was 77 MB (peak 84) on ripgrep and 516 MB (peak 552) on stapler-squad; a longer
+stapler-squad run was read at 759 MB peak. That is up to 44 bytes per byte of source, so the
+pre-build estimate is 40 (`EST_BYTES_PER_SOURCE_BYTE`): with the 2048 MB default, repos over
+about 51 MB of source answer `too_large`. The in-memory item count read about 4 times under RSS,
+and is scaled by 4. Both factors rest on these two repos only (INFERRED beyond them).
+
+Not measured: deno, servo or kubernetes in the daemon; a deno history replay (it did not finish);
+cold page cache.
