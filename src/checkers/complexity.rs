@@ -209,7 +209,7 @@ pub(crate) fn total_rust_complexity(node: Node, source: &str, exclude_tests: boo
 pub(crate) fn total_complexity(root: Node, source: &[u8]) -> usize {
     let spec = go_spec();
     let mut total = 0;
-    collect_total_complexity(root, &spec, source, &mut total);
+    collect_total_complexity(root, spec, source, &mut total);
     total
 }
 
@@ -230,7 +230,7 @@ fn collect_total_complexity(node: Node, spec: &ComplexitySpec, source: &[u8], to
 fn complex_functions(root: Node, source: &[u8], is_test_file: bool) -> Vec<(usize, usize)> {
     let spec = go_spec();
     let mut out = Vec::new();
-    collect_complex_functions(root, &spec, source, is_test_file, &mut out);
+    collect_complex_functions(root, spec, source, is_test_file, &mut out);
     out
 }
 

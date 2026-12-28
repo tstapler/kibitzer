@@ -3,6 +3,8 @@
 //! only node-kind names. Kinds are strings (a `const`-friendly table) and a test pins
 //! them to the typed `GoKind`/`RustKind` variants so a typo cannot silently never match.
 
+use std::sync::OnceLock;
+
 use tree_sitter::Node;
 
 use crate::checker::Language;
@@ -12,14 +14,17 @@ pub(crate) struct ComplexitySpec {
     /// Each node of one of these kinds adds one decision point.
     pub branch_kinds: &'static [&'static str],
     /// `(container, arm)`: a container adds one per arm except the last (the catch-all).
+    // Rust-only: inert for Go (no arm container).
     pub arm_container: Option<(&'static str, &'static str)>,
     pub binary_kind: &'static str,
+    // Rust-only: inert for Go, whose `function_declaration` cannot nest.
     /// A nested function is its own complexity root and is not summed into its parent.
     pub nested_functions_are_roots: bool,
 }
 
-pub(crate) fn go_spec() -> ComplexitySpec {
-    ComplexitySpec {
+pub(crate) fn go_spec() -> &'static ComplexitySpec {
+    static GO_SPEC: OnceLock<ComplexitySpec> = OnceLock::new();
+    GO_SPEC.get_or_init(|| ComplexitySpec {
         // Reuses rules.rs's table so the two cannot drift apart.
         function_kinds: crate::checkers::rules::lang_config(Language::Go).function_kinds,
         branch_kinds: &[
@@ -33,7 +38,7 @@ pub(crate) fn go_spec() -> ComplexitySpec {
         binary_kind: "binary_expression",
         // Go grammar has no nested `function_declaration`; closures are summed in.
         nested_functions_are_roots: false,
-    }
+    })
 }
 
 pub(crate) const RUST_SPEC: ComplexitySpec = ComplexitySpec {
@@ -117,6 +122,30 @@ mod tests {
         let want: Vec<&str> = typed.iter().map(|k| k.as_str()).collect();
         assert_eq!(spec.branch_kinds, want.as_slice());
         assert_eq!(spec.binary_kind, GoKind::BinaryExpression.as_str());
+    }
+
+    fn parse_rust_binary(src: &str) -> bool {
+        let mut parser = tree_sitter::Parser::new();
+        parser
+            .set_language(&tree_sitter_rust::LANGUAGE.into())
+            .unwrap();
+        let tree = parser.parse(src, None).unwrap();
+        let mut stack = vec![tree.root_node()];
+        while let Some(n) = stack.pop() {
+            if n.kind() == "binary_expression" {
+                return is_short_circuit(n);
+            }
+            let mut c = n.walk();
+            stack.extend(n.children(&mut c));
+        }
+        panic!("no binary_expression in {src}");
+    }
+
+    #[test]
+    fn short_circuit_covers_both_operators_and_not_others() {
+        assert!(parse_rust_binary("fn f(a: bool, b: bool) { a && b; }"));
+        assert!(parse_rust_binary("fn f(a: bool, b: bool) { a || b; }"));
+        assert!(!parse_rust_binary("fn f(a: i32, b: i32) { a + b; }"));
     }
 
     #[test]
