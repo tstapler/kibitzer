@@ -1,3 +1,6 @@
+//! `primitive-obsession`: flags Go parameters that pile up the same primitive type
+//! (see `.claude/rules/primitive-obsession-checklist.md` for the newtype fix).
+
 use std::path::Path;
 
 use anyhow::{Context, Result};
@@ -28,8 +31,6 @@ primitive_checker!(
     check_file
 );
 
-/// Flags Go parameters that pile up the same primitive type (see
-/// .claude/rules/primitive-obsession-checklist.md).
 fn check_file(file: &Path, ctx: &CheckContext) -> Result<Vec<Finding>> {
     if file
         .file_name()
@@ -242,6 +243,14 @@ mod tests {
             ]
         );
         assert_eq!(PrimitiveObsessionChecker.file_globs(), &["**/*.go"]);
+    }
+
+    #[test]
+    fn pins_description() {
+        assert_eq!(
+            PrimitiveObsessionChecker.description(),
+            "flags Go parameters that pile up the same primitive type"
+        );
     }
 
     #[test]

@@ -122,6 +122,14 @@ mod tests {
         assert_eq!(PrimitiveObsessionRustChecker.file_globs(), &["**/*.rs"]);
     }
 
+    #[test]
+    fn pins_name() {
+        assert_eq!(
+            PrimitiveObsessionRustChecker.name(),
+            "primitive-obsession-rust"
+        );
+    }
+
     fn run(src: &str) -> Vec<Finding> {
         crate::test_support::check_rust_source(&PrimitiveObsessionRustChecker, src).unwrap()
     }
