@@ -223,6 +223,7 @@ pub static LANGUAGE_PARITY: &[FamilyRow] = &[
         ],
     ),
     row("split-loop", [reg(&["split-loop-go"]), G, G, G, G, G]),
+    // `go-type-switch-density` is per-file, not a model check; `Reach` cannot mix kinds in one cell.
     row(
         "type-switch",
         [

@@ -15,6 +15,8 @@ use crate::test_support::TempRepo;
 
 type Files = Vec<(String, String)>;
 
+// Re-checking a fixture by hand through the CLI: copy it out of testdata/ first, because
+// parameter-object is falsely silent in-repo.
 const FIXTURE_ROOT: &str = "testdata/language-parity-model";
 /// Comment lines of a 2100-line file: past `MAX_PACKAGE_LINES` (2000).
 const OVERSIZED_LINES: usize = 2100;
@@ -246,7 +248,8 @@ fn model_cells_should_FireExactlyWhereSupported_When_FixturesRunThroughArchitect
     );
 }
 
-/// `Supported` cells of the model-check rows (24 to 43) and the structural row (44).
+/// `Supported` cells of the model-check rows (24 to 43), the structural row (44) and the row-20
+/// Go type-switch cell.
 const MODEL_CELLS: usize = 43;
 
 #[test]
