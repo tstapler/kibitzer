@@ -5,13 +5,14 @@
 use std::collections::HashSet;
 use std::path::Path;
 
-use anyhow::{Context, Result};
-use tree_sitter::Node;
+use anyhow::Result;
+use tree_sitter::{Node, Tree};
 
 use super::rust_common::{
     SNIPPET_MAX, callee_last_segment, in_test_code, is_test_path, one_line, strip_await, text,
 };
 use crate::checker::{CheckContext, Checker, Finding, Language};
+use crate::error_idiom::{self, ErrorIdiom, Site};
 use crate::tree_walk::walk_preorder;
 
 const NAME: &str = "rust-error-context";
@@ -154,30 +155,37 @@ impl Checker for RustErrorContextChecker {
         if is_test_path(file) {
             return Ok(Vec::new());
         }
-        let tree = ctx
-            .tree
-            .context("rust-error-context requires a parsed tree")?;
-        let imports_result = imports_anyhow_result(ctx.source);
-        let anyhow_fns = same_file_anyhow_fns(tree.root_node(), ctx.source, imports_result);
-        let file_fns = same_file_fns(tree.root_node(), ctx.source);
+        error_idiom::scan(self, file, ctx)
+    }
+}
+
+impl ErrorIdiom for RustErrorContextChecker {
+    fn name(&self) -> &'static str {
+        NAME
+    }
+
+    fn recognize(&self, _file: &Path, tree: &Tree, source: &str) -> Vec<Site> {
+        let imports_result = imports_anyhow_result(source);
+        let anyhow_fns = same_file_anyhow_fns(tree.root_node(), source, imports_result);
+        let file_fns = same_file_fns(tree.root_node(), source);
         // fs_err and walkdir errors already name the path, and the receiver type is unknown.
-        let (path_aware, path_aliases) = path_naming_crates(tree.root_node(), ctx.source);
+        let (path_aware, path_aliases) = path_naming_crates(tree.root_node(), source);
         let known = Known {
             anyhow_fns: &anyhow_fns,
             file_fns: &file_fns,
             path_aware,
             path_aliases: &path_aliases,
         };
-        let mut findings = Vec::new();
+        let mut sites = Vec::new();
         walk_preorder(tree.root_node(), &mut |node| {
             if node.kind() == "try_expression"
-                && let Some(f) = check_try(node, ctx.source, imports_result, &known)
+                && let Some(site) = check_try(node, source, imports_result, &known)
             {
-                findings.push(f);
+                sites.push(site);
             }
             true
         });
-        Ok(findings)
+        sites
     }
 }
 
@@ -269,7 +277,7 @@ fn path_naming_crates(root: Node, source: &str) -> (bool, HashSet<String>) {
     (found, aliases)
 }
 
-fn check_try(node: Node, source: &str, imports_result: bool, known: &Known) -> Option<Finding> {
+fn check_try(node: Node, source: &str, imports_result: bool, known: &Known) -> Option<Site> {
     let mut cur = node.parent();
     let func = loop {
         let n = cur?;
@@ -290,13 +298,13 @@ fn check_try(node: Node, source: &str, imports_result: bool, known: &Known) -> O
     {
         return None;
     }
-    Some(Finding {
-        line: node.start_position().row + 1,
-        message: format!(
+    Some(Site::at(
+        node,
+        format!(
             "`{}?` propagates an anyhow error with no context — add `.context(\"what failed\")` or `.with_context(|| ..)`",
             one_line(text(operand, source), SNIPPET_MAX)
         ),
-    })
+    ))
 }
 
 /// Names of this file's functions that already return an anyhow error: their errors are built
@@ -487,6 +495,15 @@ mod tests {
         let f = run("fn f() -> anyhow::Result<()> { std::fs::read(\"x\")?; Ok(()) }");
         assert_eq!(f.len(), 1);
         assert!(f[0].message.contains("context"));
+    }
+
+    #[test]
+    fn reports_the_try_expression_line() {
+        let f = run(
+            "fn f() -> anyhow::Result<()> {\n    let a = 1;\n    std::fs::read(\"x\")?;\n    Ok(())\n}",
+        );
+        assert_eq!(f.len(), 1);
+        assert_eq!(f[0].line, 3);
     }
 
     /// Each suppressor must beat a `std::fs::read("x")?` that would otherwise fire; the bare

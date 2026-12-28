@@ -1,4 +1,4 @@
-//! Shared driver for error-handling idiom checks (`ignored-error`, and later `error-context`):
+//! Shared driver for error-handling idiom checks (`ignored-error`, `error-context`):
 //! each language supplies an [`ErrorIdiom`] recognizer that returns [`Site`]s, and [`scan`]
 //! owns the parsed-tree requirement and the `Finding` construction. Exemption lists and
 //! test/generated-file skipping stay per-language for now.
@@ -35,6 +35,20 @@ pub trait ErrorIdiom {
     fn recognize(&self, file: &Path, tree: &Tree, source: &str) -> Vec<Site>;
 }
 
+/// The one place a reported `Finding` is built. Checks that do not fit the [`ErrorIdiom`]
+/// driver (the lost-cause checks) share only this.
+pub fn finding(line: usize, message: impl Into<String>) -> Finding {
+    Finding {
+        line,
+        message: message.into(),
+    }
+}
+
+/// A `Finding` reported at the first line of `node`.
+pub fn finding_at(node: Node, message: impl Into<String>) -> Finding {
+    finding(node.start_position().row + 1, message)
+}
+
 /// Runs `idiom` over the file's parsed tree and builds one `Finding` per site.
 pub fn scan<I: ErrorIdiom>(idiom: &I, file: &Path, ctx: &CheckContext) -> Result<Vec<Finding>> {
     let tree = ctx
@@ -43,10 +57,7 @@ pub fn scan<I: ErrorIdiom>(idiom: &I, file: &Path, ctx: &CheckContext) -> Result
     Ok(idiom
         .recognize(file, tree, ctx.source)
         .into_iter()
-        .map(|site| Finding {
-            line: site.line,
-            message: site.message,
-        })
+        .map(|site| finding(site.line, site.message))
         .collect())
 }
 
@@ -97,6 +108,15 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn finding_builders_report_one_based_line() {
+        let src = "package main\n\nfunc f() {}\n";
+        let tree = parse_go(src).unwrap();
+        let func = tree.root_node().named_child(1).unwrap();
+        assert_eq!(finding_at(func, "m"), finding(3, "m"));
+        assert_eq!(finding(7, String::from("x")).line, 7);
     }
 
     #[test]

@@ -525,13 +525,13 @@ fn check_throw_statement(
         && !cause_recorded_before(caught, node, src)
     {
         let caught_name = caught.name;
-        findings.push(Finding {
-            line: node.start_position().row + 1,
-            message: format!(
+        findings.push(crate::error_idiom::finding_at(
+            node,
+            format!(
                 "throws a new exception without passing `{caught_name}` as its cause — the \
                  original stack trace is lost (SonarQube S1166)"
             ),
-        });
+        ));
     }
 }
 

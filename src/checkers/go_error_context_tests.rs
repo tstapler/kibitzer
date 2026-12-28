@@ -14,6 +14,7 @@ fn flags_bare_passthrough_when_wrapping_convention_exists() {
     );
     let findings = check_source(&src).unwrap();
     assert_eq!(findings.len(), 1);
+    assert_eq!(findings[0].line, 8);
 }
 
 #[test]
