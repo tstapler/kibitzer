@@ -3,6 +3,8 @@
 //! opt-in table can replace the per-language hard-coding without changing them. Regenerate
 //! with `BLESS=1 cargo test --test check_enable_golden` and review the diff.
 
+#![allow(non_snake_case)]
+
 #[path = "../src/test_dir.rs"]
 mod test_dir;
 
@@ -189,7 +191,10 @@ fn render() -> String {
         &mut out,
         "explain god-class",
         NO_FILES,
-        &[&["explain", "god-class"], &["explain", "java-error-context"]],
+        &[
+            &["explain", "god-class"],
+            &["explain", "java-error-context"],
+        ],
     );
     // Non-Rust opt-ins that the registry-driven table newly serves: pinned so the change is visible.
     for name in [
@@ -216,6 +221,105 @@ fn render() -> String {
                 &["explain", name],
             ],
         );
+    }
+    // The new capability: families and narrowing by `--lang`.
+    let go_repo: &[(&str, &str)] = &[("a.go", "package a\n")];
+    let lang_cases: &[&[&[&str]]] = &[
+        &[
+            &["check", "enable", "sentinel-return", "--lang", "python"],
+            &["check", "enable", "sentinel-return", "--lang", "typescript"],
+            &["check", "enable", "sentinel-return", "--lang", "java"],
+            &["check", "enable", "sentinel-return", "--lang", "go"],
+            &["check", "disable", "sentinel-return", "--lang", "python"],
+            &["check", "disable", "sentinel-return", "--lang", "java"],
+            &[
+                "check",
+                "disable",
+                "sentinel-return",
+                "--lang",
+                "typescript",
+            ],
+        ],
+        &[
+            &["check", "enable", "test-no-assertion", "--lang", "kotlin"],
+            &["check", "enable", "test-no-assertion", "--lang", "java"],
+            &["check", "enable", "ignored-error", "--lang", "java"],
+            &["check", "enable", "ignored-error", "--lang", "kotlin"],
+            &["check", "enable", "swallowed-interrupt", "--lang", "go"],
+            &["check", "enable", "lcom", "--lang", "typescript"],
+            &["check", "enable", "sentinel-return"],
+        ],
+        &[
+            &[
+                "check",
+                "enable",
+                "unreferenced-private-symbol",
+                "--lang",
+                "typescript",
+            ],
+            &[
+                "check",
+                "enable",
+                "unreferenced-private-symbol",
+                "--lang",
+                "go",
+            ],
+            &[
+                "check",
+                "enable",
+                "unreferenced-private-symbol",
+                "--lang",
+                "go",
+            ],
+            &[
+                "check",
+                "disable",
+                "unreferenced-private-symbol",
+                "--lang",
+                "typescript",
+            ],
+            &[
+                "check",
+                "disable",
+                "unreferenced-private-symbol",
+                "--lang",
+                "go",
+            ],
+            &[
+                "check",
+                "enable",
+                "unreferenced-private-symbol",
+                "--lang",
+                "python",
+            ],
+        ],
+        &[
+            &["check", "enable", "god-class", "--lang", "go"],
+            &["check", "enable", "god-class", "--lang", "typescript"],
+            &["check", "disable", "god-class", "--lang", "go"],
+            &["check", "disable", "god-class", "--lang", "go"],
+            &["check", "enable", "go-package-focus", "--lang", "go"],
+            &["check", "enable", "split-loop-go", "--lang", "go"],
+            &["check", "enable", "split-loop-go", "--lang", "java"],
+            &["check", "enable", "import-cycles", "--lang", "go"],
+            &["check", "enable", "nonsense", "--lang", "go"],
+            &[
+                "check",
+                "enable",
+                "duplicate-code-fuzzy",
+                "--lang",
+                "python",
+            ],
+            &["check", "disable", "structural", "--lang", "java"],
+            &["check", "enable", "syntax-rules", "--lang", "kotlin"],
+            &["check", "disable", "syntax-rules", "--lang", "kotlin"],
+            &["check", "disable", "file-size", "--lang", "kotlin"],
+            &["check", "enable", "split-loop", "--lang", "cobol"],
+            &["check", "enable", "split-loop", "--lang", "rust"],
+        ],
+    ];
+    for (i, steps) in lang_cases.iter().enumerate() {
+        sequence(&mut out, &format!("lang case {i}"), go_repo, steps);
     }
     out
 }

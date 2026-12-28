@@ -9,6 +9,8 @@ use std::path::{Path, PathBuf};
 use serde_json::{Map, Value, json};
 
 use crate::config::{known_check_names, nearest_name};
+use crate::language_parity::{Column, LangParity, cell_code};
+use crate::opt_in::{self, Kind, OptIn};
 #[cfg(test)]
 use crate::rust_parity::Label;
 use crate::rust_parity::{
@@ -24,7 +26,11 @@ pub const EXIT_WRITE_FAILED: u8 = 4;
 const ALL_LANGUAGES_NOTE: &str =
     "this check is not Rust-specific: it also applies to other languages in this repo";
 const GOD_CLASS: &str = "god-class";
-const GOD_CLASS_GO_ENTRY: &str = r#"{"name":"god-class","architecture_checker":"god-class","severity":"advisory","triggers":["batch"]}"#;
+const GOD_CLASS_UNSCOPED_ENTRY: &str = r#"{"name":"god-class","architecture_checker":"god-class","severity":"advisory","triggers":["batch"]}"#;
+const RUST_GLOB: &str = "**/*.rs";
+/// The arms a bare `check enable god-class` opts in: the Go arm predates the language table, so
+/// its entry stays unscoped. A language ported later needs `--lang`, never a bare enable.
+const BARE_ARMS: &[Column] = &[Column::Go];
 const MODEL_DISABLE_ROUTE: &str = "one name serves every language, so `check disable --rust` cannot do it; to turn it off for Rust alone add a scope entry such as \"!**/*.rs\" to the check in .kibitzer/inspect.json (a kibitzer:ignore comment does not apply to whole-repo checks), or run `kibitzer check disable <name>` (without --rust) to turn it off for every language (see docs/suppressing-checks.md)";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,35 +65,80 @@ impl Outcome {
     }
 }
 
-/// Which languages a repo has source files for; only `god-class` (default entry scoped to
-/// `**/*.rs`, Go arm opt-in) needs it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// What `god-class` enable/disable needs to know: whether the repo has Rust files and which
+/// opt-in arms (columns whose `god-class` cell is `O`) it has files for. Only `god-class`
+/// (default entry scoped to `**/*.rs`, other arms opt-in) needs it.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RepoLangs {
-    pub go: bool,
+    pub arms: Vec<Column>,
     pub rust: bool,
 }
 
 impl Default for RepoLangs {
-    /// Unknown repo: behave as the Rust-default case (no Go files known).
+    /// Unknown repo: behave as the Rust-default case (no arm files known).
     fn default() -> Self {
         RepoLangs {
-            go: false,
+            arms: Vec::new(),
             rust: true,
         }
     }
 }
 
+/// The opt-in arms of `god-class` from the language table.
+fn god_class_arms() -> Vec<Column> {
+    opt_in::opt_in_columns(GOD_CLASS, &crate::config::default_checks())
+}
+
+fn bare_arms() -> Vec<Column> {
+    god_class_arms()
+        .into_iter()
+        .filter(|a| BARE_ARMS.contains(a))
+        .collect()
+}
+
+fn arm_names(arms: &[Column]) -> String {
+    arms.iter().map(|a| a.label()).collect::<Vec<_>>().join("/")
+}
+
+fn arm_exts(arms: &[Column]) -> String {
+    arms.iter()
+        .flat_map(|a| a.languages())
+        .flat_map(|l| l.extensions())
+        .map(|e| format!(".{e}"))
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
 impl RepoLangs {
     fn detect(root: &Path) -> Self {
         let files = crate::check::walk_and_collect_files(root).unwrap_or_default();
-        let has = |ext: &str| {
+        let has_any = |exts: &[&str]| {
             files
                 .iter()
-                .any(|f| f.extension().is_some_and(|e| e == ext))
+                .any(|f| f.extension().is_some_and(|e| exts.iter().any(|x| e == *x)))
         };
         RepoLangs {
-            go: has("go"),
-            rust: has("rs"),
+            arms: bare_arms()
+                .into_iter()
+                .filter(|a| {
+                    let exts: Vec<&str> = a
+                        .languages()
+                        .iter()
+                        .flat_map(|l| l.extensions())
+                        .copied()
+                        .collect();
+                    has_any(&exts)
+                })
+                .collect(),
+            rust: has_any(&["rs"]),
+        }
+    }
+
+    /// `--lang <arm>`: the user named the arm, so it counts as present.
+    fn for_arm(column: Column) -> Self {
+        RepoLangs {
+            arms: vec![column],
+            rust: true,
         }
     }
 }
@@ -181,26 +232,9 @@ fn resolve(
     Ok(resolved)
 }
 
-fn is_default_check(name: &str) -> bool {
-    crate::config::default_checks()
-        .iter()
-        .any(|c| c.name == name)
-}
-
 fn refusal(name: &str) -> Option<Outcome> {
     let label = label_for(name, &Default::default());
     let detail = match coverage_for(name) {
-        // An opt-in check for another language (`test-no-assertion-python`): `enable` only writes
-        // Rust snippets, so point at the config entry instead of claiming there is nothing to do.
-        Coverage::NotApplicable(_) if !is_default_check(name) => {
-            return Some(Outcome::fail(
-                EXIT_REFUSED,
-                format!(
-                    "{name}: opt-in check for another language, which `check enable` cannot write; add \
-                     {{\"name\":\"{name}\",\"checker\":\"{name}\",\"severity\":\"advisory\"}} to \"checks\" in .kibitzer/inspect.json"
-                ),
-            ));
-        }
         Coverage::NotApplicable(reason) => format!(" (reason: {reason})"),
         Coverage::Planned { issue, .. } => format!(" (see {issue})"),
         _ => return None,
@@ -228,10 +262,10 @@ pub fn plan_in(
     text: Option<&str>,
     langs: RepoLangs,
 ) -> Outcome {
-    if let Some(entry) = crate::config::java_opt_in_entry(name)
+    if let Some(opt) = opt_in::opt_in(name)
         && !(action == Action::Disable && rust)
     {
-        return plan_java_opt_in(action, name, entry, text);
+        return plan_opt_in(action, &opt, None, text);
     }
     let mut lines = Vec::new();
     let resolved = match resolve(name, action, rust, &mut lines) {
@@ -263,9 +297,220 @@ pub fn plan_in(
     }
 }
 
-/// `enable|disable` for an opt-in Java check: it acts on the Java check itself (never a Rust
-/// sibling) by adding or removing its scoped `checks` entry.
-fn plan_java_opt_in(action: Action, name: &str, entry: Value, text: Option<&str>) -> Outcome {
+/// `enable|disable <family> --lang <language>`: acts on the names the family's cell for that
+/// language relies on, and refuses a cell that is not built or not applicable.
+pub fn plan_family(action: Action, key: &str, column: Column, text: Option<&str>) -> Outcome {
+    let Some(row) = opt_in::family(key) else {
+        return Outcome::fail(EXIT_UNKNOWN, format!("unknown check family \"{key}\""));
+    };
+    let label = column.label();
+    let refuse = |why: String| Outcome::fail(EXIT_REFUSED, format!("{key} ({label}): {why}"));
+    match row.cell(column) {
+        LangParity::NotApplicable(reason) => {
+            return refuse(format!(
+                "not applicable ({reason}); there is nothing to enable or disable"
+            ));
+        }
+        LangParity::Planned(issue) => {
+            return refuse(format!("not built yet (see {issue})"));
+        }
+        LangParity::EvidenceGate { gate, .. } => {
+            return refuse(format!(
+                "not built yet; it needs evidence first (task {gate})"
+            ));
+        }
+        LangParity::Supported { .. } => {}
+    }
+    let defaults = crate::config::default_checks();
+    let code = match cell_code(
+        crate::language_parity::LANGUAGE_PARITY,
+        row,
+        column,
+        &defaults,
+    ) {
+        Ok(c) => c,
+        Err(e) => return refuse(e),
+    };
+    let mut lines = Vec::new();
+    let mut current = text.map(String::from);
+    let mut exit = EXIT_OK;
+    for name in opt_in::cell_names(row, column) {
+        let out = family_step(action, name, column, code, current.as_deref());
+        lines.extend(out.lines);
+        exit = exit.max(out.code);
+        if let Some(t) = out.new_text {
+            current = Some(t);
+        }
+        if out.code == EXIT_UNREADABLE {
+            break;
+        }
+    }
+    let changed = current.as_deref() != text;
+    if changed && exit != EXIT_OK {
+        lines.push("nothing written: a check in this family was refused or unreadable".to_string());
+    }
+    Outcome {
+        new_text: current.filter(|_| changed && exit == EXIT_OK),
+        lines,
+        code: exit,
+    }
+}
+
+fn family_step(
+    action: Action,
+    name: &str,
+    column: Column,
+    code: char,
+    text: Option<&str>,
+) -> Outcome {
+    if let Some(opt) = opt_in::opt_in(name) {
+        return plan_opt_in(action, &opt, Some(column), text);
+    }
+    if name == GOD_CLASS {
+        return match action {
+            Action::Enable => plan_in(action, name, false, text, RepoLangs::for_arm(column)),
+            Action::Disable => disable_god_class_arm(column, text),
+        };
+    }
+    if code == 'D' {
+        return default_step(action, name, column, text);
+    }
+    Outcome::fail(
+        EXIT_REFUSED,
+        format!(
+            "{name}: one name serves several languages, so `--lang {}` cannot narrow it; use `kibitzer check {} {name}` without --lang",
+            column.label().to_lowercase(),
+            if action == Action::Enable {
+                "enable"
+            } else {
+                "disable"
+            },
+        ),
+    )
+}
+
+/// A default-on name reached through a family cell: it only goes in or out of `disabled`.
+fn default_step(action: Action, name: &str, column: Column, text: Option<&str>) -> Outcome {
+    let mut map = match parse(text) {
+        Ok(m) => m,
+        Err(e) => {
+            return Outcome::fail(
+                EXIT_UNREADABLE,
+                format!("cannot edit .kibitzer/inspect.json: {e}"),
+            );
+        }
+    };
+    let serves_only_column = crate::checker::lookup(name).is_some_and(|c| {
+        let own = opt_in::column_globs(&[column]);
+        c.language()
+            .is_some_and(|l| column.languages().contains(&l))
+            || (!c.file_globs().is_empty()
+                && c.file_globs().iter().all(|g| own.iter().any(|o| o == g)))
+    });
+    if action == Action::Enable {
+        let was_disabled = remove_name(&mut map, "disabled", name);
+        let line = if was_disabled {
+            format!("{name}: enabled (removed from \"disabled\")")
+        } else {
+            format!("{name}: already enabled by default")
+        };
+        return Outcome::done(vec![line], was_disabled.then(|| render(&map)));
+    }
+    if !serves_only_column {
+        let ext = column
+            .languages()
+            .first()
+            .and_then(|l| l.extensions().first())
+            .copied()
+            .unwrap_or("*");
+        return Outcome::fail(
+            EXIT_REFUSED,
+            format!(
+                "{name}: one name serves every language, so it cannot be turned off for {} alone; add a scope entry such as \"!**/*.{ext}\" to the check in .kibitzer/inspect.json, or run `kibitzer check disable {name}` to turn it off for every language",
+                column.label()
+            ),
+        );
+    }
+    let Some(arr) = map
+        .entry("disabled")
+        .or_insert_with(|| json!([]))
+        .as_array_mut()
+    else {
+        return Outcome::fail(EXIT_UNREADABLE, "\"disabled\" is not an array".to_string());
+    };
+    if arr.iter().any(|d| d == name) {
+        return Outcome::done(vec![format!("{name}: already disabled")], None);
+    }
+    arr.push(Value::String(name.to_string()));
+    Outcome::done(
+        vec![format!("{name}: disabled (added to \"disabled\")")],
+        Some(render(&map)),
+    )
+}
+
+/// `disable god-class --lang <arm>`: drops one arm and keeps Rust (and any other arm) on.
+fn disable_god_class_arm(column: Column, text: Option<&str>) -> Outcome {
+    let mut map = match parse(text) {
+        Ok(m) => m,
+        Err(e) => {
+            return Outcome::fail(
+                EXIT_UNREADABLE,
+                format!("cannot edit .kibitzer/inspect.json: {e}"),
+            );
+        }
+    };
+    let label = column.label();
+    let globs = opt_in::column_globs(&[column]);
+    let others: Vec<Column> = god_class_arms()
+        .into_iter()
+        .filter(|a| *a != column)
+        .collect();
+    let wanted: Vec<String> = std::iter::once(RUST_GLOB.to_string())
+        .chain(opt_in::column_globs(&others))
+        .collect();
+    let edited = match edit_scope(&mut map, GOD_CLASS, &globs, false) {
+        ScopeEdit::Missing => {
+            return Outcome::done(
+                vec![format!(
+                    "god-class: the {label} arm is already off (no explicit entry)"
+                )],
+                None,
+            );
+        }
+        ScopeEdit::Unscoped => {
+            if let Some(entry) = map
+                .get_mut("checks")
+                .and_then(Value::as_array_mut)
+                .and_then(|a| a.iter_mut().find(|c| c["name"] == GOD_CLASS))
+            {
+                entry["scope"] = json!(wanted);
+            }
+            ScopeEdit::Changed
+        }
+        other => other,
+    };
+    let only_rust = map
+        .get("checks")
+        .and_then(Value::as_array)
+        .and_then(|a| a.iter().find(|c| c["name"] == GOD_CLASS))
+        .is_some_and(|c| names_in_value(&c["scope"]) == [RUST_GLOB]);
+    if only_rust || edited == ScopeEdit::Emptied {
+        remove_check(&mut map, GOD_CLASS);
+    }
+    let changed = edited != ScopeEdit::Unchanged;
+    let line = if changed {
+        format!("god-class: the {label} arm is off (Rust stays on by default)")
+    } else {
+        format!("god-class: the {label} arm is already off")
+    };
+    Outcome::done(vec![line], changed.then(|| render(&map)))
+}
+
+/// `enable|disable` for a registered opt-in check: it acts on the check itself (never a Rust
+/// sibling) by adding or removing its scoped `checks` entry. `column` narrows a whole-repo
+/// check to one language by editing the entry's scope.
+fn plan_opt_in(action: Action, opt: &OptIn, column: Option<Column>, text: Option<&str>) -> Outcome {
+    let name = opt.name.as_str();
     let mut map = match parse(text) {
         Ok(m) => m,
         Err(e) => {
@@ -276,12 +521,36 @@ fn plan_java_opt_in(action: Action, name: &str, entry: Value, text: Option<&str>
         }
     };
     let mut lines = Vec::new();
-    let changed = match action {
-        Action::Enable if has_check(&map, name) => {
+    let narrow = column.filter(|_| opt.kind == Kind::Model);
+    let changed = match (action, narrow) {
+        (Action::Enable, Some(c)) if has_check(&map, name) => {
+            let globs = opt_in::column_globs(&[c]);
+            match edit_scope(&mut map, name, &globs, true) {
+                ScopeEdit::Changed => {
+                    lines.push(format!(
+                        "{name}: enabled for {} (added to the entry's scope)",
+                        c.label()
+                    ));
+                    true
+                }
+                ScopeEdit::Unscoped => {
+                    lines.push(format!(
+                        "{name}: already enabled (the entry has no scope, so it covers {})",
+                        c.label()
+                    ));
+                    false
+                }
+                _ => {
+                    lines.push(format!("{name}: already enabled for {}", c.label()));
+                    false
+                }
+            }
+        }
+        (Action::Enable, _) if has_check(&map, name) => {
             lines.push(format!("{name}: already enabled"));
             false
         }
-        Action::Enable => {
+        (Action::Enable, _) => {
             remove_name(&mut map, "disabled", name);
             let Some(arr) = map
                 .entry("checks")
@@ -290,19 +559,43 @@ fn plan_java_opt_in(action: Action, name: &str, entry: Value, text: Option<&str>
             else {
                 return Outcome::fail(EXIT_UNREADABLE, "\"checks\" is not an array".to_string());
             };
-            arr.push(entry);
+            let columns = narrow.map(|c| [c]);
+            arr.push(opt.entry(columns.as_ref().map(|c| c.as_slice())));
             lines.push(format!("{name}: enabled (added to \"checks\")"));
             true
         }
-        Action::Disable => {
-            let removed = map
-                .get_mut("checks")
-                .and_then(Value::as_array_mut)
-                .is_some_and(|arr| {
-                    let before = arr.len();
-                    arr.retain(|c| c["name"] != name);
-                    arr.len() != before
-                });
+        (Action::Disable, Some(c)) if has_check(&map, name) => {
+            let globs = opt_in::column_globs(&[c]);
+            match edit_scope(&mut map, name, &globs, false) {
+                ScopeEdit::Unscoped => {
+                    return Outcome::fail(
+                        EXIT_REFUSED,
+                        format!(
+                            "{name}: the \"checks\" entry has no scope, so it cannot be narrowed to drop {}; edit its scope or run `kibitzer check disable {name}`",
+                            c.label()
+                        ),
+                    );
+                }
+                ScopeEdit::Emptied => {
+                    remove_check(&mut map, name);
+                    lines.push(format!("{name}: disabled (removed from \"checks\")"));
+                    true
+                }
+                ScopeEdit::Changed => {
+                    lines.push(format!(
+                        "{name}: disabled for {} (removed from the entry's scope)",
+                        c.label()
+                    ));
+                    true
+                }
+                _ => {
+                    lines.push(format!("{name}: already off for {}", c.label()));
+                    false
+                }
+            }
+        }
+        (Action::Disable, _) => {
+            let removed = remove_check(&mut map, name);
             lines.push(if removed {
                 format!("{name}: disabled (removed from \"checks\")")
             } else {
@@ -312,6 +605,70 @@ fn plan_java_opt_in(action: Action, name: &str, entry: Value, text: Option<&str>
         }
     };
     Outcome::done(lines, changed.then(|| render(&map)))
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum ScopeEdit {
+    Missing,
+    /// The entry has no scope: it covers every language and cannot be narrowed.
+    Unscoped,
+    Unchanged,
+    Changed,
+    Emptied,
+}
+
+/// Adds or removes `globs` in the scope of the `name` entry.
+fn edit_scope(map: &mut Map<String, Value>, name: &str, globs: &[String], add: bool) -> ScopeEdit {
+    let Some(entry) = map
+        .get_mut("checks")
+        .and_then(Value::as_array_mut)
+        .and_then(|a| a.iter_mut().find(|c| c["name"] == name))
+    else {
+        return ScopeEdit::Missing;
+    };
+    let mut scope = names_in_value(&entry["scope"]);
+    if scope.is_empty() {
+        return ScopeEdit::Unscoped;
+    }
+    let before = scope.clone();
+    if add {
+        for g in globs {
+            if !scope.contains(g) {
+                scope.push(g.clone());
+            }
+        }
+    } else {
+        scope.retain(|s| !globs.contains(s));
+    }
+    if scope == before {
+        return ScopeEdit::Unchanged;
+    }
+    if scope.iter().all(|s| s.starts_with('!')) {
+        return ScopeEdit::Emptied;
+    }
+    entry["scope"] = json!(scope);
+    ScopeEdit::Changed
+}
+
+fn names_in_value(v: &Value) -> Vec<String> {
+    v.as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|x| x.as_str().map(String::from))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Removes every `checks` entry named `name`; true when something was removed.
+fn remove_check(map: &mut Map<String, Value>, name: &str) -> bool {
+    map.get_mut("checks")
+        .and_then(Value::as_array_mut)
+        .is_some_and(|arr| {
+            let before = arr.len();
+            arr.retain(|c| c["name"] != name);
+            arr.len() != before
+        })
 }
 
 enum Step {
@@ -367,8 +724,9 @@ fn enable(
     Step::Write
 }
 
-/// `god-class` is on by default for Rust only; the Go arm is opt-in via an unscoped entry (an
-/// entry replaces the scoped default by name, so it keeps Rust on too).
+/// `god-class` is on by default for Rust only; other arms are opt-in via an entry that replaces
+/// the scoped default by name. With every arm selected the entry is unscoped (it reaches the
+/// whole engine); otherwise it lists Rust plus the selected arms so a later port is not enabled.
 fn enable_god_class(
     map: &mut Map<String, Value>,
     lines: &mut Vec<String>,
@@ -380,6 +738,8 @@ fn enable_god_class(
     } else {
         "god-class"
     };
+    let all_arms = god_class_arms();
+    let rust_and_arms = format!("Rust and {}", arm_names(&all_arms));
     if has_check(map, GOD_CLASS) {
         if god_class_entry_is_inert(map) {
             lines.push(format!(
@@ -387,7 +747,7 @@ fn enable_god_class(
             ));
         } else {
             lines.push(format!(
-                "{prefix}: an explicit \"checks\" entry decides which languages report (Rust and Go when it has no scope)"
+                "{prefix}: an explicit \"checks\" entry decides which languages report ({rust_and_arms} when it has no scope)"
             ));
         }
         return if was_disabled {
@@ -396,8 +756,9 @@ fn enable_god_class(
             Step::NoOp
         };
     }
-    if langs.go {
-        let entry = serde_json::from_str(GOD_CLASS_GO_ENTRY).unwrap_or(Value::Null);
+    let arm = arm_names(&bare_arms());
+    if !langs.arms.is_empty() {
+        let scope = god_class_scope(&all_arms, &langs.arms);
         let Some(arr) = map
             .entry("checks")
             .or_insert_with(|| json!([]))
@@ -408,20 +769,49 @@ fn enable_god_class(
                 "\"checks\" is not an array".to_string(),
             ));
         };
-        arr.push(entry);
-        lines.push(format!(
-            "{prefix}: the Rust arm is on by default; this repo has .go files, so added an unscoped \"checks\" entry to opt the Go arm in too"
-        ));
+        arr.push(serde_json::from_str(&god_class_entry(&scope)).unwrap_or(Value::Null));
+        let selected = arm_names(&langs.arms);
+        lines.push(if scope.is_empty() {
+            format!(
+                "{prefix}: the Rust arm is on by default; this repo has {} files, so added an unscoped \"checks\" entry to opt the {selected} arm in too",
+                arm_exts(&langs.arms)
+            )
+        } else {
+            format!(
+                "{prefix}: the Rust arm is on by default; added a \"checks\" entry scoped to Rust and {selected} to opt the {selected} arm in too"
+            )
+        });
         return Step::Write;
     }
     lines.push(format!(
-        "{prefix}: the Rust arm is on by default; the Go arm is opt-in and this repo has no .go files, so nothing to add (to opt in anyway, add to \"checks\": {GOD_CLASS_GO_ENTRY})"
+        "{prefix}: the Rust arm is on by default; the {arm} arm is opt-in and this repo has no {} files, so nothing to add (to opt in anyway, add to \"checks\": {GOD_CLASS_UNSCOPED_ENTRY})",
+        arm_exts(&bare_arms())
     ));
     if was_disabled {
         Step::Write
     } else {
         Step::NoOp
     }
+}
+
+/// Empty (unscoped) when `selected` covers every opt-in arm, else Rust plus the selected arms.
+fn god_class_scope(all_arms: &[Column], selected: &[Column]) -> Vec<String> {
+    if all_arms.iter().all(|a| selected.contains(a)) {
+        return Vec::new();
+    }
+    let mut scope = vec![RUST_GLOB.to_string()];
+    scope.extend(opt_in::column_globs(selected));
+    scope
+}
+
+fn god_class_entry(scope: &[String]) -> String {
+    if scope.is_empty() {
+        return GOD_CLASS_UNSCOPED_ENTRY.to_string();
+    }
+    let scope = serde_json::to_string(scope).unwrap_or_default();
+    format!(
+        r#"{{"name":"god-class","architecture_checker":"god-class","severity":"advisory","scope":{scope},"triggers":["batch"]}}"#
+    )
 }
 
 /// True when every `god-class` entry has neither `architecture_checker` nor `command`, so the
@@ -462,12 +852,12 @@ fn disable_god_class(
             arr.retain(|c| c["name"] != GOD_CLASS);
             arr.len() != before
         });
-    if langs.go && !langs.rust {
+    if !langs.arms.is_empty() && !langs.rust {
         if removed_entry {
             lines.push("god-class: disabled (removed the explicit \"checks\" entry; the default entry is Rust-only and this repo has no .rs files)".to_string());
             return Step::Write;
         }
-        lines.push("god-class: already off here: the default entry is Rust-only, this repo has no .rs files, and the Go arm is opt-in with no entry".to_string());
+        lines.push(format!("god-class: already off here: the default entry is Rust-only, this repo has no .rs files, and the {} arm is opt-in with no entry", arm_names(&bare_arms())));
         return Step::NoOp;
     }
     let Some(disabled) = map
@@ -575,6 +965,46 @@ fn repo_root_of(path: &Path, cwd: &Path) -> PathBuf {
         .unwrap_or_else(|| cwd.to_path_buf())
 }
 
+/// Picks the family, narrowed opt-in or by-name path; `Err` is a terminal refusal.
+fn route(
+    action: Action,
+    name: &str,
+    rust: bool,
+    column: Option<Column>,
+    text: Option<&str>,
+    langs: RepoLangs,
+) -> Result<Outcome, Outcome> {
+    let Some(column) = column else {
+        if opt_in::family(name).is_some() && !known_check_names().iter().any(|n| n == name) {
+            return Err(Outcome::fail(
+                EXIT_UNKNOWN,
+                format!(
+                    "\"{name}\" is a check family, not a check; pass --lang <language> to act on its checks"
+                ),
+            ));
+        }
+        return Ok(plan_in(action, name, rust, text, langs));
+    };
+    if opt_in::family(name).is_some() {
+        return Ok(plan_family(action, name, column, text));
+    }
+    match opt_in::opt_in(name) {
+        Some(opt) if opt.columns.contains(&column) => {
+            Ok(plan_opt_in(action, &opt, Some(column), text))
+        }
+        Some(opt) => Err(Outcome::fail(
+            EXIT_REFUSED,
+            format!("{}: not an opt-in check for {}", opt.name, column.label()),
+        )),
+        None => Err(Outcome::fail(
+            EXIT_UNKNOWN,
+            format!(
+                "--lang selects a language within a check family or an opt-in check; \"{name}\" is neither"
+            ),
+        )),
+    }
+}
+
 /// Writes `text` over `path` via a same-directory temp file and `rename`, keeping the mode.
 pub fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
     use std::io::Write;
@@ -598,7 +1028,21 @@ pub fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
 }
 
 /// Runs the command against the file system; returns the exit code after printing.
-pub fn run(action: Action, name: &str, rust: bool, dry_run: bool, cwd: &Path) -> u8 {
+pub fn run(
+    action: Action,
+    name: &str,
+    rust: bool,
+    lang: Option<&str>,
+    dry_run: bool,
+    cwd: &Path,
+) -> u8 {
+    let column = match lang.map(opt_in::column_for).transpose() {
+        Ok(c) => c,
+        Err(e) => {
+            println!("{e}");
+            return EXIT_UNKNOWN;
+        }
+    };
     let path = target_path(cwd);
     let text = match std::fs::read_to_string(&path) {
         Ok(t) => Some(t),
@@ -613,7 +1057,8 @@ pub fn run(action: Action, name: &str, rust: bool, dry_run: bool, cwd: &Path) ->
     } else {
         RepoLangs::default()
     };
-    let outcome = plan_in(action, name, rust, text.as_deref(), langs);
+    let outcome =
+        route(action, name, rust, column, text.as_deref(), langs).unwrap_or_else(|refusal| refusal);
     for line in &outcome.lines {
         println!("{line}");
     }
@@ -656,13 +1101,19 @@ mod tests {
     #![allow(non_snake_case)]
     use super::*;
 
+    const JAVA_OPT_IN: &[(&str, &[&str])] = &[
+        ("java-ignored-error", &["**/*.java", "!**/test/**"]),
+        ("java-swallowed-interrupt", &["**/*.java"]),
+        ("java-lost-exception-cause", &["**/*.java"]),
+    ];
+
     fn text_of(o: &Outcome) -> &str {
         o.new_text.as_deref().expect("a write")
     }
 
     #[test]
     fn enable_should_AddScopedJavaEntry_When_CheckIsAnOptInJavaCheck() {
-        for (name, scope) in crate::config::JAVA_OPT_IN {
+        for (name, scope) in JAVA_OPT_IN {
             let o = plan(Action::Enable, name, false, None);
             assert_eq!(o.code, EXIT_OK, "{name}");
             assert!(
@@ -762,15 +1213,12 @@ mod tests {
     }
 
     #[test]
-    fn enable_should_PointAtConfigEntry_When_OptInCheckIsForAnotherLanguage() {
+    fn enable_should_WriteScopedEntry_When_OptInCheckIsForAnotherLanguage() {
         let o = plan(Action::Enable, "test-no-assertion-python", false, None);
-        assert_eq!(o.code, EXIT_REFUSED);
-        assert!(
-            o.lines[0].contains("\"checker\":\"test-no-assertion-python\"")
-                && !o.lines[0].contains("Not applicable for Rust"),
-            "{:?}",
-            o.lines
-        );
+        assert_eq!(o.code, EXIT_OK, "{:?}", o.lines);
+        let v: Value = serde_json::from_str(text_of(&o)).unwrap();
+        assert_eq!(v["checks"][0]["checker"], "test-no-assertion-python");
+        assert_eq!(v["checks"][0]["scope"], json!(["**/*.py"]));
     }
 
     #[test]
@@ -889,18 +1337,18 @@ mod tests {
         let path = dir.join(".kibitzer/inspect.json");
         std::fs::write(&path, "{}\n").unwrap();
         assert_eq!(
-            run(Action::Enable, "import-cycles", false, true, &dir),
+            run(Action::Enable, "import-cycles", false, None, true, &dir),
             EXIT_OK
         );
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "{}\n");
         assert_eq!(
-            run(Action::Enable, "import-cycles", false, false, &dir),
+            run(Action::Enable, "import-cycles", false, None, false, &dir),
             EXIT_OK
         );
         let after = std::fs::read_to_string(&path).unwrap();
         assert!(after.contains("import-cycles"));
         assert_eq!(
-            run(Action::Enable, "import-cycles", false, false, &dir),
+            run(Action::Enable, "import-cycles", false, None, false, &dir),
             EXIT_OK
         );
         assert_eq!(
@@ -916,18 +1364,12 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
-    const GO: RepoLangs = RepoLangs {
-        go: true,
-        rust: false,
-    };
-    const RUST: RepoLangs = RepoLangs {
-        go: false,
-        rust: true,
-    };
-    const MIXED: RepoLangs = RepoLangs {
-        go: true,
-        rust: true,
-    };
+    fn repo_langs(go: bool, rust: bool) -> RepoLangs {
+        RepoLangs {
+            arms: if go { vec![Column::Go] } else { vec![] },
+            rust,
+        }
+    }
 
     fn effective(text: Option<&str>) -> crate::config::Config {
         let local: crate::config::Config = text
@@ -945,7 +1387,13 @@ mod tests {
 
     #[test]
     fn enable_god_class_should_TellTheTruthAndWriteNothing_When_RepoIsRustOnly() {
-        let o = plan_in(Action::Enable, "god-class", false, None, RUST);
+        let o = plan_in(
+            Action::Enable,
+            "god-class",
+            false,
+            None,
+            repo_langs(false, true),
+        );
         assert_eq!((o.code, o.new_text.is_none()), (EXIT_OK, true));
         let said = o.lines.join("\n");
         assert!(
@@ -957,7 +1405,13 @@ mod tests {
 
     #[test]
     fn enable_god_class_should_WriteGoOptIn_When_RepoIsGoOnly() {
-        let o = plan_in(Action::Enable, "god-class", false, None, GO);
+        let o = plan_in(
+            Action::Enable,
+            "god-class",
+            false,
+            None,
+            repo_langs(true, false),
+        );
         let text = text_of(&o);
         assert_eq!(god_scope(&effective(Some(text))), Some(vec![]));
         let v: Value = serde_json::from_str(text).unwrap();
@@ -967,7 +1421,13 @@ mod tests {
 
     #[test]
     fn enable_god_class_should_KeepRustOn_When_RepoIsMixed() {
-        let o = plan_in(Action::Enable, "god-class", false, None, MIXED);
+        let o = plan_in(
+            Action::Enable,
+            "god-class",
+            false,
+            None,
+            repo_langs(true, true),
+        );
         let cfg = effective(Some(text_of(&o)));
         let scope = god_scope(&cfg).expect("entry");
         assert!(
@@ -979,13 +1439,19 @@ mod tests {
     #[test]
     fn enable_god_class_should_BeIdempotentAndKeepOtherEntries_When_RunTwice() {
         let src = "{\"checks\": [{\"name\": \"mine\", \"command\": \"true\"}]}";
-        let first = plan_in(Action::Enable, "god-class", false, Some(src), GO);
+        let first = plan_in(
+            Action::Enable,
+            "god-class",
+            false,
+            Some(src),
+            repo_langs(true, false),
+        );
         let again = plan_in(
             Action::Enable,
             "god-class",
             false,
             Some(text_of(&first)),
-            GO,
+            repo_langs(true, false),
         );
         assert_eq!((again.code, again.new_text.is_none()), (EXIT_OK, true));
         let v: Value = serde_json::from_str(text_of(&first)).unwrap();
@@ -1000,14 +1466,20 @@ mod tests {
 
     #[test]
     fn enable_god_class_should_ReenableAndOptInGo_When_RunAfterDisable() {
-        let off = plan_in(Action::Disable, "god-class", false, None, MIXED);
+        let off = plan_in(
+            Action::Disable,
+            "god-class",
+            false,
+            None,
+            repo_langs(true, true),
+        );
         assert!(text_of(&off).contains("\"disabled\""));
         let on = plan_in(
             Action::Enable,
             "god-class",
             false,
             Some(text_of(&off)),
-            MIXED,
+            repo_langs(true, true),
         );
         let cfg = effective(Some(text_of(&on)));
         assert!(cfg.disabled.is_empty(), "{:?}", cfg.disabled);
@@ -1017,7 +1489,7 @@ mod tests {
             "god-class",
             false,
             Some(text_of(&off)),
-            RUST,
+            repo_langs(false, true),
         );
         let cfg = effective(Some(text_of(&rust_back)));
         assert!(cfg.disabled.is_empty());
@@ -1026,15 +1498,33 @@ mod tests {
 
     #[test]
     fn disable_god_class_should_NotWriteANoOpDisabled_When_RepoIsGoOnly() {
-        let o = plan_in(Action::Disable, "god-class", false, None, GO);
+        let o = plan_in(
+            Action::Disable,
+            "god-class",
+            false,
+            None,
+            repo_langs(true, false),
+        );
         assert_eq!((o.code, o.new_text.is_none()), (EXIT_OK, true));
         assert!(o.lines.join("\n").contains("already off"), "{:?}", o.lines);
     }
 
     #[test]
     fn disable_god_class_should_RemoveTheGoOptInEntry_When_RepoIsGoOnly() {
-        let on = plan_in(Action::Enable, "god-class", false, None, GO);
-        let off = plan_in(Action::Disable, "god-class", false, Some(text_of(&on)), GO);
+        let on = plan_in(
+            Action::Enable,
+            "god-class",
+            false,
+            None,
+            repo_langs(true, false),
+        );
+        let off = plan_in(
+            Action::Disable,
+            "god-class",
+            false,
+            Some(text_of(&on)),
+            repo_langs(true, false),
+        );
         let cfg = effective(Some(text_of(&off)));
         assert_eq!(god_scope(&cfg), Some(vec!["**/*.rs".to_string()]));
         assert!(!text_of(&off).contains("\"disabled\""), "{}", text_of(&off));
@@ -1042,29 +1532,53 @@ mod tests {
 
     #[test]
     fn disable_god_class_should_TurnItOffEverywhere_When_MixedRepoHasGoOptIn() {
-        let on = plan_in(Action::Enable, "god-class", false, None, MIXED);
+        let on = plan_in(
+            Action::Enable,
+            "god-class",
+            false,
+            None,
+            repo_langs(true, true),
+        );
         let off = plan_in(
             Action::Disable,
             "god-class",
             false,
             Some(text_of(&on)),
-            MIXED,
+            repo_langs(true, true),
         );
         assert_eq!(god_scope(&effective(Some(text_of(&off)))), None);
     }
 
     #[test]
     fn disable_god_class_should_Disable_When_RepoIsRustOnly() {
-        let o = plan_in(Action::Disable, "god-class", false, None, RUST);
+        let o = plan_in(
+            Action::Disable,
+            "god-class",
+            false,
+            None,
+            repo_langs(false, true),
+        );
         assert_eq!(god_scope(&effective(Some(text_of(&o)))), None);
-        let again = plan_in(Action::Disable, "god-class", false, Some(text_of(&o)), RUST);
+        let again = plan_in(
+            Action::Disable,
+            "god-class",
+            false,
+            Some(text_of(&o)),
+            repo_langs(false, true),
+        );
         assert_eq!(again.new_text, None);
     }
 
     #[test]
     fn enable_god_class_should_RefuseAndWriteNothing_When_ChecksIsNotAnArray() {
         let src = "{\"checks\":{\"a\":1}}";
-        let o = plan_in(Action::Enable, "god-class", false, Some(src), GO);
+        let o = plan_in(
+            Action::Enable,
+            "god-class",
+            false,
+            Some(src),
+            repo_langs(true, false),
+        );
         assert_eq!((o.code, o.new_text.is_none()), (EXIT_UNREADABLE, true));
         assert!(o.lines.join("\n").contains("\"checks\" is not an array"));
     }
@@ -1072,7 +1586,13 @@ mod tests {
     #[test]
     fn enable_god_class_should_SayInert_When_EntryLacksArchitectureChecker() {
         let src = "{\"checks\":[{\"name\":\"god-class\",\"severity\":\"advisory\"}]}";
-        let o = plan_in(Action::Enable, "god-class", false, Some(src), RUST);
+        let o = plan_in(
+            Action::Enable,
+            "god-class",
+            false,
+            Some(src),
+            repo_langs(false, true),
+        );
         assert_eq!((o.code, o.new_text.is_none()), (EXIT_OK, true));
         let said = o.lines.join("\n");
         assert!(
@@ -1080,14 +1600,26 @@ mod tests {
             "{said}"
         );
         let ok = "{\"checks\":[{\"name\":\"god-class\",\"architecture_checker\":\"god-class\"}]}";
-        let o = plan_in(Action::Enable, "god-class", false, Some(ok), RUST);
+        let o = plan_in(
+            Action::Enable,
+            "god-class",
+            false,
+            Some(ok),
+            repo_langs(false, true),
+        );
         assert!(!o.lines.join("\n").contains("inert"));
     }
 
     #[test]
     fn enable_god_class_should_KeepEntryAndDropDisabled_When_BothPresent() {
         let src = "{\"disabled\":[\"god-class\"],\"checks\":[{\"name\":\"god-class\",\"architecture_checker\":\"god-class\"}]}";
-        let o = plan_in(Action::Enable, "god-class", false, Some(src), GO);
+        let o = plan_in(
+            Action::Enable,
+            "god-class",
+            false,
+            Some(src),
+            repo_langs(true, false),
+        );
         let said = o.lines.join("\n");
         assert!(
             said.contains("removed from \"disabled\"")
@@ -1107,5 +1639,130 @@ mod tests {
             assert_eq!(repo_root_of(&p, cwd), PathBuf::from("/r"), "{dir}");
         }
         assert_eq!(repo_root_of(Path::new("/r/other/inspect.json"), cwd), cwd);
+    }
+
+    #[test]
+    fn opt_in_should_ServeOnlyOwnOptIns_When_NameIsDefaultOrRustOwned() {
+        for name in [
+            "syntax-rules-go",
+            "go-ignored-error",
+            "god-class",
+            "import-cycles",
+            "duplicate-code-fuzzy",
+            "remove-middle-man",
+            "rust-file-size",
+            "sentinel-return-rust",
+        ] {
+            assert!(opt_in::opt_in(name).is_none(), "{name}");
+        }
+        for name in [
+            "split-loop-go",
+            "sentinel-return-python",
+            "java-lost-exception-cause",
+            "unreferenced-private-symbol",
+            "ai-vocabulary-density",
+        ] {
+            assert!(opt_in::opt_in(name).is_some(), "{name}");
+        }
+    }
+
+    #[test]
+    fn enable_should_WriteLoadableEntryAndRoundTrip_When_AnyRegisteredOptInIsEnabled() {
+        let mut served = 0;
+        for name in crate::language_parity::registry_union() {
+            let Some(opt) = opt_in::opt_in(&name) else {
+                continue;
+            };
+            served += 1;
+            let on = plan(Action::Enable, &name, false, None);
+            assert_eq!(on.code, EXIT_OK, "{name}: {:?}", on.lines);
+            let cfg: crate::config::Config = serde_json::from_str(text_of(&on)).unwrap();
+            let entry = &cfg.checks[0];
+            let engine = entry
+                .checker
+                .as_deref()
+                .or(entry.architecture_checker.as_deref());
+            assert_eq!(
+                (entry.name.as_str(), engine),
+                (name.as_str(), Some(name.as_str()))
+            );
+            assert_eq!(entry.scope.is_empty(), opt.scope(None).is_empty(), "{name}");
+            let off = plan(Action::Disable, &name, false, Some(text_of(&on)));
+            assert_eq!(
+                serde_json::from_str::<Value>(text_of(&off)).unwrap()["checks"],
+                json!([])
+            );
+        }
+        assert!(served >= 15, "only {served} opt-ins served");
+    }
+
+    #[test]
+    fn plan_family_should_RefuseWithCellStatus_When_CellIsNotBuilt() {
+        let na = plan_family(Action::Enable, "sentinel-return", Column::Go, None);
+        assert!(
+            na.code == EXIT_REFUSED && na.lines[0].contains("not applicable"),
+            "{:?}",
+            na.lines
+        );
+        let planned = plan_family(Action::Enable, "split-loop", Column::Python, None);
+        assert!(
+            planned.lines[0].contains("not built yet (see #298)"),
+            "{:?}",
+            planned.lines
+        );
+        let gate = plan_family(Action::Enable, "lcom", Column::Java, None);
+        assert!(gate.lines[0].contains("evidence"), "{:?}", gate.lines);
+        let unknown = plan_family(Action::Enable, "no-such-family", Column::Go, None);
+        assert_eq!(unknown.code, EXIT_UNKNOWN);
+    }
+
+    #[test]
+    fn plan_family_should_NarrowWholeRepoCheckPerLanguage_When_LangGiven() {
+        let ts = plan_family(
+            Action::Enable,
+            "unreferenced-private-symbol",
+            Column::TypeScript,
+            None,
+        );
+        let go = plan_family(
+            Action::Enable,
+            "unreferenced-private-symbol",
+            Column::Go,
+            Some(text_of(&ts)),
+        );
+        let v: Value = serde_json::from_str(text_of(&go)).unwrap();
+        let scope = v["checks"][0]["scope"].as_array().unwrap();
+        assert!(
+            scope.contains(&json!("**/*.ts")) && scope.contains(&json!("**/*.go")),
+            "{scope:?}"
+        );
+        let off = plan_family(
+            Action::Disable,
+            "unreferenced-private-symbol",
+            Column::TypeScript,
+            Some(text_of(&go)),
+        );
+        let v: Value = serde_json::from_str(text_of(&off)).unwrap();
+        assert_eq!(v["checks"][0]["scope"], json!(["**/*.go"]));
+        let gone = plan_family(
+            Action::Disable,
+            "unreferenced-private-symbol",
+            Column::Go,
+            Some(text_of(&off)),
+        );
+        let v: Value = serde_json::from_str(text_of(&gone)).unwrap();
+        assert_eq!(v["checks"], json!([]));
+    }
+
+    #[test]
+    fn god_class_scope_should_ListRustAndSelectedArms_When_AnArmIsNotSelected() {
+        assert!(god_class_scope(&[Column::Go], &[Column::Go]).is_empty());
+        assert_eq!(
+            god_class_scope(&[Column::Go, Column::Python], &[Column::Go]),
+            vec!["**/*.rs".to_string(), "**/*.go".to_string()]
+        );
+        let entry = god_class_entry(&["**/*.rs".to_string(), "**/*.go".to_string()]);
+        let v: Value = serde_json::from_str(&entry).unwrap();
+        assert_eq!(v["scope"], json!(["**/*.rs", "**/*.go"]));
     }
 }

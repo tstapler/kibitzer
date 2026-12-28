@@ -199,7 +199,7 @@ fn takes_site_ignore(name: &str) -> bool {
 }
 
 fn default_lines(name: &str) -> Vec<String> {
-    if let Some(entry) = crate::config::java_opt_in_entry(name) {
+    if let Some(entry) = crate::opt_in::entry_for(name) {
         let snippet = serde_json::to_string_pretty(&serde_json::json!({ "checks": [entry] }))
             .unwrap_or_default();
         let mut out = vec![

@@ -1572,28 +1572,53 @@ exit=0
 --- no config
 ##### non-rust opt-in split-loop-go
 $ kibitzer check enable split-loop-go
-split-loop-go: opt-in check for another language, which `check enable` cannot write; add {"name":"split-loop-go","checker":"split-loop-go","severity":"advisory"} to "checks" in .kibitzer/inspect.json
-exit=2
---- no config
+split-loop-go: enabled (added to "checks")
+wrote <dir>/.kibitzer/inspect.json
+exit=0
+--- config
+{
+  "checks": [
+    {
+      "name": "split-loop-go",
+      "checker": "split-loop-go",
+      "severity": "advisory",
+      "scope": [
+        "**/*.go"
+      ]
+    }
+  ]
+}
 $ kibitzer check enable split-loop-go
-split-loop-go: opt-in check for another language, which `check enable` cannot write; add {"name":"split-loop-go","checker":"split-loop-go","severity":"advisory"} to "checks" in .kibitzer/inspect.json
-exit=2
---- no config
+split-loop-go: already enabled
+exit=0
+--- config
+{
+  "checks": [
+    {
+      "name": "split-loop-go",
+      "checker": "split-loop-go",
+      "severity": "advisory",
+      "scope": [
+        "**/*.go"
+      ]
+    }
+  ]
+}
 $ kibitzer check disable split-loop-go
+split-loop-go: disabled (removed from "checks")
+wrote <dir>/.kibitzer/inspect.json
+exit=0
+--- config
+{
+  "checks": []
+}
+$ kibitzer check disable --rust split-loop-go
 split-loop-go: disabled (added to "disabled")
 wrote <dir>/.kibitzer/inspect.json
 exit=0
 --- config
 {
-  "disabled": [
-    "split-loop-go"
-  ]
-}
-$ kibitzer check disable --rust split-loop-go
-split-loop-go: already disabled
-exit=0
---- config
-{
+  "checks": [],
   "disabled": [
     "split-loop-go"
   ]
@@ -1603,7 +1628,21 @@ split-loop-go
 Rust status: Not applicable for Rust (reason: Applies to Go files only; Rust files use `split-loop-rust`.)
 Rust name: (no Rust equivalent)
 Why: Applies to Go files only; Rust files use `split-loop-rust`.
-Default: off (an opt-in check for another language; add its entry to "checks" in .kibitzer/inspect.json)
+Default: off (opt-in)
+Enable: kibitzer check enable split-loop-go
+Or add this to .kibitzer/inspect.json:
+  {
+    "checks": [
+      {
+        "name": "split-loop-go",
+        "checker": "split-loop-go",
+        "severity": "advisory",
+        "scope": [
+          "**/*.go"
+        ]
+      }
+    ]
+  }
 Suppress:
   one site: add `kibitzer:ignore split-loop-go -- <why>` above the flagged line
   whole check: kibitzer check disable split-loop-go, or list it under "disabled" in .kibitzer/inspect.json
@@ -1612,34 +1651,60 @@ Finding wrong? If the check is wrong in general, use report_false_positive (MCP,
 exit=0
 --- config
 {
+  "checks": [],
   "disabled": [
     "split-loop-go"
   ]
 }
 ##### non-rust opt-in sentinel-return-typescript
 $ kibitzer check enable sentinel-return-typescript
-sentinel-return-typescript: opt-in check for another language, which `check enable` cannot write; add {"name":"sentinel-return-typescript","checker":"sentinel-return-typescript","severity":"advisory"} to "checks" in .kibitzer/inspect.json
-exit=2
---- no config
+sentinel-return-typescript: enabled (added to "checks")
+wrote <dir>/.kibitzer/inspect.json
+exit=0
+--- config
+{
+  "checks": [
+    {
+      "name": "sentinel-return-typescript",
+      "checker": "sentinel-return-typescript",
+      "severity": "advisory",
+      "scope": [
+        "**/*.ts"
+      ]
+    }
+  ]
+}
 $ kibitzer check enable sentinel-return-typescript
-sentinel-return-typescript: opt-in check for another language, which `check enable` cannot write; add {"name":"sentinel-return-typescript","checker":"sentinel-return-typescript","severity":"advisory"} to "checks" in .kibitzer/inspect.json
-exit=2
---- no config
+sentinel-return-typescript: already enabled
+exit=0
+--- config
+{
+  "checks": [
+    {
+      "name": "sentinel-return-typescript",
+      "checker": "sentinel-return-typescript",
+      "severity": "advisory",
+      "scope": [
+        "**/*.ts"
+      ]
+    }
+  ]
+}
 $ kibitzer check disable sentinel-return-typescript
+sentinel-return-typescript: disabled (removed from "checks")
+wrote <dir>/.kibitzer/inspect.json
+exit=0
+--- config
+{
+  "checks": []
+}
+$ kibitzer check disable --rust sentinel-return-typescript
 sentinel-return-typescript: disabled (added to "disabled")
 wrote <dir>/.kibitzer/inspect.json
 exit=0
 --- config
 {
-  "disabled": [
-    "sentinel-return-typescript"
-  ]
-}
-$ kibitzer check disable --rust sentinel-return-typescript
-sentinel-return-typescript: already disabled
-exit=0
---- config
-{
+  "checks": [],
   "disabled": [
     "sentinel-return-typescript"
   ]
@@ -1649,7 +1714,21 @@ sentinel-return-typescript
 Rust status: Not applicable for Rust (reason: Applies to TypeScript files only; Rust files use `sentinel-return-rust`.)
 Rust name: (no Rust equivalent)
 Why: Applies to TypeScript files only; Rust files use `sentinel-return-rust`.
-Default: off (an opt-in check for another language; add its entry to "checks" in .kibitzer/inspect.json)
+Default: off (opt-in)
+Enable: kibitzer check enable sentinel-return-typescript
+Or add this to .kibitzer/inspect.json:
+  {
+    "checks": [
+      {
+        "name": "sentinel-return-typescript",
+        "checker": "sentinel-return-typescript",
+        "severity": "advisory",
+        "scope": [
+          "**/*.ts"
+        ]
+      }
+    ]
+  }
 Suppress:
   one site: add `kibitzer:ignore sentinel-return-typescript -- <why>` above the flagged line
   whole check: kibitzer check disable sentinel-return-typescript, or list it under "disabled" in .kibitzer/inspect.json
@@ -1658,34 +1737,60 @@ Finding wrong? If the check is wrong in general, use report_false_positive (MCP,
 exit=0
 --- config
 {
+  "checks": [],
   "disabled": [
     "sentinel-return-typescript"
   ]
 }
 ##### non-rust opt-in sentinel-return-python
 $ kibitzer check enable sentinel-return-python
-sentinel-return-python: opt-in check for another language, which `check enable` cannot write; add {"name":"sentinel-return-python","checker":"sentinel-return-python","severity":"advisory"} to "checks" in .kibitzer/inspect.json
-exit=2
---- no config
+sentinel-return-python: enabled (added to "checks")
+wrote <dir>/.kibitzer/inspect.json
+exit=0
+--- config
+{
+  "checks": [
+    {
+      "name": "sentinel-return-python",
+      "checker": "sentinel-return-python",
+      "severity": "advisory",
+      "scope": [
+        "**/*.py"
+      ]
+    }
+  ]
+}
 $ kibitzer check enable sentinel-return-python
-sentinel-return-python: opt-in check for another language, which `check enable` cannot write; add {"name":"sentinel-return-python","checker":"sentinel-return-python","severity":"advisory"} to "checks" in .kibitzer/inspect.json
-exit=2
---- no config
+sentinel-return-python: already enabled
+exit=0
+--- config
+{
+  "checks": [
+    {
+      "name": "sentinel-return-python",
+      "checker": "sentinel-return-python",
+      "severity": "advisory",
+      "scope": [
+        "**/*.py"
+      ]
+    }
+  ]
+}
 $ kibitzer check disable sentinel-return-python
+sentinel-return-python: disabled (removed from "checks")
+wrote <dir>/.kibitzer/inspect.json
+exit=0
+--- config
+{
+  "checks": []
+}
+$ kibitzer check disable --rust sentinel-return-python
 sentinel-return-python: disabled (added to "disabled")
 wrote <dir>/.kibitzer/inspect.json
 exit=0
 --- config
 {
-  "disabled": [
-    "sentinel-return-python"
-  ]
-}
-$ kibitzer check disable --rust sentinel-return-python
-sentinel-return-python: already disabled
-exit=0
---- config
-{
+  "checks": [],
   "disabled": [
     "sentinel-return-python"
   ]
@@ -1695,7 +1800,21 @@ sentinel-return-python
 Rust status: Not applicable for Rust (reason: Applies to Python files only; Rust files use `sentinel-return-rust`.)
 Rust name: (no Rust equivalent)
 Why: Applies to Python files only; Rust files use `sentinel-return-rust`.
-Default: off (an opt-in check for another language; add its entry to "checks" in .kibitzer/inspect.json)
+Default: off (opt-in)
+Enable: kibitzer check enable sentinel-return-python
+Or add this to .kibitzer/inspect.json:
+  {
+    "checks": [
+      {
+        "name": "sentinel-return-python",
+        "checker": "sentinel-return-python",
+        "severity": "advisory",
+        "scope": [
+          "**/*.py"
+        ]
+      }
+    ]
+  }
 Suppress:
   one site: add `kibitzer:ignore sentinel-return-python -- <why>` above the flagged line
   whole check: kibitzer check disable sentinel-return-python, or list it under "disabled" in .kibitzer/inspect.json
@@ -1704,34 +1823,60 @@ Finding wrong? If the check is wrong in general, use report_false_positive (MCP,
 exit=0
 --- config
 {
+  "checks": [],
   "disabled": [
     "sentinel-return-python"
   ]
 }
 ##### non-rust opt-in test-no-assertion-python
 $ kibitzer check enable test-no-assertion-python
-test-no-assertion-python: opt-in check for another language, which `check enable` cannot write; add {"name":"test-no-assertion-python","checker":"test-no-assertion-python","severity":"advisory"} to "checks" in .kibitzer/inspect.json
-exit=2
---- no config
+test-no-assertion-python: enabled (added to "checks")
+wrote <dir>/.kibitzer/inspect.json
+exit=0
+--- config
+{
+  "checks": [
+    {
+      "name": "test-no-assertion-python",
+      "checker": "test-no-assertion-python",
+      "severity": "advisory",
+      "scope": [
+        "**/*.py"
+      ]
+    }
+  ]
+}
 $ kibitzer check enable test-no-assertion-python
-test-no-assertion-python: opt-in check for another language, which `check enable` cannot write; add {"name":"test-no-assertion-python","checker":"test-no-assertion-python","severity":"advisory"} to "checks" in .kibitzer/inspect.json
-exit=2
---- no config
+test-no-assertion-python: already enabled
+exit=0
+--- config
+{
+  "checks": [
+    {
+      "name": "test-no-assertion-python",
+      "checker": "test-no-assertion-python",
+      "severity": "advisory",
+      "scope": [
+        "**/*.py"
+      ]
+    }
+  ]
+}
 $ kibitzer check disable test-no-assertion-python
+test-no-assertion-python: disabled (removed from "checks")
+wrote <dir>/.kibitzer/inspect.json
+exit=0
+--- config
+{
+  "checks": []
+}
+$ kibitzer check disable --rust test-no-assertion-python
 test-no-assertion-python: disabled (added to "disabled")
 wrote <dir>/.kibitzer/inspect.json
 exit=0
 --- config
 {
-  "disabled": [
-    "test-no-assertion-python"
-  ]
-}
-$ kibitzer check disable --rust test-no-assertion-python
-test-no-assertion-python: already disabled
-exit=0
---- config
-{
+  "checks": [],
   "disabled": [
     "test-no-assertion-python"
   ]
@@ -1741,7 +1886,21 @@ test-no-assertion-python
 Rust status: Not applicable for Rust (reason: Applies to Python files only; Rust files use `test-no-assertion-rust`.)
 Rust name: (no Rust equivalent)
 Why: Applies to Python files only; Rust files use `test-no-assertion-rust`.
-Default: off (an opt-in check for another language; add its entry to "checks" in .kibitzer/inspect.json)
+Default: off (opt-in)
+Enable: kibitzer check enable test-no-assertion-python
+Or add this to .kibitzer/inspect.json:
+  {
+    "checks": [
+      {
+        "name": "test-no-assertion-python",
+        "checker": "test-no-assertion-python",
+        "severity": "advisory",
+        "scope": [
+          "**/*.py"
+        ]
+      }
+    ]
+  }
 Suppress:
   one site: add `kibitzer:ignore test-no-assertion-python -- <why>` above the flagged line
   whole check: kibitzer check disable test-no-assertion-python, or list it under "disabled" in .kibitzer/inspect.json
@@ -1750,34 +1909,60 @@ Finding wrong? If the check is wrong in general, use report_false_positive (MCP,
 exit=0
 --- config
 {
+  "checks": [],
   "disabled": [
     "test-no-assertion-python"
   ]
 }
 ##### non-rust opt-in test-no-assertion-kotlin
 $ kibitzer check enable test-no-assertion-kotlin
-test-no-assertion-kotlin: opt-in check for another language, which `check enable` cannot write; add {"name":"test-no-assertion-kotlin","checker":"test-no-assertion-kotlin","severity":"advisory"} to "checks" in .kibitzer/inspect.json
-exit=2
---- no config
+test-no-assertion-kotlin: enabled (added to "checks")
+wrote <dir>/.kibitzer/inspect.json
+exit=0
+--- config
+{
+  "checks": [
+    {
+      "name": "test-no-assertion-kotlin",
+      "checker": "test-no-assertion-kotlin",
+      "severity": "advisory",
+      "scope": [
+        "**/*.kt"
+      ]
+    }
+  ]
+}
 $ kibitzer check enable test-no-assertion-kotlin
-test-no-assertion-kotlin: opt-in check for another language, which `check enable` cannot write; add {"name":"test-no-assertion-kotlin","checker":"test-no-assertion-kotlin","severity":"advisory"} to "checks" in .kibitzer/inspect.json
-exit=2
---- no config
+test-no-assertion-kotlin: already enabled
+exit=0
+--- config
+{
+  "checks": [
+    {
+      "name": "test-no-assertion-kotlin",
+      "checker": "test-no-assertion-kotlin",
+      "severity": "advisory",
+      "scope": [
+        "**/*.kt"
+      ]
+    }
+  ]
+}
 $ kibitzer check disable test-no-assertion-kotlin
+test-no-assertion-kotlin: disabled (removed from "checks")
+wrote <dir>/.kibitzer/inspect.json
+exit=0
+--- config
+{
+  "checks": []
+}
+$ kibitzer check disable --rust test-no-assertion-kotlin
 test-no-assertion-kotlin: disabled (added to "disabled")
 wrote <dir>/.kibitzer/inspect.json
 exit=0
 --- config
 {
-  "disabled": [
-    "test-no-assertion-kotlin"
-  ]
-}
-$ kibitzer check disable --rust test-no-assertion-kotlin
-test-no-assertion-kotlin: already disabled
-exit=0
---- config
-{
+  "checks": [],
   "disabled": [
     "test-no-assertion-kotlin"
   ]
@@ -1787,7 +1972,21 @@ test-no-assertion-kotlin
 Rust status: Not applicable for Rust (reason: Applies to Kotlin files only; Rust files use `test-no-assertion-rust`.)
 Rust name: (no Rust equivalent)
 Why: Applies to Kotlin files only; Rust files use `test-no-assertion-rust`.
-Default: off (an opt-in check for another language; add its entry to "checks" in .kibitzer/inspect.json)
+Default: off (opt-in)
+Enable: kibitzer check enable test-no-assertion-kotlin
+Or add this to .kibitzer/inspect.json:
+  {
+    "checks": [
+      {
+        "name": "test-no-assertion-kotlin",
+        "checker": "test-no-assertion-kotlin",
+        "severity": "advisory",
+        "scope": [
+          "**/*.kt"
+        ]
+      }
+    ]
+  }
 Suppress:
   one site: add `kibitzer:ignore test-no-assertion-kotlin -- <why>` above the flagged line
   whole check: kibitzer check disable test-no-assertion-kotlin, or list it under "disabled" in .kibitzer/inspect.json
@@ -1796,34 +1995,60 @@ Finding wrong? If the check is wrong in general, use report_false_positive (MCP,
 exit=0
 --- config
 {
+  "checks": [],
   "disabled": [
     "test-no-assertion-kotlin"
   ]
 }
 ##### non-rust opt-in test-no-assertion-go
 $ kibitzer check enable test-no-assertion-go
-test-no-assertion-go: opt-in check for another language, which `check enable` cannot write; add {"name":"test-no-assertion-go","checker":"test-no-assertion-go","severity":"advisory"} to "checks" in .kibitzer/inspect.json
-exit=2
---- no config
+test-no-assertion-go: enabled (added to "checks")
+wrote <dir>/.kibitzer/inspect.json
+exit=0
+--- config
+{
+  "checks": [
+    {
+      "name": "test-no-assertion-go",
+      "checker": "test-no-assertion-go",
+      "severity": "advisory",
+      "scope": [
+        "**/*.go"
+      ]
+    }
+  ]
+}
 $ kibitzer check enable test-no-assertion-go
-test-no-assertion-go: opt-in check for another language, which `check enable` cannot write; add {"name":"test-no-assertion-go","checker":"test-no-assertion-go","severity":"advisory"} to "checks" in .kibitzer/inspect.json
-exit=2
---- no config
+test-no-assertion-go: already enabled
+exit=0
+--- config
+{
+  "checks": [
+    {
+      "name": "test-no-assertion-go",
+      "checker": "test-no-assertion-go",
+      "severity": "advisory",
+      "scope": [
+        "**/*.go"
+      ]
+    }
+  ]
+}
 $ kibitzer check disable test-no-assertion-go
+test-no-assertion-go: disabled (removed from "checks")
+wrote <dir>/.kibitzer/inspect.json
+exit=0
+--- config
+{
+  "checks": []
+}
+$ kibitzer check disable --rust test-no-assertion-go
 test-no-assertion-go: disabled (added to "disabled")
 wrote <dir>/.kibitzer/inspect.json
 exit=0
 --- config
 {
-  "disabled": [
-    "test-no-assertion-go"
-  ]
-}
-$ kibitzer check disable --rust test-no-assertion-go
-test-no-assertion-go: already disabled
-exit=0
---- config
-{
+  "checks": [],
   "disabled": [
     "test-no-assertion-go"
   ]
@@ -1833,7 +2058,21 @@ test-no-assertion-go
 Rust status: Not applicable for Rust (reason: Applies to Go files only; Rust files use `test-no-assertion-rust`.)
 Rust name: (no Rust equivalent)
 Why: Applies to Go files only; Rust files use `test-no-assertion-rust`.
-Default: off (an opt-in check for another language; add its entry to "checks" in .kibitzer/inspect.json)
+Default: off (opt-in)
+Enable: kibitzer check enable test-no-assertion-go
+Or add this to .kibitzer/inspect.json:
+  {
+    "checks": [
+      {
+        "name": "test-no-assertion-go",
+        "checker": "test-no-assertion-go",
+        "severity": "advisory",
+        "scope": [
+          "**/*.go"
+        ]
+      }
+    ]
+  }
 Strict mode: set "options": {"strict_only": true} on this check in .kibitzer/inspect.json to report only empty stubs and discarded results.
 strict_only is read by `kibitzer run` and the config only; `kibitzer check native` ignores it.
 Suppress:
@@ -1844,44 +2083,89 @@ Finding wrong? If the check is wrong in general, use report_false_positive (MCP,
 exit=0
 --- config
 {
+  "checks": [],
   "disabled": [
     "test-no-assertion-go"
   ]
 }
 ##### non-rust opt-in go-package-focus
 $ kibitzer check enable go-package-focus
-go-package-focus: opt-in check for another language, which `check enable` cannot write; add {"name":"go-package-focus","checker":"go-package-focus","severity":"advisory"} to "checks" in .kibitzer/inspect.json
-exit=2
---- no config
-$ kibitzer check enable go-package-focus
-go-package-focus: opt-in check for another language, which `check enable` cannot write; add {"name":"go-package-focus","checker":"go-package-focus","severity":"advisory"} to "checks" in .kibitzer/inspect.json
-exit=2
---- no config
-$ kibitzer check disable go-package-focus
-go-package-focus: disabled (added to "disabled")
+go-package-focus: enabled (added to "checks")
 wrote <dir>/.kibitzer/inspect.json
 exit=0
 --- config
 {
-  "disabled": [
-    "go-package-focus"
+  "checks": [
+    {
+      "name": "go-package-focus",
+      "architecture_checker": "go-package-focus",
+      "severity": "advisory",
+      "scope": [
+        "**/*.go"
+      ],
+      "triggers": [
+        "batch"
+      ]
+    }
   ]
+}
+$ kibitzer check enable go-package-focus
+go-package-focus: already enabled
+exit=0
+--- config
+{
+  "checks": [
+    {
+      "name": "go-package-focus",
+      "architecture_checker": "go-package-focus",
+      "severity": "advisory",
+      "scope": [
+        "**/*.go"
+      ],
+      "triggers": [
+        "batch"
+      ]
+    }
+  ]
+}
+$ kibitzer check disable go-package-focus
+go-package-focus: disabled (removed from "checks")
+wrote <dir>/.kibitzer/inspect.json
+exit=0
+--- config
+{
+  "checks": []
 }
 $ kibitzer check disable --rust go-package-focus
 go-package-focus: one name serves every language, so `check disable --rust` cannot do it; to turn it off for Rust alone add a scope entry such as "!**/*.rs" to the check in .kibitzer/inspect.json (a kibitzer:ignore comment does not apply to whole-repo checks), or run `kibitzer check disable <name>` (without --rust) to turn it off for every language (see docs/suppressing-checks.md)
 exit=2
 --- config
 {
-  "disabled": [
-    "go-package-focus"
-  ]
+  "checks": []
 }
 $ kibitzer explain go-package-focus
 go-package-focus
 Rust status: Not applicable for Rust (reason: Measures Go package build cost, which has no equivalent in Cargo crates and modules.)
 Rust name: (no Rust equivalent)
 Why: Measures Go package build cost, which has no equivalent in Cargo crates and modules.
-Default: off (an opt-in check for another language; add its entry to "checks" in .kibitzer/inspect.json)
+Default: off (opt-in)
+Enable: kibitzer check enable go-package-focus
+Or add this to .kibitzer/inspect.json:
+  {
+    "checks": [
+      {
+        "name": "go-package-focus",
+        "architecture_checker": "go-package-focus",
+        "severity": "advisory",
+        "scope": [
+          "**/*.go"
+        ],
+        "triggers": [
+          "batch"
+        ]
+      }
+    ]
+  }
 Suppress:
   one site: not available for whole-repo checks yet
   whole check: kibitzer check disable go-package-focus (turns it off for every language)
@@ -1890,44 +2174,86 @@ Finding wrong? If the check is wrong in general, use report_false_positive (MCP,
 exit=0
 --- config
 {
-  "disabled": [
-    "go-package-focus"
-  ]
+  "checks": []
 }
 ##### non-rust opt-in lcom
 $ kibitzer check enable lcom
-lcom: opt-in check for another language, which `check enable` cannot write; add {"name":"lcom","checker":"lcom","severity":"advisory"} to "checks" in .kibitzer/inspect.json
-exit=2
---- no config
-$ kibitzer check enable lcom
-lcom: opt-in check for another language, which `check enable` cannot write; add {"name":"lcom","checker":"lcom","severity":"advisory"} to "checks" in .kibitzer/inspect.json
-exit=2
---- no config
-$ kibitzer check disable lcom
-lcom: disabled (added to "disabled")
+lcom: enabled (added to "checks")
 wrote <dir>/.kibitzer/inspect.json
 exit=0
 --- config
 {
-  "disabled": [
-    "lcom"
+  "checks": [
+    {
+      "name": "lcom",
+      "architecture_checker": "lcom",
+      "severity": "advisory",
+      "scope": [
+        "**/*.go"
+      ],
+      "triggers": [
+        "batch"
+      ]
+    }
   ]
+}
+$ kibitzer check enable lcom
+lcom: already enabled
+exit=0
+--- config
+{
+  "checks": [
+    {
+      "name": "lcom",
+      "architecture_checker": "lcom",
+      "severity": "advisory",
+      "scope": [
+        "**/*.go"
+      ],
+      "triggers": [
+        "batch"
+      ]
+    }
+  ]
+}
+$ kibitzer check disable lcom
+lcom: disabled (removed from "checks")
+wrote <dir>/.kibitzer/inspect.json
+exit=0
+--- config
+{
+  "checks": []
 }
 $ kibitzer check disable --rust lcom
 lcom: one name serves every language, so `check disable --rust` cannot do it; to turn it off for Rust alone add a scope entry such as "!**/*.rs" to the check in .kibitzer/inspect.json (a kibitzer:ignore comment does not apply to whole-repo checks), or run `kibitzer check disable <name>` (without --rust) to turn it off for every language (see docs/suppressing-checks.md)
 exit=2
 --- config
 {
-  "disabled": [
-    "lcom"
-  ]
+  "checks": []
 }
 $ kibitzer explain lcom
 lcom
 Rust status: Not applicable for Rust (reason: Shared-field cohesion does not separate responsibilities in Rust data types, newtypes, handles and facade structs: 2 of 26 prototype findings on ripgrep, deno and servo were worth acting on.)
 Rust name: (no Rust equivalent)
 Why: Shared-field cohesion does not separate responsibilities in Rust data types, newtypes, handles and facade structs: 2 of 26 prototype findings on ripgrep, deno and servo were worth acting on.
-Default: off (an opt-in check for another language; add its entry to "checks" in .kibitzer/inspect.json)
+Default: off (opt-in)
+Enable: kibitzer check enable lcom
+Or add this to .kibitzer/inspect.json:
+  {
+    "checks": [
+      {
+        "name": "lcom",
+        "architecture_checker": "lcom",
+        "severity": "advisory",
+        "scope": [
+          "**/*.go"
+        ],
+        "triggers": [
+          "batch"
+        ]
+      }
+    ]
+  }
 Suppress:
   one site: not available for whole-repo checks yet
   whole check: kibitzer check disable lcom (turns it off for every language)
@@ -1936,44 +2262,104 @@ Finding wrong? If the check is wrong in general, use report_false_positive (MCP,
 exit=0
 --- config
 {
-  "disabled": [
-    "lcom"
-  ]
+  "checks": []
 }
 ##### non-rust opt-in unreferenced-private-symbol
 $ kibitzer check enable unreferenced-private-symbol
-unreferenced-private-symbol: opt-in check for another language, which `check enable` cannot write; add {"name":"unreferenced-private-symbol","checker":"unreferenced-private-symbol","severity":"advisory"} to "checks" in .kibitzer/inspect.json
-exit=2
---- no config
-$ kibitzer check enable unreferenced-private-symbol
-unreferenced-private-symbol: opt-in check for another language, which `check enable` cannot write; add {"name":"unreferenced-private-symbol","checker":"unreferenced-private-symbol","severity":"advisory"} to "checks" in .kibitzer/inspect.json
-exit=2
---- no config
-$ kibitzer check disable unreferenced-private-symbol
-unreferenced-private-symbol: disabled (added to "disabled")
+unreferenced-private-symbol: enabled (added to "checks")
 wrote <dir>/.kibitzer/inspect.json
 exit=0
 --- config
 {
-  "disabled": [
-    "unreferenced-private-symbol"
+  "checks": [
+    {
+      "name": "unreferenced-private-symbol",
+      "architecture_checker": "unreferenced-private-symbol",
+      "severity": "advisory",
+      "scope": [
+        "**/*.go",
+        "**/*.ts",
+        "**/*.tsx",
+        "**/*.js",
+        "**/*.jsx",
+        "**/*.mjs",
+        "**/*.cjs"
+      ],
+      "triggers": [
+        "batch"
+      ]
+    }
   ]
+}
+$ kibitzer check enable unreferenced-private-symbol
+unreferenced-private-symbol: already enabled
+exit=0
+--- config
+{
+  "checks": [
+    {
+      "name": "unreferenced-private-symbol",
+      "architecture_checker": "unreferenced-private-symbol",
+      "severity": "advisory",
+      "scope": [
+        "**/*.go",
+        "**/*.ts",
+        "**/*.tsx",
+        "**/*.js",
+        "**/*.jsx",
+        "**/*.mjs",
+        "**/*.cjs"
+      ],
+      "triggers": [
+        "batch"
+      ]
+    }
+  ]
+}
+$ kibitzer check disable unreferenced-private-symbol
+unreferenced-private-symbol: disabled (removed from "checks")
+wrote <dir>/.kibitzer/inspect.json
+exit=0
+--- config
+{
+  "checks": []
 }
 $ kibitzer check disable --rust unreferenced-private-symbol
 unreferenced-private-symbol: one name serves every language, so `check disable --rust` cannot do it; to turn it off for Rust alone add a scope entry such as "!**/*.rs" to the check in .kibitzer/inspect.json (a kibitzer:ignore comment does not apply to whole-repo checks), or run `kibitzer check disable <name>` (without --rust) to turn it off for every language (see docs/suppressing-checks.md)
 exit=2
 --- config
 {
-  "disabled": [
-    "unreferenced-private-symbol"
-  ]
+  "checks": []
 }
 $ kibitzer explain unreferenced-private-symbol
 unreferenced-private-symbol
 Rust status: Not applicable for Rust (reason: The `dead_code` rustc lint already reports unused private items.)
 Rust name: (no Rust equivalent)
 Why: The `dead_code` rustc lint already reports unused private items.
-Default: off (an opt-in check for another language; add its entry to "checks" in .kibitzer/inspect.json)
+Default: off (opt-in)
+Enable: kibitzer check enable unreferenced-private-symbol
+Or add this to .kibitzer/inspect.json:
+  {
+    "checks": [
+      {
+        "name": "unreferenced-private-symbol",
+        "architecture_checker": "unreferenced-private-symbol",
+        "severity": "advisory",
+        "scope": [
+          "**/*.go",
+          "**/*.ts",
+          "**/*.tsx",
+          "**/*.js",
+          "**/*.jsx",
+          "**/*.mjs",
+          "**/*.cjs"
+        ],
+        "triggers": [
+          "batch"
+        ]
+      }
+    ]
+  }
 Suppress:
   one site: not available for whole-repo checks yet
   whole check: kibitzer check disable unreferenced-private-symbol (turns it off for every language)
@@ -1982,34 +2368,57 @@ Finding wrong? If the check is wrong in general, use report_false_positive (MCP,
 exit=0
 --- config
 {
-  "disabled": [
-    "unreferenced-private-symbol"
-  ]
+  "checks": []
 }
 ##### non-rust opt-in ai-vocabulary-density
 $ kibitzer check enable ai-vocabulary-density
-ai-vocabulary-density: opt-in check for another language, which `check enable` cannot write; add {"name":"ai-vocabulary-density","checker":"ai-vocabulary-density","severity":"advisory"} to "checks" in .kibitzer/inspect.json
-exit=2
---- no config
+ai-vocabulary-density: enabled (added to "checks")
+wrote <dir>/.kibitzer/inspect.json
+exit=0
+--- config
+{
+  "checks": [
+    {
+      "name": "ai-vocabulary-density",
+      "checker": "ai-vocabulary-density",
+      "severity": "advisory",
+      "scope": [
+        "**/*.md"
+      ]
+    }
+  ]
+}
 $ kibitzer check enable ai-vocabulary-density
-ai-vocabulary-density: opt-in check for another language, which `check enable` cannot write; add {"name":"ai-vocabulary-density","checker":"ai-vocabulary-density","severity":"advisory"} to "checks" in .kibitzer/inspect.json
-exit=2
---- no config
+ai-vocabulary-density: already enabled
+exit=0
+--- config
+{
+  "checks": [
+    {
+      "name": "ai-vocabulary-density",
+      "checker": "ai-vocabulary-density",
+      "severity": "advisory",
+      "scope": [
+        "**/*.md"
+      ]
+    }
+  ]
+}
 $ kibitzer check disable ai-vocabulary-density
+ai-vocabulary-density: disabled (removed from "checks")
+wrote <dir>/.kibitzer/inspect.json
+exit=0
+--- config
+{
+  "checks": []
+}
+$ kibitzer check disable --rust ai-vocabulary-density
 ai-vocabulary-density: disabled (added to "disabled")
 wrote <dir>/.kibitzer/inspect.json
 exit=0
 --- config
 {
-  "disabled": [
-    "ai-vocabulary-density"
-  ]
-}
-$ kibitzer check disable --rust ai-vocabulary-density
-ai-vocabulary-density: already disabled
-exit=0
---- config
-{
+  "checks": [],
   "disabled": [
     "ai-vocabulary-density"
   ]
@@ -2019,7 +2428,21 @@ ai-vocabulary-density
 Rust status: Not applicable for Rust (reason: Checks Markdown documentation rather than source code, so there is no Rust-specific version.)
 Rust name: (no Rust equivalent)
 Why: Checks Markdown documentation rather than source code, so there is no Rust-specific version.
-Default: off (an opt-in check for another language; add its entry to "checks" in .kibitzer/inspect.json)
+Default: off (opt-in)
+Enable: kibitzer check enable ai-vocabulary-density
+Or add this to .kibitzer/inspect.json:
+  {
+    "checks": [
+      {
+        "name": "ai-vocabulary-density",
+        "checker": "ai-vocabulary-density",
+        "severity": "advisory",
+        "scope": [
+          "**/*.md"
+        ]
+      }
+    ]
+  }
 Suppress:
   one site: add `kibitzer:ignore ai-vocabulary-density -- <why>` above the flagged line
   whole check: kibitzer check disable ai-vocabulary-density, or list it under "disabled" in .kibitzer/inspect.json
@@ -2028,7 +2451,796 @@ Finding wrong? If the check is wrong in general, use report_false_positive (MCP,
 exit=0
 --- config
 {
+  "checks": [],
   "disabled": [
     "ai-vocabulary-density"
+  ]
+}
+##### lang case 0
+$ kibitzer check enable sentinel-return --lang python
+sentinel-return-python: enabled (added to "checks")
+wrote <dir>/.kibitzer/inspect.json
+exit=0
+--- config
+{
+  "checks": [
+    {
+      "name": "sentinel-return-python",
+      "checker": "sentinel-return-python",
+      "severity": "advisory",
+      "scope": [
+        "**/*.py"
+      ]
+    }
+  ]
+}
+$ kibitzer check enable sentinel-return --lang typescript
+sentinel-return-typescript: enabled (added to "checks")
+wrote <dir>/.kibitzer/inspect.json
+exit=0
+--- config
+{
+  "checks": [
+    {
+      "name": "sentinel-return-python",
+      "checker": "sentinel-return-python",
+      "severity": "advisory",
+      "scope": [
+        "**/*.py"
+      ]
+    },
+    {
+      "name": "sentinel-return-typescript",
+      "checker": "sentinel-return-typescript",
+      "severity": "advisory",
+      "scope": [
+        "**/*.ts"
+      ]
+    }
+  ]
+}
+$ kibitzer check enable sentinel-return --lang java
+sentinel-return-java: already enabled by default
+exit=0
+--- config
+{
+  "checks": [
+    {
+      "name": "sentinel-return-python",
+      "checker": "sentinel-return-python",
+      "severity": "advisory",
+      "scope": [
+        "**/*.py"
+      ]
+    },
+    {
+      "name": "sentinel-return-typescript",
+      "checker": "sentinel-return-typescript",
+      "severity": "advisory",
+      "scope": [
+        "**/*.ts"
+      ]
+    }
+  ]
+}
+$ kibitzer check enable sentinel-return --lang go
+sentinel-return (Go): not applicable (Go returns an error value and has no catch block, so there is no sentinel return inside one.); there is nothing to enable or disable
+exit=2
+--- config
+{
+  "checks": [
+    {
+      "name": "sentinel-return-python",
+      "checker": "sentinel-return-python",
+      "severity": "advisory",
+      "scope": [
+        "**/*.py"
+      ]
+    },
+    {
+      "name": "sentinel-return-typescript",
+      "checker": "sentinel-return-typescript",
+      "severity": "advisory",
+      "scope": [
+        "**/*.ts"
+      ]
+    }
+  ]
+}
+$ kibitzer check disable sentinel-return --lang python
+sentinel-return-python: disabled (removed from "checks")
+wrote <dir>/.kibitzer/inspect.json
+exit=0
+--- config
+{
+  "checks": [
+    {
+      "name": "sentinel-return-typescript",
+      "checker": "sentinel-return-typescript",
+      "severity": "advisory",
+      "scope": [
+        "**/*.ts"
+      ]
+    }
+  ]
+}
+$ kibitzer check disable sentinel-return --lang java
+sentinel-return-java: disabled (added to "disabled")
+wrote <dir>/.kibitzer/inspect.json
+exit=0
+--- config
+{
+  "checks": [
+    {
+      "name": "sentinel-return-typescript",
+      "checker": "sentinel-return-typescript",
+      "severity": "advisory",
+      "scope": [
+        "**/*.ts"
+      ]
+    }
+  ],
+  "disabled": [
+    "sentinel-return-java"
+  ]
+}
+$ kibitzer check disable sentinel-return --lang typescript
+sentinel-return-typescript: disabled (removed from "checks")
+wrote <dir>/.kibitzer/inspect.json
+exit=0
+--- config
+{
+  "checks": [],
+  "disabled": [
+    "sentinel-return-java"
+  ]
+}
+##### lang case 1
+$ kibitzer check enable test-no-assertion --lang kotlin
+test-no-assertion-kotlin: enabled (added to "checks")
+wrote <dir>/.kibitzer/inspect.json
+exit=0
+--- config
+{
+  "checks": [
+    {
+      "name": "test-no-assertion-kotlin",
+      "checker": "test-no-assertion-kotlin",
+      "severity": "advisory",
+      "scope": [
+        "**/*.kt"
+      ]
+    }
+  ]
+}
+$ kibitzer check enable test-no-assertion --lang java
+test-no-assertion (Java): not built yet (see #298)
+exit=2
+--- config
+{
+  "checks": [
+    {
+      "name": "test-no-assertion-kotlin",
+      "checker": "test-no-assertion-kotlin",
+      "severity": "advisory",
+      "scope": [
+        "**/*.kt"
+      ]
+    }
+  ]
+}
+$ kibitzer check enable ignored-error --lang java
+java-ignored-error: enabled (added to "checks")
+wrote <dir>/.kibitzer/inspect.json
+exit=0
+--- config
+{
+  "checks": [
+    {
+      "name": "test-no-assertion-kotlin",
+      "checker": "test-no-assertion-kotlin",
+      "severity": "advisory",
+      "scope": [
+        "**/*.kt"
+      ]
+    },
+    {
+      "name": "java-ignored-error",
+      "checker": "java-ignored-error",
+      "severity": "advisory",
+      "scope": [
+        "**/*.java",
+        "!**/test/**"
+      ]
+    }
+  ]
+}
+$ kibitzer check enable ignored-error --lang kotlin
+ignored-error (Kotlin): not built yet (see #298)
+exit=2
+--- config
+{
+  "checks": [
+    {
+      "name": "test-no-assertion-kotlin",
+      "checker": "test-no-assertion-kotlin",
+      "severity": "advisory",
+      "scope": [
+        "**/*.kt"
+      ]
+    },
+    {
+      "name": "java-ignored-error",
+      "checker": "java-ignored-error",
+      "severity": "advisory",
+      "scope": [
+        "**/*.java",
+        "!**/test/**"
+      ]
+    }
+  ]
+}
+$ kibitzer check enable swallowed-interrupt --lang go
+swallowed-interrupt (Go): not applicable (This language has no checked thread-interrupt exception that a catch block can swallow.); there is nothing to enable or disable
+exit=2
+--- config
+{
+  "checks": [
+    {
+      "name": "test-no-assertion-kotlin",
+      "checker": "test-no-assertion-kotlin",
+      "severity": "advisory",
+      "scope": [
+        "**/*.kt"
+      ]
+    },
+    {
+      "name": "java-ignored-error",
+      "checker": "java-ignored-error",
+      "severity": "advisory",
+      "scope": [
+        "**/*.java",
+        "!**/test/**"
+      ]
+    }
+  ]
+}
+$ kibitzer check enable lcom --lang typescript
+lcom (TypeScript): not built yet; it needs evidence first (task T4.1g)
+exit=2
+--- config
+{
+  "checks": [
+    {
+      "name": "test-no-assertion-kotlin",
+      "checker": "test-no-assertion-kotlin",
+      "severity": "advisory",
+      "scope": [
+        "**/*.kt"
+      ]
+    },
+    {
+      "name": "java-ignored-error",
+      "checker": "java-ignored-error",
+      "severity": "advisory",
+      "scope": [
+        "**/*.java",
+        "!**/test/**"
+      ]
+    }
+  ]
+}
+$ kibitzer check enable sentinel-return
+"sentinel-return" is a check family, not a check; pass --lang <language> to act on its checks
+exit=1
+--- config
+{
+  "checks": [
+    {
+      "name": "test-no-assertion-kotlin",
+      "checker": "test-no-assertion-kotlin",
+      "severity": "advisory",
+      "scope": [
+        "**/*.kt"
+      ]
+    },
+    {
+      "name": "java-ignored-error",
+      "checker": "java-ignored-error",
+      "severity": "advisory",
+      "scope": [
+        "**/*.java",
+        "!**/test/**"
+      ]
+    }
+  ]
+}
+##### lang case 2
+$ kibitzer check enable unreferenced-private-symbol --lang typescript
+unreferenced-private-symbol: enabled (added to "checks")
+wrote <dir>/.kibitzer/inspect.json
+exit=0
+--- config
+{
+  "checks": [
+    {
+      "name": "unreferenced-private-symbol",
+      "architecture_checker": "unreferenced-private-symbol",
+      "severity": "advisory",
+      "scope": [
+        "**/*.ts",
+        "**/*.tsx"
+      ],
+      "triggers": [
+        "batch"
+      ]
+    }
+  ]
+}
+$ kibitzer check enable unreferenced-private-symbol --lang go
+unreferenced-private-symbol: enabled for Go (added to the entry's scope)
+wrote <dir>/.kibitzer/inspect.json
+exit=0
+--- config
+{
+  "checks": [
+    {
+      "name": "unreferenced-private-symbol",
+      "architecture_checker": "unreferenced-private-symbol",
+      "severity": "advisory",
+      "scope": [
+        "**/*.ts",
+        "**/*.tsx",
+        "**/*.go"
+      ],
+      "triggers": [
+        "batch"
+      ]
+    }
+  ]
+}
+$ kibitzer check enable unreferenced-private-symbol --lang go
+unreferenced-private-symbol: already enabled for Go
+exit=0
+--- config
+{
+  "checks": [
+    {
+      "name": "unreferenced-private-symbol",
+      "architecture_checker": "unreferenced-private-symbol",
+      "severity": "advisory",
+      "scope": [
+        "**/*.ts",
+        "**/*.tsx",
+        "**/*.go"
+      ],
+      "triggers": [
+        "batch"
+      ]
+    }
+  ]
+}
+$ kibitzer check disable unreferenced-private-symbol --lang typescript
+unreferenced-private-symbol: disabled for TypeScript (removed from the entry's scope)
+wrote <dir>/.kibitzer/inspect.json
+exit=0
+--- config
+{
+  "checks": [
+    {
+      "name": "unreferenced-private-symbol",
+      "architecture_checker": "unreferenced-private-symbol",
+      "severity": "advisory",
+      "scope": [
+        "**/*.go"
+      ],
+      "triggers": [
+        "batch"
+      ]
+    }
+  ]
+}
+$ kibitzer check disable unreferenced-private-symbol --lang go
+unreferenced-private-symbol: disabled (removed from "checks")
+wrote <dir>/.kibitzer/inspect.json
+exit=0
+--- config
+{
+  "checks": []
+}
+$ kibitzer check enable unreferenced-private-symbol --lang python
+unreferenced-private-symbol (Python): not built yet (see #298)
+exit=2
+--- config
+{
+  "checks": []
+}
+##### lang case 3
+$ kibitzer check enable god-class --lang go
+god-class: the Rust arm is on by default; this repo has .go files, so added an unscoped "checks" entry to opt the Go arm in too
+wrote <dir>/.kibitzer/inspect.json
+exit=0
+--- config
+{
+  "checks": [
+    {
+      "name": "god-class",
+      "architecture_checker": "god-class",
+      "severity": "advisory",
+      "triggers": [
+        "batch"
+      ]
+    }
+  ]
+}
+$ kibitzer check enable god-class --lang typescript
+god-class (TypeScript): not built yet (see #298)
+exit=2
+--- config
+{
+  "checks": [
+    {
+      "name": "god-class",
+      "architecture_checker": "god-class",
+      "severity": "advisory",
+      "triggers": [
+        "batch"
+      ]
+    }
+  ]
+}
+$ kibitzer check disable god-class --lang go
+god-class: the Go arm is off (Rust stays on by default)
+wrote <dir>/.kibitzer/inspect.json
+exit=0
+--- config
+{
+  "checks": []
+}
+$ kibitzer check disable god-class --lang go
+god-class: the Go arm is already off (no explicit entry)
+exit=0
+--- config
+{
+  "checks": []
+}
+$ kibitzer check enable go-package-focus --lang go
+go-package-focus: enabled (added to "checks")
+wrote <dir>/.kibitzer/inspect.json
+exit=0
+--- config
+{
+  "checks": [
+    {
+      "name": "go-package-focus",
+      "architecture_checker": "go-package-focus",
+      "severity": "advisory",
+      "scope": [
+        "**/*.go"
+      ],
+      "triggers": [
+        "batch"
+      ]
+    }
+  ]
+}
+$ kibitzer check enable split-loop-go --lang go
+split-loop-go: enabled (added to "checks")
+wrote <dir>/.kibitzer/inspect.json
+exit=0
+--- config
+{
+  "checks": [
+    {
+      "name": "go-package-focus",
+      "architecture_checker": "go-package-focus",
+      "severity": "advisory",
+      "scope": [
+        "**/*.go"
+      ],
+      "triggers": [
+        "batch"
+      ]
+    },
+    {
+      "name": "split-loop-go",
+      "checker": "split-loop-go",
+      "severity": "advisory",
+      "scope": [
+        "**/*.go"
+      ]
+    }
+  ]
+}
+$ kibitzer check enable split-loop-go --lang java
+split-loop-go: not an opt-in check for Java
+exit=2
+--- config
+{
+  "checks": [
+    {
+      "name": "go-package-focus",
+      "architecture_checker": "go-package-focus",
+      "severity": "advisory",
+      "scope": [
+        "**/*.go"
+      ],
+      "triggers": [
+        "batch"
+      ]
+    },
+    {
+      "name": "split-loop-go",
+      "checker": "split-loop-go",
+      "severity": "advisory",
+      "scope": [
+        "**/*.go"
+      ]
+    }
+  ]
+}
+$ kibitzer check enable import-cycles --lang go
+--lang selects a language within a check family or an opt-in check; "import-cycles" is neither
+exit=1
+--- config
+{
+  "checks": [
+    {
+      "name": "go-package-focus",
+      "architecture_checker": "go-package-focus",
+      "severity": "advisory",
+      "scope": [
+        "**/*.go"
+      ],
+      "triggers": [
+        "batch"
+      ]
+    },
+    {
+      "name": "split-loop-go",
+      "checker": "split-loop-go",
+      "severity": "advisory",
+      "scope": [
+        "**/*.go"
+      ]
+    }
+  ]
+}
+$ kibitzer check enable nonsense --lang go
+--lang selects a language within a check family or an opt-in check; "nonsense" is neither
+exit=1
+--- config
+{
+  "checks": [
+    {
+      "name": "go-package-focus",
+      "architecture_checker": "go-package-focus",
+      "severity": "advisory",
+      "scope": [
+        "**/*.go"
+      ],
+      "triggers": [
+        "batch"
+      ]
+    },
+    {
+      "name": "split-loop-go",
+      "checker": "split-loop-go",
+      "severity": "advisory",
+      "scope": [
+        "**/*.go"
+      ]
+    }
+  ]
+}
+$ kibitzer check enable duplicate-code-fuzzy --lang python
+duplicate-code-fuzzy: one name serves several languages, so `--lang python` cannot narrow it; use `kibitzer check enable duplicate-code-fuzzy` without --lang
+exit=2
+--- config
+{
+  "checks": [
+    {
+      "name": "go-package-focus",
+      "architecture_checker": "go-package-focus",
+      "severity": "advisory",
+      "scope": [
+        "**/*.go"
+      ],
+      "triggers": [
+        "batch"
+      ]
+    },
+    {
+      "name": "split-loop-go",
+      "checker": "split-loop-go",
+      "severity": "advisory",
+      "scope": [
+        "**/*.go"
+      ]
+    }
+  ]
+}
+$ kibitzer check disable structural --lang java
+import-cycles: one name serves several languages, so `--lang java` cannot narrow it; use `kibitzer check disable import-cycles` without --lang
+instability: one name serves several languages, so `--lang java` cannot narrow it; use `kibitzer check disable instability` without --lang
+layering: one name serves several languages, so `--lang java` cannot narrow it; use `kibitzer check disable layering` without --lang
+coupling: one name serves several languages, so `--lang java` cannot narrow it; use `kibitzer check disable coupling` without --lang
+component-deps: one name serves several languages, so `--lang java` cannot narrow it; use `kibitzer check disable component-deps` without --lang
+dip-concrete-coupling: one name serves several languages, so `--lang java` cannot narrow it; use `kibitzer check disable dip-concrete-coupling` without --lang
+exit=2
+--- config
+{
+  "checks": [
+    {
+      "name": "go-package-focus",
+      "architecture_checker": "go-package-focus",
+      "severity": "advisory",
+      "scope": [
+        "**/*.go"
+      ],
+      "triggers": [
+        "batch"
+      ]
+    },
+    {
+      "name": "split-loop-go",
+      "checker": "split-loop-go",
+      "severity": "advisory",
+      "scope": [
+        "**/*.go"
+      ]
+    }
+  ]
+}
+$ kibitzer check enable syntax-rules --lang kotlin
+syntax-rules-kotlin: already enabled by default
+exit=0
+--- config
+{
+  "checks": [
+    {
+      "name": "go-package-focus",
+      "architecture_checker": "go-package-focus",
+      "severity": "advisory",
+      "scope": [
+        "**/*.go"
+      ],
+      "triggers": [
+        "batch"
+      ]
+    },
+    {
+      "name": "split-loop-go",
+      "checker": "split-loop-go",
+      "severity": "advisory",
+      "scope": [
+        "**/*.go"
+      ]
+    }
+  ]
+}
+$ kibitzer check disable syntax-rules --lang kotlin
+syntax-rules-kotlin: disabled (added to "disabled")
+wrote <dir>/.kibitzer/inspect.json
+exit=0
+--- config
+{
+  "checks": [
+    {
+      "name": "go-package-focus",
+      "architecture_checker": "go-package-focus",
+      "severity": "advisory",
+      "scope": [
+        "**/*.go"
+      ],
+      "triggers": [
+        "batch"
+      ]
+    },
+    {
+      "name": "split-loop-go",
+      "checker": "split-loop-go",
+      "severity": "advisory",
+      "scope": [
+        "**/*.go"
+      ]
+    }
+  ],
+  "disabled": [
+    "syntax-rules-kotlin"
+  ]
+}
+$ kibitzer check disable file-size --lang kotlin
+kotlin-file-size: disabled (added to "disabled")
+wrote <dir>/.kibitzer/inspect.json
+exit=0
+--- config
+{
+  "checks": [
+    {
+      "name": "go-package-focus",
+      "architecture_checker": "go-package-focus",
+      "severity": "advisory",
+      "scope": [
+        "**/*.go"
+      ],
+      "triggers": [
+        "batch"
+      ]
+    },
+    {
+      "name": "split-loop-go",
+      "checker": "split-loop-go",
+      "severity": "advisory",
+      "scope": [
+        "**/*.go"
+      ]
+    }
+  ],
+  "disabled": [
+    "syntax-rules-kotlin",
+    "kotlin-file-size"
+  ]
+}
+$ kibitzer check enable split-loop --lang cobol
+unknown language "cobol"; valid: go, typescript, tsx, javascript, python, java, kotlin
+exit=1
+--- config
+{
+  "checks": [
+    {
+      "name": "go-package-focus",
+      "architecture_checker": "go-package-focus",
+      "severity": "advisory",
+      "scope": [
+        "**/*.go"
+      ],
+      "triggers": [
+        "batch"
+      ]
+    },
+    {
+      "name": "split-loop-go",
+      "checker": "split-loop-go",
+      "severity": "advisory",
+      "scope": [
+        "**/*.go"
+      ]
+    }
+  ],
+  "disabled": [
+    "syntax-rules-kotlin",
+    "kotlin-file-size"
+  ]
+}
+$ kibitzer check enable split-loop --lang rust
+Rust has no column in the language parity table (Rust has its own guard)
+exit=1
+--- config
+{
+  "checks": [
+    {
+      "name": "go-package-focus",
+      "architecture_checker": "go-package-focus",
+      "severity": "advisory",
+      "scope": [
+        "**/*.go"
+      ],
+      "triggers": [
+        "batch"
+      ]
+    },
+    {
+      "name": "split-loop-go",
+      "checker": "split-loop-go",
+      "severity": "advisory",
+      "scope": [
+        "**/*.go"
+      ]
+    }
+  ],
+  "disabled": [
+    "syntax-rules-kotlin",
+    "kotlin-file-size"
   ]
 }
