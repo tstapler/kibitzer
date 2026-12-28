@@ -163,8 +163,10 @@ mod tests {
     fn queries(root: &Path) -> Vec<ArchQuery> {
         let path = root.display().to_string();
         let call = |direction, node: &str| ArchQuery::Calls {
-            req: serde_json::from_value(serde_json::json!({"path": path, "node": node, "depth": 3}))
-                .unwrap(),
+            req: serde_json::from_value(
+                serde_json::json!({"path": path, "node": node, "depth": 3}),
+            )
+            .unwrap(),
             direction,
         };
         let types = |direction, node: &str| ArchQuery::Types {

@@ -10,11 +10,11 @@ use rmcp::{ServerHandler, ServiceExt, tool, tool_handler, tool_router};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::arch_query::ArchQuery;
 use crate::arch_model::{
     ArchModel, CallEdge, EdgeSource, ModelCache, ModelLevel, SymbolKind, SymbolNode,
     TypeRelationEdge, load_cached_model,
 };
+use crate::arch_query::ArchQuery;
 use crate::check::{CheckResult, run_architecture_check, run_check, walk_and_collect_files};
 use crate::config::{
     Check, ConfigSource, DEFAULTS_NOTE, Severity, find_config, find_effective_config_with,
@@ -1622,8 +1622,7 @@ impl KibitzerServer {
             Err(e) => return json_error(e),
         };
 
-        self.arch_query(repo_root, ArchQuery::GetNode { req })
-            .await
+        self.arch_query(repo_root, ArchQuery::GetNode { req }).await
     }
 
     #[tool(

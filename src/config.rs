@@ -2739,7 +2739,8 @@ mod resident_config_tests {
     fn resident_model_should_be_off_by_default_and_keys_should_parse_flat() {
         let off: Config = serde_json::from_str("{}").unwrap();
         assert!(!off.architecture.resident.incremental);
-        let on: Config = serde_json::from_str(r#"{"architecture": {"incremental": true}}"#).unwrap();
+        let on: Config =
+            serde_json::from_str(r#"{"architecture": {"incremental": true}}"#).unwrap();
         assert!(on.architecture.resident.incremental);
         assert_eq!(on.architecture.resident.query_deadline_ms, 500);
     }

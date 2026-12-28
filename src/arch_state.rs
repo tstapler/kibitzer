@@ -197,11 +197,12 @@ impl ModelState {
         model
     }
 
-    /// Rough heap estimate of the facts and the cached models, for the byte budget. Counts
-    /// elements times struct size plus path and name lengths; not an allocator measurement.
+    /// Rough resident size: counted items, scaled to the daemon RSS measured in
+    /// `docs/arch-model-incremental.md` ("Resident memory").
     pub(crate) fn approx_bytes(&self) -> usize {
         use std::mem::size_of;
         const STRINGS_PER_ITEM: usize = 96;
+        const RSS_PER_COUNTED_BYTE: usize = 4;
         let item = |n: usize, size: usize| n * (size + STRINGS_PER_ITEM);
         let mut total = 0;
         for (key, entry) in &self.files {
@@ -240,6 +241,6 @@ impl ModelState {
                 size_of::<crate::arch_model::SymbolNode>(),
             );
         }
-        total
+        total * RSS_PER_COUNTED_BYTE
     }
 }

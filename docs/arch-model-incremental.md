@@ -274,3 +274,76 @@ Timing (single run, gates not enforced here): clean wall ratio 0.90 (ripgrep), 0
 ## Story 5.1.1a: owned `EdgeIndex` parity (MEASURED 2026-12-22)
 
 `EdgeIndex` moved from `src/feature_envy.rs` to `src/edge_index.rs` as an owned index (ids are `String` aliased `SymbolId`, no borrow of `ArchModel`), with incoming edges and a type-to-methods map added and `remove_file` / `add_model_file` for per-file maintenance. `scripts/feature-envy-parity.sh <base-bin> <head-bin> <repo>...` (the `fan-in-out-backtest.sh` pattern) runs the batch `feature-envy` check with the pre-change and post-change binaries and requires byte-identical output. Result: identical on stapler-squad (2 findings), kubernetes (37), ripgrep, deno and servo (0 each; Go-only check), and on the nine other Go repos of the Story 5.0.1 selection corpus (nomad 75, terraform 44, vault 70, istio 17, argo-cd 14, helm 2, grafana 97, cockroach 308; 666 findings in all), compared against the saved pre-change output. Not measured: the per-file maintenance path inside `ModelState` (Story 5.1.1b, gated).
+
+## Resident model (Epics 3 and 4, MCP queries)
+
+Off by default (ADR-004, D-1(a), option (i)). Opt a repo in with `.kibitzer/inspect.json`:
+
+```json
+{ "architecture": { "incremental": true } }
+```
+
+When on, the MCP tools `list_architecture_symbols`, `get_architecture_node`, `list_callers`,
+`list_callees`, `list_supertypes`, `list_subtypes` and `get_impact` ask the daemon. The daemon
+keeps one model per repo root, re-reads only the files that changed, and reassembles the model
+from the per-file facts. Whenever it cannot answer, the MCP server computes the answer the old
+way, so the tool output does not depend on the setting. Nothing on the hook path uses the model.
+
+### Keys (under `architecture`)
+
+| Key | Default | Meaning |
+|---|---|---|
+| `incremental` | `false` | Opt in. |
+| `resident_budget_mb` | 2048 | Heap budget across resident models. |
+| `resident_idle_minutes` | 30 | An unused model is dropped after this. |
+| `query_deadline_ms` | 500 | Wait for a busy model before falling back. |
+| `warmup_concurrency` | 1 | Warm-ups at once. |
+| `oracle_shadow_updates` | 50 | Each of a model's first N updates is compared with a full build. |
+| `oracle_sample_every` | 100 | After that, one update in N (0: never). |
+| `sweep_bulk_fraction` | 0.2 | A sweep finding more changed files than this fraction (floor 50) rebuilds in the background. |
+
+### When the batch path answers
+
+`kibitzer status` counts resident answers and fallbacks, by reason.
+
+| Reason | Meaning | What to do |
+|---|---|---|
+| `daemon_not_running`, `no_answer_yet` | Daemon or model still starting | Nothing |
+| `warmup_busy` | Another repo is warming | Nothing |
+| `deadline_exceeded` | The model was busy longer than `query_deadline_ms` | Raise the key if frequent; 3 in 10 minutes disables the repo |
+| `too_large`, `over_budget` | Estimated or actual size exceeds the budget | Raise `resident_budget_mb`, or turn the model off |
+| `overlay_covered` | The repo configures a SCIP index, which the resident path does not apply | Nothing |
+| `disabled` | An oracle divergence, or repeated panics and timeouts | `kibitzer status --reset`; report a divergence as a bug |
+| `untrusted`, `untrusted_socket` | Repo root or daemon socket is not owned privately by you | Fix ownership |
+| `daemon_too_old` | A daemon from another version was retired | Nothing |
+| `daemon_wedged`, `bad_reply`, `build_failed`, `panicked` | The daemon failed | Check the daemon log |
+
+### How it differs from the plan
+
+- **Updates are O(model), not O(changed file).** One changed file is re-parsed, then the whole
+  model is reassembled from cached per-file facts. Stories 3.1.1b-e (per-file edge buckets and
+  dirty-name re-resolution) are not built; `NameSidecar` is unused.
+- **Every query sweeps the whole worktree.** No git fence, rate-limited sweep, staleness bound
+  or `StaleBeyondBound` (Story 4.3.1): those serve a per-write hook path that does not exist.
+- One model slot per repo root, not per `(repo, include_private)` (ADR-001).
+- A SCIP overlay is a fallback, not cached in the daemon (Task 3.3.1d's sanctioned option).
+- No pre-warm on the first hook and no language gate; the size estimate uses source bytes.
+- The oracle runs off-thread, one comparison at a time, so not every update in the early window
+  is compared when updates arrive faster than full builds finish.
+- Added beyond the plan, for the first consumer (MCP queries): the daemon query request, the
+  MCP fallback, and the query counter in `kibitzer status`.
+- Not built: Task 2.1.1e (`--hook-path` replay), Epics 5 and 6.
+
+### Proposed adoption target (PROPOSED, for the owner to accept or change)
+
+Measured with `kibitzer status` over any 14 days with at least 100 MCP architecture queries from
+opted-in repos:
+
+1. at least 90% answered by the resident model,
+2. resident p95 at most 500 ms,
+3. zero oracle divergences.
+
+Missing 1 or 2 means fixing the cause or removing the feature; any divergence already disables
+the repo. If no repo is opted in, or fewer than 100 queries arrive in 14 days, the target is not
+measurable and the consumer assumption (ADR-004) should be revisited. The counter is a local
+log (`arch-mcp-queries.jsonl` in the cache directory, not rotated).

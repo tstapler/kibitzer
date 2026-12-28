@@ -252,7 +252,10 @@ mod tests {
             QueryRecord::new(repo, "list_callers", Some("no_answer_yet"), 900),
         ];
         let out = render_queries(&records);
-        assert!(out.contains("3 total, 2 resident (66%), 1 fallback"), "{out}");
+        assert!(
+            out.contains("3 total, 2 resident (66%), 1 fallback"),
+            "{out}"
+        );
         assert!(out.contains("no_answer_yet 1"), "{out}");
         assert!(out.contains("p99 n/a (n<100)"), "{out}");
     }

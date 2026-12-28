@@ -99,6 +99,10 @@
           "format": "uint",
           "minimum": 0.0
         },
+        "incremental": {
+          "default": false,
+          "type": "boolean"
+        },
         "layers": {
           "description": "Declared layers, highest-level first (e.g. `[\"handlers\", \"domain\", \"infra\"]`). A package/module belongs to the first layer whose name matches one of its path segments exactly; packages matching no layer are ignored by `layering`. An import edge from a package in an earlier layer to one in a later layer is expected (higher layers depend on lower ones); an edge running the other way — a later layer reaching back into an earlier one — is flagged.\n\n`layers` desugars into `components`/`dependency_rules` via [`ArchitectureConfig::effective_components`]/[`ArchitectureConfig::effective_dependency_rules`] — declaring a component with the same name as a layer is a config-load error.",
           "default": [],
@@ -113,6 +117,20 @@
           "items": {
             "$ref": "#/definitions/NamingRule"
           }
+        },
+        "oracle_sample_every": {
+          "description": "After the early window, compare one update in this many with a full build (0: never).",
+          "default": 100,
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0.0
+        },
+        "oracle_shadow_updates": {
+          "description": "Every one of a slot's first this-many updates is compared with a full build.",
+          "default": 50,
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0.0
         },
         "parameter_object_suppress": {
           "description": "`(name, type)` parameter pairs `parameter-object` ignores when clustering — idiomatic boilerplate that recurs everywhere without signalling a missing type. Unset means `parameter_object::DEFAULT_SUPPRESSED_PAIRS` (`ctx context.Context`, `t *testing.T`, `b *testing.B`); set it (even to `[]`) to replace that default outright.",
@@ -135,6 +153,27 @@
             "minItems": 2
           }
         },
+        "query_deadline_ms": {
+          "description": "How long a query waits for a busy slot before using the batch path.",
+          "default": 500,
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0.0
+        },
+        "resident_budget_mb": {
+          "description": "Total heap budget for resident models, in MiB.",
+          "default": 2048,
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0.0
+        },
+        "resident_idle_minutes": {
+          "description": "A slot unused this long is dropped.",
+          "default": 30,
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0.0
+        },
         "scip": {
           "description": "Precomputed SCIP indexes (e.g. from `rust-analyzer scip`) that resolve call edges in the files they cover; relative to the repo root. See `docs/scip-overlay.md`.",
           "default": [],
@@ -142,6 +181,18 @@
           "items": {
             "type": "string"
           }
+        },
+        "sweep_bulk_fraction": {
+          "description": "A sweep finding more than this fraction of files changed rebuilds in the background.",
+          "default": 0.2,
+          "type": "number",
+          "format": "double"
+        },
+        "warmup_concurrency": {
+          "default": 1,
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0.0
         }
       }
     },

@@ -57,7 +57,7 @@ struct Response {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     protocol: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    arch: Option<ArchReply>,
+    arch: Option<Box<ArchReply>>,
 }
 
 impl Response {
@@ -280,13 +280,15 @@ fn handle_conn(
                 Err(e) => Response::failed(e.to_string()),
             },
             Ok(Request::ArchQuery { repo_root, query }) => Response {
-                arch: Some(crate::arch_resident::serve(registry, &repo_root, &query)),
+                arch: Some(Box::new(crate::arch_resident::serve(
+                    registry, &repo_root, &query,
+                ))),
                 ..Response::new(true)
             },
             Ok(Request::ArchStatus) => Response {
-                arch: Some(ArchReply::Status {
+                arch: Some(Box::new(ArchReply::Status {
                     report: registry.report(),
-                }),
+                })),
                 ..Response::new(true)
             },
             Err(e) => Response::failed(format!("bad request: {e}")),
@@ -475,17 +477,13 @@ fn request(socket_path: &Path, req: &Request) -> Option<Response> {
 /// The socket is this user's and nobody else can use it.
 fn socket_is_private(socket_path: &Path) -> bool {
     use std::os::unix::fs::MetadataExt;
-    std::fs::metadata(socket_path).is_ok_and(|m| {
-        m.uid() == crate::daemon_lock::current_uid() && m.mode() & 0o077 == 0
-    })
+    std::fs::metadata(socket_path)
+        .is_ok_and(|m| m.uid() == crate::daemon_lock::current_uid() && m.mode() & 0o077 == 0)
 }
 
 /// Asks the daemon to answer `query` from its resident model. `Err` is the reason to use the
 /// batch path, as the query log records it.
-pub(crate) fn query_resident_model(
-    repo_root: &Path,
-    query: &ArchQuery,
-) -> Result<String, String> {
+pub(crate) fn query_resident_model(repo_root: &Path, query: &ArchQuery) -> Result<String, String> {
     // Unit tests never reach a user's real daemon.
     if cfg!(test) {
         return Err("test".to_string());
@@ -541,7 +539,7 @@ fn arch_exchange(socket_path: &Path, req: &Request) -> Result<ArchReply, &'stati
         Probe::Answered(_) => {}
     }
     match exchange(socket_path, req, CHECK_TIMEOUT) {
-        Probe::Answered(response) => response.arch.ok_or("bad_reply"),
+        Probe::Answered(response) => response.arch.map(|reply| *reply).ok_or("bad_reply"),
         Probe::Wedged => Err("daemon_wedged"),
         Probe::Dead => Err("daemon_not_running"),
     }
@@ -1169,11 +1167,8 @@ mod stale_daemon_tests {
         let socket = dir.join("k.sock");
         // `current_reply` predates the `protocol` field.
         let (handle, saw_shutdown) = fake_daemon(&socket, current_reply);
-        std::fs::set_permissions(
-            &socket,
-            std::os::unix::fs::PermissionsExt::from_mode(0o600),
-        )
-        .unwrap();
+        std::fs::set_permissions(&socket, std::os::unix::fs::PermissionsExt::from_mode(0o600))
+            .unwrap();
         let out = arch_exchange(&socket, &Request::ArchStatus);
         handle.join().unwrap();
         assert_eq!(out.err(), Some("daemon_too_old"));
@@ -1185,11 +1180,8 @@ mod stale_daemon_tests {
         let dir = temp_dir("open-socket");
         let socket = dir.join("k.sock");
         let _listener = UnixListener::bind(&socket).unwrap();
-        std::fs::set_permissions(
-            &socket,
-            std::os::unix::fs::PermissionsExt::from_mode(0o666),
-        )
-        .unwrap();
+        std::fs::set_permissions(&socket, std::os::unix::fs::PermissionsExt::from_mode(0o666))
+            .unwrap();
         let out = arch_exchange(&socket, &Request::ArchStatus);
         assert_eq!(out.err(), Some("untrusted_socket"));
     }
@@ -1199,11 +1191,8 @@ mod stale_daemon_tests {
         let dir = temp_dir("arch-query");
         let socket = dir.join("k.sock");
         let listener = UnixListener::bind(&socket).unwrap();
-        std::fs::set_permissions(
-            &socket,
-            std::os::unix::fs::PermissionsExt::from_mode(0o600),
-        )
-        .unwrap();
+        std::fs::set_permissions(&socket, std::os::unix::fs::PermissionsExt::from_mode(0o600))
+            .unwrap();
         let cache = Arc::new(Mutex::new(Cache::default()));
         let cache_path = dir.join("cache.json");
         let server = std::thread::spawn(move || {

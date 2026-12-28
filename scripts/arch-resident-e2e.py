@@ -1,0 +1,194 @@
+#!/usr/bin/env python3
+"""End-to-end check and measurement of the resident architecture model over real MCP stdio.
+
+Clones <repo> twice into a temp directory: one copy opts in (`architecture.incremental`), one
+does not. Both get the same edits; every MCP answer from the opted-in copy is compared with
+the batch answer from the other. Daemon, cache and runtime directory are private to the run.
+
+Usage: scripts/arch-resident-e2e.py <kibitzer-binary> <repo> [rounds]
+"""
+
+import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+SOURCE_SUFFIXES = (".go", ".rs", ".ts", ".js", ".py", ".java", ".kt")
+
+
+class Mcp:
+    def __init__(self, binary, env, cwd):
+        self.proc = subprocess.Popen(
+            [binary, "mcp"], env=env, cwd=cwd, stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+        self.next_id = 0
+        self.call("initialize", {
+            "protocolVersion": "2025-06-18", "capabilities": {},
+            "clientInfo": {"name": "arch-e2e", "version": "0"}})
+        self.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+
+    def send(self, message):
+        self.proc.stdin.write(json.dumps(message) + "\n")
+        self.proc.stdin.flush()
+
+    def call(self, method, params):
+        self.next_id += 1
+        self.send({"jsonrpc": "2.0", "id": self.next_id, "method": method, "params": params})
+        while True:
+            line = self.proc.stdout.readline()
+            if not line:
+                raise RuntimeError("MCP server exited")
+            reply = json.loads(line)
+            if reply.get("id") == self.next_id:
+                return reply["result"]
+
+    def tool(self, name, arguments):
+        start = time.monotonic()
+        result = self.call("tools/call", {"name": name, "arguments": arguments})
+        return result["content"][0]["text"], (time.monotonic() - start) * 1000
+
+    def close(self):
+        self.proc.kill()
+        self.proc.wait()
+
+
+def git(cwd, *args):
+    return subprocess.run(["git", "-C", str(cwd), *args], check=True,
+                          capture_output=True, text=True).stdout
+
+
+def daemon_pids(runtime):
+    pids = []
+    for entry in Path("/proc").iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            cmd = (entry / "cmdline").read_bytes().split(b"\0")
+            env = (entry / "environ").read_bytes()
+        except OSError:
+            continue
+        if b"daemon" in cmd and f"XDG_RUNTIME_DIR={runtime}".encode() in env.split(b"\0"):
+            pids.append(int(entry.name))
+    return pids
+
+
+def rss_mb(pid, field="VmRSS"):
+    for line in Path(f"/proc/{pid}/status").read_text().splitlines():
+        if line.startswith(field):
+            return int(line.split()[1]) // 1024
+    return 0
+
+
+def percentile(values, pct):
+    ordered = sorted(values)
+    return ordered[max(1, -(-len(ordered) * pct // 100)) - 1]
+
+
+def main():
+    binary, repo = os.path.abspath(sys.argv[1]), Path(sys.argv[2]).resolve()
+    rounds = int(sys.argv[3]) if len(sys.argv) > 3 else 20
+    # Lines appear as they happen, and `timeout` still runs the cleanup below.
+    sys.stdout.reconfigure(line_buffering=True)
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit("terminated"))
+    work = Path(tempfile.mkdtemp(prefix="arch-e2e-"))
+    runtime, cache = work / "run", work / "cache"
+    runtime.mkdir(mode=0o700)
+    env = {**os.environ, "XDG_RUNTIME_DIR": str(runtime), "XDG_CACHE_HOME": str(cache)}
+    env.pop("KIBITZER_NO_AUTO_DAEMON", None)
+    copies = {}
+    for name, enabled in (("on", True), ("off", False)):
+        copy = work / name
+        subprocess.run(["git", "clone", "-q", "--shared", str(repo), str(copy)], check=True)
+        (copy / ".kibitzer").mkdir(exist_ok=True)
+        (copy / ".kibitzer" / "inspect.json").write_text(
+            json.dumps({"architecture": {"incremental": enabled}}))
+        copies[name] = copy
+    on, off = copies["on"], copies["off"]
+    log = cache / "kibitzer" / "arch-mcp-queries.jsonl"
+    servers = {name: Mcp(binary, env, path) for name, path in copies.items()}
+    failures = 0
+    try:
+        listing, _ = servers["off"].tool(
+            "list_architecture_symbols",
+            {"path": str(off), "kind": "function", "include_private": True, "limit": 1000})
+        symbols = json.loads(listing)["symbols"]
+        symbol = symbols[len(symbols) // 2]["symbol"]["id"].replace(str(off), "ROOT")
+        files = [f for f in git(off, "ls-files").splitlines()
+                 if f.endswith(SOURCE_SUFFIXES) and (off / f).is_file()]
+
+        def queries(root):
+            node = symbol.replace("ROOT", str(root))
+            return [
+                ("list_callers", {"path": str(root), "node": node, "depth": 3}),
+                ("list_callees", {"path": str(root), "node": node, "depth": 3}),
+                ("get_impact", {"path": str(root), "node": node}),
+                ("get_architecture_node", {"path": str(root), "node": node}),
+            ]
+
+        def outcome():
+            return json.loads(log.read_text().splitlines()[-1]).get("fallback")
+
+        start = time.monotonic()
+        servers["on"].tool(*queries(on)[0])
+        print(f"first query: {outcome()}")
+        while outcome() is not None:
+            if time.monotonic() - start > 600:
+                sys.exit(f"never warmed: {outcome()}")
+            time.sleep(0.2)
+            servers["on"].tool(*queries(on)[0])
+        print(f"time to first resident answer: {time.monotonic() - start:.2f} s")
+
+        times = {"resident": [], "batch cached": [], "batch after edit": [],
+                 "resident after edit": [], "fallback": []}
+        compared = 0
+        for round_no in range(rounds + 1):
+            if round_no:
+                rel = files[(round_no * 7919) % len(files)]
+                comment = "#" if rel.endswith(".py") else "//"
+                for copy in (on, off):
+                    with open(copy / rel, "a") as handle:
+                        handle.write(f"\n{comment} arch-e2e edit {round_no}\n")
+            for index, ((tool, args_on), (_, args_off)) in enumerate(
+                    zip(queries(on), queries(off))):
+                resident, resident_ms = servers["on"].tool(tool, args_on)
+                reason = outcome()
+                batch, batch_ms = servers["off"].tool(tool, args_off)
+                compared += 1
+                if resident.replace(str(on), "ROOT") != batch.replace(str(off), "ROOT"):
+                    failures += 1
+                    print(f"DIFF round {round_no} {tool}: {resident[:200]} != {batch[:200]}")
+                after = " after edit" if round_no and index == 0 else ""
+                if reason is None:
+                    times["resident" + after].append(resident_ms)
+                else:
+                    times["fallback"].append(resident_ms)
+                    print(f"fallback round {round_no} {tool}: {reason}")
+                times["batch after edit" if after else "batch cached"].append(batch_ms)
+
+        print(f"compared {compared} answers, {failures} differ")
+        for name, values in times.items():
+            if values:
+                print(f"{name}: p50 {percentile(values, 50):.0f} ms, "
+                      f"p95 {percentile(values, 95):.0f} ms (n={len(values)})")
+        for pid in daemon_pids(runtime):
+            print(f"daemon RSS {rss_mb(pid)} MB, peak {rss_mb(pid, 'VmHWM')} MB")
+        source = sum((on / f).stat().st_size for f in files)
+        print(f"tracked source: {source / 1e6:.1f} MB in {len(files)} files")
+        print(subprocess.run([binary, "status"], env=env, cwd=on, capture_output=True,
+                             text=True).stdout)
+    finally:
+        for server in servers.values():
+            server.close()
+        for pid in daemon_pids(runtime):
+            os.kill(pid, signal.SIGKILL)
+        shutil.rmtree(work, ignore_errors=True)
+    sys.exit(1 if failures else 0)
+
+
+if __name__ == "__main__":
+    main()

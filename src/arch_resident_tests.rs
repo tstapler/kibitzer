@@ -66,11 +66,7 @@ fn on() -> ResidentConfig {
     }
 }
 
-fn ask(
-    registry: &Arc<ArchRegistry>,
-    repo: &Repo,
-    config: &ResidentConfig,
-) -> Lookup<ArchModel> {
+fn ask(registry: &Arc<ArchRegistry>, repo: &Repo, config: &ResidentConfig) -> Lookup<ArchModel> {
     registry.lookup(&repo.root, true, config, Clone::clone)
 }
 
@@ -335,9 +331,12 @@ fn a_symlink_leaving_the_repo_should_not_enter_the_model() {
     std::fs::write(&outside, "package a\n\nfunc Leak() {}\n").unwrap();
     std::os::unix::fs::symlink(&outside, repo.root.join("a/leak.go")).unwrap();
     let model = warm(&repo.registry(), &repo);
-    assert!(model.packages.values().all(|p| {
-        p.symbols.iter().all(|s| s.name != "Leak")
-    }));
+    assert!(
+        model
+            .packages
+            .values()
+            .all(|p| { p.symbols.iter().all(|s| s.name != "Leak") })
+    );
 }
 
 #[test]

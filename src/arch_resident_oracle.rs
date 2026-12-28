@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::time::Duration;
 use std::time::Instant;
 
 use anyhow::Result;
@@ -12,8 +12,8 @@ use anyhow::Result;
 use crate::arch_assemble::read_files;
 use crate::arch_model::{ArchModel, PruneConfig, SymbolKind};
 use crate::arch_model_oracle::{
-    ALL_OPS, AppliedChange, Applier, Built, ChangeKind, Dialect, MutationOp, Workspace,
-    full_build, run_oracle,
+    ALL_OPS, AppliedChange, Applier, Built, ChangeKind, Dialect, MutationOp, Workspace, full_build,
+    run_oracle,
 };
 use crate::arch_resident::{SweepError, Worktree};
 use crate::arch_state::{ApplyOutcome, FileChange, ModelState};
@@ -185,7 +185,13 @@ fn pass_outputs(m: &ArchModel) -> [(&'static str, String); 7] {
     let layout: Vec<_> = m
         .packages
         .values()
-        .map(|p| (&p.path, &p.files, p.symbols.iter().map(|s| &s.id).collect::<Vec<_>>()))
+        .map(|p| {
+            (
+                &p.path,
+                &p.files,
+                p.symbols.iter().map(|s| &s.id).collect::<Vec<_>>(),
+            )
+        })
         .collect();
     let aliases: BTreeMap<_, BTreeMap<_, _>> = m
         .file_import_aliases
@@ -229,9 +235,7 @@ fn oracle_resident_should_exercise_every_order_dependent_pass() {
                         continue;
                     };
                     // The two workspaces live in different temp directories.
-                    let rebase = |s: String| {
-                        s.replace(&ws2.root().display().to_string(), "ROOT")
-                    };
+                    let rebase = |s: String| s.replace(&ws2.root().display().to_string(), "ROOT");
                     let before_root = ws.root().display().to_string();
                     after.model.repo_root = PathBuf::new();
                     for ((pass, old), (_, new)) in pass_outputs(&before)
@@ -249,16 +253,17 @@ fn oracle_resident_should_exercise_every_order_dependent_pass() {
     println!("pass coverage (steps that changed each pass's output): {exercised:?}");
     let empty = Workspace::from_fixture(Dialect::Go);
     for (pass, _) in pass_outputs(&full_build(&empty, true).unwrap().model) {
-        assert!(exercised.get(pass).copied().unwrap_or(0) > 0, "{pass}: {exercised:?}");
+        assert!(
+            exercised.get(pass).copied().unwrap_or(0) > 0,
+            "{pass}: {exercised:?}"
+        );
     }
 }
 
 fn git(root: &Path, args: &[&str]) -> String {
-    let out = Command::new("git")
-        .current_dir(root)
-        .args(args)
-        .output()
-        .unwrap();
+    let mut cmd = crate::git_cmd::git_command(root);
+    cmd.args(args);
+    let out = crate::git_cmd::bounded_output(cmd, Duration::from_secs(60)).expect("git timed out");
     assert!(
         out.status.success(),
         "git {args:?}: {}",
@@ -290,8 +295,8 @@ fn nearest_rank(sorted: &[u128], pct: usize) -> u128 {
 fn replay_history() {
     let clone = PathBuf::from(std::env::var("KIBITZER_REPLAY_CLONE").expect("clone path"));
     let subdir = std::env::var("KIBITZER_REPLAY_SUBDIR").unwrap_or_default();
-    let commits: usize = std::env::var("KIBITZER_REPLAY_COMMITS")
-        .map_or(50, |v| v.parse().expect("commit count"));
+    let commits: usize =
+        std::env::var("KIBITZER_REPLAY_COMMITS").map_or(50, |v| v.parse().expect("commit count"));
     let range = format!("-n{}", commits + 1);
     let mut log = vec!["log", "--first-parent", &range, "--format=%H"];
     if !subdir.is_empty() {
@@ -342,16 +347,13 @@ fn replay_history() {
             );
         }
         let now = name_counts(&served);
-        let changed_shared_name = names
-            .iter()
-            .chain(&now)
-            .any(|(name, _)| {
-                let (a, b) = (
-                    names.get(name).copied().unwrap_or(0),
-                    now.get(name).copied().unwrap_or(0),
-                );
-                a != b && a.max(b) > 1
-            });
+        let changed_shared_name = names.iter().chain(&now).any(|(name, _)| {
+            let (a, b) = (
+                names.get(name).copied().unwrap_or(0),
+                now.get(name).copied().unwrap_or(0),
+            );
+            a != b && a.max(b) > 1
+        });
         same_name_commits += usize::from(changed_shared_name);
         names = now;
         steps += 1;

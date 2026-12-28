@@ -99,7 +99,7 @@ impl Limits {
 
 /// Peak heap a warm slot needs per byte of supported-language source. Calibrated in
 /// `docs/arch-model-incremental.md` ("Resident memory"); used only to refuse a build early.
-const EST_BYTES_PER_SOURCE_BYTE: usize = 14;
+const EST_BYTES_PER_SOURCE_BYTE: usize = 40;
 /// Below this many changed files a sweep always applies them one by one.
 const BULK_MIN_FILES: usize = 50;
 const MAX_SLOTS: usize = 8;
