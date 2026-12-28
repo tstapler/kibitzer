@@ -53,6 +53,7 @@ pub mod sentinel_return_python;
 pub mod sentinel_return_rust;
 pub mod sentinel_return_typescript;
 pub mod split_loop;
+pub mod split_loop_core;
 pub mod split_loop_rust;
 pub mod table_driven_test_rust;
 pub mod test_no_assertion;
