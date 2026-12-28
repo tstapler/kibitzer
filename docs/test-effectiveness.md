@@ -338,6 +338,21 @@ The four removals are correct: prometheus `tsdb/goversion` `Test` ("intentionall
 `TestGetLogsAllowNoSwitch` ("empty test is here only for clarity ... covered in TestAppLogs"). No
 new findings. Labels remain the author's own.
 
+### Independent labels of the first strict scan (2026-12-27)
+
+A separate agent, with no access to the repository or the author's labels, labelled the 57 strict findings
+of the 2026-12-24 backtest in shuffled order, without their tags
+([labels](backtest-triage/test-no-assertion-strict/independent-labels.jsonl)). It is the same model family.
+
+| Set | False | FP rate | Wilson 95% |
+|---|---|---|---|
+| All | 24 of 57 | 42.1% | 30.2-55.0% |
+| `empty-stub` | 2 of 20 | 10.0% | 2.8-30.1% |
+| `discarded-result` | 22 of 37 | 59.5% | 43.5-73.7% |
+
+It agreed with the author on 55 of 57. The findings come from the build before the later detector fixes, so
+this does not measure the current build.
+
 ### Default-on recommendation
 
 **Keep opt-in.** The rule for `test-no-assertion-*` (owner, 2026-12-24) is: hand-built positives and
