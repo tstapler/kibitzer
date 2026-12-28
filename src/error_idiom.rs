@@ -1,9 +1,7 @@
 //! Shared driver for error-handling idiom checks (`ignored-error`, and later `error-context`):
 //! each language supplies an [`ErrorIdiom`] recognizer that returns [`Site`]s, and [`scan`]
-//! owns the parsed-tree requirement and the `Finding` construction.
-//!
-//! Exemption lists and test/generated-file skipping are not shared yet: T2.0a moved only the
-//! driver and finding builder. Each language still carries its own until a later task lifts them.
+//! owns the parsed-tree requirement and the `Finding` construction. Exemption lists and
+//! test/generated-file skipping stay per-language for now.
 
 use std::path::Path;
 

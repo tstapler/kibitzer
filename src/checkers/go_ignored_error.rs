@@ -171,13 +171,21 @@ mod tests {
         .unwrap();
         assert_eq!(findings.len(), 1);
         assert_eq!(findings[0].line, 4);
-        assert!(
-            findings[0]
-                .message
-                .starts_with("discards the last return value via `_` \u{2014} by convention"),
-            "{}",
-            findings[0].message
+        assert_eq!(
+            findings[0].message,
+            "discards the last return value via `_` \u{2014} by convention that's the error; \
+             if `f()` can fail, handle or explicitly justify ignoring it"
         );
+    }
+
+    #[test]
+    fn multi_line_declaration_reports_declaration_start_line() {
+        let findings = check_source(
+            "package main\nfunc f() (int, error) { return 0, nil }\nfunc g() {\n\ta, _ :=\n\t\tf()\n\t_ = a\n}\n",
+        )
+        .unwrap();
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].line, 4);
     }
 
     #[test]
