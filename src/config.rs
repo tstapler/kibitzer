@@ -1178,47 +1178,69 @@ fn rust_checks() -> Vec<Check> {
 }
 
 /// Advisory public-API compatibility checks (docs/api-compat-check.md), one per language
-/// whose `api_compat::supports` decision is yes.
+/// that `api_compat::default_registered` admits (supported and not opt-in).
 fn api_compat_checks() -> Vec<Check> {
-    vec![
-        native_check(
-            "api-compat-go",
-            Severity::Advisory,
-            &["**/*.go", "!**/vendor/**", "!**/node_modules/**"],
+    let all = [
+        (
+            crate::checker::Language::Go,
+            native_check(
+                "api-compat-go",
+                Severity::Advisory,
+                &["**/*.go", "!**/vendor/**", "!**/node_modules/**"],
+            ),
         ),
-        native_check(
-            "api-compat-rust",
-            Severity::Advisory,
-            &["**/*.rs", "!**/vendor/**", "!**/node_modules/**"],
+        (
+            crate::checker::Language::Rust,
+            native_check(
+                "api-compat-rust",
+                Severity::Advisory,
+                &["**/*.rs", "!**/vendor/**", "!**/node_modules/**"],
+            ),
         ),
-        native_check(
-            "api-compat-python",
-            Severity::Advisory,
-            &["**/*.py", "!**/vendor/**", "!**/node_modules/**"],
+        (
+            crate::checker::Language::Python,
+            native_check(
+                "api-compat-python",
+                Severity::Advisory,
+                &["**/*.py", "!**/vendor/**", "!**/node_modules/**"],
+            ),
         ),
-        native_check(
-            "api-compat-javascript",
-            Severity::Advisory,
-            &[
-                "**/*.js",
-                "**/*.mjs",
-                "**/*.cjs",
-                "**/*.jsx",
-                "!**/vendor/**",
-                "!**/node_modules/**",
-            ],
+        (
+            crate::checker::Language::JavaScript,
+            native_check(
+                "api-compat-javascript",
+                Severity::Advisory,
+                &[
+                    "**/*.js",
+                    "**/*.mjs",
+                    "**/*.cjs",
+                    "**/*.jsx",
+                    "!**/vendor/**",
+                    "!**/node_modules/**",
+                ],
+            ),
         ),
-        native_check(
-            "api-compat-typescript",
-            Severity::Advisory,
-            &["**/*.ts", "!**/vendor/**", "!**/node_modules/**"],
+        (
+            crate::checker::Language::TypeScript,
+            native_check(
+                "api-compat-typescript",
+                Severity::Advisory,
+                &["**/*.ts", "!**/vendor/**", "!**/node_modules/**"],
+            ),
         ),
-        native_check(
-            "api-compat-tsx",
-            Severity::Advisory,
-            &["**/*.tsx", "!**/vendor/**", "!**/node_modules/**"],
+        (
+            crate::checker::Language::Tsx,
+            native_check(
+                "api-compat-tsx",
+                Severity::Advisory,
+                &["**/*.tsx", "!**/vendor/**", "!**/node_modules/**"],
+            ),
         ),
-    ]
+    ];
+    all.into_iter()
+        .filter(|(lang, _)| crate::api_compat::default_registered(*lang))
+        .map(|(_, check)| check)
+        .collect()
 }
 
 fn go_exception_checks() -> Vec<Check> {
@@ -2003,14 +2025,14 @@ mod tests {
     }
 
     #[test]
-    fn default_checks_register_api_compat_for_every_supported_language_as_advisory() {
+    fn default_checks_register_api_compat_for_every_default_registered_language_as_advisory() {
         let defaults = default_checks();
         for lang in crate::checker::Language::ALL {
             let name = format!("api-compat-{}", format!("{lang:?}").to_lowercase());
             let found = defaults.iter().find(|c| c.name == name);
             assert_eq!(
                 found.is_some(),
-                crate::api_compat::supports(*lang).is_ok(),
+                crate::api_compat::default_registered(*lang),
                 "{name}"
             );
             if let Some(check) = found {

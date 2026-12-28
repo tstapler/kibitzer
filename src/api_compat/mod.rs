@@ -140,6 +140,19 @@ pub(crate) fn supports(lang: Language) -> Result<(), &'static str> {
     }
 }
 
+/// Languages that are supported (a checker exists) but not in `default_checks()`.
+const OPT_IN_LANGUAGES: &[Language] = &[];
+
+/// Whether `api-compat-<lang>` is registered in `default_checks()`; supported-but-opt-in
+/// languages are reachable by name only.
+pub(crate) fn default_registered(lang: Language) -> bool {
+    default_registered_with(lang, OPT_IN_LANGUAGES)
+}
+
+fn default_registered_with(lang: Language, opt_in: &[Language]) -> bool {
+    supports(lang).is_ok() && !opt_in.contains(&lang)
+}
+
 /// Symbols of `source` parsed as `lang`; empty for an unsupported language.
 pub(crate) fn extract_symbols(
     lang: Language,

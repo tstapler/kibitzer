@@ -92,6 +92,27 @@ fn every_language_decides_on_api_compat_coverage() {
 }
 
 #[test]
+fn opt_in_language_is_supported_but_not_default_registered() {
+    for lang in Language::ALL {
+        let covered = supports(*lang).is_ok();
+        assert_eq!(
+            default_registered(*lang),
+            covered,
+            "{lang:?}: no opt-in yet"
+        );
+        assert!(
+            !default_registered_with(*lang, &[*lang]),
+            "{lang:?}: an opt-in language must never be default-registered"
+        );
+        assert_eq!(
+            default_registered_with(*lang, &[]),
+            covered,
+            "{lang:?}: with no opt-in list, supported means default-registered"
+        );
+    }
+}
+
+#[test]
 fn added_parameter_is_reported_with_before_and_after_in_every_language() {
     for (lang, dir, ext, case, _, _) in MATRIX {
         let found = run_fixture(lang, dir, case, ext);
