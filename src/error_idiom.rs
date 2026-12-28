@@ -1,6 +1,9 @@
 //! Shared driver for error-handling idiom checks (`ignored-error`, and later `error-context`):
 //! each language supplies an [`ErrorIdiom`] recognizer that returns [`Site`]s, and [`scan`]
 //! owns the parsed-tree requirement and the `Finding` construction.
+//!
+//! Exemption lists and test/generated-file skipping are not shared yet: T2.0a moved only the
+//! driver and finding builder. Each language still carries its own until a later task lifts them.
 
 use std::path::Path;
 
@@ -47,4 +50,64 @@ pub fn scan<I: ErrorIdiom>(idiom: &I, file: &Path, ctx: &CheckContext) -> Result
             message: site.message,
         })
         .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::parse_go;
+
+    struct Fake;
+
+    impl ErrorIdiom for Fake {
+        fn name(&self) -> &'static str {
+            "fake-idiom"
+        }
+
+        fn recognize(&self, _file: &Path, tree: &Tree, _source: &str) -> Vec<Site> {
+            let root = tree.root_node();
+            let mut cursor = root.walk();
+            let mut children: Vec<Node> = root.children(&mut cursor).collect();
+            children.reverse();
+            children
+                .into_iter()
+                .enumerate()
+                .map(|(i, n)| Site::at(n, format!("site {i}")))
+                .collect()
+        }
+    }
+
+    #[test]
+    fn scan_reports_one_based_lines_in_recognizer_order() {
+        let src = "package main\n\nfunc f() {}\n";
+        let tree = parse_go(src).unwrap();
+        let ctx = CheckContext {
+            source: src,
+            tree: Some(&tree),
+        };
+        let findings = scan(&Fake, Path::new("x.go"), &ctx).unwrap();
+        assert_eq!(
+            findings,
+            vec![
+                Finding {
+                    line: 3,
+                    message: "site 0".into()
+                },
+                Finding {
+                    line: 1,
+                    message: "site 1".into()
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn scan_without_tree_names_the_check() {
+        let ctx = CheckContext {
+            source: "",
+            tree: None,
+        };
+        let err = scan(&Fake, Path::new("x.go"), &ctx).unwrap_err();
+        assert_eq!(err.to_string(), "fake-idiom checker requires a parsed tree");
+    }
 }

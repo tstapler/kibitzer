@@ -24,9 +24,11 @@ use crate::node_kind::GoKind;
 /// see docs/go-ignored-error-false-positives.md for the remaining known gap.
 pub struct IgnoredErrorChecker;
 
+const NAME: &str = "go-ignored-error";
+
 impl Checker for IgnoredErrorChecker {
     fn name(&self) -> &str {
-        "go-ignored-error"
+        NAME
     }
 
     fn description(&self) -> &str {
@@ -48,7 +50,7 @@ impl Checker for IgnoredErrorChecker {
 
 impl ErrorIdiom for IgnoredErrorChecker {
     fn name(&self) -> &'static str {
-        "go-ignored-error"
+        NAME
     }
 
     fn recognize(&self, file: &Path, tree: &Tree, source: &str) -> Vec<Site> {
@@ -159,6 +161,33 @@ mod tests {
 
     fn check_source(src: &str) -> Result<Vec<Finding>> {
         crate::test_support::check_go_source(&IgnoredErrorChecker, src)
+    }
+
+    #[test]
+    fn finding_has_exact_line_and_message() {
+        let findings = check_source(
+            "package main\nfunc f() (int, error) { return 0, nil }\nfunc g() {\n\tresult, _ := f()\n\t_ = result\n}\n",
+        )
+        .unwrap();
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].line, 4);
+        assert!(
+            findings[0]
+                .message
+                .starts_with("discards the last return value via `_` \u{2014} by convention"),
+            "{}",
+            findings[0].message
+        );
+    }
+
+    #[test]
+    fn findings_are_reported_in_source_order() {
+        let findings = check_source(
+            "package main\nfunc f() (int, error) { return 0, nil }\nfunc g() {\n\ta, _ := f()\n\tb, _ := f()\n\t_, _ = a, b\n}\n",
+        )
+        .unwrap();
+        let lines: Vec<usize> = findings.iter().map(|f| f.line).collect();
+        assert_eq!(lines, vec![4, 5]);
     }
 
     #[test]
