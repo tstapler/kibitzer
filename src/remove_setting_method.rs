@@ -15,6 +15,7 @@ use crate::architecture_checks::{ArchFinding, ArchModelChecker};
 use crate::checkers::is_test_file;
 use crate::config::ArchitectureConfig;
 use crate::middle_man::{implementer_type_ids, implements_declared_interface};
+use crate::model_arm::ModelArm;
 
 const CONSTRUCTOR_PREFIXES: [&str; 2] = ["New", "new"];
 const SETTER_PREFIXES: [&str; 2] = ["Set", "set"];
@@ -111,7 +112,7 @@ fn is_candidate(
 ) -> bool {
     sym.kind == SymbolKind::Method
         // Rust has no call edges to vet callers; `remove-setting-method-rust` covers it.
-        && sym.file.extension().is_none_or(|e| e != "rs")
+        && ModelArm::of_path(&sym.file) == ModelArm::NonRust
         && is_setter_name(&sym.name)
         && (!sym.exported || is_internal_package(pkg_path))
         && !is_test_file(sym.file.strip_prefix(repo_root).unwrap_or(&sym.file))
