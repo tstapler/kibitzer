@@ -259,3 +259,22 @@ fn flags_the_real_loop_after_an_unrelated_validation_loop() {
     .unwrap();
     assert_eq!(findings.len(), 1);
 }
+
+#[test]
+fn bare_list_prefix_is_a_bulk_fetch_name() {
+    let findings = check_source(
+        "package main\n\
+         func FindX(id string) (*T, error) {\n\
+         \tall, err := List()\n\
+         \tif err != nil { return nil, err }\n\
+         \tfor _, item := range all {\n\
+         \t\tif item.ID == id {\n\
+         \t\t\treturn &item, nil\n\
+         \t\t}\n\
+         \t}\n\
+         \treturn nil, ErrNotFound\n\
+         }\n",
+    )
+    .unwrap();
+    assert_eq!(findings.len(), 1);
+}

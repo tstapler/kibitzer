@@ -14,8 +14,8 @@ use crate::node_kind::GoKind;
 const SPEC: BulkFetchSpec = BulkFetchSpec {
     prefixes: &["List", "GetAll", "FindAll"],
     name_style: NameStyle::CamelBoundary,
-    loop_kinds: &["for_statement"],
-    exit_kinds: &["return_statement"],
+    loop_kinds: &[GoKind::ForStatement.as_str()],
+    exit_kinds: &[GoKind::ReturnStatement.as_str()],
     find_methods: &[],
     passthrough_methods: &[],
 };

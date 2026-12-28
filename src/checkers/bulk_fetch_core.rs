@@ -19,8 +19,10 @@ pub(super) struct BulkFetchSpec {
     /// Node kinds that end the scan on a match inside the loop.
     pub exit_kinds: &'static [&'static str],
     /// Method names of a search call over the collection (`xs.iter().find(..)`).
+    /// Used only by the Rust spec; Go has no find/position call shape.
     pub find_methods: &'static [&'static str],
     /// Methods a fetched value passes through unchanged (`.unwrap()`, `.iter()`).
+    /// Used only by the Rust spec (`SnakeSegments` and `non_fetch` are likewise Rust-only).
     pub passthrough_methods: &'static [&'static str],
 }
 
@@ -58,5 +60,63 @@ impl BulkFetchSpec {
 
     pub(super) fn is_passthrough_method(&self, name: &str) -> bool {
         self.passthrough_methods.contains(&name)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const CAMEL: BulkFetchSpec = BulkFetchSpec {
+        prefixes: &["List"],
+        name_style: NameStyle::CamelBoundary,
+        loop_kinds: &["loop_a"],
+        exit_kinds: &["exit_a"],
+        find_methods: &[],
+        passthrough_methods: &[],
+    };
+
+    const SNAKE: BulkFetchSpec = BulkFetchSpec {
+        prefixes: &["list", "load_all"],
+        name_style: NameStyle::SnakeSegments {
+            non_fetch: &["to", "dir", "dirs"],
+        },
+        loop_kinds: &["loop_a"],
+        exit_kinds: &["return_expression", "break_expression"],
+        find_methods: &["find"],
+        passthrough_methods: &["expect", "context"],
+    };
+
+    #[test]
+    fn camel_boundary_matches_exact_prefix_and_uppercase_continuation() {
+        assert!(CAMEL.is_bulk_name("List"));
+        assert!(CAMEL.is_bulk_name("ListUsers"));
+        assert!(!CAMEL.is_bulk_name("Listen"));
+        assert!(!CAMEL.is_bulk_name("List_users"));
+    }
+
+    #[test]
+    fn snake_segments_match_prefix_and_reject_non_fetch_segments() {
+        assert!(SNAKE.is_bulk_name("list"));
+        assert!(SNAKE.is_bulk_name("list_users"));
+        assert!(SNAKE.is_bulk_name("load_all_users"));
+        assert!(!SNAKE.is_bulk_name("listing"));
+        assert!(!SNAKE.is_bulk_name("list_to_vec"));
+        assert!(!SNAKE.is_bulk_name("list_dir"));
+        assert!(!SNAKE.is_bulk_name("list_dirs"));
+    }
+
+    #[test]
+    fn kind_and_method_lookups_use_the_spec_lists() {
+        assert!(SNAKE.is_loop_kind("loop_a"));
+        assert!(!SNAKE.is_loop_kind("other"));
+        assert!(SNAKE.is_exit_kind("break_expression"));
+        assert!(SNAKE.is_exit_kind("return_expression"));
+        assert!(!SNAKE.is_exit_kind("continue_expression"));
+        assert!(SNAKE.is_find_method("find"));
+        assert!(!SNAKE.is_find_method("position"));
+        assert!(SNAKE.is_passthrough_method("expect"));
+        assert!(SNAKE.is_passthrough_method("context"));
+        assert!(!SNAKE.is_passthrough_method("unwrap"));
     }
 }

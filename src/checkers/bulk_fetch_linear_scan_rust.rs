@@ -268,6 +268,40 @@ mod tests {
     }
 
     #[test]
+    fn bulk_fetch_rust_sees_through_expect_and_context() {
+        for chain in [
+            "repo.list_users().expect(\"x\")",
+            "repo.list_users().context(\"x\")",
+        ] {
+            let found = run(&format!(
+                "fn f(repo: &R, id: u64) -> Option<U> {{\n    let xs = {chain};\n    xs.iter().find(|u| u.id == id)\n}}"
+            ));
+            assert_eq!(found.len(), 1, "{chain}");
+        }
+    }
+
+    #[test]
+    fn bulk_fetch_rust_break_ends_the_scan_like_return() {
+        let found = run(
+            "fn f(repo: &R, id: u64) {\n    let xs = repo.list_users();\n    for u in xs {\n        if u.id == id {\n            break;\n        }\n    }\n}",
+        );
+        assert_eq!(found.len(), 1);
+    }
+
+    #[test]
+    fn bulk_fetch_rust_load_all_is_a_fetch_prefix_but_dirs_is_not() {
+        let body = "{\n    let xs = NAME();\n    xs.iter().find(|u| u.id == id)\n}";
+        let run_name = |name: &str| {
+            run(&format!(
+                "fn f(id: u64) -> Option<U> {}",
+                body.replace("NAME", name)
+            ))
+        };
+        assert_eq!(run_name("load_all_users").len(), 1);
+        assert_eq!(run_name("list_dirs").len(), 0);
+    }
+
+    #[test]
     fn bulk_fetch_rust_flags_find_on_a_bound_fetch() {
         let found = run(
             "fn f(repo: &R, id: u64) -> Option<U> {\n    let xs = repo.list_users()?;\n    xs.into_iter().find(|u| u.id == id)\n}",
