@@ -1705,9 +1705,10 @@ impl SyntaxRulesChecker {
         walk_dense_expressions(tree.root_node(), &cfg, src, go_test_code, &mut findings);
         // After the generated-file guard on purpose: generated Go is full of repeated returns.
         if self.lang == Language::Go {
-            conditional_smells::walk_go_conditional_smells(
+            conditional_smells::walk_conditional_smells(
                 tree.root_node(),
                 &cfg,
+                &conditional_smells::GO_SPEC,
                 src,
                 go_test_code,
                 &mut findings,
