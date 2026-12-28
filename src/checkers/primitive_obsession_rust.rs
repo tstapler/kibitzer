@@ -21,8 +21,6 @@ use crate::tree_walk::walk_preorder;
 
 const MIN_FIELDS: usize = 3;
 const SPEC: PrimitiveSpec = PrimitiveSpec {
-    group_kind: "struct_item",
-    member_kind: "field_declaration",
     primitive_types: &[
         "String", "u8", "u16", "u32", "u64", "u128", "usize", "i8", "i16", "i32", "i64", "i128",
         "isize", "f32", "f64", "bool", "char",
@@ -45,7 +43,7 @@ fn check_file(_file: &Path, ctx: &CheckContext) -> Result<Vec<Finding>> {
         .context("primitive-obsession-rust requires a parsed tree")?;
     let mut findings = Vec::new();
     walk_preorder(tree.root_node(), &mut |node| {
-        if node.kind() == SPEC.group_kind
+        if node.kind() == "struct_item"
             && let Some(f) = check_struct(node, ctx.source)
         {
             findings.push(f);
@@ -75,7 +73,7 @@ fn check_struct(node: Node, source: &str) -> Option<Finding> {
     let mut strings = 0;
     for field in body
         .children(&mut cursor)
-        .filter(|c| c.kind() == SPEC.member_kind)
+        .filter(|c| c.kind() == "field_declaration")
     {
         let ty = source[field.child_by_field_name("type")?.byte_range()].trim();
         SPEC.primitive(ty)?;

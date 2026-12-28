@@ -13,8 +13,6 @@ use super::primitive_obsession_core::{PrimitiveSpec, primitive_checker};
 /// string/int/int32/int64/float32/float64/bool) — see
 /// .claude/rules/primitive-obsession-checklist.md for the newtype/value-object fix.
 const SPEC: PrimitiveSpec = PrimitiveSpec {
-    group_kind: "parameter_list",
-    member_kind: "parameter_declaration",
     primitive_types: &[
         "string", "int", "int8", "int16", "int32", "int64", "uint", "uint8", "uint16", "uint32",
         "uint64", "float32", "float64", "bool", "byte", "rune",
@@ -111,7 +109,7 @@ fn is_stdlib_callback_param_list(param_list: Node, src: &[u8]) -> bool {
 
 fn walk(node: Node, src: &[u8], findings: &mut Vec<Finding>) {
     crate::tree_walk::walk_preorder(node, &mut |n| {
-        if n.kind() == SPEC.group_kind && !is_named_return_list(n) {
+        if GoKind::of(n) == GoKind::ParameterList && !is_named_return_list(n) {
             check_parameter_list(n, src, findings);
         }
         true
@@ -153,7 +151,7 @@ fn check_parameter_list<'a>(list: Node<'a>, src: &'a [u8], findings: &mut Vec<Fi
     let mut cursor = list.walk();
     let params: Vec<Param<'a>> = list
         .children(&mut cursor)
-        .filter(|n| n.kind() == SPEC.member_kind)
+        .filter(|n| GoKind::of(*n) == GoKind::ParameterDeclaration)
         .map(|decl| describe_param(decl, src))
         .collect();
 

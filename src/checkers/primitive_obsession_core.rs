@@ -1,12 +1,8 @@
-//! Shared vocabulary for the `primitive-obsession` family: the node kinds that group and
-//! enumerate members (Go parameter lists, Rust struct bodies) and the primitive type names.
+//! Shared vocabulary for the `primitive-obsession` family: the primitive type names.
+//! Node-kind comparisons stay in the per-language files (typed `GoKind` seam).
 //! The detection algorithms differ per language and stay in their own files.
 
 pub(super) struct PrimitiveSpec {
-    /// Node kind holding the members that may pile up (`parameter_list`, `struct_item`).
-    pub group_kind: &'static str,
-    /// Node kind of one member declaration (`parameter_declaration`, `field_declaration`).
-    pub member_kind: &'static str,
     pub primitive_types: &'static [&'static str],
 }
 
