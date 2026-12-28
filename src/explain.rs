@@ -199,7 +199,7 @@ fn takes_site_ignore(name: &str) -> bool {
 }
 
 fn default_lines(name: &str) -> Vec<String> {
-    if let Some(entry) = crate::config::java_opt_in_entry(name) {
+    if let Some(entry) = crate::opt_in::entry_for(name) {
         let snippet = serde_json::to_string_pretty(&serde_json::json!({ "checks": [entry] }))
             .unwrap_or_default();
         let mut out = vec![
@@ -229,11 +229,6 @@ fn default_lines(name: &str) -> Vec<String> {
         Coverage::Supported => vec!["Default: on".into()],
         Coverage::Unmapped => {
             vec!["Default: not classified for Rust (plugin or `command` check)".into()]
-        }
-        Coverage::NotApplicable(_)
-            if !crate::config::default_checks().iter().any(|c| c.name == name) =>
-        {
-            vec!["Default: off (an opt-in check for another language; add its entry to \"checks\" in .kibitzer/inspect.json)".into()]
         }
         Coverage::Planned { .. } | Coverage::NotApplicable(_) => {
             vec!["Default: nothing to enable for Rust".into()]
@@ -336,6 +331,10 @@ mod tests {
             assert!(
                 Label::ALL.iter().any(|l| body.contains(l.as_str())),
                 "{name}: no closed label in {body}"
+            );
+            assert!(
+                !body.contains("opt-in check for another language"),
+                "{name}"
             );
             assert!(lines.last().unwrap().contains("report_false_positive"));
             assert_eq!(
