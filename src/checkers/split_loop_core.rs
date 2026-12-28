@@ -378,6 +378,26 @@ pub(crate) fn scan_guarded<S: SplitLoopSpec>(
     guards.pop();
 }
 
+/// Records a body-local declaration: each bound name depends on `defs`, and a multi-name
+/// binding shares one tuple marker because a single value feeds all of them.
+pub(crate) fn record_local_binding(
+    scan: &mut BodyScan,
+    node: Node,
+    bound: BTreeSet<String>,
+    mut defs: BTreeSet<String>,
+) {
+    if bound.len() > 1 {
+        defs.insert(format!("{TUPLE_PREFIX}{}", node.start_byte()));
+    }
+    for name in bound {
+        scan.locals
+            .entry(name)
+            .or_default()
+            .extend(defs.iter().cloned());
+    }
+    scan.accounted.push((node.start_byte(), node.end_byte()));
+}
+
 /// Records an accumulator update, folding in the identifiers and spans of every
 /// enclosing guard.
 pub(crate) fn commit_update(

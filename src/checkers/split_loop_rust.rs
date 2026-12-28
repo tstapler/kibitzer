@@ -13,8 +13,8 @@ use super::rust_common::{in_test_code, is_test_path, text};
 use crate::checker::{CheckContext, Checker, Finding, Language};
 use crate::checkers::file_size::is_generated;
 use crate::checkers::split_loop_core::{
-    self as core, BodyScan, Guard, MAX_TREE_DEPTH, SplitLoopSpec, TUPLE_PREFIX, commit_update,
-    exceeds_depth, identifier_set, scan_children, scan_guarded,
+    self as core, BodyScan, Guard, MAX_TREE_DEPTH, SplitLoopSpec, commit_update, exceeds_depth,
+    identifier_set, scan_children, scan_guarded,
 };
 use crate::tree_walk::walk_preorder;
 
@@ -224,20 +224,11 @@ fn record_local(spec: &RustSplitLoop, node: Node, scan: &mut BodyScan) {
         .child_by_field_name("pattern")
         .map(|p| identifier_set(spec, p, spec.source.as_bytes()))
         .unwrap_or_default();
-    let mut defs = node
+    let defs = node
         .child_by_field_name("value")
         .map(|v| identifier_set(spec, v, spec.source.as_bytes()))
         .unwrap_or_default();
-    if bound.len() > 1 {
-        defs.insert(format!("{TUPLE_PREFIX}{}", node.start_byte()));
-    }
-    for name in bound {
-        scan.locals
-            .entry(name)
-            .or_default()
-            .extend(defs.iter().cloned());
-    }
-    scan.accounted.push((node.start_byte(), node.end_byte()));
+    core::record_local_binding(scan, node, bound, defs);
 }
 
 /// `x` or `x[k]` (with `x` a plain identifier) → `(x, identifiers in the index key)`.
@@ -526,5 +517,65 @@ mod tests {
         let src = "#[cfg(test)]\nmod t {\n    #[test]\n    fn f() {\n        let (mut a, mut b) = (0, 0);\n        for _ in 0..3 { a += g(); b += h(); }\n    }\n}\n";
         let f = crate::test_support::check_rust_source(&SplitLoopRustChecker, src).unwrap();
         assert!(f.is_empty(), "{f:?}");
+    }
+
+    const AB: &str = "let mut a = 0; let mut b = 0;\n";
+
+    #[test]
+    fn three_item_fed_accumulators_chain_into_one_group() {
+        assert!(!flagged(
+            "let (mut a, mut b, mut c) = (0, 0, 0);\nfor (x, y, z) in items { a += x; b += y; c += z; }"
+        ));
+    }
+
+    #[test]
+    fn while_condition_variables_steer_the_body() {
+        assert!(!flagged(&format!(
+            "{AB}let mut cur = 0; let lim = 9;\nwhile cur < lim {{ a += g(); cur += step(); }}"
+        )));
+    }
+
+    #[test]
+    fn closures_and_async_blocks_are_their_own_scope() {
+        assert!(!flagged(&format!(
+            "{AB}for v in items {{ a += v; run(|| {{ b += g(); }}); }}"
+        )));
+        assert!(!flagged(&format!(
+            "{AB}for v in items {{ a += v; async {{ b += g(); }}; }}"
+        )));
+    }
+
+    #[test]
+    fn question_marks_in_statements_are_early_exits() {
+        assert!(!flagged(&format!(
+            "{AB}for _ in items {{ a += g(); b += h(); k()?; }}"
+        )));
+        assert!(!flagged(&format!(
+            "{AB}for _ in items {{ a += g(); b += h(); let t = k()?; }}"
+        )));
+        assert!(!flagged(&format!(
+            "{AB}for _ in items {{ a += g(); b += h(); match k()? {{ _ => {{}} }} }}"
+        )));
+        assert!(flagged(&format!(
+            "{AB}for _ in items {{ a += g(); b += h(); let t = || {{ k()?; }}; }}"
+        )));
+    }
+
+    #[test]
+    fn shared_if_and_match_conditions_link_their_branches() {
+        assert!(!flagged(&format!(
+            "{AB}for m in items {{ if m > 0 {{ a += g(); }} if m < 0 {{ b += h(); }} }}"
+        )));
+        assert!(!flagged(&format!(
+            "{AB}for m in items {{ match m {{ 1 => a += g(), _ => {{}} }} match m {{ 2 => b += h(), _ => {{}} }} }}"
+        )));
+    }
+
+    #[test]
+    fn a_loop_nested_in_a_loop_is_reported_on_its_own() {
+        let f = findings(&format!(
+            "{AB}for v in items {{ for w in items {{ a += g(); b += h(); }} }}"
+        ));
+        assert_eq!(f.len(), 1, "{f:?}");
     }
 }
