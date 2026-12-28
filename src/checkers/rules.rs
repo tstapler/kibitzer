@@ -2370,6 +2370,7 @@ fn check_declaration(decl: Node, cfg: &LangRuleConfig, src: &[u8], findings: &mu
 
 /// Identifiers in the condition of an `if` that has an `else`: the flag picks between two
 /// behaviours, so a single read still selects a mode.
+// SEAM(typed-node-kind-migration): cfg fields stay &str, cross-grammar-shared, not migrated this pass — see ADR-001.
 fn collect_else_condition_identifiers(
     node: Node,
     cfg: &LangRuleConfig,
