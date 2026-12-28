@@ -18,6 +18,7 @@ use crate::arch_model::{ArchModel, PackageNode, SymbolKind, SymbolNode, TypeRela
 use crate::architecture_checks::{ArchFinding, ArchModelChecker};
 use crate::checkers::is_test_file;
 use crate::config::ArchitectureConfig;
+use crate::model_arm::ModelArm;
 
 const MIDDLE_MAN_MIN_METHODS: usize = 3;
 const MIDDLE_MAN_DELEGATION_RATIO: f64 = 0.8;
@@ -34,10 +35,6 @@ pub struct MiddleManChecker;
 pub struct MiddleManRustChecker;
 
 const RUST_NAME: &str = "remove-middle-man-rust";
-
-fn is_rust_file(path: &Path) -> bool {
-    path.extension().is_some_and(|e| e == "rs")
-}
 
 impl ArchModelChecker for MiddleManChecker {
     fn name(&self) -> &str {
@@ -59,7 +56,8 @@ impl ArchModelChecker for MiddleManChecker {
             .values()
             .flat_map(|pkg| {
                 findings_for_package(pkg, &model.repo_root, "remove-middle-man", |sym| {
-                    !is_rust_file(&sym.file) && !implements_declared_interface(sym, &implementers)
+                    ModelArm::of_path(&sym.file) == ModelArm::NonRust
+                        && !implements_declared_interface(sym, &implementers)
                 })
             })
             .collect();
@@ -84,7 +82,7 @@ impl ArchModelChecker for MiddleManRustChecker {
             .values()
             .flat_map(|pkg| {
                 findings_for_package(pkg, &model.repo_root, RUST_NAME, |sym| {
-                    is_rust_file(&sym.file)
+                    ModelArm::of_path(&sym.file) == ModelArm::Rust
                         && !sym.in_trait_impl
                         && !sym.is_test_code
                         && sources.takes_self(sym)
