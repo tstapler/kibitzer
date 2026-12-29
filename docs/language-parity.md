@@ -26,7 +26,7 @@ Codes: `D` default on, `O` registered but off by default, `G` a port that is not
 | 14 | `swallowed-interrupt` | N | N | N | N | O | E |
 | 15 | `file-complexity` | D | G | G | G | G | G |
 | 16 | `primitive-obsession` | D | G | N | E | G | G |
-| 17 | `bulk-fetch-linear-scan` | D | G | G | G | G | G |
+| 17 | `bulk-fetch-linear-scan` | D | G | G | G | O | O |
 | 18 | `table-driven-test` | D | E | E | E | E | E |
 | 19 | `split-loop` | O | G | G | G | G | G |
 | 20 | `type-switch` | D | E | E | E | E | E |
@@ -55,7 +55,7 @@ Codes: `D` default on, `O` registered but off by default, `G` a port that is not
 | 43 | `unreferenced-private-symbol` | O | O | O | G | G | G |
 | 44 | `structural` | O | O | O | O | O | O |
 
-Totals over 44 families and 264 cells: D 70, O 39, G 108, E 28, N 19.
+Totals over 44 families and 264 cells: D 70, O 41, G 106, E 28, N 19.
 
 ## Registered names
 
@@ -77,7 +77,7 @@ Totals over 44 families and 264 cells: D 70, O 39, G 108, E 28, N 19.
 | `swallowed-interrupt` | Java: `java-swallowed-interrupt` |
 | `file-complexity` | Go: `file-complexity` |
 | `primitive-obsession` | Go: `primitive-obsession` |
-| `bulk-fetch-linear-scan` | Go: `go-bulk-fetch-linear-scan` |
+| `bulk-fetch-linear-scan` | Go: `go-bulk-fetch-linear-scan`; Java: `bulk-fetch-linear-scan-java`; Kotlin: `bulk-fetch-linear-scan-kotlin` |
 | `table-driven-test` | Go: `go-table-driven-test-candidate` |
 | `split-loop` | Go: `split-loop-go` |
 | `type-switch` | Go: `go-type-switch-density`, `go-type-switch-clustering` |
@@ -149,8 +149,6 @@ Totals over 44 families and 264 cells: D 70, O 39, G 108, E 28, N 19.
 | `bulk-fetch-linear-scan` | TypeScript | Planned: #298 |
 | `bulk-fetch-linear-scan` | JavaScript | Planned: #298 |
 | `bulk-fetch-linear-scan` | Python | Planned: #298 |
-| `bulk-fetch-linear-scan` | Java | Planned: #298 |
-| `bulk-fetch-linear-scan` | Kotlin | Planned: #298 |
 | `table-driven-test` | TypeScript | Evidence gate: T4.1c |
 | `table-driven-test` | JavaScript | Evidence gate: T4.1c |
 | `table-driven-test` | Python | Evidence gate: T4.1c |

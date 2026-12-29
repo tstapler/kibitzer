@@ -441,6 +441,14 @@ pub static NON_DEFAULT_PARITY: &[ParityRow] = &[
         "Applies to Kotlin files only; Rust files use `test-no-assertion-rust`.",
     ),
     other_language(
+        "bulk-fetch-linear-scan-java",
+        "Applies to Java files only; Rust files use `bulk-fetch-linear-scan-rust`.",
+    ),
+    other_language(
+        "bulk-fetch-linear-scan-kotlin",
+        "Applies to Kotlin files only; Rust files use `bulk-fetch-linear-scan-rust`.",
+    ),
+    other_language(
         "sentinel-return-typescript",
         "Applies to TypeScript files only; Rust files use `sentinel-return-rust`.",
     ),

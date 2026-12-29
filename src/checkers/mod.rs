@@ -1,6 +1,8 @@
 pub mod ai_vocabulary_density;
 pub mod api_compat;
 mod bulk_fetch_core;
+pub mod bulk_fetch_java;
+pub mod bulk_fetch_kotlin;
 pub mod bulk_fetch_linear_scan_rust;
 pub mod claude_skill_common;
 pub mod claude_skill_dangling_symlink;

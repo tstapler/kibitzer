@@ -183,6 +183,8 @@ pub static RUST_ROWED: &[&str] = &[
     "api-compat-python",
     "api-compat-tsx",
     "api-compat-typescript",
+    "bulk-fetch-linear-scan-java",
+    "bulk-fetch-linear-scan-kotlin",
     "comment-quality-bash",
     "comment-quality-go",
     "comment-quality-java",
