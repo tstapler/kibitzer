@@ -1566,3 +1566,12 @@ fn promoted_in_should_ListOnlyKnownChecks_When_TableHasEntries() {
         assert!(tag.starts_with('v'), "{tag}");
     }
 }
+
+#[test]
+fn coverage_for_should_BeNotApplicable_When_NameIsT03hExemptAndUnrowed() {
+    assert!(matches!(
+        coverage_for("split-loop-typescript"),
+        Coverage::NotApplicable(_)
+    ));
+    assert!(matches!(coverage_for("my-lint"), Coverage::Unmapped));
+}

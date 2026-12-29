@@ -1,0 +1,3 @@
+# T1.1c: two new opt-in split-loop checkers; no existing check changes
+split-loop-typescript  # new opt-in name
+split-loop-javascript  # new opt-in name

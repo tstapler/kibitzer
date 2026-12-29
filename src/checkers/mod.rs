@@ -66,6 +66,7 @@ pub mod sentinel_return_rust;
 pub mod sentinel_return_typescript;
 pub mod split_loop;
 pub mod split_loop_core;
+pub mod split_loop_ecma;
 pub mod split_loop_java;
 pub mod split_loop_kotlin;
 pub mod split_loop_python;

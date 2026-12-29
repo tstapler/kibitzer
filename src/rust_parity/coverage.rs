@@ -138,7 +138,12 @@ pub enum Coverage {
 /// check, a new check before its row lands) is `Unmapped`.
 pub fn coverage_for(name: &str) -> Coverage {
     let Some((table, row)) = find_checker_row(name) else {
-        return Coverage::Unmapped;
+        // T0.3h-exempt names have no row by design; they are not Rust checks, not unmapped ones.
+        return if crate::language_parity::exempts_rust_row(name) {
+            Coverage::NotApplicable("Applies to a non-Rust language only.")
+        } else {
+            Coverage::Unmapped
+        };
     };
     match row.parity {
         RustParity::NotApplicable(reason) => Coverage::NotApplicable(reason),

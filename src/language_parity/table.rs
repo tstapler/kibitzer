@@ -94,6 +94,7 @@ pub static TSX_GAPS: &[&str] = &[
     "file-complexity",
     "primitive-obsession",
     "bulk-fetch-linear-scan",
+    "split-loop",
 ];
 
 /// One row per check family of the gap table, in plan order.
@@ -270,8 +271,8 @@ pub static LANGUAGE_PARITY: &[FamilyRow] = &[
         "split-loop",
         [
             reg(&["split-loop-go"]),
-            G,
-            G,
+            reg_new(&["split-loop-typescript"]),
+            reg_new(&["split-loop-javascript"]),
             reg_new(&["split-loop-python"]),
             reg_new(&["split-loop-java"]),
             reg_new(&["split-loop-kotlin"]),
