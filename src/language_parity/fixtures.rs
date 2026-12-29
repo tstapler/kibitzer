@@ -46,6 +46,21 @@ pub(super) static LANG_FIXTURES: &[(&str, Column, Fixture)] = &[
     ("split-loop", Column::Python, split_loop_python),
     ("split-loop", Column::Java, split_loop_java),
     ("split-loop", Column::Kotlin, split_loop_kotlin),
+    (
+        "primitive-obsession",
+        Column::TypeScript,
+        primitive_obsession_typescript,
+    ),
+    (
+        "primitive-obsession",
+        Column::Java,
+        primitive_obsession_java,
+    ),
+    (
+        "primitive-obsession",
+        Column::Kotlin,
+        primitive_obsession_kotlin,
+    ),
 ];
 
 fn run(
@@ -182,4 +197,28 @@ fn file_complexity_kotlin() -> usize {
         format!("fun {n}(a: Boolean) {{\n{b}}}\n")
     });
     run("file-complexity-kotlin", check_kotlin_source, &src)
+}
+
+fn primitive_obsession_typescript() -> usize {
+    run(
+        "primitive-obsession-typescript",
+        check_typescript_source,
+        "function f(name: string, email: string) {}",
+    )
+}
+
+fn primitive_obsession_java() -> usize {
+    run(
+        "primitive-obsession-java",
+        check_java_source,
+        "class A { void m(String name, String email) {} }",
+    )
+}
+
+fn primitive_obsession_kotlin() -> usize {
+    run(
+        "primitive-obsession-kotlin",
+        check_kotlin_source,
+        "fun f(name: String, email: String) {}",
+    )
 }

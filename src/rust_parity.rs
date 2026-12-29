@@ -477,6 +477,18 @@ pub static NON_DEFAULT_PARITY: &[ParityRow] = &[
         "Applies to TypeScript files only; Rust files use `sentinel-return-rust`.",
     ),
     other_language(
+        "primitive-obsession-typescript",
+        "Applies to TypeScript files only; Rust files use `primitive-obsession-rust`.",
+    ),
+    other_language(
+        "primitive-obsession-java",
+        "Applies to Java files only; Rust files use `primitive-obsession-rust`.",
+    ),
+    other_language(
+        "primitive-obsession-kotlin",
+        "Applies to Kotlin files only; Rust files use `primitive-obsession-rust`.",
+    ),
+    other_language(
         "sentinel-return-python",
         "Applies to Python files only; Rust files use `sentinel-return-rust`.",
     ),
