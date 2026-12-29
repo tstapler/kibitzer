@@ -1,6 +1,7 @@
 //! `primitive-obsession-kotlin`: two or more consecutive parameters (function or primary
-//! constructor) of the same primitive type. `override` functions are skipped; nullable types
-//! (`String?`) are not primitives here.
+//! constructor) of the same primitive type. `override` functions and `override val` constructor
+//! parameters are skipped, `vararg` parameters are not counted, and nullable types (`String?`)
+//! are not primitives here.
 
 use tree_sitter::Node;
 
@@ -20,7 +21,25 @@ const PILES: ParamPileSpec = ParamPileSpec {
     fixed_signature,
 };
 
+fn has_member_modifier(node: Node, source: &str, word: &str) -> bool {
+    let mut cursor = node.walk();
+    let Some(modifiers) = node.children(&mut cursor).find(|c| c.kind() == "modifiers") else {
+        return false;
+    };
+    let mut cursor = modifiers.walk();
+    modifiers
+        .children(&mut cursor)
+        .any(|m| m.kind() == "member_modifier" && &source[m.byte_range()] == word)
+}
+
 fn param_type<'a>(param: Node<'a>, source: &'a str) -> Option<&'a str> {
+    // `vararg` is a `parameter_modifiers` sibling that precedes its parameter.
+    let vararg = param.prev_named_sibling().is_some_and(|s| {
+        s.kind() == "parameter_modifiers" && source[s.byte_range()].contains("vararg")
+    });
+    if vararg || has_member_modifier(param, source, "override") {
+        return None;
+    }
     let mut cursor = param.walk();
     let ty = param
         .children(&mut cursor)
@@ -29,14 +48,8 @@ fn param_type<'a>(param: Node<'a>, source: &'a str) -> Option<&'a str> {
 }
 
 fn fixed_signature(list: Node, source: &str) -> bool {
-    let Some(function) = list.parent() else {
-        return false;
-    };
-    let mut cursor = function.walk();
-    function
-        .children(&mut cursor)
-        .find(|c| c.kind() == "modifiers")
-        .is_some_and(|m| source[m.byte_range()].contains("override"))
+    list.parent()
+        .is_some_and(|function| has_member_modifier(function, source, "override"))
 }
 
 primitive_checker!(
@@ -107,6 +120,29 @@ mod tests {
         assert!(run("class A { override fun m(a: String, b: String) {} }").is_empty());
         assert_eq!(
             run("class A { private fun m(a: String, b: String) {} }").len(),
+            1
+        );
+    }
+
+    #[test]
+    fn vararg_parameters_are_not_counted() {
+        assert!(run("fun f(a: String, vararg b: String, c: String) {}").is_empty());
+        assert_eq!(
+            run("fun f(a: String, b: String, vararg c: String) {}").len(),
+            1
+        );
+    }
+
+    #[test]
+    fn override_constructor_parameters_break_a_run() {
+        assert!(run("open class A(override val a: String, override val b: String)").is_empty());
+        assert_eq!(run("open class A(val a: String, val b: String)").len(), 1);
+    }
+
+    #[test]
+    fn override_is_read_from_the_modifier_not_an_annotation_string() {
+        assert_eq!(
+            run("@Suppress(\"override\") fun z(a: String, b: String) {}").len(),
             1
         );
     }

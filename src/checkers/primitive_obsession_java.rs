@@ -1,6 +1,6 @@
 //! `primitive-obsession-java`: two or more consecutive parameters of the same primitive or
-//! `String`/boxed type. `@Override` methods are skipped (the signature is fixed by the
-//! supertype) and varargs break a run.
+//! `String`/boxed type. `@Override` methods and typed lambdas are skipped (the signature is
+//! fixed by the supertype or functional interface); a varargs parameter is not counted.
 
 use tree_sitter::Node;
 
@@ -40,14 +40,25 @@ fn param_type<'a>(param: Node<'a>, source: &'a str) -> Option<&'a str> {
 }
 
 fn fixed_signature(list: Node, source: &str) -> bool {
-    let Some(method) = list.parent() else {
+    let Some(owner) = list.parent() else {
         return false;
     };
-    let mut cursor = method.walk();
-    method
+    if owner.kind() == "lambda_expression" {
+        return true;
+    }
+    let mut cursor = owner.walk();
+    let Some(modifiers) = owner
         .children(&mut cursor)
         .find(|c| c.kind() == "modifiers")
-        .is_some_and(|m| source[m.byte_range()].contains("@Override"))
+    else {
+        return false;
+    };
+    let mut cursor = modifiers.walk();
+    modifiers.children(&mut cursor).any(|a| {
+        matches!(a.kind(), "marker_annotation" | "annotation")
+            && a.child_by_field_name("name")
+                .is_some_and(|n| source[n.byte_range()].ends_with("Override"))
+    })
 }
 
 primitive_checker!(
@@ -129,6 +140,7 @@ mod tests {
         assert!(run("class A { void m(UserId a, UserId b) {} }").is_empty());
         assert!(run("class A { void m(List<String> a, List<String> b) {} }").is_empty());
         assert!(run("class A { void m(String a, int... b) {} }").is_empty());
+        assert!(run("class A { void m(String a, String... b) {} }").is_empty());
     }
 
     #[test]
@@ -138,6 +150,35 @@ mod tests {
             run("class A { @Deprecated public void m(String a, String b) {} }").len(),
             1
         );
+    }
+
+    #[test]
+    fn typed_lambdas_are_skipped_but_methods_still_flag() {
+        assert!(
+            run("class A { void m() { Comparator<String> c = (String a, String b) -> 0; } }")
+                .is_empty()
+        );
+        assert_eq!(
+            run("class A { void m(String a, String b) { Runnable r = () -> {}; } }").len(),
+            1
+        );
+    }
+
+    #[test]
+    fn override_is_read_from_the_annotation_not_its_text() {
+        assert_eq!(
+            run("class A { @SuppressWarnings(\"@Override\") void z(int a, int b) {} }").len(),
+            1
+        );
+        assert!(
+            run("class A { @java.lang.Override public void m(String a, String b) {} }").is_empty()
+        );
+    }
+
+    #[test]
+    fn boxed_types_pile_with_each_other_but_not_with_primitives() {
+        assert_eq!(run("class A { void m(Integer a, Integer b) {} }").len(), 1);
+        assert!(run("class A { void m(Integer a, int b) {} }").is_empty());
     }
 
     #[test]

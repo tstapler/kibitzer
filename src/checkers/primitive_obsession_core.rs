@@ -1,7 +1,7 @@
-//! Shared vocabulary for the `primitive-obsession` family: the primitive type names.
-//! Node-kind comparisons stay in the per-language files: CI's node-kind completeness gate
-//! rejects spec-supplied kind strings in the Go file, so the spec is deliberately thin.
-//! The detection algorithms differ per language and stay in their own files.
+//! Shared machinery for the `primitive-obsession` family: the primitive type names
+//! (`PrimitiveSpec`) and the parameter-pile walker (`ParamPileSpec`) that TypeScript, Java and
+//! Kotlin drive with their own node kinds. Go's and Rust's algorithms differ and stay in their
+//! own files.
 
 use std::path::Path;
 
@@ -23,9 +23,10 @@ pub(super) struct ParamPileSpec {
     pub spec: PrimitiveSpec,
     pub list_kinds: &'static [&'static str],
     pub param_kinds: &'static [&'static str],
-    /// The declared type text of one parameter node, if it has one.
+    /// The declared type text of one parameter node, if it has one. Returning `None` also
+    /// breaks a run, which is how per-parameter exclusions (varargs, `this`) are expressed.
     pub param_type: for<'a> fn(Node<'a>, &'a str) -> Option<&'a str>,
-    /// A list whose signature the author cannot change (an override).
+    /// A list whose signature the author cannot change (override, callback, overload).
     pub fixed_signature: fn(Node, &str) -> bool,
 }
 
