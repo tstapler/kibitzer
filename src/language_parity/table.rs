@@ -82,6 +82,7 @@ const MIDDLE_MAN: &[Cap] = &[Cap::CallGraph];
 pub static TSX_GAPS: &[&str] = &[
     "sentinel-return",
     "test-no-assertion",
+    "ignored-error",
     "file-complexity",
     "primitive-obsession",
     "split-loop",
@@ -166,11 +167,11 @@ pub static LANGUAGE_PARITY: &[FamilyRow] = &[
         "ignored-error",
         [
             reg(&["go-ignored-error"]),
-            G,
-            G,
-            G,
+            reg_new(&["typescript-ignored-error"]),
+            reg_new(&["javascript-ignored-error"]),
+            reg_new(&["python-ignored-error"]),
             reg(&["java-ignored-error"]),
-            G,
+            reg_new(&["kotlin-ignored-error"]),
         ],
     ),
     row(

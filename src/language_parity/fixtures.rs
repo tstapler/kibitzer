@@ -14,6 +14,18 @@ pub(super) type Fixture = fn() -> usize;
 /// `(family key, column, fixture)`; the fixture returns the finding count (0 fails the guard).
 pub(super) static LANG_FIXTURES: &[(&str, Column, Fixture)] = &[
     ("ignored-error", Column::Go, go_ignored_error),
+    (
+        "ignored-error",
+        Column::TypeScript,
+        ignored_error_typescript,
+    ),
+    (
+        "ignored-error",
+        Column::JavaScript,
+        ignored_error_javascript,
+    ),
+    ("ignored-error", Column::Python, ignored_error_python),
+    ("ignored-error", Column::Kotlin, ignored_error_kotlin),
     ("sentinel-return", Column::TypeScript, sentinel_typescript),
     ("sentinel-return", Column::JavaScript, sentinel_javascript),
     ("sentinel-return", Column::Python, sentinel_python),
@@ -77,6 +89,34 @@ fn run(
 fn go_ignored_error() -> usize {
     let src = "package main\nfunc f() (int, error) { return 0, nil }\nfunc g() {\n\tresult, _ := f()\n\t_ = result\n}\n";
     run("go-ignored-error", check_go_source, src)
+}
+
+const JS_EMPTY_CATCH: &str = "try { g(); } catch (e) {}";
+
+fn ignored_error_typescript() -> usize {
+    run(
+        "typescript-ignored-error",
+        check_typescript_source,
+        JS_EMPTY_CATCH,
+    )
+}
+
+fn ignored_error_javascript() -> usize {
+    run(
+        "javascript-ignored-error",
+        check_javascript_source,
+        JS_EMPTY_CATCH,
+    )
+}
+
+fn ignored_error_python() -> usize {
+    let src = "try:\n    g()\nexcept Exception:\n    pass\n";
+    run("python-ignored-error", check_python_source, src)
+}
+
+fn ignored_error_kotlin() -> usize {
+    let src = "fun f() { try { g() } catch (e: Exception) { } }";
+    run("kotlin-ignored-error", check_kotlin_source, src)
 }
 
 const JS_SENTINEL: &str = "function f() { try { g(); } catch (e) { return -1; } return 0; }";
