@@ -174,6 +174,9 @@ struct FnInfo {
     /// TypeScript / JavaScript only: the callback of an `it(...)` call, not a named helper, so
     /// a call to a same-named function never resolves to a test.
     is_test_callback: bool,
+    /// Java only: the method's modifiers text (annotations), so `expected=` is read from there
+    /// and never from a local variable of that name in the body.
+    annotations: String,
 }
 
 impl FnInfo {
@@ -192,6 +195,7 @@ impl FnInfo {
             params: Vec::new(),
             class: None,
             is_test_callback: false,
+            annotations: String::new(),
         }
     }
 }
@@ -327,6 +331,14 @@ impl TestNoAssertionChecker {
                                 .is_none(),
                     );
             }
+            if matches!(
+                self.lang,
+                Language::Java | Language::TypeScript | Language::JavaScript
+            ) && let Some(found) = self.follow_helper(ctx, call, handles, owner, depth)
+            {
+                // A same-file `check*` / `verify*` helper is judged by its body, not its name.
+                return found;
+            }
             if ctx.vocab.contains(&call.callee) || self.supplemental(ctx, call, handles) {
                 return true;
             }
@@ -418,11 +430,11 @@ impl TestNoAssertionChecker {
     /// The framework supplies the oracle: JUnit4 `@Test(expected = X.class)` and TestNG
     /// `expectedExceptions` assert the throw; a JUnit5 `@TestFactory` asserts in the dynamic tests
     /// it returns, which a helper reference (`this::check`) can hide.
-    fn framework_asserts(&self, test: &TestFn) -> bool {
+    fn framework_asserts(&self, test: &TestFn, info: &FnInfo) -> bool {
         match self.lang {
             Language::Kotlin => test.body.contains("@Test(") && test.body.contains("expected ="),
             Language::Java => {
-                let compact: String = test.body.split_whitespace().collect();
+                let compact: String = info.annotations.split_whitespace().collect();
                 compact.contains("@TestFactory")
                     || (compact.contains("@Test(")
                         && (compact.contains("expected=")
@@ -779,7 +791,7 @@ impl Checker for TestNoAssertionChecker {
         let mut findings = Vec::new();
         for test in &tests {
             let checkable = matches!(test.kind, TestKind::Unit | TestKind::Integration);
-            if !checkable || profile.is_exempt(test) || self.framework_asserts(test) {
+            if !checkable || profile.is_exempt(test) {
                 continue;
             }
             let Some(info) = scan
@@ -789,6 +801,9 @@ impl Checker for TestNoAssertionChecker {
             else {
                 continue;
             };
+            if self.framework_asserts(test, info) {
+                continue;
+            }
             if matches!(self.lang, Language::Go | Language::Java) && info.parse_error {
                 // Fail quiet: an unparsed body may hold the assertions.
                 continue;
@@ -886,6 +901,11 @@ fn build_scan(lang: Language, ctx: &CheckContext, vocab: AssertionVocabulary) ->
                         .then(|| enclosing_class(node, ctx.source))
                         .flatten(),
                     is_test_callback: false,
+                    annotations: if lang == Language::Java {
+                        java_annotations(node, ctx.source)
+                    } else {
+                        String::new()
+                    },
                 });
             }
             true
@@ -1953,6 +1973,15 @@ fn pick_overload(fns: &[FnInfo], overloads: &[usize], arity: usize) -> usize {
         .unwrap_or(overloads[0])
 }
 
+/// Annotation / modifier text of a Java method, `""` when it has none.
+fn java_annotations(method: Node, source: &str) -> String {
+    let mut cursor = method.walk();
+    method
+        .children(&mut cursor)
+        .find(|c| c.kind() == "modifiers")
+        .map_or(String::new(), |m| node_text(m, source).to_string())
+}
+
 /// Parameter names of a Java method in order; a varargs parameter counts once and ends in `...`.
 fn java_params(method: Node, source: &str) -> Vec<String> {
     let Some(params) = method.child_by_field_name("parameters") else {
@@ -2147,22 +2176,28 @@ fn is_js_oracle(call: &Call, last: &str, handles: &[String]) -> bool {
     // Testing-library queries throw when nothing matches: an implicit assertion.
     const QUERY_PREFIXES: &[&str] = &["getBy", "getAllBy", "findBy", "findAllBy"];
     const WAITS: &[&str] = &["waitFor", "waitForElementToBeRemoved"];
-    QUERY_PREFIXES.iter().any(|p| last.starts_with(p))
+    (QUERY_PREFIXES.iter().any(|p| last.starts_with(p)) && is_testing_library_query(call))
         || WAITS.contains(&last)
         || callee.starts_with("cy.")
-        || callee
-            .split('.')
-            .any(|seg| matches!(seg, "assert" | "expect" | "should"))
         || last.starts_with("assert")
         || matches!(last, "verify" | "should")
         || (last.starts_with("expect") && !last.starts_with("expected"))
+}
+
+/// A `getBy*` / `findBy*` call that is a testing-library query: not a Playwright locator
+/// (`page.getByRole(..)` asserts nothing) and not a repository finder (`repo.findBy({id: 1})`).
+fn is_testing_library_query(call: &Call) -> bool {
+    const LOCATOR_ROOTS: &[&str] = &["page", "frame", "locator"];
+    let receiver = call.callee.rsplit_once('.').map_or("", |(r, _)| r);
+    let tail = receiver.rsplit('.').next().unwrap_or("");
+    !LOCATOR_ROOTS.contains(&tail) && !call.args.first().is_some_and(|a| a.starts_with('{'))
 }
 
 /// Java oracles beyond the profile vocabulary: JUnit / AssertJ / Truth / Hamcrest / Mockito /
 /// MockMvc / Reactor / Awaitility / Vert.x names, matched on the last segment of the callee.
 fn is_java_oracle(call: &Call, last: &str) -> bool {
     let callee = call.callee.as_str();
-    if callee == GUARDED_THROW || callee == "assert" {
+    if callee == GUARDED_THROW {
         return true;
     }
     const PREFIXES: &[&str] = &["assert", "verify", "checkThat", "until", "andExpect"];
@@ -2189,7 +2224,9 @@ fn is_java_oracle(call: &Call, last: &str) -> bool {
 fn ts_fn_info(node: Node, source: &str) -> Option<FnInfo> {
     if let Some(test) = ts_test_call(node, source) {
         let mut info = FnInfo::plain(test.name, node, ts_calls_in(test.body, source));
-        info.handles = ts_handles(test.body, source);
+        if !test.is_table {
+            info.handles = ts_handles(test.body, source);
+        }
         info.is_test_callback = true;
         return Some(info);
     }

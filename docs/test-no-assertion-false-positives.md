@@ -17,6 +17,16 @@ The checker reads one file at a time, so an oracle it cannot see is a false posi
 
 TypeScript, JavaScript and Java have no corpus labels yet, so no measured causes (promotion task T1.6c). Their type-level oracle is a `@ts-expect-error` comment in the body, the analogue of the Go compile-time check.
 
+Known limits of the TypeScript, JavaScript and Java arms:
+
+- File reach: TypeScript and JavaScript tests are found only in `*.test.*`, `*.spec.*` and `__tests__/` paths. Mocha-style `test/` and `tests/` trees (for example eslint's `tests/lib/**/*.js`) are not scanned.
+- A Jest/Vitest callback followed by a timeout or options object (`it(name, fn, 5000)`) is collected; any other trailing argument shape is not.
+- `it.each` / `test.each` callback parameters are table data, so `t`, `done` and `assert` there are not runner handles.
+- A same-file `check*` / `verify*` helper is judged by its body; a name alone counts only when the helper is not defined in the file.
+- Java `then()` is an oracle (RestAssured `.then()`), so a Reactor `Mono.then()` as the only call is a false negative.
+- Testing-library `getBy*` / `findBy*` count as implicit assertions unless the receiver is `page`, `frame` or `locator`, or the first argument is an object literal (a repository finder).
+- A receiver-less `expected*` callee is matched by the profile's `expect*` pattern (false negative); a qualified `cfg.expectedCount()` is not an oracle.
+
 Go smoke tests whose only oracle is "does not panic, hang or race" are not false positives by the checker's own claim, and
 the owner ruled they are legitimate tests; they are why Go stays opt-in. Escape hatch for helpers the checker cannot see:
 `assertion_helpers` in the check's `options`.

@@ -6,8 +6,10 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
+use super::TestNoAssertionChecker;
 use crate::check::{apply_test_quality_cap, run_checks_for_trigger};
 use crate::check_result::CheckResult;
+use crate::checker::Language;
 use crate::checker::{Checker, Finding, GrammarCache, lookup, run_checker_with_cache};
 use crate::plugin::Registry;
 use crate::run_context::RunContext;
@@ -255,6 +257,189 @@ fn test_no_assertion_should_MatchLabelsOnEveryJavaScriptFixture_When_StrictAndPr
 #[test]
 fn test_no_assertion_should_MatchLabelsOnEveryJavaFixture_When_StrictAndPrecisionFirst() {
     assert_cases("test-no-assertion-java", "java", JAVA_CASES);
+}
+
+fn ts_lines(file: &str, src: &str) -> Vec<usize> {
+    let checker = if file.ends_with(".ts") {
+        "test-no-assertion-typescript"
+    } else {
+        "test-no-assertion-javascript"
+    };
+    lines(&run_source(checker, Path::new(file), src, None))
+}
+
+fn java_lines(src: &str) -> Vec<usize> {
+    lines(&run_source(
+        "test-no-assertion-java",
+        Path::new("FooTest.java"),
+        src,
+        None,
+    ))
+}
+
+#[test]
+fn test_no_assertion_ts_should_FlagCallback_When_TrailingTimeoutArgument() {
+    let src = "it('a', () => { run(); }, 5000);\nit('b', () => { expect(run()).toBe(1); }, 5000);\ntest('c', () => { run(); }, { timeout: 5 });\n";
+    for file in ["a.test.ts", "a.test.js"] {
+        assert_eq!(ts_lines(file, src), [1, 3], "{file}");
+    }
+}
+
+#[test]
+fn test_no_assertion_ts_should_FlagTableCallback_When_ParamIsNamedTOrDone() {
+    let src = "it.each([[1]])('a', (t) => { run(t); });\nit.each([1])('b', (done) => { run(done); });\ntest.each([1])('c', (assert) => { run(assert); });\nit('d', (t) => { run(t); });\n";
+    assert_eq!(ts_lines("a.test.ts", src), [1, 2, 3]);
+}
+
+#[test]
+fn test_no_assertion_ts_should_AcceptAssertHandle_When_PassedToACall() {
+    let src = "test('a', (assert) => { run(assert); });\n";
+    assert_eq!(ts_lines("a.test.js", src), Vec::<usize>::new());
+}
+
+#[test]
+fn test_no_assertion_ts_should_FlagBodyOfNonAssertingHandleMethods_When_OnlyThose() {
+    for m in [
+        "log", "end", "plan", "timeout", "teardown", "comment", "diag", "skip", "todo", "context",
+    ] {
+        let src = format!("it('a', (t) => {{ t.{m}('x'); }});\n");
+        assert_eq!(ts_lines("a.test.js", &src), [1], "t.{m}");
+    }
+    let nested = "it('a', (t) => { t.log.info('x'); });\n";
+    assert_eq!(ts_lines("a.test.js", nested), [1]);
+    let ok = "it('a', (done) => { done(); });\nit('b', (t) => { t.is(1, 1); });\n";
+    assert_eq!(ts_lines("a.test.js", ok), Vec::<usize>::new());
+}
+
+#[test]
+fn test_no_assertion_ts_should_AcceptTestingLibraryQueries_When_ReceiverIsNotALocatorOrRepo() {
+    for call in [
+        "getBy('x')",
+        "getByText('x')",
+        "getAllByText('x')",
+        "findByText('x')",
+        "findAllByText('x')",
+        "screen.findAllByRole('x')",
+        "waitFor(() => {})",
+        "waitForElementToBeRemoved(el)",
+        "cy.get('x')",
+    ] {
+        let src = format!("it('a', async () => {{ await {call}; }});\n");
+        assert_eq!(ts_lines("a.test.js", &src), Vec::<usize>::new(), "{call}");
+    }
+}
+
+#[test]
+fn test_no_assertion_ts_should_FlagLocatorsAndRepositoryFinders_When_NamedLikeQueries() {
+    for call in [
+        "repo.findBy({ id: 1 })",
+        "findBy({ id: 1 })",
+        "page.getByRole('button')",
+        "this.page.getByRole('button')",
+        "frame.getByText('x')",
+    ] {
+        let src = format!("it('a', async () => {{ await {call}; }});\n");
+        assert_eq!(ts_lines("a.test.js", &src), [1], "{call}");
+    }
+}
+
+#[test]
+fn test_no_assertion_ts_should_DistinguishExpectedFromExpect_When_ReceiverQualified() {
+    let src =
+        "it('a', () => { harness.expectCalled(); });\nit('b', () => { cfg.expectedCount(); });\n";
+    assert_eq!(ts_lines("a.test.js", src), [2]);
+}
+
+#[test]
+fn test_no_assertion_ts_should_ResolveRootedCallees_When_NonNullSubscriptOrThis() {
+    let src = "it('a', () => { assert!.equal(1, 1); });\nit('b', () => { assert['x'].equal(1, 1); });\nit('c', () => { this.fail(); });\nit('d', () => { super.fail(); });\n";
+    assert_eq!(ts_lines("a.test.ts", src), [3, 4]);
+}
+
+#[test]
+fn test_no_assertion_ts_should_FollowHelper_When_FunctionExpressionOrGenerator() {
+    let src = "const runIt = function () { expect(1).toBe(1); };\nfunction* runGen() { expect(1).toBe(1); }\nit('a', () => { runIt(); });\nit('b', () => { runGen(); });\n";
+    assert_eq!(ts_lines("a.test.js", src), Vec::<usize>::new());
+}
+
+#[test]
+fn test_no_assertion_ts_should_JudgeSameFileHelperByBody_When_NamedCheckOrVerify() {
+    let src = "it('a', () => { check(1); });\nfunction check(x) { run(); }\nit('b', () => { verifyThing(); });\nfunction verifyThing() { run(); }\n";
+    assert_eq!(ts_lines("a.test.ts", src), [1, 3]);
+    let ok = "it('a', () => { check(1); });\nfunction check(x) { expect(x).toBe(1); }\n";
+    assert_eq!(ts_lines("a.test.ts", ok), Vec::<usize>::new());
+}
+
+#[test]
+fn test_no_assertion_js_should_RegisterEveryJsExtension_When_GlobsAsked() {
+    let globs = TestNoAssertionChecker::globs(Language::JavaScript);
+    for ext in ["**/*.js", "**/*.jsx", "**/*.mjs", "**/*.cjs"] {
+        assert!(globs.contains(&ext), "{ext}");
+    }
+}
+
+#[test]
+fn test_no_assertion_java_should_NotExemptOnLocalNamedExpected_When_AnnotationHasNoOracle() {
+    let src = "class FooTest {\n  @Test(timeout = 5) public void a() { int expected = 5; foo(); }\n  @Test(timeout = 5) public void b() { String expectedExceptions = \"x\"; foo(); }\n  @Test(expected = IOException.class) public void c() { foo(); }\n  @Test(expectedExceptions = IOException.class)\n  public void d() { foo(); }\n  @Test(expectedExceptions = {IOException.class, X.class}) public void e() { foo(); }\n  @TestFactory Stream<DynamicTest> f() { return foo(); }\n}\n";
+    assert_eq!(java_lines(src), [2, 3]);
+}
+
+#[test]
+fn test_no_assertion_java_should_JudgeSameFileHelperByBody_When_NamedCheckOrVerify() {
+    let src = "class FooTest {\n  @Test void i() { check(1); }\n  void check(int x) { foo(); }\n  @Test void e() { verifyThing(); }\n  void verifyThing() { foo(); }\n  @Test void k() { check(1); }\n}\n";
+    assert_eq!(java_lines(src), [2, 4, 6]);
+}
+
+#[test]
+fn test_no_assertion_java_should_AcceptEveryNamedOracle_When_LastSegmentMatches() {
+    for call in [
+        "failNow(x)",
+        "completeNow()",
+        "thenThrownBy(x)",
+        "given().when().get(\"/x\").then().statusCode(200)",
+        "thenCode(x)",
+        "untilAsserted(x)",
+        "until(x)",
+        "checkThat(a, b)",
+        "check(x)",
+        "await()",
+        "Awaitility.await()",
+    ] {
+        let src = format!("class FooTest {{\n  @Test void a() {{ {call}; }}\n}}\n");
+        assert_eq!(java_lines(&src), Vec::<usize>::new(), "{call}");
+    }
+}
+
+#[test]
+fn test_no_assertion_java_should_PickVarargsOverload_When_NoExactArity() {
+    let src = "class FooTest {\n  @Test void a() { h(\"x\"); }\n  @Test void b() { h(\"x\", 1, 2); }\n  void h(boolean p, boolean q) { foo(); }\n  void h(String s, int... xs) { assertTrue(true); }\n}\n";
+    assert_eq!(java_lines(src), Vec::<usize>::new());
+}
+
+#[test]
+fn test_no_assertion_message_should_NamePlacement_When_JavaOrJavaScript() {
+    let java = run_source(
+        "test-no-assertion-java",
+        Path::new("FooTest.java"),
+        "class FooTest {\n  @Test void a() { foo(); }\n}\n",
+        None,
+    );
+    assert!(
+        java[0]
+            .message
+            .contains("above the method (and its annotations)")
+    );
+    let js = run_source(
+        "test-no-assertion-javascript",
+        Path::new("a.test.js"),
+        "it('a', () => { run(); });\n",
+        None,
+    );
+    assert!(
+        js[0]
+            .message
+            .contains("above the it(...) or test(...) call")
+    );
 }
 
 #[test]

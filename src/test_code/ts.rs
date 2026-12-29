@@ -89,6 +89,8 @@ fn collect(language: Language, ctx: &CheckContext) -> Vec<TestFn> {
 pub(crate) struct TestCall<'a> {
     pub name: &'a str,
     pub body: Node<'a>,
+    /// `it.each(table)(name, (row) => ..)`: callback parameters are table data, not runner handles.
+    pub is_table: bool,
 }
 
 pub(crate) fn test_call<'a>(node: Node<'a>, source: &'a str) -> Option<TestCall<'a>> {
@@ -105,12 +107,25 @@ pub(crate) fn test_call<'a>(node: Node<'a>, source: &'a str) -> Option<TestCall<
         .named_child(0)
         .map_or("", |n| node_text(n, source))
         .trim_matches(['"', '\'', '`']);
-    Some(TestCall { name, body })
+    Some(TestCall {
+        name,
+        body,
+        is_table: func.kind() == "call_expression",
+    })
 }
 
+/// The test callback: the last function argument, optionally followed by a Jest/Vitest timeout
+/// (`it(name, fn, 5000)`) or options object.
 fn last_function_argument(args: Node) -> Option<Node> {
-    let last = args.named_child(u32::try_from(args.named_child_count().checked_sub(1)?).ok()?)?;
-    FUNCTION_KINDS.contains(&last.kind()).then_some(last)
+    let mut cursor = args.walk();
+    let named: Vec<Node> = args.named_children(&mut cursor).collect();
+    let pos = named
+        .iter()
+        .rposition(|n| FUNCTION_KINDS.contains(&n.kind()))?;
+    named[pos + 1..]
+        .iter()
+        .all(|n| matches!(n.kind(), "number" | "object"))
+        .then_some(named[pos])
 }
 
 /// `it`, `test.only`, `xit`, `test.each(table)` and friends.
@@ -229,6 +244,18 @@ mod tests {
             "it('s', () => { expect(x).toMatchSnapshot(); });",
         );
         assert_eq!(fns[0].kind, super::super::TestKind::Snapshot);
+    }
+
+    #[test]
+    fn test_functions_should_FindCallback_When_TrailingTimeoutOrOptions() {
+        for src in [
+            "it('t', () => { run(); }, 5000);",
+            "it('t', () => { run(); }, { timeout: 5 });",
+        ] {
+            assert_eq!(functions(L::TypeScript, src).len(), 1, "{src}");
+        }
+        assert!(functions(L::TypeScript, "it('t', wrap(() => {}), 5000);").is_empty());
+        assert!(functions(L::TypeScript, "it('t', () => {}, other);").is_empty());
     }
 
     #[test]
