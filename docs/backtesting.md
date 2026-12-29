@@ -218,15 +218,21 @@ Non-Rust files get their own, higher depth cap (`MAX_TREE_DEPTH_NON_RUST` = 2,50
 `src/checker.rs`) in `GrammarCache::parse`: the tree walkers recurse per level, and a generated
 20,000-term `&&` chain in a Go file overflowed the stack and aborted `kibitzer run` (reproduced on
 v0.1.35). A left-associative `a + b + c` or an `else if` chain nests one level per term (two per
-branch in TypeScript), so the Rust figure of 512 would skip ordinary 250-branch files; release
-builds overflowed between 5,000 and 10,000 levels (Go and TS `&&` chains), so 2,500 keeps a 2x
-margin. A skipped file prints `note: <file> skipped: depth cap exceeded` and loses every check.
+branch in TypeScript), so the Rust figure of 512 would skip ordinary 250-branch files; the
+v0.1.35 release build (`kibitzer run` on a one-file git repo holding `if p(x) && ... {` for Go, or
+`if (p(x) && ...)` for TS) passed at 5,000 terms and aborted at 10,000, so 2,500 keeps a 2x margin
+(release only; the debug-build margin was not measured). Cost, not only stack, grows with depth:
+run time is roughly quadratic in chain length (a solo release run took about 34 s at 1,000 terms
+and minutes at 2,400, reviewer measurements); `master` has the same cost, since it analysed these
+files uncapped, so the cap bounds it rather than adds it. Lowering the cap trades skipped files for
+speed. A skipped file prints `note: <file> skipped: depth cap exceeded` and loses every check.
 Some paths parse outside `GrammarCache` (`import_graph`, `declarations`, `go_call_resolution`,
 `file_facts`'s model-ineligible re-parse) and are not capped; `collect_js_imports` is iterative
 because a 60,000-term TS file reached it uncapped. Other walkers on those paths are unaudited.
 Measured with the 512 figure (before the cap was raised): kubernetes (17,853 candidate files)
 skipped 1 generated file (`api.pb.go`), vscode (13,138) skipped 0, django and cassandra skipped 0 (the last three re-measured by the reviewers); those runs were not repeated
-at 2,500, which can only skip fewer files.
+at 2,500, which can only skip fewer files (and, per the cost note above, analyse slower ones).
+`hotspots.rs` and `test_support.rs` still use the Rust figure (512, `rust_syntax::MAX_TREE_DEPTH`).
 
 A `.rs` file is third-party input. `GrammarCache::parse` (`src/checker.rs`) enforces these for
 Rust before any checker or the model builder sees a tree, and `rust_syntax::record_skip` prints

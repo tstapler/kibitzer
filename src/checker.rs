@@ -470,8 +470,8 @@ pub struct GrammarCache {
 
 /// Depth cap for non-Rust trees. Higher than the Rust cap (512) because a left-associative
 /// `a + b + c` or an `else if` chain nests one level per term, so ordinary 250-branch files
-/// are deeper than 512; a release build's walkers overflow between 5,000 and 10,000 levels
-/// (`if p(x) && ...` Go/TS chains), so this keeps a 2x margin.
+/// are deeper than 512; a v0.1.35 release build overflowed between 5,000 and 10,000 levels on
+/// long `&&` chains (see docs/backtesting.md, "Untrusted-input caps"), so this keeps a 2x margin.
 pub const MAX_TREE_DEPTH_NON_RUST: usize = 2_500;
 
 impl GrammarCache {
