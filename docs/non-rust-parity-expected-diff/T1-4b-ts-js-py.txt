@@ -1,0 +1,4 @@
+# T1.4b (part 1): three new opt-in bulk-fetch-linear-scan checkers; no existing check changes
+bulk-fetch-linear-scan-typescript  # new opt-in name
+bulk-fetch-linear-scan-javascript  # new opt-in name
+bulk-fetch-linear-scan-python  # new opt-in name

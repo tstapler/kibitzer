@@ -93,6 +93,7 @@ pub static TSX_GAPS: &[&str] = &[
     "ignored-error",
     "file-complexity",
     "primitive-obsession",
+    "bulk-fetch-linear-scan",
 ];
 
 /// One row per check family of the gap table, in plan order.
@@ -247,9 +248,9 @@ pub static LANGUAGE_PARITY: &[FamilyRow] = &[
         "bulk-fetch-linear-scan",
         [
             reg(&["go-bulk-fetch-linear-scan"]),
-            G,
-            G,
-            G,
+            reg_new(&["bulk-fetch-linear-scan-typescript"]),
+            reg_new(&["bulk-fetch-linear-scan-javascript"]),
+            reg_new(&["bulk-fetch-linear-scan-python"]),
             reg_new(&["bulk-fetch-linear-scan-java"]),
             reg_new(&["bulk-fetch-linear-scan-kotlin"]),
         ],

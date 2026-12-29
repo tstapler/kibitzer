@@ -76,6 +76,17 @@ pub(super) static LANG_FIXTURES: &[(&str, Column, Fixture)] = &[
         test_no_assertion_javascript,
     ),
     ("test-no-assertion", Column::Java, test_no_assertion_java),
+    (
+        "bulk-fetch-linear-scan",
+        Column::TypeScript,
+        bulk_fetch_typescript,
+    ),
+    (
+        "bulk-fetch-linear-scan",
+        Column::JavaScript,
+        bulk_fetch_javascript,
+    ),
+    ("bulk-fetch-linear-scan", Column::Python, bulk_fetch_python),
     ("split-loop", Column::Python, split_loop_python),
     ("split-loop", Column::Java, split_loop_java),
     ("split-loop", Column::Kotlin, split_loop_kotlin),
@@ -197,6 +208,29 @@ fn test_no_assertion_java() -> usize {
         "ATest.java",
         "class ATest {\n  @Test\n  void adds() { add(1, 2); }\n}\n",
     )
+}
+
+const JS_BULK_SCAN: &str = "function f(id) { return listUsers().find(u => u.id === id); }";
+
+fn bulk_fetch_typescript() -> usize {
+    run(
+        "bulk-fetch-linear-scan-typescript",
+        check_typescript_source,
+        JS_BULK_SCAN,
+    )
+}
+
+fn bulk_fetch_javascript() -> usize {
+    run(
+        "bulk-fetch-linear-scan-javascript",
+        check_javascript_source,
+        JS_BULK_SCAN,
+    )
+}
+
+fn bulk_fetch_python() -> usize {
+    let src = "def f(id):\n    return next((u for u in list_users() if u.id == id), None)\n";
+    run("bulk-fetch-linear-scan-python", check_python_source, src)
 }
 
 fn split_loop_python() -> usize {
