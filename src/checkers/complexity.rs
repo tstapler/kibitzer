@@ -4,7 +4,11 @@ use anyhow::{Context, Result};
 use tree_sitter::Node;
 
 use crate::checker::{CheckContext, Checker, Finding, Language};
-use crate::checkers::complexity_spec::{ComplexitySpec, RUST_SPEC, go_spec};
+use crate::checkers::complexity_spec::{
+    ComplexitySpec, JAVA_SPEC, JAVASCRIPT_SPEC, KOTLIN_SPEC, PYTHON_SPEC, RUST_SPEC,
+    TYPESCRIPT_SPEC, go_spec,
+};
+use crate::language_profile::LanguageProfile;
 use crate::node_kind::{GoKind, RustKind};
 
 /// A function/method whose cyclomatic complexity exceeds this counts toward
@@ -116,6 +120,118 @@ impl Checker for FileComplexityRustChecker {
 
 inventory::submit! {
     crate::checker::CheckerFactory(|| vec![Box::new(FileComplexityRustChecker)])
+}
+
+/// One non-Rust, non-Go language's `file-complexity-<lang>`: the same aggregate as
+/// [`FileComplexityChecker`] over the language's [`ComplexitySpec`]. Opt-in until its corpus run.
+struct FileComplexityLangChecker {
+    name: &'static str,
+    description: &'static str,
+    language: Language,
+    globs: &'static [&'static str],
+    spec: &'static ComplexitySpec,
+}
+
+impl Checker for FileComplexityLangChecker {
+    fn name(&self) -> &str {
+        self.name
+    }
+
+    fn description(&self) -> &str {
+        self.description
+    }
+
+    fn language(&self) -> Option<Language> {
+        Some(self.language)
+    }
+
+    fn file_globs(&self) -> &[&str] {
+        self.globs
+    }
+
+    fn check(&self, file: &Path, ctx: &CheckContext) -> Result<Vec<Finding>> {
+        // Same exclusion as the Go and Rust checkers: test suites are long and branchy by design.
+        if crate::checkers::file_size::is_generated(ctx.source)
+            || LanguageProfile::for_language(self.language).is_test_path(file)
+        {
+            return Ok(Vec::new());
+        }
+        let tree = ctx
+            .tree
+            .context("file-complexity checkers require a parsed tree")?;
+        if crate::checkers::split_loop::exceeds_depth(
+            tree.root_node(),
+            crate::checkers::split_loop::MAX_TREE_DEPTH,
+        ) {
+            return Ok(Vec::new());
+        }
+        let mut complex = Vec::new();
+        collect_spec_complex(tree.root_node(), self.spec, &mut complex);
+        if complex.len() < MIN_COMPLEX_FUNCTIONS {
+            return Ok(Vec::new());
+        }
+        Ok(aggregate_findings(&complex))
+    }
+}
+
+inventory::submit! {
+    crate::checker::CheckerFactory(|| {
+        const JS_GLOBS: &[&str] = &["**/*.js", "**/*.jsx", "**/*.mjs", "**/*.cjs"];
+        const KT_GLOBS: &[&str] = &["**/*.kt", "**/*.kts"];
+        let make = |name, description, language, globs, spec| -> Box<dyn Checker> {
+            Box::new(FileComplexityLangChecker { name, description, language, globs, spec })
+        };
+        vec![
+            make(
+                "file-complexity-typescript",
+                "flags a TypeScript file with several functions over a cyclomatic-complexity threshold",
+                Language::TypeScript,
+                &["**/*.ts"],
+                &TYPESCRIPT_SPEC,
+            ),
+            make(
+                "file-complexity-javascript",
+                "flags a JavaScript file with several functions over a cyclomatic-complexity threshold",
+                Language::JavaScript,
+                JS_GLOBS,
+                &JAVASCRIPT_SPEC,
+            ),
+            make(
+                "file-complexity-python",
+                "flags a Python file with several functions over a cyclomatic-complexity threshold",
+                Language::Python,
+                &["**/*.py"],
+                &PYTHON_SPEC,
+            ),
+            make(
+                "file-complexity-java",
+                "flags a Java file with several methods over a cyclomatic-complexity threshold",
+                Language::Java,
+                &["**/*.java"],
+                &JAVA_SPEC,
+            ),
+            make(
+                "file-complexity-kotlin",
+                "flags a Kotlin file with several functions over a cyclomatic-complexity threshold",
+                Language::Kotlin,
+                KT_GLOBS,
+                &KOTLIN_SPEC,
+            ),
+        ]
+    })
+}
+
+fn collect_spec_complex(node: Node, spec: &ComplexitySpec, out: &mut Vec<(usize, usize)>) {
+    if spec.is_function(node) {
+        let complexity = 1 + spec.decision_points(node, &|_| false);
+        if complexity > CYCLOMATIC_COMPLEXITY_THRESHOLD {
+            out.push((node.start_position().row + 1, complexity));
+        }
+    }
+    let mut cursor = node.walk();
+    for child in node.children(&mut cursor) {
+        collect_spec_complex(child, spec, out);
+    }
 }
 
 fn collect_rust_complex(node: Node, source: &str, out: &mut Vec<(usize, usize)>) {
@@ -350,3 +466,7 @@ fn is_run_subtest_closure(func_literal: Node, source: &[u8]) -> bool {
 #[cfg(test)]
 #[path = "complexity_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "complexity_langs_tests.rs"]
+mod lang_tests;
