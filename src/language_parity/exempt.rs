@@ -204,7 +204,10 @@ pub static RUST_ROWED: &[&str] = &[
     "java-ignored-error",
     "java-lost-exception-cause",
     "java-swallowed-interrupt",
+    "javascript-ignored-error",
+    "kotlin-ignored-error",
     "primitive-obsession",
+    "python-ignored-error",
     "sentinel-return-java",
     "sentinel-return-javascript",
     "sentinel-return-kotlin",
@@ -224,4 +227,5 @@ pub static RUST_ROWED: &[&str] = &[
     "test-no-assertion-kotlin",
     "test-no-assertion-python",
     "test-no-assertion-typescript",
+    "typescript-ignored-error",
 ];

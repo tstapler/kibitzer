@@ -345,6 +345,22 @@ pub static DEFAULT_PARITY: &[ParityRow] = &[
 pub static NON_DEFAULT_PARITY: &[ParityRow] = &[
     supported("java-ignored-error", Reach::Sibling("rust-ignored-error"))
         .rust("rust-ignored-error"),
+    other_language(
+        "typescript-ignored-error",
+        "Applies to TypeScript files only; Rust files use `rust-ignored-error`.",
+    ),
+    other_language(
+        "javascript-ignored-error",
+        "Applies to JavaScript files only; Rust files use `rust-ignored-error`.",
+    ),
+    other_language(
+        "python-ignored-error",
+        "Applies to Python files only; Rust files use `rust-ignored-error`.",
+    ),
+    other_language(
+        "kotlin-ignored-error",
+        "Applies to Kotlin files only; Rust files use `rust-ignored-error`.",
+    ),
     not_applicable(
         "java-swallowed-interrupt",
         "Rust has no checked thread interruption, so there is no swallowed interrupt to flag.",
