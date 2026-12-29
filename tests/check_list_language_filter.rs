@@ -149,22 +149,22 @@ const EXPECTED: [(&str, &str, &str); 7] = [
     (
         "typescript",
         "TypeScript",
-        "DGDDDODDOOGGGNGGGEGEEENGNDGGEGOOGGGDDGGGDGOO",
+        "DGDDDODDOOGGGNGGOEGEEENGNDGGEGOOGGGDDGGGDGOO",
     ),
     (
         "tsx",
         "TypeScript",
-        "DGDDDODDOOGGGNGGGEGEEENGNDGGEGOOGGGDDGGGDGOO",
+        "DGDDDODDOOGGGNGGOEGEEENGNDGGEGOOGGGDDGGGDGOO",
     ),
     (
         "javascript",
         "JavaScript",
-        "DGDDDODDDOGGGNGNGEGEEENGNGGGENOOGGGDDGGGDGOO",
+        "DGDDDODDDOGGGNGNOEGEEENGNGGGENOOGGGDDGGGDGOO",
     ),
     (
         "python",
         "Python",
-        "DGDDDODDOOGGGNGEGEGEEENGNGGGEEGGGGGGGGGGGGGO",
+        "DGDDDODDOOGGGNGEOEGEEENGNGGGEEGGGGGGGGGGGGGO",
     ),
     (
         "java",

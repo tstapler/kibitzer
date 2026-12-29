@@ -79,7 +79,11 @@ const COLLAPSE: &[Cap] = &[Cap::TypeRelations, Cap::ExportedMethods];
 const MIDDLE_MAN: &[Cap] = &[Cap::CallGraph];
 
 /// TypeScript cells whose registered names cover `.ts` but not `.tsx` (no `-tsx` name exists yet).
-pub static TSX_GAPS: &[&str] = &["sentinel-return", "test-no-assertion"];
+pub static TSX_GAPS: &[&str] = &[
+    "sentinel-return",
+    "test-no-assertion",
+    "bulk-fetch-linear-scan",
+];
 
 /// One row per check family of the gap table, in plan order.
 pub static LANGUAGE_PARITY: &[FamilyRow] = &[
@@ -217,7 +221,14 @@ pub static LANGUAGE_PARITY: &[FamilyRow] = &[
     ),
     row(
         "bulk-fetch-linear-scan",
-        [reg(&["go-bulk-fetch-linear-scan"]), G, G, G, G, G],
+        [
+            reg(&["go-bulk-fetch-linear-scan"]),
+            reg_new(&["bulk-fetch-linear-scan-typescript"]),
+            reg_new(&["bulk-fetch-linear-scan-javascript"]),
+            reg_new(&["bulk-fetch-linear-scan-python"]),
+            G,
+            G,
+        ],
     ),
     row(
         "table-driven-test",
