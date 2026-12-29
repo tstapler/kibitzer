@@ -360,6 +360,11 @@ impl EcmaSplitLoop {
             let counter = is_counter_step(right, &name, src);
             commit_update(scan, guards, node, name, rhs, counter);
         } else {
+            // A per-iteration reset (`a = 0; a += g()`) makes `a` a body local, not an accumulator.
+            scan.locals
+                .entry(name.clone())
+                .or_default()
+                .extend(rhs.iter().cloned());
             scan.plain_assigns.entry(name).or_default().extend(rhs);
             scan.accounted.push((node.start_byte(), node.end_byte()));
         }
@@ -773,10 +778,28 @@ mod tests {
     }
 
     #[test]
+    fn per_iteration_reset_is_a_local_not_an_accumulator() {
+        assert!(!both(&loop_with(
+            "let a = 0; let b = 0;",
+            "a = 0; a += g(); b += h();"
+        )));
+        assert!(both(&loop_with(
+            "let a = 0; let b = 0;",
+            "a += g(); b += h();"
+        )));
+    }
+
+    #[test]
     fn try_and_catch_are_exclusive_arms() {
         assert!(!both(&loop_with(
             "let a = 0; const errs = [];",
             "try { a += g(v); } catch (e) { errs.push(e); }"
+        )));
+        // An extra `if` guard on one side defeats the same-guard shortcut, so only the try (0)
+        // versus catch (1) arm indexes make these two exclusive.
+        assert!(!both(&loop_with(
+            "let a = 0; let b = 0;",
+            "try { if (ok) { a += g(); } } catch (e) { b += h(); }"
         )));
         // The `finally` always runs, so it is not an exclusive arm of the `try`.
         assert!(both(&loop_with(

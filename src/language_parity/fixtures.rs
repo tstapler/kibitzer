@@ -22,6 +22,19 @@ pub(super) static LANG_FIXTURES: &[(&str, Column, Fixture)] = &[
     ("split-loop", Column::TypeScript, split_loop_typescript),
     ("split-loop", Column::JavaScript, split_loop_javascript),
     (
+        "file-complexity",
+        Column::TypeScript,
+        file_complexity_typescript,
+    ),
+    (
+        "file-complexity",
+        Column::JavaScript,
+        file_complexity_javascript,
+    ),
+    ("file-complexity", Column::Python, file_complexity_python),
+    ("file-complexity", Column::Java, file_complexity_java),
+    ("file-complexity", Column::Kotlin, file_complexity_kotlin),
+    (
         "test-no-assertion",
         Column::TypeScript,
         test_no_assertion_typescript,
@@ -33,6 +46,23 @@ pub(super) static LANG_FIXTURES: &[(&str, Column, Fixture)] = &[
     ),
     ("test-no-assertion", Column::Java, test_no_assertion_java),
     ("split-loop", Column::Python, split_loop_python),
+    ("split-loop", Column::Java, split_loop_java),
+    ("split-loop", Column::Kotlin, split_loop_kotlin),
+    (
+        "primitive-obsession",
+        Column::TypeScript,
+        primitive_obsession_typescript,
+    ),
+    (
+        "primitive-obsession",
+        Column::Java,
+        primitive_obsession_java,
+    ),
+    (
+        "primitive-obsession",
+        Column::Kotlin,
+        primitive_obsession_kotlin,
+    ),
 ];
 
 fn run(
@@ -132,7 +162,84 @@ fn split_loop_python() -> usize {
     run("split-loop-python", check_python_source, src)
 }
 
+fn split_loop_java() -> usize {
+    let src = "class A { void f() {\n  int a = 0;\n  long b = 0;\n  for (int i = 0; i < 3; i++) {\n    a += g();\n    b += h();\n  }\n} }\n";
+    run("split-loop-java", check_java_source, src)
+}
+
+fn split_loop_kotlin() -> usize {
+    let src = "fun f() {\n  var a = 0\n  var b = 0L\n  while (more()) {\n    a += g()\n    b += h()\n  }\n}\n";
+    run("split-loop-kotlin", check_kotlin_source, src)
+}
+
 fn sentinel_kotlin() -> usize {
     let src = "fun f(): Int { try { g() } catch (e: Exception) { return -1 }; return 0 }";
     run("sentinel-return-kotlin", check_kotlin_source, src)
+}
+
+/// Three functions of complexity 11 (ten `if`s each), the aggregate's minimum.
+fn three_complex(branch: &str, wrap: fn(&str, &str) -> String) -> String {
+    ["a", "b", "c"]
+        .iter()
+        .map(|name| wrap(name, &branch.repeat(10)))
+        .collect()
+}
+
+fn file_complexity_typescript() -> usize {
+    let src = three_complex("if (a) { }\n", |n, b| {
+        format!("function {n}(a) {{\n{b}}}\n")
+    });
+    run("file-complexity-typescript", check_typescript_source, &src)
+}
+
+fn file_complexity_javascript() -> usize {
+    let src = three_complex("if (a) { }\n", |n, b| {
+        format!("function {n}(a) {{\n{b}}}\n")
+    });
+    run("file-complexity-javascript", check_javascript_source, &src)
+}
+
+fn file_complexity_python() -> usize {
+    let src = three_complex("    if a: pass\n", |n, b| {
+        format!("def {n}(a):\n{b}    return 0\n")
+    });
+    run("file-complexity-python", check_python_source, &src)
+}
+
+fn file_complexity_java() -> usize {
+    let src = three_complex("if (a) { }\n", |n, b| {
+        format!("class {n} {{ void m(boolean a) {{\n{b}}} }}\n")
+    });
+    run("file-complexity-java", check_java_source, &src)
+}
+
+fn file_complexity_kotlin() -> usize {
+    let src = three_complex("if (a) { }\n", |n, b| {
+        format!("fun {n}(a: Boolean) {{\n{b}}}\n")
+    });
+    run("file-complexity-kotlin", check_kotlin_source, &src)
+}
+
+fn primitive_obsession_typescript() -> usize {
+    run(
+        "primitive-obsession-typescript",
+        check_typescript_source,
+        "function f(name: string, email: string) {}",
+    )
+}
+
+fn primitive_obsession_java() -> usize {
+    run(
+        "primitive-obsession-java",
+        check_java_source,
+        "class A { void m(String name, String email) {} }",
+    )
+}
+
+fn primitive_obsession_kotlin() -> usize {
+    run(
+        "primitive-obsession-kotlin",
+        check_kotlin_source,
+        "fun f(name: String, email: String) {}",
+    )
 }

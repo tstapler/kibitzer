@@ -417,12 +417,12 @@ pub static NON_DEFAULT_PARITY: &[ParityRow] = &[
         "Applies to Go files only; Rust files use `split-loop-rust`.",
     ),
     other_language(
-        "split-loop-typescript",
-        "Applies to TypeScript files only; Rust files use `split-loop-rust`.",
+        "split-loop-java",
+        "Applies to Java files only; Rust files use `split-loop-rust`.",
     ),
     other_language(
-        "split-loop-javascript",
-        "Applies to JavaScript files only; Rust files use `split-loop-rust`.",
+        "split-loop-kotlin",
+        "Applies to Kotlin files only; Rust files use `split-loop-rust`.",
     ),
     other_language(
         "split-loop-python",
@@ -453,8 +453,40 @@ pub static NON_DEFAULT_PARITY: &[ParityRow] = &[
         "Applies to Kotlin files only; Rust files use `test-no-assertion-rust`.",
     ),
     other_language(
+        "file-complexity-typescript",
+        "Applies to TypeScript files only; Rust files use `file-complexity-rust`.",
+    ),
+    other_language(
+        "file-complexity-javascript",
+        "Applies to JavaScript files only; Rust files use `file-complexity-rust`.",
+    ),
+    other_language(
+        "file-complexity-python",
+        "Applies to Python files only; Rust files use `file-complexity-rust`.",
+    ),
+    other_language(
+        "file-complexity-java",
+        "Applies to Java files only; Rust files use `file-complexity-rust`.",
+    ),
+    other_language(
+        "file-complexity-kotlin",
+        "Applies to Kotlin files only; Rust files use `file-complexity-rust`.",
+    ),
+    other_language(
         "sentinel-return-typescript",
         "Applies to TypeScript files only; Rust files use `sentinel-return-rust`.",
+    ),
+    other_language(
+        "primitive-obsession-typescript",
+        "Applies to TypeScript files only; Rust files use `primitive-obsession-rust`.",
+    ),
+    other_language(
+        "primitive-obsession-java",
+        "Applies to Java files only; Rust files use `primitive-obsession-rust`.",
+    ),
+    other_language(
+        "primitive-obsession-kotlin",
+        "Applies to Kotlin files only; Rust files use `primitive-obsession-rust`.",
     ),
     other_language(
         "sentinel-return-python",
