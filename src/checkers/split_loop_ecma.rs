@@ -14,12 +14,18 @@ use crate::checkers::split_loop_core::{
     self as core, BodyScan, Guard, MAX_TREE_DEPTH, SplitLoopSpec, collect_names, commit_update,
     exceeds_depth, identifier_set, scan_children, scan_guarded,
 };
+use crate::language_profile::LanguageProfile;
 
 pub struct SplitLoopTypeScriptChecker;
 pub struct SplitLoopJavaScriptChecker;
 
-fn run(name: &'static str, ctx: &CheckContext) -> Result<Vec<Finding>> {
-    if is_generated(ctx.source) {
+fn run(
+    name: &'static str,
+    language: Language,
+    file: &Path,
+    ctx: &CheckContext,
+) -> Result<Vec<Finding>> {
+    if is_generated(ctx.source) || LanguageProfile::for_language(language).is_test_path(file) {
         return Ok(Vec::new());
     }
     let tree = ctx
@@ -55,8 +61,8 @@ impl Checker for SplitLoopTypeScriptChecker {
         &["**/*.ts"]
     }
 
-    fn check(&self, _file: &Path, ctx: &CheckContext) -> Result<Vec<Finding>> {
-        run("split-loop-typescript", ctx)
+    fn check(&self, file: &Path, ctx: &CheckContext) -> Result<Vec<Finding>> {
+        run("split-loop-typescript", Language::TypeScript, file, ctx)
     }
 }
 
@@ -77,8 +83,8 @@ impl Checker for SplitLoopJavaScriptChecker {
         &["**/*.js", "**/*.jsx", "**/*.mjs", "**/*.cjs"]
     }
 
-    fn check(&self, _file: &Path, ctx: &CheckContext) -> Result<Vec<Finding>> {
-        run("split-loop-javascript", ctx)
+    fn check(&self, file: &Path, ctx: &CheckContext) -> Result<Vec<Finding>> {
+        run("split-loop-javascript", Language::JavaScript, file, ctx)
     }
 }
 
@@ -102,6 +108,7 @@ const SCOPE_KINDS: &[&str] = &[
     "arrow_function",
     "method_definition",
     "class_declaration",
+    "abstract_class_declaration",
     "class",
 ];
 
@@ -212,7 +219,7 @@ impl SplitLoopSpec for EcmaSplitLoop {
                 scan_guarded(self, node, &["value"], src, guards, scan);
                 return;
             }
-            "switch_body" => {
+            "switch_body" | "try_statement" => {
                 scan_guarded(self, node, &[], src, guards, scan);
                 return;
             }
@@ -225,11 +232,9 @@ impl SplitLoopSpec for EcmaSplitLoop {
     fn arm_index(&self, parent: Node, child: Node, index: usize) -> Option<usize> {
         match parent.kind() {
             "if_statement" => {
-                let is_field =
-                    |f| parent.child_by_field_name(f).map(|c| c.id()) == Some(child.id());
-                if is_field("consequence") {
+                if is_field(parent, child, "consequence") {
                     Some(0)
-                } else if is_field("alternative") {
+                } else if is_field(parent, child, "alternative") {
                     Some(1)
                 } else {
                     None
@@ -238,9 +243,19 @@ impl SplitLoopSpec for EcmaSplitLoop {
             "switch_body" => {
                 matches!(child.kind(), "switch_case" | "switch_default").then_some(index)
             }
+            // The `catch` runs instead of the rest of the `try`, so its work is exclusive.
+            "try_statement" => match child.kind() {
+                "statement_block" if is_field(parent, child, "body") => Some(0),
+                "catch_clause" => Some(1),
+                _ => None,
+            },
             _ => None,
         }
     }
+}
+
+fn is_field(parent: Node, child: Node, field: &str) -> bool {
+    parent.child_by_field_name(field).map(|c| c.id()) == Some(child.id())
 }
 
 /// `n + 1` / `n - 1` over the target itself: the `n = n + 1` spelling of a counter.
@@ -755,6 +770,78 @@ mod tests {
             "",
             "this.xs.push(f()); this.ys.push(h());"
         )));
+    }
+
+    #[test]
+    fn try_and_catch_are_exclusive_arms() {
+        assert!(!both(&loop_with(
+            "let a = 0; const errs = [];",
+            "try { a += g(v); } catch (e) { errs.push(e); }"
+        )));
+        // The `finally` always runs, so it is not an exclusive arm of the `try`.
+        assert!(both(&loop_with(
+            "let a = 0; let b = 0;",
+            "try { a += g(); } finally { b += h(); }"
+        )));
+        assert!(both(&loop_with(
+            "let a = 0; let b = 0;",
+            "try { f(); } catch (e) { g(); } a += g(); b += h();"
+        )));
+    }
+
+    #[test]
+    fn abstract_class_in_a_loop_body_owns_its_accumulators() {
+        let src = "function f(xs: number[]) { let a = 0; let b = 0;\n\
+            for (const v of xs) { a += v; abstract class C { f = (b += h()); } } }";
+        assert!(
+            check_typescript_source(&SplitLoopTypeScriptChecker, src)
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn for_await_over_an_iterable_is_still_flagged() {
+        assert!(both(
+            &loop_with("let a = 0; let b = 0;", "a += g(); b += h();")
+                .replace("for (const v of", "for await (const v of")
+        ));
+    }
+
+    #[test]
+    fn test_paths_are_skipped_but_source_paths_are_not() {
+        let src =
+            "function f(xs) { let a = 0; let b = 0;\nfor (const v of xs) { a += g(); b += h(); } }";
+        let tree = crate::checker::GrammarCache::new()
+            .parse(Language::JavaScript, src)
+            .unwrap();
+        let ctx = CheckContext {
+            source: src,
+            tree: Some(&tree),
+        };
+        let at = |p: &str| {
+            SplitLoopJavaScriptChecker
+                .check(Path::new(p), &ctx)
+                .unwrap()
+                .len()
+        };
+        assert_eq!(at("src/a.js"), 1);
+        assert_eq!(at("src/a.test.js"), 0);
+        assert_eq!(at("src/__tests__/a.js"), 0);
+    }
+
+    #[test]
+    fn descriptions_name_the_language() {
+        assert!(
+            SplitLoopTypeScriptChecker
+                .description()
+                .contains("TypeScript loop")
+        );
+        assert!(
+            SplitLoopJavaScriptChecker
+                .description()
+                .contains("JavaScript loop")
+        );
     }
 
     #[test]
