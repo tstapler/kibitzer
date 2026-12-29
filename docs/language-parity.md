@@ -24,7 +24,7 @@ Codes: `D` default on, `O` registered but off by default, `G` a port that is not
 | 12 | `error-context` | D | G | G | G | D | G |
 | 13 | `lost-exception-cause` | N | G | G | G | O | G |
 | 14 | `swallowed-interrupt` | N | N | N | N | O | E |
-| 15 | `file-complexity` | D | G | G | G | G | G |
+| 15 | `file-complexity` | D | O | O | O | O | O |
 | 16 | `primitive-obsession` | D | G | N | E | G | G |
 | 17 | `bulk-fetch-linear-scan` | D | G | G | G | G | G |
 | 18 | `table-driven-test` | D | E | E | E | E | E |
@@ -55,7 +55,7 @@ Codes: `D` default on, `O` registered but off by default, `G` a port that is not
 | 43 | `unreferenced-private-symbol` | O | O | O | G | G | G |
 | 44 | `structural` | O | O | O | O | O | O |
 
-Totals over 44 families and 264 cells: D 70, O 42, G 105, E 28, N 19.
+Totals over 44 families and 264 cells: D 70, O 47, G 100, E 28, N 19.
 
 ## Registered names
 
@@ -75,7 +75,7 @@ Totals over 44 families and 264 cells: D 70, O 42, G 105, E 28, N 19.
 | `error-context` | Go: `go-error-context`; Java: `java-error-context` |
 | `lost-exception-cause` | Java: `java-lost-exception-cause` |
 | `swallowed-interrupt` | Java: `java-swallowed-interrupt` |
-| `file-complexity` | Go: `file-complexity` |
+| `file-complexity` | Go: `file-complexity`; TypeScript: `file-complexity-typescript`; JavaScript: `file-complexity-javascript`; Python: `file-complexity-python`; Java: `file-complexity-java`; Kotlin: `file-complexity-kotlin` |
 | `primitive-obsession` | Go: `primitive-obsession` |
 | `bulk-fetch-linear-scan` | Go: `go-bulk-fetch-linear-scan` |
 | `table-driven-test` | Go: `go-table-driven-test-candidate` |
@@ -136,11 +136,6 @@ Totals over 44 families and 264 cells: D 70, O 42, G 105, E 28, N 19.
 | `swallowed-interrupt` | JavaScript | Not applicable: This language has no checked thread-interrupt exception that a catch block can swallow. |
 | `swallowed-interrupt` | Python | Not applicable: This language has no checked thread-interrupt exception that a catch block can swallow. |
 | `swallowed-interrupt` | Kotlin | Evidence gate: T4.1a |
-| `file-complexity` | TypeScript | Planned: #298 |
-| `file-complexity` | JavaScript | Planned: #298 |
-| `file-complexity` | Python | Planned: #298 |
-| `file-complexity` | Java | Planned: #298 |
-| `file-complexity` | Kotlin | Planned: #298 |
 | `primitive-obsession` | TypeScript | Planned: #298 |
 | `primitive-obsession` | JavaScript | Not applicable: JavaScript has no declared parameter or field types, so there is no primitive type to flag. |
 | `primitive-obsession` | Python | Evidence gate: T4.1b |

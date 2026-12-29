@@ -79,7 +79,7 @@ const COLLAPSE: &[Cap] = &[Cap::TypeRelations, Cap::ExportedMethods];
 const MIDDLE_MAN: &[Cap] = &[Cap::CallGraph];
 
 /// TypeScript cells whose registered names cover `.ts` but not `.tsx` (no `-tsx` name exists yet).
-pub static TSX_GAPS: &[&str] = &["sentinel-return", "test-no-assertion"];
+pub static TSX_GAPS: &[&str] = &["sentinel-return", "test-no-assertion", "file-complexity"];
 
 /// One row per check family of the gap table, in plan order.
 pub static LANGUAGE_PARITY: &[FamilyRow] = &[
@@ -202,7 +202,14 @@ pub static LANGUAGE_PARITY: &[FamilyRow] = &[
     ),
     row(
         "file-complexity",
-        [reg(&["file-complexity"]), G, G, G, G, G],
+        [
+            reg(&["file-complexity"]),
+            reg_new(&["file-complexity-typescript"]),
+            reg_new(&["file-complexity-javascript"]),
+            reg_new(&["file-complexity-python"]),
+            reg_new(&["file-complexity-java"]),
+            reg_new(&["file-complexity-kotlin"]),
+        ],
     ),
     row(
         "primitive-obsession",
