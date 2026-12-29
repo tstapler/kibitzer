@@ -772,4 +772,19 @@ mod tests {
             .parse(Language::TypeScript, &src)
             .unwrap();
     }
+
+    #[test]
+    fn grammar_cache_refuses_deep_chains_in_every_supported_non_rust_language() {
+        let plus = vec!["1"; 20_000].join(" + ");
+        let and = vec!["x"; 20_000].join(" and ");
+        let cases = [
+            (Language::TypeScript, format!("const y = {plus};\n")),
+            (Language::Python, format!("y = {and}\n")),
+            (Language::Java, format!("class A {{ int y = {plus}; }}\n")),
+        ];
+        for (language, src) in cases {
+            let err = GrammarCache::new().parse(language, &src).unwrap_err();
+            assert!(rust_cap_of(&err).is_some(), "{language:?}");
+        }
+    }
 }

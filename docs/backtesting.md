@@ -225,7 +225,7 @@ Some paths parse outside `GrammarCache` (`import_graph`, `declarations`, `go_cal
 `file_facts`'s model-ineligible re-parse) and are not capped; `collect_js_imports` is iterative
 because a 60,000-term TS file reached it uncapped. Other walkers on those paths are unaudited.
 Measured with the 512 figure (before the cap was raised): kubernetes (17,853 candidate files)
-skipped 1 generated file (`api.pb.go`), vscode (13,138) skipped 0; those runs were not repeated
+skipped 1 generated file (`api.pb.go`), vscode (13,138) skipped 0, django and cassandra skipped 0 (the last three re-measured by the reviewers); those runs were not repeated
 at 2,500, which can only skip fewer files.
 
 A `.rs` file is third-party input. `GrammarCache::parse` (`src/checker.rs`) enforces these for
