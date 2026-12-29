@@ -1178,47 +1178,24 @@ fn rust_checks() -> Vec<Check> {
 }
 
 /// Advisory public-API compatibility checks (docs/api-compat-check.md), one per language
-/// whose `api_compat::supports` decision is yes.
+/// that `api_compat::default_registered` admits (supported and not opt-in).
 fn api_compat_checks() -> Vec<Check> {
-    vec![
-        native_check(
-            "api-compat-go",
-            Severity::Advisory,
-            &["**/*.go", "!**/vendor/**", "!**/node_modules/**"],
-        ),
-        native_check(
-            "api-compat-rust",
-            Severity::Advisory,
-            &["**/*.rs", "!**/vendor/**", "!**/node_modules/**"],
-        ),
-        native_check(
-            "api-compat-python",
-            Severity::Advisory,
-            &["**/*.py", "!**/vendor/**", "!**/node_modules/**"],
-        ),
-        native_check(
-            "api-compat-javascript",
-            Severity::Advisory,
-            &[
-                "**/*.js",
-                "**/*.mjs",
-                "**/*.cjs",
-                "**/*.jsx",
-                "!**/vendor/**",
-                "!**/node_modules/**",
-            ],
-        ),
-        native_check(
-            "api-compat-typescript",
-            Severity::Advisory,
-            &["**/*.ts", "!**/vendor/**", "!**/node_modules/**"],
-        ),
-        native_check(
-            "api-compat-tsx",
-            Severity::Advisory,
-            &["**/*.tsx", "!**/vendor/**", "!**/node_modules/**"],
-        ),
-    ]
+    api_compat_checks_with(crate::api_compat::opt_in_languages())
+}
+
+fn api_compat_checks_with(opt_in: &[crate::checker::Language]) -> Vec<Check> {
+    crate::api_compat::CHECK_SPEC
+        .into_iter()
+        .filter(|(_, lang, _)| crate::api_compat::default_registered_with(*lang, opt_in))
+        .map(|(name, _, globs)| {
+            let scope: Vec<&str> = globs
+                .iter()
+                .copied()
+                .chain(["!**/vendor/**", "!**/node_modules/**"])
+                .collect();
+            native_check(name, Severity::Advisory, &scope)
+        })
+        .collect()
 }
 
 fn go_exception_checks() -> Vec<Check> {
@@ -2003,18 +1980,54 @@ mod tests {
     }
 
     #[test]
-    fn default_checks_register_api_compat_for_every_supported_language_as_advisory() {
+    fn default_checks_register_api_compat_for_every_default_registered_language_as_advisory() {
         let defaults = default_checks();
         for lang in crate::checker::Language::ALL {
             let name = format!("api-compat-{}", format!("{lang:?}").to_lowercase());
             let found = defaults.iter().find(|c| c.name == name);
             assert_eq!(
                 found.is_some(),
-                crate::api_compat::supports(*lang).is_ok(),
+                crate::api_compat::default_registered(*lang),
                 "{name}"
             );
             if let Some(check) = found {
                 assert_eq!(check.severity, Severity::Advisory, "{name}");
+            }
+        }
+    }
+
+    #[test]
+    fn api_compat_opt_in_language_is_dropped_from_defaults_and_only_it() {
+        use crate::api_compat::CHECK_SPEC;
+        for (dropped_name, dropped, _) in CHECK_SPEC {
+            let names: Vec<String> = api_compat_checks_with(&[dropped])
+                .into_iter()
+                .map(|c| c.name)
+                .collect();
+            assert!(!names.contains(&dropped_name.to_string()), "{dropped_name}");
+            let expected: Vec<&str> = CHECK_SPEC
+                .iter()
+                .filter(|(_, l, _)| *l != dropped && crate::api_compat::supports(*l).is_ok())
+                .map(|(n, _, _)| *n)
+                .collect();
+            assert_eq!(names, expected, "dropping {dropped:?}");
+        }
+    }
+
+    #[test]
+    fn api_compat_default_check_language_matches_its_registered_checker() {
+        for (name, lang, globs) in crate::api_compat::CHECK_SPEC {
+            let check = api_compat_checks_with(&[])
+                .into_iter()
+                .find(|c| c.name == name);
+            assert_eq!(
+                check.is_some(),
+                crate::api_compat::supports(lang).is_ok(),
+                "{name}"
+            );
+            if let Some(check) = check {
+                assert!(globs.iter().all(|g| check.scope.iter().any(|s| s == g)));
+                assert_eq!(check.checker.as_deref(), Some(name));
             }
         }
     }
