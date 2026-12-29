@@ -25,7 +25,6 @@ const SPEC: BulkFetchSpec = BulkFetchSpec {
 const FUNCTION_KINDS: &[&str] = &[
     "function_declaration",
     "function_expression",
-    "function",
     "arrow_function",
     "method_definition",
     "generator_function_declaration",
@@ -209,7 +208,7 @@ impl<'a> Scan<'a> {
         let callback = call.child_by_field_name("arguments")?.named_child(0)?;
         if !matches!(
             callback.kind(),
-            "arrow_function" | "function_expression" | "function"
+            "arrow_function" | "function_expression"
         ) {
             return None;
         }

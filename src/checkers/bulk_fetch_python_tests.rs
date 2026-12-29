@@ -90,3 +90,71 @@ fn bulk_fetch_python_skips_test_paths() {
     assert_eq!(at("src/a.py").len(), 1);
     assert!(at("tests/test_a.py").is_empty());
 }
+
+#[test]
+fn bulk_fetch_python_ignores_inequality_comparisons() {
+    let src = "def f(id):\n    for u in list_users():\n        if u.id != id:\n            return u\n";
+    assert!(run(src).is_empty());
+}
+
+#[test]
+fn bulk_fetch_python_needs_a_single_equality() {
+    let src = "def f(id, other):\n    for u in list_users():\n        if u.id == id == other:\n            return u\n";
+    assert!(run(src).is_empty());
+}
+
+#[test]
+fn bulk_fetch_python_matches_every_prefix_and_wrapper() {
+    for call in ["find_all_users()", "load_all_users()", "(list_users())"] {
+        let src = format!("def f(id):\n    for u in {call}:\n        if u.id == id:\n            return u\n");
+        assert_eq!(run(&src).len(), 1, "{src}");
+    }
+}
+
+#[test]
+fn bulk_fetch_python_conversion_and_listing_segments_are_not_fetches() {
+    for name in ["list_as_set", "list_from_file", "list_dirs"] {
+        let src = format!(
+            "def f(id):\n    for u in {name}():\n        if u.id == id:\n            return u\n"
+        );
+        assert!(run(&src).is_empty(), "{src}");
+    }
+}
+
+#[test]
+fn bulk_fetch_python_matches_subscripted_parameters_and_default_forms() {
+    for src in [
+        "def f(ids):\n    for u in list_users():\n        if u.id == ids[0]:\n            return u\n",
+        "def f(id='x'):\n    for u in list_users():\n        if u.id == id:\n            return u\n",
+        "def f(id: str = 'x'):\n    for u in list_users():\n        if u.id == id:\n            return u\n",
+    ] {
+        assert_eq!(run(src).len(), 1, "{src}");
+    }
+}
+
+#[test]
+fn bulk_fetch_python_ignores_cls_and_other_callees_named_like_next() {
+    for src in [
+        "class C:\n    @classmethod\n    def f(cls):\n        for u in list_users():\n            if u.owner == cls:\n                return u\n",
+        "def f(id):\n    xs = list_users()\n    return first((u for u in xs if u.id == id), None)\n",
+    ] {
+        assert!(run(src).is_empty(), "{src}");
+    }
+}
+
+#[test]
+fn bulk_fetch_python_does_not_scan_nested_scopes_with_the_outer_parameters() {
+    for src in [
+        "def f(id):\n    xs = list_users()\n    g = lambda: next((u for u in xs if u.id == id), None)\n    return g\n",
+        "def f(id):\n    xs = list_users()\n    class K:\n        v = next((u for u in xs if u.id == id), None)\n    return K\n",
+        "def f(id):\n    xs = list_users()\n    def g():\n        return next((u for u in xs if u.id == id), None)\n    return g\n",
+    ] {
+        assert!(run(src).is_empty(), "{src}");
+    }
+}
+
+#[test]
+fn bulk_fetch_python_needs_a_plain_loop_variable() {
+    let src = "def f(id):\n    for o.cur in list_users():\n        if o.cur.id == id:\n            return o\n";
+    assert!(run(src).is_empty());
+}

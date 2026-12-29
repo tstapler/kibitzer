@@ -123,3 +123,57 @@ fn bulk_fetch_js_ignores_inequality_comparisons() {
     let src = "function f(id) { const xs = listUsers(); return xs.find(u => u.id !== id); }";
     assert!(js(src).is_empty());
 }
+
+#[test]
+fn bulk_fetch_js_break_ends_the_scan_like_return() {
+    let src = "function f(r, id) { const xs = r.listUsers(); for (const u of xs) { if (u.id === id) break; } }";
+    assert_eq!(js(src).len(), 1);
+}
+
+#[test]
+fn bulk_fetch_js_sees_through_wrappers_and_every_prefix() {
+    let at = |call: &str| {
+        ts(&format!(
+            "function f(id) {{ return {call}.find(u => u.id === id); }}"
+        ))
+        .len()
+    };
+    assert_eq!(at("findAllUsers()"), 1);
+    assert_eq!(at("getAllUsers()"), 1);
+    assert_eq!(at("fetchAllUsers()"), 1);
+    assert_eq!(at("listUsers()!"), 1);
+    assert_eq!(at("(listUsers() satisfies U[])"), 1);
+    assert_eq!(at("(listUsers() as U[])"), 1);
+}
+
+#[test]
+fn bulk_fetch_js_matches_optional_chains_and_parameter_shapes() {
+    for src in [
+        "function f(id) { return listUsers().find(u => u?.id === id); }",
+        "function f(id) { return listUsers().find(u => u.id === id?.key); }",
+        "function f(id?: string) { return listUsers().find(u => u.id === id); }",
+        "function f(id = 'x') { return listUsers().find(u => u.id === id); }",
+        "function f(id: string = 'x') { return listUsers().find(u => u.id === id); }",
+    ] {
+        assert_eq!(ts(src).len(), 1, "{src}");
+    }
+}
+
+#[test]
+fn bulk_fetch_js_scans_every_function_form() {
+    for src in [
+        "class C { m(id) { return listUsers().find(u => u.id === id); } }",
+        "function* g(id) { return listUsers().find(u => u.id === id); }",
+        "const g = function* (id) { return listUsers().find(u => u.id === id); };",
+        "const h = function (id) { return listUsers().find(u => u.id === id); };",
+        "const h = function named(id) { return listUsers().find(u => u.id === id); };",
+    ] {
+        assert_eq!(js(src).len(), 1, "{src}");
+    }
+}
+
+#[test]
+fn bulk_fetch_js_covers_every_javascript_extension() {
+    let globs = BulkFetchLinearScanJavaScriptChecker.file_globs().to_vec();
+    assert_eq!(globs, ["**/*.js", "**/*.jsx", "**/*.mjs", "**/*.cjs"]);
+}
