@@ -237,7 +237,17 @@ pub static LANGUAGE_PARITY: &[FamilyRow] = &[
             gate("T4.1c"),
         ],
     ),
-    row("split-loop", [reg(&["split-loop-go"]), G, G, G, G, G]),
+    row(
+        "split-loop",
+        [
+            reg(&["split-loop-go"]),
+            G,
+            G,
+            reg_new(&["split-loop-python"]),
+            reg_new(&["split-loop-java"]),
+            reg_new(&["split-loop-kotlin"]),
+        ],
+    ),
     // `go-type-switch-density` is per-file, not a model check; `Reach` cannot mix kinds in one cell.
     row(
         "type-switch",
