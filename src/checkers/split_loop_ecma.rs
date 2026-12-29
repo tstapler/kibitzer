@@ -96,7 +96,6 @@ struct EcmaSplitLoop {
 /// Function-like and class nodes own their accumulators; the walker does not enter them.
 const SCOPE_KINDS: &[&str] = &[
     "function_expression",
-    "function",
     "function_declaration",
     "generator_function",
     "generator_function_declaration",
@@ -244,6 +243,24 @@ impl SplitLoopSpec for EcmaSplitLoop {
     }
 }
 
+/// `n + 1` / `n - 1` over the target itself: the `n = n + 1` spelling of a counter.
+fn is_counter_step(binary: Node, name: &str, src: &[u8]) -> bool {
+    let (Some(l), Some(r)) = (
+        binary.child_by_field_name("left"),
+        binary.child_by_field_name("right"),
+    ) else {
+        return false;
+    };
+    let op = binary
+        .child_by_field_name("operator")
+        .and_then(|o| o.utf8_text(src).ok())
+        .unwrap_or("");
+    matches!(op, "+" | "-")
+        && l.kind() == "identifier"
+        && l.utf8_text(src) == Ok(name)
+        && r.kind() == "number"
+}
+
 impl EcmaSplitLoop {
     /// `x` or `x[k]` (with `x` a plain identifier) → `(x, identifiers in the index key)`.
     fn accumulator_target(&self, target: Node, src: &[u8]) -> Option<(String, BTreeSet<String>)> {
@@ -325,7 +342,8 @@ impl EcmaSplitLoop {
         let name = left.utf8_text(src).unwrap_or("").to_string();
         let rhs = identifier_set(self, right, src);
         if right.kind() == "binary_expression" && rhs.contains(&name) {
-            commit_update(scan, guards, node, name, rhs, false);
+            let counter = is_counter_step(right, &name, src);
+            commit_update(scan, guards, node, name, rhs, counter);
         } else {
             scan.plain_assigns.entry(name).or_default().extend(rhs);
             scan.accounted.push((node.start_byte(), node.end_byte()));
@@ -551,6 +569,218 @@ mod tests {
         assert!(both(
             "const m = {}; const n = {};\nfor (let i = 0; i < 3; i++) { m[f()] += 1; n[h()] += 1; }"
         ));
+    }
+
+    const LOOP: &str = "for (const v of items) { ";
+
+    fn loop_with(vars: &str, body: &str) -> String {
+        format!("{vars}\n{LOOP}{body} }}")
+    }
+
+    #[test]
+    fn nested_scope_kinds_each_own_their_accumulators() {
+        for inner in [
+            "use(function () { b += h(); });",
+            "function g() { b += h(); }",
+            "use(function* () { b += h(); });",
+            "function* g() { b += h(); }",
+            "use({ m() { b += h(); } });",
+            "class C { f = (b += h()); }",
+            "class D { m() { b += h(); } }",
+            "use(class { f = (b += h()); });",
+            "use(() => { b += h(); });",
+        ] {
+            assert!(
+                !both(&loop_with(
+                    "let a = 0; let b = 0;",
+                    &format!("a += v; {inner}")
+                )),
+                "{inner}"
+            );
+        }
+        assert!(!both(&loop_with(
+            "let a = 0; let b = 0;",
+            "a += v; do { b += h(); } while (c());"
+        )));
+    }
+
+    #[test]
+    fn labelled_break_in_switch_exits_but_default_break_does_not() {
+        assert!(!both(
+            "let x = 0; let y = 0;\nouter: for (const v of items) { switch (g()) { case 1: x += v; break outer; } y += h(); }"
+        ));
+        assert!(both(&loop_with(
+            "let a = 0; let b = 0;",
+            "switch (g()) { default: break; } a += v; b += h();"
+        )));
+    }
+
+    #[test]
+    fn each_boolean_fold_is_skipped_and_its_reads_are_accounted() {
+        for op in ["&&=", "||=", "??="] {
+            let skipped = loop_with("let z = 0; let b = 0;", &format!("z {op} f(v); b += g();"));
+            assert!(!both(&skipped), "{op}");
+            let reads = loop_with(
+                "let x = 0; let y = 0; let z = 0;",
+                &format!("x += v; y += g(); z {op} y;"),
+            );
+            assert!(both(&reads), "{op}");
+        }
+    }
+
+    #[test]
+    fn shorthand_property_identifiers_are_reads_and_bindings() {
+        assert!(!both(&loop_with(
+            "let s = 0; let c = 0;",
+            "s += v; c += w(); log({ s });"
+        )));
+        assert!(!both(&loop_with(
+            "let s = 0; let c = 0;",
+            "const { t } = f(s); c += t; s += g();"
+        )));
+    }
+
+    #[test]
+    fn each_for_header_part_steers_the_body() {
+        for header in [
+            "for (let i = 0; cond(); step())",
+            "for (init(); i < n; step())",
+            "for (init(); cond(); i++)",
+        ] {
+            let src = format!("let a = 0; let b = 0;\n{header} {{ a += xs[i]; b += ys[i]; }}");
+            assert!(!both(&src), "{header}");
+        }
+    }
+
+    #[test]
+    fn plain_assignment_accumulates_only_as_self_referencing_binary() {
+        assert!(!both(&loop_with(
+            "let a = 0; let b = 0;",
+            "a = f(a); b = g(b);"
+        )));
+        assert!(!both(&loop_with(
+            "let a = 0; let b = 0;",
+            "a = p() + 1; b = q() + 1;"
+        )));
+        assert!(!both(&loop_with(
+            "let s = 0; let c = 0; let t = 0;",
+            "t = s * 2; c += t; s += g();"
+        )));
+        assert!(both(&loop_with(
+            "let a = 0; let b = 0; let c = 0;",
+            "a += v; b += g(); c = b * 2;"
+        )));
+        assert!(!both(&loop_with(
+            "const xs = []; const ys = [];",
+            "xs.push(f(v)); ys.push(g()); xs.length = 0;"
+        )));
+    }
+
+    #[test]
+    fn self_increment_spelled_out_is_a_counter_but_other_steps_are_not() {
+        for step in ["n = n + 1", "n = n - 1"] {
+            assert!(
+                !both(&loop_with(
+                    "let a = 0; let n = 0;",
+                    &format!("a += g(v); {step};")
+                )),
+                "{step}"
+            );
+        }
+        assert!(both(&loop_with(
+            "let a = 0; let n = 0;",
+            "a += g(v); n = n + h();"
+        )));
+        assert!(both(&loop_with(
+            "let a = 0; let n = 0;",
+            "a += g(v); n = n * 2;"
+        )));
+        assert!(both(&loop_with(
+            "let a = 0; let n = 0;",
+            "a += g(v); n = f(n) + 1;"
+        )));
+    }
+
+    #[test]
+    fn switch_default_is_an_exclusive_arm() {
+        assert!(!both(&loop_with(
+            "let x = 0; let y = 0;",
+            "switch (c()) { case 1: x += f(); break; default: y += h(); }"
+        )));
+    }
+
+    #[test]
+    fn guards_feed_dependencies() {
+        assert!(!both(&loop_with(
+            "let x = 0; let y = 0;",
+            "if (v > 0) { x += f(); } y += g(v);"
+        )));
+        assert!(!both(&loop_with(
+            "let x = 0; let y = 0;",
+            "switch (v) { case 1: x += f(); break; } y += g(v);"
+        )));
+        assert!(!both(&loop_with(
+            "let x = 0; let y = 0;",
+            "switch (c()) { case v: x += f(); break; } y += g(v);"
+        )));
+    }
+
+    #[test]
+    fn increments_and_local_declarations_are_accounted() {
+        assert!(both(&loop_with(
+            "let a = 0; let b = 0;",
+            "a += g(); b += h(); a++;"
+        )));
+        assert!(both(&loop_with(
+            "let a = 0; let b = 0;",
+            "a += v; b += g(); const t = b * 2;"
+        )));
+        assert!(!both(&loop_with(
+            "let s = 0; let c = 0;",
+            "const t = s * 2; c += t; s += g();"
+        )));
+    }
+
+    #[test]
+    fn subscript_and_push_targets_need_plain_identifier_objects() {
+        assert!(!both(&loop_with(
+            "const o = {};",
+            "o.m[f()] += 1; o.n[h()] += 1;"
+        )));
+        assert!(!both(&loop_with(
+            "const m = {}; const n = {};",
+            "m[v] += f(); n[v] += g();"
+        )));
+        assert!(!both(&loop_with(
+            "",
+            "this.xs.push(f()); this.ys.push(h());"
+        )));
+    }
+
+    #[test]
+    fn very_deep_trees_are_skipped() {
+        let deep = format!("{}h(){}", "(".repeat(300), ")".repeat(300));
+        assert!(!both(&loop_with(
+            "let a = 0; let b = 0;",
+            &format!("a += g(); b += {deep};")
+        )));
+    }
+
+    #[test]
+    fn file_globs_and_languages_are_exact() {
+        assert_eq!(SplitLoopTypeScriptChecker.file_globs(), ["**/*.ts"]);
+        assert_eq!(
+            SplitLoopTypeScriptChecker.language(),
+            Some(Language::TypeScript)
+        );
+        assert_eq!(
+            SplitLoopJavaScriptChecker.file_globs(),
+            ["**/*.js", "**/*.jsx", "**/*.mjs", "**/*.cjs"]
+        );
+        assert_eq!(
+            SplitLoopJavaScriptChecker.language(),
+            Some(Language::JavaScript)
+        );
     }
 
     #[test]
