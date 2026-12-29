@@ -248,8 +248,8 @@ pub static LANGUAGE_PARITY: &[FamilyRow] = &[
             G,
             G,
             reg_new(&["split-loop-python"]),
-            G,
-            G,
+            reg_new(&["split-loop-java"]),
+            reg_new(&["split-loop-kotlin"]),
         ],
     ),
     // `go-type-switch-density` is per-file, not a model check; `Reach` cannot mix kinds in one cell.

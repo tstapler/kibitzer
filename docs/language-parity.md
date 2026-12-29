@@ -28,7 +28,7 @@ Codes: `D` default on, `O` registered but off by default, `G` a port that is not
 | 16 | `primitive-obsession` | D | G | N | E | G | G |
 | 17 | `bulk-fetch-linear-scan` | D | O | O | O | G | G |
 | 18 | `table-driven-test` | D | E | E | E | E | E |
-| 19 | `split-loop` | O | G | G | O | G | G |
+| 19 | `split-loop` | O | G | G | O | O | O |
 | 20 | `type-switch` | D | E | E | E | E | E |
 | 21 | `introduce-special-case` | D | E | E | E | E | E |
 | 22 | `encapsulate-collection` | D | E | E | E | E | E |
@@ -55,7 +55,7 @@ Codes: `D` default on, `O` registered but off by default, `G` a port that is not
 | 43 | `unreferenced-private-symbol` | O | O | O | G | G | G |
 | 44 | `structural` | O | O | O | O | O | O |
 
-Totals over 44 families and 264 cells: D 70, O 43, G 104, E 28, N 19.
+Totals over 44 families and 264 cells: D 70, O 45, G 102, E 28, N 19.
 
 ## Registered names
 
@@ -79,7 +79,7 @@ Totals over 44 families and 264 cells: D 70, O 43, G 104, E 28, N 19.
 | `primitive-obsession` | Go: `primitive-obsession` |
 | `bulk-fetch-linear-scan` | Go: `go-bulk-fetch-linear-scan`; TypeScript: `bulk-fetch-linear-scan-typescript`; JavaScript: `bulk-fetch-linear-scan-javascript`; Python: `bulk-fetch-linear-scan-python` |
 | `table-driven-test` | Go: `go-table-driven-test-candidate` |
-| `split-loop` | Go: `split-loop-go`; Python: `split-loop-python` |
+| `split-loop` | Go: `split-loop-go`; Python: `split-loop-python`; Java: `split-loop-java`; Kotlin: `split-loop-kotlin` |
 | `type-switch` | Go: `go-type-switch-density`, `go-type-switch-clustering` |
 | `introduce-special-case` | Go: `introduce-special-case` |
 | `encapsulate-collection` | Go: `go-encapsulate-collection` |
@@ -155,8 +155,6 @@ Totals over 44 families and 264 cells: D 70, O 43, G 104, E 28, N 19.
 | `table-driven-test` | Kotlin | Evidence gate: T4.1c |
 | `split-loop` | TypeScript | Planned: #298 |
 | `split-loop` | JavaScript | Planned: #298 |
-| `split-loop` | Java | Planned: #298 |
-| `split-loop` | Kotlin | Planned: #298 |
 | `type-switch` | TypeScript | Evidence gate: T4.1d |
 | `type-switch` | JavaScript | Evidence gate: T4.1d |
 | `type-switch` | Python | Evidence gate: T4.1d |

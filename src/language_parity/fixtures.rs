@@ -42,6 +42,8 @@ pub(super) static LANG_FIXTURES: &[(&str, Column, Fixture)] = &[
     ),
     ("bulk-fetch-linear-scan", Column::Python, bulk_fetch_python),
     ("split-loop", Column::Python, split_loop_python),
+    ("split-loop", Column::Java, split_loop_java),
+    ("split-loop", Column::Kotlin, split_loop_kotlin),
 ];
 
 fn run(
@@ -143,6 +145,16 @@ fn bulk_fetch_python() -> usize {
 fn split_loop_python() -> usize {
     let src = "def f():\n    a = 0\n    b = []\n    for _ in range(3):\n        a += g()\n        b.append(h())\n";
     run("split-loop-python", check_python_source, src)
+}
+
+fn split_loop_java() -> usize {
+    let src = "class A { void f() {\n  int a = 0;\n  long b = 0;\n  for (int i = 0; i < 3; i++) {\n    a += g();\n    b += h();\n  }\n} }\n";
+    run("split-loop-java", check_java_source, src)
+}
+
+fn split_loop_kotlin() -> usize {
+    let src = "fun f() {\n  var a = 0\n  var b = 0L\n  while (more()) {\n    a += g()\n    b += h()\n  }\n}\n";
+    run("split-loop-kotlin", check_kotlin_source, src)
 }
 
 fn sentinel_kotlin() -> usize {

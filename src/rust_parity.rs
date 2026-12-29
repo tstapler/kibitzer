@@ -417,6 +417,14 @@ pub static NON_DEFAULT_PARITY: &[ParityRow] = &[
         "Applies to Go files only; Rust files use `split-loop-rust`.",
     ),
     other_language(
+        "split-loop-java",
+        "Applies to Java files only; Rust files use `split-loop-rust`.",
+    ),
+    other_language(
+        "split-loop-kotlin",
+        "Applies to Kotlin files only; Rust files use `split-loop-rust`.",
+    ),
+    other_language(
         "split-loop-python",
         "Applies to Python files only; Rust files use `split-loop-rust`.",
     ),

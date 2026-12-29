@@ -1,0 +1,3 @@
+# T1.1e: two new opt-in split-loop checkers; no existing check changes
+split-loop-java  # new opt-in name
+split-loop-kotlin  # new opt-in name
