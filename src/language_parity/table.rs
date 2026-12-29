@@ -82,6 +82,7 @@ const MIDDLE_MAN: &[Cap] = &[Cap::CallGraph];
 pub static TSX_GAPS: &[&str] = &[
     "sentinel-return",
     "test-no-assertion",
+    "file-complexity",
     "primitive-obsession",
 ];
 
@@ -206,7 +207,14 @@ pub static LANGUAGE_PARITY: &[FamilyRow] = &[
     ),
     row(
         "file-complexity",
-        [reg(&["file-complexity"]), G, G, G, G, G],
+        [
+            reg(&["file-complexity"]),
+            reg_new(&["file-complexity-typescript"]),
+            reg_new(&["file-complexity-javascript"]),
+            reg_new(&["file-complexity-python"]),
+            reg_new(&["file-complexity-java"]),
+            reg_new(&["file-complexity-kotlin"]),
+        ],
     ),
     row(
         "primitive-obsession",
@@ -234,7 +242,17 @@ pub static LANGUAGE_PARITY: &[FamilyRow] = &[
             gate("T4.1c"),
         ],
     ),
-    row("split-loop", [reg(&["split-loop-go"]), G, G, G, G, G]),
+    row(
+        "split-loop",
+        [
+            reg(&["split-loop-go"]),
+            G,
+            G,
+            reg_new(&["split-loop-python"]),
+            reg_new(&["split-loop-java"]),
+            reg_new(&["split-loop-kotlin"]),
+        ],
+    ),
     // `go-type-switch-density` is per-file, not a model check; `Reach` cannot mix kinds in one cell.
     row(
         "type-switch",

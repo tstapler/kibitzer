@@ -417,6 +417,18 @@ pub static NON_DEFAULT_PARITY: &[ParityRow] = &[
         "Applies to Go files only; Rust files use `split-loop-rust`.",
     ),
     other_language(
+        "split-loop-java",
+        "Applies to Java files only; Rust files use `split-loop-rust`.",
+    ),
+    other_language(
+        "split-loop-kotlin",
+        "Applies to Kotlin files only; Rust files use `split-loop-rust`.",
+    ),
+    other_language(
+        "split-loop-python",
+        "Applies to Python files only; Rust files use `split-loop-rust`.",
+    ),
+    other_language(
         "test-no-assertion-go",
         "Applies to Go files only; Rust files use `test-no-assertion-rust`.",
     ),
@@ -439,6 +451,26 @@ pub static NON_DEFAULT_PARITY: &[ParityRow] = &[
     other_language(
         "test-no-assertion-kotlin",
         "Applies to Kotlin files only; Rust files use `test-no-assertion-rust`.",
+    ),
+    other_language(
+        "file-complexity-typescript",
+        "Applies to TypeScript files only; Rust files use `file-complexity-rust`.",
+    ),
+    other_language(
+        "file-complexity-javascript",
+        "Applies to JavaScript files only; Rust files use `file-complexity-rust`.",
+    ),
+    other_language(
+        "file-complexity-python",
+        "Applies to Python files only; Rust files use `file-complexity-rust`.",
+    ),
+    other_language(
+        "file-complexity-java",
+        "Applies to Java files only; Rust files use `file-complexity-rust`.",
+    ),
+    other_language(
+        "file-complexity-kotlin",
+        "Applies to Kotlin files only; Rust files use `file-complexity-rust`.",
     ),
     other_language(
         "sentinel-return-typescript",
