@@ -11,7 +11,7 @@ Codes: `D` default on, `O` registered but off by default, `G` a port that is not
 | # | Family | Go | TypeScript | JavaScript | Python | Java | Kotlin |
 |---|---|---|---|---|---|---|---|
 | 1 | `syntax-rules` | D | D | D | D | D | D |
-| 2 | `syntax-rules-conditional` | D | G | G | G | G | G |
+| 2 | `syntax-rules-conditional` | D | D | D | D | D | D |
 | 3 | `comment-quality` | D | D | D | D | D | D |
 | 4 | `file-size` | D | D | D | D | D | D |
 | 5 | `duplicate-code` | D | D | D | D | D | D |
@@ -55,14 +55,14 @@ Codes: `D` default on, `O` registered but off by default, `G` a port that is not
 | 43 | `unreferenced-private-symbol` | O | O | O | G | G | G |
 | 44 | `structural` | O | O | O | O | O | O |
 
-Totals over 44 families and 264 cells: D 70, O 39, G 108, E 28, N 19.
+Totals over 44 families and 264 cells: D 75, O 39, G 103, E 28, N 19.
 
 ## Registered names
 
 | Family | Names by language |
 |---|---|
 | `syntax-rules` | Go: `syntax-rules-go`; TypeScript: `syntax-rules-typescript`, `syntax-rules-tsx`; JavaScript: `syntax-rules-javascript`; Python: `syntax-rules-python`; Java: `syntax-rules-java`; Kotlin: `syntax-rules-kotlin` |
-| `syntax-rules-conditional` | Go: `syntax-rules-go` |
+| `syntax-rules-conditional` | Go: `syntax-rules-go`; TypeScript: `syntax-rules-typescript`, `syntax-rules-tsx`; JavaScript: `syntax-rules-javascript`; Python: `syntax-rules-python`; Java: `syntax-rules-java`; Kotlin: `syntax-rules-kotlin` |
 | `comment-quality` | Go: `comment-quality-go`; TypeScript: `comment-quality-typescript`, `comment-quality-tsx`; JavaScript: `comment-quality-javascript`; Python: `comment-quality-python`; Java: `comment-quality-java`; Kotlin: `comment-quality-kotlin` |
 | `file-size` | Go: `go-file-size`; TypeScript: `typescript-file-size`, `tsx-file-size`; JavaScript: `javascript-file-size`; Python: `python-file-size`; Java: `java-file-size`; Kotlin: `kotlin-file-size` |
 | `duplicate-code` | Go: `duplicate-code`, `duplicate-code-cross-file`; TypeScript: `duplicate-code`, `duplicate-code-cross-file`; JavaScript: `duplicate-code`, `duplicate-code-cross-file`; Python: `duplicate-code`, `duplicate-code-cross-file`; Java: `duplicate-code`, `duplicate-code-cross-file`; Kotlin: `duplicate-code`, `duplicate-code-cross-file` |
@@ -110,11 +110,6 @@ Totals over 44 families and 264 cells: D 70, O 39, G 108, E 28, N 19.
 
 | Family | Language | Status |
 |---|---|---|
-| `syntax-rules-conditional` | TypeScript | Planned: #298 |
-| `syntax-rules-conditional` | JavaScript | Planned: #298 |
-| `syntax-rules-conditional` | Python | Planned: #298 |
-| `syntax-rules-conditional` | Java | Planned: #298 |
-| `syntax-rules-conditional` | Kotlin | Planned: #298 |
 | `api-compat` | Java | Planned: #298 |
 | `api-compat` | Kotlin | Planned: #298 |
 | `sentinel-return` | Go | Not applicable: Go returns an error value and has no catch block, so there is no sentinel return inside one. |

@@ -8,37 +8,66 @@ use crate::tree_walk::{ancestor_where, any_descendant};
 /// Fewest consecutive same-value `if`-returns that count as a consolidatable run.
 const CONSOLIDATE_CONDITIONAL_MIN_RUN: usize = 2;
 
-/// Node kinds the `remove-control-flag` analysis reads. Declaration shapes
-/// (`short_var_declaration`, `var_spec`) and loop-condition lookup stay Go code until a
-/// second language needs them (ADR-001 rule of three).
+mod specs;
+pub(super) use specs::spec_for;
+
+/// The parts of an `if` the `consolidate-conditional` run detection reads: its condition and
+/// then-branch, `None` when it has an `else` branch or an init statement.
+pub(super) type IfParts<'t> = (Node<'t>, Node<'t>);
+
+/// Per-language node kinds and shape adapters for the two conditional smells. Declaration
+/// shapes, member-name positions and `if` layouts differ per grammar, so those are plain
+/// functions (ADR-001 point 6); everything else is data.
 pub(super) struct ConditionalSmellsSpec {
     pub identifier_kind: &'static str,
     pub bool_literal_kinds: &'static [&'static str],
-    pub closure_kind: &'static str,
-    pub loop_kind: &'static str,
+    /// Kotlin parses `true`/`false` and `break`/`continue` as plain identifiers; when non-empty
+    /// a literal must also have one of these texts.
+    pub bool_literal_texts: &'static [&'static str],
+    pub closure_kinds: &'static [&'static str],
+    pub loop_kinds: &'static [&'static str],
     pub assignment_kind: &'static str,
-    pub target_list_kind: &'static str,
+    /// Go wraps assignment targets in an `expression_list`; other grammars assign to the identifier.
+    pub target_list_kind: Option<&'static str>,
+    /// The statement node wrapping an assignment (`expression_statement`), if the grammar has one.
+    pub expression_statement_kind: Option<&'static str>,
     pub statement_list_kinds: &'static [&'static str],
     pub iteration_exit_kinds: &'static [&'static str],
+    pub iteration_exit_texts: &'static [&'static str],
     pub nested_breakable_kinds: &'static [&'static str],
+    /// Python has no declaration syntax: the first bool assignment of a name declares it.
+    pub first_assignment_declares: bool,
+    pub bool_decl: for<'t> fn(Node<'t>, &ConditionalSmellsSpec, &[u8]) -> Option<Node<'t>>,
+    pub loop_condition: fn(Node) -> Option<Node>,
+    /// True for an identifier that names a member (`obj.done`), not the local of that name.
+    pub is_member_name: fn(Node) -> bool,
+    pub if_parts: fn(Node) -> Option<IfParts>,
 }
 
 pub(super) const GO_SPEC: ConditionalSmellsSpec = ConditionalSmellsSpec {
     identifier_kind: "identifier",
     bool_literal_kinds: &["true", "false"],
-    closure_kind: "func_literal",
-    // Go has one loop node, so `loop_kind` and the loop entry of `nested_breakable_kinds` agree.
-    loop_kind: "for_statement",
+    bool_literal_texts: &[],
+    closure_kinds: &["func_literal"],
+    // Go has one loop node, so `loop_kinds` and the loop entry of `nested_breakable_kinds` agree.
+    loop_kinds: &["for_statement"],
     assignment_kind: "assignment_statement",
-    target_list_kind: "expression_list",
+    target_list_kind: Some("expression_list"),
+    expression_statement_kind: None,
     statement_list_kinds: &["block", "statement_list"],
     iteration_exit_kinds: &["break_statement", "continue_statement"],
+    iteration_exit_texts: &[],
     nested_breakable_kinds: &[
         "expression_switch_statement",
         "type_switch_statement",
         "select_statement",
         "for_statement",
     ],
+    first_assignment_declares: false,
+    bool_decl: go_bool_decl,
+    loop_condition: go_loop_condition,
+    is_member_name: never_member_name,
+    if_parts: field_if_parts_with_init_check,
 };
 
 pub(super) fn walk_conditional_smells(
@@ -50,10 +79,10 @@ pub(super) fn walk_conditional_smells(
     findings: &mut Vec<Finding>,
 ) {
     if cfg.function_kinds.contains(&node.kind()) {
-        check_control_flags(node, spec, src, findings);
+        check_control_flags(node, cfg, spec, src, findings);
     }
     if node.kind() == cfg.block_kind && !(cfg.precision_exemptions && in_test_code) {
-        check_block_for_duplicate_returns(node, cfg, src, findings);
+        check_block_for_duplicate_returns(node, cfg, spec, src, findings);
     }
     let mut cursor = node.walk();
     for child in node.children(&mut cursor) {
@@ -65,15 +94,19 @@ pub(super) fn walk_conditional_smells(
 
 fn check_control_flags(
     decl: Node,
+    cfg: &LangRuleConfig,
     spec: &ConditionalSmellsSpec,
     src: &[u8],
     findings: &mut Vec<Finding>,
 ) {
-    let Some(body) = decl.child_by_field_name("body") else {
+    let Some(body) = (cfg.body_finder)(decl) else {
         return;
     };
     let mut decls = Vec::new();
-    collect_bool_decls(body, spec, src, &mut decls);
+    collect_bool_decls(body, cfg, spec, src, decl, &mut decls);
+    if spec.first_assignment_declares {
+        keep_first_per_name(&mut decls);
+    }
     if decls.is_empty() {
         return;
     }
@@ -100,35 +133,43 @@ fn check_control_flags(
     }
 }
 
-/// Every single-name bool local in `node`'s subtree: `x := true|false`, `var x bool`,
-/// `var x = true|false`. Yields the declared name's identifier node.
+/// Every single-name bool local in `node`'s subtree, as the language's `bool_decl` shape
+/// defines it. Yields the declared name's identifier node. A nested function's locals are
+/// that function's own to report, so they are skipped here.
 fn collect_bool_decls<'t>(
     node: Node<'t>,
+    cfg: &LangRuleConfig,
     spec: &ConditionalSmellsSpec,
     src: &[u8],
+    owner: Node<'t>,
     out: &mut Vec<(String, Node<'t>)>,
 ) {
-    if let Some(ident) = bool_decl_ident(node, spec, src)
+    if let Some(ident) = (spec.bool_decl)(node, spec, src)
         && let Ok(name) = ident.utf8_text(src)
+        && ancestor_where(ident, |n| cfg.function_kinds.contains(&n.kind()))
+            .is_none_or(|f| f.id() == owner.id())
     {
         out.push((name.to_string(), ident));
     }
     let mut cursor = node.walk();
     for child in node.children(&mut cursor) {
-        collect_bool_decls(child, spec, src, out);
+        collect_bool_decls(child, cfg, spec, src, owner, out);
     }
 }
 
-fn bool_decl_ident<'t>(
-    node: Node<'t>,
-    spec: &ConditionalSmellsSpec,
-    src: &[u8],
-) -> Option<Node<'t>> {
+fn keep_first_per_name(decls: &mut Vec<(String, Node)>) {
+    let mut seen = std::collections::HashSet::new();
+    decls.sort_by_key(|(_, n)| n.start_byte());
+    decls.retain(|(name, _)| seen.insert(name.clone()));
+}
+
+fn go_bool_decl<'t>(node: Node<'t>, spec: &ConditionalSmellsSpec, src: &[u8]) -> Option<Node<'t>> {
     match node.kind() {
         "short_var_declaration" => {
             let ident = sole_named_child(node.child_by_field_name("left")?)?;
             let value = sole_named_child(node.child_by_field_name("right")?)?;
-            (ident.kind() == spec.identifier_kind && is_bool_literal(value, spec)).then_some(ident)
+            (ident.kind() == spec.identifier_kind && is_bool_literal(value, spec, src))
+                .then_some(ident)
         }
         "var_spec" => {
             if node
@@ -145,7 +186,7 @@ fn bool_decl_ident<'t>(
             let literal_init = node
                 .child_by_field_name("value")
                 .and_then(sole_named_child)
-                .is_some_and(|v| is_bool_literal(v, spec));
+                .is_some_and(|v| is_bool_literal(v, spec, src));
             let untyped_or_bool = node.child_by_field_name("type").is_none() || typed_bool;
             (untyped_or_bool && (typed_bool || literal_init)).then_some(ident)
         }
@@ -159,8 +200,12 @@ fn sole_named_child(list: Node) -> Option<Node> {
         .flatten()
 }
 
-fn is_bool_literal(node: Node, spec: &ConditionalSmellsSpec) -> bool {
+fn is_bool_literal(node: Node, spec: &ConditionalSmellsSpec, src: &[u8]) -> bool {
     spec.bool_literal_kinds.contains(&node.kind())
+        && (spec.bool_literal_texts.is_empty()
+            || node
+                .utf8_text(src)
+                .is_ok_and(|t| spec.bool_literal_texts.contains(&t)))
 }
 
 /// True when every write to `name` is a `= true|false` inside one loop and every read is
@@ -189,7 +234,7 @@ fn is_loop_exit_flag(
 
     let (writes, reads): (Vec<Node>, Vec<Node>) = occurrences
         .into_iter()
-        .partition(|o| is_bool_literal_write(*o, spec));
+        .partition(|o| is_bool_literal_write(*o, spec, src));
     if writes.is_empty() || reads.is_empty() {
         return false;
     }
@@ -203,7 +248,7 @@ fn is_loop_exit_flag(
     // `again = true`) is a repeat-until-stable idiom, not an early exit.
     let single_value = writes
         .iter()
-        .filter_map(|w| literal_written(*w, src))
+        .filter_map(|w| literal_written(*w, spec, src))
         .collect::<std::collections::HashSet<_>>()
         .len()
         == 1;
@@ -213,30 +258,61 @@ fn is_loop_exit_flag(
                 && writes.iter().all(|w| {
                     contains(*l, *w)
                         && !inside_nested_breakable(*w, *l, spec)
-                        && exits_iteration_after(*w, *l, spec)
+                        && exits_iteration_after(*w, *l, spec, src)
                 })
         })
 }
 
-fn literal_written<'a>(ident: Node, src: &'a [u8]) -> Option<&'a str> {
-    let assign = ident.parent()?.parent()?;
-    assign
+/// The assignment node when `ident` is the sole target of one.
+fn assignment_of<'t>(ident: Node<'t>, spec: &ConditionalSmellsSpec) -> Option<Node<'t>> {
+    let mut target = ident.parent()?;
+    if let Some(list_kind) = spec.target_list_kind {
+        if target.kind() != list_kind || target.named_child_count() != 1 {
+            return None;
+        }
+        target = target.parent()?;
+        if target.child_by_field_name("left").map(|l| l.id()) != ident.parent().map(|p| p.id()) {
+            return None;
+        }
+    } else if target.child_by_field_name("left").map(|l| l.id()) != Some(ident.id()) {
+        return None;
+    }
+    (target.kind() == spec.assignment_kind).then_some(target)
+}
+
+fn literal_written<'a>(
+    ident: Node,
+    spec: &ConditionalSmellsSpec,
+    src: &'a [u8],
+) -> Option<&'a str> {
+    assignment_of(ident, spec)?
         .child_by_field_name("right")
-        .and_then(sole_named_child)?
+        .and_then(|r| match spec.target_list_kind {
+            Some(_) => sole_named_child(r),
+            None => Some(r),
+        })?
         .utf8_text(src)
         .ok()
 }
 
 /// True when nothing runs after the flag write in its iteration except a `break`/`continue`
 /// — otherwise a direct `break` would skip code the flag version still executes.
-fn exits_iteration_after(write_ident: Node, loop_node: Node, spec: &ConditionalSmellsSpec) -> bool {
-    let Some(mut cur) = write_ident
-        .parent()
-        .and_then(|p| p.parent())
-        .filter(|a| a.kind() == spec.assignment_kind)
-    else {
+fn exits_iteration_after(
+    write_ident: Node,
+    loop_node: Node,
+    spec: &ConditionalSmellsSpec,
+    src: &[u8],
+) -> bool {
+    let Some(assign) = assignment_of(write_ident, spec) else {
         return false;
     };
+    let mut cur = assign;
+    if let Some(stmt) = assign
+        .parent()
+        .filter(|p| Some(p.kind()) == spec.expression_statement_kind)
+    {
+        cur = stmt;
+    }
     let mut first = true;
     while cur.id() != loop_node.id() {
         let Some(parent) = cur.parent() else {
@@ -253,6 +329,10 @@ fn exits_iteration_after(write_ident: Node, loop_node: Node, spec: &ConditionalS
             }
             let only_exit = later.len() == 1
                 && spec.iteration_exit_kinds.contains(&later[0].kind())
+                && (spec.iteration_exit_texts.is_empty()
+                    || later[0]
+                        .utf8_text(src)
+                        .is_ok_and(|t| spec.iteration_exit_texts.contains(&t)))
                 && later[0].named_child_count() == 0; // a labeled break/continue targets another loop
             if !(later.is_empty() || (first && only_exit)) {
                 return false;
@@ -285,6 +365,7 @@ fn collect_identifier_occurrences<'t, 'n>(
     out: &mut HashMap<&'n str, Vec<Node<'t>>>,
 ) {
     if node.kind() == spec.identifier_kind
+        && !(spec.is_member_name)(node)
         && let Ok(text) = node.utf8_text(src)
         && let Some((&name, _)) = wanted.get_key_value(text)
     {
@@ -297,26 +378,29 @@ fn collect_identifier_occurrences<'t, 'n>(
 }
 
 fn enclosing_closure(node: Node, spec: &ConditionalSmellsSpec) -> Option<usize> {
-    ancestor_where(node, |n| n.kind() == spec.closure_kind).map(|n| n.id())
+    ancestor_where(node, |n| spec.closure_kinds.contains(&n.kind())).map(|n| n.id())
 }
 
-/// `x = true` / `x = false` as a whole assignment statement (single target, single value).
-fn is_bool_literal_write(ident: Node, spec: &ConditionalSmellsSpec) -> bool {
-    let Some(left) = ident.parent().filter(|p| p.kind() == spec.target_list_kind) else {
+/// `x = true` / `x = false` as a whole assignment (single target, single value, plain `=`).
+fn is_bool_literal_write(ident: Node, spec: &ConditionalSmellsSpec, src: &[u8]) -> bool {
+    let Some(assign) = assignment_of(ident, spec) else {
         return false;
     };
-    let Some(assign) = left.parent().filter(|p| p.kind() == spec.assignment_kind) else {
+    let Some(right) = assign.child_by_field_name("right") else {
         return false;
     };
-    left.named_child_count() == 1
-        && assign.child_by_field_name("left") == Some(left)
-        && assign
-            .child_by_field_name("operator")
-            .is_some_and(|op| op.kind() == "=")
-        && assign
-            .child_by_field_name("right")
-            .and_then(sole_named_child)
-            .is_some_and(|v| is_bool_literal(v, spec))
+    let value = if spec.target_list_kind.is_some() {
+        sole_named_child(right)
+    } else {
+        Some(right)
+    };
+    let left_end = assign
+        .child_by_field_name("left")
+        .map_or(0, |l| l.end_byte());
+    let plain_equals = src
+        .get(left_end..right.start_byte())
+        .is_some_and(|between| between.trim_ascii() == b"=");
+    plain_equals && value.is_some_and(|v| is_bool_literal(v, spec, src))
 }
 
 fn enclosing_loops_with_condition_containing<'t>(
@@ -326,7 +410,8 @@ fn enclosing_loops_with_condition_containing<'t>(
     let mut loops = Vec::new();
     let mut cur = node.parent();
     while let Some(n) = cur {
-        if n.kind() == spec.loop_kind && loop_condition(n).is_some_and(|cond| contains(cond, node))
+        if spec.loop_kinds.contains(&n.kind())
+            && (spec.loop_condition)(n).is_some_and(|cond| contains(cond, node))
         {
             loops.push(n);
         }
@@ -337,7 +422,7 @@ fn enclosing_loops_with_condition_containing<'t>(
 
 /// A `for` loop's condition: `for cond {` carries it as a bare child, `for i; cond; post {`
 /// under `for_clause`'s `condition` field. Range loops have none.
-fn loop_condition(for_stmt: Node) -> Option<Node> {
+fn go_loop_condition(for_stmt: Node) -> Option<Node> {
     let body_id = for_stmt.child_by_field_name("body").map(|b| b.id());
     let mut cursor = for_stmt.walk();
     for child in for_stmt.named_children(&mut cursor) {
@@ -352,8 +437,12 @@ fn loop_condition(for_stmt: Node) -> Option<Node> {
     None
 }
 
+fn never_member_name(_: Node) -> bool {
+    false
+}
+
 fn is_comment(node: Node) -> bool {
-    node.kind() == "comment"
+    node.kind().contains("comment")
 }
 
 fn contains(outer: Node, inner: Node) -> bool {
@@ -365,6 +454,7 @@ fn contains(outer: Node, inner: Node) -> bool {
 fn check_block_for_duplicate_returns(
     block: Node,
     cfg: &LangRuleConfig,
+    spec: &ConditionalSmellsSpec,
     src: &[u8],
     findings: &mut Vec<Finding>,
 ) {
@@ -379,7 +469,7 @@ fn check_block_for_duplicate_returns(
             after_comment = true;
             continue;
         }
-        let candidate = single_return_if(stmt, cfg, src).filter(|_| !after_comment);
+        let candidate = single_return_if(stmt, cfg, spec, src).filter(|_| !after_comment);
         after_comment = false;
         match candidate {
             Some((value, guard)) if run.last().is_some_and(|e| e.value == value) => {
@@ -439,22 +529,32 @@ fn flush_run(
 /// and no init statement, else `None`. Also `None` (breaking any run) when the condition
 /// is commented (see `has_comment`), calls a function (merging reorders side effects) or shares an identifier with the
 /// returned value (the `if err != nil { return err }` guard-clause idiom).
-fn single_return_if(stmt: Node, cfg: &LangRuleConfig, src: &[u8]) -> Option<(String, bool)> {
-    if stmt.kind() != cfg.if_kind
-        || stmt.child_by_field_name("alternative").is_some()
-        || stmt.child_by_field_name("initializer").is_some()
-    {
+fn single_return_if(
+    stmt: Node,
+    cfg: &LangRuleConfig,
+    spec: &ConditionalSmellsSpec,
+    src: &[u8],
+) -> Option<(String, bool)> {
+    if stmt.kind() != cfg.if_kind {
         return None;
     }
-    let condition = stmt.child_by_field_name("condition")?;
-    let consequence = stmt.child_by_field_name("consequence")?;
-    let container = (cfg.statement_container)(consequence);
-    let mut cursor = container.walk();
-    let mut stmts = container
-        .named_children(&mut cursor)
-        .filter(|c| !is_comment(*c));
-    let ret = stmts.next().filter(|s| s.kind() == cfg.return_kind)?;
-    if stmts.next().is_some() || contains_call(condition, cfg) || has_comment(stmt) {
+    let (condition, consequence) = (spec.if_parts)(stmt)?;
+    let ret = if consequence.kind() == cfg.return_kind {
+        // A brace-less `if (c) return v;`.
+        consequence
+    } else {
+        let container = (cfg.statement_container)(consequence);
+        let mut cursor = container.walk();
+        let mut stmts = container
+            .named_children(&mut cursor)
+            .filter(|c| !is_comment(*c));
+        let ret = stmts.next().filter(|s| s.kind() == cfg.return_kind)?;
+        if stmts.next().is_some() {
+            return None;
+        }
+        ret
+    };
+    if contains_call(condition, cfg) || has_comment(stmt) {
         return None;
     }
     let value = ret.named_child(0);
@@ -473,6 +573,25 @@ fn single_return_if(stmt: Node, cfg: &LangRuleConfig, src: &[u8]) -> Option<(Str
     Some((text, guard))
 }
 
+/// `condition`/`consequence` fields, no `alternative`, no `initializer`: Go's `if`.
+fn field_if_parts_with_init_check(stmt: Node) -> Option<IfParts> {
+    if stmt.child_by_field_name("initializer").is_some() {
+        return None;
+    }
+    field_if_parts(stmt)
+}
+
+/// `condition`/`consequence`/`alternative` fields: TypeScript, JavaScript, Python and Java.
+fn field_if_parts(stmt: Node) -> Option<IfParts> {
+    if stmt.child_by_field_name("alternative").is_some() {
+        return None;
+    }
+    Some((
+        stmt.child_by_field_name("condition")?,
+        stmt.child_by_field_name("consequence")?,
+    ))
+}
+
 /// A commented guard documents its own reason, so merging it would lose that explanation.
 fn has_comment(node: Node) -> bool {
     any_descendant(node, is_comment)
@@ -481,6 +600,9 @@ fn has_comment(node: Node) -> bool {
 fn contains_call(node: Node, cfg: &LangRuleConfig) -> bool {
     any_descendant(node, |n| cfg.call_kinds.contains(&n.kind()))
 }
+
+#[cfg(test)]
+mod lang_tests;
 
 #[cfg(test)]
 mod tests {

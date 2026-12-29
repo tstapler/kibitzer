@@ -33,6 +33,14 @@ const fn same(key: &'static str) -> LangParity {
     }
 }
 
+/// A cell served by another row's names that a project PR adds: needs a `LANG_FIXTURES` entry.
+const fn same_new(key: &'static str) -> LangParity {
+    LangParity::Supported {
+        via: Reach::SameAs(key),
+        new_cell: true,
+    }
+}
+
 const G: LangParity = LangParity::Planned(UMBRELLA_ISSUE);
 
 const fn gate(task: &'static str) -> LangParity {
@@ -96,7 +104,14 @@ pub static LANGUAGE_PARITY: &[FamilyRow] = &[
     ),
     row(
         "syntax-rules-conditional",
-        [same("syntax-rules"), G, G, G, G, G],
+        [
+            same("syntax-rules"),
+            same_new("syntax-rules"),
+            same_new("syntax-rules"),
+            same_new("syntax-rules"),
+            same_new("syntax-rules"),
+            same_new("syntax-rules"),
+        ],
     ),
     row(
         "comment-quality",
