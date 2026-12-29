@@ -11,6 +11,14 @@ const fn reg(names: &'static [&'static str]) -> LangParity {
     }
 }
 
+/// A cell added by a project PR: `validate_fixtures` requires a `LANG_FIXTURES` entry for it.
+const fn reg_new(names: &'static [&'static str]) -> LangParity {
+    LangParity::Supported {
+        via: Reach::Registered(names),
+        new_cell: true,
+    }
+}
+
 const fn model(names: &'static [&'static str], needs: &'static [Cap]) -> LangParity {
     LangParity::Supported {
         via: Reach::Model { names, needs },
@@ -71,7 +79,7 @@ const COLLAPSE: &[Cap] = &[Cap::TypeRelations, Cap::ExportedMethods];
 const MIDDLE_MAN: &[Cap] = &[Cap::CallGraph];
 
 /// TypeScript cells whose registered names cover `.ts` but not `.tsx` (no `-tsx` name exists yet).
-pub static TSX_GAPS: &[&str] = &["sentinel-return"];
+pub static TSX_GAPS: &[&str] = &["sentinel-return", "test-no-assertion"];
 
 /// One row per check family of the gap table, in plan order.
 pub static LANGUAGE_PARITY: &[FamilyRow] = &[
@@ -141,10 +149,10 @@ pub static LANGUAGE_PARITY: &[FamilyRow] = &[
         "test-no-assertion",
         [
             reg(&["test-no-assertion-go"]),
-            G,
-            G,
+            reg_new(&["test-no-assertion-typescript"]),
+            reg_new(&["test-no-assertion-javascript"]),
             reg(&["test-no-assertion-python"]),
-            G,
+            reg_new(&["test-no-assertion-java"]),
             reg(&["test-no-assertion-kotlin"]),
         ],
     ),
