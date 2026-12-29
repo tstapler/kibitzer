@@ -1479,6 +1479,22 @@ mod tests {
     }
 
     #[test]
+    fn summary_should_CountExemptNonRustNameAsNotApplicable_When_ItHasNoRustRow() {
+        let java = "bulk-fetch-linear-scan-java";
+        assert!(crate::language_parity::exempts_rust_row(java));
+        let rec = DispatchRecord::new(Entry::Batch);
+        let base = summarize(&rec, &default_config());
+        let mut config = default_config();
+        let mut c = check(&config, "rust-file-size");
+        c.name = java.to_string();
+        c.checker = Some(java.to_string());
+        config.checks.push(c);
+        let s = summarize(&rec, &config);
+        assert_eq!(s.u, base.u, "exempt name is not unclassified: {}", s.line());
+        assert_eq!(s.a, base.a + 1, "counted not applicable: {}", s.line());
+    }
+
+    #[test]
     fn summary_should_OmitDetailsAndZeroGroups_When_NoGaps() {
         let mut s = RustSummary {
             entry: Some(Entry::Batch),

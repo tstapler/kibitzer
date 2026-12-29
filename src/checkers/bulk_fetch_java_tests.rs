@@ -236,3 +236,25 @@ fn bulk_fetch_java_only_equality_methods_are_key_matches() {
         assert!(run(&stream).is_empty(), "{cond}");
     }
 }
+
+#[test]
+fn bulk_fetch_java_a_member_or_call_on_a_parameter_names_the_parameter() {
+    for key in ["req.getId()", "req.id", "id"] {
+        let src = format!(
+            "class A {{ User f(Req req, String id) {{ for (User u : repo.listUsers()) if (u.getId().equals({key})) return u;\nreturn null; }} }}"
+        );
+        assert_eq!(run(&src).len(), 1, "{key}");
+    }
+    let src = "class A { User f(Req req, String id) { for (User u : repo.listUsers()) if (u.getId().equals(other.getId())) return u;\nreturn null; } }";
+    assert!(run(src).is_empty());
+}
+
+#[test]
+fn bulk_fetch_java_reports_the_line_of_the_stream_find_call() {
+    let src = method(
+        "log();\nreturn repo.listUsers()\n  .stream()\n  .filter(u -> u.getId().equals(id))\n  .findFirst().orElse(null);",
+    );
+    let found = run(&src);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].line, 2, "the chain starts on the `return` line");
+}

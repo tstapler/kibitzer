@@ -80,10 +80,38 @@ fn bulk_fetch_kotlin_list_literals_and_file_listings_are_not_fetches() {
         "listOfNotNull(a, b)",
         "dir.listFiles()",
         "xs.listIterator()",
+        "dir.listDirectoryEntries()",
+        "Files.list(dir)",
+        "Files.list(dir).asSequence()",
+        "java.nio.file.Files.list(dir)",
+        "Collections.list(en)",
     ] {
         let src = func(&format!("return {call}.first {{ it.id == id }}"));
         assert!(run(&src).is_empty(), "{call}");
     }
+    let src = func("return repo.list().first { it.id == id }");
+    assert_eq!(run(&src).len(), 1);
+}
+
+#[test]
+fn bulk_fetch_kotlin_a_member_or_call_on_a_parameter_names_the_parameter() {
+    for key in ["id.trim()", "id.length", "id?.trim()"] {
+        let src = func(&format!(
+            "return repo.listUsers().first {{ it.id == {key} }}"
+        ));
+        assert_eq!(run(&src).len(), 1, "{key}");
+    }
+    let src = func("return repo.listUsers().first { it.id == other.trim() }");
+    assert!(run(&src).is_empty());
+}
+
+#[test]
+fn bulk_fetch_kotlin_reports_the_line_of_the_find_call() {
+    let src =
+        func("val us = repo.listUsers()\nreturn us\n  .asSequence()\n  .first { it.id == id }");
+    let found = run(&src);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].line, 3, "the chain starts on the `return` line");
 }
 
 #[test]

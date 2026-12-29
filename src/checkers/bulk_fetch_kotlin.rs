@@ -35,15 +35,19 @@ const SPEC: BulkFetchSpec = BulkFetchSpec {
     passthrough_methods: &["asSequence", "asIterable"],
 };
 
-/// `listOf(..)`/`listOfNotNull(..)` build literal lists; `listFiles`/`listIterator` do not
-/// fetch rows.
+/// `listOf(..)`/`listOfNotNull(..)` build literal lists; the rest enumerate files or build
+/// iterators instead of fetching rows.
 const NOT_FETCH: &[&str] = &[
     "listOf",
     "listOfNotNull",
     "listFiles",
     "listRoots",
     "listIterator",
+    "listDirectoryEntries",
 ];
+
+/// Receivers whose static `list(..)` is not a fetch (`Files.list` enumerates a directory).
+const NOT_FETCH_RECEIVERS: &[&str] = &["Files", "Collections"];
 
 pub struct BulkFetchLinearScanKotlinChecker;
 
@@ -139,7 +143,13 @@ fn bulk_source<'a>(
                     node = receiver?;
                     continue;
                 }
-                return (SPEC.is_bulk_name(name) && !NOT_FETCH.contains(&name)).then_some(name);
+                let in_memory_list = name == "list"
+                    && receiver.is_some_and(|o| {
+                        NOT_FETCH_RECEIVERS
+                            .contains(&text(o, source).rsplit('.').next().unwrap_or(""))
+                    });
+                return (SPEC.is_bulk_name(name) && !NOT_FETCH.contains(&name) && !in_memory_list)
+                    .then_some(name);
             }
             _ => return None,
         }
