@@ -130,8 +130,9 @@ impl SplitLoopSpec for PythonSplitLoop {
             | "class_definition"
             | "lambda"
             | "decorated_definition" => return,
+            // A `try` makes the body's exception flow part of every accumulator's behaviour.
             "break_statement" | "continue_statement" | "return_statement" | "raise_statement"
-            | "yield" => {
+            | "yield" | "try_statement" => {
                 scan.has_early_exit = true;
                 return;
             }
@@ -320,7 +321,6 @@ fn record_assignment(
         return;
     }
     let rhs_idents = identifier_set(spec, rhs, src);
-    let span = (node.start_byte(), node.end_byte());
     if lhs.kind() != "identifier" {
         // Destructuring (`a, b = b, a + b`) binds per-iteration values; subscript and
         // attribute stores build collections or objects, which backtests showed are not jobs.
@@ -337,11 +337,8 @@ fn record_assignment(
     if rhs.kind() == "binary_operator" && rhs_idents.contains(&name) {
         commit_update(scan, guards, node, name, rhs_idents, false);
     } else {
-        scan.plain_assigns
-            .entry(name)
-            .or_default()
-            .extend(rhs_idents);
-        scan.accounted.push(span);
+        // No declaration form in Python: a plain `r = f()` is the per-iteration local.
+        record_local_binding(scan, node, BTreeSet::from([name]), rhs_idents);
     }
 }
 
@@ -576,6 +573,149 @@ mod tests {
     fn ignores_collection_stores_that_build_dicts() {
         assert!(!flagged(
             "def f(xs):\n    m = {}\n    n = {}\n    for x in xs:\n        m[g()] = 1\n        n[h()] = 2\n"
+        ));
+    }
+
+    fn two_jobs(body: &str) -> String {
+        format!("def f(xs):\n    a = 0\n    b = []\n    for x in xs:\n{body}")
+    }
+
+    #[test]
+    fn links_accumulators_fed_by_the_same_plain_local() {
+        assert!(!flagged(
+            "def f():\n    total = 0\n    names = []\n    while pending():\n        r = fetch()\n        total += r.size\n        names.append(r.name)\n"
+        ));
+        assert!(!flagged(
+            "def f():\n    total = 0\n    names = []\n    for _ in range(3):\n        r = fetch()\n        total += r\n        names.append(r)\n"
+        ));
+    }
+
+    #[test]
+    fn plain_local_does_not_link_accumulators_fed_by_other_values() {
+        assert!(flagged(
+            "def f():\n    total = 0\n    names = []\n    for _ in range(3):\n        r = fetch()\n        total += cost()\n        names.append(label())\n"
+        ));
+    }
+
+    #[test]
+    fn ignores_try_except_in_the_body() {
+        assert!(!flagged(
+            "def f(xs):\n    a = 0\n    b = []\n    for x in xs:\n        try:\n            a += g()\n        except E:\n            b.append(h())\n"
+        ));
+        assert!(!flagged(
+            "def f(xs):\n    a = 0\n    b = []\n    for x in xs:\n        a += g()\n        try:\n            b.append(h())\n        finally:\n            done()\n"
+        ));
+    }
+
+    #[test]
+    fn flags_every_growing_method() {
+        for m in [
+            "append",
+            "appendleft",
+            "extend",
+            "extendleft",
+            "add",
+            "update",
+        ] {
+            assert!(
+                flagged(&two_jobs(&format!(
+                    "        a += g()\n        b.{m}(h())\n"
+                ))),
+                "{m}"
+            );
+        }
+    }
+
+    #[test]
+    fn ignores_methods_that_do_not_grow_a_collection() {
+        assert!(!flagged(&two_jobs(
+            "        out.write(g())\n        log.write(h())\n"
+        )));
+    }
+
+    #[test]
+    fn ignores_growing_calls_on_non_identifier_receivers() {
+        assert!(!flagged(&two_jobs(
+            "        self.a.append(g())\n        self.b.append(h())\n"
+        )));
+        assert!(!flagged(&two_jobs(
+            "        m[0].append(g())\n        m[1].append(h())\n"
+        )));
+    }
+
+    #[test]
+    fn flags_augmented_subscript_accumulators() {
+        assert!(flagged(&two_jobs(
+            "        a += g()\n        m[k] += h()\n"
+        )));
+    }
+
+    #[test]
+    fn ignores_a_function_call_reassignment_that_is_not_an_accumulation() {
+        assert!(!flagged(&two_jobs(
+            "        a = step(a)\n        b.append(h())\n"
+        )));
+    }
+
+    #[test]
+    fn constant_steps_are_tallies_only_for_all_caps_names() {
+        for step in ["STEP2", "MAX_STEP", "_STEP"] {
+            let src = format!(
+                "{step} = 2\n{}",
+                two_jobs(&format!("        a += {step}\n        b.append(h())\n"))
+            );
+            assert!(!flagged(&src), "{step}");
+        }
+        for step in ["__", "_x", "Step"] {
+            let src = format!(
+                "{step} = 2\n{}",
+                two_jobs(&format!("        a += {step}\n        b.append(h())\n"))
+            );
+            assert!(flagged(&src), "{step}");
+        }
+    }
+
+    #[test]
+    fn links_accumulators_over_destructured_locals() {
+        for lhs in ["r, q", "(r, q)", "[r, q]"] {
+            let src = format!(
+                "def f():\n    a = 0\n    b = []\n    for _ in range(3):\n        {lhs} = fetch()\n        a += r\n        b.append(q)\n"
+            );
+            assert!(!flagged(&src), "{lhs}");
+        }
+    }
+
+    #[test]
+    fn while_condition_variables_link_accumulators() {
+        assert!(!flagged(
+            "def f(n):\n    a = 0\n    b = []\n    i = 0\n    while i < n:\n        a += i\n        b.append(i)\n"
+        ));
+    }
+
+    #[test]
+    fn ignores_updates_inside_decorators_and_class_bodies() {
+        assert!(!flagged(&two_jobs(
+            "        a += g()\n        @b.append(1)\n        def h():\n            pass\n"
+        )));
+        assert!(!flagged(&two_jobs(
+            "        a += g()\n        class K:\n            b.append(1)\n"
+        )));
+    }
+
+    #[test]
+    fn a_yield_inside_a_lambda_is_not_a_body_exit() {
+        assert!(flagged(&two_jobs(
+            "        a += g()\n        b.append(h())\n        cb = lambda: (yield 1)\n"
+        )));
+    }
+
+    #[test]
+    fn match_subject_and_case_guard_variables_link_accumulators() {
+        assert!(!flagged(
+            "def f(xs, m1, m2):\n    a = []\n    b = []\n    for k in xs:\n        match k:\n            case _:\n                a.append(g())\n        match k:\n            case _:\n                b.append(h())\n"
+        ));
+        assert!(!flagged(
+            "def f(xs, m1, m2):\n    a = []\n    b = []\n    for k in xs:\n        match m1:\n            case _ if k:\n                a.append(g())\n        match m2:\n            case _ if k:\n                b.append(h())\n"
         ));
     }
 
