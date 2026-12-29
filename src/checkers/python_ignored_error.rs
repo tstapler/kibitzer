@@ -13,7 +13,8 @@ use crate::error_idiom::{self, ErrorIdiom, Site};
 /// `except KeyError: pass` and `suppress(KeyError)` are the allow-list: naming a specific
 /// exception is the deliberate form of the idiom. A comment anywhere in the handler, or an
 /// alias named `ignore`/`ignored`/`unused`/`expected`/`suppressed` or starting with `_`, also
-/// counts as explaining the swallow.
+/// counts as explaining the swallow (a comment cannot justify `suppress`, which has no body).
+/// `suppress` is matched by its literal name, so an aliased import is not resolved.
 pub struct PythonIgnoredError;
 
 const NAME: &str = "python-ignored-error";
@@ -98,6 +99,9 @@ fn names_broad_exception(expr: Node, src: &[u8]) -> bool {
             .ok()
             .and_then(|t| t.rsplit('.').next())
             .is_some_and(|last| BROAD_EXCEPTIONS.contains(&last)),
+        "parenthesized_expression" => expr
+            .named_child(0)
+            .is_some_and(|e| names_broad_exception(e, src)),
         "tuple" => {
             let mut cursor = expr.walk();
             expr.named_children(&mut cursor)
@@ -229,6 +233,29 @@ mod tests {
             lines("with open(f) as g, suppress(KeyError, BaseException):\n    x()\n"),
             vec![1]
         );
+        assert_eq!(lines("with suppress(Exception) as s:\n    x()\n"), vec![1]);
+    }
+
+    #[test]
+    fn flags_parenthesised_and_group_handlers() {
+        assert_eq!(
+            lines("try:\n    a()\nexcept (Exception):\n    pass\n"),
+            vec![3]
+        );
+        assert_eq!(
+            lines("try:\n    a()\nexcept* Exception:\n    pass\n"),
+            vec![3]
+        );
+    }
+
+    #[test]
+    fn only_suppress_is_a_suppressor() {
+        assert!(lines("with foo(Exception):\n    x()\n").is_empty());
+    }
+
+    #[test]
+    fn globs_cover_python_files() {
+        assert_eq!(PythonIgnoredError.file_globs(), ["**/*.py"]);
     }
 
     #[test]
