@@ -214,14 +214,19 @@ adds its own row to the same benchmark.
 
 ### Untrusted-input caps
 
-The depth cap applies to every language, not only Rust: the tree walkers recurse per level, and a
-generated 20,000-term `&&` chain in a Go file overflowed the stack and aborted `kibitzer run`
-(reproduced on v0.1.35; `symbol_extract::walk` and `import_graph::collect_go_import_specs` recurse
-too, so the cap sits in `GrammarCache::parse` rather than in each walker). Backtest, release build,
-`kibitzer run` per repo: kubernetes (17,853 candidate files) skipped 1 file,
-`staging/src/k8s.io/cri-api/pkg/apis/runtime/v1/api.pb.go` (generated); vscode (13,138 files)
-skipped 0. A run over cassandra, django, cockroach, angular and deno was started and stopped
-unfinished, so those are not measured.
+Non-Rust files get their own, higher depth cap (`MAX_TREE_DEPTH_NON_RUST` = 2,500 in
+`src/checker.rs`) in `GrammarCache::parse`: the tree walkers recurse per level, and a generated
+20,000-term `&&` chain in a Go file overflowed the stack and aborted `kibitzer run` (reproduced on
+v0.1.35). A left-associative `a + b + c` or an `else if` chain nests one level per term (two per
+branch in TypeScript), so the Rust figure of 512 would skip ordinary 250-branch files; release
+builds overflowed between 5,000 and 10,000 levels (Go and TS `&&` chains), so 2,500 keeps a 2x
+margin. A skipped file prints `note: <file> skipped: depth cap exceeded` and loses every check.
+Some paths parse outside `GrammarCache` (`import_graph`, `declarations`, `go_call_resolution`,
+`file_facts`'s model-ineligible re-parse) and are not capped; `collect_js_imports` is iterative
+because a 60,000-term TS file reached it uncapped. Other walkers on those paths are unaudited.
+Measured with the 512 figure (before the cap was raised): kubernetes (17,853 candidate files)
+skipped 1 generated file (`api.pb.go`), vscode (13,138) skipped 0; those runs were not repeated
+at 2,500, which can only skip fewer files.
 
 A `.rs` file is third-party input. `GrammarCache::parse` (`src/checker.rs`) enforces these for
 Rust before any checker or the model builder sees a tree, and `rust_syntax::record_skip` prints

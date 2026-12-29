@@ -468,6 +468,12 @@ pub struct GrammarCache {
     trees: RefCell<HashMap<Language, Tree>>,
 }
 
+/// Depth cap for non-Rust trees. Higher than the Rust cap (512) because a left-associative
+/// `a + b + c` or an `else if` chain nests one level per term, so ordinary 250-branch files
+/// are deeper than 512; a release build's walkers overflow between 5,000 and 10,000 levels
+/// (`if p(x) && ...` Go/TS chains), so this keeps a 2x margin.
+pub const MAX_TREE_DEPTH_NON_RUST: usize = 2_500;
+
 impl GrammarCache {
     pub fn new() -> Self {
         Self::default()
@@ -491,10 +497,7 @@ impl GrammarCache {
                 .with_context(|| format!("parsing source with {language:?} grammar"))?;
             // Every tree walker recurses per level; a pathologically deep tree (a generated
             // 20,000-term `&&` chain) would overflow the stack and abort the process.
-            if crate::rust_syntax::exceeds_depth(
-                tree.root_node(),
-                crate::rust_syntax::MAX_TREE_DEPTH,
-            ) {
+            if crate::rust_syntax::exceeds_depth(tree.root_node(), MAX_TREE_DEPTH_NON_RUST) {
                 return Err(crate::rust_syntax::RustCapExceeded(
                     crate::rust_syntax::RustCap::Depth,
                 )
@@ -757,5 +760,16 @@ mod tests {
             rust_cap_of(&err),
             Some(crate::rust_syntax::RustCap::Depth)
         ));
+    }
+
+    #[test]
+    fn grammar_cache_accepts_a_300_branch_else_if_chain_in_typescript() {
+        let branches: String = (0..300)
+            .map(|i| format!(" if (x === {i}) {{ y(); }} else"))
+            .collect();
+        let src = format!("function f(x: number) {{{branches} {{ z(); }} }}\n");
+        GrammarCache::new()
+            .parse(Language::TypeScript, &src)
+            .unwrap();
     }
 }
