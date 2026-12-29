@@ -303,6 +303,9 @@ first `name = True|False` in the function and `for` loops never qualify (no cond
 `true`/`false` and `break`/`continue` as plain identifiers, so they are matched by text. Whether either rule goes
 on by default per language waits on the corpus run (`project_plans/non-rust-parity-extraction`, T1.5c).
 
+Known gaps, all conservative (a flag is missed, never wrongly reported): `do { } while (c)` loops are not
+analysed as the loop of a flag, and Java constructors are not analysed as functions, so a flag in either is silent.
+
 ### Go precision exemptions
 
 The exemptions below apply to a rule whenever it runs for Go, including the opt-in rules once enabled.

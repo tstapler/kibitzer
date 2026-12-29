@@ -9,6 +9,7 @@ use crate::test_support::{
 fn grammar(lang: Language) -> tree_sitter::Language {
     match lang {
         Language::TypeScript => tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(),
+        Language::Tsx => tree_sitter_typescript::LANGUAGE_TSX.into(),
         Language::JavaScript => tree_sitter_javascript::LANGUAGE.into(),
         Language::Python => tree_sitter_python::LANGUAGE.into(),
         Language::Java => tree_sitter_java::LANGUAGE.into(),
@@ -43,9 +44,9 @@ fn consolidate(lang: Language, src: &str) -> usize {
     findings(lang, src, "consolidate-conditional").len()
 }
 
-use Language::{Java, JavaScript, Kotlin, Python, TypeScript};
+use Language::{Java, JavaScript, Kotlin, Python, Tsx, TypeScript};
 
-const JS_LANGS: [Language; 2] = [TypeScript, JavaScript];
+const JS_LANGS: [Language; 3] = [TypeScript, Tsx, JavaScript];
 
 #[test]
 fn consolidate_should_fire_when_two_guards_return_the_same_value() {
@@ -210,6 +211,175 @@ fn nested_function_flags_should_be_reported_once() {
     assert_eq!(flag(TypeScript, js), 1);
 }
 
+#[test]
+fn control_flag_should_not_fire_when_the_flag_is_read_by_shorthand_or_template() {
+    let shorthand =
+        "function a() { let done = false; while (!done) { done = true; } return { done }; }";
+    let literal = "function a() { let done = false; while (!done) { done = true; } const o = { done }; return o; }";
+    for lang in JS_LANGS {
+        assert_eq!(flag(lang, shorthand), 0, "{lang:?} shorthand read");
+        assert_eq!(flag(lang, literal), 0, "{lang:?} object literal");
+    }
+    let destructured = "function a() { let done = false; while (!done) { if (g()) { done = true; } } ({ done } = next()); }";
+    for lang in JS_LANGS {
+        assert_eq!(flag(lang, destructured), 0, "{lang:?} destructuring write");
+    }
+    let braced = "fun f() {\n  var done = false\n  while (!done) { done = true }\n  println(\"${done}\")\n}\n";
+    let bare = "fun f() {\n  var done = false\n  while (!done) { done = true }\n  println(\"x $done y\")\n}\n";
+    let unrelated = "fun f() {\n  var done = false\n  while (!done) { done = true }\n  println(\"$donegood \\$done\")\n}\n";
+    let plain_text =
+        "fun f() {\n  var done = false\n  while (!done) { done = true }\n  println(\"done\")\n}\n";
+    assert_eq!(
+        flag(Kotlin, plain_text),
+        1,
+        "the word in a string is not a read"
+    );
+    assert_eq!(flag(Kotlin, braced), 0);
+    assert_eq!(flag(Kotlin, bare), 0, "`$done` is a read");
+    assert_eq!(
+        flag(Kotlin, unrelated),
+        1,
+        "`$donegood` names another variable"
+    );
+}
+
+#[test]
+fn control_flag_should_treat_a_comment_before_the_value_as_a_write() {
+    for lang in JS_LANGS {
+        let src = "function f() { let done = false; while (!done) { if (x()) { done = /* why */ true; } } }";
+        assert_eq!(flag(lang, src), 1, "{lang:?}");
+    }
+    let java = "class A { void f() { boolean done = false; while (!done) { if (x()) { done = /* why */ true; } } } }";
+    assert_eq!(flag(Java, java), 1);
+    let kt = "fun f() {\n  var done = false\n  while (!done) {\n    if (x()) { done = /* why */ true }\n  }\n}\n";
+    assert_eq!(flag(Kotlin, kt), 1);
+}
+
+#[test]
+fn control_flag_should_not_count_compound_assignment_as_a_write() {
+    let js = "function f() { let done = false; while (!done) { if (x()) { done |= true; } } }";
+    for lang in JS_LANGS {
+        assert_eq!(flag(lang, js), 0, "{lang:?}");
+    }
+    let java = "class A { void f() { boolean done = false; while (!done) { if (x()) { done |= true; } } } }";
+    assert_eq!(flag(Java, java), 0);
+}
+
+#[test]
+fn control_flag_should_only_declare_from_a_local_bool_literal() {
+    let js = "function f() { let done = other; while (!done) { if (x()) { done = true; } } }";
+    let java = "class A { void f() { boolean done = other; while (!done) { if (x()) { done = true; } } } }";
+    for lang in JS_LANGS {
+        assert_eq!(flag(lang, js), 0, "{lang:?}");
+    }
+    assert_eq!(flag(Java, java), 0);
+    let kt =
+        "fun f() {\n  var done = ready\n  while (!done) {\n    if (x()) { done = true }\n  }\n}\n";
+    assert_eq!(
+        flag(Kotlin, kt),
+        0,
+        "`ready` is an identifier, not a literal"
+    );
+    let kt_write =
+        "fun f() {\n  var done = false\n  while (!done) {\n    if (x()) { done = other }\n  }\n}\n";
+    assert_eq!(flag(Kotlin, kt_write), 0);
+    let kt_uninit =
+        "fun f() {\n  var done: Boolean\n  while (!done) {\n    if (x()) { done = true }\n  }\n}\n";
+    assert_eq!(flag(Kotlin, kt_uninit), 0);
+    // An anonymous class's field is not a local of the enclosing method.
+    let field = "class A { void f() { new Object() { boolean done = false; void g() { while (!done) { if (x()) { done = true; } } } }; } }";
+    assert_eq!(flag(Java, field), 0);
+    let chained = "def f():\n    a = done = False\n    while not done:\n        if x():\n            done = True\n";
+    assert_eq!(
+        flag(Python, chained),
+        0,
+        "a chained assignment is not a declaration statement"
+    );
+}
+
+#[test]
+fn control_flag_should_ignore_member_names_in_the_condition() {
+    let java = "class A { void f() { boolean done = false; while (!this.done) { if (x()) { done = true; } } } }";
+    assert_eq!(flag(Java, java), 0, "`this.done` is a field access");
+    let kt = "fun f() {\n  var done = false\n  while (!obj.done) {\n    if (x()) { done = true }\n  }\n}\n";
+    assert_eq!(flag(Kotlin, kt), 0, "`!obj.done` is a navigation");
+    let receiver = "fun f() {\n  var done = false\n  while (done.not()) {\n    if (x()) { done = true }\n  }\n}\n";
+    assert_eq!(flag(Kotlin, receiver), 1, "`done.not()` reads the local");
+    let plain = "fun f() {\n  var done = false\n  while (obj.done) {\n    if (x()) { done = true }\n  }\n}\n";
+    assert_eq!(flag(Kotlin, plain), 0, "`obj.done` is a navigation");
+}
+
+#[test]
+fn control_flag_should_see_exits_through_comments_and_not_labeled_ones() {
+    let java = "class A { void f() { boolean done = false; while (!done) { if (x()) { done = true; /* leave */ break; } } } }";
+    assert_eq!(flag(Java, java), 1);
+    let kt = "fun f() {\n  var done = false\n  while (!done) {\n    if (x()) {\n      done = true // leave\n      break\n    }\n  }\n}\n";
+    assert_eq!(flag(Kotlin, kt), 1);
+    // `break outer` leaves two loops, so a plain `break` is not a replacement.
+    let js = "function f() { outer: while (c) { let done = false; while (!done) { if (x()) { done = true; break outer; } } } }";
+    let jv = "class A { void f() { outer: while (c) { boolean done = false; while (!done) { if (x()) { done = true; break outer; } } } } }";
+    for lang in JS_LANGS {
+        assert_eq!(flag(lang, js), 0, "{lang:?}");
+    }
+    assert_eq!(flag(Java, jv), 0);
+    // Kotlin treats a bare identifier statement as code, not as `break`.
+    let kt_ident = "fun f() {\n  var done = false\n  while (!done) {\n    if (x()) {\n      done = true\n      cleanup\n    }\n  }\n}\n";
+    assert_eq!(flag(Kotlin, kt_ident), 0);
+}
+
+#[test]
+fn control_flag_should_not_fire_for_a_write_inside_an_inner_for() {
+    let js = "function f() { let done = false; while (!done) { for (let i = 0; i < n; i++) { if (x(i)) { done = true; } } } }";
+    let js_in = "function f() { let done = false; while (!done) { for (const k in o) { if (x(k)) { done = true; } } } }";
+    for lang in JS_LANGS {
+        assert_eq!(flag(lang, js), 0, "{lang:?} for");
+        assert_eq!(flag(lang, js_in), 0, "{lang:?} for-in");
+    }
+    let each = "class A { void f() { boolean done = false; while (!done) { for (Object o : items) { if (x(o)) { done = true; } } } } }";
+    let classic = "class A { void f() { boolean done = false; while (!done) { for (int i = 0; i < n; i++) { if (x(i)) { done = true; } } } } }";
+    assert_eq!(flag(Java, each), 0, "enhanced for");
+    assert_eq!(flag(Java, classic), 0, "classic for");
+    let kt = "fun f() {\n  var done = false\n  while (!done) {\n    for (o in items) {\n      if (x(o)) { done = true }\n    }\n  }\n}\n";
+    assert_eq!(flag(Kotlin, kt), 0);
+    let py = "def f():\n    done = False\n    while not done:\n        for o in items:\n            if x(o):\n                done = True\n";
+    assert_eq!(flag(Python, py), 0);
+}
+
+#[test]
+fn control_flag_should_fire_for_a_java_for_loop_condition() {
+    let java = "class A { void f() { boolean done = false; for (int i = 0; !done; i++) { if (x(i)) { done = true; } } } }";
+    assert_eq!(flag(Java, java), 1);
+}
+
+#[test]
+fn control_flag_should_not_fire_when_written_in_a_nested_function_or_class() {
+    let method =
+        "function f() { let done = false; while (!done) { const o = { m() { done = true; } }; } }";
+    for lang in JS_LANGS {
+        assert_eq!(flag(lang, method), 0, "{lang:?}");
+    }
+    let anon = "class A { void f() { boolean done = false; while (!done) { new Runnable() { public void run() { done = true; } }.run(); } } }";
+    assert_eq!(flag(Java, anon), 0);
+    let lambda = "def f():\n    done = False\n    while not (lambda: done)():\n        if x():\n            done = True\n";
+    assert_eq!(flag(Python, lambda), 0);
+    let local_fun = "fun f() {\n  var done = false\n  while (!done) {\n    run0()\n    fun g() { done = true }\n  }\n}\n";
+    assert_eq!(flag(Kotlin, local_fun), 0);
+}
+
+#[test]
+fn consolidate_should_not_fire_when_a_comment_documents_a_guard() {
+    let between = "class A { int f(boolean a, boolean b) {\n if (a) { return 1; }\n // b is special\n if (b) { return 1; }\n return 0; } }";
+    let inside = "class A { int f(boolean a, boolean b) {\n if (a) { return 1; }\n if (b) { // why\n return 1; }\n return 0; } }";
+    assert_eq!(consolidate(Java, between), 0);
+    assert_eq!(consolidate(Java, inside), 0);
+    let kt_between = "fun f(a: Boolean, b: Boolean): Int {\n  if (a) { return 1 }\n  // b is special\n  if (b) { return 1 }\n  return 0\n}\n";
+    let kt_inside = "fun f(a: Boolean, b: Boolean): Int {\n  if (a) { return 1 }\n  if (b) { /* why */ return 1 }\n  return 0\n}\n";
+    let kt_cond = "fun f(a: Boolean, b: Boolean): Int {\n  if (a) { return 1 }\n  if (b) /* why */ { return 1 }\n  return 0\n}\n";
+    assert_eq!(consolidate(Kotlin, kt_between), 0);
+    assert_eq!(consolidate(Kotlin, kt_inside), 0);
+    assert_eq!(consolidate(Kotlin, kt_cond), 0);
+}
+
 mod gating {
     use super::*;
     use crate::checker::Checker;
@@ -251,6 +421,18 @@ mod gating {
         let one = serde_json::json!({"enable_rules": ["remove-control-flag"]});
         assert_eq!(
             run(TypeScript, check_typescript_source, Some(one), TS_SRC).unwrap(),
+            1
+        );
+        // The other rule stays dropped: naming one opt-in must not leak its sibling.
+        let consolidate = serde_json::json!({"enable_rules": ["consolidate-conditional"]});
+        assert_eq!(
+            run(
+                TypeScript,
+                check_typescript_source,
+                Some(consolidate),
+                TS_SRC
+            )
+            .unwrap(),
             1
         );
     }
@@ -299,5 +481,21 @@ mod gating {
                 .configure(&rust)
                 .is_err()
         );
+    }
+
+    #[test]
+    fn description_should_name_opt_ins_only_for_languages_that_have_them() {
+        let desc = |lang| SyntaxRulesChecker::new(lang).description().to_string();
+        assert!(!desc(Language::Rust).contains("enable_rules"));
+        assert!(!desc(Language::Bash).contains("enable_rules"));
+        let py = desc(Python);
+        assert!(py.contains("consolidate-conditional and remove-control-flag are opt-in"));
+        assert!(!py.contains("for Go"));
+    }
+
+    #[test]
+    fn enable_rules_should_be_accepted_for_tsx() {
+        let both = serde_json::json!({"enable_rules": ["consolidate-conditional"]});
+        assert!(SyntaxRulesChecker::new(Tsx).configure(&both).is_ok());
     }
 }

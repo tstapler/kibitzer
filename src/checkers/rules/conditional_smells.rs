@@ -20,6 +20,10 @@ pub(super) type IfParts<'t> = (Node<'t>, Node<'t>);
 /// functions (ADR-001 point 6); everything else is data.
 pub(super) struct ConditionalSmellsSpec {
     pub identifier_kind: &'static str,
+    /// Node kinds that read a local by name without being an `identifier` (JS `{ done }`).
+    pub read_identifier_kinds: &'static [&'static str],
+    /// Kotlin lexes `"$name"` as a `$` text node then a text node starting with the name.
+    pub template_text_kind: Option<&'static str>,
     pub bool_literal_kinds: &'static [&'static str],
     /// Kotlin parses `true`/`false` and `break`/`continue` as plain identifiers; when non-empty
     /// a literal must also have one of these texts.
@@ -46,6 +50,8 @@ pub(super) struct ConditionalSmellsSpec {
 
 pub(super) const GO_SPEC: ConditionalSmellsSpec = ConditionalSmellsSpec {
     identifier_kind: "identifier",
+    read_identifier_kinds: &[],
+    template_text_kind: None,
     bool_literal_kinds: &["true", "false"],
     bool_literal_texts: &[],
     closure_kinds: &["func_literal"],
@@ -364,9 +370,7 @@ fn collect_identifier_occurrences<'t, 'n>(
     wanted: &HashMap<&'n str, usize>,
     out: &mut HashMap<&'n str, Vec<Node<'t>>>,
 ) {
-    if node.kind() == spec.identifier_kind
-        && !(spec.is_member_name)(node)
-        && let Ok(text) = node.utf8_text(src)
+    if let Some(text) = occurrence_name(node, spec, src)
         && let Some((&name, _)) = wanted.get_key_value(text)
     {
         out.entry(name).or_default().push(node);
@@ -375,6 +379,28 @@ fn collect_identifier_occurrences<'t, 'n>(
     for child in node.children(&mut cursor) {
         collect_identifier_occurrences(child, spec, src, wanted, out);
     }
+}
+
+/// The local's name when `node` mentions one: an identifier, a shorthand read, or a `$name`
+/// template reference.
+fn occurrence_name<'n>(node: Node, spec: &ConditionalSmellsSpec, src: &'n [u8]) -> Option<&'n str> {
+    let text = node.utf8_text(src).ok()?;
+    if node.kind() == spec.identifier_kind {
+        return (!(spec.is_member_name)(node)).then_some(text);
+    }
+    if spec.read_identifier_kinds.contains(&node.kind()) {
+        return Some(text);
+    }
+    if spec.template_text_kind != Some(node.kind()) {
+        return None;
+    }
+    let after_dollar = node
+        .prev_sibling()
+        .is_some_and(|p| p.utf8_text(src) == Ok("$"));
+    let end = text
+        .find(|c: char| !(c.is_alphanumeric() || c == '_'))
+        .unwrap_or(text.len());
+    (after_dollar && end > 0).then(|| &text[..end])
 }
 
 fn enclosing_closure(node: Node, spec: &ConditionalSmellsSpec) -> Option<usize> {
@@ -394,12 +420,16 @@ fn is_bool_literal_write(ident: Node, spec: &ConditionalSmellsSpec, src: &[u8]) 
     } else {
         Some(right)
     };
+    // The operator token is the first non-comment child after the target, so `x = /* why */ true`
+    // still counts and `x |= true` does not.
     let left_end = assign
         .child_by_field_name("left")
         .map_or(0, |l| l.end_byte());
-    let plain_equals = src
-        .get(left_end..right.start_byte())
-        .is_some_and(|between| between.trim_ascii() == b"=");
+    let mut cursor = assign.walk();
+    let plain_equals = assign
+        .children(&mut cursor)
+        .find(|c| c.start_byte() >= left_end && !is_comment(*c))
+        .is_some_and(|op| op.kind() == "=");
     plain_equals && value.is_some_and(|v| is_bool_literal(v, spec, src))
 }
 
@@ -639,6 +669,17 @@ mod tests {
         assert_eq!(f.len(), 1);
         assert_eq!(f[0].line, 3);
         assert!(f[0].message.contains("`done`"));
+    }
+
+    #[test]
+    fn remove_control_flag_should_fire_when_a_comment_sits_before_the_value() {
+        let f = flag("done := false\nfor !done {\n\tdone = /* why */ true\n}");
+        assert_eq!(f.len(), 1);
+    }
+
+    #[test]
+    fn remove_control_flag_should_not_treat_a_compound_assignment_as_a_write() {
+        assert!(flag("done := false\nfor !done {\n\tdone |= true\n}").is_empty());
     }
 
     #[test]

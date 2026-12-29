@@ -131,29 +131,37 @@ fn sentinel_kotlin() -> usize {
     run("sentinel-return-kotlin", check_kotlin_source, src)
 }
 
-/// The conditional smells are off by default for these languages, so the fixture opts in.
+/// The conditional smells are off by default for these languages, so the fixture opts in. A cell
+/// passes only when both rules fire, so neither can regress unseen.
 fn run_conditional(
     name: &str,
     check: fn(&dyn crate::checker::Checker, &str) -> anyhow::Result<Vec<Finding>>,
     src: &str,
 ) -> usize {
     let base = crate::checker::lookup(name).expect("checker registered");
-    let options = serde_json::json!({"enable_rules": ["consolidate-conditional"]});
+    let options =
+        serde_json::json!({"enable_rules": ["consolidate-conditional", "remove-control-flag"]});
     let checker = base
         .configure(&options)
         .expect("options")
         .expect("configured");
-    check(checker.as_ref(), src).expect("checker runs").len()
+    let findings = check(checker.as_ref(), src).expect("checker runs");
+    let fired = |rule: &str| {
+        findings
+            .iter()
+            .filter(|f| f.message.starts_with(&format!("[{rule}]")))
+            .count()
+    };
+    fired("consolidate-conditional").min(fired("remove-control-flag"))
 }
 
-const JS_CONSOLIDATE: &str =
-    "function f(a, b) { if (a) { return 1; } if (b) { return 1; } return 0; }";
+const JS_CONDITIONAL: &str = "function f(a, b) { if (a) { return 1; } if (b) { return 1; } let d = false; while (!d) { if (g()) { d = true; } } return 0; }";
 
 fn conditional_typescript() -> usize {
     run_conditional(
         "syntax-rules-typescript",
         check_typescript_source,
-        JS_CONSOLIDATE,
+        JS_CONDITIONAL,
     )
 }
 
@@ -161,22 +169,21 @@ fn conditional_javascript() -> usize {
     run_conditional(
         "syntax-rules-javascript",
         check_javascript_source,
-        JS_CONSOLIDATE,
+        JS_CONDITIONAL,
     )
 }
 
 fn conditional_python() -> usize {
-    let src =
-        "def f(a, b):\n    if a:\n        return 1\n    if b:\n        return 1\n    return 0\n";
+    let src = "def f(a, b):\n    if a:\n        return 1\n    if b:\n        return 1\n    d = False\n    while not d:\n        if g():\n            d = True\n    return 0\n";
     run_conditional("syntax-rules-python", check_python_source, src)
 }
 
 fn conditional_java() -> usize {
-    let src = "class A { int f(boolean a, boolean b) { if (a) { return 1; } if (b) { return 1; } return 0; } }";
+    let src = "class A { int f(boolean a, boolean b) { if (a) { return 1; } if (b) { return 1; } boolean d = false; while (!d) { if (g()) { d = true; } } return 0; } }";
     run_conditional("syntax-rules-java", check_java_source, src)
 }
 
 fn conditional_kotlin() -> usize {
-    let src = "fun f(a: Boolean, b: Boolean): Int {\n  if (a) { return 1 }\n  if (b) { return 1 }\n  return 0\n}\n";
+    let src = "fun f(a: Boolean, b: Boolean): Int {\n  if (a) { return 1 }\n  if (b) { return 1 }\n  var d = false\n  while (!d) {\n    if (g()) { d = true }\n  }\n  return 0\n}\n";
     run_conditional("syntax-rules-kotlin", check_kotlin_source, src)
 }

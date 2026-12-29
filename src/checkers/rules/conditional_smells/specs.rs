@@ -2,7 +2,7 @@
 //! Node kinds verified against each grammar's `to_sexp()` output.
 
 use super::{
-    ConditionalSmellsSpec, IfParts, Language, Node, field_if_parts, is_bool_literal, is_comment,
+    ConditionalSmellsSpec, IfParts, Language, Node, field_if_parts, is_bool_literal,
     never_member_name,
 };
 
@@ -22,6 +22,11 @@ pub(in crate::checkers::rules) fn spec_for(
 
 const JS_TS_SPEC: ConditionalSmellsSpec = ConditionalSmellsSpec {
     identifier_kind: "identifier",
+    read_identifier_kinds: &[
+        "shorthand_property_identifier",
+        "shorthand_property_identifier_pattern",
+    ],
+    template_text_kind: None,
     bool_literal_kinds: &["true", "false"],
     bool_literal_texts: &[],
     closure_kinds: &[
@@ -55,6 +60,8 @@ const JS_TS_SPEC: ConditionalSmellsSpec = ConditionalSmellsSpec {
 
 const PYTHON_SPEC: ConditionalSmellsSpec = ConditionalSmellsSpec {
     identifier_kind: "identifier",
+    read_identifier_kinds: &[],
+    template_text_kind: None,
     bool_literal_kinds: &["true", "false"],
     bool_literal_texts: &[],
     closure_kinds: &["function_definition", "lambda"],
@@ -75,6 +82,8 @@ const PYTHON_SPEC: ConditionalSmellsSpec = ConditionalSmellsSpec {
 
 const JAVA_SPEC: ConditionalSmellsSpec = ConditionalSmellsSpec {
     identifier_kind: "identifier",
+    read_identifier_kinds: &[],
+    template_text_kind: None,
     bool_literal_kinds: &["true", "false"],
     bool_literal_texts: &[],
     closure_kinds: &["lambda_expression", "class_body"],
@@ -104,6 +113,8 @@ const JAVA_SPEC: ConditionalSmellsSpec = ConditionalSmellsSpec {
 /// identifiers) and no field names on `if_expression` beyond `condition`.
 const KOTLIN_SPEC: ConditionalSmellsSpec = ConditionalSmellsSpec {
     identifier_kind: "identifier",
+    read_identifier_kinds: &[],
+    template_text_kind: Some("string_content"),
     bool_literal_kinds: &["identifier"],
     bool_literal_texts: &["true", "false"],
     closure_kinds: &[
@@ -168,7 +179,7 @@ fn kotlin_bool_decl<'t>(
     spec: &ConditionalSmellsSpec,
     src: &[u8],
 ) -> Option<Node<'t>> {
-    if node.kind() != "property_declaration" || node.named_child_count() < 2 {
+    if node.kind() != "property_declaration" {
         return None;
     }
     let variable = node
@@ -195,9 +206,11 @@ fn java_member_name(node: Node) -> bool {
     })
 }
 
+/// kotlin-ng has no suffix node: `obj.done` is a `navigation_expression` whose second child
+/// is the bare member identifier.
 fn kotlin_member_name(node: Node) -> bool {
     node.parent()
-        .is_some_and(|p| p.kind() == "navigation_suffix")
+        .is_some_and(|p| p.kind() == "navigation_expression" && p.named_child(0) != Some(node))
 }
 
 fn kotlin_if_parts(stmt: Node) -> Option<IfParts> {
@@ -206,9 +219,6 @@ fn kotlin_if_parts(stmt: Node) -> Option<IfParts> {
         return None;
     }
     let condition = stmt.child_by_field_name("condition")?;
-    let mut next = condition.next_named_sibling();
-    while let Some(n) = next.filter(|n| is_comment(*n)) {
-        next = n.next_named_sibling();
-    }
-    Some((condition, next?))
+    // A comment here is the then-branch; `has_comment` then drops the guard, as intended.
+    Some((condition, condition.next_named_sibling()?))
 }

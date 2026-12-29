@@ -1636,7 +1636,22 @@ impl Checker for SyntaxRulesChecker {
     }
 
     fn description(&self) -> &str {
-        "native syntactic rule catalog: long-function, deep-nesting, long-parameter-list, flag-argument, unreachable-code, replace-magic-literal, extract-variable, decompose-conditional, consolidate-conditional, remove-control-flag (see docs/syntax-rules.md; consolidate-conditional and remove-control-flag are opt-in via `enable_rules` for TypeScript, JavaScript, Python, Java and Kotlin; for Go, consolidate-conditional, flag-argument, replace-magic-literal, long-function, long-parameter-list, decompose-conditional, deep-nesting and extract-variable are opt-in via `enable_rules`)"
+        match self.lang {
+            Language::Go => {
+                "native syntactic rule catalog: long-function, deep-nesting, long-parameter-list, flag-argument, unreachable-code, replace-magic-literal, extract-variable, decompose-conditional, consolidate-conditional, remove-control-flag (see docs/syntax-rules.md; for Go, consolidate-conditional, flag-argument, replace-magic-literal, long-function, long-parameter-list, decompose-conditional, deep-nesting and extract-variable are opt-in via `enable_rules`)"
+            }
+            Language::TypeScript
+            | Language::Tsx
+            | Language::JavaScript
+            | Language::Python
+            | Language::Java
+            | Language::Kotlin => {
+                "native syntactic rule catalog: long-function, deep-nesting, long-parameter-list, flag-argument, unreachable-code, replace-magic-literal, extract-variable, decompose-conditional, consolidate-conditional, remove-control-flag (see docs/syntax-rules.md; consolidate-conditional and remove-control-flag are opt-in via `enable_rules`)"
+            }
+            Language::Rust | Language::Bash => {
+                "native syntactic rule catalog: long-function, deep-nesting, long-parameter-list, flag-argument, unreachable-code, replace-magic-literal, extract-variable, decompose-conditional, consolidate-conditional, remove-control-flag (see docs/syntax-rules.md)"
+            }
+        }
     }
 
     fn language(&self) -> Option<Language> {
