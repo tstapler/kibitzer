@@ -100,3 +100,97 @@ fn bulk_fetch_kotlin_skips_test_paths() {
     assert_eq!(at("src/main/kotlin/A.kt").len(), 1);
     assert!(at("src/test/kotlin/ATest.kt").is_empty());
 }
+
+#[test]
+fn bulk_fetch_kotlin_ignores_exits_that_belong_to_nested_scopes() {
+    for inner in [
+        "for (k in 1..2) { break }",
+        "while (more()) { break }",
+        "do { break } while (more())",
+        "run { return@run }",
+        "val g = fun(): Int { return 1 }",
+        "fun g() { return }",
+        "val o = object : R { override fun run() { return } }",
+    ] {
+        let src = func(&format!(
+            "for (u in repo.listUsers()) {{ if (u.id == id) {{ {inner} }} }}\nreturn null"
+        ));
+        assert!(run(&src).is_empty(), "{inner}");
+    }
+}
+
+#[test]
+fn bulk_fetch_kotlin_counts_exits_that_still_leave_the_scanned_loop() {
+    for inner in [
+        "when (k) { 1 -> break\nelse -> log() }",
+        "for (k in 1..2) { return u }",
+        "outer@ while (more()) { break@outer }",
+        "log(); break",
+    ] {
+        let src = func(&format!(
+            "for (u in repo.listUsers()) {{ if (u.id == id) {{ {inner} }} }}\nreturn null"
+        ));
+        assert_eq!(run(&src).len(), 1, "{inner}");
+    }
+}
+
+#[test]
+fn bulk_fetch_kotlin_ignores_a_match_whose_break_only_leaves_an_inner_loop() {
+    let src = func(
+        "for (u in repo.listUsers()) { while (more()) { if (u.id == id) { break } } }\nreturn null",
+    );
+    assert!(run(&src).is_empty());
+}
+
+#[test]
+fn bulk_fetch_kotlin_every_find_method_and_passthrough_is_recognised() {
+    for method in [
+        "single",
+        "singleOrNull",
+        "last",
+        "lastOrNull",
+        "findLast",
+        "indexOfFirst",
+    ] {
+        let src = func(&format!(
+            "return repo.listUsers().{method} {{ it.id == id }}"
+        ));
+        assert_eq!(run(&src).len(), 1, "{method}");
+    }
+    let src = func("return repo.listUsers().asIterable().first { it.id == id }");
+    assert_eq!(run(&src).len(), 1);
+}
+
+#[test]
+fn bulk_fetch_kotlin_extra_prefixes_are_recognised_and_list_roots_is_not_a_fetch() {
+    for call in ["fetchAllUsers()", "loadAllUsers()"] {
+        let src = func(&format!("return repo.{call}.first {{ it.id == id }}"));
+        assert_eq!(run(&src).len(), 1, "{call}");
+    }
+    let src = func("return File.listRoots().first { it.id == id }");
+    assert!(run(&src).is_empty());
+}
+
+#[test]
+fn bulk_fetch_kotlin_scans_kotlin_source_and_script_files() {
+    assert_eq!(
+        BulkFetchLinearScanKotlinChecker.file_globs(),
+        ["**/*.kt", "**/*.kts"]
+    );
+}
+
+#[test]
+fn bulk_fetch_kotlin_does_not_enter_anonymous_functions() {
+    let src = func(
+        "val g = fun(): User? { for (u in repo.listUsers()) { if (u.id == id) return u }\nreturn null }\nreturn g()",
+    );
+    assert!(run(&src).is_empty());
+}
+
+#[test]
+fn bulk_fetch_kotlin_does_not_enter_object_literal_initializers() {
+    let src = func(
+        "val o = object { init { for (u in repo.listUsers()) { if (u.id == id) return } } }\nreturn null",
+    );
+    assert!(run(&src).is_empty());
+}

@@ -139,6 +139,17 @@ fn bulk_source<'a>(
     }
 }
 
+/// Nodes whose `break` targets themselves, not the loop being scanned.
+const INNER_BREAK_SCOPES: &[&str] = &["for_statement", "while_statement", "do_while_statement"];
+
+/// Nodes whose `return`/`break` do not leave the enclosing function's loop.
+const SKIPPED_SCOPES: &[&str] = &[
+    "lambda_literal",
+    "anonymous_function",
+    "function_declaration",
+    "class_body",
+];
+
 struct Scan<'a> {
     source: &'a str,
     params: Vec<&'a str>,
@@ -237,21 +248,49 @@ impl<'a> Scan<'a> {
         }
         let item = text(var.named_child(0)?, self.source);
         let fetch = bulk_source(*iterable, self.source, &self.bulk_vars)?;
-        let mut hit = false;
-        walk_preorder(*body, &mut |n| {
-            if n.kind() == "if_expression"
-                && let Some((cond, branch)) = self.then_branch(n)
-                && self.matches_key(cond, item)
-            {
-                walk_preorder(branch, &mut |inner| {
-                    hit |= SPEC.is_exit_kind(inner.kind())
-                        || (inner.kind() == "identifier" && text(inner, self.source) == "break");
-                    !hit
-                });
-            }
-            !hit
-        });
-        hit.then(|| (node.start_position().row + 1, fetch))
+        self.exits_on_match(*body, item, false)
+            .then(|| (node.start_position().row + 1, fetch))
+    }
+
+    /// Whether an `if` keyed on `item` under `node` leaves the scanned loop. Lambdas and
+    /// nested functions have their own control flow, so they are not entered.
+    fn exits_on_match(&self, node: Node, item: &str, in_inner: bool) -> bool {
+        if SKIPPED_SCOPES.contains(&node.kind()) {
+            return false;
+        }
+        if node.kind() == "if_expression"
+            && let Some((cond, branch)) = self.then_branch(node)
+            && self.matches_key(cond, item)
+            && self.leaves_loop(branch, in_inner)
+        {
+            return true;
+        }
+        let in_inner = in_inner || INNER_BREAK_SCOPES.contains(&node.kind());
+        let mut cursor = node.walk();
+        node.children(&mut cursor)
+            .any(|c| self.exits_on_match(c, item, in_inner))
+    }
+
+    /// A `return`, or a `break` not captured by an inner loop (`when` does not capture one).
+    /// A labelled `break` may target an outer loop, so it always counts.
+    fn leaves_loop(&self, node: Node, in_inner: bool) -> bool {
+        let kind = node.kind();
+        if SKIPPED_SCOPES.contains(&kind) {
+            return false;
+        }
+        if SPEC.is_exit_kind(kind) {
+            return true;
+        }
+        if kind == "labeled_expression" && text(node, self.source).starts_with("break@") {
+            return true;
+        }
+        if kind == "identifier" && text(node, self.source) == "break" {
+            return !in_inner;
+        }
+        let in_inner = in_inner || INNER_BREAK_SCOPES.contains(&kind);
+        let mut cursor = node.walk();
+        node.children(&mut cursor)
+            .any(|c| self.leaves_loop(c, in_inner))
     }
 
     /// The condition and the `then` branch of an `if`; the grammar has no field for the branch.
@@ -301,9 +340,7 @@ fn scan_function<'a>(func: Node<'a>, source: &'a str) -> Option<(usize, &'a str)
     let mut found = None;
     walk_preorder(first_child_of_kind(func, "function_body")?, &mut |n| {
         match n.kind() {
-            "function_declaration" | "lambda_literal" | "anonymous_function" | "class_body" => {
-                return false;
-            }
+            k if SKIPPED_SCOPES.contains(&k) => return false,
             "property_declaration" => {
                 if let Some(var) = first_child_of_kind(n, "variable_declaration")
                     && let Some(name) = var.named_child(0)

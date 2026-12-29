@@ -117,3 +117,81 @@ fn bulk_fetch_java_skips_test_paths() {
     assert_eq!(at("src/main/java/A.java").len(), 1);
     assert!(at("src/test/java/ATest.java").is_empty());
 }
+
+#[test]
+fn bulk_fetch_java_ignores_exits_that_belong_to_nested_scopes() {
+    for inner in [
+        "switch (k) { case 1: log(); break; default: break; }",
+        "while (more()) { break; }",
+        "for (int i = 0; i < 2; i++) { break; }",
+        "do { break; } while (more());",
+        "Runnable r = () -> { return; };",
+        "Runnable r = new Runnable() { public void run() { return; } };",
+    ] {
+        let src = method(&format!(
+            "for (User u : repo.listUsers()) {{ if (u.id.equals(id)) {{ {inner} }} }}\nreturn null;"
+        ));
+        assert!(run(&src).is_empty(), "{inner}");
+    }
+}
+
+#[test]
+fn bulk_fetch_java_counts_exits_that_still_leave_the_scanned_loop() {
+    for inner in [
+        "switch (k) { case 1: return u; default: log(); }",
+        "while (more()) { return u; }",
+        "outer_label: while (more()) { break outer_label; }",
+        "log(); break;",
+    ] {
+        let src = method(&format!(
+            "for (User u : repo.listUsers()) {{ if (u.id.equals(id)) {{ {inner} }} }}\nreturn null;"
+        ));
+        assert_eq!(run(&src).len(), 1, "{inner}");
+    }
+}
+
+#[test]
+fn bulk_fetch_java_ignores_a_match_whose_break_only_leaves_an_inner_loop() {
+    let src = method(
+        "for (User u : repo.listUsers()) { while (more()) { if (u.id.equals(id)) { break; } } }\nreturn null;",
+    );
+    assert!(run(&src).is_empty());
+}
+
+#[test]
+fn bulk_fetch_java_does_not_enter_lambdas_or_anonymous_class_bodies() {
+    let lambda = method(
+        "Supplier<User> s = () -> { for (User u : repo.listUsers()) { if (u.id.equals(id)) return u; } return null; };\nreturn s.get();",
+    );
+    assert!(run(&lambda).is_empty());
+    let init = method(
+        "return new Object() { { for (User u : repo.listUsers()) { if (u.id.equals(id)) return; } } }.u;",
+    );
+    assert!(run(&init).is_empty());
+}
+
+#[test]
+fn bulk_fetch_java_parallel_stream_and_extra_prefixes_are_recognised() {
+    for src in [
+        "return repo.listUsers().parallelStream().filter(u -> u.id == id).findFirst().get();",
+        "for (User u : repo.fetchAllUsers()) if (u.id == id) return u;\nreturn null;",
+        "for (User u : repo.loadAllUsers()) if (u.id == id) return u;\nreturn null;",
+    ] {
+        assert_eq!(run(&method(src)).len(), 1, "{src}");
+    }
+}
+
+#[test]
+fn bulk_fetch_java_needs_a_single_lambda_parameter_and_filter_argument() {
+    for src in [
+        "return repo.listUsers().stream().filter((u, v) -> u.id == id).findFirst().get();",
+        "return repo.listUsers().stream().filter(u -> u.id == id, extra).findFirst().get();",
+    ] {
+        assert!(run(&method(src)).is_empty(), "{src}");
+    }
+}
+
+#[test]
+fn bulk_fetch_java_scans_only_java_files() {
+    assert_eq!(BulkFetchLinearScanJavaChecker.file_globs(), ["**/*.java"]);
+}

@@ -115,6 +115,32 @@ fn bulk_source<'a>(
     }
 }
 
+/// Nodes whose `break` targets themselves, not the loop being scanned.
+const INNER_BREAK_SCOPES: &[&str] = &[
+    "enhanced_for_statement",
+    "for_statement",
+    "while_statement",
+    "do_statement",
+    "switch_expression",
+];
+
+/// Nodes whose `return`/`break` do not leave the enclosing method's loop.
+const SKIPPED_SCOPES: &[&str] = &["lambda_expression", "class_body"];
+
+/// A `return`, or a `break` not captured by an inner loop/switch (a labelled `break` may
+/// target an outer loop, so it always counts).
+fn leaves_loop(node: Node, in_inner: bool) -> bool {
+    match node.kind() {
+        k if SKIPPED_SCOPES.contains(&k) => return false,
+        "break_statement" => return !in_inner || node.named_child_count() > 0,
+        k if SPEC.is_exit_kind(k) => return true,
+        _ => {}
+    }
+    let in_inner = in_inner || INNER_BREAK_SCOPES.contains(&node.kind());
+    let mut cursor = node.walk();
+    node.children(&mut cursor).any(|c| leaves_loop(c, in_inner))
+}
+
 struct Scan<'a> {
     source: &'a str,
     params: Vec<&'a str>,
@@ -220,23 +246,30 @@ impl<'a> Scan<'a> {
             &self.bulk_vars,
         )?;
         let item = text(node.child_by_field_name("name")?, self.source);
-        let mut hit = false;
-        walk_preorder(node.child_by_field_name("body")?, &mut |n| {
-            if n.kind() == "if_statement"
-                && let (Some(cond), Some(body)) = (
-                    n.child_by_field_name("condition"),
-                    n.child_by_field_name("consequence"),
-                )
-                && self.matches_key(cond, item)
-            {
-                walk_preorder(body, &mut |inner| {
-                    hit |= SPEC.is_exit_kind(inner.kind());
-                    !hit
-                });
-            }
-            !hit
-        });
-        hit.then(|| (node.start_position().row + 1, fetch))
+        self.exits_on_match(node.child_by_field_name("body")?, item, false)
+            .then(|| (node.start_position().row + 1, fetch))
+    }
+
+    /// Whether an `if` keyed on `item` under `node` leaves the scanned loop. Lambdas and
+    /// anonymous classes have their own control flow, so they are not entered.
+    fn exits_on_match(&self, node: Node, item: &str, in_inner: bool) -> bool {
+        if SKIPPED_SCOPES.contains(&node.kind()) {
+            return false;
+        }
+        if node.kind() == "if_statement"
+            && let (Some(cond), Some(body)) = (
+                node.child_by_field_name("condition"),
+                node.child_by_field_name("consequence"),
+            )
+            && self.matches_key(cond, item)
+            && leaves_loop(body, in_inner)
+        {
+            return true;
+        }
+        let in_inner = in_inner || INNER_BREAK_SCOPES.contains(&node.kind());
+        let mut cursor = node.walk();
+        node.children(&mut cursor)
+            .any(|c| self.exits_on_match(c, item, in_inner))
     }
 
     /// A rebind shadows the earlier fetch.
@@ -275,7 +308,8 @@ fn scan_method<'a>(method: Node, source: &'a str) -> Option<(usize, &'a str)> {
     let mut found = None;
     walk_preorder(method.child_by_field_name("body")?, &mut |n| {
         match n.kind() {
-            "method_declaration" | "lambda_expression" | "class_body" => return false,
+            "method_declaration" => return false,
+            k if SKIPPED_SCOPES.contains(&k) => return false,
             "variable_declarator" => {
                 if let Some(name) = n.child_by_field_name("name") {
                     scan.rebind(text(name, source), n.child_by_field_name("value"));
