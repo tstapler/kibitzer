@@ -607,6 +607,10 @@ that still needs the owner's approval.
 | `go-bulk-fetch-linear-scan` | Supported |  | n/a |
 | `go-table-driven-test-candidate` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `java-ignored-error` | Supported |  | n/a |
+| `typescript-ignored-error` | Not applicable for Rust | (reason: Applies to TypeScript files only; Rust files use `rust-ignored-error`.) | n/a |
+| `javascript-ignored-error` | Not applicable for Rust | (reason: Applies to JavaScript files only; Rust files use `rust-ignored-error`.) | n/a |
+| `python-ignored-error` | Not applicable for Rust | (reason: Applies to Python files only; Rust files use `rust-ignored-error`.) | n/a |
+| `kotlin-ignored-error` | Not applicable for Rust | (reason: Applies to Kotlin files only; Rust files use `rust-ignored-error`.) | n/a |
 | `java-error-context` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `java-swallowed-interrupt` | Not applicable for Rust | (reason: Rust has no checked thread interruption, so there is no swallowed interrupt to flag.) | n/a |
 | `java-lost-exception-cause` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
@@ -698,6 +702,9 @@ Registered checks that no default entry runs.
 | `bulk-fetch-linear-scan-javascript` | Not applicable for Rust | (reason: Applies to JavaScript files only; Rust files use `bulk-fetch-linear-scan-rust`.) | n/a |
 | `bulk-fetch-linear-scan-python` | Not applicable for Rust | (reason: Applies to Python files only; Rust files use `bulk-fetch-linear-scan-rust`.) | n/a |
 | `sentinel-return-typescript` | Not applicable for Rust | (reason: Applies to TypeScript files only; Rust files use `sentinel-return-rust`.) | n/a |
+| `primitive-obsession-typescript` | Not applicable for Rust | (reason: Applies to TypeScript files only; Rust files use `primitive-obsession-rust`.) | n/a |
+| `primitive-obsession-java` | Not applicable for Rust | (reason: Applies to Java files only; Rust files use `primitive-obsession-rust`.) | n/a |
+| `primitive-obsession-kotlin` | Not applicable for Rust | (reason: Applies to Kotlin files only; Rust files use `primitive-obsession-rust`.) | n/a |
 | `sentinel-return-python` | Not applicable for Rust | (reason: Applies to Python files only; Rust files use `sentinel-return-rust`.) | n/a |
 | `sentence-length-uniformity` | Not applicable for Rust | (reason: Checks Markdown documentation rather than source code, so there is no Rust-specific version.) | n/a |
 | `hollow-qualifier-phrasing` | Not applicable for Rust | (reason: Checks Markdown documentation rather than source code, so there is no Rust-specific version.) | n/a |

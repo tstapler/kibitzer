@@ -1,0 +1,3 @@
+# T1.4b (part 2): two new opt-in bulk-fetch-linear-scan checkers; no existing check changes
+bulk-fetch-linear-scan-java  # new opt-in name
+bulk-fetch-linear-scan-kotlin  # new opt-in name

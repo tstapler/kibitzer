@@ -512,6 +512,11 @@ pub fn summarize(rec: &DispatchRecord, config: &Config) -> RustSummary {
         if !classified.insert(row.clone()) {
             continue;
         }
+        // Post-freeze non-Rust names have no Rust row (T0.3h): not applicable, not unclassified.
+        if crate::language_parity::exempts_rust_row(&row) {
+            s.a += 1;
+            continue;
+        }
         let state = state_in(config, &row);
         let label = label_for(&row, &state);
         let ran = rec.ran.get(&name).is_some_and(live);
@@ -1471,6 +1476,22 @@ mod tests {
         assert!(config.checks.iter().any(|c| c.name == "package-size"));
         assert!(s.n > 0, "{}", s.line());
         assert_eq!(s.u, 0, "unclassified checks in: {}", s.line());
+    }
+
+    #[test]
+    fn summary_should_CountExemptNonRustNameAsNotApplicable_When_ItHasNoRustRow() {
+        let java = "bulk-fetch-linear-scan-java";
+        assert!(crate::language_parity::exempts_rust_row(java));
+        let rec = DispatchRecord::new(Entry::Batch);
+        let base = summarize(&rec, &default_config());
+        let mut config = default_config();
+        let mut c = check(&config, "rust-file-size");
+        c.name = java.to_string();
+        c.checker = Some(java.to_string());
+        config.checks.push(c);
+        let s = summarize(&rec, &config);
+        assert_eq!(s.u, base.u, "exempt name is not unclassified: {}", s.line());
+        assert_eq!(s.a, base.a + 1, "counted not applicable: {}", s.line());
     }
 
     #[test]

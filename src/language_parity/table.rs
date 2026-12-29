@@ -33,6 +33,14 @@ const fn same(key: &'static str) -> LangParity {
     }
 }
 
+/// A cell served by another row's names that a project PR adds: needs a `LANG_FIXTURES` entry.
+const fn same_new(key: &'static str) -> LangParity {
+    LangParity::Supported {
+        via: Reach::SameAs(key),
+        new_cell: true,
+    }
+}
+
 const G: LangParity = LangParity::Planned(UMBRELLA_ISSUE);
 
 const fn gate(task: &'static str) -> LangParity {
@@ -82,7 +90,9 @@ const MIDDLE_MAN: &[Cap] = &[Cap::CallGraph];
 pub static TSX_GAPS: &[&str] = &[
     "sentinel-return",
     "test-no-assertion",
+    "ignored-error",
     "file-complexity",
+    "primitive-obsession",
     "bulk-fetch-linear-scan",
 ];
 
@@ -101,7 +111,14 @@ pub static LANGUAGE_PARITY: &[FamilyRow] = &[
     ),
     row(
         "syntax-rules-conditional",
-        [same("syntax-rules"), G, G, G, G, G],
+        [
+            same("syntax-rules"),
+            same_new("syntax-rules"),
+            same_new("syntax-rules"),
+            same_new("syntax-rules"),
+            same_new("syntax-rules"),
+            same_new("syntax-rules"),
+        ],
     ),
     row(
         "comment-quality",
@@ -165,11 +182,11 @@ pub static LANGUAGE_PARITY: &[FamilyRow] = &[
         "ignored-error",
         [
             reg(&["go-ignored-error"]),
-            G,
-            G,
-            G,
+            reg_new(&["typescript-ignored-error"]),
+            reg_new(&["javascript-ignored-error"]),
+            reg_new(&["python-ignored-error"]),
             reg(&["java-ignored-error"]),
-            G,
+            reg_new(&["kotlin-ignored-error"]),
         ],
     ),
     row(
@@ -220,11 +237,11 @@ pub static LANGUAGE_PARITY: &[FamilyRow] = &[
         "primitive-obsession",
         [
             reg(&["primitive-obsession"]),
-            G,
+            reg_new(&["primitive-obsession-typescript"]),
             na(NO_TYPES),
             gate("T4.1b"),
-            G,
-            G,
+            reg_new(&["primitive-obsession-java"]),
+            reg_new(&["primitive-obsession-kotlin"]),
         ],
     ),
     row(
@@ -234,8 +251,8 @@ pub static LANGUAGE_PARITY: &[FamilyRow] = &[
             reg_new(&["bulk-fetch-linear-scan-typescript"]),
             reg_new(&["bulk-fetch-linear-scan-javascript"]),
             reg_new(&["bulk-fetch-linear-scan-python"]),
-            G,
-            G,
+            reg_new(&["bulk-fetch-linear-scan-java"]),
+            reg_new(&["bulk-fetch-linear-scan-kotlin"]),
         ],
     ),
     row(
