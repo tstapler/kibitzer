@@ -211,6 +211,8 @@ pub static RUST_ROWED: &[&str] = &[
     "sentinel-return-python",
     "sentinel-return-typescript",
     "split-loop-go",
+    "split-loop-java",
+    "split-loop-kotlin",
     "syntax-rules-bash",
     "syntax-rules-java",
     "syntax-rules-javascript",

@@ -169,12 +169,12 @@ const EXPECTED: [(&str, &str, &str); 7] = [
     (
         "java",
         "Java",
-        "DGDDDODGDOODOOGGGEGEEENGNGGGEGGGGGGDDGGGGGGO",
+        "DGDDDODGDOODOOGGGEOEEENGNGGGEGGGGGGDDGGGGGGO",
     ),
     (
         "kotlin",
         "Kotlin",
-        "DGDDDODGDOGGGEGGGEGEEENGNGGGEGGGGGGDDGGGGGGO",
+        "DGDDDODGDOGGGEGGGEOEEENGNGGGEGGGGGGDDGGGGGGO",
     ),
 ];
 

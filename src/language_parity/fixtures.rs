@@ -30,6 +30,8 @@ pub(super) static LANG_FIXTURES: &[(&str, Column, Fixture)] = &[
         test_no_assertion_javascript,
     ),
     ("test-no-assertion", Column::Java, test_no_assertion_java),
+    ("split-loop", Column::Java, split_loop_java),
+    ("split-loop", Column::Kotlin, split_loop_kotlin),
 ];
 
 fn run(
@@ -103,6 +105,16 @@ fn test_no_assertion_java() -> usize {
         "ATest.java",
         "class ATest {\n  @Test\n  void adds() { add(1, 2); }\n}\n",
     )
+}
+
+fn split_loop_java() -> usize {
+    let src = "class A { void f() {\n  int a = 0;\n  long b = 0;\n  for (int i = 0; i < 3; i++) {\n    a += g();\n    b += h();\n  }\n} }\n";
+    run("split-loop-java", check_java_source, src)
+}
+
+fn split_loop_kotlin() -> usize {
+    let src = "fun f() {\n  var a = 0\n  var b = 0L\n  while (more()) {\n    a += g()\n    b += h()\n  }\n}\n";
+    run("split-loop-kotlin", check_kotlin_source, src)
 }
 
 fn sentinel_kotlin() -> usize {

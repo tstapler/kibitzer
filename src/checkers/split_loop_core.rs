@@ -21,6 +21,10 @@ pub(crate) trait SplitLoopSpec {
     /// Check name, used in finding messages.
     fn name(&self) -> &'static str;
     fn is_loop(&self, node: Node) -> bool;
+    /// The loop's body node. Grammars without a `body` field (Kotlin) override this.
+    fn loop_body<'a>(&self, loop_node: Node<'a>) -> Option<Node<'a>> {
+        loop_node.child_by_field_name("body")
+    }
     /// Go selector fields (`item.sum`) are `field_identifier`s and must not count, or a field
     /// named like an accumulator would link or suppress it.
     fn is_identifier(&self, node: Node) -> bool;
@@ -145,7 +149,7 @@ fn independent_accumulators<S: SplitLoopSpec>(
     for_node: Node,
     src: &[u8],
 ) -> Option<Vec<String>> {
-    let body = for_node.child_by_field_name("body")?;
+    let body = spec.loop_body(for_node)?;
     if exceeds_node_count(body, MAX_LOOP_BODY_NODES) {
         return None;
     }
