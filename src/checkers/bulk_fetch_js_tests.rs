@@ -177,3 +177,9 @@ fn bulk_fetch_js_covers_every_javascript_extension() {
     let globs = BulkFetchLinearScanJavaScriptChecker.file_globs().to_vec();
     assert_eq!(globs, ["**/*.js", "**/*.jsx", "**/*.mjs", "**/*.cjs"]);
 }
+
+#[test]
+fn bulk_fetch_js_matches_a_defaulted_javascript_parameter() {
+    let src = "function f(id = 'x') { return listUsers().find(u => u.id === id); }";
+    assert_eq!(js(src).len(), 1);
+}

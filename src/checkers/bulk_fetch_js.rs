@@ -206,10 +206,7 @@ impl<'a> Scan<'a> {
             &self.bulk_vars,
         )?;
         let callback = call.child_by_field_name("arguments")?.named_child(0)?;
-        if !matches!(
-            callback.kind(),
-            "arrow_function" | "function_expression"
-        ) {
+        if !matches!(callback.kind(), "arrow_function" | "function_expression") {
             return None;
         }
         let item = callback_item(callback, self.source)?;

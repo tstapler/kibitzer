@@ -93,7 +93,8 @@ fn bulk_fetch_python_skips_test_paths() {
 
 #[test]
 fn bulk_fetch_python_ignores_inequality_comparisons() {
-    let src = "def f(id):\n    for u in list_users():\n        if u.id != id:\n            return u\n";
+    let src =
+        "def f(id):\n    for u in list_users():\n        if u.id != id:\n            return u\n";
     assert!(run(src).is_empty());
 }
 
@@ -106,7 +107,9 @@ fn bulk_fetch_python_needs_a_single_equality() {
 #[test]
 fn bulk_fetch_python_matches_every_prefix_and_wrapper() {
     for call in ["find_all_users()", "load_all_users()", "(list_users())"] {
-        let src = format!("def f(id):\n    for u in {call}:\n        if u.id == id:\n            return u\n");
+        let src = format!(
+            "def f(id):\n    for u in {call}:\n        if u.id == id:\n            return u\n"
+        );
         assert_eq!(run(&src).len(), 1, "{src}");
     }
 }
