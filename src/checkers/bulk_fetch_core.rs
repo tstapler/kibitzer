@@ -22,7 +22,7 @@ pub(super) struct BulkFetchSpec {
     /// Unused by Go, which has no find/position call shape.
     pub find_methods: &'static [&'static str],
     /// Methods a fetched value passes through unchanged (`.unwrap()`, `.iter()`).
-    /// Unused by Go (`SnakeSegments` and `non_fetch` are Rust-only).
+    /// Unused by Go; `SnakeSegments` and `non_fetch` are used only by the Rust spec.
     pub passthrough_methods: &'static [&'static str],
 }
 

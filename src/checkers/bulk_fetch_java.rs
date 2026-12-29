@@ -19,13 +19,16 @@ const SPEC: BulkFetchSpec = BulkFetchSpec {
     prefixes: &["list", "getAll", "findAll", "fetchAll", "loadAll"],
     name_style: NameStyle::CamelBoundary,
     loop_kinds: &["enhanced_for_statement"],
-    exit_kinds: &["return_statement", "break_statement"],
+    exit_kinds: &["return_statement"],
     find_methods: &["findFirst", "findAny"],
     passthrough_methods: &["stream", "parallelStream"],
 };
 
 /// `list`-prefixed JDK names that enumerate files or build iterators rather than fetch rows.
 const NOT_FETCH: &[&str] = &["listFiles", "listRoots", "listIterator"];
+
+/// Receivers whose static `list(..)` is not a fetch.
+const NOT_FETCH_RECEIVERS: &[&str] = &["Files", "Collections"];
 
 pub struct BulkFetchLinearScanJavaChecker;
 
@@ -102,12 +105,13 @@ fn bulk_source<'a>(
                     node = node.child_by_field_name("object")?;
                     continue;
                 }
-                // `Files.list(path)` enumerates a directory.
-                let files_list = name == "list"
-                    && node
-                        .child_by_field_name("object")
-                        .is_some_and(|o| text(o, source) == "Files");
-                return (SPEC.is_bulk_name(name) && !NOT_FETCH.contains(&name) && !files_list)
+                // `Files.list` enumerates a directory, `Collections.list` copies an Enumeration.
+                let in_memory_list = name == "list"
+                    && node.child_by_field_name("object").is_some_and(|o| {
+                        NOT_FETCH_RECEIVERS
+                            .contains(&text(o, source).rsplit('.').next().unwrap_or(""))
+                    });
+                return (SPEC.is_bulk_name(name) && !NOT_FETCH.contains(&name) && !in_memory_list)
                     .then_some(name);
             }
             _ => return None,

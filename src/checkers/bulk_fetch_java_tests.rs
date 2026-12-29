@@ -65,6 +65,8 @@ fn bulk_fetch_java_is_silent_on_other_scans() {
         "return repo.listUsers().stream().filter(u -> u.id != id).findFirst().get();",
         "return repo.listUsers().stream().filter(u -> u.id == id).collect(toList());",
         "return repo.getUser(id);",
+        "for (User u : repo.listUsers()) { if (Foo.equals(u.getId(), id)) return u; }\nreturn null;",
+        "for (User u : repo.listUsers()) { if (users.id == id) return u; }\nreturn null;",
     ] {
         assert!(run(&method(body)).is_empty(), "{body}");
     }
@@ -77,6 +79,8 @@ fn bulk_fetch_java_filesystem_and_iterator_names_are_not_fetches() {
         "Files.list(path)",
         "xs.listIterator()",
         "File.listRoots()",
+        "Collections.list(en)",
+        "java.util.Collections.list(en)",
     ] {
         let src = method(&format!(
             "for (User u : {call}) {{ if (u.getName().equals(id)) {{ return u; }} }}\nreturn null;"
@@ -124,6 +128,7 @@ fn bulk_fetch_java_ignores_exits_that_belong_to_nested_scopes() {
         "switch (k) { case 1: log(); break; default: break; }",
         "while (more()) { break; }",
         "for (int i = 0; i < 2; i++) { break; }",
+        "for (Item x : u.items()) { break; }",
         "do { break; } while (more());",
         "Runnable r = () -> { return; };",
         "Runnable r = new Runnable() { public void run() { return; } };",
@@ -173,6 +178,7 @@ fn bulk_fetch_java_does_not_enter_lambdas_or_anonymous_class_bodies() {
 #[test]
 fn bulk_fetch_java_parallel_stream_and_extra_prefixes_are_recognised() {
     for src in [
+        "for (User u : (repo.listUsers())) if (u.id == id) return u;\nreturn null;",
         "return repo.listUsers().parallelStream().filter(u -> u.id == id).findFirst().get();",
         "for (User u : repo.fetchAllUsers()) if (u.id == id) return u;\nreturn null;",
         "for (User u : repo.loadAllUsers()) if (u.id == id) return u;\nreturn null;",
@@ -194,4 +200,12 @@ fn bulk_fetch_java_needs_a_single_lambda_parameter_and_filter_argument() {
 #[test]
 fn bulk_fetch_java_scans_only_java_files() {
     assert_eq!(BulkFetchLinearScanJavaChecker.file_globs(), ["**/*.java"]);
+}
+
+#[test]
+fn bulk_fetch_java_does_not_enter_a_local_interface_method() {
+    let src = method(
+        "interface Q { default void g() { for (User u : repo.listUsers()) { if (u.id == id) return; } } }\nreturn null;",
+    );
+    assert!(run(&src).is_empty());
 }

@@ -2673,8 +2673,9 @@ exit=0
   ]
 }
 $ kibitzer check enable ignored-error --lang kotlin
-ignored-error (Kotlin): not built yet (see #298)
-exit=2
+kotlin-ignored-error: enabled (added to "checks")
+wrote <dir>/.kibitzer/inspect.json
+exit=0
 --- config
 {
   "checks": [
@@ -2701,6 +2702,15 @@ exit=2
       "scope": [
         "**/*.java",
         "!**/test/**"
+      ]
+    },
+    {
+      "name": "kotlin-ignored-error",
+      "checker": "kotlin-ignored-error",
+      "severity": "advisory",
+      "scope": [
+        "**/*.kt",
+        "**/*.kts"
       ]
     }
   ]
@@ -2735,6 +2745,15 @@ exit=2
         "**/*.java",
         "!**/test/**"
       ]
+    },
+    {
+      "name": "kotlin-ignored-error",
+      "checker": "kotlin-ignored-error",
+      "severity": "advisory",
+      "scope": [
+        "**/*.kt",
+        "**/*.kts"
+      ]
     }
   ]
 }
@@ -2768,6 +2787,15 @@ exit=2
         "**/*.java",
         "!**/test/**"
       ]
+    },
+    {
+      "name": "kotlin-ignored-error",
+      "checker": "kotlin-ignored-error",
+      "severity": "advisory",
+      "scope": [
+        "**/*.kt",
+        "**/*.kts"
+      ]
     }
   ]
 }
@@ -2800,6 +2828,15 @@ exit=1
       "scope": [
         "**/*.java",
         "!**/test/**"
+      ]
+    },
+    {
+      "name": "kotlin-ignored-error",
+      "checker": "kotlin-ignored-error",
+      "severity": "advisory",
+      "scope": [
+        "**/*.kt",
+        "**/*.kts"
       ]
     }
   ]

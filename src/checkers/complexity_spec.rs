@@ -13,11 +13,11 @@ pub(crate) struct ComplexitySpec {
     pub function_kinds: &'static [&'static str],
     /// Each node of one of these kinds adds one decision point.
     pub branch_kinds: &'static [&'static str],
-    /// `(container, arm)`: a container adds one per arm except the last (the catch-all).
-    // Rust-only: inert for Go (no arm container).
-    pub arm_container: Option<(&'static str, &'static str)>,
+    /// `(container, arm kinds)`: a container adds one per arm except the last (the catch-all).
+    // Inert for Go (no arm container).
+    pub arm_container: Option<(&'static str, &'static [&'static str])>,
     pub binary_kind: &'static str,
-    // Rust-only: inert for Go, whose `function_declaration` cannot nest.
+    // Inert for Go, whose `function_declaration` cannot nest.
     /// A nested function is its own complexity root and is not summed into its parent.
     pub nested_functions_are_roots: bool,
 }
@@ -49,14 +49,116 @@ pub(crate) const RUST_SPEC: ComplexitySpec = ComplexitySpec {
         "while_expression",
         "loop_expression",
     ],
-    arm_container: Some(("match_block", "match_arm")),
+    arm_container: Some(("match_block", &["match_arm"])),
+    binary_kind: "binary_expression",
+    nested_functions_are_roots: true,
+};
+
+// The five non-Rust specs below are modelled on ESLint's `complexity` rule: every function-like
+// node, lambdas included, is its own root, and `catch`, the ternary and the null-coalescing
+// operator count alongside `if`, loops, cases and `&&`/`||`. Deliberately not counted (ESLint or
+// mccabe do): logical assignment (`||=`), default parameters, comprehension clauses, Java
+// instance-initializer blocks. A `switch`/`match`/`when` adds one per arm but the last, so one
+// with no catch-all undercounts by one (Rust and exhaustive `when` have none to find).
+
+/// Shared by the TypeScript and JavaScript grammars, which name these kinds identically.
+const ECMASCRIPT_SPEC: ComplexitySpec = ComplexitySpec {
+    function_kinds: &[
+        "function_declaration",
+        "generator_function_declaration",
+        "function_expression",
+        "generator_function",
+        "method_definition",
+        "arrow_function",
+    ],
+    branch_kinds: &[
+        "if_statement",
+        "for_statement",
+        "for_in_statement",
+        "while_statement",
+        "do_statement",
+        "switch_case",
+        "catch_clause",
+        "ternary_expression",
+    ],
+    arm_container: None,
+    binary_kind: "binary_expression",
+    nested_functions_are_roots: true,
+};
+
+pub(crate) const TYPESCRIPT_SPEC: ComplexitySpec = ECMASCRIPT_SPEC;
+pub(crate) const JAVASCRIPT_SPEC: ComplexitySpec = ECMASCRIPT_SPEC;
+
+pub(crate) const PYTHON_SPEC: ComplexitySpec = ComplexitySpec {
+    function_kinds: &["function_definition", "lambda"],
+    branch_kinds: &[
+        "if_statement",
+        "elif_clause",
+        "for_statement",
+        "while_statement",
+        "except_clause",
+        "except_group_clause",
+        "conditional_expression",
+    ],
+    // `match` cases sit in a plain `block`; every other block has no `case_clause` child, so
+    // the saturating subtraction leaves it at zero.
+    arm_container: Some(("block", &["case_clause"])),
+    binary_kind: "boolean_operator",
+    nested_functions_are_roots: true,
+};
+
+pub(crate) const JAVA_SPEC: ComplexitySpec = ComplexitySpec {
+    function_kinds: &[
+        "method_declaration",
+        "constructor_declaration",
+        "compact_constructor_declaration",
+        "static_initializer",
+        "lambda_expression",
+    ],
+    branch_kinds: &[
+        "if_statement",
+        "for_statement",
+        "enhanced_for_statement",
+        "while_statement",
+        "do_statement",
+        "catch_clause",
+        "ternary_expression",
+    ],
+    // Old-style `case:` groups and arrow `case ->` rules never mix in one switch.
+    arm_container: Some((
+        "switch_block",
+        &["switch_block_statement_group", "switch_rule"],
+    )),
+    binary_kind: "binary_expression",
+    nested_functions_are_roots: true,
+};
+
+pub(crate) const KOTLIN_SPEC: ComplexitySpec = ComplexitySpec {
+    function_kinds: &[
+        "function_declaration",
+        "anonymous_function",
+        "secondary_constructor",
+        "anonymous_initializer",
+        "getter",
+        "setter",
+        "lambda_literal",
+    ],
+    branch_kinds: &[
+        "if_expression",
+        "for_statement",
+        "while_statement",
+        "do_while_statement",
+        "catch_block",
+    ],
+    arm_container: Some(("when_expression", &["when_entry"])),
     binary_kind: "binary_expression",
     nested_functions_are_roots: true,
 };
 
 impl ComplexitySpec {
     pub(crate) fn is_function(&self, node: Node) -> bool {
-        self.function_kinds.contains(&node.kind())
+        // Named only: Python's `lambda` keyword token shares its kind with the `lambda` node.
+        node.is_named() && self.function_kinds.contains(&node.kind())
     }
 
     /// Decision points under `node` (not counting the implicit +1 of the function itself).
@@ -81,12 +183,12 @@ impl ComplexitySpec {
         if self.branch_kinds.contains(&kind) {
             return 1;
         }
-        if let Some((container, arm)) = self.arm_container
+        if let Some((container, arms)) = self.arm_container
             && kind == container
         {
             return node
                 .named_children(&mut node.walk())
-                .filter(|c| c.kind() == arm)
+                .filter(|c| arms.contains(&c.kind()))
                 .count()
                 .saturating_sub(1);
         }
@@ -100,8 +202,9 @@ impl ComplexitySpec {
 fn is_short_circuit(binary_expression: Node) -> bool {
     binary_expression
         .child_by_field_name("operator")
-        // `&&`/`||` are anonymous tokens with no typed-kind variant.
-        .is_some_and(|op| matches!(op.kind(), "&&" | "||"))
+        // Anonymous tokens with no typed-kind variant: `??` is TypeScript/JavaScript, `?:`
+        // Kotlin's elvis, `and`/`or` Python's. No Go or Rust binary operator spells any of them.
+        .is_some_and(|op| matches!(op.kind(), "&&" | "||" | "??" | "?:" | "and" | "or"))
 }
 
 #[cfg(test)]
@@ -161,7 +264,10 @@ mod tests {
         assert_eq!(RUST_SPEC.function_kinds, [RustKind::FunctionItem.as_str()]);
         assert_eq!(
             RUST_SPEC.arm_container,
-            Some((RustKind::MatchBlock.as_str(), RustKind::MatchArm.as_str()))
+            Some((
+                RustKind::MatchBlock.as_str(),
+                &[RustKind::MatchArm.as_str()][..]
+            ))
         );
         assert_eq!(RUST_SPEC.binary_kind, RustKind::BinaryExpression.as_str());
     }

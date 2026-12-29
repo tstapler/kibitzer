@@ -35,8 +35,15 @@ const SPEC: BulkFetchSpec = BulkFetchSpec {
     passthrough_methods: &["asSequence", "asIterable"],
 };
 
-/// `listOf(..)` builds a literal list and `listFiles`/`listIterator` do not fetch rows.
-const NOT_FETCH: &[&str] = &["listOf", "listFiles", "listRoots", "listIterator"];
+/// `listOf(..)`/`listOfNotNull(..)` build literal lists; `listFiles`/`listIterator` do not
+/// fetch rows.
+const NOT_FETCH: &[&str] = &[
+    "listOf",
+    "listOfNotNull",
+    "listFiles",
+    "listRoots",
+    "listIterator",
+];
 
 pub struct BulkFetchLinearScanKotlinChecker;
 

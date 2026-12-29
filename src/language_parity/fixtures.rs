@@ -14,11 +14,36 @@ pub(super) type Fixture = fn() -> usize;
 /// `(family key, column, fixture)`; the fixture returns the finding count (0 fails the guard).
 pub(super) static LANG_FIXTURES: &[(&str, Column, Fixture)] = &[
     ("ignored-error", Column::Go, go_ignored_error),
+    (
+        "ignored-error",
+        Column::TypeScript,
+        ignored_error_typescript,
+    ),
+    (
+        "ignored-error",
+        Column::JavaScript,
+        ignored_error_javascript,
+    ),
+    ("ignored-error", Column::Python, ignored_error_python),
+    ("ignored-error", Column::Kotlin, ignored_error_kotlin),
     ("sentinel-return", Column::TypeScript, sentinel_typescript),
     ("sentinel-return", Column::JavaScript, sentinel_javascript),
     ("sentinel-return", Column::Python, sentinel_python),
     ("sentinel-return", Column::Java, sentinel_java),
     ("sentinel-return", Column::Kotlin, sentinel_kotlin),
+    (
+        "file-complexity",
+        Column::TypeScript,
+        file_complexity_typescript,
+    ),
+    (
+        "file-complexity",
+        Column::JavaScript,
+        file_complexity_javascript,
+    ),
+    ("file-complexity", Column::Python, file_complexity_python),
+    ("file-complexity", Column::Java, file_complexity_java),
+    ("file-complexity", Column::Kotlin, file_complexity_kotlin),
     (
         "test-no-assertion",
         Column::TypeScript,
@@ -30,6 +55,24 @@ pub(super) static LANG_FIXTURES: &[(&str, Column, Fixture)] = &[
         test_no_assertion_javascript,
     ),
     ("test-no-assertion", Column::Java, test_no_assertion_java),
+    ("split-loop", Column::Python, split_loop_python),
+    ("split-loop", Column::Java, split_loop_java),
+    ("split-loop", Column::Kotlin, split_loop_kotlin),
+    (
+        "primitive-obsession",
+        Column::TypeScript,
+        primitive_obsession_typescript,
+    ),
+    (
+        "primitive-obsession",
+        Column::Java,
+        primitive_obsession_java,
+    ),
+    (
+        "primitive-obsession",
+        Column::Kotlin,
+        primitive_obsession_kotlin,
+    ),
     ("bulk-fetch-linear-scan", Column::Java, bulk_fetch_java),
     ("bulk-fetch-linear-scan", Column::Kotlin, bulk_fetch_kotlin),
 ];
@@ -46,6 +89,34 @@ fn run(
 fn go_ignored_error() -> usize {
     let src = "package main\nfunc f() (int, error) { return 0, nil }\nfunc g() {\n\tresult, _ := f()\n\t_ = result\n}\n";
     run("go-ignored-error", check_go_source, src)
+}
+
+const JS_EMPTY_CATCH: &str = "try { g(); } catch (e) {}";
+
+fn ignored_error_typescript() -> usize {
+    run(
+        "typescript-ignored-error",
+        check_typescript_source,
+        JS_EMPTY_CATCH,
+    )
+}
+
+fn ignored_error_javascript() -> usize {
+    run(
+        "javascript-ignored-error",
+        check_javascript_source,
+        JS_EMPTY_CATCH,
+    )
+}
+
+fn ignored_error_python() -> usize {
+    let src = "try:\n    g()\nexcept Exception:\n    pass\n";
+    run("python-ignored-error", check_python_source, src)
+}
+
+fn ignored_error_kotlin() -> usize {
+    let src = "fun f() { try { g() } catch (e: Exception) { } }";
+    run("kotlin-ignored-error", check_kotlin_source, src)
 }
 
 const JS_SENTINEL: &str = "function f() { try { g(); } catch (e) { return -1; } return 0; }";
@@ -107,6 +178,21 @@ fn test_no_assertion_java() -> usize {
     )
 }
 
+fn split_loop_python() -> usize {
+    let src = "def f():\n    a = 0\n    b = []\n    for _ in range(3):\n        a += g()\n        b.append(h())\n";
+    run("split-loop-python", check_python_source, src)
+}
+
+fn split_loop_java() -> usize {
+    let src = "class A { void f() {\n  int a = 0;\n  long b = 0;\n  for (int i = 0; i < 3; i++) {\n    a += g();\n    b += h();\n  }\n} }\n";
+    run("split-loop-java", check_java_source, src)
+}
+
+fn split_loop_kotlin() -> usize {
+    let src = "fun f() {\n  var a = 0\n  var b = 0L\n  while (more()) {\n    a += g()\n    b += h()\n  }\n}\n";
+    run("split-loop-kotlin", check_kotlin_source, src)
+}
+
 fn bulk_fetch_java() -> usize {
     let src = "class A { User f(String id) { return repo.listUsers().stream().filter(u -> u.id == id).findFirst().get(); } }";
     run("bulk-fetch-linear-scan-java", check_java_source, src)
@@ -120,4 +206,71 @@ fn bulk_fetch_kotlin() -> usize {
 fn sentinel_kotlin() -> usize {
     let src = "fun f(): Int { try { g() } catch (e: Exception) { return -1 }; return 0 }";
     run("sentinel-return-kotlin", check_kotlin_source, src)
+}
+
+/// Three functions of complexity 11 (ten `if`s each), the aggregate's minimum.
+fn three_complex(branch: &str, wrap: fn(&str, &str) -> String) -> String {
+    ["a", "b", "c"]
+        .iter()
+        .map(|name| wrap(name, &branch.repeat(10)))
+        .collect()
+}
+
+fn file_complexity_typescript() -> usize {
+    let src = three_complex("if (a) { }\n", |n, b| {
+        format!("function {n}(a) {{\n{b}}}\n")
+    });
+    run("file-complexity-typescript", check_typescript_source, &src)
+}
+
+fn file_complexity_javascript() -> usize {
+    let src = three_complex("if (a) { }\n", |n, b| {
+        format!("function {n}(a) {{\n{b}}}\n")
+    });
+    run("file-complexity-javascript", check_javascript_source, &src)
+}
+
+fn file_complexity_python() -> usize {
+    let src = three_complex("    if a: pass\n", |n, b| {
+        format!("def {n}(a):\n{b}    return 0\n")
+    });
+    run("file-complexity-python", check_python_source, &src)
+}
+
+fn file_complexity_java() -> usize {
+    let src = three_complex("if (a) { }\n", |n, b| {
+        format!("class {n} {{ void m(boolean a) {{\n{b}}} }}\n")
+    });
+    run("file-complexity-java", check_java_source, &src)
+}
+
+fn file_complexity_kotlin() -> usize {
+    let src = three_complex("if (a) { }\n", |n, b| {
+        format!("fun {n}(a: Boolean) {{\n{b}}}\n")
+    });
+    run("file-complexity-kotlin", check_kotlin_source, &src)
+}
+
+fn primitive_obsession_typescript() -> usize {
+    run(
+        "primitive-obsession-typescript",
+        check_typescript_source,
+        "function f(name: string, email: string) {}",
+    )
+}
+
+fn primitive_obsession_java() -> usize {
+    run(
+        "primitive-obsession-java",
+        check_java_source,
+        "class A { void m(String name, String email) {} }",
+    )
+}
+
+fn primitive_obsession_kotlin() -> usize {
+    run(
+        "primitive-obsession-kotlin",
+        check_kotlin_source,
+        "fun f(name: String, email: String) {}",
+    )
 }

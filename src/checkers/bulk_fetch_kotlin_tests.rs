@@ -27,6 +27,9 @@ fn bulk_fetch_kotlin_flags_lookup_lambdas() {
         "val xs = repo.findAllUsers()\nreturn xs.find { id == it.id }",
         "return repo.listUsers().asSequence().singleOrNull { it.id.equals(id) }",
         "return listUsers().last { it?.id == id }",
+        "return repo.listUsers().first { it.id == id?.trim() }",
+        "return (repo.listUsers()).first { it.id == id }",
+        "for (u in (repo.listUsers())) { if (u.id == id) return u }\nreturn null",
     ] {
         assert_eq!(run(&func(body)).len(), 1, "{body}");
     }
@@ -58,6 +61,10 @@ fn bulk_fetch_kotlin_is_silent_on_other_scans() {
         "return repo.listen().first { it.id == id }",
         "return repo.loadMap().first { it.id == id }",
         "return repo.getUser(id)",
+        "return repo.listUsers().first { a, b -> a.id == id }",
+        "return repo.listUsers().first { log(it)\nit.id == id }",
+        "return repo.listUsers().first { it.id.equals(id, true) }",
+        "for ((a, b) in repo.listUsers()) { if (a.id == id) return b }\nreturn null",
         "for ((a, b) in repo.listUsers()) { if (a == id) return b }\nreturn null",
     ] {
         assert!(run(&func(body)).is_empty(), "{body}");
@@ -66,7 +73,12 @@ fn bulk_fetch_kotlin_is_silent_on_other_scans() {
 
 #[test]
 fn bulk_fetch_kotlin_list_literals_and_file_listings_are_not_fetches() {
-    for call in ["listOf(a, b)", "dir.listFiles()", "xs.listIterator()"] {
+    for call in [
+        "listOf(a, b)",
+        "listOfNotNull(a, b)",
+        "dir.listFiles()",
+        "xs.listIterator()",
+    ] {
         let src = func(&format!("return {call}.first {{ it.id == id }}"));
         assert!(run(&src).is_empty(), "{call}");
     }

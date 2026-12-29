@@ -512,6 +512,11 @@ pub fn summarize(rec: &DispatchRecord, config: &Config) -> RustSummary {
         if !classified.insert(row.clone()) {
             continue;
         }
+        // Post-freeze non-Rust names have no Rust row (T0.3h): not applicable, not unclassified.
+        if crate::language_parity::exempts_rust_row(&row) {
+            s.a += 1;
+            continue;
+        }
         let state = state_in(config, &row);
         let label = label_for(&row, &state);
         let ran = rec.ran.get(&name).is_some_and(live);
