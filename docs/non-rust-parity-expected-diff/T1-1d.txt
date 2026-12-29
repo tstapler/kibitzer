@@ -1,0 +1,2 @@
+# T1.1d: one new opt-in split-loop checker; no existing check changes
+split-loop-python  # new opt-in name

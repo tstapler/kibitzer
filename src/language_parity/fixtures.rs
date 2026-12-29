@@ -41,6 +41,7 @@ pub(super) static LANG_FIXTURES: &[(&str, Column, Fixture)] = &[
         bulk_fetch_javascript,
     ),
     ("bulk-fetch-linear-scan", Column::Python, bulk_fetch_python),
+    ("split-loop", Column::Python, split_loop_python),
 ];
 
 fn run(
@@ -137,6 +138,11 @@ fn bulk_fetch_javascript() -> usize {
 fn bulk_fetch_python() -> usize {
     let src = "def f(id):\n    return next((u for u in list_users() if u.id == id), None)\n";
     run("bulk-fetch-linear-scan-python", check_python_source, src)
+}
+
+fn split_loop_python() -> usize {
+    let src = "def f():\n    a = 0\n    b = []\n    for _ in range(3):\n        a += g()\n        b.append(h())\n";
+    run("split-loop-python", check_python_source, src)
 }
 
 fn sentinel_kotlin() -> usize {
