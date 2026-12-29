@@ -468,6 +468,12 @@ pub struct GrammarCache {
     trees: RefCell<HashMap<Language, Tree>>,
 }
 
+/// Depth cap for non-Rust trees. Higher than the Rust cap (512) because a left-associative
+/// `a + b + c` or an `else if` chain nests one level per term, so ordinary 250-branch files
+/// are deeper than 512; a v0.1.35 release build overflowed between 5,000 and 10,000 levels on
+/// long `&&` chains (see docs/backtesting.md, "Untrusted-input caps"), so this keeps a 2x margin.
+pub const MAX_TREE_DEPTH_NON_RUST: usize = 2_500;
+
 impl GrammarCache {
     pub fn new() -> Self {
         Self::default()
@@ -486,9 +492,18 @@ impl GrammarCache {
         let tree = if language == Language::Rust {
             parse_rust_capped(&mut parser, source)?
         } else {
-            parser
+            let tree = parser
                 .parse(source, None)
-                .with_context(|| format!("parsing source with {language:?} grammar"))?
+                .with_context(|| format!("parsing source with {language:?} grammar"))?;
+            // Every tree walker recurses per level; a pathologically deep tree (a generated
+            // 20,000-term `&&` chain) would overflow the stack and abort the process.
+            if crate::rust_syntax::exceeds_depth(tree.root_node(), MAX_TREE_DEPTH_NON_RUST) {
+                return Err(crate::rust_syntax::RustCapExceeded(
+                    crate::rust_syntax::RustCap::Depth,
+                )
+                .into());
+            }
+            tree
         };
         self.trees.borrow_mut().insert(language, tree.clone());
         Ok(tree)
@@ -733,6 +748,43 @@ mod tests {
             "rust-file-size",
         ] {
             assert!(lookup(name).is_some(), "{name} should be registered");
+        }
+    }
+
+    #[test]
+    fn grammar_cache_refuses_a_pathologically_deep_non_rust_tree() {
+        let chain = vec!["p(x)"; 20_000].join(" && ");
+        let src = format!("package m\nfunc f(x int) {{\n\tif {chain} {{\n\t}}\n}}\n");
+        let err = GrammarCache::new().parse(Language::Go, &src).unwrap_err();
+        assert!(matches!(
+            rust_cap_of(&err),
+            Some(crate::rust_syntax::RustCap::Depth)
+        ));
+    }
+
+    #[test]
+    fn grammar_cache_accepts_a_300_branch_else_if_chain_in_typescript() {
+        let branches: String = (0..300)
+            .map(|i| format!(" if (x === {i}) {{ y(); }} else"))
+            .collect();
+        let src = format!("function f(x: number) {{{branches} {{ z(); }} }}\n");
+        GrammarCache::new()
+            .parse(Language::TypeScript, &src)
+            .unwrap();
+    }
+
+    #[test]
+    fn grammar_cache_refuses_deep_chains_in_every_supported_non_rust_language() {
+        let plus = vec!["1"; 20_000].join(" + ");
+        let and = vec!["x"; 20_000].join(" and ");
+        let cases = [
+            (Language::TypeScript, format!("const y = {plus};\n")),
+            (Language::Python, format!("y = {and}\n")),
+            (Language::Java, format!("class A {{ int y = {plus}; }}\n")),
+        ];
+        for (language, src) in cases {
+            let err = GrammarCache::new().parse(language, &src).unwrap_err();
+            assert!(rust_cap_of(&err).is_some(), "{language:?}");
         }
     }
 }
