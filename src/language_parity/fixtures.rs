@@ -19,6 +19,8 @@ pub(super) static LANG_FIXTURES: &[(&str, Column, Fixture)] = &[
     ("sentinel-return", Column::Python, sentinel_python),
     ("sentinel-return", Column::Java, sentinel_java),
     ("sentinel-return", Column::Kotlin, sentinel_kotlin),
+    ("split-loop", Column::TypeScript, split_loop_typescript),
+    ("split-loop", Column::JavaScript, split_loop_javascript),
     (
         "test-no-assertion",
         Column::TypeScript,
@@ -102,6 +104,25 @@ fn test_no_assertion_java() -> usize {
         "test-no-assertion-java",
         "ATest.java",
         "class ATest {\n  @Test\n  void adds() { add(1, 2); }\n}\n",
+    )
+}
+
+const JS_SPLIT_LOOP: &str =
+    "function f(xs) { let a = 0, b = 0; for (const v of xs) { a += v; b += g(); } }";
+
+fn split_loop_typescript() -> usize {
+    run(
+        "split-loop-typescript",
+        check_typescript_source,
+        JS_SPLIT_LOOP,
+    )
+}
+
+fn split_loop_javascript() -> usize {
+    run(
+        "split-loop-javascript",
+        check_javascript_source,
+        JS_SPLIT_LOOP,
     )
 }
 

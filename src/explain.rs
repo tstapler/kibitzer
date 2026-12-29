@@ -82,6 +82,7 @@ pub(crate) fn false_positive_doc_url(name: &str) -> Option<String> {
         "remove-setting-method-rust" => "remove-setting-method",
         "remove-middle-man-rust" => "remove-middle-man",
         "single-call-site-delegation-rust" => "single-call-site-delegation",
+        "split-loop-typescript" | "split-loop-javascript" => "split-loop",
         "test-no-assertion-go"
         | "test-no-assertion-typescript"
         | "test-no-assertion-javascript"

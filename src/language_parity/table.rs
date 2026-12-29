@@ -79,7 +79,7 @@ const COLLAPSE: &[Cap] = &[Cap::TypeRelations, Cap::ExportedMethods];
 const MIDDLE_MAN: &[Cap] = &[Cap::CallGraph];
 
 /// TypeScript cells whose registered names cover `.ts` but not `.tsx` (no `-tsx` name exists yet).
-pub static TSX_GAPS: &[&str] = &["sentinel-return", "test-no-assertion"];
+pub static TSX_GAPS: &[&str] = &["sentinel-return", "test-no-assertion", "split-loop"];
 
 /// One row per check family of the gap table, in plan order.
 pub static LANGUAGE_PARITY: &[FamilyRow] = &[
@@ -230,7 +230,17 @@ pub static LANGUAGE_PARITY: &[FamilyRow] = &[
             gate("T4.1c"),
         ],
     ),
-    row("split-loop", [reg(&["split-loop-go"]), G, G, G, G, G]),
+    row(
+        "split-loop",
+        [
+            reg(&["split-loop-go"]),
+            reg_new(&["split-loop-typescript"]),
+            reg_new(&["split-loop-javascript"]),
+            G,
+            G,
+            G,
+        ],
+    ),
     // `go-type-switch-density` is per-file, not a model check; `Reach` cannot mix kinds in one cell.
     row(
         "type-switch",
