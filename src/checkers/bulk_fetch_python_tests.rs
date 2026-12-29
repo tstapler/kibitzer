@@ -161,3 +161,39 @@ fn bulk_fetch_python_needs_a_plain_loop_variable() {
     let src = "def f(id):\n    for o.cur in list_users():\n        if o.cur.id == id:\n            return o\n";
     assert!(run(src).is_empty());
 }
+
+#[test]
+fn bulk_fetch_python_exit_inside_a_nested_scope_is_not_the_scans_exit() {
+    for src in [
+        "def f(id):\n    for u in list_users():\n        if u.id == id:\n            def g():\n                return 1\n",
+        "def f(id):\n    for u in list_users():\n        if u.id == id:\n            for x in u.kids:\n                break\n",
+        "def f(id):\n    for u in list_users():\n        def g():\n            if u.id == id:\n                return u\n",
+    ] {
+        assert!(run(src).is_empty(), "{src}");
+    }
+}
+
+#[test]
+fn bulk_fetch_python_return_inside_a_nested_loop_still_exits() {
+    let src = "def f(id):\n    for u in list_users():\n        if u.id == id:\n            for x in u.kids:\n                return x\n";
+    assert_eq!(run(src).len(), 1);
+}
+
+#[test]
+fn bulk_fetch_python_method_named_list_is_a_bulk_fetch() {
+    let src = "def f(repo, id):\n    for u in repo.list():\n        if u.id == id:\n            return u\n";
+    assert_eq!(run(src).len(), 1);
+}
+
+#[test]
+fn bulk_fetch_python_parenthesised_condition_matches() {
+    let src =
+        "def f(id):\n    for u in list_users():\n        if (u.id == id):\n            return u\n";
+    assert_eq!(run(src).len(), 1);
+}
+
+#[test]
+fn bulk_fetch_python_next_finding_anchors_on_the_next_line() {
+    let src = "def f(id):\n    x = 1\n    return next(\n        (u for u in list_users() if u.id == id), None)\n";
+    assert_eq!(run(src)[0].line, 3);
+}

@@ -19,10 +19,10 @@ pub(super) struct BulkFetchSpec {
     /// Node kinds that end the scan on a match inside the loop.
     pub exit_kinds: &'static [&'static str],
     /// Method names of a search call over the collection (`xs.iter().find(..)`).
-    /// Used only by the Rust spec; Go has no find/position call shape.
+    /// Empty for Go, which has no find/position call shape.
     pub find_methods: &'static [&'static str],
     /// Methods a fetched value passes through unchanged (`.unwrap()`, `.iter()`).
-    /// Used only by the Rust spec (`SnakeSegments` and `non_fetch` are likewise Rust-only).
+    /// Empty for Go and Python; `SnakeSegments` serves Rust and Python.
     pub passthrough_methods: &'static [&'static str],
 }
 

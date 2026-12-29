@@ -686,9 +686,6 @@ Registered checks that no default entry runs.
 | `test-no-assertion-java` | Not applicable for Rust | (reason: Applies to Java files only; Rust files use `test-no-assertion-rust`.) | n/a |
 | `test-no-assertion-python` | Not applicable for Rust | (reason: Applies to Python files only; Rust files use `test-no-assertion-rust`.) | n/a |
 | `test-no-assertion-kotlin` | Not applicable for Rust | (reason: Applies to Kotlin files only; Rust files use `test-no-assertion-rust`.) | n/a |
-| `bulk-fetch-linear-scan-typescript` | Not applicable for Rust | (reason: Applies to TypeScript files only; Rust files use `bulk-fetch-linear-scan-rust`.) | n/a |
-| `bulk-fetch-linear-scan-javascript` | Not applicable for Rust | (reason: Applies to JavaScript files only; Rust files use `bulk-fetch-linear-scan-rust`.) | n/a |
-| `bulk-fetch-linear-scan-python` | Not applicable for Rust | (reason: Applies to Python files only; Rust files use `bulk-fetch-linear-scan-rust`.) | n/a |
 | `sentinel-return-typescript` | Not applicable for Rust | (reason: Applies to TypeScript files only; Rust files use `sentinel-return-rust`.) | n/a |
 | `sentinel-return-python` | Not applicable for Rust | (reason: Applies to Python files only; Rust files use `sentinel-return-rust`.) | n/a |
 | `sentence-length-uniformity` | Not applicable for Rust | (reason: Checks Markdown documentation rather than source code, so there is no Rust-specific version.) | n/a |

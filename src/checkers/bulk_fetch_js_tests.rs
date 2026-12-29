@@ -183,3 +183,37 @@ fn bulk_fetch_js_matches_a_defaulted_javascript_parameter() {
     let src = "function f(id = 'x') { return listUsers().find(u => u.id === id); }";
     assert_eq!(js(src).len(), 1);
 }
+
+#[test]
+fn bulk_fetch_js_exit_inside_a_nested_scope_is_not_the_scans_exit() {
+    for src in [
+        "function f(id) { for (const u of listUsers()) { if (u.id === id) { const g = () => { return 1 }; } } }",
+        "function f(id) { for (const u of listUsers()) { if (u.id === id) { for (const x of u.kids) { break; } } } }",
+        "function f(id) { for (const u of listUsers()) { if (u.id === id) { switch (u.k) { case 1: break; } } } }",
+        "function f(id) { for (const u of listUsers()) { const g = () => { if (u.id === id) { return u; } }; } }",
+    ] {
+        assert!(js(src).is_empty(), "{src}");
+    }
+}
+
+#[test]
+fn bulk_fetch_js_return_inside_a_nested_loop_still_exits() {
+    let src = "function f(id) { for (const u of listUsers()) { if (u.id === id) { for (const x of u.kids) { return x; } } } }";
+    assert_eq!(js(src).len(), 1);
+}
+
+#[test]
+fn bulk_fetch_js_accepts_bracket_access_like_python() {
+    for src in [
+        "function f(id) { for (const u of listUsers()) { if (u['id'] === id) return u; } }",
+        "function f(id) { return listUsers().find(u => u['id'] === id); }",
+    ] {
+        assert_eq!(js(src).len(), 1, "{src}");
+    }
+}
+
+#[test]
+fn bulk_fetch_js_find_finding_anchors_on_the_method_line() {
+    let src = "function f(id) {\n  return listUsers()\n    .find(u => u.id === id);\n}";
+    assert_eq!(js(src)[0].line, 3);
+}

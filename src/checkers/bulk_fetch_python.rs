@@ -193,6 +193,9 @@ impl<'a> Scan<'a> {
         let item = text(left, self.source);
         let mut hit = false;
         walk_preorder(node.child_by_field_name("body")?, &mut |n| {
+            if SCOPE_KINDS.contains(&n.kind()) {
+                return false;
+            }
             if n.kind() == "if_statement"
                 && let (Some(cond), Some(body)) = (
                     n.child_by_field_name("condition"),
@@ -200,10 +203,7 @@ impl<'a> Scan<'a> {
                 )
                 && self.matches_key(cond, item)
             {
-                walk_preorder(body, &mut |inner| {
-                    hit |= SPEC.is_exit_kind(inner.kind());
-                    !hit
-                });
+                hit |= exits_scan(body, false);
             }
             !hit
         });
@@ -227,6 +227,23 @@ impl<'a> Scan<'a> {
             self.bulk_vars.push((text(target, self.source), fetch));
         }
     }
+}
+
+const SCOPE_KINDS: &[&str] = &["function_definition", "lambda", "class_definition"];
+
+/// Whether `node` holds a `return`, or a `break` that is not captured by a nested loop; a
+/// nested function's `return` leaves that function, not the scan.
+fn exits_scan(node: Node, nested_loop: bool) -> bool {
+    let kind = node.kind();
+    if SCOPE_KINDS.contains(&kind) {
+        return false;
+    }
+    if SPEC.is_exit_kind(kind) && (kind != "break_statement" || !nested_loop) {
+        return true;
+    }
+    let nested = nested_loop || matches!(kind, "for_statement" | "while_statement");
+    let mut cursor = node.walk();
+    node.children(&mut cursor).any(|c| exits_scan(c, nested))
 }
 
 /// Parameter names of `func`, `self`/`cls` excluded.
@@ -263,7 +280,7 @@ fn scan_function<'a>(func: Node, source: &'a str) -> Option<(usize, &'a str)> {
     walk_preorder(func.child_by_field_name("body")?, &mut |n| {
         let kind = n.kind();
         match kind {
-            "function_definition" | "lambda" | "class_definition" => return false,
+            k if SCOPE_KINDS.contains(&k) => return false,
             "assignment" => {
                 if let Some(left) = n.child_by_field_name("left") {
                     scan.rebind(left, n.child_by_field_name("right"));

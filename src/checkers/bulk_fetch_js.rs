@@ -31,6 +31,14 @@ const FUNCTION_KINDS: &[&str] = &[
     "generator_function",
 ];
 
+const BREAKABLE_KINDS: &[&str] = &[
+    "for_statement",
+    "for_in_statement",
+    "while_statement",
+    "do_statement",
+    "switch_statement",
+];
+
 pub struct BulkFetchLinearScanTypeScriptChecker;
 pub struct BulkFetchLinearScanJavaScriptChecker;
 
@@ -157,7 +165,7 @@ struct Scan<'a> {
 }
 
 impl<'a> Scan<'a> {
-    /// `item.field === param` in either order, `item` being the element binding.
+    /// `item.field === param` (or `item['field']`) in either order, `item` being the element binding.
     fn matches_key(&self, mut cond: Node, item: &str) -> bool {
         while cond.kind() == "parenthesized_expression" {
             let Some(inner) = cond.named_child(0) else {
@@ -181,11 +189,11 @@ impl<'a> Scan<'a> {
         };
         let of_item = |s: &str| {
             s.strip_prefix(item)
-                .is_some_and(|rest| rest.starts_with(['.', '?']))
+                .is_some_and(|rest| rest.starts_with(['.', '?', '[']))
         };
         let of_param = |s: &str| {
             self.params
-                .contains(&s.split(['.', '?']).next().unwrap_or(s))
+                .contains(&s.split(['.', '?', '[']).next().unwrap_or(s))
         };
         (of_item(left) && of_param(right)) || (of_item(right) && of_param(left))
     }
@@ -238,6 +246,9 @@ impl<'a> Scan<'a> {
         let item = text(left, self.source);
         let mut hit = false;
         walk_preorder(node.child_by_field_name("body")?, &mut |n| {
+            if FUNCTION_KINDS.contains(&n.kind()) {
+                return false;
+            }
             if n.kind() == "if_statement"
                 && let (Some(cond), Some(body)) = (
                     n.child_by_field_name("condition"),
@@ -245,10 +256,7 @@ impl<'a> Scan<'a> {
                 )
                 && self.matches_key(cond, item)
             {
-                walk_preorder(body, &mut |inner| {
-                    hit |= SPEC.is_exit_kind(inner.kind());
-                    !hit
-                });
+                hit |= exits_scan(body, false);
             }
             !hit
         });
@@ -275,6 +283,21 @@ impl<'a> Scan<'a> {
             self.bulk_vars.push((text(target, self.source), fetch));
         }
     }
+}
+
+/// Whether `node` holds a `return`, or a `break` that is not captured by a nested loop or
+/// `switch`; a nested function's `return` leaves that function, not the scan.
+fn exits_scan(node: Node, nested_breakable: bool) -> bool {
+    let kind = node.kind();
+    if FUNCTION_KINDS.contains(&kind) {
+        return false;
+    }
+    if SPEC.is_exit_kind(kind) && (kind != "break_statement" || !nested_breakable) {
+        return true;
+    }
+    let nested = nested_breakable || BREAKABLE_KINDS.contains(&kind);
+    let mut cursor = node.walk();
+    node.children(&mut cursor).any(|c| exits_scan(c, nested))
 }
 
 /// The element parameter of a single-argument callback.
