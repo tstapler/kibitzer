@@ -1,9 +1,10 @@
 use std::path::Path;
 
-use anyhow::{Context, Result};
-use tree_sitter::Node;
+use anyhow::Result;
+use tree_sitter::{Node, Tree};
 
 use crate::checker::{CheckContext, Checker, Finding, Language};
+use crate::error_idiom::{self, ErrorIdiom, Site};
 use crate::node_kind::JavaKind;
 
 /// Flags a Java `catch` block with no statements and no comment explaining why the
@@ -22,11 +23,13 @@ use crate::node_kind::JavaKind;
 /// not a cosmetic nicety.
 pub struct IgnoredErrorChecker;
 
+const NAME: &str = "java-ignored-error";
+
 const JUSTIFIED_NAMES: &[&str] = &["ignore", "ignored", "unused", "expected", "suppressed"];
 
 impl Checker for IgnoredErrorChecker {
     fn name(&self) -> &str {
-        "java-ignored-error"
+        NAME
     }
 
     fn description(&self) -> &str {
@@ -41,13 +44,20 @@ impl Checker for IgnoredErrorChecker {
         &["**/*.java"]
     }
 
-    fn check(&self, _file: &Path, ctx: &CheckContext) -> Result<Vec<Finding>> {
-        let tree = ctx
-            .tree
-            .context("java-ignored-error checker requires a parsed tree")?;
-        let mut findings = Vec::new();
-        walk(tree.root_node(), ctx.source.as_bytes(), &mut findings);
-        Ok(findings)
+    fn check(&self, file: &Path, ctx: &CheckContext) -> Result<Vec<Finding>> {
+        error_idiom::scan(self, file, ctx)
+    }
+}
+
+impl ErrorIdiom for IgnoredErrorChecker {
+    fn name(&self) -> &'static str {
+        NAME
+    }
+
+    fn recognize(&self, _file: &Path, tree: &Tree, source: &str) -> Vec<Site> {
+        let mut sites = Vec::new();
+        walk(tree.root_node(), source.as_bytes(), &mut sites);
+        sites
     }
 }
 
@@ -208,14 +218,14 @@ fn is_nested_in_error_handling(node: Node, src: &[u8]) -> bool {
     false
 }
 
-fn walk(node: Node, src: &[u8], findings: &mut Vec<Finding>) {
+fn walk(node: Node, src: &[u8], sites: &mut Vec<Site>) {
     crate::tree_walk::walk_preorder(node, &mut |n| {
-        check_catch_clause(n, src, findings);
+        check_catch_clause(n, src, sites);
         true
     });
 }
 
-fn check_catch_clause(node: Node, src: &[u8], findings: &mut Vec<Finding>) {
+fn check_catch_clause(node: Node, src: &[u8], sites: &mut Vec<Site>) {
     if JavaKind::of(node) != JavaKind::CatchClause {
         return;
     }
@@ -237,12 +247,11 @@ fn check_catch_clause(node: Node, src: &[u8], findings: &mut Vec<Finding>) {
         && !has_justified_name(node, src)
         && !is_nested_in_error_handling(node, src)
     {
-        findings.push(Finding {
-            line: node.start_position().row + 1,
-            message: "empty catch block silently swallows the exception — handle it, log \
-                      it, or add a comment explaining why it's safe to ignore"
-                .to_string(),
-        });
+        sites.push(Site::at(
+            node,
+            "empty catch block silently swallows the exception — handle it, log \
+             it, or add a comment explaining why it's safe to ignore",
+        ));
     }
 }
 
@@ -252,6 +261,43 @@ mod tests {
 
     fn check_source(src: &str) -> Result<Vec<Finding>> {
         crate::test_support::check_java_source(&IgnoredErrorChecker, src)
+    }
+
+    #[test]
+    fn findings_have_exact_lines_messages_and_source_order() {
+        let findings = check_source(
+            "class Foo {\n  void bar() {\n    try { a(); }\n    catch (IOException e)\n    {\n    }\n    try { b(); } catch (RuntimeException e) { }\n  }\n}\n",
+        )
+        .unwrap();
+        let msg = "empty catch block silently swallows the exception \u{2014} handle it, log it, or add a comment explaining why it's safe to ignore";
+        assert_eq!(
+            findings,
+            vec![
+                Finding {
+                    line: 4,
+                    message: msg.into()
+                },
+                Finding {
+                    line: 7,
+                    message: msg.into()
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn missing_tree_error_names_the_check() {
+        let ctx = CheckContext {
+            source: "",
+            tree: None,
+        };
+        let err = IgnoredErrorChecker
+            .check(Path::new("X.java"), &ctx)
+            .unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "java-ignored-error checker requires a parsed tree"
+        );
     }
 
     #[test]
