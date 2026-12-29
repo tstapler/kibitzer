@@ -4,14 +4,14 @@ Last verified: 2026-12-27
 
 Which check families serve each language besides Rust. This page is generated from `src/language_parity.rs` (run `cargo test language_parity::tests::bless_doc -- --ignored` to rewrite it); `cargo test language_parity` fails if it drifts from the table or if a registered check has no row. Rust has its own page, [rust-parity.md](rust-parity.md).
 
-Codes: `D` default on, `O` registered but off by default, `G` a port that is not built yet (tracked by the umbrella issue until Task T5.4), `E` an analogue that needs evidence before anyone builds it, `N` not applicable (reason below). `D` and `O` are derived from the check registry, not stored. Cells for the shared whole-repo checks (rows 24 to 43) and the Go type-switch cell (row 20) come from the extractor capability table and are confirmed by per-language fixtures (`testdata/language-parity-model/`, Task T0.3g). `syntax-rules-go` is `D` at name level only: 8 of its 10 Go rules are opt-in through `enable_rules` (#299, #300, #309).
+Codes: `D` default on, `O` registered but off by default, `G` a port that is not built yet (tracked by the umbrella issue until Task T5.4), `E` an analogue that needs evidence before anyone builds it, `N` not applicable (reason below). `D` and `O` are derived from the check registry, not stored. Cells for the shared whole-repo checks (rows 24 to 43) and the Go type-switch cell (row 20) come from the extractor capability table and are confirmed by per-language fixtures (`testdata/language-parity-model/`, Task T0.3g). `syntax-rules-go` is `D` at name level only: 8 of its 10 Go rules are opt-in through `enable_rules` (#299, #300, #309). Row 2 (`syntax-rules-conditional`) is `D` for the same reason: `consolidate-conditional` and `remove-control-flag` fire in TypeScript, JavaScript, Python, Java and Kotlin only with `enable_rules`.
 
 ## Matrix
 
 | # | Family | Go | TypeScript | JavaScript | Python | Java | Kotlin |
 |---|---|---|---|---|---|---|---|
 | 1 | `syntax-rules` | D | D | D | D | D | D |
-| 2 | `syntax-rules-conditional` | D | G | G | G | G | G |
+| 2 | `syntax-rules-conditional` | D | D | D | D | D | D |
 | 3 | `comment-quality` | D | D | D | D | D | D |
 | 4 | `file-size` | D | D | D | D | D | D |
 | 5 | `duplicate-code` | D | D | D | D | D | D |
@@ -26,7 +26,7 @@ Codes: `D` default on, `O` registered but off by default, `G` a port that is not
 | 14 | `swallowed-interrupt` | N | N | N | N | O | E |
 | 15 | `file-complexity` | D | O | O | O | O | O |
 | 16 | `primitive-obsession` | D | O | N | E | O | O |
-| 17 | `bulk-fetch-linear-scan` | D | G | G | G | G | G |
+| 17 | `bulk-fetch-linear-scan` | D | O | O | O | O | O |
 | 18 | `table-driven-test` | D | E | E | E | E | E |
 | 19 | `split-loop` | O | O | O | O | O | O |
 | 20 | `type-switch` | D | E | E | E | E | E |
@@ -55,14 +55,14 @@ Codes: `D` default on, `O` registered but off by default, `G` a port that is not
 | 43 | `unreferenced-private-symbol` | O | O | O | G | G | G |
 | 44 | `structural` | O | O | O | O | O | O |
 
-Totals over 44 families and 264 cells: D 70, O 56, G 91, E 28, N 19.
+Totals over 44 families and 264 cells: D 75, O 61, G 81, E 28, N 19.
 
 ## Registered names
 
 | Family | Names by language |
 |---|---|
 | `syntax-rules` | Go: `syntax-rules-go`; TypeScript: `syntax-rules-typescript`, `syntax-rules-tsx`; JavaScript: `syntax-rules-javascript`; Python: `syntax-rules-python`; Java: `syntax-rules-java`; Kotlin: `syntax-rules-kotlin` |
-| `syntax-rules-conditional` | Go: `syntax-rules-go` |
+| `syntax-rules-conditional` | Go: `syntax-rules-go`; TypeScript: `syntax-rules-typescript`, `syntax-rules-tsx`; JavaScript: `syntax-rules-javascript`; Python: `syntax-rules-python`; Java: `syntax-rules-java`; Kotlin: `syntax-rules-kotlin` |
 | `comment-quality` | Go: `comment-quality-go`; TypeScript: `comment-quality-typescript`, `comment-quality-tsx`; JavaScript: `comment-quality-javascript`; Python: `comment-quality-python`; Java: `comment-quality-java`; Kotlin: `comment-quality-kotlin` |
 | `file-size` | Go: `go-file-size`; TypeScript: `typescript-file-size`, `tsx-file-size`; JavaScript: `javascript-file-size`; Python: `python-file-size`; Java: `java-file-size`; Kotlin: `kotlin-file-size` |
 | `duplicate-code` | Go: `duplicate-code`, `duplicate-code-cross-file`; TypeScript: `duplicate-code`, `duplicate-code-cross-file`; JavaScript: `duplicate-code`, `duplicate-code-cross-file`; Python: `duplicate-code`, `duplicate-code-cross-file`; Java: `duplicate-code`, `duplicate-code-cross-file`; Kotlin: `duplicate-code`, `duplicate-code-cross-file` |
@@ -77,7 +77,7 @@ Totals over 44 families and 264 cells: D 70, O 56, G 91, E 28, N 19.
 | `swallowed-interrupt` | Java: `java-swallowed-interrupt` |
 | `file-complexity` | Go: `file-complexity`; TypeScript: `file-complexity-typescript`; JavaScript: `file-complexity-javascript`; Python: `file-complexity-python`; Java: `file-complexity-java`; Kotlin: `file-complexity-kotlin` |
 | `primitive-obsession` | Go: `primitive-obsession`; TypeScript: `primitive-obsession-typescript`; Java: `primitive-obsession-java`; Kotlin: `primitive-obsession-kotlin` |
-| `bulk-fetch-linear-scan` | Go: `go-bulk-fetch-linear-scan` |
+| `bulk-fetch-linear-scan` | Go: `go-bulk-fetch-linear-scan`; TypeScript: `bulk-fetch-linear-scan-typescript`; JavaScript: `bulk-fetch-linear-scan-javascript`; Python: `bulk-fetch-linear-scan-python`; Java: `bulk-fetch-linear-scan-java`; Kotlin: `bulk-fetch-linear-scan-kotlin` |
 | `table-driven-test` | Go: `go-table-driven-test-candidate` |
 | `split-loop` | Go: `split-loop-go`; TypeScript: `split-loop-typescript`; JavaScript: `split-loop-javascript`; Python: `split-loop-python`; Java: `split-loop-java`; Kotlin: `split-loop-kotlin` |
 | `type-switch` | Go: `go-type-switch-density`, `go-type-switch-clustering` |
@@ -110,11 +110,6 @@ Totals over 44 families and 264 cells: D 70, O 56, G 91, E 28, N 19.
 
 | Family | Language | Status |
 |---|---|---|
-| `syntax-rules-conditional` | TypeScript | Planned: #298 |
-| `syntax-rules-conditional` | JavaScript | Planned: #298 |
-| `syntax-rules-conditional` | Python | Planned: #298 |
-| `syntax-rules-conditional` | Java | Planned: #298 |
-| `syntax-rules-conditional` | Kotlin | Planned: #298 |
 | `api-compat` | Java | Planned: #298 |
 | `api-compat` | Kotlin | Planned: #298 |
 | `sentinel-return` | Go | Not applicable: Go returns an error value and has no catch block, so there is no sentinel return inside one. |
@@ -134,11 +129,6 @@ Totals over 44 families and 264 cells: D 70, O 56, G 91, E 28, N 19.
 | `swallowed-interrupt` | Kotlin | Evidence gate: T4.1a |
 | `primitive-obsession` | JavaScript | Not applicable: JavaScript has no declared parameter or field types, so there is no primitive type to flag. |
 | `primitive-obsession` | Python | Evidence gate: T4.1b |
-| `bulk-fetch-linear-scan` | TypeScript | Planned: #298 |
-| `bulk-fetch-linear-scan` | JavaScript | Planned: #298 |
-| `bulk-fetch-linear-scan` | Python | Planned: #298 |
-| `bulk-fetch-linear-scan` | Java | Planned: #298 |
-| `bulk-fetch-linear-scan` | Kotlin | Planned: #298 |
 | `table-driven-test` | TypeScript | Evidence gate: T4.1c |
 | `table-driven-test` | JavaScript | Evidence gate: T4.1c |
 | `table-driven-test` | Python | Evidence gate: T4.1c |

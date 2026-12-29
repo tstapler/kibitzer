@@ -489,6 +489,18 @@ pub static NON_DEFAULT_PARITY: &[ParityRow] = &[
         "Applies to Kotlin files only; Rust files use `file-complexity-rust`.",
     ),
     other_language(
+        "bulk-fetch-linear-scan-typescript",
+        "Applies to TypeScript files only; Rust files use `bulk-fetch-linear-scan-rust`.",
+    ),
+    other_language(
+        "bulk-fetch-linear-scan-javascript",
+        "Applies to JavaScript files only; Rust files use `bulk-fetch-linear-scan-rust`.",
+    ),
+    other_language(
+        "bulk-fetch-linear-scan-python",
+        "Applies to Python files only; Rust files use `bulk-fetch-linear-scan-rust`.",
+    ),
+    other_language(
         "sentinel-return-typescript",
         "Applies to TypeScript files only; Rust files use `sentinel-return-rust`.",
     ),

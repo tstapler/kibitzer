@@ -33,6 +33,14 @@ const fn same(key: &'static str) -> LangParity {
     }
 }
 
+/// A cell served by another row's names that a project PR adds: needs a `LANG_FIXTURES` entry.
+const fn same_new(key: &'static str) -> LangParity {
+    LangParity::Supported {
+        via: Reach::SameAs(key),
+        new_cell: true,
+    }
+}
+
 const G: LangParity = LangParity::Planned(UMBRELLA_ISSUE);
 
 const fn gate(task: &'static str) -> LangParity {
@@ -85,6 +93,7 @@ pub static TSX_GAPS: &[&str] = &[
     "ignored-error",
     "file-complexity",
     "primitive-obsession",
+    "bulk-fetch-linear-scan",
     "split-loop",
 ];
 
@@ -103,7 +112,14 @@ pub static LANGUAGE_PARITY: &[FamilyRow] = &[
     ),
     row(
         "syntax-rules-conditional",
-        [same("syntax-rules"), G, G, G, G, G],
+        [
+            same("syntax-rules"),
+            same_new("syntax-rules"),
+            same_new("syntax-rules"),
+            same_new("syntax-rules"),
+            same_new("syntax-rules"),
+            same_new("syntax-rules"),
+        ],
     ),
     row(
         "comment-quality",
@@ -231,7 +247,14 @@ pub static LANGUAGE_PARITY: &[FamilyRow] = &[
     ),
     row(
         "bulk-fetch-linear-scan",
-        [reg(&["go-bulk-fetch-linear-scan"]), G, G, G, G, G],
+        [
+            reg(&["go-bulk-fetch-linear-scan"]),
+            reg_new(&["bulk-fetch-linear-scan-typescript"]),
+            reg_new(&["bulk-fetch-linear-scan-javascript"]),
+            reg_new(&["bulk-fetch-linear-scan-python"]),
+            reg_new(&["bulk-fetch-linear-scan-java"]),
+            reg_new(&["bulk-fetch-linear-scan-kotlin"]),
+        ],
     ),
     row(
         "table-driven-test",

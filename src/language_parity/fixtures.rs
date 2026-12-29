@@ -15,6 +15,27 @@ pub(super) type Fixture = fn() -> usize;
 pub(super) static LANG_FIXTURES: &[(&str, Column, Fixture)] = &[
     ("ignored-error", Column::Go, go_ignored_error),
     (
+        "syntax-rules-conditional",
+        Column::TypeScript,
+        conditional_typescript,
+    ),
+    (
+        "syntax-rules-conditional",
+        Column::JavaScript,
+        conditional_javascript,
+    ),
+    (
+        "syntax-rules-conditional",
+        Column::Python,
+        conditional_python,
+    ),
+    ("syntax-rules-conditional", Column::Java, conditional_java),
+    (
+        "syntax-rules-conditional",
+        Column::Kotlin,
+        conditional_kotlin,
+    ),
+    (
         "ignored-error",
         Column::TypeScript,
         ignored_error_typescript,
@@ -57,6 +78,17 @@ pub(super) static LANG_FIXTURES: &[(&str, Column, Fixture)] = &[
         test_no_assertion_javascript,
     ),
     ("test-no-assertion", Column::Java, test_no_assertion_java),
+    (
+        "bulk-fetch-linear-scan",
+        Column::TypeScript,
+        bulk_fetch_typescript,
+    ),
+    (
+        "bulk-fetch-linear-scan",
+        Column::JavaScript,
+        bulk_fetch_javascript,
+    ),
+    ("bulk-fetch-linear-scan", Column::Python, bulk_fetch_python),
     ("split-loop", Column::Python, split_loop_python),
     ("split-loop", Column::Java, split_loop_java),
     ("split-loop", Column::Kotlin, split_loop_kotlin),
@@ -75,6 +107,8 @@ pub(super) static LANG_FIXTURES: &[(&str, Column, Fixture)] = &[
         Column::Kotlin,
         primitive_obsession_kotlin,
     ),
+    ("bulk-fetch-linear-scan", Column::Java, bulk_fetch_java),
+    ("bulk-fetch-linear-scan", Column::Kotlin, bulk_fetch_kotlin),
 ];
 
 fn run(
@@ -197,6 +231,29 @@ fn split_loop_javascript() -> usize {
     )
 }
 
+const JS_BULK_SCAN: &str = "function f(id) { return listUsers().find(u => u.id === id); }";
+
+fn bulk_fetch_typescript() -> usize {
+    run(
+        "bulk-fetch-linear-scan-typescript",
+        check_typescript_source,
+        JS_BULK_SCAN,
+    )
+}
+
+fn bulk_fetch_javascript() -> usize {
+    run(
+        "bulk-fetch-linear-scan-javascript",
+        check_javascript_source,
+        JS_BULK_SCAN,
+    )
+}
+
+fn bulk_fetch_python() -> usize {
+    let src = "def f(id):\n    return next((u for u in list_users() if u.id == id), None)\n";
+    run("bulk-fetch-linear-scan-python", check_python_source, src)
+}
+
 fn split_loop_python() -> usize {
     let src = "def f():\n    a = 0\n    b = []\n    for _ in range(3):\n        a += g()\n        b.append(h())\n";
     run("split-loop-python", check_python_source, src)
@@ -212,9 +269,76 @@ fn split_loop_kotlin() -> usize {
     run("split-loop-kotlin", check_kotlin_source, src)
 }
 
+fn bulk_fetch_java() -> usize {
+    let src = "class A { User f(String id) { return repo.listUsers().stream().filter(u -> u.id == id).findFirst().get(); } }";
+    run("bulk-fetch-linear-scan-java", check_java_source, src)
+}
+
+fn bulk_fetch_kotlin() -> usize {
+    let src = "fun f(id: String) = repo.listUsers().first { it.id == id }";
+    run("bulk-fetch-linear-scan-kotlin", check_kotlin_source, src)
+}
+
 fn sentinel_kotlin() -> usize {
     let src = "fun f(): Int { try { g() } catch (e: Exception) { return -1 }; return 0 }";
     run("sentinel-return-kotlin", check_kotlin_source, src)
+}
+
+/// The conditional smells are off by default for these languages, so the fixture opts in. A cell
+/// passes only when both rules fire, so neither can regress unseen.
+fn run_conditional(
+    name: &str,
+    check: fn(&dyn crate::checker::Checker, &str) -> anyhow::Result<Vec<Finding>>,
+    src: &str,
+) -> usize {
+    let base = crate::checker::lookup(name).expect("checker registered");
+    let options =
+        serde_json::json!({"enable_rules": ["consolidate-conditional", "remove-control-flag"]});
+    let checker = base
+        .configure(&options)
+        .expect("options")
+        .expect("configured");
+    let findings = check(checker.as_ref(), src).expect("checker runs");
+    let fired = |rule: &str| {
+        findings
+            .iter()
+            .filter(|f| f.message.starts_with(&format!("[{rule}]")))
+            .count()
+    };
+    fired("consolidate-conditional").min(fired("remove-control-flag"))
+}
+
+const JS_CONDITIONAL: &str = "function f(a, b) { if (a) { return 1; } if (b) { return 1; } let d = false; while (!d) { if (g()) { d = true; } } return 0; }";
+
+fn conditional_typescript() -> usize {
+    run_conditional(
+        "syntax-rules-typescript",
+        check_typescript_source,
+        JS_CONDITIONAL,
+    )
+}
+
+fn conditional_javascript() -> usize {
+    run_conditional(
+        "syntax-rules-javascript",
+        check_javascript_source,
+        JS_CONDITIONAL,
+    )
+}
+
+fn conditional_python() -> usize {
+    let src = "def f(a, b):\n    if a:\n        return 1\n    if b:\n        return 1\n    d = False\n    while not d:\n        if g():\n            d = True\n    return 0\n";
+    run_conditional("syntax-rules-python", check_python_source, src)
+}
+
+fn conditional_java() -> usize {
+    let src = "class A { int f(boolean a, boolean b) { if (a) { return 1; } if (b) { return 1; } boolean d = false; while (!d) { if (g()) { d = true; } } return 0; } }";
+    run_conditional("syntax-rules-java", check_java_source, src)
+}
+
+fn conditional_kotlin() -> usize {
+    let src = "fun f(a: Boolean, b: Boolean): Int {\n  if (a) { return 1 }\n  if (b) { return 1 }\n  var d = false\n  while (!d) {\n    if (g()) { d = true }\n  }\n  return 0\n}\n";
+    run_conditional("syntax-rules-kotlin", check_kotlin_source, src)
 }
 
 /// Three functions of complexity 11 (ten `if`s each), the aggregate's minimum.
