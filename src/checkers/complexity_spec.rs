@@ -54,9 +54,12 @@ pub(crate) const RUST_SPEC: ComplexitySpec = ComplexitySpec {
     nested_functions_are_roots: true,
 };
 
-// The five non-Rust specs below follow ESLint's `complexity` rule: every function is its own
-// root (a callback's branches are not summed into its caller), and `catch`, the ternary and the
-// null-coalescing operator count alongside `if`, loops, cases and `&&`/`||`.
+// The five non-Rust specs below are modelled on ESLint's `complexity` rule: every function-like
+// node, lambdas included, is its own root, and `catch`, the ternary and the null-coalescing
+// operator count alongside `if`, loops, cases and `&&`/`||`. Deliberately not counted (ESLint or
+// mccabe do): logical assignment (`||=`), default parameters, comprehension clauses, Java
+// instance-initializer blocks. A `switch`/`match`/`when` adds one per arm but the last, so one
+// with no catch-all undercounts by one (Rust and exhaustive `when` have none to find).
 
 /// Shared by the TypeScript and JavaScript grammars, which name these kinds identically.
 const ECMASCRIPT_SPEC: ComplexitySpec = ComplexitySpec {
@@ -87,13 +90,14 @@ pub(crate) const TYPESCRIPT_SPEC: ComplexitySpec = ECMASCRIPT_SPEC;
 pub(crate) const JAVASCRIPT_SPEC: ComplexitySpec = ECMASCRIPT_SPEC;
 
 pub(crate) const PYTHON_SPEC: ComplexitySpec = ComplexitySpec {
-    function_kinds: &["function_definition"],
+    function_kinds: &["function_definition", "lambda"],
     branch_kinds: &[
         "if_statement",
         "elif_clause",
         "for_statement",
         "while_statement",
         "except_clause",
+        "except_group_clause",
         "conditional_expression",
     ],
     // `match` cases sit in a plain `block`; every other block has no `case_clause` child, so
@@ -104,7 +108,13 @@ pub(crate) const PYTHON_SPEC: ComplexitySpec = ComplexitySpec {
 };
 
 pub(crate) const JAVA_SPEC: ComplexitySpec = ComplexitySpec {
-    function_kinds: &["method_declaration", "constructor_declaration"],
+    function_kinds: &[
+        "method_declaration",
+        "constructor_declaration",
+        "compact_constructor_declaration",
+        "static_initializer",
+        "lambda_expression",
+    ],
     branch_kinds: &[
         "if_statement",
         "for_statement",
@@ -128,6 +138,10 @@ pub(crate) const KOTLIN_SPEC: ComplexitySpec = ComplexitySpec {
         "function_declaration",
         "anonymous_function",
         "secondary_constructor",
+        "anonymous_initializer",
+        "getter",
+        "setter",
+        "lambda_literal",
     ],
     branch_kinds: &[
         "if_expression",
@@ -143,7 +157,8 @@ pub(crate) const KOTLIN_SPEC: ComplexitySpec = ComplexitySpec {
 
 impl ComplexitySpec {
     pub(crate) fn is_function(&self, node: Node) -> bool {
-        self.function_kinds.contains(&node.kind())
+        // Named only: Python's `lambda` keyword token shares its kind with the `lambda` node.
+        node.is_named() && self.function_kinds.contains(&node.kind())
     }
 
     /// Decision points under `node` (not counting the implicit +1 of the function itself).

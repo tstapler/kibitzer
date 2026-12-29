@@ -8,6 +8,7 @@ use crate::checkers::complexity_spec::{
     ComplexitySpec, JAVA_SPEC, JAVASCRIPT_SPEC, KOTLIN_SPEC, PYTHON_SPEC, RUST_SPEC,
     TYPESCRIPT_SPEC, go_spec,
 };
+use crate::language_profile::LanguageProfile;
 use crate::node_kind::{GoKind, RustKind};
 
 /// A function/method whose cyclomatic complexity exceeds this counts toward
@@ -148,8 +149,11 @@ impl Checker for FileComplexityLangChecker {
         self.globs
     }
 
-    fn check(&self, _file: &Path, ctx: &CheckContext) -> Result<Vec<Finding>> {
-        if crate::checkers::file_size::is_generated(ctx.source) {
+    fn check(&self, file: &Path, ctx: &CheckContext) -> Result<Vec<Finding>> {
+        // Same exclusion as the Go and Rust checkers: test suites are long and branchy by design.
+        if crate::checkers::file_size::is_generated(ctx.source)
+            || LanguageProfile::for_language(self.language).is_test_path(file)
+        {
             return Ok(Vec::new());
         }
         let tree = ctx
