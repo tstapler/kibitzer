@@ -136,6 +136,7 @@ impl SplitLoopSpec for JavaSplitLoop {
             }
             "break_statement" if break_targets_switch(node) => return,
             // A `try` makes the body's exception flow part of every accumulator's behaviour.
+            "yield_statement" if yield_targets_inner_switch(node) => return,
             "break_statement"
             | "continue_statement"
             | "return_statement"
@@ -219,12 +220,29 @@ fn break_targets_switch(node: Node) -> bool {
     false
 }
 
+/// A `yield` whose nearest enclosing switch expression sits inside the loop only leaves that
+/// switch, so it is no loop exit.
+fn yield_targets_inner_switch(node: Node) -> bool {
+    let mut cur = node.parent();
+    while let Some(n) = cur {
+        if n.kind() == "switch_expression" {
+            return true;
+        }
+        if LOOP_KINDS.contains(&n.kind()) {
+            return false;
+        }
+        cur = n.parent();
+    }
+    false
+}
+
 /// A `return`/`throw`/`yield` buried inside a statement that is otherwise recorded whole,
 /// such as `int v = switch (k) { default -> throw ..; }`.
 fn note_exits(node: Node, scan: &mut BodyScan) {
     walk_preorder(node, &mut |n| {
         match n.kind() {
             "lambda_expression" | "class_body" => return false,
+            "yield_statement" if yield_targets_inner_switch(n) => {}
             "return_statement" | "throw_statement" | "yield_statement" => {
                 scan.has_early_exit = true;
             }
@@ -579,5 +597,138 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn flags_do_while_loops() {
+        assert!(flagged(
+            "int a = 0; long b = 0;\ndo {\n  a += g();\n  b += h();\n} while (pending());"
+        ));
+    }
+
+    #[test]
+    fn a_yield_leaving_an_inner_switch_is_not_a_loop_exit() {
+        assert!(flagged(
+            "int a = 0; long b = 0;\nfor (Item x : xs) {\n  a += g();\n  b += h();\n  int v = switch (k()) { case 1 -> { yield 2; } default -> 3; };\n}"
+        ));
+    }
+
+    #[test]
+    fn a_yield_leaving_a_switch_around_the_loop_is_an_exit() {
+        assert!(!flagged(
+            "int r = switch (k()) { default -> {\n  int a = 0; long b = 0;\n  for (Item x : xs) {\n    a += g();\n    b += h();\n    if (c()) yield 1;\n  }\n  yield 2;\n} };"
+        ));
+    }
+
+    #[test]
+    fn a_try_with_resources_in_the_body_suppresses_the_finding() {
+        assert!(!flagged(
+            "int a = 0; long b = 0;\nfor (Item x : xs) {\n  try (var r = open()) { a += g(); }\n  b += h();\n}"
+        ));
+    }
+
+    #[test]
+    fn anonymous_class_bodies_are_not_scanned() {
+        assert!(!flagged(
+            "int a = 0; long b = 0;\nfor (Item x : xs) {\n  a += g();\n  register(new Runnable() { public void run() { b += h(); } });\n}"
+        ));
+    }
+
+    #[test]
+    fn local_class_declarations_are_not_scanned() {
+        assert!(!flagged(
+            "int a = 0; long b = 0;\nfor (Item x : xs) {\n  a += g();\n  class L { void m() { b += h(); } }\n}"
+        ));
+    }
+
+    #[test]
+    fn a_label_spelled_like_an_accumulator_is_not_a_read() {
+        assert!(flagged(
+            "int a = 0; long b = 0;\nfor (Item x : xs) {\n  a += g();\n  b += h();\n  a: { log(); }\n}"
+        ));
+    }
+
+    #[test]
+    fn classic_for_update_clause_variables_are_item_fed() {
+        assert!(!flagged(
+            "int a = 0; long b = 0;\nfor (int i = 0; i < 3; i = adv(w)) {\n  a += i;\n  b += w;\n}"
+        ));
+    }
+
+    #[test]
+    fn classic_for_init_clause_variables_are_item_fed() {
+        assert!(!flagged(
+            "int a = 0; long b = 0;\nfor (int i = 0, j = seed(); i < 3; i++) {\n  a += i;\n  b += j;\n}"
+        ));
+    }
+
+    #[test]
+    fn a_break_in_a_loop_inside_a_switch_case_is_still_a_loop_exit() {
+        assert!(!flagged(
+            "int a = 0; long b = 0;\nswitch (k()) { case 1:\n  for (Item x : xs) {\n    a += g();\n    b += h();\n    if (c()) break;\n  }\n}"
+        ));
+    }
+
+    #[test]
+    fn a_throw_in_a_switch_expression_assignment_is_an_exit() {
+        assert!(!flagged(
+            "int a = 0; long b = 0;\nint v = 0;\nfor (Item x : xs) {\n  a += g();\n  b += h();\n  v = switch (k()) { case 1 -> 2; default -> throw new IllegalStateException(); };\n}"
+        ));
+    }
+
+    #[test]
+    fn a_throw_in_a_switch_expression_declaration_is_an_exit() {
+        assert!(!flagged(
+            "int a = 0; long b = 0;\nfor (Item x : xs) {\n  a += g();\n  b += h();\n  int v = switch (k()) { case 1 -> 2; default -> throw new IllegalStateException(); };\n}"
+        ));
+    }
+
+    #[test]
+    fn map_put_is_a_growing_call() {
+        assert!(flagged(
+            "int a = 0; java.util.Map<String, Integer> m = null;\nfor (Item x : xs) {\n  a += g();\n  m.put(k(), h());\n}"
+        ));
+    }
+
+    #[test]
+    fn map_put_all_is_a_growing_call() {
+        assert!(flagged(
+            "int a = 0; java.util.Map<String, Integer> m = null;\nfor (Item x : xs) {\n  a += g();\n  m.putAll(h());\n}"
+        ));
+    }
+
+    #[test]
+    fn an_upper_case_constant_step_is_a_tally() {
+        assert!(!flagged(
+            "int a = 0, n = 0;\nfor (Item x : xs) {\n  a += g();\n  n += STEP;\n}"
+        ));
+    }
+
+    #[test]
+    fn a_self_referential_call_assignment_is_an_update() {
+        assert!(flagged(
+            "int s = 0; java.util.List<Integer> t = null;\nfor (Item x : xs) {\n  s = Math.max(s, g());\n  t.add(h());\n}"
+        ));
+    }
+
+    #[test]
+    fn a_switch_condition_steers_the_accumulators_it_guards() {
+        assert!(!flagged(
+            "int a = 0, b = 0;\nfor (Item x : xs) {\n  switch (x.kind) { case 1 -> a += g(); default -> log(); }\n  b += x.size;\n}"
+        ));
+    }
+
+    #[test]
+    fn nested_array_access_is_not_an_accumulator() {
+        assert!(!flagged(
+            "int a = 0; int[][] g2 = 0;\nfor (Item x : xs) {\n  g2[i()][j()] += h();\n  a += g();\n}"
+        ));
+    }
+
+    #[test]
+    fn a_yield_in_a_switch_expression_argument_is_not_a_loop_exit() {
+        assert!(flagged(
+            "int a = 0; long b = 0;\nfor (Item x : xs) {\n  a += g();\n  b += h();\n  use(switch (k()) { case 1 -> { yield 2; } default -> 3; });\n}"
+        ));
     }
 }

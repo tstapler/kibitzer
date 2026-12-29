@@ -28,6 +28,9 @@ pub(crate) trait SplitLoopSpec {
     /// Go selector fields (`item.sum`) are `field_identifier`s and must not count, or a field
     /// named like an accumulator would link or suppress it.
     fn is_identifier(&self, node: Node) -> bool;
+    /// Reads a grammar hides inside a leaf (Kotlin's `"$name"` template text), as
+    /// `(name, start_byte)`.
+    fn hidden_identifiers(&self, _node: Node, _src: &[u8], _out: &mut Vec<(String, usize)>) {}
     /// Variables introduced or steered by the loop header.
     fn header_variables(&self, for_node: Node, src: &[u8]) -> BTreeSet<String>;
     /// Walks one loop-body node, recording updates into `scan` (see `scan_children`,
@@ -321,6 +324,7 @@ fn collect_identifiers<S: SplitLoopSpec>(
             node.start_byte(),
         ));
     }
+    spec.hidden_identifiers(node, src, out);
     let mut cursor = node.walk();
     for child in node.children(&mut cursor) {
         collect_identifiers(spec, child, src, out);

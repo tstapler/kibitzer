@@ -111,7 +111,28 @@ impl SplitLoopSpec for KotlinSplitLoop {
             || parent.kind() == "infix_expression"
                 && parent.child(1).map(|c| c.id()) == Some(node.id())
             || parent.kind() == "value_argument" && next == Some("=")
-            || parent.kind() == "return_expression")
+            || parent.kind() == "return_expression"
+                && parent.child_by_field_name("label").map(|c| c.id()) == Some(node.id()))
+    }
+
+    /// The grammar splits a bare `$name` template into a `$` leaf and a following text leaf
+    /// that starts with the name, so no identifier node is produced.
+    fn hidden_identifiers(&self, node: Node, src: &[u8], out: &mut Vec<(String, usize)>) {
+        if node.kind() != "string_content" || node.utf8_text(src) != Ok("$") {
+            return;
+        }
+        let Some(text) = node.next_sibling().filter(|n| n.kind() == "string_content") else {
+            return;
+        };
+        let name: String = text
+            .utf8_text(src)
+            .unwrap_or("")
+            .chars()
+            .take_while(|c| c.is_alphanumeric() || *c == '_')
+            .collect();
+        if name.chars().next().is_some_and(|c| !c.is_ascii_digit()) {
+            out.push((name, text.start_byte()));
+        }
     }
 
     /// As in Rust and Python: `ks.add(k); vs.add(v)` over one item are projections of it.
@@ -146,7 +167,6 @@ impl SplitLoopSpec for KotlinSplitLoop {
         match node.kind() {
             kind if LOOP_KINDS.contains(&kind) => return,
             "lambda_literal"
-            | "annotated_lambda"
             | "anonymous_function"
             | "object_literal"
             | "class_declaration"
@@ -269,7 +289,7 @@ fn scan_when(
 fn note_exits(node: Node, src: &[u8], scan: &mut BodyScan) {
     walk_preorder(node, &mut |n| {
         match n.kind() {
-            "lambda_literal" | "annotated_lambda" | "anonymous_function" | "object_literal" => {
+            "lambda_literal" | "anonymous_function" | "object_literal" => {
                 return false;
             }
             "return_expression" | "throw_expression" => scan.has_early_exit = true,
@@ -651,5 +671,201 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn a_bare_template_read_of_an_accumulator_is_ambiguous() {
+        assert!(!flagged(
+            "var a = 0\nvar b = 0\nfor (x in xs) {\n  a += g()\n  b += h()\n  println(\"v $a\")\n}"
+        ));
+    }
+
+    #[test]
+    fn a_braced_template_read_of_an_accumulator_is_ambiguous() {
+        assert!(!flagged(
+            "var a = 0\nvar b = 0\nfor (x in xs) {\n  a += g()\n  b += h()\n  println(\"v ${a}\")\n}"
+        ));
+    }
+
+    #[test]
+    fn an_escaped_or_unrelated_template_dollar_is_not_a_read() {
+        assert!(flagged(
+            "var a = 0\nvar b = 0\nfor (x in xs) {\n  a += g()\n  b += h()\n  println(\"cost \\$a $1 $ ${x}\")\n}"
+        ));
+    }
+
+    #[test]
+    fn anonymous_objects_are_not_scanned() {
+        assert!(!flagged(
+            "var a = 0\nvar b = 0\nfor (x in xs) {\n  a += g()\n  register(object : Runnable { override fun run() { b += h() } })\n}"
+        ));
+    }
+
+    #[test]
+    fn local_classes_are_not_scanned() {
+        assert!(!flagged(
+            "var a = 0\nvar b = 0\nfor (x in xs) {\n  a += g()\n  class L { fun m() { b += h() } }\n}"
+        ));
+    }
+
+    #[test]
+    fn anonymous_object_initializers_are_not_scanned() {
+        assert!(!flagged(
+            "var a = 0\nvar b = 0\nfor (x in xs) {\n  a += g()\n  register(object : Runnable { init { b += h() } })\n}"
+        ));
+    }
+
+    #[test]
+    fn a_return_label_spelled_like_an_accumulator_is_not_a_read() {
+        assert!(flagged(
+            "var a = 0\nvar b = 0\nfor (x in xs) {\n  a += g()\n  b += xs.map { return@a h() }\n}"
+        ));
+    }
+
+    #[test]
+    fn a_value_returned_from_a_lambda_is_a_read() {
+        assert!(!flagged(
+            "var a = 0\nvar b = 0\nfor (x in xs) {\n  a += g()\n  b += xs.map { return@map a }\n}"
+        ));
+    }
+
+    #[test]
+    fn local_functions_are_not_scanned() {
+        assert!(!flagged(
+            "var a = 0\nvar b = 0\nfor (x in xs) {\n  a += g()\n  fun m() { b += h() }\n}"
+        ));
+    }
+
+    #[test]
+    fn safe_call_member_names_do_not_count() {
+        assert!(flagged(
+            "var a = 0\nvar b = 0\nfor (x in xs) {\n  a += g()?.b\n  b += h()?.a\n}"
+        ));
+    }
+
+    #[test]
+    fn infix_function_names_do_not_count() {
+        assert!(flagged(
+            "var a = 0\nvar b = 0\nfor (x in xs) {\n  a += g()\n  b += h() a k()\n}"
+        ));
+    }
+
+    #[test]
+    fn named_arguments_do_not_count() {
+        assert!(flagged(
+            "var a = 0\nvar b = 0\nfor (x in xs) {\n  a += g()\n  b += h(a = 1)\n}"
+        ));
+    }
+
+    #[test]
+    fn an_accumulators_own_prefix_increment_is_a_recorded_tally() {
+        assert!(flagged(
+            "var a = 0\nvar b = 0\nfor (x in xs) {\n  a += g()\n  b += h()\n  ++a\n}"
+        ));
+    }
+
+    #[test]
+    fn an_accumulators_own_prefix_decrement_is_a_recorded_tally() {
+        assert!(flagged(
+            "var a = 0\nvar b = 0\nfor (x in xs) {\n  a += g()\n  b += h()\n  --a\n}"
+        ));
+    }
+
+    #[test]
+    fn an_accumulators_own_postfix_increment_is_a_recorded_tally() {
+        assert!(flagged(
+            "var a = 0\nvar b = 0\nfor (x in xs) {\n  a += g()\n  b += h()\n  a++\n}"
+        ));
+    }
+
+    #[test]
+    fn an_accumulators_own_postfix_decrement_is_a_recorded_tally() {
+        assert!(flagged(
+            "var a = 0\nvar b = 0\nfor (x in xs) {\n  a += g()\n  b += h()\n  a--\n}"
+        ));
+    }
+
+    #[test]
+    fn a_when_subject_steers_the_accumulators_it_guards() {
+        assert!(!flagged(
+            "var a = 0\nvar b = 0\nfor (x in xs) {\n  when (x.kind) { 1 -> a += g() else -> log() }\n  b += x.size\n}"
+        ));
+    }
+
+    #[test]
+    fn labeled_continue_and_break_are_exits() {
+        assert!(!flagged(
+            "var a = 0\nvar b = 0\nouter@ for (x in xs) {\n  a += g()\n  b += h()\n  if (c()) continue@outer\n}"
+        ));
+    }
+
+    #[test]
+    fn labeled_break_is_an_exit() {
+        assert!(!flagged(
+            "var a = 0\nvar b = 0\nouter@ for (x in xs) {\n  a += g()\n  b += h()\n  if (c()) break@outer\n}"
+        ));
+    }
+
+    #[test]
+    fn flags_labeled_loops() {
+        assert!(flagged(
+            "var a = 0\nvar b = 0\nouter@ for (x in xs) {\n  a += g()\n  b += h()\n}"
+        ));
+    }
+
+    #[test]
+    fn flags_labeled_do_while_loops() {
+        assert!(flagged(
+            "var a = 0\nvar b = 0\nlbl@ do {\n  a += g()\n  b += h()\n} while (c())"
+        ));
+    }
+
+    #[test]
+    fn annotations_on_a_local_are_not_its_source() {
+        assert!(flagged(
+            "var a = 0\nvar b = 0\nfor (x in xs) {\n  a += g()\n  @Ann(a) val t = h()\n  b += t\n}"
+        ));
+    }
+
+    #[test]
+    fn a_self_referential_call_assignment_is_an_update() {
+        assert!(flagged(
+            "var s = 0\nval t = mutableListOf<Int>()\nfor (x in xs) {\n  s = maxOf(s, g())\n  t.add(h())\n}"
+        ));
+    }
+
+    #[test]
+    fn a_jump_in_a_plain_assignment_is_an_exit() {
+        assert!(!flagged(
+            "var a = 0\nvar b = 0\nvar v = 0\nfor (x in xs) {\n  a += g()\n  b += h()\n  v = y() ?: continue\n}"
+        ));
+    }
+
+    #[test]
+    fn a_jump_in_a_growing_call_is_an_exit() {
+        assert!(!flagged(
+            "var a = 0\nval b = mutableListOf<Int>()\nfor (x in xs) {\n  a += g()\n  b.add(h() ?: continue)\n}"
+        ));
+    }
+
+    #[test]
+    fn map_put_is_a_growing_call() {
+        assert!(flagged(
+            "var a = 0\nval m = mutableMapOf<String, Int>()\nfor (x in xs) {\n  a += g()\n  m.put(k(), h())\n}"
+        ));
+    }
+
+    #[test]
+    fn an_upper_case_constant_step_is_a_tally() {
+        assert!(!flagged(
+            "var a = 0\nvar n = 0\nfor (x in xs) {\n  a += g()\n  n += STEP\n}"
+        ));
+    }
+
+    #[test]
+    fn destructured_locals_follow_their_source() {
+        assert!(!flagged(
+            "var a = 0\nvar b = 0\nfor (x in xs) {\n  a += g()\n  val (u, w) = Pair(a, 1)\n  b += u\n}"
+        ));
     }
 }
