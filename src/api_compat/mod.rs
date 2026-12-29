@@ -140,16 +140,36 @@ pub(crate) fn supports(lang: Language) -> Result<(), &'static str> {
     }
 }
 
+/// Check name, language and file globs of every `api-compat-<lang>` checker: the single source
+/// for both the checker registry and `default_checks()`, so a tag cannot drift from its name.
+pub(crate) const CHECK_SPEC: [(&str, Language, &[&str]); 6] = [
+    ("api-compat-go", Language::Go, &["**/*.go"]),
+    ("api-compat-rust", Language::Rust, &["**/*.rs"]),
+    ("api-compat-python", Language::Python, &["**/*.py"]),
+    (
+        "api-compat-javascript",
+        Language::JavaScript,
+        &["**/*.js", "**/*.mjs", "**/*.cjs", "**/*.jsx"],
+    ),
+    ("api-compat-typescript", Language::TypeScript, &["**/*.ts"]),
+    ("api-compat-tsx", Language::Tsx, &["**/*.tsx"]),
+];
+
 /// Languages that are supported (a checker exists) but not in `default_checks()`.
 const OPT_IN_LANGUAGES: &[Language] = &[];
 
+pub(crate) fn opt_in_languages() -> &'static [Language] {
+    OPT_IN_LANGUAGES
+}
+
 /// Whether `api-compat-<lang>` is registered in `default_checks()`; supported-but-opt-in
 /// languages are reachable by name only.
+#[cfg(test)]
 pub(crate) fn default_registered(lang: Language) -> bool {
     default_registered_with(lang, OPT_IN_LANGUAGES)
 }
 
-fn default_registered_with(lang: Language, opt_in: &[Language]) -> bool {
+pub(crate) fn default_registered_with(lang: Language, opt_in: &[Language]) -> bool {
     supports(lang).is_ok() && !opt_in.contains(&lang)
 }
 
