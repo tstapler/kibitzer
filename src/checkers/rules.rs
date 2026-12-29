@@ -1575,6 +1575,7 @@ impl SyntaxRulesChecker {
         }
     }
 
+    /// Fast path only: `drop_opt_in_rules` still filters, this just skips the walk.
     fn any_opt_in_enabled(&self) -> bool {
         self.enabled_opt_in
             .iter()
@@ -1675,9 +1676,13 @@ impl Checker for SyntaxRulesChecker {
             .iter()
             .find(|r| !opt_in_rules(self.lang).contains(&r.as_str()))
         {
+            let rules = opt_in_rules(self.lang);
+            if rules.is_empty() {
+                anyhow::bail!("`enable_rules` entry `{bad}`: this language has no opt-in rules");
+            }
             anyhow::bail!(
                 "`enable_rules` entry `{bad}` is not an opt-in rule for this language (opt-in rules: {})",
-                opt_in_rules(self.lang).join(", ")
+                rules.join(", ")
             );
         }
         let mut enabled_opt_in = self.enabled_opt_in.clone();
@@ -5859,6 +5864,65 @@ mod tests {
                 "{lang:?} with the rule enabled"
             );
         }
+    }
+
+    #[test]
+    fn remove_control_flag_should_fire_for_go_with_no_options() {
+        let src = format!("package m\n{GO_SMELLS_BODY}");
+        let mut parser = tree_sitter::Parser::new();
+        parser
+            .set_language(&tree_sitter_go::LANGUAGE.into())
+            .expect("grammar");
+        let tree = parser.parse(&src, None).expect("parse");
+        let ctx = CheckContext {
+            source: &src,
+            tree: Some(&tree),
+        };
+        let f = SyntaxRulesChecker::new(Language::Go)
+            .check(Path::new("<source>"), &ctx)
+            .expect("check");
+        assert!(
+            f.iter()
+                .any(|f| f.message.contains("[remove-control-flag]")),
+            "{f:?}"
+        );
+        assert!(
+            f.iter()
+                .all(|f| !f.message.contains("[consolidate-conditional]")),
+            "{f:?}"
+        );
+    }
+
+    #[test]
+    fn enable_rules_error_should_not_print_an_empty_list_for_rust() {
+        let err = SyntaxRulesChecker::new(Language::Rust)
+            .configure(&serde_json::json!({"enable_rules": ["remove-control-flag"]}))
+            .err()
+            .expect("rejected")
+            .to_string();
+        assert!(!err.contains("opt-in rules: )"), "{err}");
+    }
+
+    #[test]
+    fn remove_control_flag_should_not_fire_for_python_while_else() {
+        let src = "def f(c):\n    d = False\n    while not d:\n        if c():\n            d = True\n    else:\n        print(1)\n    return 0\n";
+        let f = check_full(Language::Python, tree_sitter_python::LANGUAGE.into(), src);
+        assert!(
+            f.iter()
+                .all(|f| !f.message.contains("[remove-control-flag]")),
+            "{f:?}"
+        );
+        let plain = src.replace("    else:\n        print(1)\n", "");
+        let f = check_full(
+            Language::Python,
+            tree_sitter_python::LANGUAGE.into(),
+            &plain,
+        );
+        assert!(
+            f.iter()
+                .any(|f| f.message.contains("[remove-control-flag]")),
+            "{f:?}"
+        );
     }
 
     #[test]

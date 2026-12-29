@@ -607,6 +607,10 @@ that still needs the owner's approval.
 | `go-bulk-fetch-linear-scan` | Supported |  | n/a |
 | `go-table-driven-test-candidate` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `java-ignored-error` | Supported |  | n/a |
+| `typescript-ignored-error` | Not applicable for Rust | (reason: Applies to TypeScript files only; Rust files use `rust-ignored-error`.) | n/a |
+| `javascript-ignored-error` | Not applicable for Rust | (reason: Applies to JavaScript files only; Rust files use `rust-ignored-error`.) | n/a |
+| `python-ignored-error` | Not applicable for Rust | (reason: Applies to Python files only; Rust files use `rust-ignored-error`.) | n/a |
+| `kotlin-ignored-error` | Not applicable for Rust | (reason: Applies to Kotlin files only; Rust files use `rust-ignored-error`.) | n/a |
 | `java-error-context` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `java-swallowed-interrupt` | Not applicable for Rust | (reason: Rust has no checked thread interruption, so there is no swallowed interrupt to flag.) | n/a |
 | `java-lost-exception-cause` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
@@ -680,13 +684,24 @@ Registered checks that no default entry runs.
 | `unreferenced-private-symbol` | Not applicable for Rust | (reason: The `dead_code` rustc lint already reports unused private items.) | n/a |
 | `go-package-focus` | Not applicable for Rust | (reason: Measures Go package build cost, which has no equivalent in Cargo crates and modules.) | n/a |
 | `split-loop-go` | Not applicable for Rust | (reason: Applies to Go files only; Rust files use `split-loop-rust`.) | n/a |
+| `split-loop-java` | Not applicable for Rust | (reason: Applies to Java files only; Rust files use `split-loop-rust`.) | n/a |
+| `split-loop-kotlin` | Not applicable for Rust | (reason: Applies to Kotlin files only; Rust files use `split-loop-rust`.) | n/a |
+| `split-loop-python` | Not applicable for Rust | (reason: Applies to Python files only; Rust files use `split-loop-rust`.) | n/a |
 | `test-no-assertion-go` | Not applicable for Rust | (reason: Applies to Go files only; Rust files use `test-no-assertion-rust`.) | n/a |
 | `test-no-assertion-typescript` | Not applicable for Rust | (reason: Applies to TypeScript files only; Rust files use `test-no-assertion-rust`.) | n/a |
 | `test-no-assertion-javascript` | Not applicable for Rust | (reason: Applies to JavaScript files only; Rust files use `test-no-assertion-rust`.) | n/a |
 | `test-no-assertion-java` | Not applicable for Rust | (reason: Applies to Java files only; Rust files use `test-no-assertion-rust`.) | n/a |
 | `test-no-assertion-python` | Not applicable for Rust | (reason: Applies to Python files only; Rust files use `test-no-assertion-rust`.) | n/a |
 | `test-no-assertion-kotlin` | Not applicable for Rust | (reason: Applies to Kotlin files only; Rust files use `test-no-assertion-rust`.) | n/a |
+| `file-complexity-typescript` | Not applicable for Rust | (reason: Applies to TypeScript files only; Rust files use `file-complexity-rust`.) | n/a |
+| `file-complexity-javascript` | Not applicable for Rust | (reason: Applies to JavaScript files only; Rust files use `file-complexity-rust`.) | n/a |
+| `file-complexity-python` | Not applicable for Rust | (reason: Applies to Python files only; Rust files use `file-complexity-rust`.) | n/a |
+| `file-complexity-java` | Not applicable for Rust | (reason: Applies to Java files only; Rust files use `file-complexity-rust`.) | n/a |
+| `file-complexity-kotlin` | Not applicable for Rust | (reason: Applies to Kotlin files only; Rust files use `file-complexity-rust`.) | n/a |
 | `sentinel-return-typescript` | Not applicable for Rust | (reason: Applies to TypeScript files only; Rust files use `sentinel-return-rust`.) | n/a |
+| `primitive-obsession-typescript` | Not applicable for Rust | (reason: Applies to TypeScript files only; Rust files use `primitive-obsession-rust`.) | n/a |
+| `primitive-obsession-java` | Not applicable for Rust | (reason: Applies to Java files only; Rust files use `primitive-obsession-rust`.) | n/a |
+| `primitive-obsession-kotlin` | Not applicable for Rust | (reason: Applies to Kotlin files only; Rust files use `primitive-obsession-rust`.) | n/a |
 | `sentinel-return-python` | Not applicable for Rust | (reason: Applies to Python files only; Rust files use `sentinel-return-rust`.) | n/a |
 | `sentence-length-uniformity` | Not applicable for Rust | (reason: Checks Markdown documentation rather than source code, so there is no Rust-specific version.) | n/a |
 | `hollow-qualifier-phrasing` | Not applicable for Rust | (reason: Checks Markdown documentation rather than source code, so there is no Rust-specific version.) | n/a |

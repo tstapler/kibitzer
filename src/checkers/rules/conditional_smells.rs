@@ -440,7 +440,9 @@ fn enclosing_loops_with_condition_containing<'t>(
     let mut loops = Vec::new();
     let mut cur = node.parent();
     while let Some(n) = cur {
+        // Python `while`/`else`: a `break` skips the `else` the flag version still runs.
         if spec.loop_kinds.contains(&n.kind())
+            && n.child_by_field_name("alternative").is_none()
             && (spec.loop_condition)(n).is_some_and(|cond| contains(cond, node))
         {
             loops.push(n);

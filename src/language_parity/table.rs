@@ -87,7 +87,13 @@ const COLLAPSE: &[Cap] = &[Cap::TypeRelations, Cap::ExportedMethods];
 const MIDDLE_MAN: &[Cap] = &[Cap::CallGraph];
 
 /// TypeScript cells whose registered names cover `.ts` but not `.tsx` (no `-tsx` name exists yet).
-pub static TSX_GAPS: &[&str] = &["sentinel-return", "test-no-assertion"];
+pub static TSX_GAPS: &[&str] = &[
+    "sentinel-return",
+    "test-no-assertion",
+    "ignored-error",
+    "file-complexity",
+    "primitive-obsession",
+];
 
 /// One row per check family of the gap table, in plan order.
 pub static LANGUAGE_PARITY: &[FamilyRow] = &[
@@ -175,11 +181,11 @@ pub static LANGUAGE_PARITY: &[FamilyRow] = &[
         "ignored-error",
         [
             reg(&["go-ignored-error"]),
-            G,
-            G,
-            G,
+            reg_new(&["typescript-ignored-error"]),
+            reg_new(&["javascript-ignored-error"]),
+            reg_new(&["python-ignored-error"]),
             reg(&["java-ignored-error"]),
-            G,
+            reg_new(&["kotlin-ignored-error"]),
         ],
     ),
     row(
@@ -217,17 +223,24 @@ pub static LANGUAGE_PARITY: &[FamilyRow] = &[
     ),
     row(
         "file-complexity",
-        [reg(&["file-complexity"]), G, G, G, G, G],
+        [
+            reg(&["file-complexity"]),
+            reg_new(&["file-complexity-typescript"]),
+            reg_new(&["file-complexity-javascript"]),
+            reg_new(&["file-complexity-python"]),
+            reg_new(&["file-complexity-java"]),
+            reg_new(&["file-complexity-kotlin"]),
+        ],
     ),
     row(
         "primitive-obsession",
         [
             reg(&["primitive-obsession"]),
-            G,
+            reg_new(&["primitive-obsession-typescript"]),
             na(NO_TYPES),
             gate("T4.1b"),
-            G,
-            G,
+            reg_new(&["primitive-obsession-java"]),
+            reg_new(&["primitive-obsession-kotlin"]),
         ],
     ),
     row(
@@ -245,7 +258,17 @@ pub static LANGUAGE_PARITY: &[FamilyRow] = &[
             gate("T4.1c"),
         ],
     ),
-    row("split-loop", [reg(&["split-loop-go"]), G, G, G, G, G]),
+    row(
+        "split-loop",
+        [
+            reg(&["split-loop-go"]),
+            G,
+            G,
+            reg_new(&["split-loop-python"]),
+            reg_new(&["split-loop-java"]),
+            reg_new(&["split-loop-kotlin"]),
+        ],
+    ),
     // `go-type-switch-density` is per-file, not a model check; `Reach` cannot mix kinds in one cell.
     row(
         "type-switch",
