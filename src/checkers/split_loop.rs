@@ -7,8 +7,8 @@ use tree_sitter::Node;
 use crate::checker::{CheckContext, Checker, Finding, Language};
 use crate::checkers::file_size::is_generated;
 use crate::checkers::split_loop_core::{
-    self as core, BodyScan, Guard, SplitLoopSpec, TUPLE_PREFIX, collect_names, commit_update,
-    identifier_set, scan_children, scan_guarded,
+    self as core, BodyScan, Guard, SplitLoopSpec, collect_names, commit_update, identifier_set,
+    scan_children, scan_guarded,
 };
 pub(crate) use crate::checkers::split_loop_core::{MAX_TREE_DEPTH, exceeds_depth};
 use crate::node_kind::GoKind;
@@ -235,20 +235,10 @@ fn record_local(node: Node, src: &[u8], scan: &mut BodyScan) {
             (bound, node.child_by_field_name("value"))
         }
     };
-    let mut def_idents = defs
+    let def_idents = defs
         .map(|d| identifier_set(&GoSplitLoop, d, src))
         .unwrap_or_default();
-    if bound.len() > 1 {
-        // `a, b := f()`: one call feeds both, so they are projections of one value.
-        def_idents.insert(format!("{TUPLE_PREFIX}{}", node.start_byte()));
-    }
-    for name in bound {
-        scan.locals
-            .entry(name)
-            .or_default()
-            .extend(def_idents.iter().cloned());
-    }
-    scan.accounted.push((node.start_byte(), node.end_byte()));
+    core::record_local_binding(scan, node, bound, def_idents);
 }
 
 fn record_assignment(node: Node, src: &[u8], guards: &[Guard], scan: &mut BodyScan) {
@@ -670,5 +660,11 @@ mod tests {
         assert!(big.is_empty(), "got: {big:?}");
         let small = findings("var a, b int\nfor range items {\n\ta += x()\n\tb += y()\n}");
         assert_flagged(&small, 2, "a, b");
+    }
+
+    #[test]
+    fn accumulators_fed_by_different_item_parts_stay_separate() {
+        let f = findings("var a, b int\nfor k, v := range m {\n\ta += k\n\tb += v\n}");
+        assert_flagged(&f, 2, "a, b");
     }
 }
