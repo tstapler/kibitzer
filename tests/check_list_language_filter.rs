@@ -164,7 +164,7 @@ const EXPECTED: [(&str, &str, &str); 7] = [
     (
         "python",
         "Python",
-        "DGDDDODDOOGGGNGEGEGEEENGNGGGEEGGGGGGGGGGGGGO",
+        "DGDDDODDOOGGGNGEGEOEEENGNGGGEEGGGGGGGGGGGGGO",
     ),
     (
         "java",

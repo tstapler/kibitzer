@@ -213,6 +213,7 @@ pub static RUST_ROWED: &[&str] = &[
     "split-loop-go",
     "split-loop-javascript",
     "split-loop-typescript",
+    "split-loop-python",
     "syntax-rules-bash",
     "syntax-rules-java",
     "syntax-rules-javascript",
