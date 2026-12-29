@@ -1731,7 +1731,7 @@ mod tests {
             "{:?}",
             na.lines
         );
-        let planned = plan_family(Action::Enable, "split-loop", Column::Python, None);
+        let planned = plan_family(Action::Enable, "pull-up-field", Column::TypeScript, None);
         assert!(
             planned.lines[0].contains("not built yet (see #298)"),
             "{:?}",

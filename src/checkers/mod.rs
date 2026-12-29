@@ -58,6 +58,7 @@ pub mod split_loop;
 pub mod split_loop_core;
 pub mod split_loop_java;
 pub mod split_loop_kotlin;
+pub mod split_loop_python;
 pub mod split_loop_rust;
 pub mod table_driven_test_rust;
 pub mod test_no_assertion;

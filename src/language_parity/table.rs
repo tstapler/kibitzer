@@ -236,7 +236,7 @@ pub static LANGUAGE_PARITY: &[FamilyRow] = &[
             reg(&["split-loop-go"]),
             G,
             G,
-            G,
+            reg_new(&["split-loop-python"]),
             reg_new(&["split-loop-java"]),
             reg_new(&["split-loop-kotlin"]),
         ],
