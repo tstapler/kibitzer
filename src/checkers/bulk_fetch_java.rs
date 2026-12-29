@@ -131,18 +131,37 @@ const INNER_BREAK_SCOPES: &[&str] = &[
 /// Nodes whose `return`/`break` do not leave the enclosing method's loop.
 const SKIPPED_SCOPES: &[&str] = &["lambda_expression", "class_body"];
 
-/// A `return`, or a `break` not captured by an inner loop/switch (a labelled `break` may
-/// target an outer loop, so it always counts).
-fn leaves_loop(node: Node, in_inner: bool) -> bool {
+/// The label of a `labeled_statement`.
+fn label_of<'a>(node: Node, source: &'a str) -> Option<&'a str> {
+    (node.kind() == "labeled_statement")
+        .then(|| node.named_child(0).map(|l| text(l, source)))
+        .flatten()
+}
+
+/// A `return`, or a `break` not captured by an inner loop/switch. A labelled `break` leaves
+/// the scanned loop unless its label is declared inside it (`labels`).
+fn leaves_loop<'a>(node: Node, in_inner: bool, labels: &mut Vec<&'a str>, source: &'a str) -> bool {
     match node.kind() {
         k if SKIPPED_SCOPES.contains(&k) => return false,
-        "break_statement" => return !in_inner || node.named_child_count() > 0,
+        "break_statement" => {
+            return match node.named_child(0) {
+                Some(l) => !labels.contains(&text(l, source)),
+                None => !in_inner,
+            };
+        }
         k if SPEC.is_exit_kind(k) => return true,
         _ => {}
     }
     let in_inner = in_inner || INNER_BREAK_SCOPES.contains(&node.kind());
+    let pushed = label_of(node, source).inspect(|l| labels.push(l)).is_some();
     let mut cursor = node.walk();
-    node.children(&mut cursor).any(|c| leaves_loop(c, in_inner))
+    let found = node
+        .children(&mut cursor)
+        .any(|c| leaves_loop(c, in_inner, labels, source));
+    if pushed {
+        labels.pop();
+    }
+    found
 }
 
 struct Scan<'a> {
@@ -158,8 +177,7 @@ impl<'a> Scan<'a> {
     }
 
     fn of_param(&self, s: &str) -> bool {
-        self.params
-            .contains(&s.split(['.', '(']).next().unwrap_or(s))
+        self.params.contains(&s.split('.').next().unwrap_or(s))
     }
 
     fn is_key_pair(&self, a: Node, b: Node, item: &str) -> bool {
@@ -250,13 +268,24 @@ impl<'a> Scan<'a> {
             &self.bulk_vars,
         )?;
         let item = text(node.child_by_field_name("name")?, self.source);
-        self.exits_on_match(node.child_by_field_name("body")?, item, false)
-            .then(|| (node.start_position().row + 1, fetch))
+        self.exits_on_match(
+            node.child_by_field_name("body")?,
+            item,
+            false,
+            &mut Vec::new(),
+        )
+        .then(|| (node.start_position().row + 1, fetch))
     }
 
     /// Whether an `if` keyed on `item` under `node` leaves the scanned loop. Lambdas and
     /// anonymous classes have their own control flow, so they are not entered.
-    fn exits_on_match(&self, node: Node, item: &str, in_inner: bool) -> bool {
+    fn exits_on_match(
+        &self,
+        node: Node,
+        item: &str,
+        in_inner: bool,
+        labels: &mut Vec<&'a str>,
+    ) -> bool {
         if SKIPPED_SCOPES.contains(&node.kind()) {
             return false;
         }
@@ -266,14 +295,22 @@ impl<'a> Scan<'a> {
                 node.child_by_field_name("consequence"),
             )
             && self.matches_key(cond, item)
-            && leaves_loop(body, in_inner)
+            && leaves_loop(body, in_inner, labels, self.source)
         {
             return true;
         }
         let in_inner = in_inner || INNER_BREAK_SCOPES.contains(&node.kind());
+        let pushed = label_of(node, self.source)
+            .inspect(|l| labels.push(l))
+            .is_some();
         let mut cursor = node.walk();
-        node.children(&mut cursor)
-            .any(|c| self.exits_on_match(c, item, in_inner))
+        let found = node
+            .children(&mut cursor)
+            .any(|c| self.exits_on_match(c, item, in_inner, labels));
+        if pushed {
+            labels.pop();
+        }
+        found
     }
 
     /// A rebind shadows the earlier fetch.

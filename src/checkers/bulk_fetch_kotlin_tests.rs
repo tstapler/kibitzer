@@ -64,6 +64,8 @@ fn bulk_fetch_kotlin_is_silent_on_other_scans() {
         "return repo.listUsers().first { a, b -> a.id == id }",
         "return repo.listUsers().first { log(it)\nit.id == id }",
         "return repo.listUsers().first { it.id.equals(id, true) }",
+        "return repo.listUsers().first { it.id.startsWith(id) }",
+        "return repo.listUsers().first { it.id == id\nlog(it) }",
         "for ((a, b) in repo.listUsers()) { if (a.id == id) return b }\nreturn null",
         "for ((a, b) in repo.listUsers()) { if (a == id) return b }\nreturn null",
     ] {
@@ -119,6 +121,7 @@ fn bulk_fetch_kotlin_ignores_exits_that_belong_to_nested_scopes() {
         "for (k in 1..2) { break }",
         "while (more()) { break }",
         "do { break } while (more())",
+        "inner@ for (k in 1..2) { break@inner }",
         "run { return@run }",
         "val g = fun(): Int { return 1 }",
         "fun g() { return }",
@@ -136,7 +139,6 @@ fn bulk_fetch_kotlin_counts_exits_that_still_leave_the_scanned_loop() {
     for inner in [
         "when (k) { 1 -> break\nelse -> log() }",
         "for (k in 1..2) { return u }",
-        "outer@ while (more()) { break@outer }",
         "log(); break",
     ] {
         let src = func(&format!(
@@ -205,4 +207,19 @@ fn bulk_fetch_kotlin_does_not_enter_object_literal_initializers() {
         "val o = object { init { for (u in repo.listUsers()) { if (u.id == id) return } } }\nreturn null",
     );
     assert!(run(&src).is_empty());
+}
+
+#[test]
+fn bulk_fetch_kotlin_a_labelled_break_to_the_scanned_loop_counts() {
+    let src = func(
+        "outer@ for (u in repo.listUsers()) { if (u.id == id) { while (more()) { break@outer } } }\nreturn null",
+    );
+    assert_eq!(run(&src).len(), 1);
+}
+
+#[test]
+fn bulk_fetch_kotlin_a_call_on_a_parameter_still_names_the_parameter() {
+    let src =
+        "fun f(key: (String) -> String): User? = repo.listUsers().first { it.id == key(\"a\") }";
+    assert_eq!(run(src).len(), 1);
 }

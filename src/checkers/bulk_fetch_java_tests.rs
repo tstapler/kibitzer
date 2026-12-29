@@ -130,6 +130,8 @@ fn bulk_fetch_java_ignores_exits_that_belong_to_nested_scopes() {
         "for (int i = 0; i < 2; i++) { break; }",
         "for (Item x : u.items()) { break; }",
         "do { break; } while (more());",
+        "inner: for (int i = 0; i < 3; i++) { break inner; }",
+        "lbl: { break lbl; }",
         "Runnable r = () -> { return; };",
         "Runnable r = new Runnable() { public void run() { return; } };",
     ] {
@@ -145,7 +147,6 @@ fn bulk_fetch_java_counts_exits_that_still_leave_the_scanned_loop() {
     for inner in [
         "switch (k) { case 1: return u; default: log(); }",
         "while (more()) { return u; }",
-        "outer_label: while (more()) { break outer_label; }",
         "log(); break;",
     ] {
         let src = method(&format!(
@@ -208,4 +209,30 @@ fn bulk_fetch_java_does_not_enter_a_local_interface_method() {
         "interface Q { default void g() { for (User u : repo.listUsers()) { if (u.id == id) return; } } }\nreturn null;",
     );
     assert!(run(&src).is_empty());
+}
+
+#[test]
+fn bulk_fetch_java_a_labelled_break_to_the_scanned_loop_counts() {
+    let src = method(
+        "outer: for (User u : repo.listUsers()) { if (u.id.equals(id)) { while (more()) { break outer; } } }\nreturn null;",
+    );
+    assert_eq!(run(&src).len(), 1);
+}
+
+#[test]
+fn bulk_fetch_java_only_equality_methods_are_key_matches() {
+    for cond in [
+        "u.id.startsWith(id)",
+        "u.getName().contains(id)",
+        "Objects.hash(u.id, id)",
+    ] {
+        let for_loop = method(&format!(
+            "for (User u : repo.listUsers()) if ({cond}) return u;\nreturn null;"
+        ));
+        assert!(run(&for_loop).is_empty(), "{cond}");
+        let stream = method(&format!(
+            "return repo.listUsers().stream().filter(u -> {cond}).findFirst().get();"
+        ));
+        assert!(run(&stream).is_empty(), "{cond}");
+    }
 }

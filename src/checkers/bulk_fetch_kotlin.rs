@@ -146,6 +146,16 @@ fn bulk_source<'a>(
     }
 }
 
+/// The `name` of a declaration `name@ stmt` (a `label` child of a loop, or a labelled expression).
+fn declared_label<'a>(node: Node, source: &'a str) -> Option<&'a str> {
+    let head = match first_child_of_kind(node, "label") {
+        Some(label) => text(label, source).strip_suffix('@')?,
+        None if node.kind() == "labeled_expression" => text(node, source).split_once('@')?.0,
+        None => return None,
+    };
+    (!matches!(head, "break" | "continue" | "return" | "this" | "super")).then_some(head)
+}
+
 /// Nodes whose `break` targets themselves, not the loop being scanned.
 const INNER_BREAK_SCOPES: &[&str] = &["for_statement", "while_statement", "do_while_statement"];
 
@@ -246,7 +256,10 @@ impl<'a> Scan<'a> {
     /// `for (u in xs) { if (u.id == id) return u }`.
     fn for_loop(&self, node: Node<'a>) -> Option<(usize, &'a str)> {
         let mut cursor = node.walk();
-        let parts: Vec<Node> = node.named_children(&mut cursor).collect();
+        let parts: Vec<Node> = node
+            .named_children(&mut cursor)
+            .filter(|n| n.kind() != "label")
+            .collect();
         let [var, iterable, body] = parts.as_slice() else {
             return None;
         };
@@ -255,32 +268,46 @@ impl<'a> Scan<'a> {
         }
         let item = text(var.named_child(0)?, self.source);
         let fetch = bulk_source(*iterable, self.source, &self.bulk_vars)?;
-        self.exits_on_match(*body, item, false)
+        self.exits_on_match(*body, item, false, &mut Vec::new())
             .then(|| (node.start_position().row + 1, fetch))
     }
 
     /// Whether an `if` keyed on `item` under `node` leaves the scanned loop. Lambdas and
     /// nested functions have their own control flow, so they are not entered.
-    fn exits_on_match(&self, node: Node, item: &str, in_inner: bool) -> bool {
+    fn exits_on_match(
+        &self,
+        node: Node,
+        item: &str,
+        in_inner: bool,
+        labels: &mut Vec<&'a str>,
+    ) -> bool {
         if SKIPPED_SCOPES.contains(&node.kind()) {
             return false;
         }
         if node.kind() == "if_expression"
             && let Some((cond, branch)) = self.then_branch(node)
             && self.matches_key(cond, item)
-            && self.leaves_loop(branch, in_inner)
+            && self.leaves_loop(branch, in_inner, labels)
         {
             return true;
         }
         let in_inner = in_inner || INNER_BREAK_SCOPES.contains(&node.kind());
+        let pushed = declared_label(node, self.source)
+            .inspect(|l| labels.push(l))
+            .is_some();
         let mut cursor = node.walk();
-        node.children(&mut cursor)
-            .any(|c| self.exits_on_match(c, item, in_inner))
+        let found = node
+            .children(&mut cursor)
+            .any(|c| self.exits_on_match(c, item, in_inner, labels));
+        if pushed {
+            labels.pop();
+        }
+        found
     }
 
     /// A `return`, or a `break` not captured by an inner loop (`when` does not capture one).
-    /// A labelled `break` may target an outer loop, so it always counts.
-    fn leaves_loop(&self, node: Node, in_inner: bool) -> bool {
+    /// A labelled `break` leaves the scanned loop unless its label is declared inside it.
+    fn leaves_loop(&self, node: Node, in_inner: bool, labels: &mut Vec<&'a str>) -> bool {
         let kind = node.kind();
         if SKIPPED_SCOPES.contains(&kind) {
             return false;
@@ -288,16 +315,26 @@ impl<'a> Scan<'a> {
         if SPEC.is_exit_kind(kind) {
             return true;
         }
-        if kind == "labeled_expression" && text(node, self.source).starts_with("break@") {
-            return true;
+        let declared = declared_label(node, self.source);
+        if kind == "labeled_expression"
+            && declared.is_none()
+            && let Some(label) = text(node, self.source).strip_prefix("break@")
+        {
+            return !labels.contains(&label);
         }
         if kind == "identifier" && text(node, self.source) == "break" {
             return !in_inner;
         }
         let in_inner = in_inner || INNER_BREAK_SCOPES.contains(&kind);
+        let pushed = declared.inspect(|l| labels.push(l)).is_some();
         let mut cursor = node.walk();
-        node.children(&mut cursor)
-            .any(|c| self.leaves_loop(c, in_inner))
+        let found = node
+            .children(&mut cursor)
+            .any(|c| self.leaves_loop(c, in_inner, labels));
+        if pushed {
+            labels.pop();
+        }
+        found
     }
 
     /// The condition and the `then` branch of an `if`; the grammar has no field for the branch.
