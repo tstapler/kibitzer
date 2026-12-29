@@ -689,6 +689,11 @@ Registered checks that no default entry runs.
 | `test-no-assertion-java` | Not applicable for Rust | (reason: Applies to Java files only; Rust files use `test-no-assertion-rust`.) | n/a |
 | `test-no-assertion-python` | Not applicable for Rust | (reason: Applies to Python files only; Rust files use `test-no-assertion-rust`.) | n/a |
 | `test-no-assertion-kotlin` | Not applicable for Rust | (reason: Applies to Kotlin files only; Rust files use `test-no-assertion-rust`.) | n/a |
+| `file-complexity-typescript` | Not applicable for Rust | (reason: Applies to TypeScript files only; Rust files use `file-complexity-rust`.) | n/a |
+| `file-complexity-javascript` | Not applicable for Rust | (reason: Applies to JavaScript files only; Rust files use `file-complexity-rust`.) | n/a |
+| `file-complexity-python` | Not applicable for Rust | (reason: Applies to Python files only; Rust files use `file-complexity-rust`.) | n/a |
+| `file-complexity-java` | Not applicable for Rust | (reason: Applies to Java files only; Rust files use `file-complexity-rust`.) | n/a |
+| `file-complexity-kotlin` | Not applicable for Rust | (reason: Applies to Kotlin files only; Rust files use `file-complexity-rust`.) | n/a |
 | `bulk-fetch-linear-scan-typescript` | Not applicable for Rust | (reason: Applies to TypeScript files only; Rust files use `bulk-fetch-linear-scan-rust`.) | n/a |
 | `bulk-fetch-linear-scan-javascript` | Not applicable for Rust | (reason: Applies to JavaScript files only; Rust files use `bulk-fetch-linear-scan-rust`.) | n/a |
 | `bulk-fetch-linear-scan-python` | Not applicable for Rust | (reason: Applies to Python files only; Rust files use `bulk-fetch-linear-scan-rust`.) | n/a |
