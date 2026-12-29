@@ -230,7 +230,14 @@ pub static LANGUAGE_PARITY: &[FamilyRow] = &[
     ),
     row(
         "bulk-fetch-linear-scan",
-        [reg(&["go-bulk-fetch-linear-scan"]), G, G, G, G, G],
+        [
+            reg(&["go-bulk-fetch-linear-scan"]),
+            G,
+            G,
+            G,
+            reg_new(&["bulk-fetch-linear-scan-java"]),
+            reg_new(&["bulk-fetch-linear-scan-kotlin"]),
+        ],
     ),
     row(
         "table-driven-test",
