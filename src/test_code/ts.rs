@@ -69,41 +69,63 @@ fn collect(language: Language, ctx: &CheckContext) -> Vec<TestFn> {
     let profile = profile(language);
     let mut out = Vec::new();
     walk_preorder(tree.root_node(), &mut |node| {
-        if node.kind() != "call_expression" {
-            return true;
-        }
-        let Some(func) = node.child_by_field_name("function") else {
+        let Some(test) = test_call(node, ctx.source) else {
             return true;
         };
-        if !is_test_callee(func, ctx.source) {
-            return true;
-        }
-        let Some(args) = node.child_by_field_name("arguments") else {
-            return true;
-        };
-        let Some(body) = last_function_argument(args) else {
-            return true;
-        };
-        let name = args
-            .named_child(0)
-            .map_or("", |n| node_text(n, ctx.source))
-            .trim_matches(['"', '\'', '`']);
         out.push(make_test_fn(
             &profile,
-            name,
+            test.name,
             node,
             node,
             ctx.source,
-            calls_in(body, ctx.source),
+            calls_in(test.body, ctx.source),
         ));
         false
     });
     out
 }
 
+/// An `it(...)` / `test(...)` call whose last argument is the test callback.
+pub(crate) struct TestCall<'a> {
+    pub name: &'a str,
+    pub body: Node<'a>,
+    /// `it.each(table)(name, (row) => ..)`: callback parameters are table data, not runner handles.
+    pub is_table: bool,
+}
+
+pub(crate) fn test_call<'a>(node: Node<'a>, source: &'a str) -> Option<TestCall<'a>> {
+    if node.kind() != "call_expression" {
+        return None;
+    }
+    let func = node.child_by_field_name("function")?;
+    if !is_test_callee(func, source) {
+        return None;
+    }
+    let args = node.child_by_field_name("arguments")?;
+    let body = last_function_argument(args)?;
+    let name = args
+        .named_child(0)
+        .map_or("", |n| node_text(n, source))
+        .trim_matches(['"', '\'', '`']);
+    Some(TestCall {
+        name,
+        body,
+        is_table: func.kind() == "call_expression",
+    })
+}
+
+/// The test callback: the last function argument, optionally followed by a Jest/Vitest timeout
+/// (`it(name, fn, 5000)`) or options object.
 fn last_function_argument(args: Node) -> Option<Node> {
-    let last = args.named_child(u32::try_from(args.named_child_count().checked_sub(1)?).ok()?)?;
-    FUNCTION_KINDS.contains(&last.kind()).then_some(last)
+    let mut cursor = args.walk();
+    let named: Vec<Node> = args.named_children(&mut cursor).collect();
+    let pos = named
+        .iter()
+        .rposition(|n| FUNCTION_KINDS.contains(&n.kind()))?;
+    named[pos + 1..]
+        .iter()
+        .all(|n| matches!(n.kind(), "number" | "object"))
+        .then_some(named[pos])
 }
 
 /// `it`, `test.only`, `xit`, `test.each(table)` and friends.
@@ -222,6 +244,18 @@ mod tests {
             "it('s', () => { expect(x).toMatchSnapshot(); });",
         );
         assert_eq!(fns[0].kind, super::super::TestKind::Snapshot);
+    }
+
+    #[test]
+    fn test_functions_should_FindCallback_When_TrailingTimeoutOrOptions() {
+        for src in [
+            "it('t', () => { run(); }, 5000);",
+            "it('t', () => { run(); }, { timeout: 5 });",
+        ] {
+            assert_eq!(functions(L::TypeScript, src).len(), 1, "{src}");
+        }
+        assert!(functions(L::TypeScript, "it('t', wrap(() => {}), 5000);").is_empty());
+        assert!(functions(L::TypeScript, "it('t', () => {}, other);").is_empty());
     }
 
     #[test]

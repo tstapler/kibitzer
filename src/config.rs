@@ -1059,7 +1059,18 @@ fn prose_checks() -> Vec<Check> {
 pub fn test_quality_checks() -> Vec<Check> {
     vec![
         native_check("test-no-assertion-go", Severity::Advisory, &["**/*.go"]),
+        native_check(
+            "test-no-assertion-typescript",
+            Severity::Advisory,
+            &["**/*.ts"],
+        ),
+        native_check(
+            "test-no-assertion-javascript",
+            Severity::Advisory,
+            &["**/*.js", "**/*.jsx", "**/*.mjs", "**/*.cjs"],
+        ),
         native_check("test-no-assertion-python", Severity::Advisory, &["**/*.py"]),
+        native_check("test-no-assertion-java", Severity::Advisory, &["**/*.java"]),
         native_check("test-no-assertion-kotlin", Severity::Advisory, &["**/*.kt"]),
     ]
 }

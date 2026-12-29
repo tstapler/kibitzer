@@ -219,6 +219,9 @@ pub static RUST_ROWED: &[&str] = &[
     "syntax-rules-tsx",
     "syntax-rules-typescript",
     "test-no-assertion-go",
+    "test-no-assertion-java",
+    "test-no-assertion-javascript",
     "test-no-assertion-kotlin",
     "test-no-assertion-python",
+    "test-no-assertion-typescript",
 ];

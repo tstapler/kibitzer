@@ -19,7 +19,7 @@ Codes: `D` default on, `O` registered but off by default, `G` a port that is not
 | 7 | `inline-ignore` | D | D | D | D | D | D |
 | 8 | `api-compat` | D | D | D | D | G | G |
 | 9 | `sentinel-return` | N | O | D | O | D | D |
-| 10 | `test-no-assertion` | O | G | G | O | G | O |
+| 10 | `test-no-assertion` | O | O | O | O | O | O |
 | 11 | `ignored-error` | D | G | G | G | O | G |
 | 12 | `error-context` | D | G | G | G | D | G |
 | 13 | `lost-exception-cause` | N | G | G | G | O | G |
@@ -55,7 +55,7 @@ Codes: `D` default on, `O` registered but off by default, `G` a port that is not
 | 43 | `unreferenced-private-symbol` | O | O | O | G | G | G |
 | 44 | `structural` | O | O | O | O | O | O |
 
-Totals over 44 families and 264 cells: D 70, O 36, G 111, E 28, N 19.
+Totals over 44 families and 264 cells: D 70, O 39, G 108, E 28, N 19.
 
 ## Registered names
 
@@ -70,7 +70,7 @@ Totals over 44 families and 264 cells: D 70, O 36, G 111, E 28, N 19.
 | `inline-ignore` | Go: `inline-ignore`; TypeScript: `inline-ignore`; JavaScript: `inline-ignore`; Python: `inline-ignore`; Java: `inline-ignore`; Kotlin: `inline-ignore` |
 | `api-compat` | Go: `api-compat-go`; TypeScript: `api-compat-typescript`, `api-compat-tsx`; JavaScript: `api-compat-javascript`; Python: `api-compat-python` |
 | `sentinel-return` | TypeScript: `sentinel-return-typescript`; JavaScript: `sentinel-return-javascript`; Python: `sentinel-return-python`; Java: `sentinel-return-java`; Kotlin: `sentinel-return-kotlin` |
-| `test-no-assertion` | Go: `test-no-assertion-go`; Python: `test-no-assertion-python`; Kotlin: `test-no-assertion-kotlin` |
+| `test-no-assertion` | Go: `test-no-assertion-go`; TypeScript: `test-no-assertion-typescript`; JavaScript: `test-no-assertion-javascript`; Python: `test-no-assertion-python`; Java: `test-no-assertion-java`; Kotlin: `test-no-assertion-kotlin` |
 | `ignored-error` | Go: `go-ignored-error`; Java: `java-ignored-error` |
 | `error-context` | Go: `go-error-context`; Java: `java-error-context` |
 | `lost-exception-cause` | Java: `java-lost-exception-cause` |
@@ -118,9 +118,6 @@ Totals over 44 families and 264 cells: D 70, O 36, G 111, E 28, N 19.
 | `api-compat` | Java | Planned: #298 |
 | `api-compat` | Kotlin | Planned: #298 |
 | `sentinel-return` | Go | Not applicable: Go returns an error value and has no catch block, so there is no sentinel return inside one. |
-| `test-no-assertion` | TypeScript | Planned: #298 |
-| `test-no-assertion` | JavaScript | Planned: #298 |
-| `test-no-assertion` | Java | Planned: #298 |
 | `ignored-error` | TypeScript | Planned: #298 |
 | `ignored-error` | JavaScript | Planned: #298 |
 | `ignored-error` | Python | Planned: #298 |
