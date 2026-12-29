@@ -151,15 +151,7 @@ fn go_sibling_symbols(file: &Path, own_source: &str) -> std::collections::HashSe
 
 inventory::submit! {
     crate::checker::CheckerFactory(|| {
-        let spec: [(&'static str, Language, &'static [&'static str]); 6] = [
-            ("api-compat-go", Language::Go, &["**/*.go"]),
-            ("api-compat-rust", Language::Rust, &["**/*.rs"]),
-            ("api-compat-python", Language::Python, &["**/*.py"]),
-            ("api-compat-javascript", Language::JavaScript, &["**/*.js", "**/*.mjs", "**/*.cjs", "**/*.jsx"]),
-            ("api-compat-typescript", Language::TypeScript, &["**/*.ts"]),
-            ("api-compat-tsx", Language::Tsx, &["**/*.tsx"]),
-        ];
-        spec.into_iter()
+        crate::api_compat::CHECK_SPEC.into_iter()
             .filter(|(_, language, _)| supports(*language).is_ok())
             .map(|(name, language, globs)| {
                 Box::new(ApiCompatChecker { name, language, globs }) as Box<dyn Checker>
