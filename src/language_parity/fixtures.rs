@@ -94,6 +94,8 @@ pub(super) static LANG_FIXTURES: &[(&str, Column, Fixture)] = &[
         Column::Kotlin,
         primitive_obsession_kotlin,
     ),
+    ("bulk-fetch-linear-scan", Column::Java, bulk_fetch_java),
+    ("bulk-fetch-linear-scan", Column::Kotlin, bulk_fetch_kotlin),
 ];
 
 fn run(
@@ -210,6 +212,16 @@ fn split_loop_java() -> usize {
 fn split_loop_kotlin() -> usize {
     let src = "fun f() {\n  var a = 0\n  var b = 0L\n  while (more()) {\n    a += g()\n    b += h()\n  }\n}\n";
     run("split-loop-kotlin", check_kotlin_source, src)
+}
+
+fn bulk_fetch_java() -> usize {
+    let src = "class A { User f(String id) { return repo.listUsers().stream().filter(u -> u.id == id).findFirst().get(); } }";
+    run("bulk-fetch-linear-scan-java", check_java_source, src)
+}
+
+fn bulk_fetch_kotlin() -> usize {
+    let src = "fun f(id: String) = repo.listUsers().first { it.id == id }";
+    run("bulk-fetch-linear-scan-kotlin", check_kotlin_source, src)
 }
 
 fn sentinel_kotlin() -> usize {
