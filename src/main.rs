@@ -59,10 +59,14 @@ mod install;
 mod isp_fat_interface;
 mod isp_fat_interface_rust;
 mod jaccard;
+mod js_fields;
+#[cfg(test)]
+mod js_fields_model_tests;
 mod language_caps;
 #[allow(dead_code)] // consumed at runtime from Story 0.3e
 mod language_parity;
 mod language_profile;
+mod local_types;
 mod lsp;
 mod markdown_text;
 mod mcp;

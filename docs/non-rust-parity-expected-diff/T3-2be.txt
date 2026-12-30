@@ -1,0 +1,2 @@
+pull-up-field angular/angular  # raw registry run is unscoped; the default catalog excludes .ts/.tsx/.js/.jsx/.mjs/.cjs (defaults-only run identical)
+architecture_assessment angular/angular  # same unscoped pull-up-field lines in the assessment tool's capped list
