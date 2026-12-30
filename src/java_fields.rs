@@ -458,6 +458,27 @@ mod tests {
     }
 
     #[test]
+    fn assignment_right_hand_sides_are_reads_and_only_targets_are_writes() {
+        use AccessKind::{Read, Write};
+        let src = "class A {\n  int a; int b;\n  void m() { b = a; this.b = this.a; }\n}\n";
+        let got: Vec<_> = sites(src)
+            .into_iter()
+            .map(|s| (s.field_name, s.access))
+            .collect();
+        let m = |f: &str, k| (f.to_string(), k);
+        assert_eq!(
+            got,
+            vec![m("b", Write), m("a", Read), m("b", Write), m("a", Read)]
+        );
+    }
+
+    #[test]
+    fn local_interfaces_do_not_inherit_the_method_scope() {
+        let src = "class A {\n  int a; int b;\n  void m() {\n    interface I { default void z() { use(a); } }\n    use(b);\n  }\n}\n";
+        assert_eq!(accessed(src), reads(&["b"]));
+    }
+
+    #[test]
     fn static_methods_initializers_and_field_initializers_record_nothing() {
         let src = "class A {\n  int a;\n  int b = a;\n  { a = 1; }\n  static int s() { return a; }\n  static void t(A x) { use(x.a); }\n}\n";
         assert!(accessed(src).is_empty(), "{:?}", accessed(src));

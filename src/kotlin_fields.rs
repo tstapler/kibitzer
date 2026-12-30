@@ -422,6 +422,39 @@ mod tests {
     }
 
     #[test]
+    fn assignment_right_hand_sides_are_reads_and_only_targets_are_writes() {
+        use AccessKind::{Read, Write};
+        let src = "class A {\n    var a = 1\n    var b = 2\n    fun m() {\n        b = a\n        this.b = this.a\n    }\n}\n";
+        let got: Vec<_> = sites(src)
+            .into_iter()
+            .map(|s| (s.field_name, s.access))
+            .collect();
+        let m = |f: &str, k| (f.to_string(), k);
+        assert_eq!(
+            got,
+            vec![m("b", Write), m("a", Read), m("b", Write), m("a", Read)]
+        );
+    }
+
+    #[test]
+    fn negation_and_not_are_reads_but_prefix_steps_are_writes() {
+        use AccessKind::{Read, Write};
+        let src = "class A {\n    var a = 1\n    var n = true\n    var c = 1\n    fun m() {\n        use(-a)\n        use(!n)\n        ++c\n    }\n}\n";
+        let got: Vec<_> = sites(src)
+            .into_iter()
+            .map(|s| (s.field_name, s.access))
+            .collect();
+        let m = |f: &str, k| (f.to_string(), k);
+        assert_eq!(got, vec![m("a", Read), m("n", Read), m("c", Write)]);
+    }
+
+    #[test]
+    fn local_classes_do_not_inherit_the_function_scope() {
+        let src = "class A {\n    val a = 1\n    val b = 1\n    fun m() {\n        class L {\n            fun z() = a\n        }\n        use(b)\n    }\n}\n";
+        assert_eq!(accessed(src), reads(&["b"]));
+    }
+
+    #[test]
     fn extension_functions_record_nothing() {
         let src = "class A {\n    val a = 1\n    fun String.f() {\n        use(a)\n    }\n}\n";
         assert!(sites(src).is_empty());
