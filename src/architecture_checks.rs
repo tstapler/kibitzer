@@ -3462,6 +3462,49 @@ mod package_size_lang_tests {
     }
 
     #[test]
+    fn java_and_kotlin_sharing_a_package_name_each_count_only_their_own_files() {
+        let files = vec![
+            ("big/A.java".to_string(), body("package big;\n", "//", 1499)),
+            ("big/B.java".to_string(), body("package big;\n", "//", 1499)),
+            ("big/a.kt".to_string(), body("package big\n", "//", 1499)),
+            ("big/b.kt".to_string(), body("package big\n", "//", 1499)),
+        ];
+        for name in ["package-size-java", "package-size-kotlin"] {
+            let found = run(name, &files);
+            assert_eq!(found.len(), 1, "{name}: {found:?}");
+            assert!(found[0].contains("totals 3000 lines"), "{found:?}");
+        }
+    }
+
+    #[test]
+    fn java_and_kotlin_files_without_a_package_line_are_not_counted() {
+        let java = vec![("e/NoPkg.java".to_string(), body("", "//", 2001))];
+        assert!(run("package-size-java", &java).is_empty());
+        let kts = vec![("f/s.kts".to_string(), body("", "//", 2001))];
+        assert!(run("package-size-kotlin", &kts).is_empty());
+        let kts_pkg = vec![
+            ("k/a.kt".to_string(), body("package kk\n", "//", 1000)),
+            ("k/s.kts".to_string(), body("package kk\n", "//", 1001)),
+        ];
+        assert_eq!(run("package-size-kotlin", &kts_pkg).len(), 1);
+    }
+
+    #[test]
+    fn java_main_and_test_trees_with_one_package_name_are_pooled() {
+        let files = vec![
+            (
+                "src/main/java/x/A.java".to_string(),
+                body("package x;\n", "//", 1000),
+            ),
+            (
+                "src/test/java/x/ATest.java".to_string(),
+                body("package x;\n", "//", 1001),
+            ),
+        ];
+        assert_eq!(run("package-size-java", &files).len(), 1);
+    }
+
+    #[test]
     fn typescript_counts_tsx_files_toward_the_directory() {
         let files = vec![
             ("src/big/a.ts".to_string(), body("", "//", 1000)),
