@@ -459,6 +459,11 @@ func M(i interface{}, s []S) {
         let cases = [
             (Language::TypeScript, "class A { m(a: Foo) {} }\n", "m"),
             (Language::JavaScript, "function f(a) {}\n", "f"),
+            (
+                Language::Tsx,
+                "function f(a: Foo) { return <div/>; }\n",
+                "f",
+            ),
             (Language::Python, "def f(a: Foo): pass\n", "f"),
             (Language::Java, "class A { void m(Foo a) {} }\n", "m"),
             (Language::Kotlin, "fun f(a: Foo) {}\n", "f"),

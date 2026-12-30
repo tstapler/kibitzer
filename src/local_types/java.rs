@@ -1,5 +1,6 @@
 //! `LocalTypes` for Java. `var x = new Foo()` takes `Foo`; `var x = make()` records
-//! nothing.
+//! nothing. Not recorded (grammar gaps): `try (Foo f = ...)` resources, `instanceof Bar b`
+//! patterns, and record compact constructors (no `compact_constructor_declaration` lookup).
 
 #![cfg_attr(
     not(test),
@@ -146,6 +147,8 @@ mod tests {
     try {} catch (Ex ex) {}
     Runnable r = () -> { Deep deep = null; };
     Foo[] fa = null;
+    var arr2 = new Foo[3];
+    for (Foo q[] : grid) {}
   }
   A(Foo c) { Foo k = c; }
 }
@@ -183,7 +186,7 @@ mod tests {
 
     #[test]
     fn constructors_are_methods_too() {
-        assert_eq!(locals(14, "A"), pairs(&[("c", "Foo"), ("k", "Foo")]));
+        assert_eq!(locals(16, "A"), pairs(&[("c", "Foo"), ("k", "Foo")]));
     }
 
     #[test]

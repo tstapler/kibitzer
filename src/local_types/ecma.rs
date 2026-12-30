@@ -45,7 +45,6 @@ impl LocalTypes for EcmaLocalTypes {
             {
                 if let Some(pattern) = param.child_by_field_name("pattern")
                     && pattern.kind() == "identifier"
-                    && node_text(pattern, source) != "this"
                     && let Some(ty) = param
                         .child_by_field_name("type")
                         .and_then(|t| self.simple_type_name(t, source))
@@ -189,6 +188,25 @@ const arrow = (q: Q) => 1;
         assert!(ECMA.find_method_node(root, 15, "free", TS).is_some());
         assert!(ECMA.find_method_node(root, 16, "arrow", TS).is_none());
         assert!(ECMA.find_method_node(root, 3, "m", TS).is_none());
+    }
+
+    #[test]
+    fn collect_typed_locals_skips_destructured_names_and_unresolved_annotations() {
+        let src = "function f({ a }: Bar, [b]: Baz) {\n  const { c }: Foo = x;\n  let u: Foo | null = new Foo();\n  const g = function h(q: Q) {};\n}\nfunction* gen(r: R) {}\n";
+        assert_eq!(locals(Language::TypeScript, src, 1, "f"), pairs(&[]));
+        assert_eq!(
+            locals(Language::TypeScript, src, 6, "gen"),
+            pairs(&[("r", "R")])
+        );
+    }
+
+    #[test]
+    fn find_method_node_finds_named_function_expressions() {
+        let src = "const g = function h(a: Foo) {};\n";
+        assert_eq!(
+            locals(Language::TypeScript, src, 1, "h"),
+            pairs(&[("a", "Foo")])
+        );
     }
 
     #[test]
