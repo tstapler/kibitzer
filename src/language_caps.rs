@@ -99,6 +99,7 @@ impl LanguageCapabilities {
                 symbols: true,
                 type_relations: true,
                 import_graph: true,
+                api_compat: true,
                 test_no_assertion: true,
                 ..NONE
             },
@@ -106,6 +107,7 @@ impl LanguageCapabilities {
                 symbols: true,
                 type_relations: true,
                 import_graph: true,
+                api_compat: true,
                 test_no_assertion: true,
                 ..NONE
             },
@@ -142,8 +144,8 @@ mod tests {
             Language::Tsx => [true, true, false, false, true, true, true, true, true, false],
             Language::JavaScript => [true, false, false, false, true, true, true, true, true, true],
             Language::Python => [true, false, false, false, false, false, false, true, true, true],
-            Language::Java => [true, false, false, false, false, false, true, true, false, true],
-            Language::Kotlin => [true, false, false, false, false, false, true, true, false, true],
+            Language::Java => [true, false, false, false, false, false, true, true, true, true],
+            Language::Kotlin => [true, false, false, false, false, false, true, true, true, true],
             Language::Rust => [true, true, true, true, false, true, true, true, true, true],
             Language::Bash => [false; 10],
         }

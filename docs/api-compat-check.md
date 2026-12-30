@@ -8,6 +8,10 @@ Default check, **advisory** (`Severity::Advisory`), for Go, Rust, Python, JavaSc
 TypeScript and TSX: `api-compat-go`, `-rust`, `-python`, `-javascript`, `-typescript`,
 `-tsx`. Run one by name: `kibitzer check native api-compat-go path/to/file.go`.
 
+`api-compat-java` and `api-compat-kotlin` are **opt-in**: registered, reachable by name and with
+`kibitzer check enable`, but not in `default_checks()` until they pass the promotion evidence rule
+(a false-positive upper bound of at most 40% and an independent labeler). The backtest below is counts only.
+
 ## How it works
 
 For each file the checker compares the working-tree version with the file at the merge base
@@ -60,6 +64,8 @@ once, with the old and new declarations:
 | Python | `_name` to `name` (old name gone), or a private definition added to `__all__` |
 | JavaScript | a local declaration gains `export` (in any form); member `#x` or `_x` to `x` |
 | TypeScript / TSX | as JavaScript, plus a `private`/`protected` member made public |
+| Java | package-private member or type made `public` |
+| Kotlin | `private` or `internal` declaration made public (no modifier, or `public`) |
 
 Members of a type or module that was itself just made public are not repeated. When the default
 export changes to point at a private declaration, only the breaking `default` change is reported.
@@ -75,16 +81,23 @@ or builds `__all__` at runtime, because its base API cannot be read.
 | Python | no leading `_`; a top-level `__all__` list replaces the convention | functions, classes, public methods and `__init__` |
 | JavaScript | ES `export` (declarations, `export { a as b }`, `export default`, re-exports) | functions, classes and public members (not `#x` or `_x`), consts, arrow functions |
 | TypeScript / TSX | as JavaScript, plus `private`/`protected` members are non-public | also interfaces and their members, type aliases, enums |
+| Java (opt-in) | `public` types, top level and nested, with their `public` members; interface members unless `private` | classes, interfaces, enums (constants), records (components), annotation types (elements), methods, constructors, fields. Parameter types only, so a parameter rename is no change; varargs count as optional. `protected` and package-private are non-public, so narrowing reports as removed. New abstract methods, record components and required annotation elements are breaking when added to an existing type; new enum constants are additive |
+| Kotlin (opt-in) | no modifier or `public` (the default); `private`, `internal` and `protected` are non-public | classes, interfaces, enums (entries), objects, companions, functions (extension receivers in the key), properties (including `val`/`var` constructor parameters), primary and secondary constructors, type aliases. Parameter names count (named arguments); a default value or `vararg` makes a parameter optional; an unspecified return type is `Unit` for a block body and unknown for an expression body |
 
 Coverage is a compile-time decision: `api_compat::supports` matches `Language`
 exhaustively, so adding a language fails to build until it is marked supported or given a
-reason (Java, Kotlin and Bash currently carry one).
+reason (Bash currently carries one).
 
 Parameter comparison ignores what a caller cannot observe: Rust `mut` bindings, destructured
 parameter names (TS compares the type annotation), Python annotations and default values,
 and comments. Making a parameter optional is reported as additive, not breaking. Unannotated-to-annotated return types in Python/JS/TS are not changes.
 
 ## Known limits (non-detections and noise)
+
+- **Java and Kotlin modifier-only changes** (`final`, `abstract`, `static`, `open`, `suspend`,
+  `throws`, a property's setter visibility) are not classified, and an added supertype or
+  `implements` entry reads as a changed declaration (breaking). Kotlin one-line class bodies the
+  grammar wraps in an ERROR node are still read; a top-level ERROR node is skipped.
 
 - **Per-file view.** A symbol moved to another file reports as removed. Go is exempt: a
   symbol that now lives in a sibling `.go` file of the same package is not reported. Moves
@@ -198,6 +211,15 @@ False-positive classes found by the first replays, each fixed and covered by a t
 | Typing an untyped Python signature | `def main(args)` to `args: Namespace` | annotations and defaults ignored |
 | Return annotation added in JS/TS/Python | `close()` to `close(): number` | not a change |
 | `const` turned into a re-export | `visuallyHidden` | not a change |
+
+### Java and Kotlin (opt-in, counts only)
+
+Run 2026-12-29 with `scripts/api-compat-backtest.sh` on a debug build, history deepened as
+needed: google/gson (Java, `-n 50`: 45 commits, 159 files, 3 findings: 1 abstract method added to an
+internal abstract class, 1 promotion, 1 removal) and cashapp/turbine (Kotlin, `-n 150`: 89
+commits, 198 files, 63 findings: 14 additive, 49 breaking, of which 12 "several declarations",
+18 "no longer public", 6 "declaration changed", 4 parameter or return changes). Not triaged and not
+independently labeled, so no rate is claimed and neither language is a default.
 
 ### Private made public
 

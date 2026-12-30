@@ -683,6 +683,8 @@ Registered checks that no default entry runs.
 | `feature-envy` | Supported |  | n/a |
 | `unreferenced-private-symbol` | Not applicable for Rust | (reason: The `dead_code` rustc lint already reports unused private items.) | n/a |
 | `go-package-focus` | Not applicable for Rust | (reason: Measures Go package build cost, which has no equivalent in Cargo crates and modules.) | n/a |
+| `api-compat-java` | Not applicable for Rust | (reason: Checks that language's public API; Rust is covered by `api-compat-rust`.) | n/a |
+| `api-compat-kotlin` | Not applicable for Rust | (reason: Checks that language's public API; Rust is covered by `api-compat-rust`.) | n/a |
 | `split-loop-go` | Not applicable for Rust | (reason: Applies to Go files only; Rust files use `split-loop-rust`.) | n/a |
 | `split-loop-java` | Not applicable for Rust | (reason: Applies to Java files only; Rust files use `split-loop-rust`.) | n/a |
 | `split-loop-kotlin` | Not applicable for Rust | (reason: Applies to Kotlin files only; Rust files use `split-loop-rust`.) | n/a |

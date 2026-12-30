@@ -6,6 +6,8 @@
 mod base;
 mod ecmascript;
 mod go;
+mod java;
+mod kotlin;
 mod promotion;
 mod python;
 mod rust;
@@ -128,10 +130,10 @@ pub(crate) fn supports(lang: Language) -> Result<(), &'static str> {
         return Ok(());
     }
     match lang {
-        Language::Java => Err("Java is not covered yet: needs access-modifier extraction"),
-        Language::Kotlin => Err("Kotlin is not covered yet: needs visibility extraction"),
         Language::Bash => Err("shell scripts have no declared public API"),
         Language::Go
+        | Language::Java
+        | Language::Kotlin
         | Language::Rust
         | Language::Python
         | Language::JavaScript
@@ -142,7 +144,7 @@ pub(crate) fn supports(lang: Language) -> Result<(), &'static str> {
 
 /// Check name, language and file globs of every `api-compat-<lang>` checker: the single source
 /// for both the checker registry and `default_checks()`, so a tag cannot drift from its name.
-pub(crate) const CHECK_SPEC: [(&str, Language, &[&str]); 6] = [
+pub(crate) const CHECK_SPEC: [(&str, Language, &[&str]); 8] = [
     ("api-compat-go", Language::Go, &["**/*.go"]),
     ("api-compat-rust", Language::Rust, &["**/*.rs"]),
     ("api-compat-python", Language::Python, &["**/*.py"]),
@@ -153,10 +155,12 @@ pub(crate) const CHECK_SPEC: [(&str, Language, &[&str]); 6] = [
     ),
     ("api-compat-typescript", Language::TypeScript, &["**/*.ts"]),
     ("api-compat-tsx", Language::Tsx, &["**/*.tsx"]),
+    ("api-compat-java", Language::Java, &["**/*.java"]),
+    ("api-compat-kotlin", Language::Kotlin, &["**/*.kt"]),
 ];
 
 /// Languages that are supported (a checker exists) but not in `default_checks()`.
-const OPT_IN_LANGUAGES: &[Language] = &[];
+const OPT_IN_LANGUAGES: &[Language] = &[Language::Java, Language::Kotlin];
 
 pub(crate) fn opt_in_languages() -> &'static [Language] {
     OPT_IN_LANGUAGES
@@ -186,7 +190,9 @@ pub(crate) fn extract_symbols(
         Language::Python => python::extract(root, source, scope),
         Language::JavaScript => ecmascript::extract(root, source, false, scope),
         Language::TypeScript | Language::Tsx => ecmascript::extract(root, source, true, scope),
-        Language::Java | Language::Kotlin | Language::Bash => Vec::new(),
+        Language::Java => java::extract(root, source, scope),
+        Language::Kotlin => kotlin::extract(root, source, scope),
+        Language::Bash => Vec::new(),
     }
 }
 
@@ -464,6 +470,11 @@ pub(crate) fn clean(node: Node, source: &str) -> String {
 }
 
 fn clean_range(node: Node, end: usize, source: &str) -> String {
+    clean_between(node, node.start_byte(), end, source)
+}
+
+/// `source[start..end]` inside `node` with its comments removed and whitespace collapsed.
+pub(crate) fn clean_between(node: Node, start: usize, end: usize, source: &str) -> String {
     let mut spans = Vec::new();
     crate::tree_walk::walk_preorder(node, &mut |n| {
         let is_comment = n.kind().contains("comment");
@@ -473,10 +484,10 @@ fn clean_range(node: Node, end: usize, source: &str) -> String {
         !is_comment
     });
     let mut out = String::new();
-    let mut at = node.start_byte();
-    for (start, stop) in spans.into_iter().filter(|(s, _)| *s < end) {
-        out.push_str(source.get(at..start).unwrap_or(""));
-        at = stop.min(end);
+    let mut at = start;
+    for (from, stop) in spans.into_iter().filter(|(s, e)| *s < end && *e > start) {
+        out.push_str(source.get(at..from.max(at)).unwrap_or(""));
+        at = stop.min(end).max(at);
     }
     out.push_str(source.get(at..end).unwrap_or(""));
     normalize(&out)
@@ -508,5 +519,7 @@ pub(crate) fn named_children(node: Node) -> Vec<Node> {
         .collect()
 }
 
+#[cfg(test)]
+mod jvm_tests;
 #[cfg(test)]
 mod tests;

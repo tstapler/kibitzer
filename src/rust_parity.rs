@@ -428,6 +428,8 @@ pub static NON_DEFAULT_PARITY: &[ParityRow] = &[
         "go-package-focus",
         "Measures Go package build cost, which has no equivalent in Cargo crates and modules.",
     ),
+    other_language("api-compat-java", API_COMPAT_OTHER),
+    other_language("api-compat-kotlin", API_COMPAT_OTHER),
     other_language(
         "split-loop-go",
         "Applies to Go files only; Rust files use `split-loop-rust`.",

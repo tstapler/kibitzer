@@ -179,7 +179,9 @@ pub static EXEMPT: &[Exemption] = &[
 /// keeps the list equal to the rows `rust_parity` has for non-Rust names.
 pub static RUST_ROWED: &[&str] = &[
     "api-compat-go",
+    "api-compat-java",
     "api-compat-javascript",
+    "api-compat-kotlin",
     "api-compat-python",
     "api-compat-tsx",
     "api-compat-typescript",

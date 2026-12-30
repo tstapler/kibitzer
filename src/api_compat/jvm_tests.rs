@@ -1,0 +1,543 @@
+//! Java and Kotlin extraction edge cases; the shared fixtures live in `tests.rs`.
+
+use std::collections::HashSet;
+
+use super::*;
+use crate::checker::{GrammarCache, Language};
+
+fn parse_with(lang: Language, src: &str) -> Vec<PublicSymbol> {
+    let tree = GrammarCache::new().parse(lang, src).unwrap();
+    extract_symbols(lang, tree.root_node(), src, Scope::Public)
+}
+
+fn changes(lang: Language, before: &str, after: &str) -> Vec<ApiChange> {
+    let cache = |s: &str| GrammarCache::new().parse(lang, s).unwrap();
+    let (bt, ht) = (cache(before), cache(after));
+    let version = |root, source| Version { root, source };
+    compare(
+        lang,
+        version(bt.root_node(), before),
+        version(ht.root_node(), after),
+        HashSet::new,
+    )
+}
+
+fn java(before: &str, after: &str) -> Vec<ApiChange> {
+    changes(Language::Java, before, after)
+}
+
+fn kotlin(before: &str, after: &str) -> Vec<ApiChange> {
+    changes(Language::Kotlin, before, after)
+}
+
+fn keys(lang: Language, src: &str) -> Vec<String> {
+    let mut keys: Vec<String> = parse_with(lang, src).into_iter().map(|s| s.key).collect();
+    keys.sort();
+    keys
+}
+
+/// The single reported change, as `(kind, summary)`.
+fn only(found: Vec<ApiChange>) -> (ChangeKind, String) {
+    assert_eq!(found.len(), 1, "{found:?}");
+    (found[0].kind, found[0].summary.clone())
+}
+
+// ---- Java ------------------------------------------------------------------------------
+
+#[test]
+fn java_only_public_declarations_are_api() {
+    let src = "public class A {\n public int a; protected int b; int c; private int d;\n \
+               public void m() {} protected void n() {} void o() {} private void p() {}\n \
+               public A() {} A(int x) {}\n}\nclass Hidden { public void h() {} }\n";
+    assert_eq!(keys(Language::Java, src), ["A", "A.<init>", "A.a", "A.m"]);
+}
+
+#[test]
+fn java_nested_types_follow_their_owner_and_interface_members_are_implicitly_public() {
+    let src = "public class A {\n public static class In { public void x() {} void y() {} }\n \
+               static class Pkg { public void z() {} }\n \
+               public interface I { void run(); int K = 1; private void p() {} \
+               default void d() {} class Nested {} }\n}\n";
+    assert_eq!(
+        keys(Language::Java, src),
+        [
+            "A",
+            "A.I",
+            "A.I.K",
+            "A.I.Nested",
+            "A.I.d",
+            "A.I.run",
+            "A.In",
+            "A.In.x"
+        ]
+    );
+}
+
+#[test]
+fn java_parameter_and_return_changes_are_classified() {
+    let base = "public class A { public int f(int a, String b) { return a; } }\n";
+    let cases = [
+        (
+            "public class A { public int f(int a, String b, int c) { return a; } }\n",
+            "gained a required parameter",
+        ),
+        (
+            "public class A { public int f(int a) { return a; } }\n",
+            "lost a parameter",
+        ),
+        (
+            "public class A { public int f(long a, String b) { return 0; } }\n",
+            "parameters changed",
+        ),
+        (
+            "public class A { public long f(int a, String b) { return a; } }\n",
+            "return type changed",
+        ),
+    ];
+    for (after, what) in cases {
+        let (kind, summary) = only(java(base, after));
+        assert_eq!(kind, ChangeKind::Breaking, "{what}");
+        assert!(summary.contains(what), "{summary}");
+    }
+}
+
+#[test]
+fn java_renaming_a_parameter_or_editing_a_body_or_annotation_is_not_a_change() {
+    let base = "public class A {\n public int f(int a) { return a; }\n public int X = 1;\n}\n";
+    let after = "public class A {\n @Deprecated\n // reason\n public int f(final int renamed) { return 2; }\n \
+                 @Nullable public int X = 99;\n}\n";
+    assert!(java(base, after).is_empty(), "{:?}", java(base, after));
+}
+
+#[test]
+fn java_varargs_added_at_the_end_is_additive() {
+    let (kind, summary) = only(java(
+        "public class A { public void f(int a) {} }\n",
+        "public class A { public void f(int a, String... rest) {} }\n",
+    ));
+    assert_eq!(kind, ChangeKind::Additive);
+    assert!(summary.contains("optional parameter"), "{summary}");
+}
+
+#[test]
+fn java_narrowing_visibility_reports_as_no_longer_public() {
+    for (before, after) in [
+        (
+            "public class A { public void f() {} }\n",
+            "public class A { void f() {} }\n",
+        ),
+        (
+            "public class A { public void f() {} }\n",
+            "public class A { protected void f() {} }\n",
+        ),
+        (
+            "public class A { public int x; }\n",
+            "public class A { private int x; }\n",
+        ),
+        ("public class A {}\n", "class A {}\n"),
+    ] {
+        let (kind, summary) = only(java(before, after));
+        assert_eq!(kind, ChangeKind::Breaking, "{before}");
+        assert!(summary.contains("no longer public"), "{summary}");
+    }
+}
+
+#[test]
+fn java_widening_package_private_to_public_is_a_promotion() {
+    let (kind, summary) = only(java(
+        "public class A { void f(int a) {} }\n",
+        "public class A { public void f(int a) {} }\n",
+    ));
+    assert_eq!(kind, ChangeKind::Additive);
+    assert!(
+        summary.contains("was private and is now public"),
+        "{summary}"
+    );
+}
+
+#[test]
+fn java_new_members_are_reported_only_when_they_break_implementers() {
+    let class =
+        |body: &str| format!("public abstract class A {{ public void keep() {{}} {body} }}\n");
+    assert!(java(&class(""), &class("public void extra() {}")).is_empty());
+    let (kind, _) = only(java(&class(""), &class("public abstract void must();")));
+    assert_eq!(kind, ChangeKind::Breaking);
+
+    let iface = |body: &str| format!("public interface I {{ void keep(); {body} }}\n");
+    assert!(java(&iface(""), &iface("default void d() {}")).is_empty());
+    assert!(java(&iface(""), &iface("static void s() {}")).is_empty());
+    let (kind, _) = only(java(&iface(""), &iface("void must();")));
+    assert_eq!(kind, ChangeKind::Breaking);
+}
+
+#[test]
+fn java_enum_constants_records_and_annotation_elements() {
+    let (kind, _) = only(java(
+        "public enum E { A, B }\n",
+        "public enum E { A, B, C }\n",
+    ));
+    assert_eq!(kind, ChangeKind::Additive);
+    let (kind, summary) = only(java("public enum E { A, B }\n", "public enum E { A }\n"));
+    assert_eq!(kind, ChangeKind::Breaking);
+    assert!(summary.contains("E.B"), "{summary}");
+
+    let record = |c: &str| format!("public record R({c}) {{ public int sum() {{ return 0; }} }}\n");
+    let (kind, summary) = only(java(&record("int x"), &record("int x, int y")));
+    assert_eq!(kind, ChangeKind::Breaking);
+    assert!(summary.contains("R.y"), "{summary}");
+    let (_, summary) = only(java(&record("int x"), &record("long x")));
+    assert!(summary.contains("R.x"), "{summary}");
+
+    let ann =
+        |body: &str| format!("public @interface Ann {{ String keep() default \"\"; {body} }}\n");
+    assert!(java(&ann(""), &ann("int opt() default 1;")).is_empty());
+    let (kind, _) = only(java(&ann(""), &ann("int required();")));
+    assert_eq!(kind, ChangeKind::Breaking);
+}
+
+#[test]
+fn java_overloads_share_a_key_so_only_a_vanished_one_is_reported() {
+    let two = "public class A { public A(int a) {} public A(String s) {} }\n";
+    let one = "public class A { public A(int a) {} }\n";
+    let (_, summary) = only(java(two, one));
+    assert!(summary.contains("several declarations"), "{summary}");
+    assert!(java(one, two).is_empty());
+}
+
+#[test]
+fn java_field_type_changes_but_initializers_do_not() {
+    let found = java(
+        "public class A { public static final int X = 1, Y = 2; }\n",
+        "public class A { public static final long X = 1, Y = 2; }\n",
+    );
+    let mut keys: Vec<_> = found.iter().map(|c| c.key.as_str()).collect();
+    keys.sort();
+    assert_eq!(
+        keys,
+        ["A.X", "A.Y"],
+        "one finding per declarator: {found:?}"
+    );
+    assert!(
+        java(
+            "public class A { public static final int X = 1; }\n",
+            "public class A { public static final int X = 2; }\n",
+        )
+        .is_empty()
+    );
+}
+
+#[test]
+fn java_declarations_inside_bodies_are_not_members() {
+    let src = "public class A {\n public Object f() {\n  class Local { public void l() {} }\n  \
+               return new Object() { public void anon() {} };\n }\n \
+               public Runnable r = new Runnable() { public void run() {} };\n \
+               static { class S { public void s() {} } }\n}\n";
+    assert_eq!(keys(Language::Java, src), ["A", "A.f", "A.r"]);
+}
+
+#[test]
+fn java_all_scope_lists_hidden_declarations_too() {
+    let src = "class A { void f() {} private int x; }\n";
+    let tree = GrammarCache::new().parse(Language::Java, src).unwrap();
+    let all = extract_symbols(Language::Java, tree.root_node(), src, Scope::All);
+    let names: Vec<_> = all.iter().map(|s| s.key.as_str()).collect();
+    assert_eq!(names, ["A", "A.f", "A.x"]);
+    assert!(parse_with(Language::Java, src).is_empty());
+}
+
+#[test]
+fn java_type_header_changes_are_breaking_but_annotations_are_not() {
+    let (kind, _) = only(java(
+        "public class A extends B {}\n",
+        "public class A extends C {}\n",
+    ));
+    assert_eq!(kind, ChangeKind::Breaking);
+    assert!(
+        java(
+            "public class A extends B {}\n",
+            "@Deprecated\npublic class A extends B {}\n"
+        )
+        .is_empty()
+    );
+}
+
+// ---- Kotlin ----------------------------------------------------------------------------
+
+#[test]
+fn kotlin_declarations_are_public_unless_marked_otherwise() {
+    let src = "class A {\n fun a() {}\n public fun b() {}\n private fun c() {}\n \
+               internal fun d() {}\n protected fun e() {}\n val p = 1\n private val q = 2\n}\n\
+               private class Hidden { fun h() {} }\ninternal fun top() {}\nfun pub() {}\n";
+    assert_eq!(
+        keys(Language::Kotlin, src),
+        ["A", "A.a", "A.b", "A.p", "pub"]
+    );
+}
+
+#[test]
+fn kotlin_parameter_changes_are_classified() {
+    let base = "fun f(a: Int, b: String) {}\n";
+    let cases = [
+        (
+            "fun f(a: Int, b: String, c: Int) {}\n",
+            "gained a required parameter",
+        ),
+        ("fun f(a: Int) {}\n", "lost a parameter"),
+        ("fun f(a: Int, b: Long) {}\n", "parameters changed"),
+        ("fun f(a: Int, renamed: String) {}\n", "parameters changed"),
+        ("fun f(a: Int, b: String): Int = 1\n", "return type changed"),
+    ];
+    for (after, what) in cases {
+        let (kind, summary) = only(kotlin(base, after));
+        assert_eq!(kind, ChangeKind::Breaking, "{what}");
+        assert!(summary.contains(what), "{summary}");
+    }
+}
+
+#[test]
+fn kotlin_defaults_and_vararg_make_a_parameter_optional() {
+    let (kind, summary) = only(kotlin(
+        "fun f(a: Int) {}\n",
+        "fun f(a: Int, b: Int = 3) {}\n",
+    ));
+    assert_eq!(kind, ChangeKind::Additive);
+    assert!(summary.contains("optional parameter"), "{summary}");
+    let (kind, summary) = only(kotlin(
+        "fun f(a: Int, b: Int) {}\n",
+        "fun f(a: Int, b: Int = 3) {}\n",
+    ));
+    assert_eq!(kind, ChangeKind::Additive);
+    assert!(summary.contains("made a parameter optional"), "{summary}");
+    let (kind, _) = only(kotlin(
+        "fun f(a: Int) {}\n",
+        "fun f(a: Int, vararg r: String) {}\n",
+    ));
+    assert_eq!(kind, ChangeKind::Additive);
+    assert!(
+        kotlin("fun f(a: Int = 1) {}\n", "fun f(a: Int = 2) {}\n").is_empty(),
+        "a changed default value is not a signature change"
+    );
+}
+
+#[test]
+fn kotlin_inferred_and_unit_return_types_are_stable() {
+    for (before, after) in [
+        ("fun f() = 5\n", "fun f(): Int = 5\n"),
+        ("fun f() {}\n", "fun f(): Unit {}\n"),
+        ("fun f(): Unit {}\n", "fun f() {}\n"),
+        ("fun f() { g() }\n", "fun f() = g()\n/*x*/"),
+    ] {
+        let found = kotlin(before, after);
+        assert!(
+            found.iter().all(|c| !c.summary.contains("return type")),
+            "{before} -> {after}: {found:?}"
+        );
+    }
+    let (_, summary) = only(kotlin("fun f(): Int = 5\n", "fun f(): Long = 5\n"));
+    assert!(summary.contains("return type changed"), "{summary}");
+}
+
+#[test]
+fn kotlin_primary_constructor_properties_and_visibility() {
+    let src = "class A private constructor(val a: Int, private val b: Int, c: Int = 1)\n\
+               class B(val a: Int, var b: String, c: Int)\n";
+    assert_eq!(
+        keys(Language::Kotlin, src),
+        ["A", "A.a", "B", "B.<init>", "B.a", "B.b"]
+    );
+    let (kind, summary) = only(kotlin(
+        "class B(val a: Int)\n",
+        "class B(val a: Int, val b: Int)\n",
+    ));
+    assert_eq!(kind, ChangeKind::Breaking);
+    assert!(summary.contains("B.<init>"), "{summary}");
+    let (kind, _) = only(kotlin(
+        "class B(val a: Int = 1)\n",
+        "class B(val a: Int = 1, b: Int = 2)\n",
+    ));
+    assert_eq!(kind, ChangeKind::Additive);
+}
+
+#[test]
+fn kotlin_secondary_constructors_share_one_key() {
+    let two = "class A(a: Int) {\n constructor(s: String) : this(1)\n}\n";
+    let one = "class A(a: Int)\n";
+    let (_, summary) = only(kotlin(two, one));
+    assert!(summary.contains("A.<init>"), "{summary}");
+}
+
+#[test]
+fn kotlin_companion_object_and_extension_keys() {
+    let src = "class A {\n    companion object {\n        fun make() {}\n        private fun p() {}\n    }\n    \
+               object Inner {\n        fun x() {}\n    }\n}\nfun String.shout() {}\nval String.len: Int get() = 1\n";
+    assert_eq!(
+        keys(Language::Kotlin, src),
+        [
+            "A",
+            "A.Companion",
+            "A.Companion.make",
+            "A.Inner",
+            "A.Inner.x",
+            "String.len",
+            "String.shout"
+        ]
+    );
+}
+
+#[test]
+fn kotlin_enum_entries_interfaces_and_abstract_members() {
+    let (kind, _) = only(kotlin(
+        "enum class E { A, B }\n",
+        "enum class E { A, B, C }\n",
+    ));
+    assert_eq!(kind, ChangeKind::Additive);
+    let iface = |body: &str| format!("interface I {{ fun keep() {body} }}\n");
+    assert!(kotlin(&iface(""), "interface I { fun keep()\n fun d() {} }\n").is_empty());
+    let (kind, _) = only(kotlin(
+        &iface(""),
+        "interface I { fun keep()\n fun must() }\n",
+    ));
+    assert_eq!(kind, ChangeKind::Breaking);
+    let (kind, _) = only(kotlin(
+        &iface(""),
+        "interface I { fun keep()\n val p: Int }\n",
+    ));
+    assert_eq!(kind, ChangeKind::Breaking);
+    assert!(
+        kotlin(
+            &iface(""),
+            "interface I { fun keep()\n val p: Int get() = 1 }\n"
+        )
+        .is_empty()
+    );
+}
+
+#[test]
+fn kotlin_narrowing_visibility_reports_as_no_longer_public() {
+    for (before, after) in [
+        ("fun f() {}\n", "internal fun f() {}\n"),
+        (
+            "class A { fun f() {} }\n",
+            "class A { private fun f() {} }\n",
+        ),
+        (
+            "class A { fun f() {} }\n",
+            "class A { protected fun f() {} }\n",
+        ),
+        ("class A\n", "internal class A\n"),
+    ] {
+        let (kind, summary) = only(kotlin(before, after));
+        assert_eq!(kind, ChangeKind::Breaking, "{before}");
+        assert!(summary.contains("no longer public"), "{summary}");
+    }
+}
+
+#[test]
+fn kotlin_widening_to_public_is_a_promotion() {
+    for (before, after) in [
+        ("internal fun f(a: Int) {}\n", "fun f(a: Int) {}\n"),
+        ("private val v = 1\n", "val v = 1\n"),
+    ] {
+        let (kind, summary) = only(kotlin(before, after));
+        assert_eq!(kind, ChangeKind::Additive, "{before}");
+        assert!(summary.contains("now public"), "{summary}");
+    }
+}
+
+#[test]
+fn kotlin_annotations_comments_and_bodies_are_not_changes() {
+    let before = "class A {\n fun f(a: Int): Int { return a }\n val x: Int = 1\n}\n";
+    let after = "@Deprecated(\"x\")\nclass A {\n @JvmStatic\n // why\n fun f(a: Int): Int { return 7 }\n \
+                 val x: Int = 2\n}\n";
+    assert!(
+        kotlin(before, after).is_empty(),
+        "{:?}",
+        kotlin(before, after)
+    );
+}
+
+#[test]
+fn kotlin_class_header_changes_but_not_the_constructor_twice() {
+    let (kind, summary) = only(kotlin("open class A : B()\n", "open class A : C()\n"));
+    assert_eq!(kind, ChangeKind::Breaking);
+    assert!(summary.contains("class `A`"), "{summary}");
+    let found = kotlin("class A(a: Int)\n", "class A(a: Int, b: Int)\n");
+    assert_eq!(found.len(), 1, "{found:?}");
+}
+
+#[test]
+fn kotlin_declarations_inside_bodies_are_not_members() {
+    let src = "class A {\n    fun f() {\n        fun local() {}\n        val l = object {\n            fun anon() {}\n        }\n    }\n    \
+               val r = Runnable {\n        fun inner() {}\n    }\n}\nfun top() {\n    class L {\n        fun x() {}\n    }\n}\n";
+    assert_eq!(keys(Language::Kotlin, src), ["A", "A.f", "A.r", "top"]);
+}
+
+#[test]
+fn kotlin_type_aliases_are_tracked() {
+    let (kind, _) = only(kotlin("typealias Id = String\n", "typealias Id = Long\n"));
+    assert_eq!(kind, ChangeKind::Breaking);
+    assert!(
+        kotlin(
+            "private typealias Id = String\n",
+            "private typealias Id = Long\n"
+        )
+        .is_empty()
+    );
+}
+
+// ---- registration ------------------------------------------------------------------------
+
+#[test]
+fn the_checkers_are_registered_opt_in_and_only_for_their_own_files() {
+    let defaults = crate::config::default_checks();
+    for (name, lang, glob) in [
+        ("api-compat-java", Language::Java, "**/*.java"),
+        ("api-compat-kotlin", Language::Kotlin, "**/*.kt"),
+    ] {
+        let checker = crate::checker::lookup(name).expect(name);
+        assert_eq!(checker.language(), Some(lang));
+        assert_eq!(checker.file_globs(), [glob], "{name}");
+        assert!(!defaults.iter().any(|c| c.name == name), "{name} is opt-in");
+    }
+}
+
+#[test]
+fn kotlin_one_line_bodies_that_the_grammar_wraps_in_error_nodes_are_still_read() {
+    assert_eq!(
+        keys(Language::Kotlin, "class A { fun f() {} }\n"),
+        ["A", "A.f"]
+    );
+    assert_eq!(
+        keys(Language::Kotlin, "interface I { fun keep() }\n"),
+        ["I", "I.keep"]
+    );
+}
+
+#[test]
+fn java_enum_methods_and_signature_text_keep_their_modifiers() {
+    let found = java(
+        "public enum E { A; public static int f(int a) { return a; } }\n",
+        "public enum E { A; public static int f(int a, int b) { return a; } }\n",
+    );
+    let (_, summary) = only(found.clone());
+    assert!(summary.contains("E.f"), "{summary}");
+    assert_eq!(
+        found[0].before.as_deref(),
+        Some("public static int f(int a)")
+    );
+    assert_eq!(
+        found[0].after.as_deref(),
+        Some("public static int f(int a, int b)")
+    );
+}
+
+#[test]
+fn kotlin_spelling_out_the_default_public_modifier_is_not_a_change() {
+    assert!(
+        kotlin(
+            "class A {\n    val x: Int = 1\n    fun f() {}\n}\n",
+            "public class A {\n    public val x: Int = 1\n    public fun f() {}\n}\n"
+        )
+        .is_empty()
+    );
+}
