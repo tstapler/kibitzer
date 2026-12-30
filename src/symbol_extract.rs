@@ -38,7 +38,7 @@ use crate::arch_model::{AccessKind, SymbolKind, SymbolNode, TypeRelationKind};
 use crate::checker::Language;
 use crate::language_caps::LanguageCapabilities;
 use crate::node_kind::{
-    GoKind, JavaKind, JavaScriptKind, KotlinKind, RustKind, TsxKind, TypeScriptKind,
+    GoKind, JavaKind, JavaScriptKind, KotlinKind, PythonKind, RustKind, TsxKind, TypeScriptKind,
 };
 use crate::rust_syntax::RustProdContext;
 
@@ -2360,6 +2360,9 @@ fn walk_type_relations(
         Language::Kotlin if KotlinKind::of(node) == KotlinKind::ClassDeclaration => {
             kotlin_delegation_type_relations(node, source, package_path, out);
         }
+        Language::Python if PythonKind::of(node) == PythonKind::ClassDefinition => {
+            python_class_type_relations(node, source, package_path, out);
+        }
         _ => {}
     }
     let mut cursor = node.walk();
@@ -2675,6 +2678,60 @@ fn js_class_heritage_relation(
         line: class_decl.start_position().row + 1,
         dotted_text_is_go_package_qualifier: false,
     });
+}
+
+/// Python `class_definition` → one site per positional base in `class A(B, C)`. `Protocol`
+/// and `ABC` (bare or module-qualified, with or without `[T]`) are the language's interface
+/// markers, so they are `Implements`; every other base is `Extends`. Keyword arguments
+/// (`metaclass=M`), `*bases` and call expressions are not class names and are skipped.
+fn python_class_type_relations(
+    class_def: Node,
+    source: &str,
+    package_path: &str,
+    out: &mut Vec<RawTypeRelationSite>,
+) {
+    let (Some(name_node), Some(bases)) = (
+        class_def.child_by_field_name("name"),
+        class_def.child_by_field_name("superclasses"),
+    ) else {
+        return;
+    };
+    let type_id = build_id(package_path, None, node_text(name_node, source));
+    let line = class_def.start_position().row + 1;
+    let mut cursor = bases.walk();
+    for base in bases.named_children(&mut cursor) {
+        let target = match PythonKind::of(base) {
+            PythonKind::Identifier | PythonKind::Attribute => base,
+            PythonKind::Subscript => match base.child_by_field_name("value") {
+                Some(v)
+                    if matches!(
+                        PythonKind::of(v),
+                        PythonKind::Identifier | PythonKind::Attribute
+                    ) =>
+                {
+                    v
+                }
+                _ => continue,
+            },
+            _ => continue,
+        };
+        let target_text = node_text(target, source).to_string();
+        let last = target_text.rsplit('.').next().unwrap_or(&target_text);
+        let kind = if matches!(last, "Protocol" | "ABC") {
+            TypeRelationKind::Implements
+        } else {
+            TypeRelationKind::Extends
+        };
+        out.push(RawTypeRelationSite {
+            type_id: type_id.clone(),
+            package_path: package_path.to_string(),
+            target_text,
+            kind_hint: Some(kind),
+            file: PathBuf::new(),
+            line,
+            dotted_text_is_go_package_qualifier: false,
+        });
+    }
 }
 
 /// Kotlin `class_declaration` (covers both plain classes and interfaces) →
@@ -3853,6 +3910,83 @@ mod tests {
         assert!(sites.is_empty(), "got: {sites:?}");
     }
 
+    // --- python_class_type_relations (T3.4a) ---
+
+    fn py_sites(src: &str) -> Vec<(String, String, Option<TypeRelationKind>)> {
+        type_relation_sites(Language::Python, src, "pkg")
+            .into_iter()
+            .map(|s| (s.type_id, s.target_text, s.kind_hint))
+            .collect()
+    }
+
+    #[test]
+    fn python_class_type_relations_emits_one_extends_site_per_base() {
+        let got = py_sites("class A(B, C):\n    pass\n");
+        let ext = Some(TypeRelationKind::Extends);
+        assert_eq!(
+            got,
+            vec![
+                ("pkg::A".into(), "B".into(), ext),
+                ("pkg::A".into(), "C".into(), ext)
+            ]
+        );
+    }
+
+    #[test]
+    fn python_class_type_relations_treats_protocol_and_abc_as_interfaces() {
+        let imp = Some(TypeRelationKind::Implements);
+        for (src, target) in [
+            ("class A(Protocol): ...\n", "Protocol"),
+            ("class A(ABC): ...\n", "ABC"),
+            ("class A(abc.ABC): ...\n", "abc.ABC"),
+            ("class A(typing.Protocol[T]): ...\n", "typing.Protocol"),
+            ("class A(Protocol[T]): ...\n", "Protocol"),
+        ] {
+            assert_eq!(
+                py_sites(src),
+                vec![("pkg::A".into(), target.into(), imp)],
+                "{src}"
+            );
+        }
+        // A base that merely contains the marker's letters is an ordinary class.
+        let got = py_sites("class A(MyABC, ProtocolBase): ...\n");
+        assert!(
+            got.iter().all(|s| s.2 == Some(TypeRelationKind::Extends)),
+            "{got:?}"
+        );
+    }
+
+    #[test]
+    fn python_class_type_relations_strips_subscripts_and_skips_non_class_arguments() {
+        let got = py_sites(
+            "class A(Base[int], metaclass=Meta, *mixins, **kw):\n    pass\nclass B(make_base()):\n    pass\n",
+        );
+        assert_eq!(
+            got,
+            vec![(
+                "pkg::A".into(),
+                "Base".into(),
+                Some(TypeRelationKind::Extends)
+            )]
+        );
+    }
+
+    #[test]
+    fn python_class_type_relations_finds_decorated_and_nested_classes_and_skips_baseless() {
+        let got = py_sites(
+            "class Plain:\n    pass\n@dataclass\nclass D(Base):\n    class Inner(Other):\n        pass\n",
+        );
+        let targets: Vec<_> = got.iter().map(|s| (s.0.as_str(), s.1.as_str())).collect();
+        assert_eq!(targets, vec![("pkg::D", "Base"), ("pkg::Inner", "Other")]);
+    }
+
+    #[test]
+    fn python_class_type_relations_keeps_dotted_base_unqualified_for_resolution() {
+        let sites = type_relation_sites(Language::Python, "class A(mod.Base): ...\n", "pkg");
+        assert_eq!(sites[0].target_text, "mod.Base");
+        assert!(!sites[0].dotted_text_is_go_package_qualifier);
+    }
+
     // --- go_embedded_type_relations (Epic 1.2) ---
 
     #[test]
@@ -3989,12 +4123,13 @@ mod tests {
     }
 
     #[test]
-    fn type_relation_supports_returns_true_for_supported_languages_false_for_python() {
+    fn type_relation_supports_returns_true_for_every_listed_language() {
         for language in [
             Language::Go,
             Language::TypeScript,
             Language::Tsx,
             Language::JavaScript,
+            Language::Python,
             Language::Java,
             Language::Kotlin,
             Language::Rust,
@@ -4004,7 +4139,6 @@ mod tests {
                 "expected {language:?} to be supported"
             );
         }
-        assert!(!type_relation_supports(Language::Python));
     }
 
     // --- Rust trait relations (Tasks 1.4a, 1.4b) ---
@@ -4108,7 +4242,7 @@ mod tests {
         // `extract_type_relation_sites_for_file` short-circuits before any walk happens,
         // not merely that the walk itself happens to find nothing.
         let sites = type_relation_sites(
-            Language::Python,
+            Language::Bash,
             "package pkg\n\ntype Animal struct{}\n\ntype Dog struct {\n\tAnimal\n\tName string\n}\n",
             "pkg",
         );
