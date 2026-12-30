@@ -33,7 +33,7 @@ Codes: `D` default on, `O` registered but off by default, `G` a port that is not
 | 21 | `introduce-special-case` | D | E | E | E | E | E |
 | 22 | `encapsulate-collection` | D | E | E | E | E | E |
 | 23 | `blank-imports` | D | N | N | N | N | N |
-| 24 | `package-size` | D | G | G | G | G | G |
+| 24 | `package-size` | D | O | O | O | O | O |
 | 25 | `package-focus` | O | N | N | N | N | N |
 | 26 | `parameter-object` | D | D | G | G | G | G |
 | 27 | `feature-envy` | O | G | G | G | G | G |
@@ -55,7 +55,7 @@ Codes: `D` default on, `O` registered but off by default, `G` a port that is not
 | 43 | `unreferenced-private-symbol` | O | O | O | G | G | G |
 | 44 | `structural` | O | O | O | O | O | O |
 
-Totals over 44 families and 264 cells: D 75, O 61, G 81, E 28, N 19.
+Totals over 44 families and 264 cells: D 75, O 66, G 76, E 28, N 19.
 
 ## Registered names
 
@@ -84,7 +84,7 @@ Totals over 44 families and 264 cells: D 75, O 61, G 81, E 28, N 19.
 | `introduce-special-case` | Go: `introduce-special-case` |
 | `encapsulate-collection` | Go: `go-encapsulate-collection` |
 | `blank-imports` | Go: `go-blank-imports` |
-| `package-size` | Go: `go-package-size` |
+| `package-size` | Go: `go-package-size`; TypeScript: `package-size-typescript`; JavaScript: `package-size-javascript`; Python: `package-size-python`; Java: `package-size-java`; Kotlin: `package-size-kotlin` |
 | `package-focus` | Go: `go-package-focus` |
 | `parameter-object` | Go: `parameter-object`; TypeScript: `parameter-object` |
 | `feature-envy` | Go: `feature-envy` |
@@ -154,11 +154,6 @@ Totals over 44 families and 264 cells: D 75, O 61, G 81, E 28, N 19.
 | `blank-imports` | Python | Not applicable: Blank imports are a Go construct; this language has no import-for-side-effect pitfall of this shape. |
 | `blank-imports` | Java | Not applicable: Blank imports are a Go construct; this language has no import-for-side-effect pitfall of this shape. |
 | `blank-imports` | Kotlin | Not applicable: Blank imports are a Go construct; this language has no import-for-side-effect pitfall of this shape. |
-| `package-size` | TypeScript | Planned: #298 |
-| `package-size` | JavaScript | Planned: #298 |
-| `package-size` | Python | Planned: #298 |
-| `package-size` | Java | Planned: #298 |
-| `package-size` | Kotlin | Planned: #298 |
 | `package-focus` | TypeScript | Not applicable: Measures Go package build cost, which has no equivalent in this language's module system. |
 | `package-focus` | JavaScript | Not applicable: Measures Go package build cost, which has no equivalent in this language's module system. |
 | `package-focus` | Python | Not applicable: Measures Go package build cost, which has no equivalent in this language's module system. |

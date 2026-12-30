@@ -78,7 +78,7 @@ pub trait ArchitectureChecker {
 }
 
 pub fn registry() -> Vec<Box<dyn ArchitectureChecker>> {
-    vec![
+    let mut checkers: Vec<Box<dyn ArchitectureChecker>> = vec![
         Box::new(ImportCycleChecker),
         Box::new(LayeringChecker),
         Box::new(CouplingChecker),
@@ -87,7 +87,13 @@ pub fn registry() -> Vec<Box<dyn ArchitectureChecker>> {
         Box::new(PackageSizeRustChecker),
         Box::new(crate::parameter_object::ParameterObjectChecker),
         Box::new(crate::parameter_object::ParameterObjectRustChecker),
-    ]
+    ];
+    checkers.extend(
+        PACKAGE_SIZE_LANG_CHECKERS
+            .into_iter()
+            .map(|c| Box::new(c) as Box<dyn ArchitectureChecker>),
+    );
+    checkers
 }
 
 pub fn lookup(name: &str) -> Option<Box<dyn ArchitectureChecker>> {
@@ -367,35 +373,108 @@ impl ArchitectureChecker for PackageSizeChecker {
         _config: &ArchitectureConfig,
         _model: Option<&crate::arch_model::ArchModel>,
     ) -> Vec<ArchFinding> {
-        let mut totals: BTreeMap<&str, usize> = BTreeMap::new();
-        for (file, pkg) in graph.file_packages.iter().chain(&graph.excluded_files) {
-            if file.extension().and_then(|e| e.to_str()) != Some("go") {
-                continue;
-            }
-            let Ok(source) = std::fs::read_to_string(file) else {
-                continue;
-            };
-            if crate::checkers::file_size::is_generated(&source) {
-                continue;
-            }
-            *totals.entry(pkg.as_str()).or_default() += source.lines().count();
-        }
+        oversized_packages(graph, |file| {
+            file.extension().and_then(|e| e.to_str()) == Some("go")
+        })
+        .into_iter()
+        .map(|(pkg, lines)| ArchFinding {
+            related_files: Vec::new(),
+            file: None,
+            line: None,
+            message: format!(
+                "[package-size] {pkg} totals {lines} lines across its files (over \
+                 {MAX_PACKAGE_LINES}) — consider splitting it into sub-packages"
+            ),
+            severity_override: None,
+            operation: None,
+        })
+        .collect()
+    }
+}
 
-        totals
-            .into_iter()
-            .filter(|(_, lines)| *lines > MAX_PACKAGE_LINES)
-            .map(|(pkg, lines)| ArchFinding {
-                related_files: Vec::new(),
-                file: None,
-                line: None,
-                message: format!(
-                    "[package-size] {pkg} totals {lines} lines across its files (over \
-                     {MAX_PACKAGE_LINES}) — consider splitting it into sub-packages"
-                ),
-                severity_override: None,
-                operation: None,
-            })
-            .collect()
+/// Packages over [`MAX_PACKAGE_LINES`] among the files `keep` accepts, with their line totals.
+fn oversized_packages(
+    graph: &ImportGraph,
+    keep: impl Fn(&std::path::Path) -> bool,
+) -> Vec<(&str, usize)> {
+    let mut totals: BTreeMap<&str, usize> = BTreeMap::new();
+    for (file, pkg) in graph.file_packages.iter().chain(&graph.excluded_files) {
+        if !keep(file) {
+            continue;
+        }
+        let Ok(source) = std::fs::read_to_string(file) else {
+            continue;
+        };
+        if crate::checkers::file_size::is_generated(&source) {
+            continue;
+        }
+        *totals.entry(pkg.as_str()).or_default() += source.lines().count();
+    }
+    totals
+        .into_iter()
+        .filter(|(_, lines)| *lines > MAX_PACKAGE_LINES)
+        .collect()
+}
+
+/// Per-language siblings of [`PackageSizeChecker`] over the same import-graph package key
+/// (JS/TS: directory; Python, Java, Kotlin: package), opt-in under their own names because
+/// `go-package-size` is a default check pinned to `.go`.
+pub struct PackageSizeLangChecker {
+    name: &'static str,
+    languages: &'static [Language],
+}
+
+pub const PACKAGE_SIZE_LANG_CHECKERS: [PackageSizeLangChecker; 5] = [
+    PackageSizeLangChecker {
+        name: "package-size-typescript",
+        languages: &[Language::TypeScript, Language::Tsx],
+    },
+    PackageSizeLangChecker {
+        name: "package-size-javascript",
+        languages: &[Language::JavaScript],
+    },
+    PackageSizeLangChecker {
+        name: "package-size-python",
+        languages: &[Language::Python],
+    },
+    PackageSizeLangChecker {
+        name: "package-size-java",
+        languages: &[Language::Java],
+    },
+    PackageSizeLangChecker {
+        name: "package-size-kotlin",
+        languages: &[Language::Kotlin],
+    },
+];
+
+impl ArchitectureChecker for PackageSizeLangChecker {
+    fn name(&self) -> &str {
+        self.name
+    }
+
+    fn check(
+        &self,
+        graph: &ImportGraph,
+        _config: &ArchitectureConfig,
+        _model: Option<&crate::arch_model::ArchModel>,
+    ) -> Vec<ArchFinding> {
+        oversized_packages(graph, |file| {
+            Language::for_path(file).is_some_and(|l| self.languages.contains(&l))
+        })
+        .into_iter()
+        .map(|(pkg, lines)| ArchFinding {
+            related_files: Vec::new(),
+            file: None,
+            line: None,
+            message: format!(
+                "[{}] {pkg} totals {lines} lines across its files (over \
+                 {MAX_PACKAGE_LINES}) — consider splitting it into sub-packages",
+                self.name
+            ),
+            severity_override: None,
+            operation: None,
+        })
+        .collect()
     }
 }
 
@@ -3306,5 +3385,121 @@ mod package_size_rust_tests {
             ("src/god/d.rs", &big),
         ]);
         assert_eq!(found.len(), 1, "{found:?}");
+    }
+}
+
+#[cfg(test)]
+mod package_size_lang_tests {
+    use super::*;
+    use crate::test_support::TempRepo;
+
+    /// `(name, extension, package header, comment prefix, directory)` per language.
+    const LANGS: [(&str, &str, &str, &str, &str); 5] = [
+        ("package-size-typescript", "ts", "", "//", "src/big"),
+        ("package-size-javascript", "js", "", "//", "src/big"),
+        ("package-size-python", "py", "", "#", "big"),
+        ("package-size-java", "java", "package big;\n", "//", "big"),
+        ("package-size-kotlin", "kt", "package big\n", "//", "big"),
+    ];
+
+    fn body(header: &str, comment: &str, lines: usize) -> String {
+        format!("{header}{}", format!("{comment}\n").repeat(lines))
+    }
+
+    /// One package `big` with a file of each size (package header line counted in the size).
+    fn package(lang: usize, sizes: &[usize]) -> Vec<(String, String)> {
+        let (_, ext, header, comment, dir) = LANGS[lang];
+        let mut files = Vec::new();
+        if ext == "py" {
+            files.push((format!("{dir}/__init__.py"), String::new()));
+        }
+        for (i, n) in sizes.iter().enumerate() {
+            let head_lines = header.lines().count();
+            files.push((
+                format!("{dir}/f{i}.{ext}"),
+                body(header, comment, n - head_lines),
+            ));
+        }
+        files
+    }
+
+    fn run(name: &str, files: &[(String, String)]) -> Vec<String> {
+        let refs: Vec<(&str, &str)> = files
+            .iter()
+            .map(|(p, c)| (p.as_str(), c.as_str()))
+            .collect();
+        let repo = TempRepo::new("package-size-lang", &refs);
+        repo.run_registry_entry(name, &ArchitectureConfig::default())
+            .unwrap()
+            .into_iter()
+            .map(|f| f.message)
+            .collect()
+    }
+
+    #[test]
+    fn every_language_flags_a_package_strictly_over_2000_lines_summed_across_files() {
+        for (i, (name, ..)) in LANGS.iter().enumerate() {
+            let over = run(name, &package(i, &[1000, 1001]));
+            assert_eq!(over.len(), 1, "{name}: {over:?}");
+            assert!(over[0].starts_with(&format!("[{name}] ")), "{over:?}");
+            assert!(over[0].contains("totals 2001 lines"), "{name}: {over:?}");
+            let at = run(name, &package(i, &[1000, 1000]));
+            assert!(at.is_empty(), "{name}: {at:?}");
+        }
+    }
+
+    #[test]
+    fn a_language_name_ignores_the_other_languages_files_in_the_same_directory() {
+        let mut files = package(0, &[1500, 1500]);
+        files.extend(package(1, &[1500, 1500]));
+        // ts and js files share `src/big`: 3000 each, not 6000 pooled, and neither sees the other.
+        for name in ["package-size-typescript", "package-size-javascript"] {
+            let found = run(name, &files);
+            assert_eq!(found.len(), 1, "{name}: {found:?}");
+            assert!(found[0].contains("totals 3000 lines"), "{found:?}");
+        }
+        assert!(run("package-size-python", &files).is_empty());
+    }
+
+    #[test]
+    fn typescript_counts_tsx_files_toward_the_directory() {
+        let files = vec![
+            ("src/big/a.ts".to_string(), body("", "//", 1000)),
+            ("src/big/b.tsx".to_string(), body("", "//", 1001)),
+        ];
+        assert_eq!(run("package-size-typescript", &files).len(), 1);
+        assert!(run("package-size-javascript", &files).is_empty());
+    }
+
+    #[test]
+    fn generated_files_do_not_count() {
+        for (i, (name, ext, ..)) in LANGS.iter().enumerate() {
+            let mut files = package(i, &[1000, 1001]);
+            let generated = format!("// Code generated by tool. DO NOT EDIT.\n{}", files[0].1);
+            let at = files
+                .iter()
+                .position(|(p, _)| p.ends_with(&format!("f0.{ext}")));
+            files[at.unwrap()].1 = generated;
+            assert!(run(name, &files).is_empty(), "{name}");
+        }
+    }
+
+    #[test]
+    fn go_package_size_still_ignores_these_languages() {
+        let files = package(0, &[1500, 1500]);
+        assert!(run("package-size", &files).is_empty());
+    }
+
+    #[test]
+    fn the_names_are_registered_but_not_default_checks() {
+        for (name, ..) in LANGS {
+            assert!(lookup(name).is_some(), "{name}");
+            assert!(
+                !crate::config::default_checks()
+                    .iter()
+                    .any(|c| c.name == name),
+                "{name} must stay opt-in"
+            );
+        }
     }
 }
