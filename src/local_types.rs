@@ -44,7 +44,8 @@ pub(crate) trait LocalTypes {
 
 pub(crate) struct GoLocalTypes;
 
-/// The adapter every current caller uses; they all gate on Go files upstream.
+/// The adapter every current caller uses; each caller is reached only for Go files
+/// (nothing in the type system enforces that).
 pub(crate) static GO: GoLocalTypes = GoLocalTypes;
 
 impl LocalTypes for GoLocalTypes {
@@ -98,6 +99,8 @@ impl LocalTypes for GoLocalTypes {
     // `type_identifier` (`Foo`) and `pointer_type` around one (`*Foo`) give a bare,
     // local-package name; `qualified_type` (`pkg.Foo`) gives the raw text, which
     // `resolve_qualified_type` splits on the first `.` (a Go identifier has none).
+    // Ceiling: function return values, interface dynamic types and generic
+    // instantiations need real inference and resolve to `None`.
     fn simple_type_name(&self, ty: Node, source: &str) -> Option<String> {
         match GoKind::of(ty) {
             GoKind::TypeIdentifier => Some(node_text(ty, source).to_string()),
@@ -169,8 +172,8 @@ mod tests {
     use super::*;
     use crate::checker::{GrammarCache, Language};
 
-    // Frozen copy of the pre-extraction `god_class` walker: the adapter must keep
-    // matching it on every shape below.
+    // Frozen copy of the pre-extraction `god_class` walker (including its
+    // `expression_list` kind checks): the adapter must keep matching it on every shape below.
     mod frozen {
         use super::*;
 
@@ -223,7 +226,9 @@ mod tests {
                     if let (Some(l), Some(r)) = (
                         node.child_by_field_name("left"),
                         node.child_by_field_name("right"),
-                    ) && l.named_child_count() == 1
+                    ) && GoKind::of(l) == GoKind::ExpressionList
+                        && GoKind::of(r) == GoKind::ExpressionList
+                        && l.named_child_count() == 1
                         && r.named_child_count() == 1
                         && let Some(n) = l.named_child(0)
                         && GoKind::of(n) == GoKind::Identifier
@@ -313,6 +318,31 @@ func Free(h Handler) {}
             .map(|(a, b)| (a.to_string(), b.to_string()))
             .collect();
         assert_eq!(pairs, expect);
+    }
+
+    // Shapes the `:=` arm must reject. Mismatched counts are not valid Go but do parse,
+    // and each count check is otherwise masked by the other on balanced inputs.
+    #[test]
+    fn short_var_declaration_rejects_unbalanced_non_identifier_and_non_literal_shapes() {
+        let src = "package p
+
+func M(i interface{}, s []S) {
+\ta3, b3 := Foo{}
+\ta4 := Foo{}, Bar{}
+\ts.f := Foo{}
+\tv := i.(Foo)
+\tok := Foo{}
+}
+";
+        let tree = GrammarCache::new().parse(Language::Go, src).unwrap();
+        let node = GO.find_method_node(tree.root_node(), 3, "M", src).unwrap();
+        let (mut got, mut want) = (HashMap::new(), HashMap::new());
+        GO.collect_typed_locals(node, src, &mut got);
+        frozen::collect(node, src, &mut want);
+        assert_eq!(got, want);
+        let mut keys: Vec<_> = got.keys().cloned().collect();
+        keys.sort();
+        assert_eq!(keys, ["ok"], "parameters of non-simple type add nothing");
     }
 
     #[test]
