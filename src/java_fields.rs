@@ -511,7 +511,6 @@ mod tests {
     }
 
     #[test]
-    #[test]
     fn nested_type_bindings_do_not_hide_the_outer_field() {
         let src = "class A {\n  int b; int c;\n  void m() {\n    Object o = new Object() { void z(int b) { } };\n    record R(int c) { }\n    use(b, c);\n  }\n}\n";
         assert_eq!(accessed(src), reads(&["b", "c"]));
