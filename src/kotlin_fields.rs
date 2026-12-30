@@ -17,7 +17,7 @@ use crate::java_fields::{Ctx, dedup_from, push};
 use crate::js_fields::{squash, text};
 use crate::symbol_extract::{RawFieldAccessSite, build_id};
 
-const NESTED_TYPES: &[&str] = &["class_declaration", "object_declaration", "object_literal"];
+const NESTED_TYPES: &[&str] = &["class_declaration", "object_literal"];
 
 fn is_interface(class: Node) -> bool {
     let mut cursor = class.walk();
@@ -66,9 +66,7 @@ fn first_identifier<'a>(node: Node<'a>) -> Option<Node<'a>> {
 /// an extension receiver are not data of the instance.
 fn own_fields(class: Node, body: Node, source: &str) -> Vec<(String, String)> {
     let mut out = constructor_properties(class, source);
-    if body.id() != class.id() {
-        out.extend(body_properties(body, source));
-    }
+    out.extend(body_properties(body, source));
     out
 }
 
@@ -139,7 +137,7 @@ pub fn field_accesses(root: Node, source: &str, package_path: &str) -> Vec<RawFi
 }
 
 fn methods(node: Node, source: &str, package_path: &str, out: &mut Vec<RawFieldAccessSite>) {
-    if let Some((name, body)) = class_parts(node).filter(|(_, body)| body.id() != node.id()) {
+    if let Some((name, body)) = class_parts(node) {
         let own: HashSet<String> = own_fields(node, body, source)
             .into_iter()
             .map(|(field, _)| field)
@@ -267,7 +265,7 @@ fn unqualified(node: Node, ctx: &Ctx, out: &mut Vec<RawFieldAccessSite>) {
             "navigation_expression" => !is_first_named(parent, node),
             "call_expression" => is_first_named(parent, node),
             "value_argument" => node.next_sibling().is_some_and(|s| s.kind() == "="),
-            "user_type" | "function_declaration" | "parameter" | "annotation" | "import" => true,
+            "user_type" | "function_declaration" => true,
             _ => false,
         };
         if not_an_expression {
@@ -461,5 +459,23 @@ mod tests {
         let src = "class A {\n    var a = 1\n    fun m() {\n        a = 2\n        use(this.a)\n    }\n}\n";
         let lines: Vec<usize> = sites(src).into_iter().map(|s| s.line).collect();
         assert_eq!(lines, [4, 5]);
+    }
+
+    #[test]
+    fn annotation_names_are_not_reads() {
+        let src = "class A {\n    val a = 1\n    fun m() {\n        @a val q = 1\n        use(q)\n    }\n}\n";
+        assert!(accessed(src).is_empty(), "{:?}", accessed(src));
+    }
+
+    #[test]
+    fn implicit_receiver_scopes_are_attributed_to_the_enclosing_class() {
+        let src = "class A {\n    var a = 1\n    fun m() {\n        with(o) { a }\n        o.apply { a = 2 }\n    }\n}\n";
+        assert_eq!(
+            accessed(src),
+            [
+                ("a".to_string(), AccessKind::Read),
+                ("a".to_string(), AccessKind::Write)
+            ]
+        );
     }
 }

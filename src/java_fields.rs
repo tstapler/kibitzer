@@ -21,7 +21,6 @@ const NESTED_TYPES: &[&str] = &[
     "interface_declaration",
     "enum_declaration",
     "record_declaration",
-    "annotation_type_declaration",
     "class_body",
 ];
 
@@ -276,7 +275,7 @@ fn explicit_this(node: Node, ctx: &Ctx, out: &mut Vec<RawFieldAccessSite>) {
     ) else {
         return;
     };
-    if object.kind() == "this" && field.kind() == "identifier" {
+    if object.kind() == "this" {
         push(node, text(field, ctx.source), access_of(node), ctx, out);
     }
 }
@@ -295,7 +294,9 @@ fn unqualified(node: Node, ctx: &Ctx, out: &mut Vec<RawFieldAccessSite>) {
         let not_an_expression = match parent.kind() {
             "method_invocation" => is_member_name("name"),
             "field_access" => is_member_name("field"),
-            "method_reference" | "scoped_identifier" | "labeled_statement" | "break_statement"
+            // The receiver of `a::foo` is a read; only the member name after `::` is not.
+            "method_reference" => node.prev_sibling().is_some(),
+            "scoped_identifier" | "labeled_statement" | "break_statement"
             | "continue_statement" => true,
             _ => false,
         };
@@ -495,5 +496,30 @@ mod tests {
         let src = "interface I { int K = 1; default int m() { return K; } }\n";
         assert!(fields(src).is_empty());
         assert!(sites(src).is_empty());
+    }
+
+    #[test]
+    fn record_deconstruction_components_shadow() {
+        let src = "class A {\n  int a; int b; int c;\n  void m(Object o) {\n    if (o instanceof P(int a, var b)) { use(a, b); }\n    use(c);\n  }\n}\n";
+        assert_eq!(accessed(src), reads(&["c"]));
+    }
+
+    #[test]
+    fn labels_named_like_fields_are_not_reads() {
+        let src = "class A {\n  int a; int b; int c;\n  void m() {\n    a: for (;;) { break a; }\n    b: while (true) { continue b; }\n    use(c);\n  }\n}\n";
+        assert_eq!(accessed(src), reads(&["c"]));
+    }
+
+    #[test]
+    #[test]
+    fn nested_type_bindings_do_not_hide_the_outer_field() {
+        let src = "class A {\n  int b; int c;\n  void m() {\n    Object o = new Object() { void z(int b) { } };\n    record R(int c) { }\n    use(b, c);\n  }\n}\n";
+        assert_eq!(accessed(src), reads(&["b", "c"]));
+    }
+
+    #[test]
+    fn method_reference_receivers_are_reads_and_member_names_are_not() {
+        let src = "class A {\n  Object a; int b;\n  void m() {\n    use(a::foo);\n    use(this::b);\n    use(A::b);\n  }\n}\n";
+        assert_eq!(accessed(src), reads(&["a"]));
     }
 }
