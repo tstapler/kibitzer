@@ -1141,17 +1141,25 @@ fn core_checks() -> Vec<Check> {
 }
 
 /// Language-agnostic type-hierarchy architecture checks (docs/hierarchy-cleanup-checks.md).
+/// Python is excluded until its hierarchy checks have measured evidence (T3.6h): its class
+/// edges feed the model, but no default finding may be anchored in a `.py` file.
 fn hierarchy_checks() -> Vec<Check> {
-    vec![
-        whole_repo_check("remove-subclass", "remove-subclass"),
-        whole_repo_check("extract-superclass", "extract-superclass"),
-        whole_repo_check("collapse-hierarchy", "collapse-hierarchy"),
-        whole_repo_check("push-down-method", "push-down-method"),
-        whole_repo_check("push-down-field", "push-down-field"),
-        whole_repo_check("pull-up-method", "pull-up-method"),
-        whole_repo_check("pull-up-constructor-body", "pull-up-constructor-body"),
-        whole_repo_check("pull-up-field", "pull-up-field"),
+    [
+        "remove-subclass",
+        "extract-superclass",
+        "collapse-hierarchy",
+        "push-down-method",
+        "push-down-field",
+        "pull-up-method",
+        "pull-up-constructor-body",
+        "pull-up-field",
     ]
+    .into_iter()
+    .map(|name| Check {
+        scope: vec!["!**/*.py".to_string()],
+        ..whole_repo_check(name, name)
+    })
+    .collect()
 }
 
 /// Rust-specific and Rust-ported checks (docs/rust-parity.md).

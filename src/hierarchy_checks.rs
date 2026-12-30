@@ -394,4 +394,165 @@ mod tests {
             );
         }
     }
+
+    const PY_PARENT: &str = "class Parent:\n    def a(self):\n        return 1\n\n    def b(self):\n        return 2\n\n    def c(self):\n        return 3\n";
+    const PY_CHILD: &str = "from parent import Parent\n\n\nclass Child(Parent):\n    def a(self):\n        return 4\n\n    def b(self):\n        return 5\n\n    def c(self):\n        return 6\n\n\nclass Sibling(Parent):\n    def shared(self, n):\n        total = n + 1\n        return total * 2\n\n\nclass Twin(Parent):\n    def shared(self, n):\n        total = n + 1\n        return total * 2\n\n\nclass Lone:\n    def go(self):\n        return 1\n\n\nclass Leaf(Lone):\n    pass\n";
+    const PY_PROTO: &str = "from typing import Protocol\n\n\nclass Repo(Protocol):\n    def get(self): ...\n\n\nclass Db(Repo):\n    def get(self):\n        return 1\n";
+
+    fn python_model(files: &[(&str, &str)]) -> crate::arch_model::ArchModel {
+        let repo = crate::test_support::TempRepo::new("py-type-edges", files);
+        crate::arch_model::build_model_from_files(
+            repo.root(),
+            repo.files(),
+            &crate::arch_model::PruneConfig {
+                include_private: true,
+            },
+        )
+        .unwrap()
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn python_class_bases_should_BecomeResolvedEdges_When_BaseIsInTheRepo() {
+        let m = python_model(&[
+            ("parent.py", PY_PARENT),
+            ("child.py", PY_CHILD),
+            ("proto.py", PY_PROTO),
+        ]);
+        let find = |from: &str| {
+            m.type_edges
+                .iter()
+                .find(|e| e.from.ends_with(from))
+                .unwrap_or_else(|| panic!("{from}: {:?}", m.type_edges))
+        };
+        let child = find("::Child");
+        assert!(
+            child.resolved && child.to.ends_with("::Parent"),
+            "{child:?}"
+        );
+        assert_eq!(child.kind, Some(TypeRelationKind::Extends));
+        let db = find("::Db");
+        assert!(db.resolved && db.to.ends_with("::Repo"), "{db:?}");
+        let proto = find("::Repo");
+        assert_eq!(proto.kind, Some(TypeRelationKind::Implements));
+        assert!(!proto.resolved, "{proto:?}");
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn python_base_should_StayUnresolved_When_OnlyAnotherLanguageDeclaresTheName() {
+        let m = python_model(&[
+            ("lib/base.ts", "export class Base {}\n"),
+            ("app/child.py", "class Child(Base):\n    pass\n"),
+        ]);
+        let e = m
+            .type_edges
+            .iter()
+            .find(|e| e.from.ends_with("::Child"))
+            .expect("edge");
+        assert!(!e.resolved, "{e:?}");
+        assert_eq!(e.to, "Base");
+    }
+
+    /// Findings of every registered model checker, as `(name, file, message)`, with or
+    /// without the model's edges; `scoped` applies the default catalog's scope for the check.
+    fn audited_findings(
+        model: &crate::arch_model::ArchModel,
+        scoped: bool,
+    ) -> Vec<(String, Vec<String>)> {
+        let cfg = crate::config::ArchitectureConfig::default();
+        let defaults = crate::config::default_checks();
+        crate::architecture_checks::model_registry()
+            .into_iter()
+            .map(|c| {
+                let scope: Vec<String> = defaults
+                    .iter()
+                    .find(|d| d.architecture_checker.as_deref() == Some(c.name()))
+                    .map(|d| d.scope.clone())
+                    .unwrap_or_default();
+                let found = c
+                    .check(model, &cfg)
+                    .into_iter()
+                    .filter(|f| {
+                        !scoped
+                            || f.file.as_ref().is_none_or(|p| {
+                                let rel = p.strip_prefix(&model.repo_root).unwrap_or(p);
+                                crate::glob::matches_scope(&rel.to_string_lossy(), &scope)
+                            })
+                    })
+                    .map(|f| format!("{:?}: {}", f.file, f.message))
+                    .collect();
+                (c.name().to_string(), found)
+            })
+            .collect()
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn type_edge_consumers_should_BeUnchanged_When_PythonEdgesPresentAndDefaultsScoped() {
+        let with = python_model(&[
+            ("parent.py", PY_PARENT),
+            ("child.py", PY_CHILD),
+            ("proto.py", PY_PROTO),
+        ]);
+        let mut without = with.clone();
+        without.type_edges.retain(|e| {
+            !["::Child", "::Sibling", "::Twin", "::Leaf", "::Db"]
+                .iter()
+                .any(|n| e.from.contains(n))
+        });
+        assert!(with.type_edges.iter().any(|e| e.resolved), "precondition");
+        assert!(
+            without.type_edges.len() < with.type_edges.len(),
+            "precondition"
+        );
+
+        let diff = |scoped: bool| -> Vec<String> {
+            audited_findings(&with, scoped)
+                .into_iter()
+                .zip(audited_findings(&without, scoped))
+                .filter(|(a, b)| a != b)
+                .map(|(a, _)| a.0)
+                .collect()
+        };
+        // Without the default scope the fixture does change hierarchy findings, so the
+        // scoped comparison below is not vacuous.
+        assert!(
+            !diff(false).is_empty(),
+            "fixture must exercise a hierarchy check"
+        );
+        assert_eq!(
+            diff(true),
+            Vec::<String>::new(),
+            "a consumer reports on Python by default"
+        );
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn default_hierarchy_checks_should_ReportNothing_When_OnlyPythonHierarchyExists() {
+        let repo = crate::test_support::TempRepo::new(
+            "py-hierarchy-default",
+            &[("parent.py", PY_PARENT), ("child.py", PY_CHILD)],
+        );
+        let cfg = crate::config::ArchitectureConfig::default();
+        let run = |check: &crate::config::Check| {
+            crate::check::run_architecture_check(check, repo.root(), repo.files(), &cfg)
+                .unwrap()
+                .passed
+        };
+        let default = crate::config::default_checks()
+            .into_iter()
+            .find(|c| c.name == "collapse-hierarchy")
+            .expect("default check");
+        assert!(run(&default), "default catalog must stay silent on Python");
+        let unscoped = crate::config::Check {
+            scope: vec![],
+            ..default
+        };
+        assert!(
+            !run(&unscoped),
+            "fixture must fire once the exclusion is lifted"
+        );
+    }
 }
