@@ -8,7 +8,8 @@ use crate::language_caps::LanguageCapabilities;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ModelArm {
-    /// Call edges kept in the model but no call-graph consumers (today: Rust only).
+    /// Rust only: its edges feed the `-rust` siblings. Python also keeps edges without
+    /// call-graph consumers, but takes the non-Rust arm so those checks stay silent for it.
     Rust,
     /// Everything else, including files with no recognised language.
     NonRust,
@@ -17,7 +18,7 @@ pub(crate) enum ModelArm {
 impl ModelArm {
     pub(crate) fn for_language(language: Language) -> Self {
         let caps = LanguageCapabilities::for_language(language);
-        if caps.call_edges && !caps.call_graph {
+        if language == Language::Rust && caps.call_edges && !caps.call_graph {
             Self::Rust
         } else {
             Self::NonRust
