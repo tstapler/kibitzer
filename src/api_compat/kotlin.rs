@@ -75,17 +75,20 @@ fn child_of_kind<'t>(node: Node<'t>, kind: &str) -> Option<Node<'t>> {
     named_children(node).into_iter().find(|c| c.kind() == kind)
 }
 
-/// Keyword modifiers followed by the source from the end of the modifiers up to `stop`.
-fn signature(node: Node, src: &str, stop: usize) -> String {
+/// The source from the end of the modifiers up to `stop`.
+fn declaration(node: Node, src: &str, stop: usize) -> String {
     let start = modifiers_node(node).map_or(node.start_byte(), |m| m.end_byte());
-    join(&keywords(node, src), &clean_between(node, start, stop, src))
+    clean_between(node, start, stop, src)
 }
 
-fn join(keywords: &[&str], rest: &str) -> String {
-    let mut parts = keywords.to_vec();
-    parts.push(rest.trim_end_matches([';', '{', '=', ':', ' ']));
+/// A symbol whose display signature keeps the keyword modifiers but whose comparison text does
+/// not: `open`, `abstract` or `suspend` changes are not classified (see the module docs).
+fn symbol(node: Node, src: &str, key: String, kind: &'static str, rest: &str) -> PublicSymbol {
+    let rest = rest.trim_end_matches([';', '{', '=', ':', ' ']);
+    let mut parts = keywords(node, src);
+    parts.push(rest);
     parts.retain(|p| !p.is_empty());
-    parts.join(" ")
+    PublicSymbol::new(key, kind, parts.join(" "), line_of(node)).bare(rest.to_string())
 }
 
 fn body_of(node: Node) -> Option<Node> {
@@ -207,7 +210,8 @@ impl Walk<'_> {
             _ if has(node, src, "enum") => "enum",
             _ => "class",
         };
-        let mut sym = PublicSymbol::new(key.clone(), label, self.class_header(node), line_of(node));
+        let header = self.class_header(node);
+        let mut sym = symbol(node, src, key.clone(), label, &header);
         if let Some(o) = owner {
             sym = sym.member_of(o.key, None);
         }
@@ -239,7 +243,7 @@ impl Walk<'_> {
             ),
             None => clean_between(node, start, stop, src),
         };
-        join(&keywords(node, src), &super::normalize(&text))
+        super::normalize(&text)
     }
 
     fn primary_constructor(&mut self, ctor: Node, owner: Owner) {
@@ -256,13 +260,9 @@ impl Walk<'_> {
                 .iter()
                 .filter_map(|p| class_parameter(*p, src))
                 .collect();
-            let sym = PublicSymbol::new(
-                format!("{}.<init>", owner.key),
-                "constructor",
-                signature(ctor, src, ctor.end_byte()),
-                line_of(ctor),
-            )
-            .callable(shape, None);
+            let rest = declaration(ctor, src, ctor.end_byte());
+            let key = format!("{}.<init>", owner.key);
+            let sym = symbol(ctor, src, key, "constructor", &rest).callable(shape, None);
             self.out.push(sym.member_of(owner.key, None));
         }
         for p in params {
@@ -289,12 +289,9 @@ impl Walk<'_> {
             default.map_or(p.end_byte(), |d| d.start_byte())
         };
         let shape = clean_between(p, ident.start_byte(), end, src);
-        let sym = PublicSymbol::new(
-            format!("{}.{}", owner.key, text(ident, src)),
-            "property",
-            join(&keywords(p, src), &format!("{} {shape}", binding.kind())),
-            line_of(p),
-        );
+        let key = format!("{}.{}", owner.key, text(ident, src));
+        let rest = format!("{} {shape}", binding.kind());
+        let sym = symbol(p, src, key, "property", &rest);
         self.out.push(sym.member_of(owner.key, None));
     }
 
@@ -307,13 +304,10 @@ impl Walk<'_> {
             .map(|b| b.start_byte())
             .or_else(|| child_of_kind(node, "constructor_delegation_call").map(|d| d.start_byte()))
             .unwrap_or(node.end_byte());
-        let sym = PublicSymbol::new(
-            format!("{}.<init>", owner.key),
-            "constructor",
-            signature(node, self.src, stop),
-            line_of(node),
-        )
-        .callable(parameters(list, self.src), None);
+        let rest = declaration(node, self.src, stop);
+        let key = format!("{}.<init>", owner.key);
+        let sym = symbol(node, self.src, key, "constructor", &rest)
+            .callable(parameters(list, self.src), None);
         self.out.push(sym.member_of(owner.key, None));
     }
 
@@ -353,8 +347,8 @@ impl Walk<'_> {
         } else {
             "function"
         };
-        let mut sym = PublicSymbol::new(key, kind, signature(node, src, stop), line_of(node))
-            .callable(parameters(list, src), ret);
+        let rest = declaration(node, src, stop);
+        let mut sym = symbol(node, src, key, kind, &rest).callable(parameters(list, src), ret);
         if lenient {
             sym = sym.lenient_ret();
         }
@@ -387,16 +381,13 @@ impl Walk<'_> {
             .map(|r| clean(r, src));
         let base = receiver.map_or_else(|| name.to_string(), |r| format!("{r}.{name}"));
         let stop = variable.end_byte();
-        let sym = PublicSymbol::new(
-            qualified(owner, &base),
-            if has(node, src, "const") {
-                "constant"
-            } else {
-                "property"
-            },
-            signature(node, src, stop),
-            line_of(node),
-        );
+        let kind = if has(node, src, "const") {
+            "constant"
+        } else {
+            "property"
+        };
+        let rest = declaration(node, src, stop);
+        let sym = symbol(node, src, qualified(owner, &base), kind, &rest);
         let abstract_member =
             owner.is_some_and(|o| o.interface && variable.next_named_sibling().is_none());
         match owner {
@@ -412,12 +403,8 @@ impl Walk<'_> {
         let Some(name) = node.child_by_field_name("type").map(|n| text(n, src)) else {
             return;
         };
-        let sym = PublicSymbol::new(
-            qualified(owner, name),
-            "type alias",
-            signature(node, src, node.end_byte()),
-            line_of(node),
-        );
+        let rest = declaration(node, src, node.end_byte());
+        let sym = symbol(node, src, qualified(owner, name), "type alias", &rest);
         self.out.push(sym);
     }
 

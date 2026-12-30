@@ -63,6 +63,9 @@ pub(crate) struct PublicSymbol {
     pub kind: &'static str,
     /// Whitespace-normalized declaration header shown as before/after.
     pub signature: String,
+    /// The signature without keyword modifiers, when they are not part of the contract: a
+    /// modifier-only change then compares equal. `None` compares the whole signature.
+    pub bare: Option<String>,
     pub params: Option<Vec<Param>>,
     pub ret: Option<String>,
     pub line: usize,
@@ -82,6 +85,7 @@ impl PublicSymbol {
             key,
             kind,
             signature,
+            bare: None,
             params: None,
             ret: None,
             line,
@@ -96,6 +100,16 @@ impl PublicSymbol {
         self.params = Some(params);
         self.ret = ret;
         self
+    }
+
+    pub(crate) fn bare(mut self, bare: String) -> Self {
+        self.bare = Some(bare);
+        self
+    }
+
+    /// Text compared across versions; `signature` stays the display form.
+    fn comparable(&self) -> &str {
+        self.bare.as_deref().unwrap_or(&self.signature)
     }
 
     pub(crate) fn lenient_ret(mut self) -> Self {
@@ -203,11 +217,32 @@ pub(crate) struct Version<'a> {
     pub source: &'a str,
 }
 
-/// A top-level parse error in Java or Kotlin swallows whole declarations, so a diff against it
-/// would report them as removed; no verdict is better than a false `breaking`.
+/// A parse error in Java or Kotlin makes the grammar drop or re-parent later declarations, so a
+/// diff against it would report them as removed; no verdict is better than a false `breaking`.
+/// Java has no well-formed code the grammar rejects, so any error counts. Kotlin wraps some
+/// well-formed one-line class bodies in an ERROR node whose children are still the declarations
+/// (see `kotlin::members`), so only a top-level error or one inside a body or initializer counts.
 fn jvm_tree_is_partial(lang: Language, root: Node) -> bool {
-    matches!(lang, Language::Java | Language::Kotlin)
-        && (root.is_error() || named_children(root).iter().any(|n| n.is_error()))
+    match lang {
+        Language::Java => root.has_error(),
+        Language::Kotlin => {
+            named_children(root).iter().any(|n| n.is_error()) || error_inside_body(root, false)
+        }
+        _ => false,
+    }
+}
+
+fn error_inside_body(node: Node, in_body: bool) -> bool {
+    if !node.has_error() {
+        return false;
+    }
+    if in_body && node.is_error() {
+        return true;
+    }
+    let in_body = in_body || matches!(node.kind(), "function_body" | "property_declaration");
+    named_children(node)
+        .into_iter()
+        .any(|c| error_inside_body(c, in_body))
 }
 
 /// Every reportable change from `base` to `head`. `siblings` yields the keys declared in the
@@ -292,7 +327,10 @@ pub(crate) fn diff_symbols(base: &[PublicSymbol], head: &[PublicSymbol]) -> Vec<
         };
         if base_g[&old.key].len() == 1 && heads.len() == 1 {
             changes.extend(changed_signature(old, &head[heads[0]]));
-        } else if !heads.iter().any(|&i| head[i].signature == old.signature) {
+        } else if !heads
+            .iter()
+            .any(|&i| head[i].comparable() == old.comparable())
+        {
             // Overloads, `cfg` variants or per-type impls share a key: pairing them is
             // meaningless, so only a declaration that vanished is a change.
             changes.push(ApiChange {
@@ -373,7 +411,7 @@ fn removed_change(old: &PublicSymbol, shapes: &HashMap<String, &PublicSymbol>) -
 }
 
 fn changed_signature(old: &PublicSymbol, new: &PublicSymbol) -> Option<ApiChange> {
-    if old.signature == new.signature {
+    if old.comparable() == new.comparable() {
         return None;
     }
     // A const turned into a re-export (or back) keeps the name importable.

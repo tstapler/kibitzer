@@ -95,9 +95,19 @@ and comments. Making a parameter optional is reported as additive, not breaking.
 ## Known limits (non-detections and noise)
 
 - **Java and Kotlin modifier-only changes** (`final`, `abstract`, `static`, `open`, `suspend`,
-  `throws`, a property's setter visibility) are not classified, and an added supertype or
-  `implements` entry reads as a changed declaration (breaking). Kotlin one-line class bodies the
-  grammar wraps in an ERROR node are still read; a top-level ERROR node is skipped.
+  `throws`, a property's setter visibility) are not classified on types, fields, properties or
+  callables alike, and an added supertype or `implements` entry reads as a changed declaration
+  (breaking). A Java method's own type parameters compare by position, so renaming `<T>` to `<U>`
+  is no change; renaming a class's type parameter still reads as a change.
+- **Java and Kotlin overloads share one key**, so removing or changing one reports "has several
+  declarations and one was changed or removed" rather than naming the overload; adding one is
+  silent.
+- **Java and Kotlin parse errors give no verdict.** Any syntax error in a Java file, and a Kotlin
+  error at the top level or inside a function body or property initializer, skips the file, because
+  the grammar drops later declarations and they would read as removed. Kotlin one-line class
+  bodies the grammar wraps in a nested ERROR node are still read, but a one-line body with two
+  members separated only by whitespace, and a one-line `companion object { .. }`, produce a
+  top-level ERROR and are skipped; the multi-line forms are checked.
 
 - **Per-file view.** A symbol moved to another file reports as removed. Go is exempt: a
   symbol that now lives in a sibling `.go` file of the same package is not reported. Moves

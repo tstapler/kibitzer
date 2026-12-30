@@ -2,7 +2,7 @@
 //! constructors, fields, enum constants and record components; interface members are public
 //! unless `private`. `protected` and package-private declarations are non-public, so
 //! narrowing a member to either reports as removed. Modifier-only changes such as adding
-//! `final` or `abstract`, and `throws` clauses, are not classified.
+//! `final`, `static` or `abstract`, and `throws` clauses, are not classified.
 
 use tree_sitter::Node;
 
@@ -76,19 +76,24 @@ fn visible(node: Node, src: &str, in_interface: bool, scope: Scope) -> bool {
     scope == Scope::All || has(node, src, "public") || (in_interface && !has(node, src, "private"))
 }
 
-/// Keyword modifiers followed by the declaration text up to `stop` (the node end when absent),
-/// annotations and comments dropped, so adding `@Deprecated` is not a signature change.
-fn signature(node: Node, src: &str, stop: &str) -> String {
+/// The declaration text after the modifiers up to `stop` (the node end when absent), annotations
+/// and comments dropped, so adding `@Deprecated` is not a signature change.
+fn declaration(node: Node, src: &str, stop: &str) -> String {
     let start = modifiers_node(node).map_or(node.start_byte(), |m| m.end_byte());
     let end = node
         .child_by_field_name(stop)
         .map_or(node.end_byte(), |n| n.start_byte());
     let rest = clean_between(node, start, end, src);
-    let rest = rest.trim_end_matches([';', '{', '=', ' ']);
+    rest.trim_end_matches([';', '{', '=', ' ']).to_string()
+}
+
+/// A symbol whose display signature keeps the keyword modifiers but whose comparison text does
+/// not: `final`, `static` and `abstract` changes are not classified (see the module docs).
+fn symbol(node: Node, src: &str, key: String, kind: &'static str, rest: String) -> PublicSymbol {
     let mut parts = keywords(node, src);
-    parts.push(rest);
+    parts.push(&rest);
     parts.retain(|p| !p.is_empty());
-    parts.join(" ")
+    PublicSymbol::new(key, kind, parts.join(" "), line_of(node)).bare(rest)
 }
 
 fn kind_label(node: Node) -> &'static str {
@@ -125,16 +130,12 @@ impl Walk<'_> {
         } else {
             "body"
         };
-        let mut symbol = PublicSymbol::new(
-            key.clone(),
-            kind_label(node),
-            signature(node, src, stop),
-            line_of(node),
-        );
+        let rest = declaration(node, src, stop);
+        let mut sym = symbol(node, src, key.clone(), kind_label(node), rest);
         if let Some(o) = owner {
-            symbol = symbol.member_of(o.key, None);
+            sym = sym.member_of(o.key, None);
         }
-        self.out.push(symbol);
+        self.out.push(sym);
         let this = Owner {
             key: &key,
             interface: matches!(
@@ -270,24 +271,83 @@ impl Walk<'_> {
                 .child_by_field_name("dimensions")
                 .map_or_else(String::new, |d| clean(d, src));
             let name_dims = format!("{name}{dims}");
-            let signature = [mods.as_str(), &clean(ty, src), &name_dims]
-                .into_iter()
-                .filter(|p| !p.is_empty())
-                .collect::<Vec<_>>()
-                .join(" ");
-            let sym = PublicSymbol::new(member_key(owner, name), "field", signature, line_of(decl));
+            let rest = format!("{} {name_dims}", clean(ty, src));
+            let signature = if mods.is_empty() {
+                rest.clone()
+            } else {
+                format!("{mods} {rest}")
+            };
+            let key = member_key(owner, name);
+            let sym = PublicSymbol::new(key, "field", signature, line_of(decl)).bare(rest);
             self.out.push(sym.member_of(owner.key, None));
         }
     }
 }
 
 fn callable(node: Node, src: &str, key: String, kind: &'static str) -> PublicSymbol {
+    let generics = type_parameter_names(node, src);
+    let canon = |t: String| canonical_generics(&t, &generics);
     let params = node
         .child_by_field_name("parameters")
         .map(|list| parameters(list, src))
-        .unwrap_or_default();
-    let ret = node.child_by_field_name("type").map(|t| clean(t, src));
-    PublicSymbol::new(key, kind, signature(node, src, "body"), line_of(node)).callable(params, ret)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|p| Param {
+            text: canon(p.text),
+            optional: p.optional,
+        })
+        .collect();
+    let ret = node
+        .child_by_field_name("type")
+        .map(|t| canon(clean(t, src)));
+    let rest = declaration(node, src, "body");
+    let mut sym = symbol(node, src, key, kind, rest.clone()).callable(params, ret);
+    sym.bare = Some(canon(rest));
+    sym
+}
+
+/// Names declared in a method's or constructor's own `<T, U>` list.
+fn type_parameter_names(node: Node, src: &str) -> Vec<String> {
+    let Some(list) = named_children(node)
+        .into_iter()
+        .find(|c| c.kind() == "type_parameters")
+    else {
+        return Vec::new();
+    };
+    named_children(list)
+        .into_iter()
+        .filter_map(|p| {
+            named_children(p)
+                .into_iter()
+                .find(|c| c.kind() == "type_identifier")
+        })
+        .map(|n| text(n, src).to_string())
+        .collect()
+}
+
+/// Replaces each declared type-parameter name by its position, so renaming `T` to `U` is not a
+/// change callers can see. Whole identifiers only.
+fn canonical_generics(text: &str, names: &[String]) -> String {
+    if names.is_empty() {
+        return text.to_string();
+    }
+    let is_ident = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(start) = rest.find(is_ident) {
+        out.push_str(&rest[..start]);
+        let word_len = rest[start..]
+            .find(|c: char| !is_ident(c))
+            .unwrap_or(rest.len() - start);
+        let word = &rest[start..start + word_len];
+        match names.iter().position(|n| n == word) {
+            Some(i) => out.push_str(&format!("#{i}")),
+            None => out.push_str(word),
+        }
+        rest = &rest[start + word_len..];
+    }
+    out.push_str(rest);
+    out
 }
 
 /// Parameter types only: renaming a parameter does not break a Java caller. Varargs count as

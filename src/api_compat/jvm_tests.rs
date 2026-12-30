@@ -610,3 +610,219 @@ fn kotlin_enum_and_constructor_signatures_read_cleanly() {
         "{secondary:?}"
     );
 }
+
+#[test]
+fn java_modifier_only_changes_are_not_classified_on_any_declaration() {
+    for (before, after) in [
+        ("public final class A {}\n", "public class A {}\n"),
+        ("public class A {}\n", "public abstract class A {}\n"),
+        (
+            "public class A { public final int x = 1; }\n",
+            "public class A { public int x = 1; }\n",
+        ),
+        (
+            "public class A { public static void f() {} }\n",
+            "public class A { public void f() {} }\n",
+        ),
+        (
+            "public class A { public synchronized void f() {} }\n",
+            "public class A { public void f() {} }\n",
+        ),
+        // A modifier change on one overload must not read as a removed declaration.
+        (
+            "public class A { public static void f(int a) {} public void f(String s) {} }\n",
+            "public class A { public void f(int a) {} public void f(String s) {} }\n",
+        ),
+    ] {
+        assert_eq!(java(before, after), [], "{before} -> {after}");
+    }
+    // The shown signature still carries the modifiers of a real change.
+    let found = java(
+        "public final class A { public final int x; }\n",
+        "public final class A { public final long x; }\n",
+    );
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].before.as_deref(), Some("public final int x"));
+}
+
+#[test]
+fn kotlin_modifier_only_changes_are_not_classified_on_any_declaration() {
+    for (before, after) in [
+        ("open class A\n", "class A\n"),
+        ("data class A(val x: Int)\n", "class A(val x: Int)\n"),
+        (
+            "class A { open val x: Int = 1 }\n",
+            "class A { val x: Int = 1 }\n",
+        ),
+        ("const val X = 1\n", "val X = 1\n"),
+        ("suspend fun f() {}\n", "fun f() {}\n"),
+        ("class A { open fun f() {} }\n", "class A { fun f() {} }\n"),
+    ] {
+        assert_eq!(kotlin(before, after), [], "{before} -> {after}");
+    }
+    // `val` to `var` is part of the declaration text, not a modifier.
+    let (kind, _) = only(kotlin("val x: Int = 1\n", "var x: Int = 1\n"));
+    assert_eq!(kind, ChangeKind::Breaking);
+}
+
+#[test]
+fn java_a_syntax_error_anywhere_yields_no_verdict_instead_of_a_false_removal() {
+    let ok = "public class A {\n public void f() {\n  int x = 1;\n }\n public void g() {}\n}\n";
+    let broken = "public class A {\n public void f() {\n  int x = ;\n public void g() {}\n}\n";
+    let tree = GrammarCache::new().parse(Language::Java, broken).unwrap();
+    let top_level_error = named_children(tree.root_node())
+        .iter()
+        .any(|n| n.is_error());
+    assert!(
+        tree.root_node().has_error() && !top_level_error,
+        "fixture must be an error below the top level: {}",
+        tree.root_node().to_sexp()
+    );
+    assert_eq!(java(ok, broken), []);
+    assert_eq!(java(broken, ok), []);
+}
+
+#[test]
+fn kotlin_a_syntax_error_inside_a_body_or_initializer_yields_no_verdict() {
+    for (ok, broken) in [
+        (
+            "class A {\n val p = 1\n fun g() {}\n}\n",
+            "class A {\n val p = 1 +\n fun g() {}\n}\n",
+        ),
+        (
+            "class A {\n fun f() = 1\n fun g() {}\n}\n",
+            "class A {\n fun f() = 1 +\n fun g() {}\n}\n",
+        ),
+    ] {
+        let tree = GrammarCache::new().parse(Language::Kotlin, broken).unwrap();
+        let top_level_error = named_children(tree.root_node())
+            .iter()
+            .any(|n| n.is_error());
+        assert!(
+            tree.root_node().has_error() && !top_level_error,
+            "fixture must be an error below the top level: {}",
+            tree.root_node().to_sexp()
+        );
+        assert_eq!(kotlin(ok, broken), [], "{broken}");
+        assert_eq!(kotlin(broken, ok), [], "{broken}");
+    }
+}
+
+#[test]
+fn java_renaming_a_method_type_parameter_is_not_a_change() {
+    for (before, after) in [
+        (
+            "public class A { public <T> void f(T t) {} }\n",
+            "public class A { public <U> void f(U t) {} }\n",
+        ),
+        (
+            "public class A { public <T extends Comparable<T>> T max(T a, T b) { return a; } }\n",
+            "public class A { public <E extends Comparable<E>> E max(E a, E b) { return a; } }\n",
+        ),
+        // Only the parameter and return types are compared when the header text differs.
+        (
+            "public class A { public <T> T f(T t) throws Exception { return t; } }\n",
+            "public class A { public <U> U f(U t) { return t; } }\n",
+        ),
+        // An overload makes the key shared, so the header text is compared instead.
+        (
+            "public class A { public <T> void f(T t) {} public void f(int a) {} }\n",
+            "public class A { public <U> void f(U t) {} public void f(int a) {} }\n",
+        ),
+        // `Tx` is a different identifier from the renamed `T`.
+        (
+            "public class A { public <T> void f(T a, Tx b) {} }\n",
+            "public class A { public <U> void f(U a, Tx b) {} }\n",
+        ),
+    ] {
+        assert_eq!(java(before, after), [], "{before} -> {after}");
+    }
+    for after in [
+        "public class A { public <U> void f(U t, U extra) {} }\n",
+        "public class A { public <U> void f(String t) {} }\n",
+        "public class A { public <U, V> void f(V t) {} }\n",
+    ] {
+        let (kind, _) = only(java(
+            "public class A { public <T> void f(T t) {} }\n",
+            after,
+        ));
+        assert_eq!(kind, ChangeKind::Breaking, "{after}");
+    }
+}
+
+#[test]
+fn java_renaming_a_class_type_parameter_still_reads_as_a_change() {
+    let (kind, _) = only(java("public class Box<T> {}\n", "public class Box<U> {}\n"));
+    assert_eq!(kind, ChangeKind::Breaking);
+}
+
+#[test]
+fn java_and_kotlin_removing_one_overload_reports_several_declarations() {
+    let (kind, summary) = only(java(
+        "public class A { public void f(int a) {} public void f(String s) {} }\n",
+        "public class A { public void f(int a) {} }\n",
+    ));
+    assert_eq!(kind, ChangeKind::Breaking);
+    assert!(summary.contains("several declarations"), "{summary}");
+    assert_eq!(
+        java(
+            "public class A { public void f(int a) {} }\n",
+            "public class A { public void f(int a) {} public void f(String s) {} }\n",
+        ),
+        []
+    );
+    let (_, summary) = only(kotlin(
+        "class A {\n fun f(a: Int) {}\n fun f(s: String) {}\n}\n",
+        "class A {\n fun f(a: Int) {}\n}\n",
+    ));
+    assert!(summary.contains("several declarations"), "{summary}");
+}
+
+#[test]
+fn kotlin_one_line_bodies_without_separators_get_no_verdict() {
+    // The grammar emits a top-level ERROR for these; the multi-line form is checked.
+    for (before, after) in [
+        (
+            "class A { fun g() {}  fun h() {} }\n",
+            "class A { fun g() {} }\n",
+        ),
+        (
+            "class A { companion object { fun f() {} } }\n",
+            "class A { companion object { } }\n",
+        ),
+    ] {
+        assert_eq!(kotlin(before, after), [], "{before}");
+    }
+    let (_, summary) = only(kotlin(
+        "class A {\n fun g() {}\n fun h() {}\n}\n",
+        "class A {\n fun g() {}\n}\n",
+    ));
+    assert!(summary.contains("A.h"), "{summary}");
+}
+
+#[test]
+fn kotlin_kind_labels_name_constants_objects_and_enum_classes() {
+    let (_, summary) = only(kotlin("const val X = 1\n", "\n"));
+    assert!(summary.starts_with("constant `X`"), "{summary}");
+    let (_, summary) = only(kotlin("object O\n", "\n"));
+    assert!(summary.starts_with("object `O`"), "{summary}");
+    let (_, summary) = only(kotlin(
+        "class A {\n companion object {\n }\n}\n",
+        "class A\n",
+    ));
+    assert!(summary.starts_with("companion object"), "{summary}");
+}
+
+#[test]
+fn kotlin_a_new_abstract_class_member_breaks_implementers() {
+    let class = |body: &str| format!("abstract class A {{\n fun keep() {{}}\n {body}\n}}\n");
+    let (kind, _) = only(kotlin(&class(""), &class("abstract fun must()")));
+    assert_eq!(kind, ChangeKind::Breaking);
+    assert!(kotlin(&class(""), &class("open fun extra() {}")).is_empty());
+}
+
+#[test]
+fn kotlin_promotion_says_not_public_like_java() {
+    let (_, summary) = only(kotlin("internal fun f(a: Int) {}\n", "fun f(a: Int) {}\n"));
+    assert!(summary.contains("was not public"), "{summary}");
+}
