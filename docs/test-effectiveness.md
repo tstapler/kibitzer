@@ -338,6 +338,21 @@ The four removals are correct: prometheus `tsdb/goversion` `Test` ("intentionall
 `TestGetLogsAllowNoSwitch` ("empty test is here only for clarity ... covered in TestAppLogs"). No
 new findings. Labels remain the author's own.
 
+### Independent labels of the first strict scan (2026-12-27)
+
+A separate agent, with no access to the repository or the author's labels, labelled the 57 strict findings
+of the 2026-12-24 backtest in shuffled order, without their tags
+([labels](backtest-triage/test-no-assertion-strict/independent-labels.jsonl)). It is the same model family.
+
+| Set | False | FP rate | Wilson 95% |
+|---|---|---|---|
+| All | 24 of 57 | 42.1% | 30.2-55.0% |
+| `empty-stub` | 2 of 20 | 10.0% | 2.8-30.1% |
+| `discarded-result` | 22 of 37 | 59.5% | 43.5-73.7% |
+
+It agreed with the author on 55 of 57. The findings come from the build before the later detector fixes, so
+this does not measure the current build.
+
 ### Default-on recommendation
 
 **Keep opt-in.** The rule for `test-no-assertion-*` (owner, 2026-12-24) is: hand-built positives and
@@ -347,13 +362,16 @@ rate is at most 40%, and an independent labeler's sample confirms it.
 | Condition | Strict mode |
 |---|---|
 | Hand-built positives and negatives | Pass (`testdata/test-quality/go/oracle/`) |
-| Every corpus finding triaged | Done, by the author (11 of 11) |
-| Upper bound at most 40% | **Fail**: 58.4% pooled |
-| Independent labeler confirms | Not done |
+| Every corpus finding triaged | Done for the 2026-12-24 build, by the author (57 pooled findings, 11 of them on the corpus) |
+| Upper bound at most 40% | **Fail**: 58.4% on the author's labels, 55.0% on the independent labels |
+| Independent labeler confirms | **Does not confirm**: 24 of 57 false ([labels of the first strict scan](#independent-labels-of-the-first-strict-scan-2026-12-27)) |
 
-`discarded-result` is the cause: most of what it matches are deliberate no-panic tests and tolerated
-errors. `empty-stub` alone is under the bar on these labels (upper bound 30.1%) and is the candidate
-to send to an independent labeler, if a narrower mode is wanted.
+`discarded-result` is the cause (independent labels: 22 of 37 false, upper bound 73.7%): most of its
+false positives are deliberate no-panic tests and tolerated errors. `empty-stub` alone is under the
+bar (independent labels: 2 of 20 false, upper bound 30.1%), but those findings come from an older
+build, so it is a candidate for a narrower mode only after it is re-measured on the current one.
+The [later independent review](#re-backtest-after-the-deliberate-stub-exclusion-2026-12-26) of 37
+findings, also run on an earlier build, missed the bar (15 false, upper bound 56.5%).
 
 ## Unverified / not relied on
 
