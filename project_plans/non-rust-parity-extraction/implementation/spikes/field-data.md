@@ -12,10 +12,14 @@ Task T3.2a of [`plan.md`](../plan.md) (Story 3.2). Report only; no checker or ex
 | Java | 30 | 23 | 23 | 100% | 23/23 = 100% | GO |
 | Kotlin | 30 | 50 | 44 | 88% | 44/44 = 100% | GO |
 
-T3.2b (TS/JS), T3.2d (Java/Kotlin) may run. T3.2c (Python) should not run as written: all nine Python
-misses are attributes that the method's own class does not declare, so it needs inherited-attribute
+T3.2b (TS/JS), T3.2d (Java/Kotlin) may run. Plan row T3.2c runs only "on T3.2a GO for Python", so as measured it does not
+run. Recommending that it run anyway with added scope (below) changes that gate; that is an owner decision, not a spike outcome.
+All nine Python misses are attributes that the method's own class does not declare, so a Python port needs inherited-attribute
 resolution in scope (`resolve_promoted_field_accesses` in `src/arch_model.rs` is the Go precedent) and a re-measurement
 before it is scheduled. Without base-class resolution the Python recall bar fails.
+
+Plan row T4.1g (`lcom` per language) depends on T3.2a. It is unblocked for TS, JS, Java and Kotlin; for Python it inherits the
+T3.2c outcome and waits for the re-measurement.
 
 ## Method
 
@@ -73,24 +77,29 @@ candidate rule records. Recall = correct recorded / hand-labeled; precision = co
 
 - T3.2b (TS/JS) and T3.2d (Java/Kotlin) are unblocked. Java and Kotlin must include the unqualified-name rule with a
   parameter/local shadowing guard; a `this.x`-only extractor is useless there.
-- T3.2c (Python) should add resolution of attributes through `resolved_extends` ancestors (the promoted-access path the model already has
-  for Go embedding) as part of the task, then re-measure on a fresh 30-method sample, ideally from a second repo (the backtest list has
+- If the owner chooses to schedule T3.2c (Python), it should add resolution of attributes through resolved `Extends` edges in
+  `type_edges` (what `resolve_promoted_field_accesses`, `src/arch_model.rs:959`, walks for Go embedding; not the `resolved_extends`
+  helper in `src/hierarchy_checks.rs:25`) as part of the task, then re-measure on a fresh 30-method sample, ideally from a second repo (the backtest list has
   `home-assistant/core`), before it counts as GO.
-- Cross-check of plan line references against `origin/master` at `4219650f`: `field_access_supports` is at
-  `src/symbol_extract.rs:1741` (plan: `:1715`), `extract_struct_field_types_for_file` at `:1691` (plan: `:1676`), and the default
-  whole-repo entries `push-down-field` and `pull-up-field` at `src/config.rs:1150` and `:1153` (plan: `:1135`, `:1138`).
+- Cross-check of plan line references against `origin/master` at `4219650f` (the plan itself is not edited here): `field_access_supports`
+  is at `src/symbol_extract.rs:1741` (plan: `:1715`), `extract_struct_field_types_for_file` at `:1691` (plan: `:1676`), and the default
+  whole-repo entries `extract-superclass`, `push-down-field` and `pull-up-field` at `src/config.rs:1147`, `:1150` and `:1153` (plan T3.2b-d
+  and T3.6c: `:1135`, `:1138`, `:1141`; plan T3.4a: `hierarchy_checks()` at `:1132-1141`, now `:1144-1153`). That is seven stale numbers.
 
 ## Limits
 
-- One repo per language, one labeler, 30 methods each; the counts are small and the 100% precision figures are lower-bounded only by
-  how few shadowing shapes the samples held.
+- One repo per language, one labeler, 30 methods each; the counts are small and the 100% precision figures are weak evidence.
+  The rule records a name only if it matches a declared field, so precision can only fail through mis-attribution (a shadowing name),
+  which makes it close to tautological as defined. Untested shapes: a lambda parameter or local shadowing a field in Java and
+  Kotlin, the shape most likely to yield a false positive. T3.2b/T3.2d tests must cover it.
 - The rule was run through the Python `tree-sitter` bindings, not a Rust implementation. Grammar versions: TypeScript 0.23.2, JavaScript
   0.23.1, Python 0.23.6, Java 0.23.5 match `Cargo.toml`; Kotlin is PyPI `tree-sitter-kotlin` 1.2.0 against the crate
   `tree-sitter-kotlin-ng` 1.1.0, so the string-template miss may not reproduce in the crate (UNVERIFIED).
 - Sampled commits are the local clones, not the pins in `docs/backtest-repos.md`: vscode `7a332eb7d3252ea89dbfa4bbc257a8e30237019d`,
   eslint `5abf6a2ed7588e9145fc7bcf46c3e731bcfdf1da`, django `bb4be85f88aa6535bcebf2cf2f7ea5661d8b45b5`, cassandra
   `c1030321071ab9f10b2f19d63087ab9313035001`, ktor `9114b4f6d02a7ada26502525c3a144e9742e5e83`. The sampling and rule scripts were not
-  committed; the sample below and the rule description above are the record.
+  committed and could not be recovered, so the 30-method samples cannot be regenerated from the seed and the numbers cannot be
+  reproduced; the 150 `path:line` entries below and the rule description above are the only record, and can be re-labeled.
 
 ## Sampled inputs
 
