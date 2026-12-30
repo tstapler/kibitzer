@@ -52,7 +52,12 @@ fn read_tree(dir: &Path, base: &Path, out: &mut Files) {
 fn fixture(engine: &str, column: Column) -> Option<Files> {
     let lang = lang_dir(column);
     match engine {
-        "package-size" => Some(oversized_package(lang)),
+        "package-size"
+        | "package-size-typescript"
+        | "package-size-javascript"
+        | "package-size-python"
+        | "package-size-java"
+        | "package-size-kotlin" => Some(oversized_package(lang)),
         "coupling" => Some(coupling_files(lang)),
         _ => {
             let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -74,12 +79,22 @@ fn oversized_package(lang: &str) -> Files {
         format!("a.{lang}"),
         format!(
             "{}{}",
-            if lang == "go" { "package main\n" } else { "" },
+            match lang {
+                "go" => "package main\n",
+                "java" => "package big;\n",
+                "kt" => "package big\n",
+                _ => "",
+            },
             comment.repeat(OVERSIZED_LINES)
         ),
     )];
     if lang == "go" {
         files.push(("go.mod".into(), "module example.com/x\n\ngo 1.21\n".into()));
+    }
+    // Python's package key exists only for a directory holding `__init__.py`.
+    if lang == "py" {
+        files[0].0 = "big/a.py".into();
+        files.push(("big/__init__.py".into(), String::new()));
     }
     files
 }
@@ -250,7 +265,7 @@ fn model_cells_should_FireExactlyWhereSupported_When_FixturesRunThroughArchitect
 
 /// `Supported` cells of the model-check rows (24 to 43), the structural row (44) and the row-20
 /// Go type-switch cell.
-const MODEL_CELLS: usize = 43;
+const MODEL_CELLS: usize = 48;
 
 #[test]
 fn model_cells_should_Fail_When_TableClaimsACellThatNeverFires() {
