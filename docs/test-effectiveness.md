@@ -424,7 +424,16 @@ remove the name from `"disabled"` to get the default back.
 
 #### Backtest of the default (before: `master` `00f5ac0a`)
 
-BACKTEST
+- Default run over 1,042 Go repositories (142 seen and 900 unseen), every other default check
+  disabled: 147 of the 149 measured findings, and none outside them. 136 are printed and 11 sit
+  behind `run`'s per-file output cap. The other 2 are under `pkg/build/`, which `run` skips on
+  `master` too.
+- Full `kibitzer run` before and after on 67 repositories (every one with a finding, plus
+  `prometheus` and `stapler-squad`): the only differences are `test-no-assertion-go` findings, none
+  before and 147 after in 64 repositories.
+- `kibitzer check backtest test-no-assertion-go`, before and after: 2,594 transcripts, 43
+  snapshots, 0 findings, 455 edits not reconstructable. It runs the check unconfigured and says
+  nothing about precision.
 
 ## Unverified / not relied on
 
