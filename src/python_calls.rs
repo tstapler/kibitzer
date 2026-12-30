@@ -8,6 +8,8 @@
 //! `self.m()`/`cls.m()` (enclosing class, then its bases) and `Type.m()` (class in this file or
 //! the module it was imported from). Anything else, ambiguity included, stays unresolved.
 //! `obj.m()` on a local variable needs type inference and is out of scope.
+//! Known limit: ids are `<dir>::name` as for every language, so same-named functions in sibling
+//! files share an id, and a `def` nested in a method is indexed like a module-level one.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -38,34 +40,66 @@ pub struct PythonCallContext {
     /// The callee's first segment is rebound inside an enclosing function (parameter, local
     /// assignment, nested `def`), so neither an import nor a module-level name is what it means.
     pub shadowed: bool,
+    /// The callee's first segment is `def`ined at module level in this file (not in a function
+    /// or class body), so a same-named closure elsewhere in the file is not what it means.
+    pub module_def: bool,
 }
 
 fn text<'s>(node: Node, source: &'s str) -> &'s str {
     node.utf8_text(source.as_bytes()).unwrap_or_default()
 }
 
-/// Every import in the file, at any depth (lazy imports inside functions count); a later
-/// binding of the same name wins. Dotted `import a.b` binds only `a`, which the call forms
-/// above never name as a module, so it is skipped.
-pub(crate) fn import_bindings(root: Node, source: &str) -> HashMap<String, ImportBinding> {
+/// Imports in one scope: a module root or a function body. A nested function or class body is
+/// its own scope and is skipped, so a lazy import binds only the function that makes it. A
+/// later binding of the same name wins. Dotted `import a.b` binds only `a`, which the call
+/// forms above never name as a module, so it is skipped.
+pub(crate) fn import_bindings(scope: Node, source: &str) -> HashMap<String, ImportBinding> {
     let mut out = HashMap::new();
-    collect_imports(root, source, &mut out);
+    collect_imports(scope, source, &mut out);
     out
 }
 
-/// Per-file facts shared by every call site: the import map and, per function node, the
-/// locally bound names (computed once so a call costs a lookup, not a body walk).
+/// What one function binds locally: its names and its own imports.
+#[derive(Default)]
+struct FunctionScope {
+    bound: HashSet<String>,
+    imports: HashMap<String, ImportBinding>,
+}
+
+/// Per-file facts shared by every call site: the module import map, the module-level `def`
+/// names and, per function node, its scope (computed once so a call costs a lookup).
 pub(crate) struct PythonFileFacts {
     imports: HashMap<String, ImportBinding>,
-    scopes: RefCell<HashMap<usize, HashSet<String>>>,
+    module_defs: HashSet<String>,
+    scopes: RefCell<HashMap<usize, FunctionScope>>,
 }
 
 impl PythonFileFacts {
     pub(crate) fn new(root: Node, source: &str) -> Self {
+        let mut module_defs = HashSet::new();
+        collect_module_defs(root, source, &mut module_defs);
         Self {
             imports: import_bindings(root, source),
+            module_defs,
             scopes: RefCell::default(),
         }
+    }
+}
+
+fn collect_module_defs(node: Node, source: &str, out: &mut HashSet<String>) {
+    match node.kind() {
+        "function_definition" => {
+            if let Some(n) = node.child_by_field_name("name") {
+                out.insert(text(n, source).to_string());
+            }
+            return;
+        }
+        "class_definition" => return,
+        _ => {}
+    }
+    let mut cursor = node.walk();
+    for child in node.children(&mut cursor) {
+        collect_module_defs(child, source, out);
     }
 }
 
@@ -108,6 +142,7 @@ fn collect_imports(node: Node, source: &str, out: &mut HashMap<String, ImportBin
                 }
             }
         }
+        "function_definition" | "class_definition" => return,
         _ => {}
     }
     let mut cursor = node.walk();
@@ -160,44 +195,65 @@ pub(crate) fn call_context(
         }
         cur = n.parent();
     }
-    let mut segments = callee.split('.');
-    let head = segments.next().unwrap_or_default();
-    let binding = (callee.split('.').count() <= 2)
-        .then(|| facts.imports.get(head).cloned())
-        .flatten();
-    let shadowed = !matches!(head, "self" | "cls")
-        && rebound_in_enclosing_function(call, source, head, &facts.scopes);
+    let head = callee.split('.').next().unwrap_or_default();
+    let mut binding = None;
+    let mut shadowed = matches!(head, "self" | "cls").then_some(false);
+    let mut local_import = false;
+    if shadowed.is_none() {
+        match innermost_local(call, source, head, &facts.scopes) {
+            Local::Rebound => shadowed = Some(true),
+            Local::Import(b) => {
+                binding = Some(b);
+                local_import = true;
+            }
+            Local::None => {}
+        }
+    }
+    if binding.is_none() && shadowed != Some(true) {
+        binding = facts.imports.get(head).cloned();
+    }
     PythonCallContext {
         class,
-        binding,
-        shadowed,
+        binding: binding.filter(|_| callee.split('.').count() <= 2),
+        shadowed: shadowed == Some(true),
+        module_def: !local_import && facts.module_defs.contains(head),
     }
 }
 
-fn rebound_in_enclosing_function(
+enum Local {
+    None,
+    Rebound,
+    Import(ImportBinding),
+}
+
+/// How the nearest enclosing function that mentions `name` binds it.
+fn innermost_local(
     call: Node,
     source: &str,
     name: &str,
-    scopes: &RefCell<HashMap<usize, HashSet<String>>>,
-) -> bool {
+    scopes: &RefCell<HashMap<usize, FunctionScope>>,
+) -> Local {
     let mut cur = call.parent();
     while let Some(n) = cur {
-        if n.kind() == "function_definition"
-            && scopes
-                .borrow_mut()
+        if n.kind() == "function_definition" {
+            let mut scopes = scopes.borrow_mut();
+            let scope = scopes
                 .entry(n.id())
-                .or_insert_with(|| function_bound_names(n, source))
-                .contains(name)
-        {
-            return true;
+                .or_insert_with(|| function_scope(n, source));
+            if scope.bound.contains(name) {
+                return Local::Rebound;
+            }
+            if let Some(b) = scope.imports.get(name) {
+                return Local::Import(b.clone());
+            }
         }
         cur = n.parent();
     }
-    false
+    Local::None
 }
 
-/// Names a function binds locally: parameters plus targets in its own scope.
-fn function_bound_names(function: Node, source: &str) -> HashSet<String> {
+/// A function's parameters, assignment targets and imports in its own scope.
+fn function_scope(function: Node, source: &str) -> FunctionScope {
     let mut out = HashSet::new();
     if let Some(params) = function.child_by_field_name("parameters") {
         let mut cursor = params.walk();
@@ -207,10 +263,15 @@ fn function_bound_names(function: Node, source: &str) -> HashSet<String> {
             }
         }
     }
+    let mut imports = HashMap::new();
     if let Some(body) = function.child_by_field_name("body") {
         collect_bound(body, source, &mut out);
+        collect_imports(body, source, &mut imports);
     }
-    out
+    FunctionScope {
+        bound: out,
+        imports,
+    }
 }
 
 fn first_identifier(node: Node) -> Option<Node> {
@@ -294,12 +355,15 @@ fn is_identifier(s: &str) -> bool {
 }
 
 /// `(level, module, importing file)` to the file it names, so each import is resolved once.
-/// An absolute module does not depend on the importer, so its key carries an empty path.
 type ModuleCache<'a> = HashMap<(usize, String, PathBuf), Option<&'a Path>>;
 
 /// Result of looking a method up a class's base chain.
 enum Probe<'a> {
-    Found(&'a str),
+    /// `direct`: the probed class defines the method itself rather than inheriting it.
+    Found {
+        id: &'a str,
+        direct: bool,
+    },
     Absent,
     /// An unresolved or ambiguous base precedes any hit and could define the name.
     Unknown,
@@ -403,8 +467,12 @@ impl<'a> PythonResolver<'a> {
     }
 
     fn free_call(&self, file: &Path, ctx: &PythonCallContext, name: &str) -> Option<&'a str> {
-        if let Some(id) = self.functions.get(&(file, name)) {
-            return Some(id);
+        if ctx.module_def {
+            // `try: from m import f / except: def f()`: which one runs is not knowable here.
+            if ctx.binding.is_some() {
+                return None;
+            }
+            return self.functions.get(&(file, name)).copied();
         }
         let binding = ctx.binding.as_ref()?;
         let target = binding.name.as_deref()?;
@@ -455,50 +523,56 @@ impl<'a> PythonResolver<'a> {
 
     fn member(&self, class: &SymbolNode, name: &str) -> Option<&'a str> {
         match self.probe(class, name, &mut Vec::new()) {
-            Probe::Found(id) => Some(id),
+            Probe::Found { id, .. } => Some(id),
             Probe::Absent | Probe::Unknown => None,
         }
     }
 
+    /// Not C3: a hit the class inherits is trusted only if no later base could reach a
+    /// different definition (diamonds), otherwise the answer is `Unknown`. A base that itself
+    /// defines the name wins outright, since a later base cannot be its subclass.
     fn probe(&self, class: &SymbolNode, name: &str, seen: &mut Vec<String>) -> Probe<'a> {
         if let Some(id) = self
             .methods
             .get(&(class.file.as_path(), class.name.as_str(), name))
         {
-            return Probe::Found(id);
+            return Probe::Found { id, direct: true };
         }
         if seen.contains(&class.id) {
             return Probe::Absent;
         }
         seen.push(class.id.clone());
+        let mut inherited: Option<&'a str> = None;
         for base in self.bases.get(class.id.as_str()).into_iter().flatten() {
             let Some(base) = base.and_then(|id| self.class_by_id.get(id)) else {
                 return Probe::Unknown;
             };
-            match self.probe(base, name, seen) {
-                Probe::Absent => {}
-                found_or_unknown => return found_or_unknown,
+            match (self.probe(base, name, seen), inherited) {
+                (Probe::Absent, _) => {}
+                (Probe::Unknown, _) => return Probe::Unknown,
+                (Probe::Found { id, direct: true }, None) => {
+                    return Probe::Found { id, direct: false };
+                }
+                (Probe::Found { id, .. }, None) => inherited = Some(id),
+                (Probe::Found { id, .. }, Some(first)) if id == first => {}
+                (Probe::Found { .. }, Some(_)) => return Probe::Unknown,
             }
         }
-        Probe::Absent
+        inherited.map_or(Probe::Absent, |id| Probe::Found { id, direct: false })
     }
 
     /// The repo file a `module` (relative to `from` when `level > 0`) names. An absolute
-    /// module must match exactly one file, and the directory above its first segment must not
-    /// be a package (repo root or a `src/` layout), so `import json` does not bind to a
-    /// `json.py` buried inside a package.
+    /// module must match exactly one file; the directory above its first segment must not be a
+    /// package and must be the repo root or hold the importer (a script dir or `src/` layout),
+    /// so `import json` binds neither to a `json.py` inside a package nor to one in a directory
+    /// the importer's `sys.path` never sees.
     fn module_file(&self, from: &Path, level: usize, module: &str) -> Option<&'a Path> {
-        let importer = if level == 0 {
-            PathBuf::new()
-        } else {
-            from.to_path_buf()
-        };
-        let key = (level, module.to_string(), importer);
+        let key = (level, module.to_string(), from.to_path_buf());
         if let Some(hit) = self.module_cache.borrow().get(&key) {
             return *hit;
         }
         let found = if level == 0 {
-            self.absolute_module(module)
+            self.absolute_module(from, module)
         } else {
             self.relative_module(from, level, module)
         };
@@ -506,7 +580,7 @@ impl<'a> PythonResolver<'a> {
         found
     }
 
-    fn absolute_module(&self, module: &str) -> Option<&'a Path> {
+    fn absolute_module(&self, from: &Path, module: &str) -> Option<&'a Path> {
         let wanted = PathBuf::from(module.replace('.', "/"));
         let depth = wanted.components().count();
         let candidates = wanted
@@ -516,10 +590,10 @@ impl<'a> PythonResolver<'a> {
         let mut hits = candidates.iter().copied().filter(|file| {
             let path = module_path(file);
             path.ends_with(&wanted)
-                && path
-                    .ancestors()
-                    .nth(depth)
-                    .is_some_and(|root| !self.files.contains(root.join("__init__.py").as_path()))
+                && path.ancestors().nth(depth).is_some_and(|root| {
+                    (root.as_os_str().is_empty() || from.starts_with(root))
+                        && !self.files.contains(root.join("__init__.py").as_path())
+                })
         });
         let first = hits.next()?;
         hits.next().is_none().then_some(first)
@@ -772,8 +846,13 @@ def uses_dup():
         let repo = repo();
         let m = model_of(&repo);
         let resolver = PythonResolver::new(&m.packages, &m.type_edges);
-        assert!(resolver.absolute_module("json").is_none());
-        assert!(resolver.absolute_module("pkg.util").is_some());
+        let from = *resolver
+            .files
+            .iter()
+            .find(|f| f.ends_with("pkg/app.py"))
+            .expect("app.py indexed");
+        assert!(resolver.absolute_module(from, "json").is_none());
+        assert!(resolver.absolute_module(from, "pkg.util").is_some());
     }
 
     fn resolved_to(model: &ArchModel, caller: &str, line: usize, file: &str, suffix: &str) {
@@ -1031,5 +1110,161 @@ def aug_assigned():
                 .collect();
             assert!(kept.is_empty(), "{name} fired on Python: {kept:?}");
         }
+    }
+
+    #[test]
+    fn call_edges_should_NotGuess_When_DiamondCouldReachADifferentDefinition() {
+        let src = "\
+class D:
+    def m(self): return 0
+class B(D):
+    pass
+class C(D):
+    def m(self): return 1
+class A(B, C):
+    def go(self):
+        self.m()
+class E(D):
+    pass
+class F(D):
+    pass
+class G(E, F):
+    def go(self):
+        self.m()
+class H:
+    def m(self): return 2
+class I(H):
+    pass
+class J(D):
+    def m(self): return 3
+class K(I, J):
+    def go(self):
+        self.m()
+class L(H, J):
+    def go(self):
+        self.m()
+";
+        let repo = TempRepo::new("python-calls-diamond", &[("mro.py", src)]);
+        let m = model_of(&repo);
+        let line = |caller: &str| {
+            m.call_edges
+                .iter()
+                .find(|e| e.from.ends_with(caller))
+                .map(|e| (e.to.clone(), e.resolved))
+                .unwrap_or_else(|| panic!("no edge from {caller}"))
+        };
+        assert_eq!(
+            line("A.go"),
+            ("self.m".to_string(), false),
+            "C.m overrides D.m"
+        );
+        assert_eq!(
+            line("G.go"),
+            (ids(&m, "mro.py", "D.m"), true),
+            "diamond with one definition"
+        );
+        assert_eq!(
+            line("K.go"),
+            ("self.m".to_string(), false),
+            "inherited from I, defined in J"
+        );
+        assert_eq!(
+            line("L.go"),
+            (ids(&m, "mro.py", "H.m"), true),
+            "the first base defines it itself"
+        );
+    }
+
+    #[test]
+    fn call_edges_should_PreferTheImport_When_ClosureOfTheSameNameLivesInAnotherFunction() {
+        let repo = TempRepo::new(
+            "python-calls-closure",
+            &[
+                ("y/__init__.py", ""),
+                ("y/o.py", "def helper():\n    return 1\n"),
+                (
+                    "x/n.py",
+                    "from y.o import helper\n\ndef outer():\n    def helper():\n        return 2\n    return helper()\n\ndef user():\n    helper()\n",
+                ),
+            ],
+        );
+        let m = model_of(&repo);
+        resolved_to(&m, "x::user", 9, "o.py", "::helper");
+        assert!(
+            !target(&m, "x::outer", 6).1,
+            "the closure shadows inside outer"
+        );
+    }
+
+    #[test]
+    fn call_edges_should_BindStdlibName_Only_When_ImporterSeesTheDirectory() {
+        let repo = TempRepo::new(
+            "python-calls-namespace",
+            &[
+                ("scripts/json.py", "def dumps(x):\n    return x\n"),
+                (
+                    "scripts/run.py",
+                    "import json\n\ndef a():\n    json.dumps(1)\n",
+                ),
+                (
+                    "other/app.py",
+                    "import json\n\ndef b():\n    json.dumps(1)\n",
+                ),
+            ],
+        );
+        let m = model_of(&repo);
+        assert!(target(&m, "scripts::a", 4).1, "script dir is on sys.path");
+        assert_eq!(
+            target(&m, "other::b", 4),
+            ("json.dumps".to_string(), false),
+            "stdlib json, not a namespace-dir file"
+        );
+    }
+
+    #[test]
+    fn call_edges_should_ScopeImports_When_ImportIsLazyOrConditional() {
+        let repo = TempRepo::new(
+            "python-calls-lazy",
+            &[
+                (
+                    "other.py",
+                    "def thing():\n    return 1\n\ndef helper():\n    return 2\n",
+                ),
+                (
+                    "lazy.py",
+                    "def lazy_a():\n    from other import thing\n    thing()\n\ndef lazy_b():\n    thing()\n",
+                ),
+                (
+                    "cond.py",
+                    "try:\n    from other import helper\nexcept ImportError:\n    def helper():\n        return 3\n\ndef g():\n    helper()\n",
+                ),
+                (
+                    "shadow.py",
+                    "from other import thing\n\ndef thing():\n    return 4\n\ndef h():\n    from other import thing\n    thing()\n",
+                ),
+            ],
+        );
+        let m = model_of(&repo);
+        resolved_to(&m, "::lazy_a", 3, "other.py", "::thing");
+        assert_eq!(target(&m, "::lazy_b", 6), ("thing".to_string(), false));
+        assert_eq!(target(&m, "::g", 8), ("helper".to_string(), false));
+        resolved_to(&m, "::h", 8, "other.py", "::thing");
+    }
+
+    #[test]
+    fn python_call_edge_should_BeHeuristicAndInternal_When_Resolved() {
+        let repo = TempRepo::new(
+            "python-calls-edge",
+            &[("a.py", "def f():\n    return 1\n\ndef g():\n    f()\n")],
+        );
+        let m = model_of(&repo);
+        let edge = m
+            .call_edges
+            .iter()
+            .find(|e| e.from.ends_with("::g"))
+            .unwrap();
+        assert!(edge.resolved);
+        assert_eq!(edge.source, crate::arch_model::EdgeSource::Heuristic);
+        assert!(!edge.external);
     }
 }

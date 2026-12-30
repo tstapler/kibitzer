@@ -574,6 +574,10 @@ mod registry_invalidation_tests {
         .unwrap();
         assert!(Cache::load(&cache_path).entries.is_empty(), "other schema");
 
+        // 2 predates Python call edges in the model; its entries would serve an edge-less model.
+        fs::write(&cache_path, current.replace(&stamp, r#","schema":2"#)).unwrap();
+        assert!(Cache::load(&cache_path).entries.is_empty(), "schema 2");
+
         let _ = fs::remove_file(&file_path);
         let _ = fs::remove_file(&config_path);
         let _ = fs::remove_file(&cache_path);
