@@ -17,7 +17,8 @@ pub(crate) struct LanguageCapabilities {
     pub field_accesses: bool,
     /// Call sites feeding `call_graph_supports` consumers; Rust is excluded on purpose.
     pub call_graph: bool,
-    /// Call edges kept in the model: `call_graph` plus Rust.
+    /// Call edges kept in the model: `call_graph` plus Rust and Python, whose edges no
+    /// default consumer reads yet.
     pub call_edges: bool,
     /// Type relations (`type_relation_supports`).
     pub type_relations: bool,
@@ -96,6 +97,7 @@ impl LanguageCapabilities {
                 import_graph: true,
                 api_compat: true,
                 test_no_assertion: true,
+                call_edges: true,
                 ..NONE
             },
             Language::Java => Self {
@@ -149,7 +151,7 @@ mod tests {
             Language::TypeScript => [true, true, false, false, true, true, true, true, true, true],
             Language::Tsx => [true, true, false, false, true, true, true, true, true, false],
             Language::JavaScript => [true, true, false, false, true, true, true, true, true, true],
-            Language::Python => [true, true, false, false, false, false, true, true, true, true],
+            Language::Python => [true, true, false, false, false, true, true, true, true, true],
             Language::Java => [true, true, false, false, false, false, true, true, true, true],
             Language::Kotlin => [true, true, false, false, false, false, true, true, true, true],
             Language::Rust => [true, true, true, true, false, true, true, true, true, true],

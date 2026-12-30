@@ -112,7 +112,8 @@ pub struct Cache {
 
 /// 1: Rust `SymbolNode` params and provenance fields (Story 1.2).
 /// 2: Rust field accesses in the model (Story 7.3).
-const CACHE_SCHEMA: u32 = 2;
+/// 3: Python call edges in the model (T3.3c).
+const CACHE_SCHEMA: u32 = 3;
 
 /// Hand-written so a fresh cache is stamped with the running version, while a deserialized
 /// one without the key (an older binary's file) reads as stamped with nothing.

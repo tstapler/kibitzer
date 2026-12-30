@@ -1528,6 +1528,8 @@ pub struct RawCallSite {
     pub line: usize,
     /// (1-based line, byte column) of the callee's last name, where a SCIP index records it.
     pub name_at: (usize, usize),
+    /// Python-only resolution inputs; `None` for every other language.
+    pub python: Option<crate::python_calls::PythonCallContext>,
 }
 
 /// Call-graph extraction is scoped to Go and TS/JS for v1 (see the issue's "reuse
@@ -1556,6 +1558,9 @@ pub(crate) fn call_edges_supported(language: Language) -> bool {
 fn callee_text_for(language: Language, call: Node, source: &str) -> Option<String> {
     if language == Language::Rust {
         return crate::rust_calls::callee_text(call, source);
+    }
+    if language == Language::Python {
+        return crate::python_calls::callee_text(call, source);
     }
     let function = call.child_by_field_name("function")?;
     match function.kind() {
@@ -1588,6 +1593,7 @@ struct CallWalkCtx<'a> {
     cfg: &'a LangSymbolConfig,
     source: &'a str,
     package_path: &'a str,
+    python_imports: std::collections::HashMap<String, crate::python_calls::ImportBinding>,
 }
 
 /// Anonymous function node kinds (Go `func_literal`, JS/TS arrows and function expressions).
@@ -1650,18 +1656,27 @@ fn walk_calls(
     // already-seamed `function_kinds.contains` check just above.
     let module_level_caller =
         |start: usize| format!("{}::{MODULE_LEVEL_CALLBACK} @{start}>", ctx.package_path);
-    if node.kind() == "call_expression"
+    let call_kind = if ctx.language == Language::Python {
+        "call"
+    } else {
+        "call_expression"
+    };
+    if node.kind() == call_kind
         && let Some(caller_id) = current_caller
             .clone()
             .or_else(|| callback.map(module_level_caller))
         && let Some(callee_text) = callee_text_for(ctx.language, node, ctx.source)
     {
+        let python = (ctx.language == Language::Python).then(|| {
+            crate::python_calls::call_context(node, ctx.source, &callee_text, &ctx.python_imports)
+        });
         out.push(RawCallSite {
             caller_id,
             callee_text,
             file: PathBuf::new(),
             line: node.start_position().row + 1,
             name_at: callee_name_at(node, ctx.source),
+            python,
         });
     }
 
@@ -1683,6 +1698,7 @@ fn walk_calls(
                 file: PathBuf::new(),
                 line,
                 name_at: (line, column),
+                python: None,
             });
         }
     }
@@ -1713,6 +1729,11 @@ pub fn extract_call_sites_for_file(
         cfg: &cfg,
         source,
         package_path,
+        python_imports: if language == Language::Python {
+            crate::python_calls::import_bindings(tree.root_node(), source)
+        } else {
+            Default::default()
+        },
     };
     let mut sites = Vec::new();
     walk_calls(tree.root_node(), &ctx, None, None, &mut sites);
@@ -3486,16 +3507,31 @@ mod tests {
     }
 
     #[test]
-    fn python_call_sites_are_unsupported_in_v1() {
-        // Call-graph extraction is scoped to Go/TS/JS for v1 (see the issue's scope
-        // notes) — Python symbol extraction exists, but call sites are deliberately not
-        // extracted for it yet.
+    fn python_call_sites_carry_callee_text_and_lexical_class() {
         let sites = call_sites(
             Language::Python,
-            "def bar():\n    pass\n\ndef foo():\n    bar()\n",
+            "def bar():\n    pass\n\nclass K:\n    def m(self):\n        self.n()\n        a.b.c()\n\ndef foo():\n    bar()\n    f()()\n",
             "pkg",
         );
-        assert!(sites.is_empty(), "got: {sites:?}");
+        let seen: Vec<_> = sites
+            .iter()
+            .map(|s| (s.caller_id.as_str(), s.callee_text.as_str()))
+            .collect();
+        assert_eq!(
+            seen,
+            [
+                ("pkg::K.m", "self.n"),
+                ("pkg::K.m", "a.b.c"),
+                ("pkg::foo", "bar"),
+                // `f()()`: only the inner call has an identifier callee.
+                ("pkg::foo", "f"),
+            ]
+        );
+        assert_eq!(
+            sites[0].python.as_ref().unwrap().class.as_deref(),
+            Some("K")
+        );
+        assert_eq!(sites[2].python.as_ref().unwrap().class, None);
     }
 
     // --- extract_struct_fields_for_file / extract_field_access_sites_for_file (#39) ---
