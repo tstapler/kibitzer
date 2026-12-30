@@ -80,6 +80,7 @@ impl LanguageCapabilities {
             },
             Language::JavaScript => Self {
                 symbols: true,
+                params: true,
                 call_graph: true,
                 call_edges: true,
                 type_relations: true,
@@ -90,6 +91,7 @@ impl LanguageCapabilities {
             },
             Language::Python => Self {
                 symbols: true,
+                params: true,
                 import_graph: true,
                 api_compat: true,
                 test_no_assertion: true,
@@ -97,6 +99,7 @@ impl LanguageCapabilities {
             },
             Language::Java => Self {
                 symbols: true,
+                params: true,
                 type_relations: true,
                 import_graph: true,
                 test_no_assertion: true,
@@ -104,6 +107,7 @@ impl LanguageCapabilities {
             },
             Language::Kotlin => Self {
                 symbols: true,
+                params: true,
                 type_relations: true,
                 import_graph: true,
                 test_no_assertion: true,
@@ -131,7 +135,8 @@ mod tests {
     use super::*;
 
     /// Frozen results of the pre-table predicates (`a7c8705`..`fcc1d13`), one row per
-    /// `Language::ALL` entry, in this field order.
+    /// `Language::ALL` entry, in this field order. `params` has since been raised for
+    /// JavaScript, Python, Java and Kotlin (T3.1).
     #[rustfmt::skip]
     fn frozen(lang: Language) -> [bool; 10] {
         // symbols, params, struct_field_types, field_accesses, call_graph, call_edges,
@@ -140,10 +145,10 @@ mod tests {
             Language::Go => [true, true, true, true, true, true, true, true, true, true],
             Language::TypeScript => [true, true, false, false, true, true, true, true, true, true],
             Language::Tsx => [true, true, false, false, true, true, true, true, true, false],
-            Language::JavaScript => [true, false, false, false, true, true, true, true, true, true],
-            Language::Python => [true, false, false, false, false, false, false, true, true, true],
-            Language::Java => [true, false, false, false, false, false, true, true, false, true],
-            Language::Kotlin => [true, false, false, false, false, false, true, true, false, true],
+            Language::JavaScript => [true, true, false, false, true, true, true, true, true, true],
+            Language::Python => [true, true, false, false, false, false, false, true, true, true],
+            Language::Java => [true, true, false, false, false, false, true, true, false, true],
+            Language::Kotlin => [true, true, false, false, false, false, true, true, false, true],
             Language::Rust => [true, true, true, true, false, true, true, true, true, true],
             Language::Bash => [false; 10],
         }
