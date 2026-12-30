@@ -91,6 +91,7 @@ pub static TSX_GAPS: &[&str] = &[
     "sentinel-return",
     "test-no-assertion",
     "ignored-error",
+    "error-context",
     "file-complexity",
     "primitive-obsession",
     "bulk-fetch-linear-scan",
@@ -194,11 +195,11 @@ pub static LANGUAGE_PARITY: &[FamilyRow] = &[
         "error-context",
         [
             reg(&["go-error-context"]),
-            G,
-            G,
-            G,
+            reg_new(&["typescript-error-context"]),
+            reg_new(&["javascript-error-context"]),
+            reg_new(&["python-error-context"]),
             reg(&["java-error-context"]),
-            G,
+            reg_new(&["kotlin-error-context"]),
         ],
     ),
     row(
