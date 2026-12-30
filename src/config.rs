@@ -1402,11 +1402,19 @@ fn comment_quality_checks() -> Vec<Check> {
 
 /// Overlays `local`'s `checks`/`disabled` onto `defaults`: a default named in
 /// `local.disabled` is dropped; a `local.checks` entry whose `name` matches a surviving
-/// default replaces it in place, and any other `local.checks` entry is appended.
+/// default replaces it in place, and any other `local.checks` entry is appended. A narrowed
+/// default also gives way to any local entry running its checker, whatever that entry's name.
 fn merge_checks(defaults: Vec<Check>, local: &Config) -> Vec<Check> {
     let mut merged: Vec<Check> = defaults
         .into_iter()
         .filter(|c| !local.disabled.contains(&c.name))
+        .filter(|c| {
+            !NARROWED_DEFAULTS.contains(&c.name.as_str())
+                || !local
+                    .checks
+                    .iter()
+                    .any(|l| l.name != c.name && l.checker == c.checker)
+        })
         .collect();
     for check in &local.checks {
         match merged.iter_mut().find(|c| c.name == check.name) {

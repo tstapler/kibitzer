@@ -417,8 +417,9 @@ and by a separate agent of the same model family that saw only the
 
 It is on by default for Go `*_test.go` files (owner, 2026-12-30), through a default entry named
 `test-no-assertion-go` with `"options": {"empty_stub_only": true}`. Turn it off with
-`kibitzer check disable test-no-assertion-go`. A config entry of the same name replaces the default,
-so `kibitzer check enable test-no-assertion-go` gives the full check, as before; after a `disable`,
+`kibitzer check disable test-no-assertion-go`. A config entry that runs this checker, under this or
+another name, replaces the default everywhere, even when the entry is scoped to some paths or
+triggers, so `kibitzer check enable test-no-assertion-go` gives the full check, as before; after a `disable`,
 remove the name from `"disabled"` to get the default back.
 
 #### Backtest of the default (before: `master` `00f5ac0a`)
