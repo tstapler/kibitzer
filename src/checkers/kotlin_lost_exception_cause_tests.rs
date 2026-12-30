@@ -278,3 +278,48 @@ fn a_log_that_interpolates_the_caught_value_records_it() {
     assert_eq!(lines(&t("log.error(\"bad: e\")")).len(), 1);
     assert_eq!(lines(&t("notify(\"bad: ${e}\")")).len(), 1);
 }
+
+#[test]
+fn an_elvis_or_asserted_cause_that_can_yield_the_caught_value_chains_it() {
+    assert!(lines(&handler("throw ServiceException(\"x\", e.cause ?: e)")).is_empty());
+    assert!(lines(&handler("throw ServiceException(\"x\", other ?: e)")).is_empty());
+    assert!(lines(&handler("throw ServiceException(\"x\", e ?: other)")).is_empty());
+    assert!(lines(&handler("throw ServiceException(\"x\", e.cause!!)")).is_empty());
+    assert_eq!(
+        lines(&handler("throw ServiceException(\"x\", a ?: b)")).len(),
+        1
+    );
+}
+
+#[test]
+fn a_bare_throwable_wrapper_carries_the_cause() {
+    assert!(lines(&handler("throw ServiceException(\"x\", Throwable(e))")).is_empty());
+    assert_eq!(
+        lines(&handler("throw ServiceException(\"x\", Throwable(\"y\"))")).len(),
+        1
+    );
+}
+
+#[test]
+fn a_parenthesised_caught_value_chains_it() {
+    assert!(lines(&handler("throw ServiceException(\"x\", ((e)))")).is_empty());
+}
+
+#[test]
+fn an_alias_declared_after_the_throw_does_not_chain() {
+    assert_eq!(
+        lines(&handler(
+            "if (a) { throw WrapException(\"x\", c) }\n val c = e.cause"
+        ))
+        .len(),
+        1
+    );
+}
+
+#[test]
+fn a_negated_caught_value_is_not_the_value() {
+    assert_eq!(
+        lines(&handler("throw ServiceException(\"x\", !e)")).len(),
+        1
+    );
+}

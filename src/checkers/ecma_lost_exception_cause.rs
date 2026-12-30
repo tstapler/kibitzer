@@ -8,7 +8,8 @@ use crate::checker::{CheckContext, Checker, Finding, Language};
 /// Flags `throw new XError("...")` in a `catch (e)` that never passes `e` on (argument, options
 /// object such as `{ cause: e }`, or `e.cause`), dropping the original stack. Narrow like
 /// `java-lost-exception-cause`; an earlier log call taking `e` counts as a record. A nested
-/// function owns its throws, and a nested catch starts its own scope.
+/// function owns its throws, and a nested catch starts its own scope. Known limit: the value
+/// normalised by a helper (`toError(e)`) or stashed (`errors.push(e)`) is not seen as carried.
 pub struct EcmaLostExceptionCause {
     name: &'static str,
     language: Language,
@@ -27,6 +28,7 @@ const LOGGING_METHODS: &[&str] = &[
     "exception",
     "captureException",
     "reportError",
+    "recordException",
 ];
 
 impl Checker for EcmaLostExceptionCause {
@@ -229,6 +231,23 @@ fn carries(value: Node, src: &[u8], names: &[&str]) -> bool {
                 .child_by_field_name(f)
                 .is_some_and(|v| carries(v, src, names))
         }),
+        // `e ?? other` and `a || e` yield the caught value on at least one path; `a && e` only
+        // on the right.
+        "binary_expression" => {
+            let operator = value
+                .child_by_field_name("operator")
+                .and_then(|o| o.utf8_text(src).ok());
+            let sides: &[&str] = match operator {
+                Some("??" | "||") => &["left", "right"],
+                Some("&&") => &["right"],
+                _ => &[],
+            };
+            sides.iter().any(|f| {
+                value
+                    .child_by_field_name(f)
+                    .is_some_and(|v| carries(v, src, names))
+            })
+        }
         "call_expression"
             if value
                 .child_by_field_name("function")

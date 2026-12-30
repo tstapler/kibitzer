@@ -157,7 +157,8 @@ fn walk_children<'a>(
 
 fn looks_like_throwable_name(name: &str) -> bool {
     let last = name.rsplit('.').next().unwrap_or(name);
-    last.ends_with("Exception") || last.ends_with("Error")
+    // `Throwable(e)` is a bare wrapper, still a construction that can chain the cause.
+    last.ends_with("Exception") || last.ends_with("Error") || last == "Throwable"
 }
 
 /// The argument list of `X(..)` when `X` names an exception class.
@@ -178,13 +179,24 @@ fn exception_call_args<'a>(expr: Node<'a>, src: &[u8]) -> Option<Node<'a>> {
 }
 
 fn strip_wrappers(mut node: Node) -> Node {
-    while matches!(node.kind(), "parenthesized_expression" | "as_expression") {
-        match node.named_child(0) {
+    loop {
+        let inner = match node.kind() {
+            "parenthesized_expression" | "as_expression" => node.named_child(0),
+            // `e.cause!!`; a plain `!x` negates and is not the value.
+            "unary_expression"
+                if node
+                    .child_by_field_name("operator")
+                    .is_some_and(|o| o.kind() == "!!") =>
+            {
+                node.child_by_field_name("argument")
+            }
+            _ => None,
+        };
+        match inner {
             Some(inner) => node = inner,
-            None => break,
+            None => return node,
         }
     }
-    node
 }
 
 fn is_name(node: Node, src: &[u8], names: &[&str]) -> bool {
@@ -212,6 +224,18 @@ fn carries(value: Node, src: &[u8], names: &[&str]) -> bool {
             .named_children(&mut cursor)
             .skip(1)
             .any(|branch| carries(branch, src, names));
+    }
+    // `e.cause ?: e` yields the caught value on at least one path.
+    if value.kind() == "binary_expression"
+        && value
+            .child_by_field_name("operator")
+            .is_some_and(|o| o.kind() == "?:")
+    {
+        return ["left", "right"].iter().any(|f| {
+            value
+                .child_by_field_name(f)
+                .is_some_and(|v| carries(v, src, names))
+        });
     }
     is_name(value, src, names) || is_cause_access(value, src, names)
 }

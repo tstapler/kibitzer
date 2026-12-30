@@ -159,6 +159,22 @@ fn carries(value: Node, src: &[u8], names: &[&str]) -> bool {
         "conditional_expression" => [0, 2]
             .iter()
             .any(|&i| value.named_child(i).is_some_and(|v| carries(v, src, names))),
+        // `a or e` yields the caught value on at least one path; `a and e` only on the right.
+        "boolean_operator" => {
+            let sides: &[&str] = match value
+                .child_by_field_name("operator")
+                .and_then(|o| o.utf8_text(src).ok())
+            {
+                Some("or") => &["left", "right"],
+                Some("and") => &["right"],
+                _ => &[],
+            };
+            sides.iter().any(|f| {
+                value
+                    .child_by_field_name(f)
+                    .is_some_and(|v| carries(v, src, names))
+            })
+        }
         "parenthesized_expression"
         | "list"
         | "tuple"

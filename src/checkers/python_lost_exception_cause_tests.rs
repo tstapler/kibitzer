@@ -249,3 +249,23 @@ fn a_container_alias_of_the_caught_value_carries_the_cause() {
     let src = handler("errors = [other]\n    raise ConfigError('x', errors)");
     assert_eq!(lines(&src).len(), 1);
 }
+
+#[test]
+fn a_fallback_expression_that_can_yield_the_caught_value_chains_it() {
+    assert!(lines(&handler("raise ConfigError('m', e.__cause__ or e)")).is_empty());
+    assert!(lines(&handler("raise ConfigError('m', other or e)")).is_empty());
+    assert!(lines(&handler("raise ConfigError('m', e or other)")).is_empty());
+    assert!(lines(&handler("raise ConfigError('m', ok and e)")).is_empty());
+    assert_eq!(
+        lines(&handler("raise ConfigError('m', e and other)")).len(),
+        1,
+        "`e and other` yields `other` once `e` is truthy"
+    );
+    assert_eq!(lines(&handler("raise ConfigError('m', a or b)")).len(), 1);
+}
+
+#[test]
+fn an_alias_assigned_after_the_raise_does_not_chain() {
+    let src = "try:\n    g()\nexcept OSError as e:\n    if a:\n        raise WrapError('x', c)\n    c = e\n";
+    assert_eq!(lines(src).len(), 1);
+}

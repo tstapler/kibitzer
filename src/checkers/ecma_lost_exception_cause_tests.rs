@@ -404,3 +404,45 @@ fn a_log_that_interpolates_the_caught_value_records_it() {
     assert_eq!(ts(&t("console.error(`failed`)")).len(), 1);
     assert_eq!(ts(&t("notify(`failed ${e}`)")).len(), 1);
 }
+
+#[test]
+fn a_fallback_expression_that_can_yield_the_caught_value_chains_it() {
+    assert!(ts("try { g(); } catch (e) { throw new AppError('x', e ?? other); }").is_empty());
+    assert!(ts("try { g(); } catch (e) { throw new AppError('x', other || e); }").is_empty());
+    assert!(
+        ts("try { g(); } catch (e) { throw new AppError('x', (e as any).inner || e); }").is_empty()
+    );
+    assert!(ts("try { g(); } catch (e) { throw new AppError('x', ok && e); }").is_empty());
+    assert_eq!(
+        ts("try { g(); } catch (e) { throw new AppError('x', e && other); }").len(),
+        1,
+        "`e && other` yields `other` once `e` is truthy"
+    );
+    assert_eq!(
+        ts("try { g(); } catch (e) { throw new AppError('x', a ?? b); }").len(),
+        1
+    );
+}
+
+#[test]
+fn a_parenthesised_or_asserted_caught_value_chains_it() {
+    assert!(ts("try { g(); } catch (e) { throw new AppError('x', ((e))); }").is_empty());
+    assert!(ts("try { g(); } catch (e) { throw new AppError('x', (e)!); }").is_empty());
+}
+
+#[test]
+fn an_alias_declared_after_the_throw_does_not_chain() {
+    assert_eq!(
+        ts("try { g(); } catch (e) { if (a) { throw new WrapError('x', c); } const c = e.cause; }")
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn record_exception_on_a_span_records_the_cause() {
+    assert!(
+        ts("try { g(); } catch (e) { span.recordException(e); throw new HttpError('x'); }")
+            .is_empty()
+    );
+}
