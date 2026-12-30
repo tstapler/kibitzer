@@ -6,10 +6,10 @@
 //!
 //! Design: for every interface across the whole model with enough declared methods, scan
 //! every function/method body across every package for a syntactically-typed local
-//! (parameter, or `var`/`:=`-declared local — reusing `god_class::collect_typed_locals`)
+//! (parameter, or `var`/`:=`-declared local — reusing `LocalTypes::collect_typed_locals`)
 //! whose type resolves to that interface — same-package by bare name, or cross-package by
 //! resolving a `pkg.Type`-qualified local through that file's `ArchModel::
-//! file_import_aliases` entry (`god_class::resolve_qualified_type`) — and record which of
+//! file_import_aliases` entry (`LocalTypes::resolve_qualified_type`) — and record which of
 //! the interface's methods each such "consumer" call site actually invokes. An interface
 //! where every observed consumer uses only a small slice of its full method set is the ISP
 //! signal — no single consumer needs the whole interface.
@@ -25,10 +25,8 @@ use tree_sitter::Node;
 use crate::arch_model::{ArchModel, SymbolKind, SymbolNode};
 use crate::architecture_checks::{ArchFinding, ArchModelChecker};
 use crate::config::ArchitectureConfig;
-use crate::god_class::{
-    FileCache, collect_typed_locals, find_method_node, is_call_target, node_text,
-    resolve_qualified_type,
-};
+use crate::god_class::{FileCache, is_call_target, node_text};
+use crate::local_types::{GO, LocalTypes};
 use crate::node_kind::GoKind;
 
 /// An interface needs at least this many declared methods before a "no consumer uses all
@@ -84,7 +82,7 @@ impl ArchModelChecker for IspFatInterfaceChecker {
 }
 
 /// One interface candidate, keyed by its `SymbolNode::id` (already `"{package}::{name}"`
-/// — the same scheme `god_class::resolve_qualified_type` produces for a resolved
+/// — the same scheme `LocalTypes::resolve_qualified_type` produces for a resolved
 /// cross-package reference, so a consumer's resolved key and an interface's own id are
 /// directly comparable without a separate lookup table).
 struct InterfaceCandidate {
@@ -154,11 +152,12 @@ fn collect_interface_usage<'a>(
             let Some((source, tree)) = files.get(&sym.file) else {
                 continue;
             };
-            let Some(node) = find_method_node(tree.root_node(), sym.line, &sym.name, source) else {
+            let Some(node) = GO.find_method_node(tree.root_node(), sym.line, &sym.name, source)
+            else {
                 continue;
             };
             let mut typed_locals = HashMap::new();
-            collect_typed_locals(node, source, &mut typed_locals);
+            GO.collect_typed_locals(node, source, &mut typed_locals);
             if typed_locals.is_empty() {
                 continue;
             }
@@ -217,10 +216,10 @@ fn build_findings(
         .collect()
 }
 
-/// Resolves `local_type` (as stored by `god_class::collect_typed_locals` — a bare name or
+/// Resolves `local_type` (as stored by `LocalTypes::collect_typed_locals` — a bare name or
 /// a `pkg.Name` qualified one) to the `SymbolNode::id`-shaped key an interface candidate
 /// is registered under: `"{consumer_pkg}::{local_type}"` for a bare name (the local's
-/// declaring package is its own, same-package interface), or `god_class::
+/// declaring package is its own, same-package interface), or `LocalTypes::
 /// resolve_qualified_type`'s cross-package resolution for a qualified one.
 fn resolve_interface_key(
     local_type: &str,
@@ -228,7 +227,7 @@ fn resolve_interface_key(
     file_aliases: Option<&HashMap<String, String>>,
 ) -> Option<String> {
     if local_type.contains('.') {
-        resolve_qualified_type(local_type, file_aliases)
+        GO.resolve_qualified_type(local_type, file_aliases)
     } else {
         Some(format!("{consumer_pkg}::{local_type}"))
     }
