@@ -1143,7 +1143,7 @@ fn core_checks() -> Vec<Check> {
 /// Language-agnostic type-hierarchy architecture checks (docs/hierarchy-cleanup-checks.md).
 /// Python is excluded until its hierarchy checks have measured evidence (T3.6h): its class
 /// edges feed the model, but no default finding may be anchored in a `.py` file.
-fn hierarchy_checks() -> Vec<Check> {
+pub(crate) fn hierarchy_checks() -> Vec<Check> {
     [
         "remove-subclass",
         "extract-superclass",

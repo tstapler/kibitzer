@@ -3980,7 +3980,7 @@ mod tests {
     }
 
     #[test]
-    fn type_relation_supports_returns_true_for_supported_languages_false_for_python() {
+    fn type_relation_supports_returns_true_for_every_listed_language() {
         for language in [
             Language::Go,
             Language::TypeScript,

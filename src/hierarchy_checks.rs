@@ -496,16 +496,10 @@ mod tests {
             ("proto.py", PY_PROTO),
         ]);
         let mut without = with.clone();
-        without.type_edges.retain(|e| {
-            !["::Child", "::Sibling", "::Twin", "::Leaf", "::Db"]
-                .iter()
-                .any(|n| e.from.contains(n))
-        });
+        // Every file in this model is Python, so dropping all edges drops all Python edges.
+        without.type_edges.clear();
         assert!(with.type_edges.iter().any(|e| e.resolved), "precondition");
-        assert!(
-            without.type_edges.len() < with.type_edges.len(),
-            "precondition"
-        );
+        assert!(!with.type_edges.is_empty(), "precondition");
 
         let diff = |scoped: bool| -> Vec<String> {
             audited_findings(&with, scoped)
@@ -526,6 +520,30 @@ mod tests {
             Vec::<String>::new(),
             "a consumer reports on Python by default"
         );
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn default_hierarchy_checks_should_ExcludePython_When_EachCheckIsRegistered() {
+        let hierarchy = crate::config::hierarchy_checks();
+        assert_eq!(
+            hierarchy.len(),
+            8,
+            "update this count with a new hierarchy check"
+        );
+        let defaults = crate::config::default_checks();
+        for check in &hierarchy {
+            let registered = defaults
+                .iter()
+                .find(|c| c.name == check.name)
+                .unwrap_or_else(|| panic!("{} missing from default_checks()", check.name));
+            assert!(
+                registered.scope.iter().any(|s| s == "!**/*.py"),
+                "{} must exclude Python by default, scope: {:?}",
+                check.name,
+                registered.scope
+            );
+        }
     }
 
     #[test]
