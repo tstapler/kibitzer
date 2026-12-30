@@ -22,8 +22,17 @@ pub(crate) struct Stamp {
 }
 
 impl Stamp {
-    pub(crate) fn is_racy(&self) -> bool {
-        SystemTime::now()
+    /// Matches no file on disk.
+    pub(crate) const NONE: Self = Self {
+        modified: SystemTime::UNIX_EPOCH,
+        len: 0,
+        changed: (0, 0, 0),
+    };
+
+    /// Whether a later write could leave this stamp unchanged, given it was read no earlier
+    /// than `observed`.
+    pub(crate) fn is_racy(&self, observed: SystemTime) -> bool {
+        observed
             .duration_since(self.modified)
             .map_or(true, |age| age < RACY_WINDOW)
     }
@@ -53,6 +62,7 @@ pub(crate) struct FenceState {
     index: Option<Stamp>,
     reference: Option<Stamp>,
     packed: Option<Stamp>,
+    exclude: Option<Stamp>,
 }
 
 impl GitFence {
@@ -79,17 +89,32 @@ impl GitFence {
             index: stamp_of(&self.git_dir.join("index")),
             reference,
             packed: stamp_of(&self.common_dir.join("packed-refs")),
+            exclude: stamp_of(&self.common_dir.join("info/exclude")),
             head,
         })
     }
 }
 
-/// Stamps of every directory holding a walked file, and their ancestors up to the root.
+/// Stamps of every directory holding a walked file, their ancestors up to the root, and each
+/// one's ignore file. A `core.excludesFile` edit waits for the next walk.
 #[derive(Debug, Default)]
-pub(crate) struct DirStamps(BTreeMap<PathBuf, Option<Stamp>>);
+pub(crate) struct DirStamps(BTreeMap<PathBuf, Seen>);
+
+#[derive(Debug, PartialEq, Eq)]
+enum Seen {
+    Missing,
+    At(Stamp),
+    Racy,
+}
+
+fn seen(path: &Path) -> Seen {
+    stamp_of(path).map_or(Seen::Missing, Seen::At)
+}
 
 impl DirStamps {
-    pub(crate) fn take(repo_root: &Path, files: &[PathBuf]) -> Self {
+    /// `walk_began` bounds how old a stamp must be to be trusted: a write during the walk
+    /// may be missing from its file list.
+    pub(crate) fn take(repo_root: &Path, files: &[PathBuf], walk_began: SystemTime) -> Self {
         let mut dirs: BTreeSet<&Path> = BTreeSet::from([repo_root]);
         for file in files {
             for dir in file.ancestors().skip(1) {
@@ -98,18 +123,24 @@ impl DirStamps {
                 }
             }
         }
-        let stamp = |d: &Path| stamp_of(d).filter(|s| !s.is_racy());
+        let paths = dirs
+            .into_iter()
+            .flat_map(|d| [d.to_path_buf(), d.join(".gitignore")]);
         Self(
-            dirs.into_iter()
-                .map(|d| (d.to_path_buf(), stamp(d)))
+            paths
+                .map(|path| {
+                    let now = match seen(&path) {
+                        Seen::At(s) if s.is_racy(walk_began) => Seen::Racy,
+                        other => other,
+                    };
+                    (path, now)
+                })
                 .collect(),
         )
     }
 
-    /// A directory stamped too soon after a write to trust counts as changed.
+    /// An entry stamped too soon after a write to trust counts as changed.
     pub(crate) fn unchanged(&self) -> bool {
-        self.0
-            .iter()
-            .all(|(dir, stamp)| stamp.is_some() && stamp_of(dir) == *stamp)
+        self.0.iter().all(|(path, then)| seen(path) == *then)
     }
 }

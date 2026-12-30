@@ -608,3 +608,37 @@ fn a_second_writer_should_never_leave_a_stale_target_or_a_stale_unique_edge() {
     let files = model.packages.values().flat_map(|p| &p.files);
     assert!(files.into_iter().all(|f| !f.ends_with("a/a.go")));
 }
+
+#[test]
+fn an_ignore_file_edit_should_force_a_walk() {
+    let repo = Repo::new();
+    repo.write(".gitignore", "x\n");
+    let mut tree = settled(&repo);
+    repo.write(".gitignore", "a/a.go\n");
+    assert!(revalidated(&repo, &mut tree).walked);
+}
+
+#[test]
+fn an_interval_longer_than_the_bound_should_walk_at_the_bound() {
+    let config = ResidentConfig {
+        sweep_min_interval_ms: 60_000,
+        staleness_bound_ms: 15_000,
+        ..on()
+    };
+    let limits = Limits::from_config(&config);
+    assert_eq!(limits.cadence.min_interval, limits.staleness_bound);
+}
+
+#[test]
+fn a_repo_that_got_no_slot_should_not_be_prewarmed_again_at_once() {
+    let repo = Repo::new();
+    let registry = repo.registry();
+    let busy = ResidentConfig {
+        warmup_concurrency: 0,
+        ..on()
+    };
+    let file = repo.root.join("a/a.go");
+    registry.prewarm(&repo.root, &file, &busy);
+    registry.prewarm(&repo.root, &file, &on());
+    assert!(registry.report().slots.is_empty());
+}

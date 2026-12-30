@@ -117,7 +117,10 @@ impl Limits {
             shadow_updates: config.oracle_shadow_updates,
             bulk_fraction: config.sweep_bulk_fraction,
             cadence: Cadence {
-                min_interval: Duration::from_millis(config.sweep_min_interval_ms),
+                // Walking beats refusing an answer as stale.
+                min_interval: Duration::from_millis(
+                    config.sweep_min_interval_ms.min(config.staleness_bound_ms),
+                ),
                 cheap_walk: CHEAP_WALK,
             },
             staleness_bound: Duration::from_millis(config.staleness_bound_ms),
@@ -133,6 +136,8 @@ const BULK_MIN_FILES: usize = 50;
 /// Above this many changed files, reassembling once is cheaper than patching one by one.
 const PATCH_LIMIT: usize = 16;
 const MAX_SLOTS: usize = 8;
+/// A repo that got no slot is not walked again by a hook for this long.
+const PREWARM_BACKOFF: Duration = Duration::from_secs(60);
 /// The most a repo's own config can ask for.
 const MAX_BUDGET_MB: usize = 8192;
 const BREAKER_LIMIT: usize = 3;
@@ -152,11 +157,12 @@ struct Tracked {
     racy: bool,
 }
 
-fn tracked(stamp: Stamp, bytes: Option<&[u8]>) -> Tracked {
+/// `observed`: a time no later than when `stamp` was read.
+fn tracked(stamp: Stamp, bytes: Option<&[u8]>, observed: SystemTime) -> Tracked {
     Tracked {
         stamp,
         hash: bytes.map(content_hash),
-        racy: stamp.is_racy(),
+        racy: stamp.is_racy(observed),
     }
 }
 
@@ -256,11 +262,11 @@ struct Walked {
 
 /// Walks the repo and records what would show that the file list has since moved.
 fn take_walk(repo_root: &Path, fence: Option<&GitFence>) -> Result<(Vec<PathBuf>, Walked)> {
-    let at = Instant::now();
+    let (at, began) = (Instant::now(), SystemTime::now());
     // Read before the walk, so a change during it is seen next time.
     let fence = fence.and_then(GitFence::state);
     let files = walk(repo_root)?;
-    let dirs = DirStamps::take(repo_root, &files);
+    let dirs = DirStamps::take(repo_root, &files, began);
     let walked = Walked {
         at,
         took: at.elapsed(),
@@ -288,6 +294,7 @@ impl Worktree {
         let fence = GitFence::resolve(repo_root);
         let (files, walked) = take_walk(repo_root, fence.as_ref())?;
         // Stamped before reading, so a write during the read is seen by the next sweep.
+        let observed = SystemTime::now();
         let pre: HashMap<&PathBuf, Stamp> = files
             .iter()
             .filter_map(|f| Some((f, stamp_of(f)?)))
@@ -302,7 +309,19 @@ impl Worktree {
         // Every walked file is tracked, readable or not, so a sweep sees no false "new" file.
         let stamps = files
             .iter()
-            .filter_map(|f| Some((f.clone(), tracked(*pre.get(f)?, contents.get(f).copied()))))
+            .filter_map(|f| {
+                let bytes = contents.get(f).copied();
+                let entry = match pre.get(f) {
+                    Some(stamp) => tracked(*stamp, bytes, observed),
+                    // Read but never stamped (replaced mid-build): the next sweep checks it.
+                    None => Tracked {
+                        stamp: Stamp::NONE,
+                        hash: Some(content_hash(bytes?)),
+                        racy: true,
+                    },
+                };
+                Some((f.clone(), entry))
+            })
             .collect();
         let state = ModelState::load(repo_root, &read.readable, &read.unreadable_js)
             .map_err(|reason| anyhow::anyhow!("{reason:?}"))?;
@@ -373,6 +392,7 @@ impl Worktree {
         if manifest_stamps(&self.repo_root, files) != self.manifests {
             return Err(SweepError::Rebuild(RebuildReason::ManifestChanged));
         }
+        let observed = SystemTime::now();
         let mut present: HashSet<&PathBuf> = HashSet::with_capacity(files.len());
         let mut suspects = Vec::new();
         for file in files {
@@ -410,13 +430,18 @@ impl Worktree {
             swept.changed += 1;
         }
         for (path, stamp) in suspects {
-            swept.changed += usize::from(self.refresh(&path, stamp)?);
+            swept.changed += usize::from(self.refresh(&path, stamp, observed)?);
         }
         Ok(swept)
     }
 
     /// Re-reads one suspect file; `true` when its content changed the state.
-    fn refresh(&mut self, path: &Path, stamp: Stamp) -> Result<bool, SweepError> {
+    fn refresh(
+        &mut self,
+        path: &Path,
+        stamp: Stamp,
+        observed: SystemTime,
+    ) -> Result<bool, SweepError> {
         let read = read_files(std::slice::from_ref(&path.to_path_buf()))
             .map_err(|e| SweepError::Io(format!("{e:#}")))?;
         let (change, bytes) = match read.readable.into_iter().next() {
@@ -426,7 +451,7 @@ impl Worktree {
             }
             None => (FileChange::Unreadable, None),
         };
-        let next = tracked(stamp, bytes.as_deref());
+        let next = tracked(stamp, bytes.as_deref(), observed);
         let same = self.stamps.get(path).is_some_and(|t| t.hash == next.hash);
         self.stamps.insert(path.to_path_buf(), next);
         if same {
@@ -474,6 +499,8 @@ struct Inner {
     /// The budget each repo's model did not fit.
     over_budget: HashMap<PathBuf, usize>,
     strikes: HashMap<PathBuf, VecDeque<Instant>>,
+    /// When each repo without a slot was last pre-warmed.
+    prewarmed: HashMap<PathBuf, Instant>,
 }
 
 /// Counters the daemon reports to `kibitzer status`.
@@ -677,6 +704,7 @@ impl ArchRegistry {
         {
             let inner = lock(&self.inner);
             if let Some(slot) = inner.slots.get(repo_root) {
+                *lock(&slot.last_used) = Instant::now();
                 return Ok(Arc::clone(slot));
             }
             let rejected = inner.over_budget.get(repo_root);
@@ -733,6 +761,8 @@ impl ArchRegistry {
             inner
                 .slots
                 .insert(repo_root.to_path_buf(), Arc::clone(&slot));
+            // Counted under the lock, so two callers cannot both pass the cap.
+            self.warming.fetch_add(1, Ordering::SeqCst);
             slot
         };
         self.start_warmup(repo_root, slot);
@@ -755,12 +785,25 @@ impl ArchRegistry {
         {
             return;
         }
+        {
+            let mut inner = lock(&self.inner);
+            if let Some(slot) = inner.slots.get(repo_root) {
+                *lock(&slot.last_used) = Instant::now();
+                return;
+            }
+            // Marked before the walk, so a burst of edits starts only one.
+            let now = Instant::now();
+            let recent = inner.prewarmed.get(repo_root);
+            if recent.is_some_and(|at| now.duration_since(*at) < PREWARM_BACKOFF) {
+                return;
+            }
+            inner.prewarmed.insert(repo_root.to_path_buf(), now);
+        }
         self.start_janitor();
         let _ = self.slot_or_warm::<()>(repo_root, Limits::from_config(config));
     }
 
     fn start_warmup(self: &Arc<Self>, repo_root: &Path, slot: Arc<Slot>) {
-        self.warming.fetch_add(1, Ordering::SeqCst);
         let registry = Arc::clone(self);
         let root = repo_root.to_path_buf();
         let spawned = std::thread::Builder::new()
@@ -985,10 +1028,11 @@ pub(crate) enum ArchReply {
 pub(crate) fn prewarm_after_edit(registry: &Arc<ArchRegistry>, file: &Path) {
     let registry = Arc::clone(registry);
     let file = file.to_path_buf();
-    std::thread::spawn(move || {
-        // Keyed the way the MCP queries resolve a root: the config's, else the worktree's.
+    // A failed spawn only loses the pre-warm; the first query still warms.
+    let _ = std::thread::Builder::new().spawn(move || {
+        // Opting in takes a config file; its root is the one the MCP queries resolve.
         let Some(dir) = file.parent() else { return };
-        let Ok((config, repo_root)) = crate::config::find_effective_config(dir) else {
+        let Ok(Some((config, repo_root))) = crate::config::find_config(dir) else {
             return;
         };
         registry.prewarm(&repo_root, &file, &config.architecture.resident);
