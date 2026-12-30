@@ -1,0 +1,5 @@
+# T2.2a-c: four new opt-in error-context checkers; no existing check changes
+typescript-error-context  # new opt-in name
+javascript-error-context  # new opt-in name
+python-error-context  # new opt-in name
+kotlin-error-context  # new opt-in name

@@ -611,6 +611,10 @@ that still needs the owner's approval.
 | `javascript-ignored-error` | Not applicable for Rust | (reason: Applies to JavaScript files only; Rust files use `rust-ignored-error`.) | n/a |
 | `python-ignored-error` | Not applicable for Rust | (reason: Applies to Python files only; Rust files use `rust-ignored-error`.) | n/a |
 | `kotlin-ignored-error` | Not applicable for Rust | (reason: Applies to Kotlin files only; Rust files use `rust-ignored-error`.) | n/a |
+| `typescript-error-context` | Not applicable for Rust | (reason: Applies to TypeScript files only; Rust files use `rust-error-context`.) | n/a |
+| `javascript-error-context` | Not applicable for Rust | (reason: Applies to JavaScript files only; Rust files use `rust-error-context`.) | n/a |
+| `python-error-context` | Not applicable for Rust | (reason: Applies to Python files only; Rust files use `rust-error-context`.) | n/a |
+| `kotlin-error-context` | Not applicable for Rust | (reason: Applies to Kotlin files only; Rust files use `rust-error-context`.) | n/a |
 | `java-error-context` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `java-swallowed-interrupt` | Not applicable for Rust | (reason: Rust has no checked thread interruption, so there is no swallowed interrupt to flag.) | n/a |
 | `java-lost-exception-cause` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
