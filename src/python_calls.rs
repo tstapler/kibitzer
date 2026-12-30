@@ -1,15 +1,8 @@
-//! Python call edges for the architecture model (T3.3c).
-//!
-//! The name-only resolver in `arch_model::resolve_call_edges` scored 80% on the spike sample
-//! and resolved external names to unrelated repo symbols, so Python calls are resolved by the
-//! type or module the call site names (resolver B,
-//! `project_plans/non-rust-parity-extraction/implementation/spikes/call-edges.md`):
-//! a bare `f()` (same-file function, or `from m import f`), `mod.f()` (imported repo module),
-//! `self.m()`/`cls.m()` (enclosing class, then its bases) and `Type.m()` (class in this file or
-//! the module it was imported from). Anything else, ambiguity included, stays unresolved.
-//! `obj.m()` on a local variable needs type inference and is out of scope.
-//! Known limit: ids are `<dir>::name` as for every language, so same-named functions in sibling
-//! files share an id, and a `def` nested in a method is indexed like a module-level one.
+//! Python call edges for the architecture model (T3.3c): resolver B of
+//! `project_plans/non-rust-parity-extraction/implementation/spikes/call-edges.md`. A call
+//! resolves only through the type or module it names (`f()`, `mod.f()`, `self.m()`, `Type.m()`);
+//! anything else, ambiguity included, stays unresolved. Ids are `<dir>::name`, so same-named
+//! functions in sibling files share an id, and a `def` nested in a method is indexed like a module one.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -233,6 +226,7 @@ fn innermost_local(
     name: &str,
     scopes: &RefCell<HashMap<usize, FunctionScope>>,
 ) -> Local {
+    let mut child = call;
     let mut cur = call.parent();
     while let Some(n) = cur {
         if n.kind() == "lambda" || is_comprehension(n.kind()) {
@@ -242,7 +236,9 @@ fn innermost_local(
                 return Local::Rebound;
             }
         }
-        if n.kind() == "function_definition" {
+        // A default or annotation runs in the enclosing scope, not the function's own.
+        let in_body = n.child_by_field_name("body") == Some(child);
+        if n.kind() == "function_definition" && in_body {
             let mut scopes = scopes.borrow_mut();
             let scope = scopes
                 .entry(n.id())
@@ -254,6 +250,7 @@ fn innermost_local(
                 return Local::Import(b.clone());
             }
         }
+        child = n;
         cur = n.parent();
     }
     Local::None
@@ -298,6 +295,11 @@ fn collect_params(params: Option<Node>, source: &str, out: &mut HashSet<String>)
 fn function_scope(function: Node, source: &str) -> FunctionScope {
     let mut out = HashSet::new();
     collect_params(function.child_by_field_name("parameters"), source, &mut out);
+    collect_params(
+        function.child_by_field_name("type_parameters"),
+        source,
+        &mut out,
+    );
     let mut imports = HashMap::new();
     if let Some(body) = function.child_by_field_name("body") {
         collect_bound(body, source, &mut out);
@@ -330,6 +332,14 @@ fn collect_bound(node: Node, source: &str, out: &mut HashSet<String>) {
             collect_target(node.child_by_field_name("left"), source, out);
         }
         "named_expression" => collect_target(node.child_by_field_name("name"), source, out),
+        "case_clause" => {
+            let mut cursor = node.walk();
+            for pattern in node.named_children(&mut cursor) {
+                if pattern.kind() == "case_pattern" {
+                    collect_capture(pattern, source, out);
+                }
+            }
+        }
         "as_pattern" => {
             let mut cursor = node.walk();
             for alias in node.children_by_field_name("alias", &mut cursor) {
@@ -341,6 +351,35 @@ fn collect_bound(node: Node, source: &str, out: &mut HashSet<String>) {
     let mut cursor = node.walk();
     for child in node.children(&mut cursor) {
         collect_bound(child, source, out);
+    }
+}
+
+/// Names a `case` pattern captures: bare names, `as` aliases and `*rest`/`**rest`. A class
+/// pattern's own class name and a dotted value pattern bind nothing.
+fn collect_capture(node: Node, source: &str, out: &mut HashSet<String>) {
+    let mut cursor = node.walk();
+    let children: Vec<Node> = node.named_children(&mut cursor).collect();
+    match node.kind() {
+        "dotted_name" if children.len() == 1 => {
+            out.insert(text(children[0], source).to_string());
+            return;
+        }
+        "splat_pattern" => {
+            if let Some(id) = first_identifier(node) {
+                out.insert(text(id, source).to_string());
+            }
+            return;
+        }
+        "as_pattern" => {
+            if let Some(alias) = children.last().filter(|c| c.kind() == "identifier") {
+                out.insert(text(*alias, source).to_string());
+            }
+        }
+        _ => {}
+    }
+    let skip = usize::from(node.kind() == "class_pattern");
+    for child in children.into_iter().skip(skip) {
+        collect_capture(child, source, out);
     }
 }
 
@@ -356,6 +395,8 @@ fn collect_target(target: Option<Node>, source: &str, out: &mut HashSet<String>)
         | "list_pattern"
         | "list_splat_pattern"
         | "parenthesized_expression"
+        | "tuple"
+        | "list"
         | "as_pattern_target" => {
             let mut cursor = target.walk();
             for c in target.named_children(&mut cursor) {
@@ -416,7 +457,8 @@ pub(crate) struct PythonResolver<'a> {
     class_by_id: HashMap<&'a str, &'a SymbolNode>,
     /// Files defining a class of each name, for following a package's re-export.
     class_files: HashMap<&'a str, Vec<&'a Path>>,
-    bases: HashMap<&'a str, Vec<Option<&'a str>>>,
+    /// Keyed by file as well as id: same-named classes in sibling files share an id.
+    bases: HashMap<(&'a Path, &'a str), Vec<Option<&'a str>>>,
     module_cache: RefCell<ModuleCache<'a>>,
 }
 
@@ -467,10 +509,10 @@ impl<'a> PythonResolver<'a> {
         for (file, name) in classes.keys() {
             class_files.entry(name).or_default().push(file);
         }
-        let mut bases: HashMap<&str, Vec<Option<&str>>> = HashMap::new();
-        for edge in type_edges.iter().filter(|e| is_py(&e.file)) {
+        let mut bases: HashMap<(&Path, &str), Vec<Option<&str>>> = HashMap::new();
+        for edge in type_edges {
             bases
-                .entry(edge.from.as_str())
+                .entry((edge.file.as_path(), edge.from.as_str()))
                 .or_default()
                 .push(edge.resolved.then_some(edge.to.as_str()));
         }
@@ -616,7 +658,8 @@ impl<'a> PythonResolver<'a> {
         }
         seen.push(class.id.clone());
         let mut inherited: Option<&'a str> = None;
-        for base in self.bases.get(class.id.as_str()).into_iter().flatten() {
+        let key = (class.file.as_path(), class.id.as_str());
+        for base in self.bases.get(&key).into_iter().flatten() {
             let Some(base) = base.and_then(|id| self.class_by_id.get(id)) else {
                 return Probe::Unknown;
             };
@@ -1646,5 +1689,187 @@ class L(H, J):
         assert!(edge.resolved);
         assert_eq!(edge.source, crate::arch_model::EdgeSource::Heuristic);
         assert!(!edge.external);
+    }
+
+    #[test]
+    fn call_edges_should_UseOwnBases_When_SiblingClassesShareAnIdAndAName() {
+        let handle = |base: &str| {
+            format!(
+                "from .base import {base}\n\nclass Command({base}):\n    def handle(self):\n        self.run()\n"
+            )
+        };
+        let repo = TempRepo::new(
+            "python-calls-shared-id-bases",
+            &[
+                ("cmds/__init__.py", ""),
+                (
+                    "cmds/base.py",
+                    "class BaseA:\n    def run(self):\n        return 1\n\nclass BaseB:\n    def run(self):\n        return 2\n",
+                ),
+                ("cmds/a.py", &handle("BaseA")),
+                ("cmds/b.py", &handle("BaseB")),
+            ],
+        );
+        let m = model_of(&repo);
+        let on = |file: &str| {
+            let e = m
+                .call_edges
+                .iter()
+                .find(|e| e.file.ends_with(file) && e.line == 5)
+                .expect("edge");
+            (e.to.clone(), e.resolved)
+        };
+        let (a, b) = (on("a.py"), on("b.py"));
+        assert_eq!(a, (ids(&m, "base.py", "BaseA.run"), true));
+        assert_eq!(b, (ids(&m, "base.py", "BaseB.run"), true));
+    }
+
+    #[test]
+    fn call_edges_should_StayResolved_When_GoCallerSitsNextToAPythonCallSite() {
+        let repo = TempRepo::new(
+            "python-calls-go-neighbour",
+            &[
+                (
+                    "a.go",
+                    "package a\n\nfunc Run() int {\n\treturn helper()\n}\n\nfunc helper() int { return 1 }\n",
+                ),
+                ("b.py", "def f():\n    return g()\n"),
+            ],
+        );
+        let m = model_of(&repo);
+        let (to, resolved) = target(&m, "::Run", 4);
+        assert!(resolved, "Go call lost its edge: {to}");
+        assert!(to.ends_with("::helper"), "{to}");
+    }
+
+    #[test]
+    fn call_edges_should_StayUnresolved_When_AnyOtherBindingFormRebindsTheName() {
+        let src = "\
+import json
+
+def with_tuple():
+    with open('f') as (a, json):
+        json.dumps(1)
+
+def with_list():
+    with open('f') as [a, json]:
+        json.dumps(2)
+
+def match_capture(x):
+    match x:
+        case json:
+            json.dumps(3)
+
+def match_as(x):
+    match x:
+        case [1, 2] as json:
+            json.dumps(4)
+
+def match_seq(x):
+    match x:
+        case [a, json]:
+            json.dumps(5)
+
+def match_class_kw(x):
+    match x:
+        case P(k=json):
+            json.dumps(6)
+
+def match_rest(x):
+    match x:
+        case [1, *json]:
+            json.dumps(7)
+
+def match_map_rest(x):
+    match x:
+        case {**json}:
+            json.dumps(8)
+
+def type_param[json](x):
+    json.dumps(9)
+
+def match_value(x):
+    match x:
+        case json.FOO:
+            json.dumps(10)
+
+def match_class_name(x):
+    match x:
+        case json():
+            json.dumps(11)
+
+def for_tuple_paren():
+    for (json) in []:
+        json.dumps(12)
+
+def for_list():
+    for [a, json] in []:
+        json.dumps(13)
+
+def with_paren():
+    with open('f') as (json):
+        json.dumps(14)
+";
+        let repo = TempRepo::new(
+            "python-calls-shadow-forms",
+            &[
+                ("json.py", "def dumps(x):\n    return x\n"),
+                ("app.py", src),
+            ],
+        );
+        let m = model_of(&repo);
+        let call = |n: usize| {
+            let needle = format!("json.dumps({n})");
+            let line = src.lines().position(|l| l.contains(&needle)).expect("call") + 1;
+            let edge = m
+                .call_edges
+                .iter()
+                .find(|e| e.file.ends_with("app.py") && e.line == line)
+                .expect("edge");
+            edge.resolved
+        };
+        // 10 and 11 only read `json` (a dotted value pattern, a class pattern's class).
+        for n in [1, 2, 3, 4, 5, 6, 7, 8, 9, 12, 13, 14] {
+            assert!(!call(n), "json.dumps({n}) is rebound");
+        }
+        for n in [10, 11] {
+            assert!(call(n), "json.dumps({n}) is not rebound");
+        }
+    }
+
+    #[test]
+    fn call_edges_should_ResolveDefaultArgument_When_ParameterReusesTheImportedName() {
+        let repo = TempRepo::new(
+            "python-calls-default-arg",
+            &[
+                ("util.py", "def helper():\n    return 1\n"),
+                (
+                    "app.py",
+                    "from util import helper as h\n\ndef f(h=h()):\n    return h\n",
+                ),
+            ],
+        );
+        let m = model_of(&repo);
+        resolved_to(&m, "::f", 3, "util.py", "::helper");
+    }
+
+    #[test]
+    fn call_edges_should_ResolveDirectly_When_PackageAndSubmoduleDefineTheSameClass() {
+        let class = |n: u8| format!("class Base:\n    def run(self):\n        return {n}\n");
+        let repo = TempRepo::new(
+            "python-calls-direct-class",
+            &[
+                ("p/__init__.py", &class(1)),
+                ("p/sub/x.py", &class(2)),
+                (
+                    "p/app.py",
+                    "from . import Base\n\nclass K(Base):\n    def g(self):\n        self.run()\n",
+                ),
+            ],
+        );
+        let m = model_of(&repo);
+        let (to, resolved) = target(&m, "K.g", 5);
+        assert!(resolved, "{to}");
+        assert_eq!(to, ids(&m, "p/__init__.py", "Base.run"));
     }
 }
