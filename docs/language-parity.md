@@ -22,7 +22,7 @@ Codes: `D` default on, `O` registered but off by default, `G` a port that is not
 | 10 | `test-no-assertion` | O | O | O | O | O | O |
 | 11 | `ignored-error` | D | O | O | O | O | O |
 | 12 | `error-context` | D | O | O | O | D | O |
-| 13 | `lost-exception-cause` | N | G | G | G | O | G |
+| 13 | `lost-exception-cause` | N | O | O | O | O | O |
 | 14 | `swallowed-interrupt` | N | N | N | N | O | E |
 | 15 | `file-complexity` | D | O | O | O | O | O |
 | 16 | `primitive-obsession` | D | O | N | E | O | O |
@@ -55,7 +55,7 @@ Codes: `D` default on, `O` registered but off by default, `G` a port that is not
 | 43 | `unreferenced-private-symbol` | O | O | O | G | G | G |
 | 44 | `structural` | O | O | O | O | O | O |
 
-Totals over 44 families and 264 cells: D 75, O 72, G 70, E 28, N 19.
+Totals over 44 families and 264 cells: D 75, O 76, G 66, E 28, N 19.
 
 ## Registered names
 
@@ -73,7 +73,7 @@ Totals over 44 families and 264 cells: D 75, O 72, G 70, E 28, N 19.
 | `test-no-assertion` | Go: `test-no-assertion-go`; TypeScript: `test-no-assertion-typescript`; JavaScript: `test-no-assertion-javascript`; Python: `test-no-assertion-python`; Java: `test-no-assertion-java`; Kotlin: `test-no-assertion-kotlin` |
 | `ignored-error` | Go: `go-ignored-error`; TypeScript: `typescript-ignored-error`; JavaScript: `javascript-ignored-error`; Python: `python-ignored-error`; Java: `java-ignored-error`; Kotlin: `kotlin-ignored-error` |
 | `error-context` | Go: `go-error-context`; TypeScript: `typescript-error-context`; JavaScript: `javascript-error-context`; Python: `python-error-context`; Java: `java-error-context`; Kotlin: `kotlin-error-context` |
-| `lost-exception-cause` | Java: `java-lost-exception-cause` |
+| `lost-exception-cause` | TypeScript: `typescript-lost-exception-cause`; JavaScript: `javascript-lost-exception-cause`; Python: `python-lost-exception-cause`; Java: `java-lost-exception-cause`; Kotlin: `kotlin-lost-exception-cause` |
 | `swallowed-interrupt` | Java: `java-swallowed-interrupt` |
 | `file-complexity` | Go: `file-complexity`; TypeScript: `file-complexity-typescript`; JavaScript: `file-complexity-javascript`; Python: `file-complexity-python`; Java: `file-complexity-java`; Kotlin: `file-complexity-kotlin` |
 | `primitive-obsession` | Go: `primitive-obsession`; TypeScript: `primitive-obsession-typescript`; Java: `primitive-obsession-java`; Kotlin: `primitive-obsession-kotlin` |
@@ -112,10 +112,6 @@ Totals over 44 families and 264 cells: D 75, O 72, G 70, E 28, N 19.
 |---|---|---|
 | `sentinel-return` | Go | Not applicable: Go returns an error value and has no catch block, so there is no sentinel return inside one. |
 | `lost-exception-cause` | Go | Not applicable: Go has no exception cause chain; wrapping an error is covered by `go-error-context`. |
-| `lost-exception-cause` | TypeScript | Planned: #298 |
-| `lost-exception-cause` | JavaScript | Planned: #298 |
-| `lost-exception-cause` | Python | Planned: #298 |
-| `lost-exception-cause` | Kotlin | Planned: #298 |
 | `swallowed-interrupt` | Go | Not applicable: This language has no checked thread-interrupt exception that a catch block can swallow. |
 | `swallowed-interrupt` | TypeScript | Not applicable: This language has no checked thread-interrupt exception that a catch block can swallow. |
 | `swallowed-interrupt` | JavaScript | Not applicable: This language has no checked thread-interrupt exception that a catch block can swallow. |
