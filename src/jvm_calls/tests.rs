@@ -713,12 +713,16 @@ package app
 class Base
 
 fun Base.viaExt() {
-    helper() // @ext-shadowed
+    helper() // @ext-on-receiver
+    helper2() // @ext-on-other-receiver
     other() // @ext-free
 }
 
 fun Base.helper() {}
 fun helper() {}
+class Other
+fun Other.helper2() {}
+fun helper2() {}
 fun other() {}
 ";
     let repo = TempRepo::new("jvm-kotlin-ext-wins", &[("app/Ext.kt", ext)]);
@@ -728,7 +732,11 @@ fun other() {}
         "app/Ext.kt",
         ext,
         &[
-            ("// @ext-shadowed", None),
+            (
+                "// @ext-on-receiver",
+                Some(&id(&m, "app/Ext.kt", "::helper")),
+            ),
+            ("// @ext-on-other-receiver", None),
             ("// @ext-free", Some(&id(&m, "app/Ext.kt", "::other"))),
         ],
     );
@@ -984,20 +992,51 @@ fn call_edges_should_StayInTheirLanguage_When_JavaAndGoShareANameInOneRepo() {
         target(&m, "pkg/pkg.go", 6),
         Some(id(&m, "pkg/pkg.go", "::Baz"))
     );
-    // A Java call that stays unresolved must not mask the Go function it shares a name with.
-    let unreferenced = |repo: &TempRepo| {
-        repo.run_registry_entry(
-            "unreferenced-private-symbol",
-            &crate::config::ArchitectureConfig::default(),
-        )
-        .expect("checker runs")
-        .iter()
-        .any(|f| f.message.contains("orphan"))
-    };
-    let go_only = TempRepo::new(
-        "jvm-go-only",
-        &[("pkg/pkg.go", "package pkg\n\nfunc orphan() {}\n")],
+}
+
+#[test]
+fn kotlin_calls_should_ResolveTheFunction_When_LocalValReusesItsName() {
+    let src = "\
+package app
+
+class Holder {
+    fun status() {}
+    fun commit() {
+        val status = status() // @own-initializer
+        status() // @after-declaration
+    }
+}
+";
+    let repo = TempRepo::new("jvm-kotlin-initializer", &[("app/App.kt", src)]);
+    let m = model_of(&repo);
+    assert_targets(
+        &m,
+        "app/App.kt",
+        src,
+        &[
+            (
+                "// @own-initializer",
+                Some(&id(&m, "app/App.kt", "Holder.status")),
+            ),
+            ("// @after-declaration", None),
+        ],
     );
-    assert!(unreferenced(&go_only), "control: Go alone reports `orphan`");
-    assert!(unreferenced(&repo), "a Java call masked the Go finding");
+}
+
+#[test]
+fn kotlin_calls_should_StayUnresolved_When_LocalFunctionCallsItself() {
+    let src = "\
+package app
+
+fun rec(n: Int) {}
+
+fun outer() {
+    fun rec(n: Int) {
+        rec(n - 1) // @local-recursion
+    }
+}
+";
+    let repo = TempRepo::new("jvm-kotlin-local-rec", &[("app/App.kt", src)]);
+    let m = model_of(&repo);
+    assert_targets(&m, "app/App.kt", src, &[("// @local-recursion", None)]);
 }

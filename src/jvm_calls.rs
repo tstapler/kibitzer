@@ -61,15 +61,19 @@ pub(crate) struct JvmFileFacts {
     imports: Vec<Import>,
     scopes: Vec<Scope>,
     top_funcs: HashSet<String>,
-    ext_names: HashSet<String>,
+    /// Kotlin extension functions as (receiver type, name).
+    ext_funcs: Vec<(String, String)>,
 }
 
 /// Extraction-time state: the facts plus node lookups that die with the parse tree.
 pub(crate) struct JvmFileWalk {
     facts: JvmFileFacts,
     by_node: HashMap<usize, usize>,
-    bound: RefCell<HashMap<usize, Rc<HashSet<String>>>>,
+    bound: RefCell<HashMap<usize, Rc<Bindings>>>,
 }
+
+/// Names a function binds, each with the byte offset from which it is in scope.
+type Bindings = Vec<(String, usize)>;
 
 const OBJECT_METHODS: &[&str] = &[
     "toString",
@@ -424,8 +428,8 @@ impl JvmFileWalk {
                 ) =>
             {
                 let Some(name) = name_of(node) else { return };
-                if kotlin_receiver(node, source).is_some() {
-                    self.facts.ext_names.insert(name);
+                if let Some(receiver) = kotlin_receiver(node, source) {
+                    self.facts.ext_funcs.push((receiver, name));
                 } else if let Some(scope) = cur {
                     self.facts.scopes[scope].members.insert(name);
                 } else {
@@ -469,47 +473,60 @@ impl JvmFileWalk {
         }
     }
 
-    /// Every name a function-like node binds anywhere inside it (a superset of the names in
-    /// scope at one call), excluding the node's own name so recursion is not "rebound".
-    fn bound_names(&self, func: Node, source: &str) -> Rc<HashSet<String>> {
+    /// Every name a function-like node binds, with the byte offset from which it is in scope
+    /// (a superset of the names visible at one call; the node's own name is left out so
+    /// recursion is not "rebound").
+    fn bound_names(&self, func: Node, source: &str) -> Rc<Bindings> {
         if let Some(hit) = self.bound.borrow().get(&func.id()) {
             return Rc::clone(hit);
         }
-        let mut names = HashSet::new();
+        let mut names: Vec<(String, usize)> = Vec::new();
         let mut stack: Vec<Node> = Vec::new();
         let mut cursor = func.walk();
         stack.extend(func.children(&mut cursor));
         while let Some(n) = stack.pop() {
-            let named = |field: &str| {
-                n.child_by_field_name(field)
-                    .map(|x| text(x, source).to_string())
-            };
-            let bound = match n.kind() {
-                "variable_declarator"
-                | "formal_parameter"
+            let named = |field: &str| n.child_by_field_name(field);
+            let mut bind = |id: Node, from: usize| names.push((text(id, source).to_string(), from));
+            match n.kind() {
+                "variable_declarator" => named("name")
+                    .into_iter()
+                    .for_each(|i| bind(i, n.end_byte())),
+                "formal_parameter"
                 | "catch_formal_parameter"
                 | "enhanced_for_statement"
                 | "resource"
-                | "instanceof_expression"
-                | "function_declaration" => named("name"),
-                "lambda_expression" => n
-                    .child_by_field_name("parameters")
-                    .filter(|p| p.kind() == "identifier")
-                    .map(|p| text(p, source).to_string()),
+                | "instanceof_expression" => {
+                    named("name")
+                        .into_iter()
+                        .for_each(|i| bind(i, i.end_byte()));
+                }
+                "function_declaration" => {
+                    named("name")
+                        .into_iter()
+                        .for_each(|i| bind(i, n.start_byte()));
+                }
+                "lambda_expression" => {
+                    let param = named("parameters").filter(|p| p.kind() == "identifier");
+                    param.into_iter().for_each(|i| bind(i, i.end_byte()));
+                }
                 "inferred_parameters" => {
                     let mut c = n.walk();
-                    names.extend(
-                        n.named_children(&mut c)
-                            .map(|i| text(i, source).to_string()),
-                    );
-                    None
+                    for i in n.named_children(&mut c) {
+                        bind(i, i.end_byte());
+                    }
                 }
-                "parameter" | "class_parameter" | "variable_declaration" | "catch_block" => {
-                    first_identifier(n).map(|i| text(i, source).to_string())
+                "variable_declaration" => {
+                    first_identifier(n)
+                        .into_iter()
+                        .for_each(|i| bind(i, declaration_end(n)));
                 }
-                _ => None,
-            };
-            names.extend(bound);
+                "parameter" | "class_parameter" | "catch_block" => {
+                    first_identifier(n)
+                        .into_iter()
+                        .for_each(|i| bind(i, n.end_byte()));
+                }
+                _ => {}
+            }
             let mut c = n.walk();
             stack.extend(n.children(&mut c));
         }
@@ -517,6 +534,19 @@ impl JvmFileWalk {
         self.bound.borrow_mut().insert(func.id(), Rc::clone(&names));
         names
     }
+}
+
+/// A Kotlin local `val x = ...` binds `x` only after its initializer.
+fn declaration_end(var: Node) -> usize {
+    let mut parent = var.parent();
+    while let Some(p) = parent {
+        match p.kind() {
+            "multi_variable_declaration" => parent = p.parent(),
+            "property_declaration" => return p.end_byte(),
+            _ => break,
+        }
+    }
+    var.end_byte()
 }
 
 fn java_bases(class: Node, source: &str) -> Vec<String> {
@@ -676,8 +706,11 @@ pub(crate) fn call_context(
     let keyword = head.starts_with("this") || head.starts_with("super");
     let qualified = callee.contains('.');
     let rebound = (kotlin || qualified) && !keyword && {
-        let in_function =
-            outermost_function.is_some_and(|f| walk.bound_names(f, source).contains(head));
+        let in_function = outermost_function.is_some_and(|f| {
+            let at = call.start_byte();
+            let bound = walk.bound_names(f, source);
+            bound.iter().any(|(name, from)| name == head && *from <= at)
+        });
         let mut in_field = false;
         let mut chain = scope;
         while let Some(i) = chain {
@@ -711,6 +744,8 @@ pub(crate) struct JvmResolver<'a> {
     /// Kotlin top-level functions by (declared package, name).
     funcs: HashMap<(&'a str, &'a str), Vec<&'a Path>>,
     ext_names: HashSet<&'a str>,
+    /// Extension functions by (declared package, name): their file and receiver type.
+    exts: HashMap<(&'a str, &'a str), Vec<(&'a Path, &'a str)>>,
 }
 
 impl<'a> JvmResolver<'a> {
@@ -731,6 +766,7 @@ impl<'a> JvmResolver<'a> {
         let mut tops: HashMap<(&str, &str), Vec<ClassRef>> = HashMap::new();
         let mut funcs: HashMap<(&str, &str), Vec<&Path>> = HashMap::new();
         let mut ext_names = HashSet::new();
+        let mut exts: HashMap<(&str, &str), Vec<(&Path, &str)>> = HashMap::new();
         for (file, facts) in files {
             for (i, scope) in facts.scopes.iter().enumerate() {
                 if let (None, Some(name)) = (scope.outer, &scope.name) {
@@ -745,7 +781,12 @@ impl<'a> JvmResolver<'a> {
                     .or_default()
                     .push(file.as_path());
             }
-            ext_names.extend(facts.ext_names.iter().map(String::as_str));
+            for (receiver, name) in &facts.ext_funcs {
+                ext_names.insert(name.as_str());
+                exts.entry((facts.package.as_str(), name.as_str()))
+                    .or_default()
+                    .push((file.as_path(), receiver.as_str()));
+            }
         }
         Self {
             files,
@@ -753,6 +794,7 @@ impl<'a> JvmResolver<'a> {
             tops,
             funcs,
             ext_names,
+            exts,
         }
     }
 
@@ -803,8 +845,11 @@ impl<'a> JvmResolver<'a> {
             match self.probe(class, name, &mut Vec::new()) {
                 Probe::Found(id) => return Some(id),
                 Probe::Unknown => return None,
-                Probe::Absent if self.ext_names.contains(name) => return None,
-                Probe::Absent => {}
+                Probe::Absent => match self.extension_on(cx, receiver, name) {
+                    Some(id) => return Some(id),
+                    None if self.ext_names.contains(name) => return None,
+                    None => {}
+                },
             }
         }
         let mut cur = cx.ctx.scope;
@@ -822,6 +867,17 @@ impl<'a> JvmResolver<'a> {
         } else {
             self.static_import(cx, name)
         }
+    }
+
+    /// A same-package extension function `name` declared on exactly this receiver type.
+    fn extension_on(&self, cx: &Cx<'a, '_>, receiver: &str, name: &str) -> Option<&'a str> {
+        let found = self.exts.get(&(cx.facts.package.as_str(), name))?;
+        let files = found
+            .iter()
+            .filter(|(_, r)| *r == receiver)
+            .map(|(f, _)| *f);
+        let file = nearest(cx.file, files.map(|f| (f, 0)))?.0;
+        self.symbols.get(&(file, None, name)).copied()
     }
 
     fn this_call(&self, cx: &Cx<'a, '_>, label: Option<&str>, name: &str) -> Option<&'a str> {
