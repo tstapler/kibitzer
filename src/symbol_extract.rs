@@ -2206,13 +2206,23 @@ fn walk_cross_package_writes(
         let caller_id = build_id(package_path, parent.as_deref(), &name);
 
         let mut locals = std::collections::HashMap::new();
-        crate::god_class::collect_typed_locals(node, source, &mut locals);
+        crate::local_types::LocalTypes::collect_typed_locals(
+            &crate::local_types::GO,
+            node,
+            source,
+            &mut locals,
+        );
         collect_address_of_literal_locals(node, source, &mut locals);
         let qualified: std::collections::HashMap<String, String> = locals
             .into_iter()
             .filter(|(_, ty)| ty.contains('.'))
             .filter_map(|(var, ty)| {
-                crate::god_class::resolve_qualified_type(&ty, file_aliases).map(|t| (var, t))
+                crate::local_types::LocalTypes::resolve_qualified_type(
+                    &crate::local_types::GO,
+                    &ty,
+                    file_aliases,
+                )
+                .map(|t| (var, t))
             })
             .collect();
         if !qualified.is_empty() {
@@ -2243,9 +2253,9 @@ fn collect_address_of_literal_locals(
         && GoKind::of(unary) == GoKind::UnaryExpression
         && let Some(literal) = unary.child_by_field_name("operand")
         && GoKind::of(literal) == GoKind::CompositeLiteral
-        && let Some(ty) = literal
-            .child_by_field_name("type")
-            .and_then(|t| crate::god_class::simple_type_name(t, source))
+        && let Some(ty) = literal.child_by_field_name("type").and_then(|t| {
+            crate::local_types::LocalTypes::simple_type_name(&crate::local_types::GO, t, source)
+        })
     {
         out.insert(node_text(name, source).to_string(), ty);
     }
