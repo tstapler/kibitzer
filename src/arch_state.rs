@@ -154,18 +154,6 @@ impl ModelState {
         }
     }
 
-    /// A fresh assemble of the current facts, the patch's reference in tests.
-    #[cfg(test)]
-    pub(crate) fn assembled_from_scratch(&self, include_private: bool) -> ArchModel {
-        let mut copy = Self {
-            repo_root: self.repo_root.clone(),
-            files: self.files.clone(),
-            models: [None, None],
-            last_patch: PatchStats::default(),
-        };
-        (*copy.model(include_private)).clone()
-    }
-
     /// Drops the assembled models; the next query assembles from the facts. Cheaper than
     /// patching file by file when many changed at once.
     pub(crate) fn invalidate(&mut self) {

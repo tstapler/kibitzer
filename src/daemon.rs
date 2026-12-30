@@ -1285,6 +1285,39 @@ mod stale_daemon_tests {
     }
 
     #[test]
+    fn a_hook_run_should_PrewarmTheSlot_When_TheRepoOptedIn() {
+        let dir = temp_dir("arch-prewarm");
+        let root = dir.canonicalize().unwrap();
+        let mut git = crate::git_cmd::git_command(&root);
+        assert!(git.args(["init", "-q"]).output().unwrap().status.success());
+        std::fs::create_dir_all(root.join(".kibitzer")).unwrap();
+        std::fs::write(
+            root.join(".kibitzer/inspect.json"),
+            r#"{"checks": [], "architecture": {"incremental": true}}"#,
+        )
+        .unwrap();
+        std::fs::write(root.join("a.py"), "def a():\n    pass\n").unwrap();
+        let (client, served) = UnixStream::pair().unwrap();
+        let registry = Arc::default();
+        let request = Request::RunChecks {
+            cwd: root.clone(),
+            file_path: root.join("a.py"),
+            trigger: "edit".to_string(),
+            changed_lines: None,
+            unlocated_deletion: false,
+        };
+        writeln!(&client, "{}", serde_json::to_string(&request).unwrap()).unwrap();
+        client.shutdown(std::net::Shutdown::Write).unwrap();
+        let cache = Arc::new(Mutex::new(Cache::default()));
+        handle_conn(served, &cache, &root.join("cache.json"), &registry).unwrap();
+        let give_up = std::time::Instant::now() + Duration::from_secs(20);
+        while registry.report().slots.is_empty() {
+            assert!(std::time::Instant::now() < give_up, "no slot");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
     fn a_newer_daemon_should_NotBeRetired() {
         let mut pong = Response::new(true);
         assert_eq!(age(&pong), std::cmp::Ordering::Equal);

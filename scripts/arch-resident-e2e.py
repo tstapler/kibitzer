@@ -204,7 +204,8 @@ def main():
                                  text=True).stdout)
             return
 
-        times = {"resident": [], "batch cached": [], "batch after edit": [],
+        # The batch server caches one model per prune, so most rounds after an edit rebuild.
+        times = {"resident": [], "batch": [], "batch after edit": [],
                  "resident after edit": [], "fallback": []}
         compared = 0
         for round_no in range(rounds + 1):
@@ -233,7 +234,7 @@ def main():
                 else:
                     times["fallback"].append(resident_ms)
                     print(f"fallback round {round_no} {tool}: {reason}")
-                times["batch after edit" if after else "batch cached"].append(batch_ms)
+                times["batch after edit" if after else "batch"].append(batch_ms)
 
         print(f"compared {compared} answers, {failures} differ")
         for name, values in times.items():
@@ -252,7 +253,10 @@ def main():
         for pid in daemon_pids(runtime):
             os.kill(pid, signal.SIGKILL)
         shutil.rmtree(work, ignore_errors=True)
-    sys.exit(1 if failures else 0)
+    # Fallback answers are batch output, so they would compare equal whatever the model holds.
+    if times["fallback"]:
+        print(f"{len(times['fallback'])} answers after warm-up were not resident")
+    sys.exit(1 if failures or times["fallback"] else 0)
 
 
 if __name__ == "__main__":

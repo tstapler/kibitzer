@@ -5,12 +5,15 @@ use std::path::PathBuf;
 
 use super::*;
 use crate::arch_assemble::{path_ordered, read_files};
-use crate::arch_state::{FileChange, ModelState};
+use crate::arch_model::build_model_from_files;
+use crate::arch_state::{ApplyOutcome, FileChange, ModelState};
 use crate::test_dir::TestDir;
 
 struct Tree {
     _dir: TestDir,
     root: PathBuf,
+    /// The files on disk, for a full build that owes nothing to the state under test.
+    paths: BTreeSet<PathBuf>,
     state: ModelState,
 }
 
@@ -32,6 +35,7 @@ impl Tree {
         Self {
             _dir: dir,
             root,
+            paths: paths.into_iter().collect(),
             state,
         }
     }
@@ -43,18 +47,27 @@ impl Tree {
             Some(content) => {
                 std::fs::create_dir_all(path.parent().unwrap()).unwrap();
                 std::fs::write(&path, content).unwrap();
+                self.paths.insert(path.clone());
                 FileChange::Upserted(content.to_string())
             }
             None => {
                 std::fs::remove_file(&path).unwrap();
+                self.paths.remove(&path);
                 FileChange::Deleted
             }
         };
-        self.state.apply_file_change(&path, change);
+        let outcome = self.state.apply_file_change(&path, change);
+        assert!(
+            matches!(outcome, ApplyOutcome::Applied { .. }),
+            "{outcome:?}"
+        );
         let stats = self.state.last_patch.clone();
+        let files: Vec<PathBuf> = self.paths.iter().cloned().collect();
+        let files = path_ordered(&self.root, &files);
         for include_private in [false, true] {
             let got = self.state.model(include_private);
-            let want = self.state.assembled_from_scratch(include_private);
+            let prune = PruneConfig { include_private };
+            let want = build_model_from_files(&self.root, &files, &prune).unwrap();
             assert_eq!(*got, want, "{rel}, include_private {include_private}");
         }
         stats

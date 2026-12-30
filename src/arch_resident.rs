@@ -134,7 +134,7 @@ const EST_BYTES_PER_SOURCE_BYTE: usize = 40;
 /// Below this many changed files a sweep always applies them one by one.
 const BULK_MIN_FILES: usize = 50;
 /// Above this many changed files, reassembling once is cheaper than patching one by one.
-const PATCH_LIMIT: usize = 16;
+pub(crate) const PATCH_LIMIT: usize = 16;
 const MAX_SLOTS: usize = 8;
 /// A repo that got no slot is not walked again by a hook for this long.
 const PREWARM_BACKOFF: Duration = Duration::from_secs(60);

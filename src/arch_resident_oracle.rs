@@ -120,7 +120,10 @@ struct Swept {
 
 impl Applier for Swept {
     fn prime(&mut self, ws: &Workspace) {
-        self.tree = Some(Worktree::build(ws.root()).unwrap());
+        let mut tree = Worktree::build(ws.root()).unwrap();
+        tree.state.model(false);
+        tree.state.model(true);
+        self.tree = Some(tree);
     }
     fn apply(&mut self, _ws: &Workspace, _changes: &[AppliedChange]) {}
     fn sweep(&mut self, ws: &Workspace) {
@@ -350,16 +353,27 @@ fn replay_history() {
 
     let mut tree = Worktree::build(&root).unwrap();
     let (mut steps, mut rebuilds, mut same_name_commits, mut applied) = (0, 0, 0, 0);
+    let (mut patched, mut reassembled) = (0, 0);
     let (mut update_ms, mut full_ms) = (Vec::new(), Vec::new());
     let mut names = name_counts(&tree.state.model(true));
+    tree.state.model(false);
     for sha in &shas[1..] {
         git(&clone, &["checkout", "-q", sha]);
         let start = Instant::now();
         match tree.sweep(1.0) {
-            Ok(swept) => applied += swept.changed,
+            Ok(swept) => {
+                applied += swept.changed;
+                if swept.changed > crate::arch_resident::PATCH_LIMIT {
+                    reassembled += 1;
+                } else if swept.changed > 0 {
+                    patched += 1;
+                }
+            }
             Err(SweepError::Rebuild(_)) => {
                 rebuilds += 1;
                 tree = Worktree::build(&root).unwrap();
+                tree.state.model(false);
+                tree.state.model(true);
             }
             Err(SweepError::Io(e)) => panic!("{sha}: {e}"),
         }
@@ -398,8 +412,9 @@ fn replay_history() {
     update_ms.sort_unstable();
     full_ms.sort_unstable();
     println!(
-        "replay: {steps} commits matched, {rebuilds} rebuilds, {applied} files re-read, \
-         {same_name_commits} commits changed a shared function name; sweep+reassemble p50 \
+        "replay: {steps} commits matched ({patched} patched, {reassembled} reassembled, \
+         {rebuilds} rebuilt), {applied} files re-read, \
+         {same_name_commits} commits changed a shared function name; update p50 \
          {} ms p95 {} ms; full build p50 {} ms p95 {} ms",
         nearest_rank(&update_ms, 50),
         nearest_rank(&update_ms, 95),

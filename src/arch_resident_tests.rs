@@ -454,7 +454,9 @@ fn age_dirs() {
 
 fn settled(repo: &Repo) -> Worktree {
     age_dirs();
-    Worktree::build(&repo.root).unwrap()
+    let mut tree = Worktree::build(&repo.root).unwrap();
+    tree.state.model(true);
+    tree
 }
 
 fn revalidated(repo: &Repo, tree: &mut Worktree) -> Swept {
@@ -641,4 +643,21 @@ fn a_repo_that_got_no_slot_should_not_be_prewarmed_again_at_once() {
     registry.prewarm(&repo.root, &file, &busy);
     registry.prewarm(&repo.root, &file, &on());
     assert!(registry.report().slots.is_empty());
+}
+
+#[test]
+fn an_elapsed_interval_or_a_cheap_walk_should_walk_again() {
+    let repo = Repo::new();
+    let mut tree = settled(&repo);
+    let elapsed = Cadence {
+        min_interval: Duration::from_millis(1),
+        ..rate_limited()
+    };
+    std::thread::sleep(Duration::from_millis(5));
+    assert!(tree.revalidate(1.0, elapsed).unwrap().walked);
+    let cheap = Cadence {
+        cheap_walk: Duration::from_secs(3600),
+        ..rate_limited()
+    };
+    assert!(tree.revalidate(1.0, cheap).unwrap().walked);
 }
