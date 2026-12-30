@@ -265,21 +265,24 @@ fn handle_conn(
                 trigger,
                 changed_lines,
                 unlocated_deletion,
-            }) => match handle_run_checks(
-                &cwd,
-                &file_path,
-                &trigger,
-                changed_lines.as_deref(),
-                unlocated_deletion,
-                cache,
-                cache_path,
-            ) {
-                Ok(results) => Response {
-                    results: Some(results),
-                    ..Response::new(true)
-                },
-                Err(e) => Response::failed(e.to_string()),
-            },
+            }) => {
+                crate::arch_resident::prewarm_after_edit(registry, &file_path);
+                match handle_run_checks(
+                    &cwd,
+                    &file_path,
+                    &trigger,
+                    changed_lines.as_deref(),
+                    unlocated_deletion,
+                    cache,
+                    cache_path,
+                ) {
+                    Ok(results) => Response {
+                        results: Some(results),
+                        ..Response::new(true)
+                    },
+                    Err(e) => Response::failed(e.to_string()),
+                }
+            }
             Ok(Request::ArchQuery { repo_root, query }) => Response {
                 arch: Some(Box::new(crate::arch_resident::serve(
                     registry, &repo_root, &query,

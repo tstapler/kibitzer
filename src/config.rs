@@ -244,6 +244,11 @@ pub struct ResidentConfig {
     pub oracle_shadow_updates: usize,
     /// A sweep finding more than this fraction of files changed rebuilds in the background.
     pub sweep_bulk_fraction: f64,
+    /// A slow walk for new files is skipped for this long while nothing shows a change
+    /// (0: walk on every query).
+    pub sweep_min_interval_ms: u64,
+    /// No answer is served from a walk older than this.
+    pub staleness_bound_ms: u64,
 }
 
 impl Default for ResidentConfig {
@@ -257,6 +262,8 @@ impl Default for ResidentConfig {
             oracle_sample_every: 100,
             oracle_shadow_updates: 50,
             sweep_bulk_fraction: 0.2,
+            sweep_min_interval_ms: 5000,
+            staleness_bound_ms: 15000,
         }
     }
 }

@@ -6,6 +6,10 @@ does not. Both get the same edits; every MCP answer from the opted-in copy is co
 the batch answer from the other. Daemon, cache and runtime directory are private to the run.
 
 Usage: scripts/arch-resident-e2e.py <kibitzer-binary> <repo> [rounds]
+       scripts/arch-resident-e2e.py --hook-path <kibitzer-binary> <repo> [edits]
+
+`--hook-path` (measurement only, not a check) applies one edit at a time through the real
+`kibitzer hook`, timing it end to end, then times the MCP query that follows.
 """
 
 import json
@@ -98,9 +102,52 @@ def percentile(values, pct):
     return ordered[max(1, -(-len(ordered) * pct // 100)) - 1]
 
 
+def hook(binary, env, copy, rel, added):
+    """One `PostToolUse` through the real hook process; returns its wall time in ms."""
+    event = {"hook_event_name": "PostToolUse", "tool_name": "Edit", "cwd": str(copy),
+             "tool_input": {"file_path": str(copy / rel), "old_string": "",
+                            "new_string": added}}
+    start = time.monotonic()
+    done = subprocess.run([binary, "hook"], env=env, cwd=copy, input=json.dumps(event),
+                          capture_output=True, text=True)
+    elapsed = (time.monotonic() - start) * 1000
+    if done.returncode not in (0, 2):
+        sys.exit(f"hook failed ({done.returncode}): {done.stderr[-500:]}")
+    return elapsed
+
+
+def summary(name, values):
+    print(f"{name}: p50 {percentile(values, 50):.0f} ms, p95 {percentile(values, 95):.0f} ms, "
+          f"p99 {percentile(values, 99):.0f} ms (n={len(values)})")
+
+
+def replay_hook_path(binary, env, copies, servers, files, queries, outcome, edits):
+    on = copies["on"]
+    times = {name: [] for name in (
+        "hook e2e, incremental off", "hook e2e, incremental on",
+        "query after hook, resident", "query after hook, fallback")}
+    for edit in range(1, edits + 1):
+        rel = files[(edit * 7919) % len(files)]
+        added = addition(rel, edit)
+        for name, label in (("off", "off"), ("on", "on")):
+            with open(copies[name] / rel, "a") as handle:
+                handle.write(added)
+            times[f"hook e2e, incremental {label}"].append(
+                hook(binary, env, copies[name], rel, added))
+        tool, arguments = queries(on)[edit % 3]
+        _, elapsed = servers["on"].tool(tool, arguments)
+        source = "resident" if outcome() is None else "fallback"
+        times[f"query after hook, {source}"].append(elapsed)
+    for name, values in times.items():
+        if values:
+            summary(name, values)
+
+
 def main():
-    binary, repo = os.path.abspath(sys.argv[1]), Path(sys.argv[2]).resolve()
-    rounds = int(sys.argv[3]) if len(sys.argv) > 3 else 20
+    hook_path = sys.argv[1] == "--hook-path"
+    args = sys.argv[2:] if hook_path else sys.argv[1:]
+    binary, repo = os.path.abspath(args[0]), Path(args[1]).resolve()
+    rounds = int(args[2]) if len(args) > 2 else (100 if hook_path else 20)
     # Lines appear as they happen, and `timeout` still runs the cleanup below.
     sys.stdout.reconfigure(line_buffering=True)
     signal.signal(signal.SIGTERM, lambda *_: sys.exit("terminated"))
@@ -151,6 +198,11 @@ def main():
             time.sleep(0.2)
             servers["on"].tool(*queries(on)[0])
         print(f"time to first resident answer: {time.monotonic() - start:.2f} s")
+        if hook_path:
+            replay_hook_path(binary, env, copies, servers, files, queries, outcome, rounds)
+            print(subprocess.run([binary, "status"], env=env, cwd=on, capture_output=True,
+                                 text=True).stdout)
+            return
 
         times = {"resident": [], "batch cached": [], "batch after edit": [],
                  "resident after edit": [], "fallback": []}

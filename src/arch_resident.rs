@@ -1,9 +1,10 @@
 //! The daemon's resident architecture models (plan Epic 4): one slot per repo root, holding a
 //! [`ModelState`] kept current by a full worktree stat sweep before every query.
 //!
-//! Every query sweeps, so a finding never comes from a tree older than the query's own start;
-//! ADR-003's rate-limited sweep and staleness bound exist for a per-write hook path, which
-//! does not exist (ADR-004, D-1(a)).
+//! Every query stat-checks the whole tracked file set before answering. The walk that finds new
+//! files is skipped, on repos where it is slow, while [`crate::arch_fence`] shows no change and
+//! the last one is younger than `sweep_min_interval_ms`; an answer whose walk is older than
+//! `staleness_bound_ms` is refused.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -16,6 +17,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::arch_assemble::{path_ordered, read_files};
+use crate::arch_fence::{DirStamps, FenceState, GitFence, Stamp, stamp_of};
 use crate::arch_model::{ArchModel, PruneConfig};
 use crate::arch_query::ArchQuery;
 use crate::arch_state::{ApplyOutcome, FileChange, MANIFEST_NAMES, ModelState, RebuildReason};
@@ -46,6 +48,12 @@ pub(crate) enum SkipReason {
         cause: String,
     },
     Panicked,
+    /// The last full walk is older than `staleness_bound_ms`.
+    StaleBeyondBound {
+        age_ms: u64,
+    },
+    /// The repo holds no source the model reads.
+    UnsupportedLanguage,
 }
 
 impl SkipReason {
@@ -60,6 +68,8 @@ impl SkipReason {
             Self::OverlayCovered => "overlay_covered",
             Self::Untrusted { .. } => "untrusted",
             Self::Panicked => "panicked",
+            Self::StaleBeyondBound { .. } => "stale_beyond_bound",
+            Self::UnsupportedLanguage => "unsupported_language",
         }
     }
 }
@@ -81,7 +91,20 @@ pub(crate) struct Limits {
     pub sample_every: usize,
     pub shadow_updates: usize,
     pub bulk_fraction: f64,
+    pub cadence: Cadence,
+    pub staleness_bound: Duration,
 }
+
+/// When a sweep may skip the full walk.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Cadence {
+    pub min_interval: Duration,
+    /// A walk no slower than this runs on every query.
+    pub cheap_walk: Duration,
+}
+
+/// ADR-003: sweep per query when it costs at most this much.
+const CHEAP_WALK: Duration = Duration::from_millis(40);
 
 impl Limits {
     pub(crate) fn from_config(config: &ResidentConfig) -> Self {
@@ -93,6 +116,11 @@ impl Limits {
             sample_every: config.oracle_sample_every,
             shadow_updates: config.oracle_shadow_updates,
             bulk_fraction: config.sweep_bulk_fraction,
+            cadence: Cadence {
+                min_interval: Duration::from_millis(config.sweep_min_interval_ms),
+                cheap_walk: CHEAP_WALK,
+            },
+            staleness_bound: Duration::from_millis(config.staleness_bound_ms),
         }
     }
 }
@@ -109,31 +137,10 @@ const MAX_SLOTS: usize = 8;
 const MAX_BUDGET_MB: usize = 8192;
 const BREAKER_LIMIT: usize = 3;
 const BREAKER_WINDOW: Duration = Duration::from_secs(600);
-/// A file modified this recently may change again within the same timestamp tick.
-const RACY_WINDOW: Duration = Duration::from_secs(2);
-
 type ContentHash = [u8; 32];
 
 fn content_hash(bytes: &[u8]) -> ContentHash {
     Sha256::digest(bytes).into()
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Stamp {
-    modified: SystemTime,
-    len: u64,
-    /// Unix change time and inode: catch a rewrite that restores the mtime.
-    changed: (i64, i64, u64),
-}
-
-fn stamp_of(path: &Path) -> Option<Stamp> {
-    use std::os::unix::fs::MetadataExt;
-    let meta = std::fs::metadata(path).ok()?;
-    Some(Stamp {
-        modified: meta.modified().ok()?,
-        len: meta.len(),
-        changed: (meta.ctime(), meta.ctime_nsec(), meta.ino()),
-    })
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -141,18 +148,15 @@ struct Tracked {
     stamp: Stamp,
     /// `None`: not readable as UTF-8, so it has no facts.
     hash: Option<ContentHash>,
-    /// The stamp was captured within [`RACY_WINDOW`] of the write: re-hash next time.
+    /// The stamp was captured too soon after the write to trust: re-hash next time.
     racy: bool,
 }
 
 fn tracked(stamp: Stamp, bytes: Option<&[u8]>) -> Tracked {
-    let racy = SystemTime::now()
-        .duration_since(stamp.modified)
-        .map_or(true, |age| age < RACY_WINDOW);
     Tracked {
         stamp,
         hash: bytes.map(content_hash),
-        racy,
+        racy: stamp.is_racy(),
     }
 }
 
@@ -204,6 +208,10 @@ fn manifest_stamps(repo_root: &Path, files: &[PathBuf]) -> BTreeMap<PathBuf, Sta
     out
 }
 
+fn millis(d: Duration) -> u64 {
+    u64::try_from(d.as_millis()).unwrap_or(u64::MAX)
+}
+
 fn walk(repo_root: &Path) -> Result<Vec<PathBuf>> {
     let files = crate::check::walk_and_collect_files(repo_root)
         .with_context(|| format!("walking {}", repo_root.display()))?;
@@ -234,11 +242,39 @@ pub(crate) struct Worktree {
     pub(crate) state: ModelState,
     stamps: HashMap<PathBuf, Tracked>,
     manifests: BTreeMap<PathBuf, Stamp>,
+    fence: Option<GitFence>,
+    walked: Walked,
+}
+
+/// What the last full walk saw.
+struct Walked {
+    at: Instant,
+    took: Duration,
+    dirs: DirStamps,
+    fence: Option<FenceState>,
+}
+
+/// Walks the repo and records what would show that the file list has since moved.
+fn take_walk(repo_root: &Path, fence: Option<&GitFence>) -> Result<(Vec<PathBuf>, Walked)> {
+    let at = Instant::now();
+    // Read before the walk, so a change during it is seen next time.
+    let fence = fence.and_then(GitFence::state);
+    let files = walk(repo_root)?;
+    let dirs = DirStamps::take(repo_root, &files);
+    let walked = Walked {
+        at,
+        took: at.elapsed(),
+        dirs,
+        fence,
+    };
+    Ok((files, walked))
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Swept {
     pub changed: usize,
+    /// Whether the sweep walked the tree or only stat-checked the tracked files.
+    pub walked: bool,
 }
 
 #[derive(Debug)]
@@ -249,7 +285,8 @@ pub(crate) enum SweepError {
 
 impl Worktree {
     pub(crate) fn build(repo_root: &Path) -> Result<Self> {
-        let files = walk(repo_root)?;
+        let fence = GitFence::resolve(repo_root);
+        let (files, walked) = take_walk(repo_root, fence.as_ref())?;
         // Stamped before reading, so a write during the read is seen by the next sweep.
         let pre: HashMap<&PathBuf, Stamp> = files
             .iter()
@@ -276,6 +313,8 @@ impl Worktree {
             state,
             stamps,
             manifests,
+            fence,
+            walked,
         })
     }
 
@@ -287,16 +326,56 @@ impl Worktree {
         }
     }
 
-    /// Brings the state up to date with the worktree: stat every walked file, re-read the ones
-    /// that moved, drop the ones that are gone.
+    /// Whether the tracked file list can still be trusted without walking again.
+    fn walk_not_needed(&self, cadence: Cadence) -> bool {
+        let walked = &self.walked;
+        walked.took > cadence.cheap_walk
+            && walked.at.elapsed() < cadence.min_interval
+            && walked.fence.is_some()
+            && self.fence.as_ref().and_then(GitFence::state) == walked.fence
+            && walked.dirs.unchanged()
+    }
+
+    /// [`Self::sweep`], skipping the walk when `cadence` allows it.
+    pub(crate) fn revalidate(
+        &mut self,
+        bulk_fraction: f64,
+        cadence: Cadence,
+    ) -> Result<Swept, SweepError> {
+        if !self.walk_not_needed(cadence) {
+            return self.sweep(bulk_fraction);
+        }
+        let tracked: Vec<PathBuf> = self.stamps.keys().cloned().collect();
+        self.bring_up_to_date(&tracked, bulk_fraction)
+    }
+
+    /// Age of the walk the current file list comes from.
+    pub(crate) fn walk_age(&self) -> Duration {
+        self.walked.at.elapsed()
+    }
+
+    /// Walks the tree and brings the state up to date with it.
     pub(crate) fn sweep(&mut self, bulk_fraction: f64) -> Result<Swept, SweepError> {
-        let files = walk(&self.repo_root).map_err(|e| SweepError::Io(format!("{e:#}")))?;
-        if manifest_stamps(&self.repo_root, &files) != self.manifests {
+        let (files, walked) = take_walk(&self.repo_root, self.fence.as_ref())
+            .map_err(|e| SweepError::Io(format!("{e:#}")))?;
+        let mut swept = self.bring_up_to_date(&files, bulk_fraction)?;
+        self.walked = walked;
+        swept.walked = true;
+        Ok(swept)
+    }
+
+    /// Stats every file in `files`, re-reads the ones that moved, drops the ones gone.
+    fn bring_up_to_date(
+        &mut self,
+        files: &[PathBuf],
+        bulk_fraction: f64,
+    ) -> Result<Swept, SweepError> {
+        if manifest_stamps(&self.repo_root, files) != self.manifests {
             return Err(SweepError::Rebuild(RebuildReason::ManifestChanged));
         }
         let mut present: HashSet<&PathBuf> = HashSet::with_capacity(files.len());
         let mut suspects = Vec::new();
-        for file in &files {
+        for file in files {
             let Some(stamp) = stamp_of(file) else {
                 continue;
             };
@@ -383,6 +462,10 @@ struct Slot {
     last_used: Mutex<Instant>,
     budget: AtomicUsize,
     idle: Mutex<Duration>,
+    /// The first hook or query that asked for this slot.
+    requested: Instant,
+    first_answer_ms: Mutex<Option<u64>>,
+    last_sweep: Mutex<Option<(u64, bool)>>,
 }
 
 #[derive(Default)]
@@ -406,6 +489,11 @@ pub(crate) struct SlotReport {
     pub repo: PathBuf,
     pub state: String,
     pub approx_mb: usize,
+    #[serde(default)]
+    pub first_answer_ms: Option<u64>,
+    /// Duration of the last sweep and whether it walked the tree.
+    #[serde(default)]
+    pub last_sweep: Option<(u64, bool)>,
 }
 
 #[derive(Default)]
@@ -514,7 +602,11 @@ impl ArchRegistry {
         let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             #[cfg(test)]
             assert!(!self.panic_next.swap(false, Ordering::SeqCst), "injected");
-            let swept = resident.tree.sweep(limits.bulk_fraction)?;
+            let began = Instant::now();
+            let swept = resident
+                .tree
+                .revalidate(limits.bulk_fraction, limits.cadence)?;
+            *lock(&slot.last_sweep) = Some((millis(began.elapsed()), swept.walked));
             let model = resident.tree.state.model(include_private);
             let answer = query(&model);
             Ok::<_, SweepError>((swept, model, answer))
@@ -531,8 +623,15 @@ impl ArchRegistry {
                         self.check_against_full_build(repo_root, include_private, served);
                     }
                 }
+                let age = resident.tree.walk_age();
                 drop(cell);
                 self.enforce_budget(repo_root);
+                if age > limits.staleness_bound {
+                    return Lookup::Skipped(SkipReason::StaleBeyondBound {
+                        age_ms: millis(age),
+                    });
+                }
+                lock(&slot.first_answer_ms).get_or_insert_with(|| millis(slot.requested.elapsed()));
                 Lookup::Answer(answer)
             }
             Ok(Err(SweepError::Rebuild(reason))) => {
@@ -594,6 +693,12 @@ impl ArchRegistry {
                 });
             }
         };
+        if !files
+            .iter()
+            .any(|f| crate::arch_model::language_for_path(f).is_some())
+        {
+            return skip(SkipReason::UnsupportedLanguage);
+        }
         // The build reads every walked file, so unparsed ones count too.
         let estimate = source_bytes(&files)
             .saturating_mul(EST_BYTES_PER_SOURCE_BYTE)
@@ -621,6 +726,9 @@ impl ArchRegistry {
                 last_used: Mutex::new(Instant::now()),
                 budget: AtomicUsize::new(limits.budget_bytes),
                 idle: Mutex::new(limits.idle),
+                requested: Instant::now(),
+                first_answer_ms: Mutex::new(None),
+                last_sweep: Mutex::new(None),
             });
             inner
                 .slots
@@ -629,6 +737,26 @@ impl ArchRegistry {
         };
         self.start_warmup(repo_root, slot);
         Err(Lookup::NoAnswerYet)
+    }
+
+    /// Starts warming `repo_root`'s slot after an edit to `file`, so the first query finds it
+    /// ready. Does nothing for a repo that has not opted in or a file the model does not read.
+    pub(crate) fn prewarm(
+        self: &Arc<Self>,
+        repo_root: &Path,
+        file: &Path,
+        config: &ResidentConfig,
+    ) {
+        if !config.incremental
+            || crate::arch_model::language_for_path(file).is_none()
+            || trust_repo_root(repo_root).is_err()
+            || self.markers.get(repo_root).is_some()
+            || !crate::scip_overlay::configured_artifacts(repo_root).is_empty()
+        {
+            return;
+        }
+        self.start_janitor();
+        let _ = self.slot_or_warm::<()>(repo_root, Limits::from_config(config));
     }
 
     fn start_warmup(self: &Arc<Self>, repo_root: &Path, slot: Arc<Slot>) {
@@ -831,6 +959,8 @@ impl ArchRegistry {
                 }
                 .to_string(),
                 approx_mb: slot.bytes.load(Ordering::SeqCst) >> 20,
+                first_answer_ms: *lock(&slot.first_answer_ms),
+                last_sweep: *lock(&slot.last_sweep),
             })
             .collect();
         ResidentReport {
@@ -849,6 +979,20 @@ pub(crate) enum ArchReply {
     NoAnswerYet,
     Skipped { skip: SkipReason },
     Status { report: ResidentReport },
+}
+
+/// Pre-warms after a hook's edit of `file`, off the request thread.
+pub(crate) fn prewarm_after_edit(registry: &Arc<ArchRegistry>, file: &Path) {
+    let registry = Arc::clone(registry);
+    let file = file.to_path_buf();
+    std::thread::spawn(move || {
+        // Keyed the way the MCP queries resolve a root: the config's, else the worktree's.
+        let Some(dir) = file.parent() else { return };
+        let Ok((config, repo_root)) = crate::config::find_effective_config(dir) else {
+            return;
+        };
+        registry.prewarm(&repo_root, &file, &config.architecture.resident);
+    });
 }
 
 /// Reads the repo's config and answers `query` from its slot.

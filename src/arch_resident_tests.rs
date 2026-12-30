@@ -393,11 +393,23 @@ fn a_same_length_rewrite_of_an_old_file_should_be_applied_in_place() {
         age(&repo.root.join(file), old);
     }
     let mut tree = Worktree::build(&repo.root).unwrap();
-    assert_eq!(tree.sweep(1.0).unwrap(), Swept { changed: 0 });
+    assert_eq!(
+        tree.sweep(1.0).unwrap(),
+        Swept {
+            changed: 0,
+            walked: true
+        }
+    );
     // Same length and same mtime: only the change time gives it away.
     repo.write("a/a.go", "package a\n\nfunc Ran() {}\n");
     age(&path, old);
-    assert_eq!(tree.sweep(1.0).unwrap(), Swept { changed: 1 });
+    assert_eq!(
+        tree.sweep(1.0).unwrap(),
+        Swept {
+            changed: 1,
+            walked: true
+        }
+    );
     assert_eq!(*tree.state.model(true), repo.full());
 }
 
@@ -426,4 +438,173 @@ fn a_bulk_change_should_rebuild_in_the_background() {
     }
     assert_eq!(ask(&registry, &repo, &on()), Lookup::NoAnswerYet);
     assert_eq!(warm(&registry, &repo), repo.full());
+}
+
+/// A walk is never cheap enough to repeat, and the interval never elapses on its own.
+fn rate_limited() -> Cadence {
+    Cadence {
+        min_interval: Duration::from_secs(3600),
+        cheap_walk: Duration::ZERO,
+    }
+}
+
+fn age_dirs() {
+    std::thread::sleep(crate::arch_fence::RACY_WINDOW + Duration::from_millis(100));
+}
+
+fn settled(repo: &Repo) -> Worktree {
+    age_dirs();
+    Worktree::build(&repo.root).unwrap()
+}
+
+fn revalidated(repo: &Repo, tree: &mut Worktree) -> Swept {
+    let swept = tree.revalidate(1.0, rate_limited()).unwrap();
+    assert_eq!(*tree.state.model(true), repo.full());
+    swept
+}
+
+#[test]
+fn an_unchanged_tree_should_skip_the_walk() {
+    let repo = Repo::new();
+    let mut tree = settled(&repo);
+    assert!(!revalidated(&repo, &mut tree).walked);
+}
+
+#[test]
+fn a_skipped_walk_should_still_see_edits_deletes_and_new_siblings() {
+    let repo = Repo::new();
+    let mut tree = settled(&repo);
+    repo.write("a/a.go", "package a\n\nfunc Run() {}\nfunc More() {}\n");
+    let swept = revalidated(&repo, &mut tree);
+    assert_eq!(
+        (swept.walked, swept.changed),
+        (false, 1),
+        "an edit in place"
+    );
+    repo.write("a/twin.go", "package a\n\nfunc Run() {}\n");
+    assert!(
+        revalidated(&repo, &mut tree).walked,
+        "a new file moves its directory"
+    );
+    std::fs::remove_file(repo.root.join("a/twin.go")).unwrap();
+    assert_eq!(revalidated(&repo, &mut tree).changed, 1, "a delete");
+    repo.write("c/new/n.go", "package n\n\nfunc N() {}\n");
+    assert!(
+        revalidated(&repo, &mut tree).walked,
+        "a new directory moves the root"
+    );
+}
+
+#[test]
+fn a_git_operation_should_force_a_walk() {
+    let repo = Repo::new();
+    let mut tree = settled(&repo);
+    repo.git(&["add", "-A"]);
+    age_dirs();
+    assert!(revalidated(&repo, &mut tree).walked);
+}
+
+#[test]
+fn a_linked_worktree_should_resolve_its_own_git_dir() {
+    let repo = Repo::new();
+    repo.git(&["add", "-A"]);
+    repo.git(&[
+        "-c",
+        "user.email=t@example.com",
+        "-c",
+        "user.name=t",
+        "commit",
+        "-qm",
+        "c",
+    ]);
+    let linked = repo.dir.canonicalize().unwrap().join("linked");
+    repo.git(&["worktree", "add", "-q", linked.to_str().unwrap()]);
+    let fence = crate::arch_fence::GitFence::resolve(&linked).unwrap();
+    let before = fence.state().unwrap();
+    let mut cmd = crate::git_cmd::git_command(&linked);
+    cmd.args(["checkout", "-q", "-b", "other"]);
+    assert!(cmd.output().unwrap().status.success());
+    assert_ne!(fence.state().unwrap(), before);
+}
+
+#[test]
+fn an_answer_older_than_the_bound_should_be_skipped_as_stale() {
+    let repo = Repo::new();
+    let registry = repo.registry();
+    warm(&registry, &repo);
+    let config = ResidentConfig {
+        staleness_bound_ms: 0,
+        ..on()
+    };
+    assert!(matches!(
+        ask(&registry, &repo, &config),
+        Lookup::Skipped(SkipReason::StaleBeyondBound { .. })
+    ));
+}
+
+#[test]
+fn prewarm_should_build_before_the_first_query_and_record_time_to_first_answer() {
+    let repo = Repo::new();
+    let registry = repo.registry();
+    registry.prewarm(&repo.root, &repo.root.join("a/a.go"), &on());
+    let give_up = Instant::now() + Duration::from_secs(20);
+    while registry
+        .report()
+        .slots
+        .first()
+        .is_none_or(|s| s.state != "ready")
+    {
+        assert!(Instant::now() < give_up);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(registry.report().slots[0].first_answer_ms, None);
+    assert!(matches!(ask(&registry, &repo, &on()), Lookup::Answer(_)));
+    assert!(registry.report().slots[0].first_answer_ms.is_some());
+}
+
+#[test]
+fn prewarm_should_ignore_unsupported_files_and_a_repo_that_is_off() {
+    let repo = Repo::new();
+    let registry = repo.registry();
+    registry.prewarm(&repo.root, &repo.root.join("notes.md"), &on());
+    registry.prewarm(
+        &repo.root,
+        &repo.root.join("a/a.go"),
+        &ResidentConfig::default(),
+    );
+    assert!(registry.report().slots.is_empty());
+}
+
+#[test]
+fn a_repo_without_supported_source_should_get_no_slot() {
+    let repo = Repo::new();
+    std::fs::remove_file(repo.root.join("a/a.go")).unwrap();
+    std::fs::remove_file(repo.root.join("b/b.go")).unwrap();
+    repo.write("run.sh", "echo hi\n");
+    let registry = repo.registry();
+    assert_eq!(
+        ask(&registry, &repo, &on()),
+        Lookup::Skipped(SkipReason::UnsupportedLanguage)
+    );
+    assert!(registry.report().slots.is_empty());
+}
+
+/// Plan Task 4.3.1e: a second process rewrites the call target while the walk is rate limited.
+#[test]
+fn a_second_writer_should_never_leave_a_stale_target_or_a_stale_unique_edge() {
+    let repo = Repo::new();
+    let mut tree = settled(&repo);
+    let before = tree.state.model(true);
+    assert!(before.call_edges.iter().any(|e| e.resolved));
+    let script = "mv a/a.go a/moved.go && printf 'package b\\n\\nfunc Run() {}\\n' > b/twin.go";
+    let done = std::process::Command::new("sh")
+        .args(["-c", script])
+        .current_dir(&repo.root)
+        .status()
+        .unwrap();
+    assert!(done.success());
+    revalidated(&repo, &mut tree);
+    let model = tree.state.model(true);
+    let files = model.packages.values().flat_map(|p| &p.files);
+    assert!(files.into_iter().all(|f| !f.ends_with("a/a.go")));
 }

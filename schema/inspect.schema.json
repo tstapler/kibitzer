@@ -182,11 +182,25 @@
             "type": "string"
           }
         },
+        "staleness_bound_ms": {
+          "description": "No answer is served from a walk older than this.",
+          "default": 15000,
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0.0
+        },
         "sweep_bulk_fraction": {
           "description": "A sweep finding more than this fraction of files changed rebuilds in the background.",
           "default": 0.2,
           "type": "number",
           "format": "double"
+        },
+        "sweep_min_interval_ms": {
+          "description": "A slow walk for new files is skipped for this long while nothing shows a change (0: walk on every query).",
+          "default": 5000,
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0.0
         },
         "warmup_concurrency": {
           "default": 1,

@@ -92,10 +92,17 @@ fn print_arch_status(now: u64) {
     );
     for slot in report.slots {
         println!(
-            "  {}: {}, about {} MB",
+            "  {}: {}, about {} MB{}{}",
             display_path(&slot.repo),
             slot.state,
-            slot.approx_mb
+            slot.approx_mb,
+            slot.first_answer_ms
+                .map_or_else(String::new, |ms| format!(", time to first answer {ms} ms")),
+            slot.last_sweep
+                .map_or_else(String::new, |(ms, walked)| format!(
+                    ", last sweep {ms} ms ({})",
+                    if walked { "walk" } else { "stat only" }
+                ))
         );
     }
 }
