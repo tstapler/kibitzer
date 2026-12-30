@@ -362,13 +362,14 @@ rate is at most 40%, and an independent labeler's sample confirms it.
 | Condition | Strict mode |
 |---|---|
 | Hand-built positives and negatives | Pass (`testdata/test-quality/go/oracle/`) |
-| Every corpus finding triaged | Done, by the author (11 of 11) |
-| Upper bound at most 40% | **Fail**: 58.4% pooled |
-| Independent labeler confirms | Not done |
+| Every corpus finding triaged | Done, by the author (57 pooled findings, 11 of them on the corpus) |
+| Upper bound at most 40% | **Fail**: 58.4% on the author's labels, 55.0% on the independent labels |
+| Independent labeler confirms | **Does not confirm**: 24 of 57 false ([labels of the first strict scan](#independent-labels-of-the-first-strict-scan-2026-12-27)) |
 
-`discarded-result` is the cause: most of what it matches are deliberate no-panic tests and tolerated
-errors. `empty-stub` alone is under the bar on these labels (upper bound 30.1%) and is the candidate
-to send to an independent labeler, if a narrower mode is wanted.
+`discarded-result` is the cause (independent labels: 22 of 37 false, upper bound 73.7%): most of its
+false positives are deliberate no-panic tests and tolerated errors. `empty-stub` alone is under the
+bar (independent labels: 2 of 20 false, upper bound 30.1%), but those findings come from an older
+build, so it is a candidate for a narrower mode only after it is re-measured on the current one.
 
 ## Unverified / not relied on
 
