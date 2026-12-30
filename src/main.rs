@@ -10,6 +10,7 @@ mod arch_export;
 mod arch_model;
 #[cfg(test)]
 mod arch_model_oracle;
+mod arch_patch;
 mod arch_query;
 mod arch_resident;
 #[cfg(test)]

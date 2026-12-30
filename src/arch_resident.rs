@@ -102,6 +102,8 @@ impl Limits {
 const EST_BYTES_PER_SOURCE_BYTE: usize = 40;
 /// Below this many changed files a sweep always applies them one by one.
 const BULK_MIN_FILES: usize = 50;
+/// Above this many changed files, reassembling once is cheaper than patching one by one.
+const PATCH_LIMIT: usize = 16;
 const MAX_SLOTS: usize = 8;
 /// The most a repo's own config can ask for.
 const MAX_BUDGET_MB: usize = 8192;
@@ -319,6 +321,9 @@ impl Worktree {
             return Err(SweepError::Rebuild(RebuildReason::BulkChange));
         }
 
+        if new_or_moved + gone.len() > PATCH_LIMIT {
+            self.state.invalidate();
+        }
         let mut swept = Swept::default();
         for path in gone {
             self.stamps.remove(&path);

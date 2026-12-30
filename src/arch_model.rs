@@ -91,7 +91,7 @@ pub fn timing_enabled() -> bool {
 /// The kind of a single extracted symbol. Exhaustively matched by every consumer (the
 /// diagram renderer, the LSP `SymbolKind` mapper, the MCP `kind` filter) so a new kind
 /// can't silently be missed by a stringly-typed comparison.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Hash, Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SymbolKind {
     Type,
@@ -673,6 +673,35 @@ fn resolve_one_call_edge(
     }
 }
 
+/// [`resolve_call_edges`] for one site, given only the `(package, id)` candidates that share
+/// its callee name and language; the incremental patch keeps those indexed.
+pub(crate) fn resolve_call_site(
+    python: Option<&crate::python_calls::PythonResolver>,
+    functions: &[(String, String)],
+    methods: &[(String, String)],
+    site: RawCallSite,
+) -> CallEdge {
+    if let Some(resolver) = python.filter(|_| site.python.is_some()) {
+        return python_call_edge(resolver, site);
+    }
+    let name = site
+        .callee_text
+        .rsplit_once('.')
+        .map_or(site.callee_text.as_str(), |(_, last)| last)
+        .to_string();
+    fn borrow<'a>(name: &'a str, list: &'a [(String, String)]) -> SymbolIndex<'a> {
+        let mut by_name: SymbolIndex = HashMap::new();
+        if !list.is_empty() {
+            let candidates = list.iter().map(|(p, i)| (p.as_str(), i.as_str()));
+            by_name.insert(name, candidates.collect());
+        }
+        by_name
+    }
+    let rust = is_rust_file(&site.file);
+    let (functions, methods) = (borrow(&name, functions), borrow(&name, methods));
+    resolve_one_call_edge(&functions, &methods, rust, site)
+}
+
 /// Resolves every `RawCallSite`'s `callee_text` against a whole-repo index of `Function`
 /// and `Method` symbols built fresh from `packages` — the call graph's only source of
 /// resolution truth.
@@ -724,12 +753,12 @@ fn python_call_edge(resolver: &crate::python_calls::PythonResolver, site: RawCal
 /// `SymbolNode.name -> [(package, id, kind)]`, the type-relation sibling of `SymbolIndex`.
 /// Carries `kind` (unlike `SymbolIndex`) because a resolved target's `SymbolKind` is what
 /// `resolve_one_type_edge` infers `Extends`/`Implements` from when `kind_hint` is absent.
-type TypeRelationIndex<'a> = HashMap<&'a str, Vec<(&'a str, &'a str, SymbolKind)>>;
+pub(crate) type TypeRelationIndex<'a> = HashMap<&'a str, Vec<(&'a str, &'a str, SymbolKind)>>;
 
 /// `(package, name) -> (id, kind)`, used for a Go qualified embed (`other.Animal`) once its
 /// qualifier has already been resolved to a target package path via `file_import_aliases` —
 /// an exact-package lookup rather than the name-only, ambiguity-tolerant `TypeRelationIndex`.
-type TypeRelationPackageIndex<'a> = HashMap<(&'a str, &'a str), (&'a str, SymbolKind)>;
+pub(crate) type TypeRelationPackageIndex<'a> = HashMap<(&'a str, &'a str), (&'a str, SymbolKind)>;
 
 /// Builds the whole-repo `Type`/`Interface` indexes `resolve_one_type_edge` looks
 /// supertype/interface names up in — mirrors `build_call_target_indexes`'s traversal, but
@@ -915,11 +944,32 @@ pub(crate) fn resolve_type_edges(
         .iter()
         .any(|s| s.python_import.is_some())
         .then(|| crate::python_calls::PythonResolver::new(packages, &[]));
+    resolve_type_sites(
+        &type_index,
+        &package_index,
+        file_import_aliases,
+        py_resolver.as_ref(),
+        &|id| py_symbol_ids.contains(id),
+        raw_sites,
+    )
+}
+
+/// [`resolve_type_edges`] against prebuilt indexes; `is_py_symbol` says whether an id is a
+/// Python symbol's.
+pub(crate) fn resolve_type_sites(
+    type_index: &TypeRelationIndex,
+    package_index: &TypeRelationPackageIndex,
+    file_import_aliases: &BTreeMap<PathBuf, HashMap<String, String>>,
+    py_resolver: Option<&crate::python_calls::PythonResolver>,
+    is_py_symbol: &dyn Fn(&str) -> bool,
+    raw_sites: Vec<RawTypeRelationSite>,
+) -> Vec<TypeRelationEdge> {
+    let is_py = |p: &Path| p.extension().is_some_and(|e| e == "py");
     raw_sites
         .into_iter()
-        .filter_map(|site| anchor_rust_type_site(&type_index, site))
+        .filter_map(|site| anchor_rust_type_site(type_index, site))
         .map(|site| {
-            if let (Some(resolver), Some(binding)) = (&py_resolver, &site.python_import)
+            if let (Some(resolver), Some(binding)) = (py_resolver, &site.python_import)
                 && !resolver.defines_class(&site.file, &site.target_text)
             {
                 let target = resolver.imported_class(&site.file, binding);
@@ -933,10 +983,9 @@ pub(crate) fn resolve_type_edges(
                 };
             }
             let from_py = is_py(&site.file);
-            let edge =
-                resolve_one_type_edge(&type_index, &package_index, file_import_aliases, site);
+            let edge = resolve_one_type_edge(type_index, package_index, file_import_aliases, site);
             // A bare name that is unique repo-wide may belong to another language's type.
-            if from_py && edge.resolved && !py_symbol_ids.contains(edge.to.as_str()) {
+            if from_py && edge.resolved && !is_py_symbol(&edge.to) {
                 return TypeRelationEdge {
                     to: edge.to.rsplit("::").next().unwrap_or(&edge.to).to_string(),
                     resolved: false,

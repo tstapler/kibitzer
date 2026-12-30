@@ -1,0 +1,224 @@
+//! Each scenario edits one file at a time and requires the patched model to equal a fresh
+//! assemble of the same facts, exactly, for both prunes.
+
+use std::path::PathBuf;
+
+use super::*;
+use crate::arch_assemble::{path_ordered, read_files};
+use crate::arch_state::{FileChange, ModelState};
+use crate::test_dir::TestDir;
+
+struct Tree {
+    _dir: TestDir,
+    root: PathBuf,
+    state: ModelState,
+}
+
+impl Tree {
+    fn new(files: &[(&str, &str)]) -> Self {
+        let dir = TestDir::new("kibitzer-patch-");
+        let root = dir.canonicalize().unwrap();
+        let mut paths = Vec::new();
+        for (rel, content) in files {
+            let path = root.join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, content).unwrap();
+            paths.push(path);
+        }
+        let read = read_files(&path_ordered(&root, &paths)).unwrap();
+        let mut state = ModelState::load(&root, &read.readable, &read.unreadable_js).unwrap();
+        state.model(false);
+        state.model(true);
+        Self {
+            _dir: dir,
+            root,
+            state,
+        }
+    }
+
+    /// Writes (or with `None`, deletes) one file and checks the patched models.
+    fn change(&mut self, rel: &str, content: Option<&str>) -> PatchStats {
+        let path = self.root.join(rel);
+        let change = match content {
+            Some(content) => {
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                std::fs::write(&path, content).unwrap();
+                FileChange::Upserted(content.to_string())
+            }
+            None => {
+                std::fs::remove_file(&path).unwrap();
+                FileChange::Deleted
+            }
+        };
+        self.state.apply_file_change(&path, change);
+        let stats = self.state.last_patch.clone();
+        for include_private in [false, true] {
+            let got = self.state.model(include_private);
+            let want = self.state.assembled_from_scratch(include_private);
+            assert_eq!(*got, want, "{rel}, include_private {include_private}");
+        }
+        stats
+    }
+}
+
+const MOD: (&str, &str) = ("go.mod", "module example.com/m\n\ngo 1.21\n");
+
+#[test]
+fn a_body_edit_should_resolve_only_that_file_and_dirty_no_name() {
+    let mut tree = Tree::new(&[
+        MOD,
+        ("a/a.go", "package a\n\nfunc Run() {}\n"),
+        ("a/b.go", "package a\n\nfunc Use() { Run() }\n"),
+    ]);
+    let stats = tree.change("a/a.go", Some("package a\n\nfunc Run() { _ = 1 }\n"));
+    assert_eq!(stats.names_dirty, BTreeSet::new());
+    assert_eq!(stats.files_resolved, 1);
+}
+
+#[test]
+fn a_new_symbol_should_re_resolve_only_the_files_that_call_its_name() {
+    let mut tree = Tree::new(&[
+        MOD,
+        ("a/a.go", "package a\n\nfunc Run() {}\n"),
+        ("b/b.go", "package b\n\nfunc Use() { Run() }\n"),
+        ("c/c.go", "package c\n\nfunc Other() { Use() }\n"),
+    ]);
+    let stats = tree.change("d/d.go", Some("package d\n\nfunc Run() {}\n"));
+    assert_eq!(stats.names_dirty, BTreeSet::from(["Run".to_string()]));
+    assert_eq!(stats.files_resolved, 2, "d.go and b.go");
+    tree.change("d/d.go", None);
+}
+
+#[test]
+fn a_shared_id_should_survive_while_another_file_defines_it() {
+    let mut tree = Tree::new(&[
+        MOD,
+        ("a/x_linux.go", "package a\n\nfunc Run() {}\n"),
+        ("a/x_windows.go", "package a\n\nfunc Run() {}\n"),
+        ("b/b.go", "package b\n\nfunc Use() { Run() }\n"),
+    ]);
+    tree.change("a/x_linux.go", None);
+    tree.change("a/x_windows.go", Some("package a\n\nfunc Other() {}\n"));
+}
+
+#[test]
+fn a_field_change_should_reach_accesses_in_other_files() {
+    let mut tree = Tree::new(&[
+        MOD,
+        ("a/t.go", "package a\n\ntype T struct{ n int }\n"),
+        (
+            "a/use.go",
+            "package a\n\nfunc (t *T) Get() int { return t.n + t.m }\n",
+        ),
+    ]);
+    tree.change("a/t.go", Some("package a\n\ntype T struct{ m int }\n"));
+    tree.change("a/t.go", Some("package a\n\ntype T struct{ n, m int }\n"));
+    tree.change("a/t.go", None);
+}
+
+#[test]
+fn an_embed_change_should_move_promoted_accesses_in_other_files() {
+    let base = "package a\n\ntype Base struct{ n int }\n\ntype Alt struct{ n int }\n";
+    let mut tree = Tree::new(&[
+        MOD,
+        ("a/base.go", base),
+        ("a/t.go", "package a\n\ntype T struct{ Base }\n"),
+        (
+            "a/use.go",
+            "package a\n\nfunc (t *T) Get() int { return t.n }\n",
+        ),
+    ]);
+    tree.change("a/t.go", Some("package a\n\ntype T struct{ Alt }\n"));
+    tree.change("a/t.go", Some("package a\n\ntype T struct{}\n"));
+}
+
+#[test]
+fn a_package_clause_change_should_update_aliases_and_type_edges_in_importers() {
+    let mut tree = Tree::new(&[
+        MOD,
+        ("a/a.go", "package a\n\ntype Base struct{}\n"),
+        (
+            "b/b.go",
+            "package b\n\nimport \"example.com/m/a\"\n\ntype T struct{ a.Base }\n",
+        ),
+    ]);
+    tree.change("a/a.go", Some("package renamed\n\ntype Base struct{}\n"));
+    tree.change("a/a.go", None);
+    tree.change("a/a.go", Some("package a\n\ntype Base struct{}\n"));
+}
+
+#[test]
+fn a_type_that_becomes_an_interface_should_change_edge_kinds_elsewhere() {
+    let mut tree = Tree::new(&[
+        MOD,
+        ("a/a.go", "package a\n\ntype Base struct{}\n"),
+        ("b/b.go", "package b\n\ntype T struct{ Base }\n"),
+    ]);
+    tree.change("a/a.go", Some("package a\n\ntype Base interface{ M() }\n"));
+}
+
+#[test]
+fn a_value_reference_should_mark_the_function_used_from_another_file() {
+    let mut tree = Tree::new(&[
+        MOD,
+        ("a/a.go", "package a\n\nfunc handler() {}\n"),
+        ("a/b.go", "package a\n\nfunc Use() {}\n"),
+    ]);
+    let used = "package a\n\nfunc Use() { register(handler) }\n";
+    tree.change("a/b.go", Some(used));
+    tree.change("a/b.go", None);
+}
+
+#[test]
+fn a_rust_descendant_reference_should_mark_the_ancestor_function_used() {
+    let mut tree = Tree::new(&[
+        (
+            "Cargo.toml",
+            "[package]\nname = \"m\"\nversion = \"0.1.0\"\n",
+        ),
+        ("src/lib.rs", "mod sub;\npub fn handler() {}\n"),
+        ("src/sub.rs", "pub fn go() {}\n"),
+    ]);
+    let used = "pub fn go() { register(handler) }\n";
+    tree.change("src/sub.rs", Some(used));
+    tree.change("src/sub.rs", None);
+}
+
+#[test]
+fn a_python_base_change_should_re_resolve_calls_in_importers() {
+    let mut tree = Tree::new(&[
+        ("pkg/__init__.py", ""),
+        (
+            "pkg/base.py",
+            "class Base:\n    def go(self):\n        pass\n",
+        ),
+        (
+            "pkg/use.py",
+            "from pkg.base import Base\n\n\nclass T(Base):\n    def run(self):\n        self.go()\n",
+        ),
+    ]);
+    tree.change("pkg/base.py", Some("class Base:\n    pass\n"));
+    tree.change(
+        "pkg/base.py",
+        Some("class Base:\n    def go(self):\n        pass\n"),
+    );
+    tree.change("pkg/base.py", None);
+}
+
+#[test]
+fn skipped_files_should_keep_the_counts_and_lists_in_order() {
+    let mut tree = Tree::new(&[
+        MOD,
+        ("a/a.go", "package a\n\nfunc a1() {}\n"),
+        ("a/b.go", "package a\n\nfunc b1() {}\n"),
+        ("a/c.go", "package a\n\nfunc c1() {}\n"),
+    ]);
+    tree.change("a/b.go", Some("package a\n\nfunc (\n"));
+    tree.change("a/a.go", Some("package a\n\nfunc (\n"));
+    tree.change(
+        "a/c.go",
+        Some("// Code generated by x. DO NOT EDIT.\npackage a\n"),
+    );
+    tree.change("a/b.go", Some("package a\n\nfunc b1() {}\nfunc b2() {}\n"));
+    tree.change("a/a.go", None);
+}

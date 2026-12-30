@@ -499,7 +499,7 @@ fn collect_go_imports(node: Node, src: &[u8], out: &mut Vec<(String, usize)>) {
 /// `pkg.Type`-qualified local's package back to a real import path (see
 /// `arch_model`'s `file_import_aliases`), which requires knowing whether the alias was
 /// written explicitly or must fall back to the imported package's own declared name.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct GoImportSpec {
     pub path: String,
     pub alias: Option<String>,
@@ -1141,7 +1141,7 @@ fn resolve_python_relative_import(
 /// Each import target `collect_python_imports` finds, tagged by which of the two
 /// resolvers (`resolve_python_absolute_import` / `resolve_python_relative_import`)
 /// handles it.
-#[derive(Debug, Clone)]
+#[derive(PartialEq, Debug, Clone)]
 pub(crate) enum PythonImportTarget {
     Absolute(String),
     Relative { dots: usize, suffix: String },
@@ -1628,7 +1628,7 @@ fn build_rust(repo_root: &Path, files: &[&PathBuf], graph: &mut ImportGraph) -> 
 // ---------------------------------------------------------------------------------
 
 /// One file's raw import-graph contribution (no cross-file resolution yet).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) enum ImportPart {
     /// Go, Java, Kotlin.
     Qualified {

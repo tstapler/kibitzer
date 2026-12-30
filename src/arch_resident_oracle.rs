@@ -30,6 +30,17 @@ fn built(state: &mut ModelState, include_private: bool) -> Result<Built> {
     })
 }
 
+/// The canonical diff ignores order; the patch must also reproduce a fresh assemble exactly.
+fn exact(ws: &Workspace, got: Built, include_private: bool) -> Result<Built> {
+    if let Ok(want) = full_build(ws, include_private) {
+        assert_eq!(
+            got.model, want.model,
+            "patched model is not the assembled one"
+        );
+    }
+    Ok(got)
+}
+
 /// Feeds each announced change to `apply_file_change`; reloads when told to. The forced sweep
 /// announces out-of-band writes (ops that report no change).
 #[derive(Default)]
@@ -68,7 +79,10 @@ impl Announced {
 
 impl Applier for Announced {
     fn prime(&mut self, ws: &Workspace) {
-        self.state(ws);
+        // Assemble both prunes up front, so every op below goes through the patch.
+        let state = self.state(ws);
+        state.model(false);
+        state.model(true);
     }
     fn apply(&mut self, ws: &Workspace, changes: &[AppliedChange]) {
         if self.state.is_none() {
@@ -95,7 +109,7 @@ impl Applier for Announced {
         }
     }
     fn build(&mut self, ws: &Workspace, include_private: bool) -> Result<Built> {
-        built(self.state(ws), include_private)
+        exact(ws, built(self.state(ws), include_private)?, include_private)
     }
 }
 
@@ -121,7 +135,10 @@ impl Applier for Swept {
     }
     fn build(&mut self, ws: &Workspace, include_private: bool) -> Result<Built> {
         self.sweep(ws);
-        built(&mut self.tree.as_mut().unwrap().state, include_private)
+        let state = &mut self.tree.as_mut().unwrap().state;
+        let got = exact(ws, built(state, include_private)?, include_private)?;
+        state.model(!include_private);
+        Ok(got)
     }
 }
 
@@ -161,6 +178,26 @@ fn oracle_resident_announced_ts() {
 #[test]
 fn oracle_resident_announced_rust() {
     gate(Dialect::Rust, &announced);
+}
+
+#[test]
+fn oracle_resident_announced_python() {
+    gate(Dialect::Python, &announced);
+}
+
+#[test]
+fn oracle_resident_announced_java() {
+    gate(Dialect::Java, &announced);
+}
+
+#[test]
+fn oracle_resident_swept_python() {
+    gate(Dialect::Python, &swept);
+}
+
+#[test]
+fn oracle_resident_swept_java() {
+    gate(Dialect::Java, &swept);
 }
 
 #[test]
@@ -373,7 +410,13 @@ fn replay_history() {
 
 #[test]
 fn a_body_edit_should_be_applied_without_a_rebuild() {
-    for dialect in [Dialect::Go, Dialect::Ts, Dialect::Rust] {
+    for dialect in [
+        Dialect::Go,
+        Dialect::Ts,
+        Dialect::Rust,
+        Dialect::Python,
+        Dialect::Java,
+    ] {
         let ws = Workspace::from_fixture(dialect);
         let paths = ws.paths();
         let mut state = load(ws.root(), &paths);

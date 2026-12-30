@@ -1,10 +1,8 @@
 //! `ModelState`: the pure, per-repo state of the resident architecture model (plan Epic 3).
 //! No clock, no threads, no file walking; the caller reads sources and announces changes.
 //!
-//! An update re-parses only the changed file and drops the assembled models. The next
-//! [`ModelState::model`] call re-runs `assemble` over every file's facts, so the result equals
-//! a full build by construction. That is O(model) with no parsing, not the O(file) edge
-//! patching the plan described (deviation: `docs/arch-model-incremental.md`).
+//! An update re-parses only the changed file and patches the assembled models in place
+//! ([`crate::arch_patch`]); the oracle holds the result to a full build.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -12,6 +10,7 @@ use std::sync::Arc;
 
 use crate::arch_assemble::{AssembleParams, assemble, graph_from_facts, path_order_key};
 use crate::arch_model::{ArchBuildTimings, ArchModel, PruneConfig};
+use crate::arch_patch::{FactsByKey, PatchIndex, PatchStats};
 use crate::file_facts::{ExtractCtx, FileFacts, ModelSkip, PackageSource, extract_file_facts};
 use crate::import_graph::ImportGraph;
 
@@ -45,10 +44,32 @@ pub(crate) enum ApplyOutcome {
     RebuildRequired(RebuildReason),
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 enum Entry {
     Facts(Box<FileFacts>),
     UnreadableJs(PathBuf),
+}
+
+#[derive(Debug)]
+struct Assembled {
+    model: Arc<ArchModel>,
+    index: PatchIndex,
+}
+
+impl FactsByKey for BTreeMap<String, Entry> {
+    fn facts(&self, key: &str) -> Option<&FileFacts> {
+        match self.get(key)? {
+            Entry::Facts(f) => Some(f),
+            Entry::UnreadableJs(_) => None,
+        }
+    }
+
+    fn all(&self) -> Box<dyn Iterator<Item = (&String, &FileFacts)> + '_> {
+        Box::new(self.iter().filter_map(|(k, e)| match e {
+            Entry::Facts(f) => Some((k, f.as_ref())),
+            Entry::UnreadableJs(_) => None,
+        }))
+    }
 }
 
 #[derive(Debug)]
@@ -56,8 +77,11 @@ pub(crate) struct ModelState {
     repo_root: PathBuf,
     /// Keyed by `PathOrder` key.
     files: BTreeMap<String, Entry>,
-    /// Assembled models, `[include_private = false, include_private = true]`.
-    models: [Option<Arc<ArchModel>>; 2],
+    /// Assembled models, `[include_private = false, include_private = true]`, each with the
+    /// indexes that patch it.
+    models: [Option<Assembled>; 2],
+    /// What the last change re-resolved, per prune.
+    pub(crate) last_patch: PatchStats,
 }
 
 /// File names whose content (or presence) decides other files' package keys.
@@ -69,6 +93,7 @@ impl ModelState {
             repo_root: repo_root.to_path_buf(),
             files: BTreeMap::new(),
             models: [None, None],
+            last_patch: PatchStats::default(),
         }
     }
 
@@ -87,12 +112,64 @@ impl ModelState {
             }
         };
         let broken = matches!(facts.model, Err(ModelSkip::ParseError));
-        self.files.insert(
-            path_order_key(&self.repo_root, path),
-            Entry::Facts(Box::new(facts)),
-        );
-        self.models = [None, None];
+        self.replace(path, Some(Entry::Facts(Box::new(facts))));
         ApplyOutcome::Applied { broken }
+    }
+
+    /// Swaps one file's entry and patches every assembled model to match.
+    fn replace(&mut self, path: &Path, entry: Option<Entry>) {
+        let key = path_order_key(&self.repo_root, path);
+        let old = match entry {
+            Some(entry) => self.files.insert(key.clone(), entry),
+            None => self.files.remove(&key),
+        };
+        if self.models.iter().all(Option::is_none) {
+            return;
+        }
+        let new = self.files.get(&key);
+        // The import graph is global; recompute it only when this file's part moved.
+        let part = |e: Option<&Entry>| match e {
+            Some(Entry::Facts(f)) => (f.import.clone(), f.language, false),
+            Some(Entry::UnreadableJs(_)) => (None, None, true),
+            None => (None, None, false),
+        };
+        let graph_moved = old.is_some() != new.is_some() || part(old.as_ref()) != part(new);
+        let edges = graph_moved.then(|| self.import_graph().edges);
+        fn facts_of(e: Option<&Entry>) -> Option<&FileFacts> {
+            match e {
+                Some(Entry::Facts(f)) => Some(f.as_ref()),
+                _ => None,
+            }
+        }
+        let total = self.files.all().count();
+        let (old, new) = (facts_of(old.as_ref()), facts_of(self.files.get(&key)));
+        for assembled in self.models.iter_mut().flatten() {
+            // Copies only if a reader (the oracle) still holds the last answer's model.
+            let model = Arc::make_mut(&mut assembled.model);
+            self.last_patch = assembled.index.patch(model, &self.files, &key, old, new);
+            model.pruning.total_files_scanned = total;
+            if let Some(edges) = &edges {
+                model.import_edges = edges.clone();
+            }
+        }
+    }
+
+    /// A fresh assemble of the current facts, the patch's reference in tests.
+    #[cfg(test)]
+    pub(crate) fn assembled_from_scratch(&self, include_private: bool) -> ArchModel {
+        let mut copy = Self {
+            repo_root: self.repo_root.clone(),
+            files: self.files.clone(),
+            models: [None, None],
+            last_patch: PatchStats::default(),
+        };
+        (*copy.model(include_private)).clone()
+    }
+
+    /// Drops the assembled models; the next query assembles from the facts. Cheaper than
+    /// patching file by file when many changed at once.
+    pub(crate) fn invalidate(&mut self) {
+        self.models = [None, None];
     }
 
     /// Initial load: every file the walk returned, already read.
@@ -131,24 +208,16 @@ impl ModelState {
                 self.insert(&mut ctx, path, &source)
             }
             FileChange::Unreadable => {
-                let key = path_order_key(&self.repo_root, path);
                 let js = crate::import_graph::is_js_like(crate::checker::Language::for_path(path));
-                if js {
-                    self.files
-                        .insert(key, Entry::UnreadableJs(path.to_path_buf()));
-                } else {
-                    self.files.remove(&key);
+                let entry = js.then(|| Entry::UnreadableJs(path.to_path_buf()));
+                if entry.is_some() || self.contains(path) {
+                    self.replace(path, entry);
                 }
-                self.models = [None, None];
                 ApplyOutcome::Applied { broken: false }
             }
             FileChange::Deleted => {
-                if self
-                    .files
-                    .remove(&path_order_key(&self.repo_root, path))
-                    .is_some()
-                {
-                    self.models = [None, None];
+                if self.contains(path) {
+                    self.replace(path, None);
                 }
                 ApplyOutcome::Applied { broken: false }
             }
@@ -175,8 +244,8 @@ impl ModelState {
     /// The assembled model, built on first use after a change.
     pub(crate) fn model(&mut self, include_private: bool) -> Arc<ArchModel> {
         let slot = usize::from(include_private);
-        if let Some(model) = &self.models[slot] {
-            return Arc::clone(model);
+        if let Some(assembled) = &self.models[slot] {
+            return Arc::clone(&assembled.model);
         }
         let graph = self.import_graph();
         let (facts, _) = self.facts();
@@ -193,7 +262,11 @@ impl ModelState {
             },
             &mut ArchBuildTimings::default(),
         ));
-        self.models[slot] = Some(Arc::clone(&model));
+        let index = PatchIndex::build(&self.repo_root, &model, &self.files);
+        self.models[slot] = Some(Assembled {
+            model: Arc::clone(&model),
+            index,
+        });
         model
     }
 
@@ -226,7 +299,7 @@ impl ModelState {
                     + item(m.value_names.len(), size_of::<String>());
             }
         }
-        for model in self.models.iter().flatten() {
+        for model in self.models.iter().flatten().map(|a| &a.model) {
             total += item(
                 model.call_edges.len(),
                 size_of::<crate::arch_model::CallEdge>(),
