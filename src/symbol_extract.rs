@@ -365,7 +365,7 @@ fn node_text<'a>(node: Node, source: &'a str) -> &'a str {
 /// every grammar verified for this epic, the `name` field's text never actually includes
 /// the type-parameter list (it's a sibling field), but this guards against a future
 /// language folding them together.
-fn strip_generic_params(name: &str) -> String {
+pub(crate) fn strip_generic_params(name: &str) -> String {
     match name.find(['[', '<']) {
         Some(idx) => name[..idx].to_string(),
         None => name.to_string(),
@@ -1840,13 +1840,10 @@ pub fn extract_struct_field_types_for_file(
     match language {
         Language::Rust => crate::rust_fields::struct_fields(tree.root_node(), source, &mut out),
         Language::Go => walk_struct_fields(tree.root_node(), language, source, &mut out),
-        Language::TypeScript
-        | Language::Tsx
-        | Language::JavaScript
-        | Language::Python
-        | Language::Java
-        | Language::Kotlin
-        | Language::Bash => {
+        Language::TypeScript | Language::Tsx | Language::JavaScript => {
+            crate::js_fields::struct_fields(tree.root_node(), source, language, &mut out)
+        }
+        Language::Python | Language::Java | Language::Kotlin | Language::Bash => {
             debug_assert!(
                 false,
                 "struct_field_types set for {language:?} without an arm"
@@ -1874,10 +1871,10 @@ pub struct RawFieldAccessSite {
     pub line: usize,
 }
 
-/// Go fields are accessed through an explicit `recv.Field` selector and Rust ones through
-/// `self.field` (`rust_fields`); other languages (attribute access in Python, class-field
-/// access in TS/JS/Java/Kotlin) would each need their own handling, deferred rather than
-/// guessed at.
+/// Go fields are accessed through an explicit `recv.Field` selector, Rust ones through
+/// `self.field` (`rust_fields`) and TS/TSX/JS ones through `this.field` (`js_fields`); the
+/// other languages (attribute access in Python, implicit access in Java/Kotlin) would each
+/// need their own handling, deferred rather than guessed at.
 fn field_access_supports(language: Language) -> bool {
     LanguageCapabilities::for_language(language).field_accesses
 }
@@ -2151,6 +2148,12 @@ pub fn extract_field_access_sites_for_file(
     }
     if language == Language::Rust {
         return crate::rust_fields::self_accesses(tree.root_node(), source, package_path);
+    }
+    if matches!(
+        language,
+        Language::TypeScript | Language::Tsx | Language::JavaScript
+    ) {
+        return crate::js_fields::this_accesses(tree.root_node(), source, package_path);
     }
     let mut sites = Vec::new();
     walk_field_accesses(tree.root_node(), source, package_path, None, &mut sites);
@@ -4149,7 +4152,13 @@ func F(a *o.A) {
             Language::Kotlin,
             Language::Rust,
         ];
-        let field_arms = [Language::Go, Language::Rust];
+        let field_arms = [
+            Language::Go,
+            Language::Rust,
+            Language::TypeScript,
+            Language::Tsx,
+            Language::JavaScript,
+        ];
         for &lang in Language::ALL {
             let caps = LanguageCapabilities::for_language(lang);
             assert_eq!(caps.params, params_arms.contains(&lang), "{lang:?} params");

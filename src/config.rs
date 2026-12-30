@@ -1156,10 +1156,23 @@ pub(crate) fn hierarchy_checks() -> Vec<Check> {
     ]
     .into_iter()
     .map(|name| Check {
-        scope: vec!["!**/*.py".to_string()],
+        scope: hierarchy_scope(name),
         ..whole_repo_check(name, name)
     })
     .collect()
+}
+
+/// TS/JS field data (T3.2b) makes the field consumers fire on a language nobody has
+/// measured them on; a corpus task lifts this exclusion.
+fn hierarchy_scope(name: &str) -> Vec<String> {
+    let mut scope = vec!["!**/*.py".to_string()];
+    if matches!(name, "pull-up-field" | "push-down-field") {
+        use crate::checker::Language;
+        for language in [Language::TypeScript, Language::Tsx, Language::JavaScript] {
+            scope.extend(language.extensions().iter().map(|e| format!("!**/*.{e}")));
+        }
+    }
+    scope
 }
 
 /// Rust-specific and Rust-ported checks (docs/rust-parity.md).
