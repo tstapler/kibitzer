@@ -1,15 +1,29 @@
 //! Per-language adapter for the syntactic local-type walk that `god_class` (ATFD),
 //! `feature_envy` and `isp_fat_interface` share: re-locating a symbol's declaration
 //! node, collecting the locals whose type is readable without type inference, and
-//! resolving a qualified type through the file's import aliases. Go is the only
-//! implementation; a language adds one by implementing [`LocalTypes`].
+//! resolving a qualified type through the file's import aliases. Go is the only adapter
+//! a consumer is wired to; ECMAScript, Python, Java and Kotlin adapters live in the
+//! submodules and are reached through [`for_language`] once a port (T3.6) wires them.
+//!
+//! Shared limits of the non-Go adapters, each a grammar gap rather than a guess:
+//! - `x = Foo()` (Python) and `val x = Foo()` (Kotlin) are indistinguishable from a
+//!   function call without name resolution, so only annotated locals are recorded.
+//! - Import aliases are Go-only (`ArchModel::file_import_aliases`), so a dotted type
+//!   resolves to `None` for every other language until an alias model exists.
+//! - Generic, union, array and function types resolve to `None`, as Go's do.
 
 use std::collections::HashMap;
 
 use tree_sitter::Node;
 
+use crate::checker::Language;
 use crate::god_class::node_text;
 use crate::node_kind::GoKind;
+
+mod ecma;
+mod java;
+mod kotlin;
+mod python;
 
 pub(crate) trait LocalTypes {
     /// Finds the function or method declaration node whose declared name and 1-indexed
@@ -40,6 +54,69 @@ pub(crate) trait LocalTypes {
         type_name: &str,
         file_aliases: Option<&HashMap<String, String>>,
     ) -> Option<String>;
+}
+
+/// The adapter for `language`, or `None` for one without a local-type walker (Rust and
+/// Bash). No consumer calls this yet: `god_class`, `feature_envy` and `isp_fat_interface`
+/// stay bound to [`GO`], so the new adapters produce no output.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "wired by the T3.6 model-check ports")
+)]
+pub(crate) fn for_language(language: Language) -> Option<&'static dyn LocalTypes> {
+    match language {
+        Language::Go => Some(&GO),
+        Language::TypeScript | Language::Tsx | Language::JavaScript => Some(&ecma::ECMA),
+        Language::Python => Some(&python::PYTHON),
+        Language::Java => Some(&java::JAVA),
+        Language::Kotlin => Some(&kotlin::KOTLIN),
+        Language::Rust | Language::Bash => None,
+    }
+}
+
+/// Depth-first search for a node of one of `kinds` whose `name` field reads `name` and
+/// whose start line is `line` (1-indexed); the shared body of the non-Go `find_method_node`s.
+fn find_named_declaration<'a>(
+    node: Node<'a>,
+    line: usize,
+    name: &str,
+    source: &str,
+    kinds: &[&str],
+) -> Option<Node<'a>> {
+    if kinds.contains(&node.kind())
+        && node.start_position().row + 1 == line
+        && node
+            .child_by_field_name("name")
+            .is_some_and(|n| node_text(n, source) == name)
+    {
+        return Some(node);
+    }
+    let mut cursor = node.walk();
+    node.children(&mut cursor)
+        .find_map(|child| find_named_declaration(child, line, name, source, kinds))
+}
+
+/// `"{target}::{name}"` for `alias.Name` when `alias` is a known import alias. Exactly
+/// one dot: `a.b.C` cannot be told apart from a nested type without a module graph.
+fn resolve_single_qualifier(
+    type_name: &str,
+    file_aliases: Option<&HashMap<String, String>>,
+) -> Option<String> {
+    let (alias, name) = type_name.split_once('.')?;
+    if name.contains('.') {
+        return None;
+    }
+    let target = file_aliases?.get(alias)?;
+    Some(format!("{target}::{name}"))
+}
+
+/// Test helper: `&[("a", "T")]` to the sorted pair list `collect_typed_locals` tests compare.
+#[cfg(test)]
+fn test_pairs(items: &[(&str, &str)]) -> Vec<(String, String)> {
+    items
+        .iter()
+        .map(|(a, b)| (a.to_string(), b.to_string()))
+        .collect()
 }
 
 pub(crate) struct GoLocalTypes;
@@ -367,5 +444,33 @@ func M(i interface{}, s []S) {
         assert_eq!(GO.resolve_qualified_type("Foo", Some(&aliases)), None);
         assert_eq!(GO.resolve_qualified_type("nope.Baz", Some(&aliases)), None);
         assert_eq!(GO.resolve_qualified_type("other.Baz", None), None);
+    }
+
+    #[test]
+    fn for_language_covers_every_language_with_a_walker() {
+        for lang in Language::ALL {
+            let expected = !matches!(lang, Language::Rust | Language::Bash);
+            assert_eq!(for_language(*lang).is_some(), expected, "{lang:?}");
+        }
+    }
+
+    #[test]
+    fn each_adapter_finds_its_own_languages_declaration() {
+        let cases = [
+            (Language::TypeScript, "class A { m(a: Foo) {} }\n", "m"),
+            (Language::JavaScript, "function f(a) {}\n", "f"),
+            (Language::Python, "def f(a: Foo): pass\n", "f"),
+            (Language::Java, "class A { void m(Foo a) {} }\n", "m"),
+            (Language::Kotlin, "fun f(a: Foo) {}\n", "f"),
+        ];
+        for (lang, src, name) in cases {
+            let tree = GrammarCache::new().parse(lang, src).unwrap();
+            let own = for_language(lang).unwrap();
+            assert!(
+                own.find_method_node(tree.root_node(), 1, name, src)
+                    .is_some(),
+                "{lang:?} adapter"
+            );
+        }
     }
 }
