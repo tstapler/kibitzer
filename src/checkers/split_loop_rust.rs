@@ -1,9 +1,9 @@
-//! `split-loop-rust`: Fowler's Split Loop. Flags a loop body advancing 2+ accumulators
-//! (`x op= e`, `x = x <op> e`) that do not feed each other; precision over recall, so loops with
-//! early exits, ambiguous accumulator uses or tally-only counters are skipped.
+//! `split-loop-rust`: the Rust grammar's loop, assignment and branch shapes for the shared
+//! split-loop engine (`split_loop_core`). Precision over recall: loops with early exits,
+//! ambiguous accumulator uses or tally-only counters are skipped.
 //! Rules and backtest: docs/split-loop-rust-false-positives.md.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::path::Path;
 
 use anyhow::{Context, Result};
@@ -12,18 +12,19 @@ use tree_sitter::Node;
 use super::rust_common::{in_test_code, is_test_path, text};
 use crate::checker::{CheckContext, Checker, Finding, Language};
 use crate::checkers::file_size::is_generated;
+use crate::checkers::split_loop_core::{
+    self as core, BodyScan, Guard, MAX_TREE_DEPTH, SplitLoopSpec, commit_update, exceeds_depth,
+    identifier_set, scan_children, scan_guarded,
+};
 use crate::tree_walk::walk_preorder;
-use crate::union_find;
 
-/// Bounds the quadratic `accounted` scan; larger loops are skipped, not flagged.
-const MAX_LOOP_BODY_NODES: usize = 5000;
-const TUPLE_PREFIX: &str = "#tuple@";
+const CHECK_NAME: &str = "split-loop-rust";
 
 pub struct SplitLoopRustChecker;
 
 impl Checker for SplitLoopRustChecker {
     fn name(&self) -> &str {
-        "split-loop-rust"
+        CHECK_NAME
     }
 
     fn description(&self) -> &str {
@@ -43,31 +44,17 @@ impl Checker for SplitLoopRustChecker {
             return Ok(Vec::new());
         }
         let tree = ctx.tree.context("split-loop-rust requires a parsed tree")?;
-        // The scanners recurse; skip pathological nesting as the Go checker does.
-        if crate::checkers::split_loop::exceeds_depth(
-            tree.root_node(),
-            crate::checkers::split_loop::MAX_TREE_DEPTH,
-        ) {
+        if exceeds_depth(tree.root_node(), MAX_TREE_DEPTH) {
             return Ok(Vec::new());
         }
         let mut findings = Vec::new();
-        walk_preorder(tree.root_node(), &mut |node| {
-            if matches!(
-                node.kind(),
-                "for_expression" | "while_expression" | "loop_expression"
-            ) && !in_test_code(node, ctx.source)
-                && let Some(names) = independent_accumulators(node, ctx.source)
-            {
-                findings.push(Finding {
-                    line: node.start_position().row + 1,
-                    message: format!(
-                        "[split-loop-rust] loop advances independent accumulators ({}) — Fowler's Split Loop: consider one loop per accumulator group",
-                        names.join(", ")
-                    ),
-                });
-            }
-            true
-        });
+        let spec = RustSplitLoop { source: ctx.source };
+        core::visit(
+            &spec,
+            tree.root_node(),
+            ctx.source.as_bytes(),
+            &mut findings,
+        );
         Ok(findings)
     }
 }
@@ -76,232 +63,146 @@ inventory::submit! {
     crate::checker::CheckerFactory(|| vec![Box::new(SplitLoopRustChecker)])
 }
 
-struct Update {
-    name: String,
-    deps: BTreeSet<String>,
-    /// `(branching node id, arm index)` per enclosing `if`/`match` arm.
-    branches: Vec<(usize, usize)>,
-    /// `x += 1`: a tally riding along with another job.
-    counter: bool,
+/// Holds the `&str` view of the source because `rust_common` helpers take `&str`, not bytes.
+struct RustSplitLoop<'a> {
+    source: &'a str,
 }
 
-#[derive(Default)]
-struct Guard {
-    idents: BTreeSet<String>,
-    spans: Vec<(usize, usize)>,
-    branch: Option<(usize, usize)>,
-}
+impl SplitLoopSpec for RustSplitLoop<'_> {
+    fn name(&self) -> &'static str {
+        CHECK_NAME
+    }
 
-#[derive(Default)]
-struct BodyScan {
-    updates: Vec<Update>,
-    locals: BTreeMap<String, BTreeSet<String>>,
-    accounted: Vec<(usize, usize)>,
-    plain_assigns: BTreeMap<String, BTreeSet<String>>,
-    has_early_exit: bool,
-}
+    fn is_loop(&self, node: Node) -> bool {
+        matches!(
+            node.kind(),
+            "for_expression" | "while_expression" | "loop_expression"
+        )
+    }
 
-fn exceeds_node_count(root: Node, limit: usize) -> bool {
-    let mut count = 0usize;
-    walk_preorder(root, &mut |_| {
-        count += 1;
-        count <= limit
-    });
-    count > limit
-}
+    fn is_identifier(&self, node: Node) -> bool {
+        matches!(node.kind(), "identifier" | "shorthand_field_identifier")
+    }
 
-fn identifiers(node: Node, source: &str, out: &mut Vec<(String, usize)>) {
-    walk_preorder(node, &mut |n| {
-        if matches!(n.kind(), "identifier" | "shorthand_field_identifier") {
-            out.push((text(n, source).to_string(), n.start_byte()));
-        }
+    fn is_reportable(&self, loop_node: Node, _: &[u8]) -> bool {
+        !in_test_code(loop_node, self.source)
+    }
+
+    /// `keys.push(k); values.push(v)` over `(k, v)` are projections of one item, so any two
+    /// item-fed accumulators form one group (Go links only pairs that share an input).
+    fn links_all_item_fed(&self) -> bool {
         true
-    });
-}
+    }
 
-fn identifier_set(node: Node, source: &str) -> BTreeSet<String> {
-    let mut v = Vec::new();
-    identifiers(node, source, &mut v);
-    v.into_iter().map(|(n, _)| n).collect()
-}
-
-fn header_variables(loop_node: Node, source: &str) -> BTreeSet<String> {
-    let mut vars = BTreeSet::new();
-    match loop_node.kind() {
-        "for_expression" => {
-            if let Some(p) = loop_node.child_by_field_name("pattern") {
-                vars.extend(identifier_set(p, source));
+    fn header_variables(&self, loop_node: Node, _: &[u8]) -> BTreeSet<String> {
+        let spec = self;
+        let source = self.source.as_bytes();
+        let mut vars = BTreeSet::new();
+        match loop_node.kind() {
+            "for_expression" => {
+                if let Some(p) = loop_node.child_by_field_name("pattern") {
+                    vars.extend(identifier_set(spec, p, source));
+                }
             }
-        }
-        // `while cond { .. }` / `while let`: the condition steers every statement in the body.
-        "while_expression" => {
-            if let Some(c) = loop_node.child_by_field_name("condition") {
-                vars.extend(identifier_set(c, source));
+            // `while cond { .. }` / `while let`: the condition steers every statement in the body.
+            "while_expression" => {
+                if let Some(c) = loop_node.child_by_field_name("condition") {
+                    vars.extend(identifier_set(spec, c, source));
+                }
             }
+            _ => {}
         }
-        _ => {}
+        vars
     }
-    vars
+
+    fn scan_statements(&self, node: Node, _: &[u8], guards: &mut Vec<Guard>, scan: &mut BodyScan) {
+        let source = self.source.as_bytes();
+        match node.kind() {
+            "for_expression" | "while_expression" | "loop_expression" | "closure_expression"
+            | "function_item" | "async_block" => return,
+            "break_expression" | "continue_expression" | "return_expression" | "try_expression" => {
+                scan.has_early_exit = true;
+                return;
+            }
+            "compound_assignment_expr" | "assignment_expression" => {
+                note_exits(node, scan);
+                record_assignment(self, node, guards, scan);
+                return;
+            }
+            "call_expression" => {
+                note_exits(node, scan);
+            }
+            "let_declaration" => {
+                note_exits(node, scan);
+                record_local(self, node, scan);
+                return;
+            }
+            "if_expression" => {
+                scan_guarded(self, node, &["condition"], source, guards, scan);
+                return;
+            }
+            "match_expression" => {
+                scan_match(self, node, guards, scan);
+                return;
+            }
+            _ => {}
+        }
+        scan_children(self, node, source, guards, scan);
+    }
+
+    /// `if` consequence = 0, alternative = 1. `match` arms are handled by `scan_match`.
+    fn arm_index(&self, parent: Node, child: Node, _: usize) -> Option<usize> {
+        if parent.kind() != "if_expression" {
+            return None;
+        }
+        let is_field =
+            |field| parent.child_by_field_name(field).map(|c| c.id()) == Some(child.id());
+        if is_field("consequence") {
+            Some(0)
+        } else if is_field("alternative") {
+            Some(1)
+        } else {
+            None
+        }
+    }
 }
 
-fn independent_accumulators(loop_node: Node, source: &str) -> Option<Vec<String>> {
-    let body = loop_node.child_by_field_name("body")?;
-    if exceeds_node_count(body, MAX_LOOP_BODY_NODES) {
-        return None;
+/// Like `core::scan_guarded`, but each `match_arm` is its own branch guarded by its pattern.
+fn scan_match(spec: &RustSplitLoop, node: Node, guards: &mut Vec<Guard>, scan: &mut BodyScan) {
+    let source = spec.source.as_bytes();
+    let mut guard = Guard::default();
+    if let Some(g) = node.child_by_field_name("value") {
+        guard.idents.extend(identifier_set(spec, g, source));
+        guard.spans.push((g.start_byte(), g.end_byte()));
     }
-    let header_vars = header_variables(loop_node, source);
-    let mut scan = BodyScan::default();
-    scan_statements(body, source, &mut Vec::new(), &mut scan);
-    if scan.has_early_exit {
-        return None;
-    }
-    let locals: BTreeSet<&String> = scan.locals.keys().collect();
-    let tallies_only = |name: &str| {
-        scan.updates
-            .iter()
-            .filter(|u| u.name == name)
-            .all(|u| u.counter)
-    };
-    let mut by_name: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-    for u in &scan.updates {
-        if header_vars.contains(&u.name) || locals.contains(&u.name) || tallies_only(&u.name) {
+    guards.push(guard);
+    let mut cursor = node.walk();
+    let children: Vec<Node> = node.children(&mut cursor).collect();
+    let mut arm = 0usize;
+    for child in children {
+        if child.kind() == "match_block" {
+            let mut c2 = child.walk();
+            for arm_node in child.children(&mut c2).filter(|c| c.kind() == "match_arm") {
+                let mut g = Guard {
+                    branch: Some((node.id(), arm)),
+                    ..Guard::default()
+                };
+                if let Some(p) = arm_node.child_by_field_name("pattern") {
+                    g.idents.extend(identifier_set(spec, p, source));
+                    g.spans.push((p.start_byte(), p.end_byte()));
+                }
+                arm += 1;
+                guards.push(g);
+                spec.scan_statements(arm_node, source, guards, scan);
+                guards.pop();
+            }
             continue;
         }
-        by_name
-            .entry(u.name.clone())
-            .or_default()
-            .extend(u.deps.iter().cloned());
+        guards.push(Guard::default());
+        spec.scan_statements(child, source, guards, scan);
+        guards.pop();
     }
-    if by_name.len() < 2 {
-        return None;
-    }
-    let names: Vec<String> = by_name.keys().cloned().collect();
-
-    let mut idents = Vec::new();
-    identifiers(body, source, &mut idents);
-    let unaccounted = idents.iter().any(|(name, start)| {
-        by_name.contains_key(name)
-            && !scan
-                .accounted
-                .iter()
-                .any(|(s, e)| *s <= *start && *start < *e)
-    });
-    if unaccounted {
-        return None;
-    }
-
-    let mut parent: Vec<usize> = (0..names.len()).collect();
-    for (i, name) in names.iter().enumerate() {
-        for dep in expand_deps(&by_name[name], &scan) {
-            if dep != *name
-                && let Some(j) = names.iter().position(|n| *n == dep)
-            {
-                union_find::union(&mut parent, i, j);
-            }
-        }
-    }
-    link_partitioned(&scan.updates, &names, &mut parent);
-    let shared: BTreeSet<&String> = header_vars.iter().chain(scan.locals.keys()).collect();
-    link_shared_inputs(&names, &by_name, &scan, &shared, &mut parent);
-    let mut roots = BTreeSet::new();
-    for i in 0..names.len() {
-        roots.insert(union_find::root(&mut parent, i));
-    }
-    (roots.len() >= 2).then_some(names)
-}
-
-fn link_partitioned(updates: &[Update], names: &[String], parent: &mut [usize]) {
-    let index_of = |n: &str| names.iter().position(|x| x == n);
-    for (i, a) in updates.iter().enumerate() {
-        for b in &updates[i + 1..] {
-            let same_guard = !a.branches.is_empty() && a.branches == b.branches;
-            let exclusive = same_guard
-                || a.branches.iter().any(|(id, arm)| {
-                    b.branches
-                        .iter()
-                        .any(|(id2, arm2)| id == id2 && arm != arm2)
-                });
-            if let (true, Some(x), Some(y)) = (exclusive, index_of(&a.name), index_of(&b.name)) {
-                union_find::union(parent, x, y);
-            }
-        }
-    }
-}
-
-fn link_shared_inputs(
-    names: &[String],
-    by_name: &BTreeMap<String, BTreeSet<String>>,
-    scan: &BodyScan,
-    shared: &BTreeSet<&String>,
-    parent: &mut [usize],
-) {
-    let inputs: Vec<BTreeSet<String>> = names
-        .iter()
-        .map(|n| {
-            expand_deps(&by_name[n], scan)
-                .into_iter()
-                .filter(|d| d != "_" && (shared.contains(d) || d.starts_with(TUPLE_PREFIX)))
-                .collect()
-        })
-        .collect();
-    // Accumulators fed by *any* per-iteration value (`keys.push(k); values.push(v)` over
-    // `(k, v)`) are parallel projections of one item, so they count as one group.
-    let item_fed: Vec<usize> = (0..names.len())
-        .filter(|&i| !inputs[i].is_empty())
-        .collect();
-    for pair in item_fed.windows(2) {
-        union_find::union(parent, pair[0], pair[1]);
-    }
-}
-
-fn expand_deps(direct: &BTreeSet<String>, scan: &BodyScan) -> BTreeSet<String> {
-    let mut seen = BTreeSet::new();
-    let mut stack: Vec<String> = direct.iter().cloned().collect();
-    while let Some(name) = stack.pop() {
-        if !seen.insert(name.clone()) {
-            continue;
-        }
-        for map in [&scan.locals, &scan.plain_assigns] {
-            if let Some(defs) = map.get(&name) {
-                stack.extend(defs.iter().cloned());
-            }
-        }
-    }
-    seen
-}
-
-fn scan_statements(node: Node, source: &str, guards: &mut Vec<Guard>, scan: &mut BodyScan) {
-    match node.kind() {
-        "for_expression" | "while_expression" | "loop_expression" | "closure_expression"
-        | "function_item" | "async_block" => return,
-        "break_expression" | "continue_expression" | "return_expression" | "try_expression" => {
-            scan.has_early_exit = true;
-            return;
-        }
-        "compound_assignment_expr" | "assignment_expression" => {
-            note_exits(node, scan);
-            record_assignment(node, source, guards, scan);
-            return;
-        }
-        "call_expression" => {
-            note_exits(node, scan);
-        }
-        "let_declaration" => {
-            note_exits(node, scan);
-            record_local(node, source, scan);
-            return;
-        }
-        "if_expression" => {
-            scan_guarded(node, &["condition"], source, guards, scan);
-            return;
-        }
-        "match_expression" => {
-            scan_guarded(node, &["value"], source, guards, scan);
-            return;
-        }
-        _ => {}
-    }
-    scan_children(node, source, guards, scan);
+    guards.pop();
 }
 
 /// A `?`/`return`/`break`/`continue` buried inside a statement that is otherwise recorded whole.
@@ -318,120 +219,24 @@ fn note_exits(node: Node, scan: &mut BodyScan) {
     });
 }
 
-fn scan_children(node: Node, source: &str, guards: &mut Vec<Guard>, scan: &mut BodyScan) {
-    let mut cursor = node.walk();
-    for child in node.children(&mut cursor) {
-        scan_statements(child, source, guards, scan);
-    }
-}
-
-fn scan_guarded(
-    node: Node,
-    guard_fields: &[&str],
-    source: &str,
-    guards: &mut Vec<Guard>,
-    scan: &mut BodyScan,
-) {
-    let mut guard = Guard::default();
-    for field in guard_fields {
-        if let Some(g) = node.child_by_field_name(field) {
-            guard.idents.extend(identifier_set(g, source));
-            guard.spans.push((g.start_byte(), g.end_byte()));
-        }
-    }
-    guards.push(guard);
-    let mut cursor = node.walk();
-    let children: Vec<Node> = node.children(&mut cursor).collect();
-    let mut arm = 0usize;
-    for child in children {
-        let branch = match (node.kind(), child.kind()) {
-            ("if_expression", _) => {
-                let consequence = node.child_by_field_name("consequence");
-                let alternative = node.child_by_field_name("alternative");
-                if Some(child.id()) == consequence.map(|c| c.id()) {
-                    Some((node.id(), 0))
-                } else if Some(child.id()) == alternative.map(|c| c.id()) {
-                    Some((node.id(), 1))
-                } else {
-                    None
-                }
-            }
-            _ => None,
-        };
-        if node.kind() == "match_expression" && child.kind() == "match_block" {
-            // Each arm is its own branch; the guard of an arm is its pattern.
-            let mut c2 = child.walk();
-            for arm_node in child.children(&mut c2).filter(|c| c.kind() == "match_arm") {
-                let mut g = Guard {
-                    branch: Some((node.id(), arm)),
-                    ..Guard::default()
-                };
-                if let Some(p) = arm_node.child_by_field_name("pattern") {
-                    g.idents.extend(identifier_set(p, source));
-                    g.spans.push((p.start_byte(), p.end_byte()));
-                }
-                arm += 1;
-                guards.push(g);
-                scan_statements(arm_node, source, guards, scan);
-                guards.pop();
-            }
-            continue;
-        }
-        guards.push(Guard {
-            branch,
-            ..Guard::default()
-        });
-        scan_statements(child, source, guards, scan);
-        guards.pop();
-    }
-    guards.pop();
-}
-
-fn commit_update(
-    scan: &mut BodyScan,
-    guards: &[Guard],
-    node: Node,
-    name: String,
-    mut deps: BTreeSet<String>,
-    counter: bool,
-) {
-    for g in guards {
-        deps.extend(g.idents.iter().cloned());
-        scan.accounted.extend(g.spans.iter().copied());
-    }
-    scan.accounted.push((node.start_byte(), node.end_byte()));
-    let branches = guards.iter().filter_map(|g| g.branch).collect();
-    scan.updates.push(Update {
-        name,
-        deps,
-        branches,
-        counter,
-    });
-}
-
-fn record_local(node: Node, source: &str, scan: &mut BodyScan) {
+fn record_local(spec: &RustSplitLoop, node: Node, scan: &mut BodyScan) {
     let bound = node
         .child_by_field_name("pattern")
-        .map(|p| identifier_set(p, source))
+        .map(|p| identifier_set(spec, p, spec.source.as_bytes()))
         .unwrap_or_default();
-    let mut defs = node
+    let defs = node
         .child_by_field_name("value")
-        .map(|v| identifier_set(v, source))
+        .map(|v| identifier_set(spec, v, spec.source.as_bytes()))
         .unwrap_or_default();
-    if bound.len() > 1 {
-        defs.insert(format!("{TUPLE_PREFIX}{}", node.start_byte()));
-    }
-    for name in bound {
-        scan.locals
-            .entry(name)
-            .or_default()
-            .extend(defs.iter().cloned());
-    }
-    scan.accounted.push((node.start_byte(), node.end_byte()));
+    core::record_local_binding(scan, node, bound, defs);
 }
 
 /// `x` or `x[k]` (with `x` a plain identifier) → `(x, identifiers in the index key)`.
-fn accumulator_target(target: Node, source: &str) -> Option<(String, BTreeSet<String>)> {
+fn accumulator_target(
+    spec: &RustSplitLoop,
+    target: Node,
+    source: &str,
+) -> Option<(String, BTreeSet<String>)> {
     match target.kind() {
         "identifier" => Some((text(target, source).to_string(), BTreeSet::new())),
         "index_expression" => {
@@ -441,7 +246,7 @@ fn accumulator_target(target: Node, source: &str) -> Option<(String, BTreeSet<St
             }
             let deps = target
                 .named_child(1)
-                .map(|i| identifier_set(i, source))
+                .map(|i| identifier_set(spec, i, source.as_bytes()))
                 .unwrap_or_default();
             Some((text(base, source).to_string(), deps))
         }
@@ -449,7 +254,8 @@ fn accumulator_target(target: Node, source: &str) -> Option<(String, BTreeSet<St
     }
 }
 
-fn record_assignment(node: Node, source: &str, guards: &[Guard], scan: &mut BodyScan) {
+fn record_assignment(spec: &RustSplitLoop, node: Node, guards: &[Guard], scan: &mut BodyScan) {
+    let source = spec.source;
     let (Some(lhs), Some(rhs)) = (
         node.child_by_field_name("left"),
         node.child_by_field_name("right"),
@@ -457,7 +263,7 @@ fn record_assignment(node: Node, source: &str, guards: &[Guard], scan: &mut Body
         return;
     };
     let is_plain = node.kind() == "assignment_expression";
-    let Some((name, mut deps)) = accumulator_target(lhs, source) else {
+    let Some((name, mut deps)) = accumulator_target(spec, lhs, source) else {
         return;
     };
     let rhs_idents = value_identifiers(rhs, source);
@@ -691,5 +497,85 @@ mod tests {
         assert!(!flagged(
             "let mut a = 0; let mut b = 0;\nfor v in items { a += v; let c = || { b += g(); }; }"
         ));
+    }
+
+    #[test]
+    fn accumulators_fed_by_different_item_parts_are_one_group() {
+        assert!(!flagged(
+            "let mut a = 0; let mut b = 0;\nfor (k, v) in items { a += k; b += v; }"
+        ));
+    }
+
+    #[test]
+    fn match_arms_partition_and_loops_in_test_code_are_skipped() {
+        assert!(!flagged(
+            "let (mut a, mut b) = (0, 0);\nfor _ in items { match k() { 1 => a += g(), _ => b += h() } }"
+        ));
+        assert!(flagged(
+            "let (mut a, mut b) = (0, 0);\nfor _ in items { a += g(); match k() { 1 => b += h(), _ => {} } }"
+        ));
+        let src = "#[cfg(test)]\nmod t {\n    #[test]\n    fn f() {\n        let (mut a, mut b) = (0, 0);\n        for _ in 0..3 { a += g(); b += h(); }\n    }\n}\n";
+        let f = crate::test_support::check_rust_source(&SplitLoopRustChecker, src).unwrap();
+        assert!(f.is_empty(), "{f:?}");
+    }
+
+    const AB: &str = "let mut a = 0; let mut b = 0;\n";
+
+    #[test]
+    fn three_item_fed_accumulators_chain_into_one_group() {
+        assert!(!flagged(
+            "let (mut a, mut b, mut c) = (0, 0, 0);\nfor (x, y, z) in items { a += x; b += y; c += z; }"
+        ));
+    }
+
+    #[test]
+    fn while_condition_variables_steer_the_body() {
+        assert!(!flagged(&format!(
+            "{AB}let mut cur = 0; let lim = 9;\nwhile cur < lim {{ a += g(); cur += step(); }}"
+        )));
+    }
+
+    #[test]
+    fn closures_and_async_blocks_are_their_own_scope() {
+        assert!(!flagged(&format!(
+            "{AB}for v in items {{ a += v; run(|| {{ b += g(); }}); }}"
+        )));
+        assert!(!flagged(&format!(
+            "{AB}for v in items {{ a += v; async {{ b += g(); }}; }}"
+        )));
+    }
+
+    #[test]
+    fn question_marks_in_statements_are_early_exits() {
+        assert!(!flagged(&format!(
+            "{AB}for _ in items {{ a += g(); b += h(); k()?; }}"
+        )));
+        assert!(!flagged(&format!(
+            "{AB}for _ in items {{ a += g(); b += h(); let t = k()?; }}"
+        )));
+        assert!(!flagged(&format!(
+            "{AB}for _ in items {{ a += g(); b += h(); match k()? {{ _ => {{}} }} }}"
+        )));
+        assert!(flagged(&format!(
+            "{AB}for _ in items {{ a += g(); b += h(); let t = || {{ k()?; }}; }}"
+        )));
+    }
+
+    #[test]
+    fn shared_if_and_match_conditions_link_their_branches() {
+        assert!(!flagged(&format!(
+            "{AB}for m in items {{ if m > 0 {{ a += g(); }} if m < 0 {{ b += h(); }} }}"
+        )));
+        assert!(!flagged(&format!(
+            "{AB}for m in items {{ match m {{ 1 => a += g(), _ => {{}} }} match m {{ 2 => b += h(), _ => {{}} }} }}"
+        )));
+    }
+
+    #[test]
+    fn a_loop_nested_in_a_loop_is_reported_on_its_own() {
+        let f = findings(&format!(
+            "{AB}for v in items {{ for w in items {{ a += g(); b += h(); }} }}"
+        ));
+        assert_eq!(f.len(), 1, "{f:?}");
     }
 }

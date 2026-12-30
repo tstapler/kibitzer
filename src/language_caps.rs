@@ -17,7 +17,8 @@ pub(crate) struct LanguageCapabilities {
     pub field_accesses: bool,
     /// Call sites feeding `call_graph_supports` consumers; Rust is excluded on purpose.
     pub call_graph: bool,
-    /// Call edges kept in the model: `call_graph` plus Rust.
+    /// Call edges kept in the model: `call_graph` plus Rust and Python, whose edges no
+    /// default consumer reads yet.
     pub call_edges: bool,
     /// Type relations (`type_relation_supports`).
     pub type_relations: bool,
@@ -57,9 +58,23 @@ impl LanguageCapabilities {
                 api_compat: true,
                 test_no_assertion: true,
             },
-            Language::TypeScript | Language::Tsx => Self {
+            Language::TypeScript => Self {
                 symbols: true,
                 params: true,
+                struct_field_types: true,
+                field_accesses: true,
+                call_graph: true,
+                call_edges: true,
+                type_relations: true,
+                import_graph: true,
+                api_compat: true,
+                test_no_assertion: true,
+            },
+            Language::Tsx => Self {
+                symbols: true,
+                params: true,
+                struct_field_types: true,
+                field_accesses: true,
                 call_graph: true,
                 call_edges: true,
                 type_relations: true,
@@ -69,30 +84,41 @@ impl LanguageCapabilities {
             },
             Language::JavaScript => Self {
                 symbols: true,
+                params: true,
+                struct_field_types: true,
+                field_accesses: true,
                 call_graph: true,
                 call_edges: true,
                 type_relations: true,
                 import_graph: true,
                 api_compat: true,
-                ..NONE
+                test_no_assertion: true,
             },
             Language::Python => Self {
                 symbols: true,
+                type_relations: true,
+                params: true,
+                import_graph: true,
+                api_compat: true,
+                test_no_assertion: true,
+                call_edges: true,
+                ..NONE
+            },
+            Language::Java => Self {
+                symbols: true,
+                params: true,
+                type_relations: true,
                 import_graph: true,
                 api_compat: true,
                 test_no_assertion: true,
                 ..NONE
             },
-            Language::Java => Self {
-                symbols: true,
-                type_relations: true,
-                import_graph: true,
-                ..NONE
-            },
             Language::Kotlin => Self {
                 symbols: true,
+                params: true,
                 type_relations: true,
                 import_graph: true,
+                api_compat: true,
                 test_no_assertion: true,
                 ..NONE
             },
@@ -118,18 +144,21 @@ mod tests {
     use super::*;
 
     /// Frozen results of the pre-table predicates (`a7c8705`..`fcc1d13`), one row per
-    /// `Language::ALL` entry, in this field order.
+    /// `Language::ALL` entry, in this field order. `params` has since been raised for
+    /// JavaScript, Python, Java and Kotlin (T3.1), and the two field flags for TypeScript, TSX
+    /// and JavaScript (T3.2b).
     #[rustfmt::skip]
     fn frozen(lang: Language) -> [bool; 10] {
         // symbols, params, struct_field_types, field_accesses, call_graph, call_edges,
         // type_relations, import_graph, api_compat, test_no_assertion
         match lang {
             Language::Go => [true, true, true, true, true, true, true, true, true, true],
-            Language::TypeScript | Language::Tsx => [true, true, false, false, true, true, true, true, true, false],
-            Language::JavaScript => [true, false, false, false, true, true, true, true, true, false],
-            Language::Python => [true, false, false, false, false, false, false, true, true, true],
-            Language::Java => [true, false, false, false, false, false, true, true, false, false],
-            Language::Kotlin => [true, false, false, false, false, false, true, true, false, true],
+            Language::TypeScript => [true, true, true, true, true, true, true, true, true, true],
+            Language::Tsx => [true, true, true, true, true, true, true, true, true, false],
+            Language::JavaScript => [true, true, true, true, true, true, true, true, true, true],
+            Language::Python => [true, true, false, false, false, true, true, true, true, true],
+            Language::Java => [true, true, false, false, false, false, true, true, true, true],
+            Language::Kotlin => [true, true, false, false, false, false, true, true, true, true],
             Language::Rust => [true, true, true, true, false, true, true, true, true, true],
             Language::Bash => [false; 10],
         }

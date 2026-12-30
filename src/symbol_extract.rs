@@ -37,8 +37,9 @@ use tree_sitter::{Node, Tree};
 use crate::arch_model::{AccessKind, SymbolKind, SymbolNode, TypeRelationKind};
 use crate::checker::Language;
 use crate::language_caps::LanguageCapabilities;
+use crate::local_types::{GO, LocalTypes};
 use crate::node_kind::{
-    GoKind, JavaKind, JavaScriptKind, KotlinKind, RustKind, TsxKind, TypeScriptKind,
+    GoKind, JavaKind, JavaScriptKind, KotlinKind, PythonKind, RustKind, TsxKind, TypeScriptKind,
 };
 use crate::rust_syntax::RustProdContext;
 
@@ -364,7 +365,7 @@ fn node_text<'a>(node: Node, source: &'a str) -> &'a str {
 /// every grammar verified for this epic, the `name` field's text never actually includes
 /// the type-parameter list (it's a sibling field), but this guards against a future
 /// language folding them together.
-fn strip_generic_params(name: &str) -> String {
+pub(crate) fn strip_generic_params(name: &str) -> String {
     match name.find(['[', '<']) {
         Some(idx) => name[..idx].to_string(),
         None => name.to_string(),
@@ -706,7 +707,15 @@ fn extract_params(node: Node, language: Language, source: &str) -> Vec<(String, 
     if !LanguageCapabilities::for_language(language).params {
         return Vec::new();
     }
-    let Some(list) = node.child_by_field_name("parameters") else {
+    // The Kotlin grammar gives the parameter list no field name.
+    let list = if language == Language::Kotlin {
+        let mut c = node.walk();
+        node.children(&mut c)
+            .find(|n| n.kind() == "function_value_parameters")
+    } else {
+        node.child_by_field_name("parameters")
+    };
+    let Some(list) = list else {
         return Vec::new();
     };
     let mut out = Vec::new();
@@ -780,11 +789,142 @@ fn extract_params(node: Node, language: Language, source: &str) -> Vec<(String, 
                 out.push((name, NormalizedType::from_rust(node_text(ty, source)).0));
             }
         }
-        Language::JavaScript
-        | Language::Python
-        | Language::Java
-        | Language::Kotlin
-        | Language::Bash => {
+        // Non-goal (typed-node-kind-migration): per-language parameter kinds are raw strings, like TS above.
+        Language::JavaScript => {
+            for param in list.named_children(&mut cursor) {
+                if param.kind() == "comment" {
+                    continue;
+                }
+                let target = match param.kind() {
+                    "assignment_pattern" => param.child_by_field_name("left"),
+                    _ => Some(param),
+                };
+                let name = target
+                    .filter(|t| {
+                        t.kind() == "identifier"
+                            || (t.kind() == "rest_pattern"
+                                && t.named_child(0).is_some_and(|c| c.kind() == "identifier"))
+                    })
+                    .map_or_else(
+                        || format!("{RUST_PATTERN_PREFIX}{}>", out.len()),
+                        |t| node_text(t, source).to_string(),
+                    );
+                out.push((name, String::new()));
+            }
+        }
+        // Non-goal (typed-node-kind-migration): per-language parameter kinds are raw strings, like TS above.
+        Language::Python => {
+            for param in list.named_children(&mut cursor) {
+                let (name_node, ty) = match param.kind() {
+                    "identifier" | "list_splat_pattern" | "dictionary_splat_pattern" => {
+                        (Some(param), None)
+                    }
+                    "default_parameter" => (param.child_by_field_name("name"), None),
+                    "typed_default_parameter" => (
+                        param.child_by_field_name("name"),
+                        param.child_by_field_name("type"),
+                    ),
+                    "typed_parameter" => (param.named_child(0), param.child_by_field_name("type")),
+                    // py2 tuple parameter: a placeholder keeps later indices stable.
+                    "tuple_pattern" => (Some(param), None),
+                    // `*` / `/` separators and comments.
+                    _ => continue,
+                };
+                let name = name_node
+                    .filter(|n| {
+                        matches!(
+                            n.kind(),
+                            "identifier" | "list_splat_pattern" | "dictionary_splat_pattern"
+                        )
+                    })
+                    .map_or_else(
+                        || format!("{RUST_PATTERN_PREFIX}{}>", out.len()),
+                        |n| node_text(n, source).to_string(),
+                    );
+                // The receiver is not an argument; mirrors Go/Rust receiver exclusion.
+                if out.is_empty() && matches!(name.as_str(), "self" | "cls") {
+                    continue;
+                }
+                let ty = ty.map_or_else(String::new, |t| node_text(t, source).to_string());
+                out.push((name, ty));
+            }
+        }
+        // Non-goal (typed-node-kind-migration): per-language parameter kinds are raw strings, like TS above.
+        Language::Java => {
+            for param in list.named_children(&mut cursor) {
+                match param.kind() {
+                    "formal_parameter" => {
+                        let (Some(name), Some(ty)) = (
+                            param.child_by_field_name("name"),
+                            param.child_by_field_name("type"),
+                        ) else {
+                            continue;
+                        };
+                        let dims = param
+                            .child_by_field_name("dimensions")
+                            .map_or("", |d| node_text(d, source));
+                        out.push((
+                            node_text(name, source).to_string(),
+                            format!("{}{dims}", node_text(ty, source)),
+                        ));
+                    }
+                    "spread_parameter" => {
+                        let mut c = param.walk();
+                        let name = param
+                            .named_children(&mut c)
+                            .find(|n| n.kind() == "variable_declarator")
+                            .and_then(|d| d.child_by_field_name("name"));
+                        let mut c = param.walk();
+                        let ty = param.named_children(&mut c).find(|n| {
+                            !matches!(
+                                n.kind(),
+                                "modifiers"
+                                    | "annotation"
+                                    | "marker_annotation"
+                                    | "variable_declarator"
+                            )
+                        });
+                        if let (Some(name), Some(ty)) = (name, ty) {
+                            out.push((
+                                node_text(name, source).to_string(),
+                                format!("...{}", node_text(ty, source)),
+                            ));
+                        }
+                    }
+                    // `receiver_parameter` is a type-only pseudo-parameter.
+                    _ => {}
+                }
+            }
+        }
+        // Non-goal (typed-node-kind-migration): per-language parameter kinds are raw strings, like TS above.
+        Language::Kotlin => {
+            let mut variadic = false;
+            for child in list.named_children(&mut cursor) {
+                match child.kind() {
+                    "parameter_modifiers" => {
+                        variadic = node_text(child, source).contains("vararg");
+                    }
+                    "parameter" => {
+                        let mut c = child.walk();
+                        let name = child
+                            .named_children(&mut c)
+                            .find(|n| n.kind() == "identifier");
+                        let ty = child.named_child(1);
+                        if let Some(name) = name {
+                            let prefix = if variadic { "..." } else { "" };
+                            let ty = ty.map_or("", |t| node_text(t, source));
+                            out.push((
+                                node_text(name, source).to_string(),
+                                format!("{prefix}{ty}"),
+                            ));
+                        }
+                        variadic = false;
+                    }
+                    _ => {}
+                }
+            }
+        }
+        Language::Bash => {
             debug_assert!(false, "params set for {language:?} without an arm")
         }
     }
@@ -1389,6 +1529,8 @@ pub struct RawCallSite {
     pub line: usize,
     /// (1-based line, byte column) of the callee's last name, where a SCIP index records it.
     pub name_at: (usize, usize),
+    /// Python-only resolution inputs; `None` for every other language.
+    pub python: Option<crate::python_calls::PythonCallContext>,
 }
 
 /// Call-graph extraction is scoped to Go and TS/JS for v1 (see the issue's "reuse
@@ -1417,6 +1559,9 @@ pub(crate) fn call_edges_supported(language: Language) -> bool {
 fn callee_text_for(language: Language, call: Node, source: &str) -> Option<String> {
     if language == Language::Rust {
         return crate::rust_calls::callee_text(call, source);
+    }
+    if language == Language::Python {
+        return crate::python_calls::callee_text(call, source);
     }
     let function = call.child_by_field_name("function")?;
     match function.kind() {
@@ -1449,6 +1594,7 @@ struct CallWalkCtx<'a> {
     cfg: &'a LangSymbolConfig,
     source: &'a str,
     package_path: &'a str,
+    python_facts: Option<crate::python_calls::PythonFileFacts>,
 }
 
 /// Anonymous function node kinds (Go `func_literal`, JS/TS arrows and function expressions).
@@ -1511,18 +1657,28 @@ fn walk_calls(
     // already-seamed `function_kinds.contains` check just above.
     let module_level_caller =
         |start: usize| format!("{}::{MODULE_LEVEL_CALLBACK} @{start}>", ctx.package_path);
-    if node.kind() == "call_expression"
+    let call_kind = if ctx.language == Language::Python {
+        "call"
+    } else {
+        "call_expression"
+    };
+    if node.kind() == call_kind
         && let Some(caller_id) = current_caller
             .clone()
             .or_else(|| callback.map(module_level_caller))
         && let Some(callee_text) = callee_text_for(ctx.language, node, ctx.source)
     {
+        let python = ctx
+            .python_facts
+            .as_ref()
+            .map(|facts| crate::python_calls::call_context(node, ctx.source, &callee_text, facts));
         out.push(RawCallSite {
             caller_id,
             callee_text,
             file: PathBuf::new(),
             line: node.start_position().row + 1,
             name_at: callee_name_at(node, ctx.source),
+            python,
         });
     }
 
@@ -1544,6 +1700,7 @@ fn walk_calls(
                 file: PathBuf::new(),
                 line,
                 name_at: (line, column),
+                python: None,
             });
         }
     }
@@ -1574,6 +1731,8 @@ pub fn extract_call_sites_for_file(
         cfg: &cfg,
         source,
         package_path,
+        python_facts: (language == Language::Python)
+            .then(|| crate::python_calls::PythonFileFacts::new(tree.root_node(), source)),
     };
     let mut sites = Vec::new();
     walk_calls(tree.root_node(), &ctx, None, None, &mut sites);
@@ -1700,13 +1859,10 @@ pub fn extract_struct_field_types_for_file(
     match language {
         Language::Rust => crate::rust_fields::struct_fields(tree.root_node(), source, &mut out),
         Language::Go => walk_struct_fields(tree.root_node(), language, source, &mut out),
-        Language::TypeScript
-        | Language::Tsx
-        | Language::JavaScript
-        | Language::Python
-        | Language::Java
-        | Language::Kotlin
-        | Language::Bash => {
+        Language::TypeScript | Language::Tsx | Language::JavaScript => {
+            crate::js_fields::struct_fields(tree.root_node(), source, language, &mut out)
+        }
+        Language::Python | Language::Java | Language::Kotlin | Language::Bash => {
             debug_assert!(
                 false,
                 "struct_field_types set for {language:?} without an arm"
@@ -1734,10 +1890,10 @@ pub struct RawFieldAccessSite {
     pub line: usize,
 }
 
-/// Go fields are accessed through an explicit `recv.Field` selector and Rust ones through
-/// `self.field` (`rust_fields`); other languages (attribute access in Python, class-field
-/// access in TS/JS/Java/Kotlin) would each need their own handling, deferred rather than
-/// guessed at.
+/// Go fields are accessed through an explicit `recv.Field` selector, Rust ones through
+/// `self.field` (`rust_fields`) and TS/TSX/JS ones through `this.field` (`js_fields`); the
+/// other languages (attribute access in Python, implicit access in Java/Kotlin) would each
+/// need their own handling, deferred rather than guessed at.
 fn field_access_supports(language: Language) -> bool {
     LanguageCapabilities::for_language(language).field_accesses
 }
@@ -2012,6 +2168,12 @@ pub fn extract_field_access_sites_for_file(
     if language == Language::Rust {
         return crate::rust_fields::self_accesses(tree.root_node(), source, package_path);
     }
+    if matches!(
+        language,
+        Language::TypeScript | Language::Tsx | Language::JavaScript
+    ) {
+        return crate::js_fields::this_accesses(tree.root_node(), source, package_path);
+    }
     let mut sites = Vec::new();
     walk_field_accesses(tree.root_node(), source, package_path, None, &mut sites);
     sites
@@ -2067,13 +2229,14 @@ fn walk_cross_package_writes(
         let caller_id = build_id(package_path, parent.as_deref(), &name);
 
         let mut locals = std::collections::HashMap::new();
-        crate::god_class::collect_typed_locals(node, source, &mut locals);
+        GO.collect_typed_locals(node, source, &mut locals);
         collect_address_of_literal_locals(node, source, &mut locals);
         let qualified: std::collections::HashMap<String, String> = locals
             .into_iter()
             .filter(|(_, ty)| ty.contains('.'))
             .filter_map(|(var, ty)| {
-                crate::god_class::resolve_qualified_type(&ty, file_aliases).map(|t| (var, t))
+                GO.resolve_qualified_type(&ty, file_aliases)
+                    .map(|t| (var, t))
             })
             .collect();
         if !qualified.is_empty() {
@@ -2106,7 +2269,7 @@ fn collect_address_of_literal_locals(
         && GoKind::of(literal) == GoKind::CompositeLiteral
         && let Some(ty) = literal
             .child_by_field_name("type")
-            .and_then(|t| crate::god_class::simple_type_name(t, source))
+            .and_then(|t| GO.simple_type_name(t, source))
     {
         out.insert(node_text(name, source).to_string(), ty);
     }
@@ -2169,6 +2332,9 @@ pub struct RawTypeRelationSite {
     /// `resolve_type_edge_target`'s doc comment in `arch_model.rs`. Defaults to `false`;
     /// only `go_embedded_type_relations`/`go_embedded_interface_relations` set it `true`.
     pub dotted_text_is_go_package_qualifier: bool,
+    /// Python only: the module-level import that bound a bare base name, so resolution follows
+    /// the import instead of matching the name against every repo class.
+    pub python_import: Option<crate::python_calls::ImportBinding>,
 }
 
 /// Languages `extract_type_relation_sites_for_file` walks. Mirrors `call_graph_supports`/
@@ -2220,6 +2386,9 @@ fn walk_type_relations(
         }
         Language::Kotlin if KotlinKind::of(node) == KotlinKind::ClassDeclaration => {
             kotlin_delegation_type_relations(node, source, package_path, out);
+        }
+        Language::Python if PythonKind::of(node) == PythonKind::ClassDefinition => {
+            python_class_type_relations(node, source, package_path, out);
         }
         _ => {}
     }
@@ -2306,6 +2475,7 @@ fn rust_impl_type_relation(
         file: PathBuf::new(),
         line: impl_item.start_position().row + 1,
         dotted_text_is_go_package_qualifier: false,
+        python_import: None,
     });
 }
 
@@ -2352,6 +2522,7 @@ fn rust_supertrait_relations(
             file: PathBuf::new(),
             line: trait_item.start_position().row + 1,
             dotted_text_is_go_package_qualifier: false,
+            python_import: None,
         });
     }
 }
@@ -2386,6 +2557,7 @@ fn java_class_type_relations(
             file: PathBuf::new(),
             line,
             dotted_text_is_go_package_qualifier: false,
+            python_import: None,
         });
     }
 
@@ -2402,6 +2574,7 @@ fn java_class_type_relations(
                 file: PathBuf::new(),
                 line,
                 dotted_text_is_go_package_qualifier: false,
+                python_import: None,
             });
         }
     }
@@ -2441,6 +2614,7 @@ fn java_interface_type_relations(
             file: PathBuf::new(),
             line,
             dotted_text_is_go_package_qualifier: false,
+            python_import: None,
         });
     }
 }
@@ -2480,6 +2654,7 @@ fn ts_class_heritage_relations(
             file: PathBuf::new(),
             line,
             dotted_text_is_go_package_qualifier: false,
+            python_import: None,
         });
     };
 
@@ -2535,7 +2710,84 @@ fn js_class_heritage_relation(
         file: PathBuf::new(),
         line: class_decl.start_position().row + 1,
         dotted_text_is_go_package_qualifier: false,
+        python_import: None,
     });
+}
+
+fn module_root(node: Node) -> Node {
+    let mut cur = node;
+    while let Some(parent) = cur.parent() {
+        cur = parent;
+    }
+    cur
+}
+
+/// Python `class_definition` → one site per positional base in `class A(B, C)`. `Protocol`
+/// and `ABC` (bare or module-qualified, with or without `[T]`) are the language's interface
+/// markers, so they are `Implements`; every other base is `Extends`. Keyword arguments
+/// (`metaclass=M`), `*bases` and call expressions are not class names and are skipped.
+fn python_class_type_relations(
+    class_def: Node,
+    source: &str,
+    package_path: &str,
+    out: &mut Vec<RawTypeRelationSite>,
+) {
+    let (Some(name_node), Some(bases)) = (
+        class_def.child_by_field_name("name"),
+        class_def.child_by_field_name("superclasses"),
+    ) else {
+        return;
+    };
+    let type_id = build_id(package_path, None, node_text(name_node, source));
+    let line = class_def.start_position().row + 1;
+    let mut module_imports = None;
+    let mut cursor = bases.walk();
+    for base in bases.named_children(&mut cursor) {
+        let target = match PythonKind::of(base) {
+            PythonKind::Identifier | PythonKind::Attribute => base,
+            PythonKind::Subscript => match base.child_by_field_name("value") {
+                Some(v)
+                    if matches!(
+                        PythonKind::of(v),
+                        PythonKind::Identifier | PythonKind::Attribute
+                    ) =>
+                {
+                    v
+                }
+                _ => continue,
+            },
+            _ => continue,
+        };
+        let target_text = node_text(target, source).to_string();
+        let last = target_text.rsplit('.').next().unwrap_or(&target_text);
+        let kind = if matches!(last, "Protocol" | "ABC") {
+            TypeRelationKind::Implements
+        } else {
+            TypeRelationKind::Extends
+        };
+        // A bare base bound by an import must resolve through it, not by name: the import may
+        // name an external class that merely shares its name with a repo class.
+        let python_import = (PythonKind::of(target) == PythonKind::Identifier)
+            .then(|| {
+                module_imports
+                    .get_or_insert_with(|| {
+                        crate::python_calls::import_bindings(module_root(class_def), source)
+                    })
+                    .get(&target_text)
+                    .cloned()
+            })
+            .flatten();
+        out.push(RawTypeRelationSite {
+            type_id: type_id.clone(),
+            package_path: package_path.to_string(),
+            target_text,
+            kind_hint: Some(kind),
+            file: PathBuf::new(),
+            line,
+            dotted_text_is_go_package_qualifier: false,
+            python_import,
+        });
+    }
 }
 
 /// Kotlin `class_declaration` (covers both plain classes and interfaces) →
@@ -2583,6 +2835,7 @@ fn kotlin_delegation_type_relations(
             file: PathBuf::new(),
             line,
             dotted_text_is_go_package_qualifier: false,
+            python_import: None,
         });
     }
 }
@@ -2692,6 +2945,7 @@ fn go_embedded_type_relations(
                 file: PathBuf::new(),
                 line: type_decl.start_position().row + 1,
                 dotted_text_is_go_package_qualifier: true,
+                python_import: None,
             });
         }
     }
@@ -2748,6 +3002,7 @@ fn go_embedded_interface_relations(
                 file: PathBuf::new(),
                 line: type_decl.start_position().row + 1,
                 dotted_text_is_go_package_qualifier: true,
+                python_import: None,
             });
         }
     }
@@ -2762,6 +3017,43 @@ mod tests {
         let cache = GrammarCache::new();
         let tree = cache.parse(language, source).expect("parses");
         extract_symbols_for_file(language, source, &tree, package_path)
+    }
+
+    // Pins the three adapter calls in `walk_cross_package_writes`: typed locals
+    // (param, `var`, literal, `&literal`) and alias resolution each gate the edge.
+    #[test]
+    fn cross_package_writes_resolve_param_var_literal_and_address_of_locals() {
+        let src = "package p
+
+import o \"mod/other\"
+
+func F(a *o.A) {
+\tvar b o.B
+\tc := o.C{}
+\td := &o.D{}
+\tu := &Local{}
+\ta.X = 1
+\tb.X = 1
+\tc.X = 1
+\td.X = 1
+\tu.X = 1
+}
+";
+        let tree = GrammarCache::new().parse(Language::Go, src).unwrap();
+        let aliases = std::collections::HashMap::from([("o".to_string(), "mod/other".to_string())]);
+        let edges = extract_cross_package_writes_for_file(src, &tree, "p", Some(&aliases));
+        let mut dbg: Vec<String> = edges.iter().map(|e| format!("{e:?}")).collect();
+        dbg.sort();
+        assert_eq!(dbg.len(), 4, "{dbg:#?}");
+        for t in [
+            "mod/other::A",
+            "mod/other::B",
+            "mod/other::C",
+            "mod/other::D",
+        ] {
+            assert!(dbg.iter().any(|d| d.contains(t)), "{t} missing: {dbg:#?}");
+        }
+        assert!(extract_cross_package_writes_for_file(src, &tree, "p", None).is_empty());
     }
 
     fn find_by_name<'a>(symbols: &'a [SymbolNode], name: &str) -> &'a SymbolNode {
@@ -3290,16 +3582,31 @@ mod tests {
     }
 
     #[test]
-    fn python_call_sites_are_unsupported_in_v1() {
-        // Call-graph extraction is scoped to Go/TS/JS for v1 (see the issue's scope
-        // notes) — Python symbol extraction exists, but call sites are deliberately not
-        // extracted for it yet.
+    fn python_call_sites_carry_callee_text_and_lexical_class() {
         let sites = call_sites(
             Language::Python,
-            "def bar():\n    pass\n\ndef foo():\n    bar()\n",
+            "def bar():\n    pass\n\nclass K:\n    def m(self):\n        self.n()\n        a.b.c()\n\ndef foo():\n    bar()\n    f()()\n",
             "pkg",
         );
-        assert!(sites.is_empty(), "got: {sites:?}");
+        let seen: Vec<_> = sites
+            .iter()
+            .map(|s| (s.caller_id.as_str(), s.callee_text.as_str()))
+            .collect();
+        assert_eq!(
+            seen,
+            [
+                ("pkg::K.m", "self.n"),
+                ("pkg::K.m", "a.b.c"),
+                ("pkg::foo", "bar"),
+                // `f()()`: only the inner call has an identifier callee.
+                ("pkg::foo", "f"),
+            ]
+        );
+        assert_eq!(
+            sites[0].python.as_ref().unwrap().class.as_deref(),
+            Some("K")
+        );
+        assert_eq!(sites[2].python.as_ref().unwrap().class, None);
     }
 
     // --- extract_struct_fields_for_file / extract_field_access_sites_for_file (#39) ---
@@ -3714,6 +4021,83 @@ mod tests {
         assert!(sites.is_empty(), "got: {sites:?}");
     }
 
+    // --- python_class_type_relations (T3.4a) ---
+
+    fn py_sites(src: &str) -> Vec<(String, String, Option<TypeRelationKind>)> {
+        type_relation_sites(Language::Python, src, "pkg")
+            .into_iter()
+            .map(|s| (s.type_id, s.target_text, s.kind_hint))
+            .collect()
+    }
+
+    #[test]
+    fn python_class_type_relations_emits_one_extends_site_per_base() {
+        let got = py_sites("class A(B, C):\n    pass\n");
+        let ext = Some(TypeRelationKind::Extends);
+        assert_eq!(
+            got,
+            vec![
+                ("pkg::A".into(), "B".into(), ext),
+                ("pkg::A".into(), "C".into(), ext)
+            ]
+        );
+    }
+
+    #[test]
+    fn python_class_type_relations_treats_protocol_and_abc_as_interfaces() {
+        let imp = Some(TypeRelationKind::Implements);
+        for (src, target) in [
+            ("class A(Protocol): ...\n", "Protocol"),
+            ("class A(ABC): ...\n", "ABC"),
+            ("class A(abc.ABC): ...\n", "abc.ABC"),
+            ("class A(typing.Protocol[T]): ...\n", "typing.Protocol"),
+            ("class A(Protocol[T]): ...\n", "Protocol"),
+        ] {
+            assert_eq!(
+                py_sites(src),
+                vec![("pkg::A".into(), target.into(), imp)],
+                "{src}"
+            );
+        }
+        // A base that merely contains the marker's letters is an ordinary class.
+        let got = py_sites("class A(MyABC, ProtocolBase): ...\n");
+        assert!(
+            got.iter().all(|s| s.2 == Some(TypeRelationKind::Extends)),
+            "{got:?}"
+        );
+    }
+
+    #[test]
+    fn python_class_type_relations_strips_subscripts_and_skips_non_class_arguments() {
+        let got = py_sites(
+            "class A(Base[int], metaclass=Meta, *mixins, **kw):\n    pass\nclass B(make_base()):\n    pass\n",
+        );
+        assert_eq!(
+            got,
+            vec![(
+                "pkg::A".into(),
+                "Base".into(),
+                Some(TypeRelationKind::Extends)
+            )]
+        );
+    }
+
+    #[test]
+    fn python_class_type_relations_finds_decorated_and_nested_classes_and_skips_baseless() {
+        let got = py_sites(
+            "class Plain:\n    pass\n@dataclass\nclass D(Base):\n    class Inner(Other):\n        pass\n",
+        );
+        let targets: Vec<_> = got.iter().map(|s| (s.0.as_str(), s.1.as_str())).collect();
+        assert_eq!(targets, vec![("pkg::D", "Base"), ("pkg::Inner", "Other")]);
+    }
+
+    #[test]
+    fn python_class_type_relations_keeps_dotted_base_unqualified_for_resolution() {
+        let sites = type_relation_sites(Language::Python, "class A(mod.Base): ...\n", "pkg");
+        assert_eq!(sites[0].target_text, "mod.Base");
+        assert!(!sites[0].dotted_text_is_go_package_qualifier);
+    }
+
     // --- go_embedded_type_relations (Epic 1.2) ---
 
     #[test]
@@ -3831,9 +4215,19 @@ mod tests {
             Language::Go,
             Language::TypeScript,
             Language::Tsx,
+            Language::JavaScript,
+            Language::Python,
+            Language::Java,
+            Language::Kotlin,
             Language::Rust,
         ];
-        let field_arms = [Language::Go, Language::Rust];
+        let field_arms = [
+            Language::Go,
+            Language::Rust,
+            Language::TypeScript,
+            Language::Tsx,
+            Language::JavaScript,
+        ];
         for &lang in Language::ALL {
             let caps = LanguageCapabilities::for_language(lang);
             assert_eq!(caps.params, params_arms.contains(&lang), "{lang:?} params");
@@ -3846,12 +4240,13 @@ mod tests {
     }
 
     #[test]
-    fn type_relation_supports_returns_true_for_supported_languages_false_for_python() {
+    fn type_relation_supports_returns_true_for_every_listed_language() {
         for language in [
             Language::Go,
             Language::TypeScript,
             Language::Tsx,
             Language::JavaScript,
+            Language::Python,
             Language::Java,
             Language::Kotlin,
             Language::Rust,
@@ -3861,7 +4256,6 @@ mod tests {
                 "expected {language:?} to be supported"
             );
         }
-        assert!(!type_relation_supports(Language::Python));
     }
 
     // --- Rust trait relations (Tasks 1.4a, 1.4b) ---
@@ -3965,7 +4359,7 @@ mod tests {
         // `extract_type_relation_sites_for_file` short-circuits before any walk happens,
         // not merely that the walk itself happens to find nothing.
         let sites = type_relation_sites(
-            Language::Python,
+            Language::Bash,
             "package pkg\n\ntype Animal struct{}\n\ntype Dog struct {\n\tAnimal\n\tName string\n}\n",
             "pkg",
         );
@@ -4122,8 +4516,139 @@ func f(int, string) {}
 
     #[test]
     fn params_empty_for_unsupported_languages() {
-        let symbols = extract(Language::Python, "def f(a, b):\n    pass\n", "pkg");
-        assert!(pairs(&symbols, "f").is_empty());
+        let symbols = extract(Language::Bash, "f() { echo hi; }\n", "pkg");
+        assert!(symbols.iter().all(|s| s.params.is_empty()));
+    }
+
+    fn pairs_in(language: Language, src: &str, name: &str) -> Vec<(String, String)> {
+        pairs(&extract(language, src, "pkg"), name)
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn extract_params_should_KeepPositionalDefaultsAndRest_When_JavaScript() {
+        let src = "function f(a, b = 1, ...rest) {}\n\
+                   function g({x, y}, [p, q], z = 2) {}\n\
+                   class C { m(a, b) {} }\n\
+                   function none() {}\n";
+        let js = |n| pairs_in(Language::JavaScript, src, n);
+        let edge = "function h(a = {x:1}, ...[c, d]) {}\n\
+                    function k(/*c*/ a, b /*d*/) {}\n";
+        let jse = |n| pairs_in(Language::JavaScript, edge, n);
+        assert_eq!(jse("h"), vec![pair("a", ""), pair("<pattern#1>", "")]);
+        assert_eq!(jse("k"), vec![pair("a", ""), pair("b", "")]);
+        assert_eq!(
+            js("f"),
+            vec![pair("a", ""), pair("b", ""), pair("...rest", "")]
+        );
+        assert_eq!(
+            js("g"),
+            vec![
+                pair("<pattern#0>", ""),
+                pair("<pattern#1>", ""),
+                pair("z", "")
+            ]
+        );
+        assert_eq!(js("m"), vec![pair("a", ""), pair("b", "")]);
+        assert!(js("none").is_empty());
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn extract_params_should_SkipReceiverAndKeepSplats_When_Python() {
+        let src = "class C:\n\
+                   \x20   def m(self, a, b: int = 2, *args, c: str, **kwargs):\n\
+                   \x20       pass\n\
+                   \x20   @classmethod\n\
+                   \x20   def k(cls, x: int):\n\
+                   \x20       pass\n\
+                   def f(a, /, b, *, c=1):\n\
+                   \x20   pass\n\
+                   def self_not_first(a, self):\n\
+                   \x20   pass\n";
+        let py = |n| pairs_in(Language::Python, src, n);
+        assert_eq!(
+            py("m"),
+            vec![
+                pair("a", ""),
+                pair("b", "int"),
+                pair("*args", ""),
+                pair("c", "str"),
+                pair("**kwargs", "")
+            ]
+        );
+        assert_eq!(py("k"), vec![pair("x", "int")]);
+        assert_eq!(py("f"), vec![pair("a", ""), pair("b", ""), pair("c", "")]);
+        assert_eq!(py("self_not_first"), vec![pair("a", ""), pair("self", "")]);
+        let tup = pairs_in(Language::Python, "def t((a, b), c): pass\n", "t");
+        assert_eq!(tup, vec![pair("<pattern#0>", ""), pair("c", "")]);
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn extract_params_should_KeepTypesAndVarargs_When_Java() {
+        let src = "class C {\n\
+                   \x20 C(int n) {}\n\
+                   \x20 void m(final String a, List<Map<String, Integer>> b, int c[], String... rest) {}\n\
+                   \x20 void ann(@Nullable String... r) {}\n\
+                   \x20 void fin(final String... r) {}\n\
+                   \x20 void none() {}\n\
+                   }\n";
+        let java = |n| pairs_in(Language::Java, src, n);
+        assert_eq!(
+            java("m"),
+            vec![
+                pair("a", "String"),
+                pair("b", "List<Map<String, Integer>>"),
+                pair("c", "int[]"),
+                pair("rest", "...String")
+            ]
+        );
+        assert_eq!(java("ann"), vec![pair("r", "...String")]);
+        assert_eq!(java("fin"), vec![pair("r", "...String")]);
+        let ctor = extract(Language::Java, src, "pkg")
+            .into_iter()
+            .find(|s| s.kind == SymbolKind::Method && s.name == "C")
+            .expect("constructor symbol");
+        assert_eq!(ctor.params, vec![pair("n", "int")]);
+        assert!(java("none").is_empty());
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn extract_params_should_KeepTypesDefaultsAndVararg_When_Kotlin() {
+        let src = "class C {\n\
+                   \x20 fun m(a: String, b: Int = 2, vararg rest: Int, c: List<String>?) {}\n\
+                   \x20 constructor(x: Int) : this()\n\
+                   }\n\
+                   fun String.ext(n: Int) {}\n\
+                   fun none() {}\n";
+        let kt = |n| pairs_in(Language::Kotlin, src, n);
+        assert_eq!(
+            kt("m"),
+            vec![
+                pair("a", "String"),
+                pair("b", "Int"),
+                pair("rest", "...Int"),
+                pair("c", "List<String>?")
+            ]
+        );
+        assert_eq!(kt("constructor"), vec![pair("x", "Int")]);
+        assert_eq!(kt("ext"), vec![pair("n", "Int")]);
+        assert!(kt("none").is_empty());
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn extract_params_should_NotLeakNestedFunctionParams_When_OuterHasNone() {
+        let js = "function outer() { function inner(a, b) {} }\n";
+        assert!(pairs_in(Language::JavaScript, js, "outer").is_empty());
+        assert_eq!(
+            pairs_in(Language::JavaScript, js, "inner"),
+            vec![pair("a", ""), pair("b", "")]
+        );
+        let kt = "fun outer() { fun inner(a: Int) {} }\n";
+        assert!(pairs_in(Language::Kotlin, kt, "outer").is_empty());
     }
 
     fn rust_pairs(src: &str, name: &str) -> Vec<(String, String)> {

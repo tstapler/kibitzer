@@ -458,7 +458,9 @@ pub fn render_doc(rows: &[FamilyRow], defaults: &[Check]) -> String {
          and the Go type-switch cell (row 20) come from the extractor capability table and are \
          confirmed by per-language fixtures (`testdata/language-parity-model/`, Task T0.3g). \
          `syntax-rules-go` is `D` at name level only: 8 of its 10 Go rules are opt-in through \
-         `enable_rules` (#299, #300, #309).\n\n",
+         `enable_rules` (#299, #300, #309). Row 2 (`syntax-rules-conditional`) is `D` for the same \
+         reason: `consolidate-conditional` and `remove-control-flag` fire in TypeScript, JavaScript, \
+         Python, Java and Kotlin only with `enable_rules`.\n\n",
     );
     out.push_str("## Matrix\n\n");
     out.push_str("| # | Family | Go | TypeScript | JavaScript | Python | Java | Kotlin |\n");

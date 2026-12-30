@@ -4,36 +4,36 @@ Last verified: 2026-12-27
 
 Which check families serve each language besides Rust. This page is generated from `src/language_parity.rs` (run `cargo test language_parity::tests::bless_doc -- --ignored` to rewrite it); `cargo test language_parity` fails if it drifts from the table or if a registered check has no row. Rust has its own page, [rust-parity.md](rust-parity.md).
 
-Codes: `D` default on, `O` registered but off by default, `G` a port that is not built yet (tracked by the umbrella issue until Task T5.4), `E` an analogue that needs evidence before anyone builds it, `N` not applicable (reason below). `D` and `O` are derived from the check registry, not stored. Cells for the shared whole-repo checks (rows 24 to 43) and the Go type-switch cell (row 20) come from the extractor capability table and are confirmed by per-language fixtures (`testdata/language-parity-model/`, Task T0.3g). `syntax-rules-go` is `D` at name level only: 8 of its 10 Go rules are opt-in through `enable_rules` (#299, #300, #309).
+Codes: `D` default on, `O` registered but off by default, `G` a port that is not built yet (tracked by the umbrella issue until Task T5.4), `E` an analogue that needs evidence before anyone builds it, `N` not applicable (reason below). `D` and `O` are derived from the check registry, not stored. Cells for the shared whole-repo checks (rows 24 to 43) and the Go type-switch cell (row 20) come from the extractor capability table and are confirmed by per-language fixtures (`testdata/language-parity-model/`, Task T0.3g). `syntax-rules-go` is `D` at name level only: 8 of its 10 Go rules are opt-in through `enable_rules` (#299, #300, #309). Row 2 (`syntax-rules-conditional`) is `D` for the same reason: `consolidate-conditional` and `remove-control-flag` fire in TypeScript, JavaScript, Python, Java and Kotlin only with `enable_rules`.
 
 ## Matrix
 
 | # | Family | Go | TypeScript | JavaScript | Python | Java | Kotlin |
 |---|---|---|---|---|---|---|---|
 | 1 | `syntax-rules` | D | D | D | D | D | D |
-| 2 | `syntax-rules-conditional` | D | G | G | G | G | G |
+| 2 | `syntax-rules-conditional` | D | D | D | D | D | D |
 | 3 | `comment-quality` | D | D | D | D | D | D |
 | 4 | `file-size` | D | D | D | D | D | D |
 | 5 | `duplicate-code` | D | D | D | D | D | D |
 | 6 | `duplicate-code-fuzzy` | O | O | O | O | O | O |
 | 7 | `inline-ignore` | D | D | D | D | D | D |
-| 8 | `api-compat` | D | D | D | D | G | G |
+| 8 | `api-compat` | D | D | D | D | O | O |
 | 9 | `sentinel-return` | N | O | D | O | D | D |
-| 10 | `test-no-assertion` | O | G | G | O | G | O |
-| 11 | `ignored-error` | D | G | G | G | O | G |
-| 12 | `error-context` | D | G | G | G | D | G |
-| 13 | `lost-exception-cause` | N | G | G | G | O | G |
+| 10 | `test-no-assertion` | O | O | O | O | O | O |
+| 11 | `ignored-error` | D | O | O | O | O | O |
+| 12 | `error-context` | D | O | O | O | D | O |
+| 13 | `lost-exception-cause` | N | O | O | O | O | O |
 | 14 | `swallowed-interrupt` | N | N | N | N | O | E |
-| 15 | `file-complexity` | D | G | G | G | G | G |
-| 16 | `primitive-obsession` | D | G | N | E | G | G |
-| 17 | `bulk-fetch-linear-scan` | D | G | G | G | G | G |
+| 15 | `file-complexity` | D | O | O | O | O | O |
+| 16 | `primitive-obsession` | D | O | N | E | O | O |
+| 17 | `bulk-fetch-linear-scan` | D | O | O | O | O | O |
 | 18 | `table-driven-test` | D | E | E | E | E | E |
-| 19 | `split-loop` | O | G | G | G | G | G |
+| 19 | `split-loop` | O | O | O | O | O | O |
 | 20 | `type-switch` | D | E | E | E | E | E |
 | 21 | `introduce-special-case` | D | E | E | E | E | E |
 | 22 | `encapsulate-collection` | D | E | E | E | E | E |
 | 23 | `blank-imports` | D | N | N | N | N | N |
-| 24 | `package-size` | D | G | G | G | G | G |
+| 24 | `package-size` | D | O | O | O | O | O |
 | 25 | `package-focus` | O | N | N | N | N | N |
 | 26 | `parameter-object` | D | D | G | G | G | G |
 | 27 | `feature-envy` | O | G | G | G | G | G |
@@ -55,36 +55,36 @@ Codes: `D` default on, `O` registered but off by default, `G` a port that is not
 | 43 | `unreferenced-private-symbol` | O | O | O | G | G | G |
 | 44 | `structural` | O | O | O | O | O | O |
 
-Totals over 44 families and 264 cells: D 70, O 36, G 111, E 28, N 19.
+Totals over 44 families and 264 cells: D 75, O 76, G 66, E 28, N 19.
 
 ## Registered names
 
 | Family | Names by language |
 |---|---|
 | `syntax-rules` | Go: `syntax-rules-go`; TypeScript: `syntax-rules-typescript`, `syntax-rules-tsx`; JavaScript: `syntax-rules-javascript`; Python: `syntax-rules-python`; Java: `syntax-rules-java`; Kotlin: `syntax-rules-kotlin` |
-| `syntax-rules-conditional` | Go: `syntax-rules-go` |
+| `syntax-rules-conditional` | Go: `syntax-rules-go`; TypeScript: `syntax-rules-typescript`, `syntax-rules-tsx`; JavaScript: `syntax-rules-javascript`; Python: `syntax-rules-python`; Java: `syntax-rules-java`; Kotlin: `syntax-rules-kotlin` |
 | `comment-quality` | Go: `comment-quality-go`; TypeScript: `comment-quality-typescript`, `comment-quality-tsx`; JavaScript: `comment-quality-javascript`; Python: `comment-quality-python`; Java: `comment-quality-java`; Kotlin: `comment-quality-kotlin` |
 | `file-size` | Go: `go-file-size`; TypeScript: `typescript-file-size`, `tsx-file-size`; JavaScript: `javascript-file-size`; Python: `python-file-size`; Java: `java-file-size`; Kotlin: `kotlin-file-size` |
 | `duplicate-code` | Go: `duplicate-code`, `duplicate-code-cross-file`; TypeScript: `duplicate-code`, `duplicate-code-cross-file`; JavaScript: `duplicate-code`, `duplicate-code-cross-file`; Python: `duplicate-code`, `duplicate-code-cross-file`; Java: `duplicate-code`, `duplicate-code-cross-file`; Kotlin: `duplicate-code`, `duplicate-code-cross-file` |
 | `duplicate-code-fuzzy` | Go: `duplicate-code-fuzzy`; TypeScript: `duplicate-code-fuzzy`; JavaScript: `duplicate-code-fuzzy`; Python: `duplicate-code-fuzzy`; Java: `duplicate-code-fuzzy`; Kotlin: `duplicate-code-fuzzy` |
 | `inline-ignore` | Go: `inline-ignore`; TypeScript: `inline-ignore`; JavaScript: `inline-ignore`; Python: `inline-ignore`; Java: `inline-ignore`; Kotlin: `inline-ignore` |
-| `api-compat` | Go: `api-compat-go`; TypeScript: `api-compat-typescript`, `api-compat-tsx`; JavaScript: `api-compat-javascript`; Python: `api-compat-python` |
+| `api-compat` | Go: `api-compat-go`; TypeScript: `api-compat-typescript`, `api-compat-tsx`; JavaScript: `api-compat-javascript`; Python: `api-compat-python`; Java: `api-compat-java`; Kotlin: `api-compat-kotlin` |
 | `sentinel-return` | TypeScript: `sentinel-return-typescript`; JavaScript: `sentinel-return-javascript`; Python: `sentinel-return-python`; Java: `sentinel-return-java`; Kotlin: `sentinel-return-kotlin` |
-| `test-no-assertion` | Go: `test-no-assertion-go`; Python: `test-no-assertion-python`; Kotlin: `test-no-assertion-kotlin` |
-| `ignored-error` | Go: `go-ignored-error`; Java: `java-ignored-error` |
-| `error-context` | Go: `go-error-context`; Java: `java-error-context` |
-| `lost-exception-cause` | Java: `java-lost-exception-cause` |
+| `test-no-assertion` | Go: `test-no-assertion-go`; TypeScript: `test-no-assertion-typescript`; JavaScript: `test-no-assertion-javascript`; Python: `test-no-assertion-python`; Java: `test-no-assertion-java`; Kotlin: `test-no-assertion-kotlin` |
+| `ignored-error` | Go: `go-ignored-error`; TypeScript: `typescript-ignored-error`; JavaScript: `javascript-ignored-error`; Python: `python-ignored-error`; Java: `java-ignored-error`; Kotlin: `kotlin-ignored-error` |
+| `error-context` | Go: `go-error-context`; TypeScript: `typescript-error-context`; JavaScript: `javascript-error-context`; Python: `python-error-context`; Java: `java-error-context`; Kotlin: `kotlin-error-context` |
+| `lost-exception-cause` | TypeScript: `typescript-lost-exception-cause`; JavaScript: `javascript-lost-exception-cause`; Python: `python-lost-exception-cause`; Java: `java-lost-exception-cause`; Kotlin: `kotlin-lost-exception-cause` |
 | `swallowed-interrupt` | Java: `java-swallowed-interrupt` |
-| `file-complexity` | Go: `file-complexity` |
-| `primitive-obsession` | Go: `primitive-obsession` |
-| `bulk-fetch-linear-scan` | Go: `go-bulk-fetch-linear-scan` |
+| `file-complexity` | Go: `file-complexity`; TypeScript: `file-complexity-typescript`; JavaScript: `file-complexity-javascript`; Python: `file-complexity-python`; Java: `file-complexity-java`; Kotlin: `file-complexity-kotlin` |
+| `primitive-obsession` | Go: `primitive-obsession`; TypeScript: `primitive-obsession-typescript`; Java: `primitive-obsession-java`; Kotlin: `primitive-obsession-kotlin` |
+| `bulk-fetch-linear-scan` | Go: `go-bulk-fetch-linear-scan`; TypeScript: `bulk-fetch-linear-scan-typescript`; JavaScript: `bulk-fetch-linear-scan-javascript`; Python: `bulk-fetch-linear-scan-python`; Java: `bulk-fetch-linear-scan-java`; Kotlin: `bulk-fetch-linear-scan-kotlin` |
 | `table-driven-test` | Go: `go-table-driven-test-candidate` |
-| `split-loop` | Go: `split-loop-go` |
+| `split-loop` | Go: `split-loop-go`; TypeScript: `split-loop-typescript`; JavaScript: `split-loop-javascript`; Python: `split-loop-python`; Java: `split-loop-java`; Kotlin: `split-loop-kotlin` |
 | `type-switch` | Go: `go-type-switch-density`, `go-type-switch-clustering` |
 | `introduce-special-case` | Go: `introduce-special-case` |
 | `encapsulate-collection` | Go: `go-encapsulate-collection` |
 | `blank-imports` | Go: `go-blank-imports` |
-| `package-size` | Go: `go-package-size` |
+| `package-size` | Go: `go-package-size`; TypeScript: `package-size-typescript`; JavaScript: `package-size-javascript`; Python: `package-size-python`; Java: `package-size-java`; Kotlin: `package-size-kotlin` |
 | `package-focus` | Go: `go-package-focus` |
 | `parameter-object` | Go: `parameter-object`; TypeScript: `parameter-object` |
 | `feature-envy` | Go: `feature-envy` |
@@ -110,60 +110,20 @@ Totals over 44 families and 264 cells: D 70, O 36, G 111, E 28, N 19.
 
 | Family | Language | Status |
 |---|---|---|
-| `syntax-rules-conditional` | TypeScript | Planned: #298 |
-| `syntax-rules-conditional` | JavaScript | Planned: #298 |
-| `syntax-rules-conditional` | Python | Planned: #298 |
-| `syntax-rules-conditional` | Java | Planned: #298 |
-| `syntax-rules-conditional` | Kotlin | Planned: #298 |
-| `api-compat` | Java | Planned: #298 |
-| `api-compat` | Kotlin | Planned: #298 |
 | `sentinel-return` | Go | Not applicable: Go returns an error value and has no catch block, so there is no sentinel return inside one. |
-| `test-no-assertion` | TypeScript | Planned: #298 |
-| `test-no-assertion` | JavaScript | Planned: #298 |
-| `test-no-assertion` | Java | Planned: #298 |
-| `ignored-error` | TypeScript | Planned: #298 |
-| `ignored-error` | JavaScript | Planned: #298 |
-| `ignored-error` | Python | Planned: #298 |
-| `ignored-error` | Kotlin | Planned: #298 |
-| `error-context` | TypeScript | Planned: #298 |
-| `error-context` | JavaScript | Planned: #298 |
-| `error-context` | Python | Planned: #298 |
-| `error-context` | Kotlin | Planned: #298 |
 | `lost-exception-cause` | Go | Not applicable: Go has no exception cause chain; wrapping an error is covered by `go-error-context`. |
-| `lost-exception-cause` | TypeScript | Planned: #298 |
-| `lost-exception-cause` | JavaScript | Planned: #298 |
-| `lost-exception-cause` | Python | Planned: #298 |
-| `lost-exception-cause` | Kotlin | Planned: #298 |
 | `swallowed-interrupt` | Go | Not applicable: This language has no checked thread-interrupt exception that a catch block can swallow. |
 | `swallowed-interrupt` | TypeScript | Not applicable: This language has no checked thread-interrupt exception that a catch block can swallow. |
 | `swallowed-interrupt` | JavaScript | Not applicable: This language has no checked thread-interrupt exception that a catch block can swallow. |
 | `swallowed-interrupt` | Python | Not applicable: This language has no checked thread-interrupt exception that a catch block can swallow. |
 | `swallowed-interrupt` | Kotlin | Evidence gate: T4.1a |
-| `file-complexity` | TypeScript | Planned: #298 |
-| `file-complexity` | JavaScript | Planned: #298 |
-| `file-complexity` | Python | Planned: #298 |
-| `file-complexity` | Java | Planned: #298 |
-| `file-complexity` | Kotlin | Planned: #298 |
-| `primitive-obsession` | TypeScript | Planned: #298 |
 | `primitive-obsession` | JavaScript | Not applicable: JavaScript has no declared parameter or field types, so there is no primitive type to flag. |
 | `primitive-obsession` | Python | Evidence gate: T4.1b |
-| `primitive-obsession` | Java | Planned: #298 |
-| `primitive-obsession` | Kotlin | Planned: #298 |
-| `bulk-fetch-linear-scan` | TypeScript | Planned: #298 |
-| `bulk-fetch-linear-scan` | JavaScript | Planned: #298 |
-| `bulk-fetch-linear-scan` | Python | Planned: #298 |
-| `bulk-fetch-linear-scan` | Java | Planned: #298 |
-| `bulk-fetch-linear-scan` | Kotlin | Planned: #298 |
 | `table-driven-test` | TypeScript | Evidence gate: T4.1c |
 | `table-driven-test` | JavaScript | Evidence gate: T4.1c |
 | `table-driven-test` | Python | Evidence gate: T4.1c |
 | `table-driven-test` | Java | Evidence gate: T4.1c |
 | `table-driven-test` | Kotlin | Evidence gate: T4.1c |
-| `split-loop` | TypeScript | Planned: #298 |
-| `split-loop` | JavaScript | Planned: #298 |
-| `split-loop` | Python | Planned: #298 |
-| `split-loop` | Java | Planned: #298 |
-| `split-loop` | Kotlin | Planned: #298 |
 | `type-switch` | TypeScript | Evidence gate: T4.1d |
 | `type-switch` | JavaScript | Evidence gate: T4.1d |
 | `type-switch` | Python | Evidence gate: T4.1d |
@@ -184,11 +144,6 @@ Totals over 44 families and 264 cells: D 70, O 36, G 111, E 28, N 19.
 | `blank-imports` | Python | Not applicable: Blank imports are a Go construct; this language has no import-for-side-effect pitfall of this shape. |
 | `blank-imports` | Java | Not applicable: Blank imports are a Go construct; this language has no import-for-side-effect pitfall of this shape. |
 | `blank-imports` | Kotlin | Not applicable: Blank imports are a Go construct; this language has no import-for-side-effect pitfall of this shape. |
-| `package-size` | TypeScript | Planned: #298 |
-| `package-size` | JavaScript | Planned: #298 |
-| `package-size` | Python | Planned: #298 |
-| `package-size` | Java | Planned: #298 |
-| `package-size` | Kotlin | Planned: #298 |
 | `package-focus` | TypeScript | Not applicable: Measures Go package build cost, which has no equivalent in this language's module system. |
 | `package-focus` | JavaScript | Not applicable: Measures Go package build cost, which has no equivalent in this language's module system. |
 | `package-focus` | Python | Not applicable: Measures Go package build cost, which has no equivalent in this language's module system. |

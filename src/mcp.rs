@@ -4739,7 +4739,7 @@ mod tests {
     /// command failure would look like.
     #[tokio::test]
     async fn run_checks_should_OmitCoveredFinding_When_InlineIgnoreAboveIt() {
-        const FUNC: &str = "func f(b bool) {\n\tif b {\n\t\tprintln(\"x\")\n\t}\n}\n";
+        const FUNC: &str = "func f(b bool) {\n\tif b {\n\t\tprintln(\"x\", b)\n\t}\n}\n";
         let dir = tmp_dir("run-checks-inline");
         // `flag-argument` is opt-in for Go.
         std::fs::create_dir_all(dir.join(".kibitzer")).unwrap();

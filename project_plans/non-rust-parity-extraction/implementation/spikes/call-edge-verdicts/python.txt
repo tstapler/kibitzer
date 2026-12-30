@@ -1,0 +1,61 @@
+# truth per sampled call id: a def key (file::Class.name) or ext (not defined in the repo); "# " text is the labeller note
+1894 requests/requests/utils.py::urldefragauth
+2303 requests/requests/auth.py::_basic_auth_str
+1508 httpx/httpx/_multipart.py::_guess_content_type
+1593 httpx/httpx/_transports/default.py::map_httpcore_exceptions
+22 flask/flask/app.py::add_ctx
+588 flask/flask/sansio/scaffold.py::_endpoint_from_view_func
+2291 requests/requests/cookies.py::extract_cookies_to_jar
+858 httpx/httpx/_client.py::_port_or_default
+1643 httpx/httpx/_urlparse.py::quote
+2279 requests/requests/utils.py::requote_uri
+1727 ext  # urllib.parse.unquote, external
+1674 httpx/httpx/_urlparse.py::quote
+1557 httpx/httpx/_transports/asgi.py::create_event
+1919 requests/requests/api.py::request
+1572 httpx/httpx/_transports/default.py::_load_httpcore_exceptions
+281 ext  # builtin open
+2111 requests/requests/_types.py::has_read
+842 httpx/httpx/_auth.py::digest
+1444 httpx/httpx/_exceptions.py::request_context
+1761 httpx/httpx/_utils.py::primitive_value_to_str
+181 flask/flask/cli.py::_called_with_wrong_args
+1676 httpx/httpx/_urlparse.py::normalize_port
+2229 requests/requests/utils.py::iter_slices  # three @overload/impl defs share the name, B refuses to pick
+1687 httpx/httpx/_urlparse.py::quote
+1872 requests/requests/adapters.py::_urllib3_request_context
+1074 httpx/httpx/_utils.py::primitive_value_to_str
+# self
+135 flask/flask/app.py::Flask.ensure_sync
+1501 httpx/httpx/_multipart.py::DataField.render_headers
+2156 requests/requests/models.py::PreparedRequest.prepare_headers
+658 flask/flask/sansio/scaffold.py::Scaffold._method_route
+2001 requests/requests/cookies.py::MockRequest.get_host
+689 flask/flask/sessions.py::SecureCookieSessionInterface.get_signing_serializer
+937 httpx/httpx/_client.py::Client._send_handling_redirects
+1536 httpx/httpx/_multipart.py::MultipartStream._iter_fields
+887 httpx/httpx/_client.py::BaseClient._merge_queryparams
+1513 httpx/httpx/_multipart.py::FileField.render_headers
+1862 requests/requests/adapters.py::HTTPAdapter.proxy_headers
+1007 httpx/httpx/_client.py::AsyncClient._transport_for_url
+572 flask/flask/sansio/scaffold.py::Scaffold._get_exc_class_and_code
+959 httpx/httpx/_client.py::Client.request
+45 flask/flask/app.py::Flask.ensure_sync
+26 flask/flask/sansio/app.py::App.add_url_rule
+94 flask/flask/app.py::Flask.async_to_sync
+540 flask/flask/sansio/app.py::App.make_aborter
+1461 httpx/httpx/_models.py::Cookies.set
+144 flask/flask/app.py::Flask.full_dispatch_request
+2158 requests/requests/models.py::PreparedRequest.prepare_body
+714 flask/flask/templating.py::DispatchingJinjaLoader._iter_loaders
+1899 requests/requests/adapters.py::HTTPAdapter.cert_verify
+916 httpx/httpx/_client.py::Client._init_transport
+# type
+2264 ext  # DEFAULT_PORTS.get, dict constant
+138 flask/flask/ctx.py::AppContext.from_environ
+765 ext  # werkzeug
+2088 requests/requests/exceptions.py::RequestException.__init__
+711 ext  # jinja2
+2089 ext  # json
+1573 ext  # constant
+2087 ext  # json

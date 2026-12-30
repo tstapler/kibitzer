@@ -1,0 +1,3 @@
+# T1.7a-b: two new opt-in api-compat checkers; no existing check changes
+api-compat-java  # new opt-in name
+api-compat-kotlin  # new opt-in name

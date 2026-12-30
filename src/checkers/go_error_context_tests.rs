@@ -14,6 +14,17 @@ fn flags_bare_passthrough_when_wrapping_convention_exists() {
     );
     let findings = check_source(&src).unwrap();
     assert_eq!(findings.len(), 1);
+    assert_eq!(findings[0].line, 8);
+}
+
+#[test]
+fn anchors_the_finding_on_the_if_not_its_block() {
+    let src = format!(
+        "package main\nimport \"fmt\"\n{WRAPPING_CONVENTION}func g() error {{\n\terr := doThing()\n\tif (\n\t\terr != nil) {{\n\t\treturn err\n\t}}\n\treturn nil\n}}\n"
+    );
+    let findings = check_source(&src).unwrap();
+    assert_eq!(findings.len(), 1);
+    assert_eq!(findings[0].line, 8);
 }
 
 #[test]

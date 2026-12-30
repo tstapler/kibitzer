@@ -30,6 +30,24 @@ pub(crate) const GO_OPT_IN_RULES: &[&str] = &[
     "deep-nesting",
     "extract-variable",
 ];
+/// The conditional smells ship off for every language but Go (`docs/syntax-rules.md`); a repo
+/// turns them on with `options.enable_rules`.
+pub(crate) const CONDITIONAL_OPT_IN_RULES: &[&str] =
+    &["consolidate-conditional", "remove-control-flag"];
+
+/// Rules a language keeps off unless a repo names them in `options.enable_rules`.
+fn opt_in_rules(lang: Language) -> &'static [&'static str] {
+    match lang {
+        Language::Go => GO_OPT_IN_RULES,
+        Language::TypeScript
+        | Language::Tsx
+        | Language::JavaScript
+        | Language::Python
+        | Language::Java
+        | Language::Kotlin => CONDITIONAL_OPT_IN_RULES,
+        Language::Rust | Language::Bash => &[],
+    }
+}
 /// A function/method body whose control-flow nesting depth exceeds this is flagged by
 /// `deep-nesting`. Depth 1 is the function body itself; each nested
 /// if/for/switch/select adds one; closures add one only past the language's
@@ -1497,7 +1515,7 @@ struct SyntaxRulesOptions {
     scope_aware: Option<bool>,
     min_occurrences_local: Option<usize>,
     closure_free_levels: Option<usize>,
-    /// Names from `GO_OPT_IN_RULES` to turn on (Go only).
+    /// Names from `opt_in_rules` to turn on.
     enable_rules: Option<Vec<String>>,
 }
 
@@ -1557,13 +1575,17 @@ impl SyntaxRulesChecker {
         }
     }
 
-    /// Drops the findings of Go opt-in rules the repo has not enabled.
+    /// Fast path only: `drop_opt_in_rules` still filters, this just skips the walk.
+    fn any_opt_in_enabled(&self) -> bool {
+        self.enabled_opt_in
+            .iter()
+            .any(|e| CONDITIONAL_OPT_IN_RULES.contains(&e.as_str()))
+    }
+
+    /// Drops the findings of opt-in rules the repo has not enabled.
     fn drop_opt_in_rules(&self, findings: &mut Vec<Finding>) {
-        if self.lang != Language::Go {
-            return;
-        }
         findings.retain(|f| {
-            !GO_OPT_IN_RULES.iter().any(|rule| {
+            !opt_in_rules(self.lang).iter().any(|rule| {
                 f.message.starts_with(&format!("[{rule}]"))
                     && !self.enabled_opt_in.iter().any(|e| e == rule)
             })
@@ -1615,7 +1637,22 @@ impl Checker for SyntaxRulesChecker {
     }
 
     fn description(&self) -> &str {
-        "native syntactic rule catalog: long-function, deep-nesting, long-parameter-list, flag-argument, unreachable-code, replace-magic-literal, extract-variable, decompose-conditional, consolidate-conditional, remove-control-flag (see docs/syntax-rules.md; for Go, consolidate-conditional, flag-argument, replace-magic-literal, long-function, long-parameter-list, decompose-conditional, deep-nesting and extract-variable are opt-in via `enable_rules`)"
+        match self.lang {
+            Language::Go => {
+                "native syntactic rule catalog: long-function, deep-nesting, long-parameter-list, flag-argument, unreachable-code, replace-magic-literal, extract-variable, decompose-conditional, consolidate-conditional, remove-control-flag (see docs/syntax-rules.md; for Go, consolidate-conditional, flag-argument, replace-magic-literal, long-function, long-parameter-list, decompose-conditional, deep-nesting and extract-variable are opt-in via `enable_rules`)"
+            }
+            Language::TypeScript
+            | Language::Tsx
+            | Language::JavaScript
+            | Language::Python
+            | Language::Java
+            | Language::Kotlin => {
+                "native syntactic rule catalog: long-function, deep-nesting, long-parameter-list, flag-argument, unreachable-code, replace-magic-literal, extract-variable, decompose-conditional, consolidate-conditional, remove-control-flag (see docs/syntax-rules.md; consolidate-conditional and remove-control-flag are opt-in via `enable_rules`)"
+            }
+            Language::Rust | Language::Bash => {
+                "native syntactic rule catalog: long-function, deep-nesting, long-parameter-list, flag-argument, unreachable-code, replace-magic-literal, extract-variable, decompose-conditional, consolidate-conditional, remove-control-flag (see docs/syntax-rules.md)"
+            }
+        }
     }
 
     fn language(&self) -> Option<Language> {
@@ -1637,11 +1674,15 @@ impl Checker for SyntaxRulesChecker {
         let enable = opts.enable_rules.unwrap_or_default();
         if let Some(bad) = enable
             .iter()
-            .find(|r| self.lang != Language::Go || !GO_OPT_IN_RULES.contains(&r.as_str()))
+            .find(|r| !opt_in_rules(self.lang).contains(&r.as_str()))
         {
+            let rules = opt_in_rules(self.lang);
+            if rules.is_empty() {
+                anyhow::bail!("`enable_rules` entry `{bad}`: this language has no opt-in rules");
+            }
             anyhow::bail!(
-                "`enable_rules` entry `{bad}` is not an opt-in rule for this language (Go opt-in rules: {})",
-                GO_OPT_IN_RULES.join(", ")
+                "`enable_rules` entry `{bad}` is not an opt-in rule for this language (opt-in rules: {})",
+                rules.join(", ")
             );
         }
         let mut enabled_opt_in = self.enabled_opt_in.clone();
@@ -1704,10 +1745,13 @@ impl SyntaxRulesChecker {
         }
         walk_dense_expressions(tree.root_node(), &cfg, src, go_test_code, &mut findings);
         // After the generated-file guard on purpose: generated Go is full of repeated returns.
-        if self.lang == Language::Go {
-            conditional_smells::walk_go_conditional_smells(
+        if let Some(spec) = conditional_smells::spec_for(self.lang)
+            .filter(|_| self.lang == Language::Go || self.any_opt_in_enabled())
+        {
+            conditional_smells::walk_conditional_smells(
                 tree.root_node(),
                 &cfg,
+                spec,
                 src,
                 go_test_code,
                 &mut findings,
@@ -1731,6 +1775,14 @@ impl SyntaxRulesChecker {
             .then(|| ScopeMap::build(self.lang, tree, ctx.source));
         let filter = self.literal_filter(kind, scopes.as_ref(), &excluded, &collector.slog_key_ids);
         emit_literal_findings(&collector, &cfg, &filter, &mut findings);
+        // Go test numbers are fixtures (ports, timestamps, table values); test strings are
+        // already skipped the same way.
+        if cfg.precision_exemptions && self.skip_tests && kind.test {
+            findings.retain(|f| {
+                !f.message
+                    .starts_with("[replace-magic-literal] numeric literal")
+            });
+        }
         Ok(findings)
     }
 }
@@ -2289,6 +2341,7 @@ fn check_declaration(decl: Node, cfg: &LangRuleConfig, src: &[u8], findings: &mu
         if body_lines > LONG_FUNCTION_LINES
             && !is_flat_data_literal_body(body, cfg)
             && !(cfg.precision_exemptions && is_data_dominated(body, body_lines, cfg))
+            && !(cfg.precision_exemptions && go_precision::is_dispatch_body(body, body_lines))
         {
             findings.push(Finding {
                 line,
@@ -2319,7 +2372,10 @@ fn check_declaration(decl: Node, cfg: &LangRuleConfig, src: &[u8], findings: &mu
             (LONG_PARAM_LIST_COUNT, 0)
         };
         let count = (cfg.param_counter)(params) - blanks;
-        if count > limit {
+        if count > limit
+            && !(cfg.precision_exemptions
+                && go_precision::is_dependency_constructor(decl, params, src))
+        {
             findings.push(Finding {
                 line,
                 message: format!(
@@ -2334,8 +2390,16 @@ fn check_declaration(decl: Node, cfg: &LangRuleConfig, src: &[u8], findings: &mu
         {
             let mut branched_on = HashMap::new();
             collect_condition_identifiers(body, cfg, src, &mut branched_on);
+            let mut selects_mode = HashMap::new();
+            collect_else_condition_identifiers(body, cfg, src, &mut selects_mode);
+            let mut references = HashMap::new();
+            collect_identifiers(body, src, &mut references);
             for name in bool_params {
-                if branched_on.contains_key(&name) {
+                let single_read = references
+                    .get(&name)
+                    .is_some_and(|n| go_precision::is_single_read(*n))
+                    && !selects_mode.contains_key(&name);
+                if branched_on.contains_key(&name) && !(cfg.precision_exemptions && single_read) {
                     findings.push(Finding {
                         line,
                         message: format!(
@@ -2345,6 +2409,27 @@ fn check_declaration(decl: Node, cfg: &LangRuleConfig, src: &[u8], findings: &mu
                 }
             }
         }
+    }
+}
+
+/// Identifiers in the condition of an `if` that has an `else`: the flag picks between two
+/// behaviours, so a single read still selects a mode.
+// SEAM(typed-node-kind-migration): cfg fields stay &str, cross-grammar-shared, not migrated this pass — see ADR-001.
+fn collect_else_condition_identifiers(
+    node: Node,
+    cfg: &LangRuleConfig,
+    src: &[u8],
+    out: &mut HashMap<String, usize>,
+) {
+    if node.kind() == cfg.if_kind
+        && node.child_by_field_name("alternative").is_some()
+        && let Some(condition) = node.child_by_field_name("condition")
+    {
+        collect_identifiers(condition, src, out);
+    }
+    let mut cursor = node.walk();
+    for child in node.children(&mut cursor) {
+        collect_else_condition_identifiers(child, cfg, src, out);
     }
 }
 
@@ -2509,7 +2594,7 @@ fn walk_dense_expressions(
             let exempt = cfg.precision_exemptions
                 && (in_test_file
                     || (!mixes_logical_operators(condition, cfg)
-                        && (!go_precision::contains_call_beyond_len_cap(condition, src)
+                        && (go_precision::terms_are_simple_predicates(condition, src)
                             || go_precision::in_equality_function(node, cfg, src)))
                     || go_precision::is_literal_comparison_chain(condition));
             if decisions >= DECOMPOSE_CONDITIONAL_THRESHOLD && !exempt {
@@ -3398,9 +3483,9 @@ mod tests {
     }
 
     #[test]
-    fn flags_replace_magic_literal_in_test_file_at_ten_occurrences() {
+    fn skips_go_numeric_literal_in_test_file_even_at_ten_occurrences() {
         let src = go_repeated("86400", 10);
-        assert_eq!(default_go_findings("pkg/foo_test.go", &src).len(), 1);
+        assert!(default_go_findings("pkg/foo_test.go", &src).is_empty());
     }
 
     #[test]
@@ -3661,11 +3746,9 @@ mod tests {
         let opts = scope_aware(6);
         let nine = go_in_functions("86400", &[9]);
         assert!(magic_literal_findings_with(&*opts, "a_test.go", &nine).is_empty());
+        // Go test numbers are fixtures (`go_precision`), so the floor is moot for them.
         let ten = go_in_functions("86400", &[10]);
-        assert_eq!(
-            magic_literal_findings_with(&*opts, "a_test.go", &ten).len(),
-            1
-        );
+        assert!(magic_literal_findings_with(&*opts, "a_test.go", &ten).is_empty());
     }
 
     #[test]
@@ -4453,7 +4536,7 @@ mod tests {
     #[test]
     fn flags_bool_param_branched_on_directly() {
         let findings = check_source(
-            "package main\nfunc f(verbose bool) {\n\tif verbose {\n\t\tprintln(\"v\")\n\t}\n}\n",
+            "package main\nfunc f(verbose bool) {\n\tif verbose {\n\t\tprintln(\"v\")\n\t}\n\tprintln(verbose)\n}\n",
         )
         .unwrap();
         assert!(
@@ -4466,7 +4549,7 @@ mod tests {
     #[test]
     fn grouped_bool_param_names_are_each_checked() {
         let findings =
-            check_source("package main\nfunc f(a, ok bool) {\n\tif ok {\n\t\tprintln(a)\n\t}\n}\n")
+            check_source("package main\nfunc f(a, ok bool) {\n\tif ok {\n\t\tprintln(a)\n\t}\n\tprintln(ok)\n}\n")
                 .unwrap();
         assert!(
             findings
@@ -5620,7 +5703,9 @@ mod tests {
 
     #[test]
     fn decompose_conditional_should_fire_when_condition_has_five_logical_operators() {
-        let f = go_decompose("\tif a() && b() && c() && d() && e() && g() {\n\t\treturn true\n\t}");
+        let f = go_decompose(
+            "\tif a(x()) && b(x()) && c(x()) && d(x()) && e(x()) && g(x()) {\n\t\treturn true\n\t}",
+        );
         assert_eq!(f.len(), 1);
         assert!(f[0].message.contains("5 logical"));
     }
@@ -5641,7 +5726,7 @@ mod tests {
 
     #[test]
     fn decompose_conditional_should_not_fire_in_go_test_file() {
-        let src = "package m\nfunc f() bool {\n\tif a() && b() && c() && d() && e() && g() {\n\t\treturn true\n\t}\n\treturn false\n}\n";
+        let src = "package m\nfunc f() bool {\n\tif a(x()) && b(x()) && c(x()) && d(x()) && e(x()) && g(x()) {\n\t\treturn true\n\t}\n\treturn false\n}\n";
         let checker = SyntaxRulesChecker::with_all_rules(Language::Go);
         let run = |path: &str| {
             let mut parser = tree_sitter::Parser::new();
@@ -5727,7 +5812,7 @@ mod tests {
         }
     }
 
-    const GO_SMELLS_BODY: &str = "func f(a, b, c bool) bool {\n\tif a {\n\t\treturn true\n\t}\n\tif b {\n\t\treturn true\n\t}\n\tdone := false\n\tfor !done {\n\t\tif c {\n\t\t\tdone = true\n\t\t}\n\t}\n\treturn false\n}\n";
+    const GO_SMELLS_BODY: &str = "func f(a, b, c bool) bool {\n\tdone := false\n\tfor !done {\n\t\tif c {\n\t\t\tdone = true\n\t\t}\n\t}\n\tif a {\n\t\treturn true\n\t}\n\tif b {\n\t\treturn true\n\t}\n\treturn false\n}\n";
 
     #[test]
     fn go_conditional_smells_fire_through_check_full() {
@@ -5742,24 +5827,102 @@ mod tests {
     }
 
     #[test]
-    fn go_only_conditional_rules_do_not_fire_for_python_or_typescript() {
-        let py = check_full(
-            Language::Python,
-            tree_sitter_python::LANGUAGE.into(),
-            "def f(a, b):\n    if a:\n        return 1\n    if b:\n        return 1\n    return 0\n",
-        );
-        let ts = check_full(
-            Language::TypeScript,
-            tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(),
-            "function f(a, b) {\n  if (a) { return 1; }\n  if (b) { return 1; }\n  return 0;\n}\n",
-        );
-        for f in py.iter().chain(ts.iter()) {
+    fn conditional_rules_should_be_silent_by_default_for_python_and_typescript() {
+        for (lang, grammar, src) in [
+            (
+                Language::Python,
+                tree_sitter_python::LANGUAGE.into(),
+                "def f(a, b):\n    if a:\n        return 1\n    if b:\n        return 1\n    return 0\n",
+            ),
+            (
+                Language::TypeScript,
+                tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(),
+                "function f(a, b) {\n  if (a) { return 1; }\n  if (b) { return 1; }\n  return 0;\n}\n",
+            ),
+        ] {
+            let mut parser = tree_sitter::Parser::new();
+            parser.set_language(&grammar).expect("grammar");
+            let tree = parser.parse(src, None).expect("parse");
+            let ctx = CheckContext {
+                source: src,
+                tree: Some(&tree),
+            };
+            let default = SyntaxRulesChecker::new(lang)
+                .check(Path::new("<source>"), &ctx)
+                .expect("check");
             assert!(
-                !f.message.contains("consolidate-conditional")
-                    && !f.message.contains("remove-control-flag"),
-                "{f:?}"
+                default
+                    .iter()
+                    .all(|f| !f.message.contains("consolidate-conditional")),
+                "{lang:?}: {default:?}"
+            );
+            let enabled = check_full(lang, grammar, src);
+            assert!(
+                enabled
+                    .iter()
+                    .any(|f| f.message.contains("consolidate-conditional")),
+                "{lang:?} with the rule enabled"
             );
         }
+    }
+
+    #[test]
+    fn remove_control_flag_should_fire_for_go_with_no_options() {
+        let src = format!("package m\n{GO_SMELLS_BODY}");
+        let mut parser = tree_sitter::Parser::new();
+        parser
+            .set_language(&tree_sitter_go::LANGUAGE.into())
+            .expect("grammar");
+        let tree = parser.parse(&src, None).expect("parse");
+        let ctx = CheckContext {
+            source: &src,
+            tree: Some(&tree),
+        };
+        let f = SyntaxRulesChecker::new(Language::Go)
+            .check(Path::new("<source>"), &ctx)
+            .expect("check");
+        assert!(
+            f.iter()
+                .any(|f| f.message.contains("[remove-control-flag]")),
+            "{f:?}"
+        );
+        assert!(
+            f.iter()
+                .all(|f| !f.message.contains("[consolidate-conditional]")),
+            "{f:?}"
+        );
+    }
+
+    #[test]
+    fn enable_rules_error_should_not_print_an_empty_list_for_rust() {
+        let err = SyntaxRulesChecker::new(Language::Rust)
+            .configure(&serde_json::json!({"enable_rules": ["remove-control-flag"]}))
+            .err()
+            .expect("rejected")
+            .to_string();
+        assert!(!err.contains("opt-in rules: )"), "{err}");
+    }
+
+    #[test]
+    fn remove_control_flag_should_not_fire_for_python_while_else() {
+        let src = "def f(c):\n    d = False\n    while not d:\n        if c():\n            d = True\n    else:\n        print(1)\n    return 0\n";
+        let f = check_full(Language::Python, tree_sitter_python::LANGUAGE.into(), src);
+        assert!(
+            f.iter()
+                .all(|f| !f.message.contains("[remove-control-flag]")),
+            "{f:?}"
+        );
+        let plain = src.replace("    else:\n        print(1)\n", "");
+        let f = check_full(
+            Language::Python,
+            tree_sitter_python::LANGUAGE.into(),
+            &plain,
+        );
+        assert!(
+            f.iter()
+                .any(|f| f.message.contains("[remove-control-flag]")),
+            "{f:?}"
+        );
     }
 
     #[test]
@@ -6246,7 +6409,11 @@ impl SyntaxRulesChecker {
     /// Every opt-in rule on, for tests that exercise those rules directly.
     pub(crate) fn with_all_rules(lang: Language) -> Self {
         Self {
-            enabled_opt_in: GO_OPT_IN_RULES.iter().map(|r| r.to_string()).collect(),
+            enabled_opt_in: GO_OPT_IN_RULES
+                .iter()
+                .chain(CONDITIONAL_OPT_IN_RULES)
+                .map(|r| r.to_string())
+                .collect(),
             ..Self::new(lang)
         }
     }

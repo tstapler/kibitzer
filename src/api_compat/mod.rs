@@ -6,6 +6,8 @@
 mod base;
 mod ecmascript;
 mod go;
+mod java;
+mod kotlin;
 mod promotion;
 mod python;
 mod rust;
@@ -61,6 +63,9 @@ pub(crate) struct PublicSymbol {
     pub kind: &'static str,
     /// Whitespace-normalized declaration header shown as before/after.
     pub signature: String,
+    /// The signature without keyword modifiers, when they are not part of the contract: a
+    /// modifier-only change then compares equal. `None` compares the whole signature.
+    pub bare: Option<String>,
     pub params: Option<Vec<Param>>,
     pub ret: Option<String>,
     pub line: usize,
@@ -68,6 +73,11 @@ pub(crate) struct PublicSymbol {
     pub parent: Option<String>,
     /// Dynamically typed languages: an annotation added to an unannotated return is no break.
     pub lenient_ret: bool,
+    /// Kotlin: an omitted return/property type is inferred, so adding or dropping an explicit
+    /// one is no change.
+    pub infer_ret: bool,
+    /// Property text up to the name, to tell "only the explicit type moved" from a real change.
+    pub untyped: Option<String>,
     /// Classification when this member appears where the base had none (`None` = ignore).
     pub on_add: Option<ChangeKind>,
     /// JS/TS local binding, when the exported name differs (`export default x`, `a as b`).
@@ -80,11 +90,14 @@ impl PublicSymbol {
             key,
             kind,
             signature,
+            bare: None,
             params: None,
             ret: None,
             line,
             parent: None,
             lenient_ret: false,
+            infer_ret: false,
+            untyped: None,
             on_add: None,
             local: None,
         }
@@ -96,8 +109,28 @@ impl PublicSymbol {
         self
     }
 
+    pub(crate) fn bare(mut self, bare: String) -> Self {
+        self.bare = Some(bare);
+        self
+    }
+
+    /// Text compared across versions; `signature` stays the display form.
+    fn comparable(&self) -> &str {
+        self.bare.as_deref().unwrap_or(&self.signature)
+    }
+
     pub(crate) fn lenient_ret(mut self) -> Self {
         self.lenient_ret = true;
+        self
+    }
+
+    pub(crate) fn infer_ret(mut self) -> Self {
+        self.infer_ret = true;
+        self
+    }
+
+    pub(crate) fn untyped(mut self, text: String) -> Self {
+        self.untyped = Some(text);
         self
     }
 
@@ -128,16 +161,51 @@ pub(crate) fn supports(lang: Language) -> Result<(), &'static str> {
         return Ok(());
     }
     match lang {
-        Language::Java => Err("Java is not covered yet: needs access-modifier extraction"),
-        Language::Kotlin => Err("Kotlin is not covered yet: needs visibility extraction"),
         Language::Bash => Err("shell scripts have no declared public API"),
         Language::Go
+        | Language::Java
+        | Language::Kotlin
         | Language::Rust
         | Language::Python
         | Language::JavaScript
         | Language::TypeScript
         | Language::Tsx => Err("the capability table marks this language uncovered"),
     }
+}
+
+/// Check name, language and file globs of every `api-compat-<lang>` checker: the single source
+/// for both the checker registry and `default_checks()`, so a tag cannot drift from its name.
+pub(crate) const CHECK_SPEC: [(&str, Language, &[&str]); 8] = [
+    ("api-compat-go", Language::Go, &["**/*.go"]),
+    ("api-compat-rust", Language::Rust, &["**/*.rs"]),
+    ("api-compat-python", Language::Python, &["**/*.py"]),
+    (
+        "api-compat-javascript",
+        Language::JavaScript,
+        &["**/*.js", "**/*.mjs", "**/*.cjs", "**/*.jsx"],
+    ),
+    ("api-compat-typescript", Language::TypeScript, &["**/*.ts"]),
+    ("api-compat-tsx", Language::Tsx, &["**/*.tsx"]),
+    ("api-compat-java", Language::Java, &["**/*.java"]),
+    ("api-compat-kotlin", Language::Kotlin, &["**/*.kt"]),
+];
+
+/// Languages that are supported (a checker exists) but not in `default_checks()`.
+const OPT_IN_LANGUAGES: &[Language] = &[Language::Java, Language::Kotlin];
+
+pub(crate) fn opt_in_languages() -> &'static [Language] {
+    OPT_IN_LANGUAGES
+}
+
+/// Whether `api-compat-<lang>` is registered in `default_checks()`; supported-but-opt-in
+/// languages are reachable by name only.
+#[cfg(test)]
+pub(crate) fn default_registered(lang: Language) -> bool {
+    default_registered_with(lang, OPT_IN_LANGUAGES)
+}
+
+pub(crate) fn default_registered_with(lang: Language, opt_in: &[Language]) -> bool {
+    supports(lang).is_ok() && !opt_in.contains(&lang)
 }
 
 /// Symbols of `source` parsed as `lang`; empty for an unsupported language.
@@ -153,7 +221,9 @@ pub(crate) fn extract_symbols(
         Language::Python => python::extract(root, source, scope),
         Language::JavaScript => ecmascript::extract(root, source, false, scope),
         Language::TypeScript | Language::Tsx => ecmascript::extract(root, source, true, scope),
-        Language::Java | Language::Kotlin | Language::Bash => Vec::new(),
+        Language::Java => java::extract(root, source, scope),
+        Language::Kotlin => kotlin::extract(root, source, scope),
+        Language::Bash => Vec::new(),
     }
 }
 
@@ -164,6 +234,34 @@ pub(crate) struct Version<'a> {
     pub source: &'a str,
 }
 
+/// A parse error in Java or Kotlin makes the grammar drop or re-parent later declarations, so a
+/// diff against it would report them as removed; no verdict is better than a false `breaking`.
+/// Java has no well-formed code the grammar rejects, so any error counts. Kotlin wraps some
+/// well-formed one-line class bodies in an ERROR node whose children are still the declarations
+/// (see `kotlin::members`), so only a top-level error or one inside a body or initializer counts.
+fn jvm_tree_is_partial(lang: Language, root: Node) -> bool {
+    match lang {
+        Language::Java => root.has_error(),
+        Language::Kotlin => {
+            named_children(root).iter().any(|n| n.is_error()) || error_inside_body(root, false)
+        }
+        _ => false,
+    }
+}
+
+fn error_inside_body(node: Node, in_body: bool) -> bool {
+    if !node.has_error() {
+        return false;
+    }
+    if in_body && node.is_error() {
+        return true;
+    }
+    let in_body = in_body || matches!(node.kind(), "function_body" | "property_declaration");
+    named_children(node)
+        .into_iter()
+        .any(|c| error_inside_body(c, in_body))
+}
+
 /// Every reportable change from `base` to `head`. `siblings` yields the keys declared in the
 /// other files of a Go package; it is only called when there is a removal or a promotion.
 pub(crate) fn compare(
@@ -172,6 +270,9 @@ pub(crate) fn compare(
     head: Version,
     siblings: impl FnOnce() -> HashSet<String>,
 ) -> Vec<ApiChange> {
+    if jvm_tree_is_partial(lang, base.root) || jvm_tree_is_partial(lang, head.root) {
+        return Vec::new();
+    }
     let public = |v: Version| extract_symbols(lang, v.root, v.source, Scope::Public);
     let (base_public, head_public) = (public(base), public(head));
     let mut changes = diff_symbols(&base_public, &head_public);
@@ -243,7 +344,10 @@ pub(crate) fn diff_symbols(base: &[PublicSymbol], head: &[PublicSymbol]) -> Vec<
         };
         if base_g[&old.key].len() == 1 && heads.len() == 1 {
             changes.extend(changed_signature(old, &head[heads[0]]));
-        } else if !heads.iter().any(|&i| head[i].signature == old.signature) {
+        } else if !heads
+            .iter()
+            .any(|&i| head[i].comparable() == old.comparable())
+        {
             // Overloads, `cfg` variants or per-type impls share a key: pairing them is
             // meaningless, so only a declaration that vanished is a change.
             changes.push(ApiChange {
@@ -324,12 +428,18 @@ fn removed_change(old: &PublicSymbol, shapes: &HashMap<String, &PublicSymbol>) -
 }
 
 fn changed_signature(old: &PublicSymbol, new: &PublicSymbol) -> Option<ApiChange> {
-    if old.signature == new.signature {
+    if old.comparable() == new.comparable() {
         return None;
     }
     // A const turned into a re-export (or back) keeps the name importable.
     let value_like = |k: &str| matches!(k, "constant" | "re-export");
     if old.kind != new.kind && value_like(old.kind) && value_like(new.kind) {
+        return None;
+    }
+    let only_explicit_type_moved = old.untyped.is_some()
+        && old.untyped == new.untyped
+        && old.ret.is_none() != new.ret.is_none();
+    if only_explicit_type_moved {
         return None;
     }
     let (kind, summary) = match (&old.params, &new.params) {
@@ -366,7 +476,10 @@ fn classify_callable(
     np: &[Param],
 ) -> Option<(ChangeKind, String)> {
     let name = &old.key;
-    let ret_same = old.ret == new.ret || (old.lenient_ret && old.ret.is_none());
+    let ret_same = old.ret == new.ret
+        || (old.lenient_ret && old.ret.is_none())
+        || (old.infer_ret && old.ret.is_none())
+        || (new.infer_ret && new.ret.is_none());
     if op == np && ret_same {
         return None; // cosmetic: binding modes, whitespace, destructured names
     }
@@ -431,6 +544,11 @@ pub(crate) fn clean(node: Node, source: &str) -> String {
 }
 
 fn clean_range(node: Node, end: usize, source: &str) -> String {
+    clean_between(node, node.start_byte(), end, source)
+}
+
+/// `source[start..end]` inside `node` with its comments removed and whitespace collapsed.
+pub(crate) fn clean_between(node: Node, start: usize, end: usize, source: &str) -> String {
     let mut spans = Vec::new();
     crate::tree_walk::walk_preorder(node, &mut |n| {
         let is_comment = n.kind().contains("comment");
@@ -440,13 +558,50 @@ fn clean_range(node: Node, end: usize, source: &str) -> String {
         !is_comment
     });
     let mut out = String::new();
-    let mut at = node.start_byte();
-    for (start, stop) in spans.into_iter().filter(|(s, _)| *s < end) {
-        out.push_str(source.get(at..start).unwrap_or(""));
-        at = stop.min(end);
+    let mut at = start;
+    for (from, stop) in spans.into_iter().filter(|(s, e)| *s < end && *e > start) {
+        out.push_str(source.get(at..from.max(at)).unwrap_or(""));
+        at = stop.min(end).max(at);
     }
     out.push_str(source.get(at..end).unwrap_or(""));
     normalize(&out)
+}
+
+/// The `modifiers` child of a Java or Kotlin declaration.
+pub(crate) fn modifiers_node(node: Node) -> Option<Node> {
+    named_children(node)
+        .into_iter()
+        .find(|c| c.kind() == "modifiers")
+}
+
+/// The text of a node's `name` field.
+pub(crate) fn name_of<'a>(node: Node, src: &'a str) -> Option<&'a str> {
+    node.child_by_field_name("name").map(|n| text(n, src))
+}
+
+/// Replaces each declared type-parameter name by its position, so renaming `T` to `U` is not a
+/// change callers can see. Whole identifiers only.
+pub(crate) fn canonical_generics(text: &str, names: &[String]) -> String {
+    if names.is_empty() {
+        return text.to_string();
+    }
+    let is_ident = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(start) = rest.find(is_ident) {
+        out.push_str(&rest[..start]);
+        let word_len = rest[start..]
+            .find(|c: char| !is_ident(c))
+            .unwrap_or(rest.len() - start);
+        let word = &rest[start..start + word_len];
+        match names.iter().position(|n| n == word) {
+            Some(i) => out.push_str(&format!("#{i}")),
+            None => out.push_str(word),
+        }
+        rest = &rest[start + word_len..];
+    }
+    out.push_str(rest);
+    out
 }
 
 pub(crate) fn normalize(s: &str) -> String {
@@ -475,5 +630,7 @@ pub(crate) fn named_children(node: Node) -> Vec<Node> {
         .collect()
 }
 
+#[cfg(test)]
+mod jvm_tests;
 #[cfg(test)]
 mod tests;

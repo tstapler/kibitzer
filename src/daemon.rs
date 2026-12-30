@@ -994,7 +994,7 @@ mod inline_cache_tests {
         let file = dir.join("main.go");
         std::fs::write(
             &file,
-            "package main\n\nfunc f(b bool) {\n\tif b {\n\t\tprintln(\"x\")\n\t}\n}\n",
+            "package main\n\nfunc f(b bool) {\n\tif b {\n\t\tprintln(\"x\", b)\n\t}\n}\n",
         )
         .unwrap();
         let cache = Arc::new(Mutex::new(Cache::default()));

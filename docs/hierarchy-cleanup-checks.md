@@ -30,6 +30,12 @@ skips same-named pairs, subtypes with < 3 methods and `.java`/`.kt` subtypes; `r
 Known false-negatives: a declared-but-never-read field is invisible to `remove-subclass`;
 method comparison is by name, not signature; no cross-package or transitive comparison.
 
+Python: class bases (`class A(B, C)`; `Protocol` and `ABC` as `Implements`) now produce `type_edges`,
+but the default catalog scopes all eight checks with `!**/*.py` (`hierarchy_checks()` in `src/config.rs`)
+until Python has measured evidence (T3.6h). `kibitzer check architecture <name>` is unscoped and
+still reports on Python.
+A Python base resolves only to a Python class: a bare name another language also declares stays unresolved.
+
 ## Backtest (release build, 2026-11-04)
 
 Transcript replay (`kibitzer check backtest <name>`, 2038 snapshots): **0 findings** for all

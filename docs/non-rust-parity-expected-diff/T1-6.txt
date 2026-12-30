@@ -1,0 +1,4 @@
+# T1.6a/b: three new opt-in test-no-assertion checkers; no existing check changes
+test-no-assertion-typescript  # new opt-in name
+test-no-assertion-javascript  # new opt-in name
+test-no-assertion-java  # new opt-in name

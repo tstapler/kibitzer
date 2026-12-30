@@ -38,7 +38,7 @@ fn kibitzer_run_should_PrintBothLines_When_MalformedIgnoreAboveRealFinding() {
     let dir = temp_dir("both-lines");
     std::fs::write(
         dir.join("main.go"),
-        "package main\n\n// kibitzer:ignore flag-argument\nfunc f(b bool) {\n\tif b {\n\t\tprintln(\"x\")\n\t}\n}\n",
+        "package main\n\n// kibitzer:ignore flag-argument\nfunc f(b bool) {\n\tif b {\n\t\tprintln(\"x\", b)\n\t}\n}\n",
     )
     .unwrap();
     let stdout = String::from_utf8(kibitzer_run(&dir).stdout).unwrap();
@@ -63,7 +63,7 @@ fn kibitzer_run_should_PrintNoInlineIgnoreOutput_When_DirHasBinaryFiles() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-const COVERED_GO: &str = "package main\n\n// kibitzer:ignore flag-argument -- legacy api pinned\nfunc f(b bool) {\n\tif b {\n\t\tprintln(\"x\")\n\t}\n}\n";
+const COVERED_GO: &str = "package main\n\n// kibitzer:ignore flag-argument -- legacy api pinned\nfunc f(b bool) {\n\tif b {\n\t\tprintln(\"x\", b)\n\t}\n}\n";
 
 fn run_with_args(dir: &std::path::Path, extra: &[&str]) -> String {
     let out = Command::new(env!("CARGO_BIN_EXE_kibitzer"))
@@ -86,7 +86,7 @@ fn kibitzer_run_should_PrintCoveredFinding_When_NoInlineIgnoresFlag() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-const TWO_COVERED_GO: &str = "package main\n\n// kibitzer:ignore flag-argument -- legacy api pinned\nfunc f(b bool) {\n\tif b {\n\t\tprintln(\"x\")\n\t}\n}\n\n// kibitzer:ignore flag-argument -- legacy api pinned\nfunc g(c bool) {\n\tif c {\n\t\tprintln(\"y\")\n\t}\n}\n";
+const TWO_COVERED_GO: &str = "package main\n\n// kibitzer:ignore flag-argument -- legacy api pinned\nfunc f(b bool) {\n\tif b {\n\t\tprintln(\"x\", b)\n\t}\n}\n\n// kibitzer:ignore flag-argument -- legacy api pinned\nfunc g(c bool) {\n\tif c {\n\t\tprintln(\"y\", c)\n\t}\n}\n";
 const COVERED_MD: &str = "# T\n\n<!-- kibitzer:ignore markdown-link-integrity -- placeholder for later -->\nSee [foo] here.\n";
 
 fn last_line(stdout: &str) -> &str {
@@ -138,7 +138,7 @@ const HINT: &str = "[kibitzer] to dismiss a finding you judged acceptable: <comm
 #[test]
 fn kibitzer_run_should_PrintSyntaxHintOnce_When_AtLeastOneFindingReported() {
     let dir = temp_dir("hint");
-    let uncovered = "package main\n\nfunc f(b bool) {\n\tif b {\n\t\tprintln(\"x\")\n\t}\n}\n\nfunc g(c bool) {\n\tif c {\n\t\tprintln(\"y\")\n\t}\n}\n";
+    let uncovered = "package main\n\nfunc f(b bool) {\n\tif b {\n\t\tprintln(\"x\", b)\n\t}\n}\n\nfunc g(c bool) {\n\tif c {\n\t\tprintln(\"y\", c)\n\t}\n}\n";
     std::fs::write(dir.join("main.go"), uncovered).unwrap();
     let stdout = run_with_args(&dir, &[]);
     assert_eq!(stdout.lines().filter(|l| *l == HINT).count(), 1, "{stdout}");
@@ -152,8 +152,9 @@ fn kibitzer_run_should_PrintSyntaxHintOnce_When_AtLeastOneFindingReported() {
 #[test]
 fn kibitzer_run_should_PrintHintBeforeFooter_When_FindingAndSuppressionBothPresent() {
     let dir = temp_dir("hint-order");
-    let source =
-        format!("{TWO_COVERED_GO}\nfunc h(d bool) {{\n\tif d {{\n\t\tprintln(\"z\")\n\t}}\n}}\n");
+    let source = format!(
+        "{TWO_COVERED_GO}\nfunc h(d bool) {{\n\tif d {{\n\t\tprintln(\"z\", d)\n\t}}\n}}\n"
+    );
     std::fs::write(dir.join("main.go"), source).unwrap();
     let stdout = run_with_args(&dir, &[]);
     let lines: Vec<&str> = stdout.lines().collect();
@@ -213,7 +214,7 @@ fn kibitzer_run_should_ReportUnusedIgnore_When_NoFindingUnderIt() {
 #[test]
 fn kibitzer_run_should_NameRealRow_When_IgnoreSitsOnWrongRow() {
     let dir = temp_dir("wrong-row");
-    let source = "package main\n\n// kibitzer:ignore flag-argument -- legacy api pinned\nvar x = 1\n\nfunc f(b bool) {\n\tif b {\n\t\tprintln(\"x\")\n\t}\n}\n";
+    let source = "package main\n\n// kibitzer:ignore flag-argument -- legacy api pinned\nvar x = 1\n\nfunc f(b bool) {\n\tif b {\n\t\tprintln(\"x\", b)\n\t}\n}\n";
     std::fs::write(dir.join("main.go"), source).unwrap();
     let stdout = run_with_args(&dir, &[]);
     assert!(
@@ -325,7 +326,7 @@ fn kibitzer_check_native_should_BypassInlineIgnores_When_RunDirectly() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-const INLINE_AND_ACCEPTED_GO: &str = "package main\n\n// kibitzer:ignore flag-argument -- legacy api pinned\nfunc f(b bool) {\n\tif b {\n\t\tprintln(\"x\")\n\t}\n}\n\nfunc g(c bool) {\n\tif c {\n\t\tprintln(\"y\")\n\t}\n}\n";
+const INLINE_AND_ACCEPTED_GO: &str = "package main\n\n// kibitzer:ignore flag-argument -- legacy api pinned\nfunc f(b bool) {\n\tif b {\n\t\tprintln(\"x\", b)\n\t}\n}\n\nfunc g(c bool) {\n\tif c {\n\t\tprintln(\"y\", c)\n\t}\n}\n";
 
 #[test]
 fn kibitzer_run_should_ApplyBothSuppressors_When_InlineAndAcceptedMatchDifferentFindings() {

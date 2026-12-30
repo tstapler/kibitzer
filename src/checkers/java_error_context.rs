@@ -1,9 +1,10 @@
 use std::path::Path;
 
-use anyhow::{Context, Result};
-use tree_sitter::Node;
+use anyhow::Result;
+use tree_sitter::{Node, Tree};
 
 use crate::checker::{CheckContext, Checker, Finding, Language};
+use crate::error_idiom::{self, ErrorIdiom, Site};
 use crate::node_kind::JavaKind;
 
 /// Flags `catch (X e) { throw e; }` — a bare rethrow that discards the catch site's
@@ -38,20 +39,27 @@ impl Checker for ErrorContextChecker {
         &["**/*.java"]
     }
 
-    fn check(&self, _file: &Path, ctx: &CheckContext) -> Result<Vec<Finding>> {
-        let tree = ctx
-            .tree
-            .context("java-error-context checker requires a parsed tree")?;
-        let src = ctx.source.as_bytes();
+    fn check(&self, file: &Path, ctx: &CheckContext) -> Result<Vec<Finding>> {
+        error_idiom::scan(self, file, ctx)
+    }
+}
+
+impl ErrorIdiom for ErrorContextChecker {
+    fn name(&self) -> &'static str {
+        "java-error-context"
+    }
+
+    fn recognize(&self, _file: &Path, tree: &Tree, source: &str) -> Vec<Site> {
+        let src = source.as_bytes();
         let root = tree.root_node();
 
         if !has_wrapping_convention(root, src) {
-            return Ok(Vec::new());
+            return Vec::new();
         }
 
-        let mut findings = Vec::new();
-        collect_bare_rethrows(root, src, &mut findings);
-        Ok(findings)
+        let mut sites = Vec::new();
+        collect_bare_rethrows(root, src, &mut sites);
+        sites
     }
 }
 
@@ -133,18 +141,17 @@ fn is_message(arg: Node, src: &[u8]) -> bool {
     }
 }
 
-fn collect_bare_rethrows(node: Node, src: &[u8], findings: &mut Vec<Finding>) {
+fn collect_bare_rethrows(node: Node, src: &[u8], sites: &mut Vec<Site>) {
     crate::tree_walk::walk_preorder(node, &mut |n| {
         if JavaKind::of(n) == JavaKind::CatchClause
             && is_bare_rethrow(n, src)
             && !has_later_catch(n)
         {
-            findings.push(Finding {
-                line: n.start_position().row + 1,
-                message: "rethrows the caught exception unwrapped despite this file's \
-                          `throw new X(\"...\", e)` convention — consider wrapping with context here too"
-                    .to_string(),
-            });
+            sites.push(Site::at(
+                n,
+                "rethrows the caught exception unwrapped despite this file's \
+                 `throw new X(\"...\", e)` convention — consider wrapping with context here too",
+            ));
         }
         true
     });
@@ -232,6 +239,26 @@ mod tests {
         );
         let findings = check_source(&src).unwrap();
         assert_eq!(findings.len(), 1);
+    }
+
+    #[test]
+    fn reports_the_catch_clause_line() {
+        let src = format!(
+            "class Foo {{\n{WRAPPING_CONVENTION}\nvoid g() {{\n try {{ doThing(); }}\n catch (IOException e) {{ throw e; }}\n}}\n}}"
+        );
+        let findings = check_source(&src).unwrap();
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].line, 5);
+    }
+
+    #[test]
+    fn anchors_the_finding_on_the_catch_keyword_not_its_body() {
+        let src = format!(
+            "class Foo {{\n{WRAPPING_CONVENTION}\nvoid g() {{\n try {{ doThing(); }}\n catch (IOException e)\n {{ throw e; }}\n}}\n}}"
+        );
+        let findings = check_source(&src).unwrap();
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].line, 5);
     }
 
     #[test]
