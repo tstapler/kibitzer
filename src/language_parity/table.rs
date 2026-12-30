@@ -330,11 +330,11 @@ pub static LANGUAGE_PARITY: &[FamilyRow] = &[
         "package-size",
         [
             model(&["go-package-size"], &[Cap::ImportGraph]),
-            G,
-            G,
-            G,
-            G,
-            G,
+            model(&["package-size-typescript"], &[Cap::ImportGraph]),
+            model(&["package-size-javascript"], &[Cap::ImportGraph]),
+            model(&["package-size-python"], &[Cap::ImportGraph]),
+            model(&["package-size-java"], &[Cap::ImportGraph]),
+            model(&["package-size-kotlin"], &[Cap::ImportGraph]),
         ],
     ),
     row(

@@ -1,9 +1,10 @@
 //! `parameter-object`: Fowler's *Introduce Parameter Object*. Flags a `(name, type)`
 //! parameter group of 2+ that recurs, exactly, across 3+ functions/methods.
 //!
-//! Needs `SymbolNode::params`, which Go, TypeScript/TSX and Rust populate — every other
-//! language is silently skipped. Functions with more than `MAX_ENUMERATED_PARAMS` usable
-//! params are skipped (`long-parameter-list` already covers them). Exact-subset matching only
+//! Needs `SymbolNode::params`, which Go, TypeScript/TSX and Rust are judged on; JavaScript,
+//! Python, Java and Kotlin populate it but are excluded (`EXCLUDED_LANGUAGES`) until a corpus
+//! run, and every other language is silently skipped. Functions with more than
+//! `MAX_ENUMERATED_PARAMS` usable params are skipped (`long-parameter-list` already covers them). Exact-subset matching only
 //! (no fuzzy/Jaccard similarity).
 //!
 //! Rust is a separate opt-in name, `parameter-object-rust` (backtest in
@@ -14,6 +15,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::arch_model::{ArchModel, SymbolKind, SymbolNode};
 use crate::architecture_checks::{ArchFinding, ArchitectureChecker};
+use crate::checker::Language;
 use crate::checkers::rust_errors::{FindingParts, MessageBuilder};
 use crate::config::{ArchitectureConfig, Severity};
 use crate::import_graph::ImportGraph;
@@ -107,6 +109,7 @@ fn findings_for(model: &ArchModel, config: &ArchitectureConfig, arm: ModelArm) -
         .filter(|s| matches!(s.kind, SymbolKind::Function | SymbolKind::Method))
         .filter(|s| !is_test_file(&s.file) && !in_fixture_dir(&s.file) && !s.is_test_code)
         .filter(|s| ModelArm::of_path(&s.file) == arm)
+        .filter(|s| !in_excluded_language(&s.file))
         .filter(|s| arm != ModelArm::Rust || is_rust_candidate(model, s))
         .collect();
     functions.sort_by(|a, b| (&a.file, a.line).cmp(&(&b.file, b.line)));
@@ -192,6 +195,22 @@ fn is_interface_implementation(
 fn is_rust_candidate(model: &ArchModel, s: &SymbolNode) -> bool {
     let rel = s.file.strip_prefix(&model.repo_root).unwrap_or(&s.file);
     !s.in_trait_impl && crate::rust_syntax::is_production_path(rel)
+}
+
+/// Languages whose parameters are extracted but not yet judged against a corpus; the check
+/// stays silent on them until their corpus run lifts the exclusion.
+const EXCLUDED_LANGUAGES: &[Language] = &[
+    Language::JavaScript,
+    Language::Python,
+    Language::Java,
+    Language::Kotlin,
+];
+
+fn in_excluded_language(file: &std::path::Path) -> bool {
+    file.extension()
+        .and_then(|e| e.to_str())
+        .and_then(Language::from_extension)
+        .is_some_and(|l| EXCLUDED_LANGUAGES.contains(&l))
 }
 
 fn in_fixture_dir(file: &std::path::Path) -> bool {
@@ -650,5 +669,55 @@ mod tests {
             ];
         }));
         assert!(found.is_empty());
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn parameter_object_should_StaySilent_When_ExtractedLanguageIsExcluded() {
+        use crate::checker::GrammarCache;
+        use crate::symbol_extract::extract_symbols_for_file;
+        let cache = GrammarCache::new();
+        let cases: [(Language, &str, &str); 5] = [
+            (
+                Language::JavaScript,
+                "src/a.js",
+                "function f1(a, b) {}\nfunction f2(a, b) {}\nfunction f3(a, b) {}\n",
+            ),
+            (
+                Language::Python,
+                "src/a.py",
+                "def f1(a: int, b: int): pass\ndef f2(a: int, b: int): pass\ndef f3(a: int, b: int): pass\n",
+            ),
+            (
+                Language::Java,
+                "src/A.java",
+                "class A { void f1(int a, int b) {} void f2(int a, int b) {} void f3(int a, int b) {} }\n",
+            ),
+            (
+                Language::Kotlin,
+                "src/A.kt",
+                "fun f1(a: Int, b: Int) {}\nfun f2(a: Int, b: Int) {}\nfun f3(a: Int, b: Int) {}\n",
+            ),
+            (
+                Language::TypeScript,
+                "src/a.ts",
+                "function f1(a: number, b: number) {}\nfunction f2(a: number, b: number) {}\nfunction f3(a: number, b: number) {}\n",
+            ),
+        ];
+        for (language, path, source) in cases {
+            let tree = cache.parse(language, source).expect("parses");
+            let mut symbols = extract_symbols_for_file(language, source, &tree, "pkg");
+            for s in &mut symbols {
+                s.file = PathBuf::from(path);
+            }
+            let funcs = symbols
+                .iter()
+                .filter(|s| matches!(s.kind, SymbolKind::Function | SymbolKind::Method))
+                .filter(|s| s.params.len() == 2)
+                .count();
+            assert_eq!(funcs, 3, "{language:?} extracted its parameters");
+            let expected = usize::from(language == Language::TypeScript);
+            assert_eq!(run(symbols).len(), expected, "{language:?}");
+        }
     }
 }

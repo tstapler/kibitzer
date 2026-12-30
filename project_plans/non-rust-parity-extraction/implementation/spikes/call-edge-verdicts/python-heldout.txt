@@ -1,0 +1,17 @@
+2213 requests/requests/cookies.py::cookiejar_from_dict
+845 httpx/httpx/_auth.py::digest
+1678 httpx/httpx/_urlparse.py::normalize_path
+187 flask/flask/cli.py::find_best_app
+1222 httpx/httpx/_main.py::format_certificate
+2244 requests/requests/utils.py::parse_header_links
+1677 httpx/httpx/_urlparse.py::validate_path
+698 flask/flask/sessions.py::SessionInterface.get_cookie_path
+2295 requests/requests/sessions.py::SessionRedirectMixin.should_strip_auth
+141 flask/flask/app.py::Flask.request_context
+879 httpx/httpx/_client.py::BaseClient._build_auth
+1788 httpx/httpx/_urls.py::QueryParams.multi_items
+2357 requests/requests/sessions.py::SessionRedirectMixin.resolve_redirects
+1569 httpx/httpx/_transports/base.py::BaseTransport.close
+932 httpx/httpx/_client.py::Client._send_handling_auth
+706 flask/flask/sessions.py::SecureCookieSessionInterface.get_signing_serializer
+900 httpx/httpx/_client.py::BaseClient._redirect_url

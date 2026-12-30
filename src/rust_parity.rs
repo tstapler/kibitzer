@@ -447,6 +447,26 @@ pub static NON_DEFAULT_PARITY: &[ParityRow] = &[
         "Applies to Python files only; Rust files use `split-loop-rust`.",
     ),
     other_language(
+        "package-size-typescript",
+        "Applies to TypeScript files only; Rust files use `package-size-rust`.",
+    ),
+    other_language(
+        "package-size-javascript",
+        "Applies to JavaScript files only; Rust files use `package-size-rust`.",
+    ),
+    other_language(
+        "package-size-python",
+        "Applies to Python files only; Rust files use `package-size-rust`.",
+    ),
+    other_language(
+        "package-size-java",
+        "Applies to Java files only; Rust files use `package-size-rust`.",
+    ),
+    other_language(
+        "package-size-kotlin",
+        "Applies to Kotlin files only; Rust files use `package-size-rust`.",
+    ),
+    other_language(
         "test-no-assertion-go",
         "Applies to Go files only; Rust files use `test-no-assertion-rust`.",
     ),
