@@ -969,7 +969,7 @@ impl<'a> JvmResolver<'a> {
         }
         let mut found: Option<&str> = None;
         for base in &scope.bases {
-            let Some(base_class) = self.class_named(file, facts, Some(i), base) else {
+            let Some(base_class) = self.class_named(file, facts, scope.outer, base) else {
                 if INERT_BASES.contains(&base.as_str()) {
                     continue;
                 }

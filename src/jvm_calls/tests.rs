@@ -1384,3 +1384,31 @@ class Holder {
         &[("// @outer-name-behind-receiver", None)],
     );
 }
+
+#[test]
+fn java_calls_should_ResolveInherited_When_TheBaseHasAnExternalBaseOfItsOwn() {
+    let src = "\
+package p;
+class Base extends ext.Lib { void m() {} static class Inner { void k() {} } }
+class A extends Base {
+    void go() { m(); } // @inherited-bare
+}
+class Outer {
+    class B extends Base {
+        void go() { m(); } // @nested-subclass
+    }
+}
+";
+    let repo = TempRepo::new("jvm-java-mixed-bases", &[("p/A.java", src)]);
+    let m = model_of(&repo);
+    let want = id(&m, "p/A.java", "Base.m");
+    assert_targets(
+        &m,
+        "p/A.java",
+        src,
+        &[
+            ("// @inherited-bare", Some(&want)),
+            ("// @nested-subclass", Some(&want)),
+        ],
+    );
+}

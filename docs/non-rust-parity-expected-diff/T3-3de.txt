@@ -1,2 +1,4 @@
 push-down-method spring-projects/spring-framework  # +75 raw: Java call edges now exist; the gate's corpus config ignores default scopes, the default catalog scopes it with !**/*.java !**/*.kt !**/*.kts
 architecture_assessment spring-projects/spring-framework  # the same push-down-method findings surface in the assessment's top-20 list and count line
+push-down-method apache/cassandra  # same as spring-framework: Java call edges feed the unscoped gate corpus config
+architecture_assessment apache/cassandra  # the same push-down-method findings surface in the assessment
