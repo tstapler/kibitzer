@@ -82,7 +82,7 @@ or builds `__all__` at runtime, because its base API cannot be read.
 | JavaScript | ES `export` (declarations, `export { a as b }`, `export default`, re-exports) | functions, classes and public members (not `#x` or `_x`), consts, arrow functions |
 | TypeScript / TSX | as JavaScript, plus `private`/`protected` members are non-public | also interfaces and their members, type aliases, enums |
 | Java (opt-in) | `public` types, top level and nested, with their `public` members; interface members unless `private` | classes, interfaces, enums (constants), records (components), annotation types (elements), methods, constructors, fields. Parameter types only, so a parameter rename is no change; varargs count as optional. `protected` and package-private are non-public, so narrowing reports as removed. New abstract methods, record components and required annotation elements are breaking when added to an existing type; new enum constants are additive |
-| Kotlin (opt-in) | no modifier or `public` (the default); `private`, `internal` and `protected` are non-public | classes, interfaces, enums (entries), objects, companions, functions (extension receivers in the key), properties (including `val`/`var` constructor parameters), primary and secondary constructors, type aliases. Parameter names count (named arguments); a default value or `vararg` makes a parameter optional; an unspecified return type is `Unit` for a block body and unknown for an expression body |
+| Kotlin (opt-in) | no modifier or `public` (the default); `private`, `internal` and `protected` are non-public | classes, interfaces, enums (entries), objects, companions, functions (extension receivers in the key), properties (including `val`/`var` constructor parameters), primary and secondary constructors, type aliases. Parameter names count (named arguments) but parameter annotations do not; a default value or `vararg` makes a parameter optional; an unspecified return type is `Unit` for a block body and unknown for an expression body |
 
 Coverage is a compile-time decision: `api_compat::supports` matches `Language`
 exhaustively, so adding a language fails to build until it is marked supported or given a
@@ -97,8 +97,12 @@ and comments. Making a parameter optional is reported as additive, not breaking.
 - **Java and Kotlin modifier-only changes** (`final`, `abstract`, `static`, `open`, `suspend`,
   `throws`, a property's setter visibility) are not classified on types, fields, properties or
   callables alike, and an added supertype or `implements` entry reads as a changed declaration
-  (breaking). A Java method's own type parameters compare by position, so renaming `<T>` to `<U>`
-  is no change; renaming a class's type parameter still reads as a change.
+  (breaking). A Java method's or Kotlin function's own type parameters compare by position, so renaming
+  `<T>` to `<U>` is no change; renaming a class's type parameter still reads as a change.
+- **Kotlin test source sets.** The test-file exclusion matches whole directory components
+  (`test`, `tests`, `spec`, `testing`) and `*Test.kt`-style names, not `commonTest`, `androidTest`
+  or `jvmTest`, so a helper in one of those source sets reports like production code. Disable
+  `api-compat-kotlin` for them with `scope` in `.kibitzer/inspect.json`.
 - **Java and Kotlin overloads share one key**, so removing or changing one reports "has several
   declarations and one was changed or removed" rather than naming the overload; adding one is
   silent.

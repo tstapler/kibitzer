@@ -880,10 +880,30 @@ pub(crate) fn resolve_type_edges(
     raw_sites: Vec<RawTypeRelationSite>,
 ) -> Vec<TypeRelationEdge> {
     let (type_index, package_index) = build_type_relation_indexes(packages);
+    let is_py = |p: &Path| p.extension().is_some_and(|e| e == "py");
+    let py_symbol_ids: BTreeSet<&str> = packages
+        .values()
+        .flat_map(|p| p.symbols.iter())
+        .filter(|s| is_py(&s.file))
+        .map(|s| s.id.as_str())
+        .collect();
     raw_sites
         .into_iter()
         .filter_map(|site| anchor_rust_type_site(&type_index, site))
-        .map(|site| resolve_one_type_edge(&type_index, &package_index, file_import_aliases, site))
+        .map(|site| {
+            let from_py = is_py(&site.file);
+            let edge =
+                resolve_one_type_edge(&type_index, &package_index, file_import_aliases, site);
+            // A bare name that is unique repo-wide may belong to another language's type.
+            if from_py && edge.resolved && !py_symbol_ids.contains(edge.to.as_str()) {
+                return TypeRelationEdge {
+                    to: edge.to.rsplit("::").next().unwrap_or(&edge.to).to_string(),
+                    resolved: false,
+                    ..edge
+                };
+            }
+            edge
+        })
         .collect()
 }
 

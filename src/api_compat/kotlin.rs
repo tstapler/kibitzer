@@ -7,8 +7,8 @@
 use tree_sitter::Node;
 
 use super::{
-    ChangeKind, Param, PublicSymbol, Scope, clean, clean_between, line_of, modifiers_node, name_of,
-    named_children, text,
+    ChangeKind, Param, PublicSymbol, Scope, canonical_generics, clean, clean_between, line_of,
+    modifiers_node, name_of, named_children, text,
 };
 
 const TYPE_NODES: [&str; 4] = [
@@ -107,20 +107,28 @@ fn qualified(owner: Option<Owner>, name: &str) -> String {
 }
 
 /// A callable's parameters: names count (named arguments); defaults and `vararg` make one
-/// optional. The flat grammar puts `vararg` before and `= default` after the parameter node.
-fn parameters(list: Node, src: &str) -> Vec<Param> {
+/// optional. The flat grammar puts the modifiers before and `= default` after the parameter
+/// node; annotations among the modifiers are not API shape.
+fn parameters(list: Node, src: &str, generics: &[String]) -> Vec<Param> {
     let mut params: Vec<Param> = Vec::new();
-    let mut prefix = String::new();
+    let mut prefix: Vec<&str> = Vec::new();
     let mut cursor = list.walk();
     for child in list.children(&mut cursor) {
         match child.kind() {
-            "parameter_modifiers" => prefix = clean(child, src),
+            "parameter_modifiers" => {
+                prefix = named_children(child)
+                    .into_iter()
+                    .filter(|c| !c.kind().contains("annotation"))
+                    .map(|c| text(c, src))
+                    .collect();
+            }
             "parameter" => {
-                let vararg = !prefix.is_empty();
-                let text = if vararg {
-                    format!("{prefix} {}", clean(child, src))
+                let vararg = prefix.contains(&"vararg");
+                let body = canonical_generics(&clean(child, src), generics);
+                let text = if prefix.is_empty() {
+                    body
                 } else {
-                    clean(child, src)
+                    format!("{} {body}", prefix.join(" "))
                 };
                 params.push(Param {
                     text,
@@ -133,6 +141,19 @@ fn parameters(list: Node, src: &str) -> Vec<Param> {
         }
     }
     params
+}
+
+/// Names declared in a callable's own `<T, U>` list.
+fn type_parameter_names(node: Node, src: &str) -> Vec<String> {
+    child_of_kind(node, "type_parameters")
+        .map(|list| {
+            named_children(list)
+                .into_iter()
+                .filter_map(|p| child_of_kind(p, "identifier"))
+                .map(|n| text(n, src).to_string())
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 fn mark_default(params: &mut [Param]) {
@@ -318,7 +339,7 @@ impl Walk<'_> {
             .unwrap_or(node.end_byte());
         let rest = declaration(node, self.src, stop);
         let key = format!("{}.<init>", owner.key);
-        let params = parameters(list, self.src);
+        let params = parameters(list, self.src, &[]);
         let compared = without_defaults(node, list, &params, stop, self.src);
         let mut sym = symbol(node, self.src, key, "constructor", &rest).callable(params, None);
         sym.bare = Some(compared);
@@ -340,9 +361,11 @@ impl Walk<'_> {
             .skip_while(|c| c.id() != list.id())
             .skip(1)
             .find(|c| !matches!(c.kind(), "function_body" | "type_constraints"));
+        let generics = type_parameter_names(node, src);
+        let canon = |t: String| canonical_generics(&t, &generics);
         let block = body.is_none_or(|b| child_of_kind(b, "block").is_some());
         let (ret, lenient) = match declared {
-            Some(t) => (Some(clean(t, src)), false),
+            Some(t) => (Some(canon(clean(t, src))), false),
             None if block => (Some("Unit".to_string()), false),
             None => (None, true),
         };
@@ -350,7 +373,7 @@ impl Walk<'_> {
             .child_by_field_name("name")
             .and_then(|n| n.prev_named_sibling())
             .filter(|r| TYPE_NODES.contains(&r.kind()))
-            .map(|r| clean(r, src));
+            .map(|r| canon(clean(r, src)));
         let base = match receiver {
             Some(r) => format!("{r}.{name}"),
             None => name.to_string(),
@@ -362,8 +385,8 @@ impl Walk<'_> {
             "function"
         };
         let rest = declaration(node, src, stop);
-        let params = parameters(list, src);
-        let compared = without_defaults(node, list, &params, stop, src);
+        let params = parameters(list, src, &generics);
+        let compared = canon(without_defaults(node, list, &params, stop, src));
         let mut sym = symbol(node, src, key, kind, &rest).callable(params, ret);
         sym.bare = Some(compared);
         if lenient {

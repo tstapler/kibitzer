@@ -306,7 +306,7 @@ impl Walk<'_> {
 
 fn callable(node: Node, src: &str, key: String, kind: &'static str) -> PublicSymbol {
     let generics = type_parameter_names(node, src);
-    let canon = |t: String| canonical_generics(&t, &generics);
+    let canon = |t: String| super::canonical_generics(&t, &generics);
     let params = node
         .child_by_field_name("parameters")
         .map(|list| parameters(list, src))
@@ -351,31 +351,6 @@ fn type_parameter_names(node: Node, src: &str) -> Vec<String> {
         })
         .map(|n| text(n, src).to_string())
         .collect()
-}
-
-/// Replaces each declared type-parameter name by its position, so renaming `T` to `U` is not a
-/// change callers can see. Whole identifiers only.
-fn canonical_generics(text: &str, names: &[String]) -> String {
-    if names.is_empty() {
-        return text.to_string();
-    }
-    let is_ident = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
-    let mut out = String::new();
-    let mut rest = text;
-    while let Some(start) = rest.find(is_ident) {
-        out.push_str(&rest[..start]);
-        let word_len = rest[start..]
-            .find(|c: char| !is_ident(c))
-            .unwrap_or(rest.len() - start);
-        let word = &rest[start..start + word_len];
-        match names.iter().position(|n| n == word) {
-            Some(i) => out.push_str(&format!("#{i}")),
-            None => out.push_str(word),
-        }
-        rest = &rest[start + word_len..];
-    }
-    out.push_str(rest);
-    out
 }
 
 /// Parameter types only: renaming a parameter does not break a Java caller. Varargs count as

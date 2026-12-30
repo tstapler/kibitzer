@@ -553,6 +553,31 @@ pub(crate) fn name_of<'a>(node: Node, src: &'a str) -> Option<&'a str> {
     node.child_by_field_name("name").map(|n| text(n, src))
 }
 
+/// Replaces each declared type-parameter name by its position, so renaming `T` to `U` is not a
+/// change callers can see. Whole identifiers only.
+pub(crate) fn canonical_generics(text: &str, names: &[String]) -> String {
+    if names.is_empty() {
+        return text.to_string();
+    }
+    let is_ident = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(start) = rest.find(is_ident) {
+        out.push_str(&rest[..start]);
+        let word_len = rest[start..]
+            .find(|c: char| !is_ident(c))
+            .unwrap_or(rest.len() - start);
+        let word = &rest[start..start + word_len];
+        match names.iter().position(|n| n == word) {
+            Some(i) => out.push_str(&format!("#{i}")),
+            None => out.push_str(word),
+        }
+        rest = &rest[start + word_len..];
+    }
+    out.push_str(rest);
+    out
+}
+
 pub(crate) fn normalize(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
 }

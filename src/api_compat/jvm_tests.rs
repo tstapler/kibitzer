@@ -884,3 +884,56 @@ fn kotlin_a_nullable_receiver_is_part_of_the_key() {
         ["String.f", "String?.f"]
     );
 }
+
+#[test]
+fn kotlin_parameter_annotations_are_not_api_shape() {
+    let before = "fun f(a: Int, vararg b: Int) {}\nclass A(val x: Int)\n";
+    let after =
+        "fun f(@Suppress(\"x\") a: Int, @A vararg b: Int) {}\nclass A(@Inject val x: Int)\n";
+    assert_eq!(kotlin(before, after), []);
+    // An annotated parameter is still required: annotations must not read as `vararg`.
+    let (kind, summary) = only(kotlin("fun g() {}\n", "fun g(@A a: Int) {}\n"));
+    assert_eq!(kind, ChangeKind::Breaking);
+    assert!(summary.contains("gained a required parameter"), "{summary}");
+    // Only `vararg` makes a modifier-carrying parameter optional.
+    let (_, summary) = only(kotlin(
+        "fun h() {}\n",
+        "fun h(noinline cb: () -> Unit) {}\n",
+    ));
+    assert!(summary.contains("gained a required parameter"), "{summary}");
+}
+
+#[test]
+fn kotlin_renaming_a_function_type_parameter_is_not_a_change() {
+    let f = |t: &str| format!("fun <{t} : Any> f(a: {t}, b: List<{t}>): {t}? = null\n");
+    assert_eq!(kotlin(&f("T"), &f("U")), []);
+    let ext = |t: &str| format!("fun <{t}> List<{t}>.g(a: {t}) {{}}\n");
+    assert_eq!(kotlin(&ext("T"), &ext("U")), []);
+    // A real change next to a rename is still reported.
+    let (_, summary) = only(kotlin(
+        &f("T"),
+        "fun <U : Any> f(a: U, b: List<U>, c: Int): U? = null\n",
+    ));
+    assert!(summary.contains("gained a required parameter"), "{summary}");
+}
+
+#[test]
+fn kotlin_the_display_signature_omits_the_default_public_modifier() {
+    let syms = parse_with(Language::Kotlin, "public fun f() {}\npublic open class C\n");
+    let shown: Vec<&str> = syms.iter().map(|s| s.signature.as_str()).collect();
+    assert!(shown.iter().all(|s| !s.contains("public")), "{shown:?}");
+}
+
+#[test]
+fn kotlin_a_parenthesized_function_type_receiver_is_part_of_the_key() {
+    assert_eq!(
+        keys(Language::Kotlin, "fun (() -> Unit).f() {}\n"),
+        ["(() -> Unit).f"]
+    );
+}
+
+#[test]
+fn java_a_dollar_in_a_type_parameter_name_is_one_identifier() {
+    let f = |t: &str| format!("public class A {{ public <{t}> {t} m({t} a) {{ return a; }} }}\n");
+    assert_eq!(java(&f("T$"), &f("U$")), []);
+}
