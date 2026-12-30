@@ -317,11 +317,16 @@ fn registered_cell_should_Fail_When_AgnosticNameGlobsMissTheColumn() {
 
 #[test]
 fn model_cell_should_Fail_When_ExtractorLacksCapability() {
-    let errors = prove_model("x", Column::Python, &["parameter-object"], &[Cap::Params]);
+    let errors = prove_model(
+        "x",
+        Column::Python,
+        &["parameter-object"],
+        &[Cap::StructFieldTypes],
+    );
     assert!(
         errors
             .iter()
-            .any(|e| e.contains("Params is not emitted for Python")),
+            .any(|e| e.contains("StructFieldTypes is not emitted for Python")),
         "{errors:?}"
     );
     assert!(

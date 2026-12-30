@@ -1,0 +1,26 @@
+1321 okio/src/commonMain/kotlin/okio/internal/SegmentedByteString.kt::forEachSegment
+41 build-support/src/main/kotlin/platforms.kt::configureOrCreateWasmPlatform
+2655 okio/src/nonJvmMain/kotlin/okio/Buffer.kt::Buffer.digest
+1575 okio/src/commonMain/kotlin/okio/internal/Buffer.kt::commonReadByteArray
+1944 okio/src/commonMain/kotlin/okio/internal/Path.kt::commonCompareTo
+1145 okio/src/commonMain/kotlin/okio/RealBufferedSink.kt::RealBufferedSink.emitCompleteSegments
+2195 okio/src/jvmMain/kotlin/okio/Timeout.kt::Timeout.hasDeadline
+2880 okio/src/zlibMain/kotlin/okio/GzipSink.kt::GzipSink.writeFooter
+904 okio/src/commonMain/kotlin/okio/Buffer.kt::Buffer.writableSegment
+364 okio-wasifilesystem/src/wasmWasiMain/kotlin/okio/WasiFileSystem.kt::WasiFileSystem.pathOpen
+2724 okio/src/commonMain/kotlin/okio/internal/RealBufferedSink.kt::commonWriteInt
+399 okio-wasifilesystem/src/wasmWasiMain/kotlin/okio/internal/preview1/Preview1.kt::path_unlink_file
+1791 okio/src/jvmMain/kotlin/okio/JvmFileHandle.kt::JvmFileHandle.protectedWrite
+335 okio-wasifilesystem/src/wasmWasiMain/kotlin/okio/internal/preview1/Preview1.kt::fd_pwrite
+1350 okio/src/hashFunctions/kotlin/okio/internal/Md5.kt::Md5.processChunk
+1455 okio/src/jvmMain/kotlin/okio/Timeout.kt::Timeout.timeoutNanos
+220 okio-nodefilesystem/src/commonMain/kotlin/okio/FsJs.kt::writeSync
+2988 ext
+1031 okio/src/commonMain/kotlin/okio/FileSystem.kt::FileSystem.delete
+387 okio-wasifilesystem/src/wasmWasiMain/kotlin/okio/internal/preview1/Preview1.kt::path_create_directory
+781 okio/src/commonMain/kotlin/okio/SegmentPool.kt::SegmentPool.recycle
+793 okio/src/commonMain/kotlin/okio/SegmentPool.kt::SegmentPool.recycle
+785 okio/src/commonMain/kotlin/okio/SegmentPool.kt::SegmentPool.recycle
+1969 okio/src/commonMain/kotlin/okio/Sink.kt::Sink.close  # lambda with receiver Sink.() -> Unit
+804 ext  # kotlin.require(Boolean, lazyMessage), not the Long-arg member
+2271 okio/src/commonMain/kotlin/okio/Path.kt::Path.resolve  # uppercase val receiver
