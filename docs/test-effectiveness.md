@@ -371,7 +371,7 @@ false positives are deliberate no-panic tests and tolerated errors. `empty-stub`
 bar (independent labels: 2 of 20 false, upper bound 30.1%), but those findings come from an older
 build, so it is a candidate for a narrower mode only after it is re-measured on the current one.
 The [later independent review](#re-backtest-after-the-deliberate-stub-exclusion-2026-12-26) of 37
-findings also missed the bar (15 false, upper bound 56.5%).
+findings, also run on an earlier build, missed the bar (15 false, upper bound 56.5%).
 
 ## Unverified / not relied on
 
