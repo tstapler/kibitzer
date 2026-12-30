@@ -197,6 +197,10 @@ fn methods(node: Node, source: &str, package_path: &str, out: &mut Vec<RawFieldA
                     &strip_generic_params(text(method_name, source)),
                 ),
             };
+            // A default value (`node = this.current`) reads the instance too.
+            if let Some(params) = member.child_by_field_name("parameters") {
+                scan(params, &ctx, out);
+            }
             scan(method_body, &ctx, out);
         }
     }
@@ -479,6 +483,16 @@ mod tests {
             .map(|a| a.1)
             .collect();
         assert_eq!(got, s(&["a", "b", "d"]));
+    }
+
+    #[test]
+    fn parameter_defaults_read_the_instance() {
+        let src = "class A { m(node = this.cur, f = () => this.arrow, g = function () { return this.no; }) {} }\n";
+        let got: Vec<String> = accesses(Language::JavaScript, src)
+            .into_iter()
+            .map(|a| a.1)
+            .collect();
+        assert_eq!(got, s(&["cur", "arrow"]));
     }
 
     #[test]
