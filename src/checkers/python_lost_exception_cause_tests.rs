@@ -177,3 +177,44 @@ fn allows_e_dunder_context() {
 fn a_raise_in_a_class_body_is_not_this_handlers_exit() {
     assert!(lines(&handler("class K:\n        raise ValueError('x')")).is_empty());
 }
+
+#[test]
+fn a_nested_handler_without_as_has_nothing_to_pass_and_is_not_checked() {
+    let body = "try:\n        b()\n    except KeyError:\n        raise ValueError('x')";
+    assert!(lines(&handler(body)).is_empty());
+}
+
+#[test]
+fn every_logging_name_records_the_cause() {
+    for name in [
+        "error", "warning", "warn", "info", "debug", "critical", "fatal", "log",
+    ] {
+        let src = handler(&format!("log.{name}('x', e)\n    raise ValueError('y')"));
+        assert!(lines(&src).is_empty(), "{name}");
+    }
+}
+
+#[test]
+fn format_exception_records_only_when_it_takes_the_caught_value() {
+    let src = handler("traceback.format_exception(e)\n    raise ValueError('y')");
+    assert!(lines(&src).is_empty());
+    let src = handler("traceback.format_exception(other)\n    raise ValueError('y')");
+    assert_eq!(lines(&src).len(), 1);
+}
+
+#[test]
+fn exc_info_keyword_records_for_every_logging_name() {
+    let src = handler("log.debug('x', exc_info=True)\n    raise ValueError('y')");
+    assert!(lines(&src).is_empty());
+    let src = handler("log.debug('x', stack_info=True)\n    raise ValueError('y')");
+    assert_eq!(lines(&src).len(), 1);
+}
+
+#[test]
+fn set_tuple_and_splat_containers_carry_the_caught_value() {
+    for arg in ["{e}", "(e,)", "*[e]", "*e", "**e", "**{'k': e}"] {
+        let src = handler(&format!("raise WrapError('x', {arg})"));
+        assert!(lines(&src).is_empty(), "{arg}");
+    }
+    assert_eq!(lines(&handler("raise WrapError('x', {1})")).len(), 1);
+}

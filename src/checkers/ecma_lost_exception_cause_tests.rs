@@ -249,3 +249,91 @@ fn an_awaited_logging_call_records_the_cause() {
             .is_empty()
     );
 }
+
+#[test]
+fn a_binding_less_inner_catch_has_nothing_to_pass_and_is_not_checked() {
+    for catch in ["catch", "catch ({ message })"] {
+        let src = format!(
+            "try {{ a(); }} catch (e) {{ try {{ b(); }} {catch} {{ throw new Error('x'); }} }}"
+        );
+        assert!(ts(&src).is_empty(), "{catch}");
+        assert!(js(&src).is_empty(), "{catch}");
+    }
+}
+
+#[test]
+fn a_cause_key_holding_undefined_or_null_does_not_chain() {
+    for cause in ["undefined", "null"] {
+        let src = format!(
+            "try {{ g(); }} catch (e) {{ throw new Error('x', {{ ...opts, cause: {cause} }}); }}"
+        );
+        assert_eq!(ts(&src).len(), 1, "{cause}");
+    }
+}
+
+#[test]
+fn object_assign_is_looked_through() {
+    let src = "try { g(); } catch (e) { throw new Error('x', Object.assign({}, { cause: e })); }";
+    assert!(ts(src).is_empty());
+    let src = "try { g(); } catch (e) { throw new Error('x', Object.assign({}, { other: 1 })); }";
+    assert_eq!(ts(src).len(), 1);
+    let src = "try { g(); } catch (e) { throw new Error('x', Object.freeze({ cause: e })); }";
+    assert_eq!(ts(src).len(), 1, "only Object.assign is a merge");
+}
+
+#[test]
+fn every_logging_name_records_the_cause() {
+    for name in [
+        "error",
+        "warn",
+        "warning",
+        "info",
+        "log",
+        "debug",
+        "trace",
+        "fatal",
+        "exception",
+        "captureException",
+        "reportError",
+    ] {
+        let src = format!("try {{ g(); }} catch (e) {{ logger.{name}(e); throw new Error('y'); }}");
+        assert!(ts(&src).is_empty(), "{name}");
+    }
+}
+
+#[test]
+fn a_bare_function_call_records_the_cause() {
+    for name in ["log", "captureException", "reportError"] {
+        let src = format!("try {{ g(); }} catch (e) {{ {name}(e); throw new Error('y'); }}");
+        assert!(ts(&src).is_empty(), "{name}");
+    }
+    assert_eq!(
+        ts("try { g(); } catch (e) { cleanup(e); throw new Error('y'); }").len(),
+        1
+    );
+}
+
+#[test]
+fn type_assertions_and_non_null_wrappers_are_looked_through() {
+    assert!(ts("try { g(); } catch (e) { throw new WrapError('x', <Error>e); }").is_empty());
+    assert!(ts("try { g(); } catch (e) { throw new WrapError('x', e!); }").is_empty());
+}
+
+#[test]
+fn generator_scopes_are_not_this_catchs_exit() {
+    for body in [
+        "function* h() { throw new Error('x'); }",
+        "const h = function* () { throw new Error('x'); };",
+    ] {
+        let src = format!("try {{ g(); }} catch (e) {{ {body} }}");
+        assert!(ts(&src).is_empty(), "{body}");
+        assert!(js(&src).is_empty(), "{body}");
+    }
+}
+
+#[test]
+fn every_javascript_extension_is_globbed() {
+    for ext in ["**/*.js", "**/*.jsx", "**/*.mjs", "**/*.cjs"] {
+        assert!(JAVASCRIPT.globs.contains(&ext), "{ext}");
+    }
+}

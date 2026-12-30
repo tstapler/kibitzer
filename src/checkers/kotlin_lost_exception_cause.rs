@@ -12,7 +12,8 @@ use crate::checker::{CheckContext, Checker, Finding, Language};
 /// Narrow like `java-lost-exception-cause`: the constructor is matched by simple name ending in
 /// `Exception`/`Error`, a zero-argument construction is ignored, and an earlier logging call
 /// that takes `e` (or `e.printStackTrace()`) counts as a record of it. A throw inside a nested
-/// function, lambda or class belongs to that scope, not to the catch around it.
+/// function, lambda or class belongs to that scope, not to the catch around it; the inlined scope
+/// functions (`run`, `let`, `also`, `apply`, `with`) are the exception.
 pub struct KotlinLostExceptionCause;
 
 const NAME: &str = "kotlin-lost-exception-cause";
@@ -21,6 +22,8 @@ const LOGGING_METHODS: &[&str] = &[
     "error", "warn", "warning", "info", "debug", "trace", "log", "severe", "fatal", "e", "w", "d",
     "i", "v", "wtf",
 ];
+
+const INLINE_SCOPE_FUNCTIONS: &[&str] = &["run", "let", "also", "apply", "with"];
 
 impl Checker for KotlinLostExceptionCause {
     fn name(&self) -> &str {
@@ -73,7 +76,8 @@ fn walk<'a>(
             let name = n
                 .named_children(&mut cursor)
                 .find(|c| c.kind() == "identifier")
-                .and_then(|c| c.utf8_text(src).ok());
+                .and_then(|c| c.utf8_text(src).ok())
+                .filter(|name| *name != "_");
             if let Some(body) = body {
                 let inner = name.map(|name| Caught { name, body });
                 walk_children(body, src, inner, findings);
@@ -82,11 +86,19 @@ fn walk<'a>(
         }
         "function_declaration"
         | "anonymous_function"
-        | "lambda_literal"
         | "class_declaration"
         | "object_declaration"
         | "object_literal" => {
             walk_children(n, src, None, findings);
+            false
+        }
+        "lambda_literal" => {
+            let scope = if is_inline_scope_lambda(n, src) {
+                caught
+            } else {
+                None
+            };
+            walk_children(n, src, scope, findings);
             false
         }
         "throw_expression" => {
@@ -97,6 +109,31 @@ fn walk<'a>(
         }
         _ => true,
     });
+}
+
+/// `run { .. }` and friends are inlined, so a throw in them still leaves the enclosing catch.
+fn is_inline_scope_lambda(lambda: Node, src: &[u8]) -> bool {
+    let Some(call) = lambda
+        .parent()
+        .filter(|p| p.kind() == "annotated_lambda")
+        .and_then(|p| p.parent())
+        .filter(|p| p.kind() == "call_expression")
+    else {
+        return false;
+    };
+    // `with(x) { .. }` nests the named call under the trailing-lambda call.
+    let mut callee = call.named_child(0);
+    while let Some(inner) = callee.filter(|c| c.kind() == "call_expression") {
+        callee = inner.named_child(0);
+    }
+    let method = match callee.map(|c| (c.kind(), c)) {
+        Some(("identifier", c)) => Some(c),
+        Some(("navigation_expression", c)) => c.named_child(1),
+        _ => None,
+    };
+    method
+        .and_then(|m| m.utf8_text(src).ok())
+        .is_some_and(|m| INLINE_SCOPE_FUNCTIONS.contains(&m))
 }
 
 fn walk_children<'a>(
@@ -147,9 +184,12 @@ fn is_name(node: Node, src: &[u8], names: &[&str]) -> bool {
     node.kind() == "identifier" && node.utf8_text(src).is_ok_and(|t| names.contains(&t))
 }
 
+/// `e.cause`, and deeper links such as `e.cause?.cause`.
 fn is_cause_access(node: Node, src: &[u8], names: &[&str]) -> bool {
     node.kind() == "navigation_expression"
-        && node.named_child(0).is_some_and(|o| is_name(o, src, names))
+        && node
+            .named_child(0)
+            .is_some_and(|o| is_name(o, src, names) || is_cause_access(o, src, names))
         && node
             .named_child(1)
             .and_then(|p| p.utf8_text(src).ok())

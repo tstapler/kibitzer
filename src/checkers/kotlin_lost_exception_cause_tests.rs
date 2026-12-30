@@ -174,3 +174,58 @@ fn an_initializer_block_in_a_nested_class_or_object_is_not_this_catchs_exit() {
         .is_empty()
     );
 }
+
+#[test]
+fn deeper_cause_links_carry_the_caught_value() {
+    for arg in ["e.cause?.cause", "e.cause.cause"] {
+        let src = handler(&format!("throw WrapException(\"x\", {arg})"));
+        assert!(lines(&src).is_empty(), "{arg}");
+    }
+    assert_eq!(
+        lines(&handler("throw WrapException(\"x\", e.message?.cause)")).len(),
+        1
+    );
+    assert_eq!(
+        lines(&handler("throw WrapException(\"x\", f.cause.cause)")).len(),
+        1
+    );
+}
+
+#[test]
+fn a_throw_in_an_inlined_scope_function_is_this_catchs_exit() {
+    for scope in ["run", "x.let", "also", "apply", "with(x)"] {
+        let src = handler(&format!("{scope} {{ throw IllegalStateException(\"x\") }}"));
+        assert_eq!(lines(&src).len(), 1, "{scope}");
+    }
+    let src = handler("run { throw IllegalStateException(\"x\", e) }");
+    assert!(lines(&src).is_empty());
+    let src = handler("launch { throw IllegalStateException(\"x\") }");
+    assert!(
+        lines(&src).is_empty(),
+        "a non-inline lambda is its own scope"
+    );
+}
+
+#[test]
+fn an_underscore_catch_binding_is_not_a_name_to_pass() {
+    let src = "fun f() { try { g() } catch (_: Exception) { throw IllegalStateException(\"x\") } }";
+    assert!(lines(src).is_empty());
+}
+
+#[test]
+fn every_logging_name_records_the_cause() {
+    for name in [
+        "error", "warn", "warning", "info", "debug", "trace", "log", "severe", "fatal",
+    ] {
+        let src = handler(&format!(
+            "log.{name}(\"x\", e)\n throw IllegalStateException(\"y\")"
+        ));
+        assert!(lines(&src).is_empty(), "{name}");
+    }
+}
+
+#[test]
+fn an_underscore_catch_inside_a_named_catch_is_not_checked_against_the_outer_name() {
+    let body = "try { b() } catch (_: Exception) { throw IllegalStateException(\"x\") }";
+    assert!(lines(&handler(body)).is_empty());
+}

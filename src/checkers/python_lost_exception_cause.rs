@@ -13,9 +13,10 @@ use crate::checker::{CheckContext, Checker, Finding, Language};
 ///
 /// Narrow like `java-lost-exception-cause`: the raised class is matched by simple name ending in
 /// `Error`/`Exception`, a zero-argument construction is ignored, a handler without `as` has
-/// nothing to pass, and an earlier logging call that takes `e` (or `.exception(..)`, which logs
-/// the active exception) counts as a record of it. A raise inside a nested function or class
-/// belongs to that scope, not to the handler around it.
+/// nothing to pass (and starts its own scope, so an enclosing handler's name is not checked
+/// there), and an earlier logging call that takes `e` (or `.exception(..)`, which logs the active
+/// exception) counts as a record of it. A raise inside a nested function or class belongs to that
+/// scope, not to the handler around it.
 pub struct PythonLostExceptionCause;
 
 const NAME: &str = "python-lost-exception-cause";
@@ -77,7 +78,7 @@ fn walk<'a>(
             }
             false
         }
-        "function_definition" | "lambda" | "class_definition" => {
+        "function_definition" | "class_definition" => {
             walk_children(n, src, None, findings);
             false
         }

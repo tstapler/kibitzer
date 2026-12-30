@@ -13,7 +13,9 @@ use crate::checker::{CheckContext, Checker, Finding, Language};
 /// Narrow in the way `java-lost-exception-cause` is: the constructor is matched by simple name
 /// ending in `Error`/`Exception`, a zero-argument construction is ignored, and a logging or
 /// error-reporting call that takes the caught value before the throw counts as a record of it.
-/// A throw inside a nested function belongs to that function, not to the catch around it.
+/// A throw inside a nested function belongs to that function, not to the catch around it. A
+/// nested catch starts its own scope: it shadows the outer name, and a binding-less one has
+/// nothing to pass, so its throws are not checked.
 pub struct EcmaLostExceptionCause {
     name: &'static str,
     language: Language,
@@ -161,7 +163,12 @@ fn strip_wrappers(mut node: Node) -> Node {
         node.kind(),
         "parenthesized_expression" | "as_expression" | "non_null_expression" | "type_assertion"
     ) {
-        match node.named_child(0) {
+        // `<T>expr` carries its type arguments first; the operand is the last child.
+        let operand = match node.kind() {
+            "type_assertion" => node.named_children(&mut node.walk()).last(),
+            _ => node.named_child(0),
+        };
+        match operand {
             Some(inner) => node = inner,
             None => break,
         }
@@ -184,7 +191,8 @@ fn is_cause_access(node: Node, src: &[u8], names: &[&str]) -> bool {
             == Some("cause")
 }
 
-/// The caught value itself, `e.cause`, or an options/details object or array that holds either.
+/// The caught value itself, `e.cause`, or an options/details object, array or `Object.assign`
+/// merge that holds either.
 fn carries(value: Node, src: &[u8], names: &[&str]) -> bool {
     let value = strip_wrappers(value);
     if is_name(value, src, names) || is_cause_access(value, src, names) {
@@ -196,7 +204,10 @@ fn carries(value: Node, src: &[u8], names: &[&str]) -> bool {
             let key_is_cause = member
                 .child_by_field_name("key")
                 .and_then(|k| k.utf8_text(src).ok())
-                == Some("cause");
+                == Some("cause")
+                && !member
+                    .child_by_field_name("value")
+                    .is_some_and(|v| matches!(v.kind(), "undefined" | "null"));
             match member.kind() {
                 "pair" => {
                     key_is_cause
@@ -216,6 +227,18 @@ fn carries(value: Node, src: &[u8], names: &[&str]) -> bool {
         "array" => value
             .named_children(&mut cursor)
             .any(|v| carries(v, src, names)),
+        "call_expression"
+            if value
+                .child_by_field_name("function")
+                .and_then(|f| f.utf8_text(src).ok())
+                == Some("Object.assign") =>
+        {
+            value.child_by_field_name("arguments").is_some_and(|args| {
+                let mut cursor = args.walk();
+                args.named_children(&mut cursor)
+                    .any(|v| carries(v, src, names))
+            })
+        }
         _ => false,
     }
 }
