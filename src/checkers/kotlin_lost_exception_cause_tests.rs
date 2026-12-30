@@ -255,7 +255,7 @@ fn a_log_before_the_if_still_covers_a_throw_inside_it() {
 }
 
 #[test]
-fn forEachIndexed_and_withLock_are_inlined_scopes() {
+fn for_each_indexed_and_with_lock_are_inlined_scopes() {
     for scope in ["x.forEachIndexed", "lock.withLock"] {
         let src = handler(&format!("{scope} {{ throw IllegalStateException(\"x\") }}"));
         assert_eq!(lines(&src).len(), 1, "{scope}");
