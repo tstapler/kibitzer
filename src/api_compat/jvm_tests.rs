@@ -370,6 +370,13 @@ fn kotlin_secondary_constructors_share_one_key() {
 }
 
 #[test]
+fn kotlin_private_secondary_constructor_edits_are_not_api() {
+    let before = "class A(a: Int) {\n private constructor(s: String) : this(1)\n}\n";
+    let after = "class A(a: Int) {\n private constructor(s: String, n: Int) : this(1)\n}\n";
+    assert!(kotlin(before, after).is_empty());
+}
+
+#[test]
 fn kotlin_companion_object_and_extension_keys() {
     let src = "class A {\n    companion object {\n        fun make() {}\n        private fun p() {}\n    }\n    \
                object Inner {\n        fun x() {}\n    }\n}\nfun String.shout() {}\nval String.len: Int get() = 1\n";
