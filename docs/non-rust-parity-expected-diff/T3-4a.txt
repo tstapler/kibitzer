@@ -1,0 +1,1 @@
+collapse-hierarchy django/django  # raw registry run is unscoped; default catalog scopes it with !**/*.py (defaults-only run identical)
