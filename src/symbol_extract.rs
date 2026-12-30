@@ -799,7 +799,11 @@ fn extract_params(node: Node, language: Language, source: &str) -> Vec<(String, 
                     _ => Some(param),
                 };
                 let name = target
-                    .filter(|t| matches!(t.kind(), "identifier" | "rest_pattern"))
+                    .filter(|t| {
+                        t.kind() == "identifier"
+                            || (t.kind() == "rest_pattern"
+                                && t.named_child(0).is_some_and(|c| c.kind() == "identifier"))
+                    })
                     .map_or_else(
                         || format!("{RUST_PATTERN_PREFIX}{}>", out.len()),
                         |t| node_text(t, source).to_string(),
@@ -820,7 +824,9 @@ fn extract_params(node: Node, language: Language, source: &str) -> Vec<(String, 
                         param.child_by_field_name("type"),
                     ),
                     "typed_parameter" => (param.named_child(0), param.child_by_field_name("type")),
-                    // `*` / `/` separators, comments, py2 tuple parameters.
+                    // py2 tuple parameter: a placeholder keeps later indices stable.
+                    "tuple_pattern" => (Some(param), None),
+                    // `*` / `/` separators and comments.
                     _ => continue,
                 };
                 let name = name_node
@@ -4275,6 +4281,11 @@ func f(int, string) {}
                    class C { m(a, b) {} }\n\
                    function none() {}\n";
         let js = |n| pairs_in(Language::JavaScript, src, n);
+        let edge = "function h(a = {x:1}, ...[c, d]) {}\n\
+                    function k(/*c*/ a, b /*d*/) {}\n";
+        let jse = |n| pairs_in(Language::JavaScript, edge, n);
+        assert_eq!(jse("h"), vec![pair("a", ""), pair("<pattern#1>", "")]);
+        assert_eq!(jse("k"), vec![pair("a", ""), pair("b", "")]);
         assert_eq!(
             js("f"),
             vec![pair("a", ""), pair("b", ""), pair("...rest", "")]
@@ -4318,6 +4329,8 @@ func f(int, string) {}
         assert_eq!(py("k"), vec![pair("x", "int")]);
         assert_eq!(py("f"), vec![pair("a", ""), pair("b", ""), pair("c", "")]);
         assert_eq!(py("self_not_first"), vec![pair("a", ""), pair("self", "")]);
+        let tup = pairs_in(Language::Python, "def t((a, b), c): pass\n", "t");
+        assert_eq!(tup, vec![pair("<pattern#0>", ""), pair("c", "")]);
     }
 
     #[test]
@@ -4326,6 +4339,8 @@ func f(int, string) {}
         let src = "class C {\n\
                    \x20 C(int n) {}\n\
                    \x20 void m(final String a, List<Map<String, Integer>> b, int c[], String... rest) {}\n\
+                   \x20 void ann(@Nullable String... r) {}\n\
+                   \x20 void fin(final String... r) {}\n\
                    \x20 void none() {}\n\
                    }\n";
         let java = |n| pairs_in(Language::Java, src, n);
@@ -4338,6 +4353,8 @@ func f(int, string) {}
                 pair("rest", "...String")
             ]
         );
+        assert_eq!(java("ann"), vec![pair("r", "...String")]);
+        assert_eq!(java("fin"), vec![pair("r", "...String")]);
         let ctor = extract(Language::Java, src, "pkg")
             .into_iter()
             .find(|s| s.kind == SymbolKind::Method && s.name == "C")
