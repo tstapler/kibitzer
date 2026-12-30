@@ -1,13 +1,13 @@
 # Evidence gates T4.1a, c, d, e, f
 
-Report only; no checker code changes. Gate bar: `docs/check-ideas.md` (2+ independent confirmed occurrences, each read, not inferred from a regex hit). Each gate ends with BUILD, N with counts, or an owner question.
+Report only; no checker code changes. Gate bar: `docs/check-ideas.md` (lines 98 and 154): 2+ independent occurrences of the same recurring agent mistake, backed by a confirmed transcript occurrence. Corpus hits are not transcript occurrences, and the same doc (line 132) records `duplicate-code` being built ahead of one after a corpus backtest. So a corpus-driven BUILD below is an exception to the written bar, and each such verdict says so. Each gate ends with BUILD, N with counts, or an owner question.
 
 ## Verdicts
 
 | Task | Check | Verdict |
 |---|---|---|
-| T4.1a | `swallowed-interrupt`, Kotlin | BUILD, opt-in only. Corpus-confirmed in one repo; transcripts show 0 agent occurrences, so there is no case for default-on. |
-| T4.1c | parametrized-test candidate | BUILD (Python, Java, Kotlin, TypeScript). Plentiful, 4 of 4 read sites real. |
+| T4.1a | `swallowed-interrupt`, Kotlin | Bar not met on transcripts (0 occurrences). Corpus-driven exception (5 sites in one repo): BUILD opt-in only if the owner accepts the exception; otherwise N. |
+| T4.1c | parametrized-test candidate | Bar not met on transcripts (1 occurrence, 1 session). Corpus-driven exception: BUILD opt-in (Python, Java, Kotlin, TypeScript) if the owner accepts it; 4 of 4 read corpus sites real. |
 | T4.1d | type-switch density and clustering | Owner question: Python only, or N. 2 clear sites, both Python; Kotlin hits are sealed-hierarchy `when`. |
 | T4.1e | `introduce-special-case` | N. 0 of 15 read corpus sites is a null-object candidate; 0 transcript occurrences. |
 | T4.1f | `encapsulate-collection` | Kotlin: N. Java: owner question (293 syntactic hits, 2 of 6 read look like real leaks, no transcript signal). |
@@ -18,7 +18,7 @@ All counts below come from throwaway Python prototypes (regex plus brace matchin
 
 Corpus (commits from the local clones): `ktorio/ktor` 9114b4f, `android/nowinandroid` a49ed25, `spring-projects/spring-framework` e10abff, `django/django` bb4be85, `home-assistant/core` fbfbe487, `apache/cassandra` c103032, `angular/angular` 70ea353, `microsoft/vscode` 7a332eb7. Test paths are excluded from the d, e, f counts and included in the c counts, which are about tests.
 
-Transcripts: 9,207 `~/.claude/projects/**/*.jsonl` files (12 GB). 755 contain an Edit, Write or MultiEdit on a `.kt/.java/.py/.ts/.tsx/.js/.jsx` file, giving 4,551 written fragments: py 2,515; ts 1,062; tsx 545; kt 213 (+2 kts); js 213; java 1. Kotlin comes from 23 sessions and effectively one project (stelekit); Java is 1 write. Fragments from Edit `new_string` are partial functions, so cross-function clustering cannot be measured from transcripts. The `docs/check-ideas.md` mining already found transcript mistake mining sparse; a transcript count of 0 here means "no occurrence in these fragments", not "the pattern is impossible".
+Transcripts: 9,211 `~/.claude/projects/**/*.jsonl` files at the 2026-12-29 snapshot (the fragment counts below were taken on an earlier snapshot of 9,207 files; the 4 new files were not rescanned). 755 contain an Edit, Write or MultiEdit on a `.kt/.java/.py/.ts/.tsx/.js/.jsx` file, giving 4,551 written fragments: py 2,515; ts 1,062; tsx 545; kt 213 (+2 kts); js 213; java 1. Kotlin comes from 23 sessions and effectively one project (stelekit); Java is 1 write. Fragments from Edit `new_string` are partial functions, so cross-function clustering cannot be measured from transcripts. The `docs/check-ideas.md` mining already found transcript mistake mining sparse; a transcript count of 0 here means "no occurrence in these fragments", not "the pattern is impossible".
 
 ## T4.1a: Kotlin swallowed-interrupt (`CancellationException` swallowed)
 
@@ -34,7 +34,7 @@ Read sites (author-labeled): first pass over 11 sites with a looser, non-suspend
 
 Transcripts: 12 `catch (Throwable|Exception)` and 12 `catch (CancellationException)` in written Kotlin, 0 `runCatching`. The 9 catch fragments I opened all have `catch (e: CancellationException) { throw e }` first. 0 swallowing occurrences.
 
-Verdict: BUILD opt-in. At least 5 distinct confirmed sites in distinct files of one corpus repo meets the 2+ bar, as the Java trio (`java-swallowed-interrupt`) did on corpus evidence alone. Caveats for T4.2j: evidence is a single repo, nowinandroid and spring have none, the agent transcripts already follow the idiom, and the design needs a callee-is-suspend test (name-only matching is the dominant false-positive source above).
+Verdict: bar not met on transcripts (0 occurrences). Corpus-driven exception: 5 sites in one repo are real swallows of suspend-call failures, but the 5 mix two detector passes, one of them the looser non-suspend-filtered one, and `ShutDownUrl.kt` (cancellation treated as failure, arguably intended) is the weakest; `BOMRemover.kt` is already labeled borderline and 6 more sites are unlabeled. The only precedent is the Java trio (`java-swallowed-interrupt`), which is also corpus-only: its doc (`docs/java-swallowed-interrupt-false-positives.md` line 7) says the transcript replay reconstructed 0 Java snapshots. Owner question: accept the corpus-only exception (BUILD opt-in) or N. Caveats for T4.2j: evidence is a single repo, nowinandroid and spring have none, the agent transcripts already follow the idiom, and the design needs a callee-is-suspend test (name-only matching is the dominant false-positive source above).
 
 ## T4.1c: parametrized-test candidate
 
@@ -53,11 +53,11 @@ Read sites: 4 of 4 real: `MergeIteratorComparisonTest.java:126-146` (three tests
 
 Transcripts: 241 py test-file writes, 128 kt, 695 ts, 161 tsx. Same detector on each fragment: 1 group (py `test_inject_smells.py`, three tests, 1 session); 0 in kt, ts, tsx. 0 transcript writes use `parametrize` or `ParameterizedTest`; 34 ts/js writes (11 sessions) use `test.each`/`it.each`.
 
-Verdict: BUILD for T4.2a, py, java, kt, ts. Corpus occurrence is plentiful and read sites held up. Transcript evidence is thin (1 occurrence) so the build is a corpus-driven opt-in, not an agent-mistake check. Min-token floor of 20 recommended; test-framework gating (pytest/JUnit5/`test.each`) still needed.
+Verdict: bar not met on transcripts (1 occurrence, 1 session, not 2 independent). Corpus-driven exception: BUILD for T4.2a, py, java, kt, ts as opt-in only if the owner accepts it. Corpus occurrence is plentiful and read sites held up, but this is not an agent-mistake check. Min-token floor of 20 recommended; test-framework gating (pytest/JUnit5/`test.each`) still needed.
 
 ## T4.1d: type-switch density and clustering
 
-Detector: per function, `isinstance`/`instanceof`/Kotlin `when (x) { is ... }` with 3+ distinct types on one subject ("chain"); clustering = 2+ functions in one file with chains on the same subject sharing 2+ types (`go-type-switch-clustering` rule).
+Detector: per function, `isinstance`/`instanceof`/Kotlin `when (x) { is ... }` with 3+ distinct types on one subject ("chain"); clustering = 2+ functions in one file with chains on the same subject sharing 2+ types. This is stricter than the real `go-type-switch-clustering` rule in both directions: that rule needs 2+ methods of one type switching on the same receiver-rooted subject with 2+ cases and does not require case-type overlap (`docs/go-type-switch-clustering-false-positives.md` lines 3 and 72), while this prototype ignores receiver rooting. The "files with clustering" counts below therefore do not measure what the Go rule would flag.
 
 | Lang | Functions | Chains (non-test) | Files with clustering |
 |---|---|---|---|
@@ -108,4 +108,6 @@ Verdict: Kotlin N (public mutable collections in ktor are DSL config, idiomatic 
 
 - Plan row 22 names the Go check `go-encapsulate-collection`; confirmed present as `src/checkers/go_encapsulate_collection.rs` (narrow single-statement `return recv.field`). The prototype above applies the same shape.
 - Plan row 14 maps to `java-swallowed-interrupt` (`src/checkers/java_swallowed_interrupt.rs`, backtested on cassandra and kafka); the Kotlin analogue is a different bug class (cancellation, not thread interrupt), so it cannot reuse that checker's recognizer.
-- Rows 18, 20, 21: Go and Rust checks exist (`go_table_driven_test.rs`, `table_driven_test_rust.rs`, `go-type-switch-clustering`, `introduce-special-case`); no non-Go core was extracted yet.
+- Row 18 (`table-driven-test-candidate`): Go and Rust checks exist (`go_table_driven_test.rs`, `table_driven_test_rust.rs`).
+- Rows 20, 21 and 22 (`go-type-switch-density`/`go-type-switch-clustering`, `introduce-special-case`, `go-encapsulate-collection`): there is no Rust check. `src/rust_parity.rs` (origin/master, lines 188-207) marks all four `not_applicable` for Rust (exhaustive `match`, `Option`/`Result` combinators, the borrow checker). Planners for T4.2c, T4.2e and T4.2g must not assume a Rust check to port from.
+- No non-Go core was extracted yet for any of rows 18, 20, 21, 22.
