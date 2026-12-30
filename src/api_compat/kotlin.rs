@@ -7,7 +7,8 @@
 use tree_sitter::Node;
 
 use super::{
-    ChangeKind, Param, PublicSymbol, Scope, clean, clean_between, line_of, named_children, text,
+    ChangeKind, Param, PublicSymbol, Scope, clean, clean_between, line_of, modifiers_node, name_of,
+    named_children, text,
 };
 
 const TYPE_NODES: [&str; 4] = [
@@ -42,12 +43,6 @@ struct Walk<'s> {
     out: Vec<PublicSymbol>,
 }
 
-fn modifiers_node(node: Node) -> Option<Node> {
-    named_children(node)
-        .into_iter()
-        .find(|c| c.kind() == "modifiers")
-}
-
 /// Keyword modifiers without annotations, which are not API shape, and without `public`,
 /// which is the default: spelling it out is not a change.
 fn keywords<'a>(node: Node, src: &'a str) -> Vec<&'a str> {
@@ -65,10 +60,6 @@ fn keywords<'a>(node: Node, src: &'a str) -> Vec<&'a str> {
 
 fn has(node: Node, src: &str, keyword: &str) -> bool {
     keywords(node, src).contains(&keyword)
-}
-
-fn name_of<'a>(node: Node, src: &'a str) -> Option<&'a str> {
-    node.child_by_field_name("name").map(|n| text(n, src))
 }
 
 fn child_of_kind<'t>(node: Node<'t>, kind: &str) -> Option<Node<'t>> {
@@ -164,6 +155,25 @@ fn class_parameter(p: Node, src: &str) -> Option<Param> {
     })
 }
 
+fn param_texts(params: &[Param]) -> String {
+    // The default's value is dropped but its presence is kept: it makes the parameter optional.
+    let texts: Vec<String> = params
+        .iter()
+        .map(|p| format!("{}{}", p.text, if p.optional { " =" } else { "" }))
+        .collect();
+    texts.join(", ")
+}
+
+/// The declaration text with default values dropped, for comparing overloads that share a key:
+/// changing a default is not a signature change.
+fn without_defaults(node: Node, list: Node, params: &[Param], stop: usize, src: &str) -> String {
+    let start = modifiers_node(node).map_or(node.start_byte(), |m| m.end_byte());
+    let head = clean_between(node, start, list.start_byte(), src);
+    let tail = clean_between(node, list.end_byte(), stop, src);
+    let text = format!("{head}({}) {tail}", param_texts(params));
+    super::normalize(text.trim_end_matches([';', '{', '=', ':', ' ']))
+}
+
 impl Walk<'_> {
     fn visible(&self, node: Node) -> bool {
         if self.scope == Scope::All {
@@ -256,13 +266,15 @@ impl Walk<'_> {
             .filter(|p| p.kind() == "class_parameter")
             .collect();
         if self.visible(ctor) {
-            let shape = params
+            let shape: Vec<Param> = params
                 .iter()
                 .filter_map(|p| class_parameter(*p, src))
                 .collect();
             let rest = declaration(ctor, src, ctor.end_byte());
             let key = format!("{}.<init>", owner.key);
-            let sym = symbol(ctor, src, key, "constructor", &rest).callable(shape, None);
+            let compared = format!("({})", param_texts(&shape));
+            let mut sym = symbol(ctor, src, key, "constructor", &rest).callable(shape, None);
+            sym.bare = Some(compared);
             self.out.push(sym.member_of(owner.key, None));
         }
         for p in params {
@@ -306,8 +318,10 @@ impl Walk<'_> {
             .unwrap_or(node.end_byte());
         let rest = declaration(node, self.src, stop);
         let key = format!("{}.<init>", owner.key);
-        let sym = symbol(node, self.src, key, "constructor", &rest)
-            .callable(parameters(list, self.src), None);
+        let params = parameters(list, self.src);
+        let compared = without_defaults(node, list, &params, stop, self.src);
+        let mut sym = symbol(node, self.src, key, "constructor", &rest).callable(params, None);
+        sym.bare = Some(compared);
         self.out.push(sym.member_of(owner.key, None));
     }
 
@@ -348,7 +362,10 @@ impl Walk<'_> {
             "function"
         };
         let rest = declaration(node, src, stop);
-        let mut sym = symbol(node, src, key, kind, &rest).callable(parameters(list, src), ret);
+        let params = parameters(list, src);
+        let compared = without_defaults(node, list, &params, stop, src);
+        let mut sym = symbol(node, src, key, kind, &rest).callable(params, ret);
+        sym.bare = Some(compared);
         if lenient {
             sym = sym.lenient_ret();
         }
@@ -388,8 +405,8 @@ impl Walk<'_> {
         };
         let rest = declaration(node, src, stop);
         let sym = symbol(node, src, qualified(owner, &base), kind, &rest);
-        let abstract_member =
-            owner.is_some_and(|o| o.interface && variable.next_named_sibling().is_none());
+        let abstract_member = has(node, src, "abstract")
+            || owner.is_some_and(|o| o.interface && variable.next_named_sibling().is_none());
         match owner {
             Some(o) => self
                 .out

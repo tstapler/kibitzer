@@ -7,7 +7,8 @@
 use tree_sitter::Node;
 
 use super::{
-    ChangeKind, Param, PublicSymbol, Scope, clean, clean_between, line_of, named_children, text,
+    ChangeKind, Param, PublicSymbol, Scope, clean, clean_between, line_of, modifiers_node, name_of,
+    named_children, text,
 };
 
 const TYPE_KINDS: [&str; 5] = [
@@ -37,22 +38,14 @@ pub(super) fn extract(root: Node, src: &str, scope: Scope) -> Vec<PublicSymbol> 
 struct Owner<'a> {
     key: &'a str,
     interface: bool,
+    /// Record component names: a no-arg method of the same name is the (implicit) accessor.
+    components: &'a [String],
 }
 
 struct Walk<'s> {
     src: &'s str,
     scope: Scope,
     out: Vec<PublicSymbol>,
-}
-
-fn name_of<'a>(node: Node, src: &'a str) -> Option<&'a str> {
-    node.child_by_field_name("name").map(|n| text(n, src))
-}
-
-fn modifiers_node(node: Node) -> Option<Node> {
-    named_children(node)
-        .into_iter()
-        .find(|c| c.kind() == "modifiers")
 }
 
 /// Keyword modifiers (`public`, `static`, ...) without annotations, which are not API shape.
@@ -79,10 +72,14 @@ fn visible(node: Node, src: &str, in_interface: bool, scope: Scope) -> bool {
 /// The declaration text after the modifiers up to `stop` (the node end when absent), annotations
 /// and comments dropped, so adding `@Deprecated` is not a signature change.
 fn declaration(node: Node, src: &str, stop: &str) -> String {
-    let start = modifiers_node(node).map_or(node.start_byte(), |m| m.end_byte());
     let end = node
         .child_by_field_name(stop)
         .map_or(node.end_byte(), |n| n.start_byte());
+    declaration_until(node, src, end)
+}
+
+fn declaration_until(node: Node, src: &str, end: usize) -> String {
+    let start = modifiers_node(node).map_or(node.start_byte(), |m| m.end_byte());
     let rest = clean_between(node, start, end, src);
     rest.trim_end_matches([';', '{', '=', ' ']).to_string()
 }
@@ -136,12 +133,14 @@ impl Walk<'_> {
             sym = sym.member_of(o.key, None);
         }
         self.out.push(sym);
+        let components = self.component_names(node);
         let this = Owner {
             key: &key,
             interface: matches!(
                 node.kind(),
                 "interface_declaration" | "annotation_type_declaration"
             ),
+            components: &components,
         };
         if node.kind() == "record_declaration" {
             self.components(node, this);
@@ -158,6 +157,19 @@ impl Walk<'_> {
                 self.member(member, this);
             }
         }
+    }
+
+    fn component_names(&self, node: Node) -> Vec<String> {
+        if node.kind() != "record_declaration" {
+            return Vec::new();
+        }
+        let Some(list) = node.child_by_field_name("parameters") else {
+            return Vec::new();
+        };
+        named_children(list)
+            .into_iter()
+            .filter_map(|p| name_of(p, self.src).map(str::to_string))
+            .collect()
     }
 
     fn member(&mut self, node: Node, owner: Owner) {
@@ -207,6 +219,13 @@ impl Walk<'_> {
         let Some(name) = name_of(node, src) else {
             return;
         };
+        // An explicit record accessor shares the component's key and adds no contract of its own.
+        let no_args = node
+            .child_by_field_name("parameters")
+            .is_some_and(|l| named_children(l).is_empty());
+        if no_args && owner.components.iter().any(|c| c == name) {
+            return;
+        }
         let is_abstract = if owner.interface {
             node.child_by_field_name("body").is_none() && !has(node, src, "static")
         } else {
@@ -270,15 +289,16 @@ impl Walk<'_> {
             let dims = decl
                 .child_by_field_name("dimensions")
                 .map_or_else(String::new, |d| clean(d, src));
-            let name_dims = format!("{name}{dims}");
-            let rest = format!("{} {name_dims}", clean(ty, src));
+            let rest = format!("{} {name}{dims}", clean(ty, src));
             let signature = if mods.is_empty() {
                 rest.clone()
             } else {
                 format!("{mods} {rest}")
             };
+            // `int b[]` and `int[] b` declare the same type.
+            let bare = format!("{}{dims} {name}", clean(ty, src));
             let key = member_key(owner, name);
-            let sym = PublicSymbol::new(key, "field", signature, line_of(decl)).bare(rest);
+            let sym = PublicSymbol::new(key, "field", signature, line_of(decl)).bare(bare);
             self.out.push(sym.member_of(owner.key, None));
         }
     }
@@ -301,8 +321,16 @@ fn callable(node: Node, src: &str, key: String, kind: &'static str) -> PublicSym
         .child_by_field_name("type")
         .map(|t| canon(clean(t, src)));
     let rest = declaration(node, src, "body");
-    let mut sym = symbol(node, src, key, kind, rest.clone()).callable(params, ret);
-    sym.bare = Some(canon(rest));
+    // `throws` is not classified, so it stays out of the text overload groups compare.
+    let compared = match named_children(node)
+        .into_iter()
+        .find(|c| c.kind() == "throws")
+    {
+        Some(t) => declaration_until(node, src, t.start_byte()),
+        None => rest.clone(),
+    };
+    let mut sym = symbol(node, src, key, kind, rest).callable(params, ret);
+    sym.bare = Some(canon(compared));
     sym
 }
 

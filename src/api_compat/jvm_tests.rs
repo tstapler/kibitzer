@@ -826,3 +826,61 @@ fn kotlin_promotion_says_not_public_like_java() {
     let (_, summary) = only(kotlin("internal fun f(a: Int) {}\n", "fun f(a: Int) {}\n"));
     assert!(summary.contains("was not public"), "{summary}");
 }
+
+#[test]
+fn java_deleting_a_redundant_record_accessor_is_not_a_removal() {
+    let before = "public record R(int a) { public int a() { return a; } }\n";
+    assert_eq!(java(before, "public record R(int a) { }\n"), []);
+    // An overload with arguments is not the accessor and still counts.
+    let (_, summary) = only(java(
+        "public record R(int a) { public int a(int x) { return x; } }\n",
+        "public record R(int a) { }\n",
+    ));
+    assert!(summary.contains("R.a"), "{summary}");
+}
+
+#[test]
+fn java_throws_and_array_bracket_position_do_not_change_overload_groups_or_fields() {
+    let two = |throws: &str| {
+        format!(
+            "public class A {{ public void f(int a) {throws} {{}} public void f(String s) {{}} }}\n"
+        )
+    };
+    assert_eq!(java(&two("throws Exception"), &two("")), []);
+    assert_eq!(
+        java(
+            "public class A { public int b[]; }\n",
+            "public class A { public int[] b; }\n"
+        ),
+        []
+    );
+}
+
+#[test]
+fn kotlin_changing_a_default_on_an_overloaded_callable_is_not_a_change() {
+    let f = |d: &str| format!("class A {{\n fun f(a: Int = {d})\n fun f(s: String)\n}}\n");
+    assert_eq!(kotlin(&f("1"), &f("2")), []);
+    let c =
+        |d: &str| format!("class A(val a: Int = {d}) {{\n constructor(s: String): this(1)\n}}\n");
+    assert_eq!(kotlin(&c("1"), &c("2")), []);
+    // Dropping an overload is still reported.
+    let (_, summary) = only(kotlin(&f("1"), "class A {\n fun f(a: Int = 1)\n}\n"));
+    assert!(summary.contains("several declarations"), "{summary}");
+}
+
+#[test]
+fn kotlin_a_new_abstract_property_breaks_implementers_but_a_plain_one_does_not() {
+    let class = |body: &str| format!("abstract class A {{\n fun keep() {{}}\n {body}\n}}\n");
+    let (kind, summary) = only(kotlin(&class(""), &class("abstract val x: Int")));
+    assert_eq!(kind, ChangeKind::Breaking);
+    assert!(summary.contains("A.x"), "{summary}");
+    assert!(kotlin(&class(""), &class("val y: Int = 1")).is_empty());
+}
+
+#[test]
+fn kotlin_a_nullable_receiver_is_part_of_the_key() {
+    assert_eq!(
+        keys(Language::Kotlin, "fun String?.f() {}\nfun String.f() {}\n"),
+        ["String.f", "String?.f"]
+    );
+}

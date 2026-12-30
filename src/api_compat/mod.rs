@@ -541,6 +541,18 @@ pub(crate) fn clean_between(node: Node, start: usize, end: usize, source: &str) 
     normalize(&out)
 }
 
+/// The `modifiers` child of a Java or Kotlin declaration.
+pub(crate) fn modifiers_node(node: Node) -> Option<Node> {
+    named_children(node)
+        .into_iter()
+        .find(|c| c.kind() == "modifiers")
+}
+
+/// The text of a node's `name` field.
+pub(crate) fn name_of<'a>(node: Node, src: &'a str) -> Option<&'a str> {
+    node.child_by_field_name("name").map(|n| text(n, src))
+}
+
 pub(crate) fn normalize(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
