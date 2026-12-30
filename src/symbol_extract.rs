@@ -788,6 +788,7 @@ fn extract_params(node: Node, language: Language, source: &str) -> Vec<(String, 
                 out.push((name, NormalizedType::from_rust(node_text(ty, source)).0));
             }
         }
+        // Non-goal (typed-node-kind-migration): per-language parameter kinds are raw strings, like TS above.
         Language::JavaScript => {
             for param in list.named_children(&mut cursor) {
                 if param.kind() == "comment" {
@@ -806,6 +807,7 @@ fn extract_params(node: Node, language: Language, source: &str) -> Vec<(String, 
                 out.push((name, String::new()));
             }
         }
+        // Non-goal (typed-node-kind-migration): per-language parameter kinds are raw strings, like TS above.
         Language::Python => {
             for param in list.named_children(&mut cursor) {
                 let (name_node, ty) = match param.kind() {
@@ -840,6 +842,7 @@ fn extract_params(node: Node, language: Language, source: &str) -> Vec<(String, 
                 out.push((name, ty));
             }
         }
+        // Non-goal (typed-node-kind-migration): per-language parameter kinds are raw strings, like TS above.
         Language::Java => {
             for param in list.named_children(&mut cursor) {
                 match param.kind() {
@@ -886,6 +889,7 @@ fn extract_params(node: Node, language: Language, source: &str) -> Vec<(String, 
                 }
             }
         }
+        // Non-goal (typed-node-kind-migration): per-language parameter kinds are raw strings, like TS above.
         Language::Kotlin => {
             let mut variadic = false;
             for child in list.named_children(&mut cursor) {
