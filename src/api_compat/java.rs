@@ -60,6 +60,14 @@ fn keywords<'a>(node: Node, src: &'a str) -> Vec<&'a str> {
         .collect()
 }
 
+fn overrides(node: Node, src: &str) -> bool {
+    modifiers_node(node).is_some_and(|m| {
+        named_children(m)
+            .into_iter()
+            .any(|c| c.kind().contains("annotation") && text(c, src) == "@Override")
+    })
+}
+
 fn has(node: Node, src: &str, keyword: &str) -> bool {
     keywords(node, src).contains(&keyword)
 }
@@ -148,6 +156,13 @@ impl Walk<'_> {
         let Some(body) = node.child_by_field_name("body") else {
             return;
         };
+        if node.kind() == "class_declaration"
+            && !named_children(body)
+                .iter()
+                .any(|m| m.kind() == "constructor_declaration")
+        {
+            self.implicit_constructor(node, this);
+        }
         for member in named_children(body) {
             if member.kind() == "enum_body_declarations" {
                 for inner in named_children(member) {
@@ -157,6 +172,22 @@ impl Walk<'_> {
                 self.member(member, this);
             }
         }
+    }
+
+    /// A class with no constructor has a no-arg one, so adding a constructor removes it.
+    fn implicit_constructor(&mut self, node: Node, owner: Owner) {
+        let sym = PublicSymbol::new(
+            member_key(owner, "<init>"),
+            "constructor",
+            format!("{}()", name_of(node, self.src).unwrap_or_default()),
+            line_of(node),
+        );
+        let bare = sym.signature.clone();
+        self.out.push(
+            sym.bare(bare)
+                .callable(Vec::new(), None)
+                .member_of(owner.key, None),
+        );
     }
 
     fn component_names(&self, node: Node) -> Vec<String> {
@@ -219,6 +250,10 @@ impl Walk<'_> {
         let Some(name) = name_of(node, src) else {
             return;
         };
+        // An override only repeats a member its supertype already provides.
+        if overrides(node, src) {
+            return;
+        }
         // An explicit record accessor shares the component's key and adds no contract of its own.
         let no_args = node
             .child_by_field_name("parameters")
@@ -307,13 +342,14 @@ impl Walk<'_> {
 fn callable(node: Node, src: &str, key: String, kind: &'static str) -> PublicSymbol {
     let generics = type_parameter_names(node, src);
     let canon = |t: String| super::canonical_generics(&t, &generics);
-    let params = node
+    let raw = node
         .child_by_field_name("parameters")
         .map(|list| parameters(list, src))
-        .unwrap_or_default()
-        .into_iter()
+        .unwrap_or_default();
+    let params = raw
+        .iter()
         .map(|p| Param {
-            text: canon(p.text),
+            text: canon(p.text.clone()),
             optional: p.optional,
         })
         .collect();
@@ -321,17 +357,30 @@ fn callable(node: Node, src: &str, key: String, kind: &'static str) -> PublicSym
         .child_by_field_name("type")
         .map(|t| canon(clean(t, src)));
     let rest = declaration(node, src, "body");
-    // `throws` is not classified, so it stays out of the text overload groups compare.
-    let compared = match named_children(node)
-        .into_iter()
-        .find(|c| c.kind() == "throws")
-    {
-        Some(t) => declaration_until(node, src, t.start_byte()),
-        None => rest.clone(),
-    };
+    let compared = overload_text(node, src, &raw);
     let mut sym = symbol(node, src, key, kind, rest).callable(params, ret);
     sym.bare = Some(canon(compared));
     sym
+}
+
+/// The header with parameters reduced to their types, for comparing overloads that share a key:
+/// a parameter's name, annotations and `final` are not part of the signature. `throws` is not
+/// classified either, so the text stops before it.
+fn overload_text(node: Node, src: &str, params: &[Param]) -> String {
+    let start = modifiers_node(node).map_or(node.start_byte(), |m| m.end_byte());
+    let end = named_children(node)
+        .into_iter()
+        .find(|c| c.kind() == "throws")
+        .or_else(|| node.child_by_field_name("body"))
+        .map_or(node.end_byte(), |n| n.start_byte());
+    let Some(list) = node.child_by_field_name("parameters") else {
+        return declaration_until(node, src, end);
+    };
+    let head = clean_between(node, start, list.start_byte(), src);
+    let tail = clean_between(node, list.end_byte(), end.max(list.end_byte()), src);
+    let types: Vec<&str> = params.iter().map(|p| p.text.as_str()).collect();
+    let text = format!("{head}({}) {tail}", types.join(", "));
+    super::normalize(text.trim_end_matches([';', '{', '=', ' ']))
 }
 
 /// Names declared in a method's or constructor's own `<T, U>` list.

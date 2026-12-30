@@ -176,6 +176,25 @@ fn class_parameter(p: Node, src: &str) -> Option<Param> {
     })
 }
 
+fn in_enum(node: Node, src: &str) -> bool {
+    let mut up = node.parent();
+    while let Some(n) = up {
+        if n.kind() == "class_declaration" {
+            return has(n, src, "enum");
+        }
+        up = n.parent();
+    }
+    false
+}
+
+fn has_secondary_constructor(class: Node) -> bool {
+    body_of(class).is_some_and(|b| {
+        members(b)
+            .iter()
+            .any(|m| m.kind() == "secondary_constructor")
+    })
+}
+
 fn param_texts(params: &[Param]) -> String {
     // The default's value is dropped but its presence is kept: it makes the parameter optional.
     let texts: Vec<String> = params
@@ -209,11 +228,14 @@ impl Walk<'_> {
             "class_declaration" | "object_declaration" | "companion_object" => {
                 self.class_like(node, owner)
             }
+            // An override only repeats a member its supertype already provides.
+            "function_declaration" | "property_declaration" if has(node, self.src, "override") => {}
             "function_declaration" if self.visible(node) => self.function(node, owner),
             "property_declaration" if self.visible(node) => self.property(node, owner),
             "type_alias" if self.visible(node) => self.type_alias(node, owner),
             "secondary_constructor" if self.visible(node) => self.secondary(node, owner),
-            "enum_entry" => self.enum_entry(node, owner),
+            // A one-line `var x = 1; private set` is mis-parsed as an enum entry `set`.
+            "enum_entry" if in_enum(node, self.src) => self.enum_entry(node, owner),
             _ => {}
         }
     }
@@ -253,6 +275,15 @@ impl Walk<'_> {
         };
         if let Some(ctor) = child_of_kind(node, "primary_constructor") {
             self.primary_constructor(ctor, this);
+        } else if label == "class" && !has_secondary_constructor(node) && !has(node, src, "sealed")
+        {
+            let key = format!("{}.<init>", this.key);
+            let sym = PublicSymbol::new(key, "constructor", "()".into(), line_of(node));
+            self.out.push(
+                sym.bare("()".into())
+                    .callable(Vec::new(), None)
+                    .member_of(this.key, None),
+            );
         }
         if let Some(body) = body_of(node) {
             for member in members(body) {
@@ -390,7 +421,7 @@ impl Walk<'_> {
         let mut sym = symbol(node, src, key, kind, &rest).callable(params, ret);
         sym.bare = Some(compared);
         if lenient {
-            sym = sym.lenient_ret();
+            sym = sym.infer_ret();
         }
         match owner {
             Some(o) => {
@@ -412,9 +443,10 @@ impl Walk<'_> {
         let Some(variable) = child_of_kind(node, "variable_declaration") else {
             return;
         };
-        let Some(name) = child_of_kind(variable, "identifier").map(|i| text(i, src)) else {
+        let Some(ident) = child_of_kind(variable, "identifier") else {
             return;
         };
+        let name = text(ident, src);
         let receiver = variable
             .prev_named_sibling()
             .filter(|r| TYPE_NODES.contains(&r.kind()))
@@ -427,7 +459,15 @@ impl Walk<'_> {
             "property"
         };
         let rest = declaration(node, src, stop);
-        let sym = symbol(node, src, qualified(owner, &base), kind, &rest);
+        let mut sym = symbol(node, src, qualified(owner, &base), kind, &rest);
+        let start = modifiers_node(node).map_or(node.start_byte(), |m| m.end_byte());
+        sym = sym.untyped(clean_between(node, start, ident.end_byte(), src));
+        sym.ret = named_children(variable)
+            .into_iter()
+            .skip_while(|c| c.id() != ident.id())
+            .skip(1)
+            .find(|c| TYPE_NODES.contains(&c.kind()))
+            .map(|t| clean(t, src));
         let abstract_member = has(node, src, "abstract")
             || owner.is_some_and(|o| o.interface && variable.next_named_sibling().is_none());
         match owner {

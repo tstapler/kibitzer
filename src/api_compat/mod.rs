@@ -73,6 +73,11 @@ pub(crate) struct PublicSymbol {
     pub parent: Option<String>,
     /// Dynamically typed languages: an annotation added to an unannotated return is no break.
     pub lenient_ret: bool,
+    /// Kotlin: an omitted return/property type is inferred, so adding or dropping an explicit
+    /// one is no change.
+    pub infer_ret: bool,
+    /// Property text up to the name, to tell "only the explicit type moved" from a real change.
+    pub untyped: Option<String>,
     /// Classification when this member appears where the base had none (`None` = ignore).
     pub on_add: Option<ChangeKind>,
     /// JS/TS local binding, when the exported name differs (`export default x`, `a as b`).
@@ -91,6 +96,8 @@ impl PublicSymbol {
             line,
             parent: None,
             lenient_ret: false,
+            infer_ret: false,
+            untyped: None,
             on_add: None,
             local: None,
         }
@@ -114,6 +121,16 @@ impl PublicSymbol {
 
     pub(crate) fn lenient_ret(mut self) -> Self {
         self.lenient_ret = true;
+        self
+    }
+
+    pub(crate) fn infer_ret(mut self) -> Self {
+        self.infer_ret = true;
+        self
+    }
+
+    pub(crate) fn untyped(mut self, text: String) -> Self {
+        self.untyped = Some(text);
         self
     }
 
@@ -419,6 +436,12 @@ fn changed_signature(old: &PublicSymbol, new: &PublicSymbol) -> Option<ApiChange
     if old.kind != new.kind && value_like(old.kind) && value_like(new.kind) {
         return None;
     }
+    let only_explicit_type_moved = old.untyped.is_some()
+        && old.untyped == new.untyped
+        && old.ret.is_none() != new.ret.is_none();
+    if only_explicit_type_moved {
+        return None;
+    }
     let (kind, summary) = match (&old.params, &new.params) {
         (Some(op), Some(np)) => classify_callable(old, new, op, np)?,
         _ => (
@@ -453,7 +476,10 @@ fn classify_callable(
     np: &[Param],
 ) -> Option<(ChangeKind, String)> {
     let name = &old.key;
-    let ret_same = old.ret == new.ret || (old.lenient_ret && old.ret.is_none());
+    let ret_same = old.ret == new.ret
+        || (old.lenient_ret && old.ret.is_none())
+        || (old.infer_ret && old.ret.is_none())
+        || (new.infer_ret && new.ret.is_none());
     if op == np && ret_same {
         return None; // cosmetic: binding modes, whitespace, destructured names
     }

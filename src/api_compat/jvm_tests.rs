@@ -62,12 +62,15 @@ fn java_nested_types_follow_their_owner_and_interface_members_are_implicitly_pub
         keys(Language::Java, src),
         [
             "A",
+            "A.<init>",
             "A.I",
             "A.I.K",
             "A.I.Nested",
+            "A.I.Nested.<init>",
             "A.I.d",
             "A.I.run",
             "A.In",
+            "A.In.<init>",
             "A.In.x"
         ]
     );
@@ -232,7 +235,7 @@ fn java_declarations_inside_bodies_are_not_members() {
                return new Object() { public void anon() {} };\n }\n \
                public Runnable r = new Runnable() { public void run() {} };\n \
                static { class S { public void s() {} } }\n}\n";
-    assert_eq!(keys(Language::Java, src), ["A", "A.f", "A.r"]);
+    assert_eq!(keys(Language::Java, src), ["A", "A.<init>", "A.f", "A.r"]);
 }
 
 #[test]
@@ -241,7 +244,7 @@ fn java_all_scope_lists_hidden_declarations_too() {
     let tree = GrammarCache::new().parse(Language::Java, src).unwrap();
     let all = extract_symbols(Language::Java, tree.root_node(), src, Scope::All);
     let names: Vec<_> = all.iter().map(|s| s.key.as_str()).collect();
-    assert_eq!(names, ["A", "A.f", "A.x"]);
+    assert_eq!(names, ["A", "A.<init>", "A.f", "A.x"]);
     assert!(parse_with(Language::Java, src).is_empty());
 }
 
@@ -270,7 +273,7 @@ fn kotlin_declarations_are_public_unless_marked_otherwise() {
                private class Hidden { fun h() {} }\ninternal fun top() {}\nfun pub() {}\n";
     assert_eq!(
         keys(Language::Kotlin, src),
-        ["A", "A.a", "A.b", "A.p", "pub"]
+        ["A", "A.<init>", "A.a", "A.b", "A.p", "pub"]
     );
 }
 
@@ -374,6 +377,7 @@ fn kotlin_companion_object_and_extension_keys() {
         keys(Language::Kotlin, src),
         [
             "A",
+            "A.<init>",
             "A.Companion",
             "A.Companion.make",
             "A.Inner",
@@ -469,7 +473,10 @@ fn kotlin_class_header_changes_but_not_the_constructor_twice() {
 fn kotlin_declarations_inside_bodies_are_not_members() {
     let src = "class A {\n    fun f() {\n        fun local() {}\n        val l = object {\n            fun anon() {}\n        }\n    }\n    \
                val r = Runnable {\n        fun inner() {}\n    }\n}\nfun top() {\n    class L {\n        fun x() {}\n    }\n}\n";
-    assert_eq!(keys(Language::Kotlin, src), ["A", "A.f", "A.r", "top"]);
+    assert_eq!(
+        keys(Language::Kotlin, src),
+        ["A", "A.<init>", "A.f", "A.r", "top"]
+    );
 }
 
 #[test]
@@ -505,7 +512,7 @@ fn the_checkers_are_registered_opt_in_and_only_for_their_own_files() {
 fn kotlin_one_line_bodies_that_the_grammar_wraps_in_error_nodes_are_still_read() {
     assert_eq!(
         keys(Language::Kotlin, "class A { fun f() {} }\n"),
-        ["A", "A.f"]
+        ["A", "A.<init>", "A.f"]
     );
     assert_eq!(
         keys(Language::Kotlin, "interface I { fun keep() }\n"),
@@ -936,4 +943,119 @@ fn kotlin_a_parenthesized_function_type_receiver_is_part_of_the_key() {
 fn java_a_dollar_in_a_type_parameter_name_is_one_identifier() {
     let f = |t: &str| format!("public class A {{ public <{t}> {t} m({t} a) {{ return a; }} }}\n");
     assert_eq!(java(&f("T$"), &f("U$")), []);
+}
+
+#[test]
+fn java_parameter_names_annotations_and_final_do_not_change_an_overload_group() {
+    let two = |first: &str| {
+        format!("public class A {{ public void f({first}) {{}} public void f(String s) {{}} }}\n")
+    };
+    let base = two("int a");
+    for after in [
+        "int b",
+        "@Deprecated int a",
+        "final int a",
+        "final @Deprecated int zz",
+    ] {
+        assert_eq!(java(&base, &two(after)), [], "{after}");
+    }
+    // A changed parameter type is still a changed declaration.
+    let (kind, summary) = only(java(&base, &two("long a")));
+    assert_eq!(kind, ChangeKind::Breaking);
+    assert!(summary.contains("several declarations"), "{summary}");
+}
+
+#[test]
+fn kotlin_an_explicit_type_added_to_or_dropped_from_an_inferred_one_is_not_a_change() {
+    for (a, b) in [
+        ("val x = 1", "val x: Int = 1"),
+        ("fun f() = 1", "fun f(): Int = 1"),
+    ] {
+        let wrap = |d: &str| format!("class A {{\n    {d}\n}}\n");
+        assert_eq!(kotlin(&wrap(a), &wrap(b)), [], "{a} -> {b}");
+        assert_eq!(kotlin(&wrap(b), &wrap(a)), [], "{b} -> {a}");
+    }
+    let wrap = |d: &str| format!("class A {{\n    {d}\n}}\n");
+    // A real type change, or a val that became a var, still reports.
+    assert_eq!(
+        kotlin(&wrap("val x: Int = 1"), &wrap("val x: String = \"\"")).len(),
+        1
+    );
+    assert_eq!(kotlin(&wrap("var x = 1"), &wrap("val x: Int = 1")).len(), 1);
+    assert_eq!(kotlin(&wrap("val x: Int = 1"), &wrap("var x = 1")).len(), 1);
+}
+
+#[test]
+fn overrides_are_not_api_and_the_implicit_default_constructor_is() {
+    let removed = |found: Vec<ApiChange>| found.iter().any(|c| c.removed);
+    assert_eq!(
+        java(
+            "public class A { @Override public String toString() { return \"\"; } }\n",
+            "public class A { }\n"
+        ),
+        []
+    );
+    assert_eq!(
+        kotlin(
+            "class A {\n    override fun toString() = \"\"\n}\n",
+            "class A\n"
+        ),
+        []
+    );
+    // An explicit no-arg constructor is the implicit one spelled out.
+    assert_eq!(
+        java("public class A { public A() {} }\n", "public class A { }\n"),
+        []
+    );
+    assert_eq!(
+        java("public class A { }\n", "public class A { public A() {} }\n"),
+        []
+    );
+    assert_eq!(kotlin("class A\n", "class A()\n"), []);
+    // Adding a constructor takes the implicit one away.
+    assert!(
+        !java(
+            "public class A { }\n",
+            "public class A { public A(int x) {} }\n"
+        )
+        .is_empty()
+    );
+    assert!(!kotlin("class A\n", "class A(val n: Int)\n").is_empty());
+    assert!(!kotlin("class A\n", "class A {\n    constructor(n: Int)\n}\n").is_empty());
+    // Removing a real public method still reports.
+    assert!(removed(java(
+        "public class A { public void f() {} }\n",
+        "public class A { }\n"
+    )));
+    // Interfaces, enums, records and a sealed class have no public implicit constructor.
+    for src in [
+        "public interface I { }\n",
+        "public enum E { X }\n",
+        "public record R(int a) { }\n",
+    ] {
+        assert!(
+            !keys(Language::Java, src)
+                .iter()
+                .any(|k| k.ends_with("<init>")),
+            "{src}"
+        );
+    }
+    assert!(
+        !keys(Language::Kotlin, "sealed class S\n")
+            .iter()
+            .any(|k| k.ends_with("<init>"))
+    );
+}
+
+#[test]
+fn kotlin_a_one_line_private_setter_is_not_an_enum_entry() {
+    assert_eq!(
+        kotlin(
+            "class A { var x: Int = 1 }\n",
+            "class A { var x: Int = 1; private set }\n"
+        ),
+        []
+    );
+    // A real enum entry is still tracked.
+    assert!(!kotlin("enum class E { A }\n", "enum class E { A, B }\n").is_empty());
 }
