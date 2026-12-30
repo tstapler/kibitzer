@@ -154,8 +154,8 @@ pub static LANGUAGE_PARITY: &[FamilyRow] = &[
             reg(&["api-compat-typescript", "api-compat-tsx"]),
             reg(&["api-compat-javascript"]),
             reg(&["api-compat-python"]),
-            G,
-            G,
+            reg_new(&["api-compat-java"]),
+            reg_new(&["api-compat-kotlin"]),
         ],
     ),
     row(

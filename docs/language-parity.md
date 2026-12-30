@@ -17,7 +17,7 @@ Codes: `D` default on, `O` registered but off by default, `G` a port that is not
 | 5 | `duplicate-code` | D | D | D | D | D | D |
 | 6 | `duplicate-code-fuzzy` | O | O | O | O | O | O |
 | 7 | `inline-ignore` | D | D | D | D | D | D |
-| 8 | `api-compat` | D | D | D | D | G | G |
+| 8 | `api-compat` | D | D | D | D | O | O |
 | 9 | `sentinel-return` | N | O | D | O | D | D |
 | 10 | `test-no-assertion` | O | O | O | O | O | O |
 | 11 | `ignored-error` | D | O | O | O | O | O |
@@ -55,7 +55,7 @@ Codes: `D` default on, `O` registered but off by default, `G` a port that is not
 | 43 | `unreferenced-private-symbol` | O | O | O | G | G | G |
 | 44 | `structural` | O | O | O | O | O | O |
 
-Totals over 44 families and 264 cells: D 75, O 70, G 72, E 28, N 19.
+Totals over 44 families and 264 cells: D 75, O 72, G 70, E 28, N 19.
 
 ## Registered names
 
@@ -68,7 +68,7 @@ Totals over 44 families and 264 cells: D 75, O 70, G 72, E 28, N 19.
 | `duplicate-code` | Go: `duplicate-code`, `duplicate-code-cross-file`; TypeScript: `duplicate-code`, `duplicate-code-cross-file`; JavaScript: `duplicate-code`, `duplicate-code-cross-file`; Python: `duplicate-code`, `duplicate-code-cross-file`; Java: `duplicate-code`, `duplicate-code-cross-file`; Kotlin: `duplicate-code`, `duplicate-code-cross-file` |
 | `duplicate-code-fuzzy` | Go: `duplicate-code-fuzzy`; TypeScript: `duplicate-code-fuzzy`; JavaScript: `duplicate-code-fuzzy`; Python: `duplicate-code-fuzzy`; Java: `duplicate-code-fuzzy`; Kotlin: `duplicate-code-fuzzy` |
 | `inline-ignore` | Go: `inline-ignore`; TypeScript: `inline-ignore`; JavaScript: `inline-ignore`; Python: `inline-ignore`; Java: `inline-ignore`; Kotlin: `inline-ignore` |
-| `api-compat` | Go: `api-compat-go`; TypeScript: `api-compat-typescript`, `api-compat-tsx`; JavaScript: `api-compat-javascript`; Python: `api-compat-python` |
+| `api-compat` | Go: `api-compat-go`; TypeScript: `api-compat-typescript`, `api-compat-tsx`; JavaScript: `api-compat-javascript`; Python: `api-compat-python`; Java: `api-compat-java`; Kotlin: `api-compat-kotlin` |
 | `sentinel-return` | TypeScript: `sentinel-return-typescript`; JavaScript: `sentinel-return-javascript`; Python: `sentinel-return-python`; Java: `sentinel-return-java`; Kotlin: `sentinel-return-kotlin` |
 | `test-no-assertion` | Go: `test-no-assertion-go`; TypeScript: `test-no-assertion-typescript`; JavaScript: `test-no-assertion-javascript`; Python: `test-no-assertion-python`; Java: `test-no-assertion-java`; Kotlin: `test-no-assertion-kotlin` |
 | `ignored-error` | Go: `go-ignored-error`; TypeScript: `typescript-ignored-error`; JavaScript: `javascript-ignored-error`; Python: `python-ignored-error`; Java: `java-ignored-error`; Kotlin: `kotlin-ignored-error` |
@@ -110,8 +110,6 @@ Totals over 44 families and 264 cells: D 75, O 70, G 72, E 28, N 19.
 
 | Family | Language | Status |
 |---|---|---|
-| `api-compat` | Java | Planned: #298 |
-| `api-compat` | Kotlin | Planned: #298 |
 | `sentinel-return` | Go | Not applicable: Go returns an error value and has no catch block, so there is no sentinel return inside one. |
 | `lost-exception-cause` | Go | Not applicable: Go has no exception cause chain; wrapping an error is covered by `go-error-context`. |
 | `lost-exception-cause` | TypeScript | Planned: #298 |
