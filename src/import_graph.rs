@@ -616,17 +616,17 @@ pub(crate) fn js_ts_language(file: &Path) -> tree_sitter::Language {
 // whichever of the three `js_ts_language` picked per file, so `JavaScriptKind` here is a
 // representative choice among equivalents, not a claim the tree is always JavaScript.
 fn collect_js_imports(node: Node, src: &[u8], out: &mut Vec<(String, usize)>) {
-    if (JavaScriptKind::of(node) == JavaScriptKind::ImportStatement
-        || JavaScriptKind::of(node) == JavaScriptKind::ExportStatement)
-        && let Some(source_node) = node.child_by_field_name("source")
-        && let Some(text) = string_fragment_text(source_node, src)
-    {
-        out.push((text, node.start_position().row + 1));
-    }
-    let mut cursor = node.walk();
-    for child in node.children(&mut cursor) {
-        collect_js_imports(child, src, out);
-    }
+    // Iterative: this walker sees trees parsed outside `GrammarCache`, so no depth cap guards it.
+    crate::tree_walk::walk_preorder(node, &mut |n| {
+        if (JavaScriptKind::of(n) == JavaScriptKind::ImportStatement
+            || JavaScriptKind::of(n) == JavaScriptKind::ExportStatement)
+            && let Some(source_node) = n.child_by_field_name("source")
+            && let Some(text) = string_fragment_text(source_node, src)
+        {
+            out.push((text, n.start_position().row + 1));
+        }
+        true
+    });
 }
 
 fn string_fragment_text(string_node: Node, src: &[u8]) -> Option<String> {

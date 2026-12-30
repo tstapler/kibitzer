@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::path::Path;
 
 use anyhow::{Context, Result};
@@ -6,8 +6,14 @@ use tree_sitter::Node;
 
 use crate::checker::{CheckContext, Checker, Finding, Language};
 use crate::checkers::file_size::is_generated;
+use crate::checkers::split_loop_core::{
+    self as core, BodyScan, Guard, SplitLoopSpec, collect_names, commit_update, identifier_set,
+    scan_children, scan_guarded,
+};
+pub(crate) use crate::checkers::split_loop_core::{MAX_TREE_DEPTH, exceeds_depth};
 use crate::node_kind::GoKind;
-use crate::union_find;
+
+const CHECK_NAME: &str = "split-loop-go";
 
 /// Fowler's Split Loop: a loop body advancing two or more accumulators that don't feed each
 /// other is doing two jobs. Precision over recall: accumulators are `x op= e`, `x++`/`x--`,
@@ -17,7 +23,7 @@ pub struct SplitLoopChecker;
 
 impl Checker for SplitLoopChecker {
     fn name(&self) -> &str {
-        "split-loop-go"
+        CHECK_NAME
     }
 
     fn description(&self) -> &str {
@@ -43,7 +49,12 @@ impl Checker for SplitLoopChecker {
             return Ok(Vec::new());
         }
         let mut findings = Vec::new();
-        visit(tree.root_node(), ctx.source.as_bytes(), &mut findings);
+        core::visit(
+            &GoSplitLoop,
+            tree.root_node(),
+            ctx.source.as_bytes(),
+            &mut findings,
+        );
         Ok(findings)
     }
 }
@@ -52,243 +63,39 @@ inventory::submit! {
     crate::checker::CheckerFactory(|| vec![Box::new(SplitLoopChecker)])
 }
 
-/// The recursive walkers below would overflow the stack on pathologically nested input.
-pub(crate) const MAX_TREE_DEPTH: usize = 256;
-/// Bounds the quadratic `accounted` scan; larger loops are skipped, not flagged.
-const MAX_LOOP_BODY_NODES: usize = 5000;
+/// The Go grammar's loop, assignment and branch shapes for the shared split-loop engine.
+struct GoSplitLoop;
 
-/// True when `root`'s subtree is deeper than `limit`. Iterative, so safe on any input.
-pub(crate) fn exceeds_depth(root: Node, limit: usize) -> bool {
-    let mut cursor = root.walk();
-    let mut depth = 0usize;
-    loop {
-        if cursor.goto_first_child() {
-            depth += 1;
-            if depth > limit {
-                return true;
-            }
-            continue;
-        }
-        while !cursor.goto_next_sibling() {
-            if !cursor.goto_parent() {
-                return false;
-            }
-            depth -= 1;
-        }
-    }
-}
-
-/// True when `root`'s subtree has more than `limit` nodes. Iterative.
-fn exceeds_node_count(root: Node, limit: usize) -> bool {
-    let mut cursor = root.walk();
-    let mut count = 1usize;
-    loop {
-        if cursor.goto_first_child() {
-            count += 1;
-        } else {
-            while !cursor.goto_next_sibling() {
-                if !cursor.goto_parent() {
-                    return false;
-                }
-            }
-            count += 1;
-        }
-        if count > limit {
-            return true;
-        }
-    }
-}
-
-fn visit(node: Node, src: &[u8], out: &mut Vec<Finding>) {
-    if GoKind::of(node) == GoKind::ForStatement
-        && let Some(names) = independent_accumulators(node, src)
-    {
-        out.push(Finding {
-            line: node.start_position().row + 1,
-            message: format!(
-                "[split-loop-go] loop advances independent accumulators ({}) — \
-                 Fowler's Split Loop: consider one loop per accumulator group",
-                names.join(", ")
-            ),
-        });
-    }
-    let mut cursor = node.walk();
-    for child in node.children(&mut cursor) {
-        visit(child, src, out);
-    }
-}
-
-/// One accumulator update: the accumulator name and the identifiers its update depends on.
-struct Update {
-    name: String,
-    deps: BTreeSet<String>,
-    /// `(branching node id, branch index)` for each enclosing `if`/`switch` arm.
-    branches: Vec<(usize, usize)>,
-    /// `x++` / `x += 1`: a tally that rides along with some other loop job (sum+count).
-    counter: bool,
-}
-
-/// An enclosing `if`/`switch` guard: the identifiers it mentions and where they sit.
-#[derive(Default)]
-struct Guard {
-    idents: BTreeSet<String>,
-    spans: Vec<(usize, usize)>,
-    branch: Option<(usize, usize)>,
-}
-
-#[derive(Default)]
-struct BodyScan {
-    updates: Vec<Update>,
-    /// Per-iteration locals (`:=`/`var` in the body) → identifiers of their definitions.
-    locals: BTreeMap<String, BTreeSet<String>>,
-    /// Byte spans of statements/guards whose identifier occurrences are accounted for.
-    accounted: Vec<(usize, usize)>,
-    /// Plain `=` to a name, remembered to treat it as a local-style derived value.
-    plain_assigns: BTreeMap<String, BTreeSet<String>>,
-    /// The body has a `break`/`continue`/`return`/`goto` (outside nested loops/closures):
-    /// every accumulator shares that early exit, so a split would have to duplicate it.
-    has_early_exit: bool,
-}
-
-/// Names of every accumulator in the loop when `for_node` has 2+ independent groups
-/// (and so should be flagged), else `None`.
-fn independent_accumulators(for_node: Node, src: &[u8]) -> Option<Vec<String>> {
-    let body = for_node.child_by_field_name("body")?;
-    if exceeds_node_count(body, MAX_LOOP_BODY_NODES) {
-        return None;
-    }
-    let header_vars = header_variables(for_node, src);
-
-    let mut scan = BodyScan::default();
-    scan_statements(body, src, &mut Vec::new(), &mut scan);
-
-    if scan.has_early_exit {
-        return None;
-    }
-    let locals: BTreeSet<&String> = scan.locals.keys().collect();
-    let mut by_name: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-    let tallies_only = |name: &str| {
-        scan.updates
-            .iter()
-            .filter(|u| u.name == name)
-            .all(|u| u.counter)
-    };
-    for u in &scan.updates {
-        if header_vars.contains(&u.name) || locals.contains(&u.name) || tallies_only(&u.name) {
-            continue;
-        }
-        by_name
-            .entry(u.name.clone())
-            .or_default()
-            .extend(u.deps.iter().cloned());
-    }
-    if by_name.len() < 2 {
-        return None;
-    }
-    let names: Vec<String> = by_name.keys().cloned().collect();
-
-    // Any use of an accumulator outside its own update statements is ambiguous.
-    let mut idents = Vec::new();
-    collect_identifiers(body, src, &mut idents);
-    let unaccounted = idents.iter().any(|(name, start)| {
-        by_name.contains_key(name)
-            && !scan
-                .accounted
-                .iter()
-                .any(|(s, e)| *s <= *start && *start < *e)
-    });
-    if unaccounted {
-        return None;
+impl SplitLoopSpec for GoSplitLoop {
+    fn name(&self) -> &'static str {
+        CHECK_NAME
     }
 
-    let mut parent: Vec<usize> = (0..names.len()).collect();
-    for (i, name) in names.iter().enumerate() {
-        for dep in expand_deps(&by_name[name], &scan) {
-            if dep == *name {
-                continue;
-            }
-            if let Some(j) = names.iter().position(|n| *n == dep) {
-                union_find::union(&mut parent, i, j);
-            }
-        }
+    fn is_loop(&self, node: Node) -> bool {
+        GoKind::of(node) == GoKind::ForStatement
     }
-    link_partitioned_accumulators(&scan.updates, &names, &mut parent);
-    let shared_inputs: BTreeSet<&String> = header_vars.iter().chain(scan.locals.keys()).collect();
-    link_shared_inputs(&names, &by_name, &scan, &shared_inputs, &mut parent);
-    let mut roots = BTreeSet::new();
-    for i in 0..names.len() {
-        roots.insert(union_find::root(&mut parent, i));
-    }
-    (roots.len() >= 2).then_some(names)
-}
 
-/// Accumulators updated in different arms of the same `if`/`switch` partition the input
-/// (`if ok { good++ } else { bad++ }`), and ones updated under the very same arms share a
-/// gating predicate; either way splitting would duplicate the predicate, so they count as
-/// one group.
-fn link_partitioned_accumulators(updates: &[Update], names: &[String], parent: &mut [usize]) {
-    let index_of = |n: &str| names.iter().position(|x| x == n);
-    for (i, a) in updates.iter().enumerate() {
-        for b in &updates[i + 1..] {
-            let same_guard = !a.branches.is_empty() && a.branches == b.branches;
-            let exclusive = same_guard
-                || a.branches.iter().any(|(id, arm)| {
-                    b.branches
-                        .iter()
-                        .any(|(id2, arm2)| id == id2 && arm != arm2)
-                });
-            if let (true, Some(x), Some(y)) = (exclusive, index_of(&a.name), index_of(&b.name)) {
-                union_find::union(parent, x, y);
-            }
-        }
+    fn is_identifier(&self, node: Node) -> bool {
+        GoKind::of(node) == GoKind::Identifier
     }
-}
 
-/// Accumulators fed from the same per-iteration value (the range element, the index, or a
-/// local derived in the body) are parallel projections of one record, not separate jobs —
-/// e.g. `env = append(env, ..port..); ports = append(ports, ..port..)` — so they count as
-/// one group. Only loop-scoped names count; shared package names like `fmt` do not.
-fn link_shared_inputs(
-    names: &[String],
-    by_name: &BTreeMap<String, BTreeSet<String>>,
-    scan: &BodyScan,
-    shared_inputs: &BTreeSet<&String>,
-    parent: &mut [usize],
-) {
-    let inputs: Vec<BTreeSet<String>> = names
-        .iter()
-        .map(|n| {
-            expand_deps(&by_name[n], scan)
-                .into_iter()
-                .filter(|d| d != "_" && (shared_inputs.contains(d) || d.starts_with(TUPLE_PREFIX)))
-                .collect()
-        })
-        .collect();
-    for i in 0..names.len() {
-        for j in i + 1..names.len() {
-            if !inputs[i].is_disjoint(&inputs[j]) {
-                union_find::union(parent, i, j);
-            }
-        }
+    fn header_variables(&self, for_node: Node, src: &[u8]) -> BTreeSet<String> {
+        header_variables(for_node, src)
     }
-}
 
-/// Follows body-local definitions transitively so `t := sum * 2; count += t` links
-/// `count` to `sum`.
-fn expand_deps(direct: &BTreeSet<String>, scan: &BodyScan) -> BTreeSet<String> {
-    let mut seen: BTreeSet<String> = BTreeSet::new();
-    let mut stack: Vec<String> = direct.iter().cloned().collect();
-    while let Some(name) = stack.pop() {
-        if !seen.insert(name.clone()) {
-            continue;
-        }
-        for map in [&scan.locals, &scan.plain_assigns] {
-            if let Some(defs) = map.get(&name) {
-                stack.extend(defs.iter().cloned());
-            }
-        }
+    fn scan_statements(
+        &self,
+        node: Node,
+        src: &[u8],
+        guards: &mut Vec<Guard>,
+        scan: &mut BodyScan,
+    ) {
+        scan_statements(node, src, guards, scan);
     }
-    seen
+
+    fn arm_index(&self, parent: Node, child: Node, index: usize) -> Option<usize> {
+        arm_index(parent, child, index)
+    }
 }
 
 /// Variables introduced by the loop header (`i, v := range s`, `for i := 0; ...`).
@@ -299,50 +106,23 @@ fn header_variables(for_node: Node, src: &[u8]) -> BTreeSet<String> {
         match GoKind::of(child) {
             GoKind::RangeClause => {
                 if let Some(left) = child.child_by_field_name("left") {
-                    collect_names(left, src, &mut vars);
+                    collect_names(&GoSplitLoop, left, src, &mut vars);
                 }
             }
             GoKind::ForClause => {
                 for field in ["initializer", "condition", "update"] {
                     if let Some(part) = child.child_by_field_name(field) {
-                        collect_names(part, src, &mut vars);
+                        collect_names(&GoSplitLoop, part, src, &mut vars);
                     }
                 }
             }
             GoKind::Block => {}
             // `for cond { ... }`: the condition steers every statement in the body.
-            _ if child.is_named() => collect_names(child, src, &mut vars),
+            _ if child.is_named() => collect_names(&GoSplitLoop, child, src, &mut vars),
             _ => {}
         }
     }
     vars
-}
-
-fn collect_names(node: Node, src: &[u8], out: &mut BTreeSet<String>) {
-    let mut idents = Vec::new();
-    collect_identifiers(node, src, &mut idents);
-    out.extend(idents.into_iter().map(|(n, _)| n));
-}
-
-/// Every `identifier` node under `node` as `(name, start_byte)`. Selector fields
-/// (`item.sum`) are `field_identifier`s and so are never matched.
-fn collect_identifiers(node: Node, src: &[u8], out: &mut Vec<(String, usize)>) {
-    if GoKind::of(node) == GoKind::Identifier {
-        out.push((
-            node.utf8_text(src).unwrap_or("").to_string(),
-            node.start_byte(),
-        ));
-    }
-    let mut cursor = node.walk();
-    for child in node.children(&mut cursor) {
-        collect_identifiers(child, src, out);
-    }
-}
-
-fn identifier_set(node: Node, src: &[u8]) -> BTreeSet<String> {
-    let mut set = BTreeSet::new();
-    collect_names(node, src, &mut set);
-    set
 }
 
 /// Walks the loop body's statements, recording accumulator updates. Does not descend
@@ -375,68 +155,37 @@ fn scan_statements(node: Node, src: &[u8], guards: &mut Vec<Guard>, scan: &mut B
             return;
         }
         GoKind::IfStatement => {
-            scan_guarded(node, &["initializer", "condition"], src, guards, scan);
+            scan_guarded(
+                &GoSplitLoop,
+                node,
+                &["initializer", "condition"],
+                src,
+                guards,
+                scan,
+            );
             return;
         }
         GoKind::ExpressionSwitchStatement
         | GoKind::ExpressionCase
         | GoKind::TypeSwitchStatement => {
-            scan_guarded(node, &["value"], src, guards, scan);
+            scan_guarded(&GoSplitLoop, node, &["value"], src, guards, scan);
             return;
         }
         GoKind::TypeCase => {
-            scan_guarded(node, &["type"], src, guards, scan);
+            scan_guarded(&GoSplitLoop, node, &["type"], src, guards, scan);
             return;
         }
         GoKind::SelectStatement => {
-            scan_guarded(node, &[], src, guards, scan);
+            scan_guarded(&GoSplitLoop, node, &[], src, guards, scan);
             return;
         }
         GoKind::CommunicationCase => {
-            scan_guarded(node, &["communication"], src, guards, scan);
+            scan_guarded(&GoSplitLoop, node, &["communication"], src, guards, scan);
             return;
         }
         _ => {}
     }
-    scan_children(node, src, guards, scan);
-}
-
-fn scan_children(node: Node, src: &[u8], guards: &mut Vec<Guard>, scan: &mut BodyScan) {
-    let mut cursor = node.walk();
-    for child in node.children(&mut cursor) {
-        scan_statements(child, src, guards, scan);
-    }
-}
-
-/// Scans a branching node's children with its guard expressions pushed. Guard spans only
-/// become "accounted" if an accumulator update inside the branch commits them, so a guard
-/// that merely reads an accumulator (e.g. `if a > n { break }`) stays ambiguous.
-fn scan_guarded(
-    node: Node,
-    guard_fields: &[&str],
-    src: &[u8],
-    guards: &mut Vec<Guard>,
-    scan: &mut BodyScan,
-) {
-    let mut guard = Guard::default();
-    for field in guard_fields {
-        if let Some(g) = node.child_by_field_name(field) {
-            guard.idents.extend(identifier_set(g, src));
-            guard.spans.push((g.start_byte(), g.end_byte()));
-        }
-    }
-    guards.push(guard);
-    let mut cursor = node.walk();
-    for (index, child) in node.children(&mut cursor).enumerate() {
-        let branch = arm_index(node, child, index).map(|i| (node.id(), i));
-        guards.push(Guard {
-            branch,
-            ..Guard::default()
-        });
-        scan_statements(child, src, guards, scan);
-        guards.pop();
-    }
-    guards.pop();
+    scan_children(&GoSplitLoop, node, src, guards, scan);
 }
 
 /// Which arm of an `if`/`switch` `child` is, so updates in different arms can be told
@@ -468,37 +217,11 @@ fn arm_index(parent: Node, child: Node, index: usize) -> Option<usize> {
     }
 }
 
-/// Records an accumulator update, folding in the identifiers and spans of every
-/// enclosing guard.
-fn commit_update(
-    scan: &mut BodyScan,
-    guards: &[Guard],
-    node: Node,
-    name: String,
-    mut deps: BTreeSet<String>,
-    counter: bool,
-) {
-    for g in guards {
-        deps.extend(g.idents.iter().cloned());
-        scan.accounted.extend(g.spans.iter().copied());
-    }
-    scan.accounted.push((node.start_byte(), node.end_byte()));
-    let branches = guards.iter().filter_map(|g| g.branch).collect();
-    scan.updates.push(Update {
-        name,
-        deps,
-        branches,
-        counter,
-    });
-}
-
-const TUPLE_PREFIX: &str = "#tuple@";
-
 fn record_local(node: Node, src: &[u8], scan: &mut BodyScan) {
     let (bound, defs) = match GoKind::of(node) {
         GoKind::ShortVarDeclaration => (
             node.child_by_field_name("left")
-                .map(|n| identifier_set(n, src))
+                .map(|n| identifier_set(&GoSplitLoop, n, src))
                 .unwrap_or_default(),
             node.child_by_field_name("right"),
         ),
@@ -507,23 +230,15 @@ fn record_local(node: Node, src: &[u8], scan: &mut BodyScan) {
             let mut cursor = node.walk();
             let bound = node
                 .children_by_field_name("name", &mut cursor)
-                .flat_map(|n| identifier_set(n, src))
+                .flat_map(|n| identifier_set(&GoSplitLoop, n, src))
                 .collect();
             (bound, node.child_by_field_name("value"))
         }
     };
-    let mut def_idents = defs.map(|d| identifier_set(d, src)).unwrap_or_default();
-    if bound.len() > 1 {
-        // `a, b := f()`: one call feeds both, so they are projections of one value.
-        def_idents.insert(format!("{TUPLE_PREFIX}{}", node.start_byte()));
-    }
-    for name in bound {
-        scan.locals
-            .entry(name)
-            .or_default()
-            .extend(def_idents.iter().cloned());
-    }
-    scan.accounted.push((node.start_byte(), node.end_byte()));
+    let def_idents = defs
+        .map(|d| identifier_set(&GoSplitLoop, d, src))
+        .unwrap_or_default();
+    core::record_local_binding(scan, node, bound, def_idents);
 }
 
 fn record_assignment(node: Node, src: &[u8], guards: &[Guard], scan: &mut BodyScan) {
@@ -547,7 +262,7 @@ fn record_assignment(node: Node, src: &[u8], guards: &[Guard], scan: &mut BodySc
     let Some((name, mut deps)) = accumulator_target(lhs, src) else {
         return;
     };
-    let rhs_idents = identifier_set(rhs, src);
+    let rhs_idents = identifier_set(&GoSplitLoop, rhs, src);
     if is_plain && GoKind::of(lhs) == GoKind::Identifier {
         if is_self_append(rhs, &name, src) {
             deps.extend(rhs_idents);
@@ -583,7 +298,9 @@ fn accumulator_target(target: Node, src: &[u8]) -> Option<(String, BTreeSet<Stri
                 return None;
             }
             let index = target.child_by_field_name("index");
-            let deps = index.map(|i| identifier_set(i, src)).unwrap_or_default();
+            let deps = index
+                .map(|i| identifier_set(&GoSplitLoop, i, src))
+                .unwrap_or_default();
             Some((operand.utf8_text(src).unwrap_or("").to_string(), deps))
         }
         _ => None,
@@ -627,6 +344,7 @@ mod tests {
     fn assert_flagged_at(f: &[Finding], line: usize, names: &str) {
         assert_eq!(f.len(), 1, "got: {f:?}");
         assert_eq!(f[0].line, line, "got: {f:?}");
+        assert!(f[0].message.starts_with("[split-loop-go] "), "got: {f:?}");
         assert!(f[0].message.contains(&format!("({names})")), "got: {f:?}");
     }
 
@@ -828,6 +546,32 @@ mod tests {
     }
 
     #[test]
+    fn flags_independent_accumulators_beside_unlinked_locals() {
+        // A local named like an accumulator is never one; only `a`, `b` are reported.
+        let f = findings(
+            "var a, b int\nfor range items {\n\tx := 0\n\tx += x1()\n\ta += x()\n\tb += y()\n}",
+        );
+        assert_flagged(&f, 2, "a, b");
+        let only_local =
+            findings("var a int\nfor range items {\n\tx := 0\n\tx += x1()\n\ta += x()\n}");
+        assert!(only_local.is_empty(), "got: {only_local:?}");
+    }
+
+    #[test]
+    fn a_blank_identifier_does_not_link_accumulators() {
+        let f = findings("var a, b int\nfor _, v := range items {\n\ta += x(_)\n\tb += y(_)\n}");
+        assert_flagged(&f, 2, "a, b");
+    }
+
+    #[test]
+    fn a_guard_that_reads_its_own_accumulator_keeps_it_accounted() {
+        let f = findings(
+            "var a, b int\nfor range items {\n\tif a > 0 {\n\t\ta += x()\n\t}\n\tb += y()\n}",
+        );
+        assert_flagged(&f, 2, "a, b");
+    }
+
+    #[test]
     fn does_not_flag_per_iteration_locals() {
         let f = findings(
             "for _, v := range items {\n\tx := 0\n\ty := 0\n\tx += v\n\ty += v\n\t_ = x + y\n}",
@@ -916,5 +660,11 @@ mod tests {
         assert!(big.is_empty(), "got: {big:?}");
         let small = findings("var a, b int\nfor range items {\n\ta += x()\n\tb += y()\n}");
         assert_flagged(&small, 2, "a, b");
+    }
+
+    #[test]
+    fn accumulators_fed_by_different_item_parts_stay_separate() {
+        let f = findings("var a, b int\nfor k, v := range m {\n\ta += k\n\tb += v\n}");
+        assert_flagged(&f, 2, "a, b");
     }
 }

@@ -1,10 +1,11 @@
 use std::path::Path;
 
-use anyhow::{Context, Result};
-use tree_sitter::Node;
+use anyhow::Result;
+use tree_sitter::{Node, Tree};
 
 use crate::checker::{CheckContext, Checker, Finding, Language};
 use crate::checkers::file_size::is_generated;
+use crate::error_idiom::{self, ErrorIdiom, Site};
 use crate::node_kind::GoKind;
 use crate::tree_walk::ancestor_where;
 
@@ -38,31 +39,37 @@ impl Checker for ErrorContextChecker {
         &["**/*.go"]
     }
 
-    fn check(&self, _file: &Path, ctx: &CheckContext) -> Result<Vec<Finding>> {
+    fn check(&self, file: &Path, ctx: &CheckContext) -> Result<Vec<Finding>> {
         // Generated files always emit whatever wrapping shape their template
         // hard-codes — boilerplate, not a chosen convention — and nobody hand-edits
         // generated code to "fix" its wrapping style anyway.
         if is_generated(ctx.source) {
             return Ok(Vec::new());
         }
+        error_idiom::scan(self, file, ctx)
+    }
+}
 
-        let tree = ctx
-            .tree
-            .context("go-error-context checker requires a parsed tree")?;
-        let src = ctx.source.as_bytes();
+impl ErrorIdiom for ErrorContextChecker {
+    fn name(&self) -> &'static str {
+        "go-error-context"
+    }
+
+    fn recognize(&self, _file: &Path, tree: &Tree, source: &str) -> Vec<Site> {
+        let src = source.as_bytes();
         let root = tree.root_node();
 
         let wrap_count = count_wrapping_occurrences(root, src);
         if wrap_count == 0 {
-            return Ok(Vec::new());
+            return Vec::new();
         }
 
-        let mut findings = Vec::new();
-        collect_bare_passthroughs(root, src, &mut findings);
-        if !wrapping_convention_established(wrap_count, findings.len()) {
-            return Ok(Vec::new());
+        let mut sites = Vec::new();
+        collect_bare_passthroughs(root, src, &mut sites);
+        if !wrapping_convention_established(wrap_count, sites.len()) {
+            return Vec::new();
         }
-        Ok(findings)
+        sites
     }
 }
 
@@ -110,21 +117,20 @@ fn wrapping_convention_established(wrap_count: usize, bare_count: usize) -> bool
     wrap_count >= 2 || bare_count <= wrap_count
 }
 
-fn collect_bare_passthroughs(node: Node, src: &[u8], findings: &mut Vec<Finding>) {
+fn collect_bare_passthroughs(node: Node, src: &[u8], sites: &mut Vec<Site>) {
     if GoKind::of(node) == GoKind::IfStatement
         && let Some(err_name) = bare_err_passthrough_name(node, src)
         && !wrapped_earlier_in_enclosing_function(node, err_name, src)
     {
-        findings.push(Finding {
-            line: node.start_position().row + 1,
-            message: "returns the error unwrapped despite this file's fmt.Errorf(\"%w\", ...) \
-                      convention — consider wrapping with context here too"
-                .to_string(),
-        });
+        sites.push(Site::at(
+            node,
+            "returns the error unwrapped despite this file's fmt.Errorf(\"%w\", ...) \
+             convention — consider wrapping with context here too",
+        ));
     }
     let mut cursor = node.walk();
     for child in node.children(&mut cursor) {
-        collect_bare_passthroughs(child, src, findings);
+        collect_bare_passthroughs(child, src, sites);
     }
 }
 

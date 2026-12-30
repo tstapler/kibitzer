@@ -22,6 +22,7 @@ use crate::architecture_checks::{ArchFinding, ArchModelChecker, methods_by_type}
 use crate::checker::{GrammarCache, Language};
 use crate::checkers::complexity::{SubtestHandling, cyclomatic_complexity};
 use crate::config::ArchitectureConfig;
+use crate::local_types::{GO, LocalTypes};
 use crate::node_kind::GoKind;
 
 /// PMD's default God Class thresholds (PMD's `GodClassRule`: `WMC > 47`, `ATFD > 5`,
@@ -203,7 +204,7 @@ fn total_wmc(
         .filter_map(|id| symbols_by_id.get(id).copied())
         .filter_map(|sym| {
             let (source, tree) = files.get(&sym.file)?;
-            let node = find_method_node(tree.root_node(), sym.line, &sym.name, source)?;
+            let node = GO.find_method_node(tree.root_node(), sym.line, &sym.name, source)?;
             Some(cyclomatic_complexity(
                 node,
                 source.as_bytes(),
@@ -211,34 +212,6 @@ fn total_wmc(
             ))
         })
         .sum()
-}
-
-/// Finds the `method_declaration` or `function_declaration` node whose declared name and
-/// 1-indexed start line match `line`/`name` — `SymbolNode` records a declaration site,
-/// not a `Node` handle (it outlives the `Tree` it came from), so re-locating it after a
-/// fresh parse is the only way back to real AST structure for per-symbol analysis.
-/// Matches both kinds since callers need both: `god_class.rs`'s own WMC/ATFD only ever
-/// look up `Method` symbols, but `isp_fat_interface.rs` looks up interface *consumers*,
-/// which are just as often free functions (`func UseThing(t Thing)`) as methods.
-pub(crate) fn find_method_node<'a>(
-    node: Node<'a>,
-    line: usize,
-    name: &str,
-    source: &str,
-) -> Option<Node<'a>> {
-    if matches!(
-        GoKind::of(node),
-        GoKind::MethodDeclaration | GoKind::FunctionDeclaration
-    ) && node.start_position().row + 1 == line
-        && node
-            .child_by_field_name("name")
-            .is_some_and(|n| node_text(n, source) == name)
-    {
-        return Some(node);
-    }
-    let mut cursor = node.walk();
-    node.children(&mut cursor)
-        .find_map(|child| find_method_node(child, line, name, source))
 }
 
 pub(crate) fn node_text<'a>(node: Node, source: &'a str) -> &'a str {
@@ -283,7 +256,7 @@ fn tight_class_cohesion(ids: &[&str], model: &ArchModel) -> f64 {
 /// bodies, through a syntactically-typed local that isn't this type's own receiver — see
 /// [`GodClassChecker`]'s doc comment for what "syntactically-typed" and "foreign" mean
 /// here (no real type inference). A qualified (`pkg.Foo`) local resolves to its real
-/// cross-package target via `model.file_import_aliases` (per `resolve_qualified_type`)
+/// cross-package target via `model.file_import_aliases` (per `LocalTypes::resolve_qualified_type`)
 /// when that file's imports resolved one; otherwise it's dropped, same as before
 /// cross-package resolution existed — never counted under its raw, ambiguous
 /// `"alias.Foo"` text.
@@ -302,115 +275,13 @@ fn distinct_foreign_field_accesses(
         let Some((source, tree)) = files.get(&sym.file) else {
             continue;
         };
-        let Some(node) = find_method_node(tree.root_node(), sym.line, &sym.name, source) else {
+        let Some(node) = GO.find_method_node(tree.root_node(), sym.line, &sym.name, source) else {
             continue;
         };
         let file_aliases = model.file_import_aliases.get(&sym.file);
-        collect_foreign_field_accesses(node, source, own_type, file_aliases, &mut seen);
+        collect_foreign_field_accesses(&GO, node, source, own_type, file_aliases, &mut seen);
     }
     seen.len()
-}
-
-/// One syntactically-typed local's type name, as introduced by a parameter, a `var
-/// x T`, or a `x := T{}`-shaped composite literal — see `simple_type_name` for which
-/// type-expression shapes are recognized.
-pub(crate) fn collect_typed_locals(method: Node, source: &str, out: &mut HashMap<String, String>) {
-    // The method's own (non-receiver) parameters.
-    if let Some(params) = method.child_by_field_name("parameters") {
-        let mut cursor = params.walk();
-        for decl in params
-            .children(&mut cursor)
-            .filter(|c| GoKind::of(*c) == GoKind::ParameterDeclaration)
-        {
-            let Some(ty) = decl
-                .child_by_field_name("type")
-                .and_then(|t| simple_type_name(t, source))
-            else {
-                continue;
-            };
-            let mut nc = decl.walk();
-            for name_node in decl.children_by_field_name("name", &mut nc) {
-                out.insert(node_text(name_node, source).to_string(), ty.clone());
-            }
-        }
-    }
-    walk_typed_locals(method, source, out);
-}
-
-fn walk_typed_locals(node: Node, source: &str, out: &mut HashMap<String, String>) {
-    match GoKind::of(node) {
-        GoKind::VarSpec => {
-            if let Some(ty) = node
-                .child_by_field_name("type")
-                .and_then(|t| simple_type_name(t, source))
-            {
-                let mut nc = node.walk();
-                for name_node in node.children_by_field_name("name", &mut nc) {
-                    out.insert(node_text(name_node, source).to_string(), ty.clone());
-                }
-            }
-        }
-        GoKind::ShortVarDeclaration => {
-            if let (Some(left), Some(right)) = (
-                node.child_by_field_name("left"),
-                node.child_by_field_name("right"),
-            ) && GoKind::of(left) == GoKind::ExpressionList
-                && GoKind::of(right) == GoKind::ExpressionList
-                && left.named_child_count() == 1
-                && right.named_child_count() == 1
-                && let Some(name_node) = left.named_child(0)
-                && GoKind::of(name_node) == GoKind::Identifier
-                && let Some(value) = right.named_child(0)
-                && GoKind::of(value) == GoKind::CompositeLiteral
-                && let Some(ty) = value
-                    .child_by_field_name("type")
-                    .and_then(|t| simple_type_name(t, source))
-            {
-                out.insert(node_text(name_node, source).to_string(), ty);
-            }
-        }
-        _ => {}
-    }
-    let mut cursor = node.walk();
-    for child in node.children(&mut cursor) {
-        walk_typed_locals(child, source, out);
-    }
-}
-
-/// The type name for a type expression, or `None` when the shape isn't one this checker
-/// resolves without real type inference: `type_identifier` (`Foo`) and `pointer_type`
-/// wrapping one (`*Foo`) resolve to a bare, local-package name; `qualified_type`
-/// (`pkg.Foo`, a different package) resolves too, but to the raw `"pkg.Foo"` text
-/// verbatim rather than a bare name — callers that need the real target package
-/// (`resolve_qualified_type`) split on the first `.`, which is safe because a Go type
-/// identifier can never itself contain one. A local whose type comes from anything else
-/// (a function's return value, an interface's dynamic type, a generic instantiation)
-/// still resolves to `None` — that ceiling is unaffected by cross-package resolution.
-pub(crate) fn simple_type_name(ty: Node, source: &str) -> Option<String> {
-    match GoKind::of(ty) {
-        GoKind::TypeIdentifier => Some(node_text(ty, source).to_string()),
-        GoKind::PointerType => ty.named_child(0).and_then(|c| simple_type_name(c, source)),
-        GoKind::QualifiedType => Some(node_text(ty, source).to_string()),
-        _ => None,
-    }
-}
-
-/// Resolves a `simple_type_name` result to `"{target_package}::{bare_name}"` when it's a
-/// `pkg.Foo`-qualified name whose `pkg` alias resolves in `file_aliases` (that file's
-/// `ArchModel::file_import_aliases` entry) — `None` for a same-package bare name (no `.`)
-/// or a qualified name whose alias didn't resolve (an external/stdlib import, or a `.`
-/// that isn't actually a package qualifier — Go's grammar guarantees it is, for a real
-/// `qualified_type` node, so this is defensive rather than expected). Split rather than
-/// resolved eagerly in `simple_type_name` itself, since only some callers (ATFD, ISP
-/// consumer detection) need the target package — same-type-name comparisons (`local_type
-/// != own_type`) work fine on the raw text either way.
-pub(crate) fn resolve_qualified_type(
-    type_name: &str,
-    file_aliases: Option<&HashMap<String, String>>,
-) -> Option<String> {
-    let (alias, name) = type_name.split_once('.')?;
-    let target_package = file_aliases?.get(alias)?;
-    Some(format!("{target_package}::{name}"))
 }
 
 /// `local_type`'s foreign-type identity for ATFD purposes, or `None` when it isn't
@@ -419,12 +290,13 @@ pub(crate) fn resolve_qualified_type(
 /// its own doc comment for why an unresolved qualified name — an external/stdlib import —
 /// is dropped rather than kept under its raw, ambiguous text).
 fn foreign_type_of(
+    lt: &dyn LocalTypes,
     local_type: &str,
     own_type: &str,
     file_aliases: Option<&HashMap<String, String>>,
 ) -> Option<String> {
     if local_type.contains('.') {
-        resolve_qualified_type(local_type, file_aliases)
+        lt.resolve_qualified_type(local_type, file_aliases)
     } else if local_type != own_type {
         Some(local_type.to_string())
     } else {
@@ -436,12 +308,14 @@ fn foreign_type_of(
 /// rather than passed as separate parameters once cross-package resolution added a
 /// fourth thing every recursive call needs to carry unchanged.
 struct ForeignAccessCtx<'a> {
+    lt: &'a dyn LocalTypes,
     own_type: &'a str,
     typed_locals: &'a HashMap<String, String>,
     file_aliases: Option<&'a HashMap<String, String>>,
 }
 
 pub(crate) fn collect_foreign_field_accesses(
+    lt: &dyn LocalTypes,
     method: Node,
     source: &str,
     own_type: &str,
@@ -449,11 +323,12 @@ pub(crate) fn collect_foreign_field_accesses(
     out: &mut HashSet<(String, String)>,
 ) {
     let mut typed_locals = HashMap::new();
-    collect_typed_locals(method, source, &mut typed_locals);
+    lt.collect_typed_locals(method, source, &mut typed_locals);
     if typed_locals.is_empty() {
         return;
     }
     let ctx = ForeignAccessCtx {
+        lt,
         own_type,
         typed_locals: &typed_locals,
         file_aliases,
@@ -472,7 +347,8 @@ fn walk_selectors_on_typed_locals(
         && let Some(operand) = node.child_by_field_name("operand")
         && GoKind::of(operand) == GoKind::Identifier
         && let Some(local_type) = ctx.typed_locals.get(node_text(operand, source))
-        && let Some(foreign_type) = foreign_type_of(local_type, ctx.own_type, ctx.file_aliases)
+        && let Some(foreign_type) =
+            foreign_type_of(ctx.lt, local_type, ctx.own_type, ctx.file_aliases)
         && let Some(field) = node.child_by_field_name("field")
     {
         out.insert((foreign_type, node_text(field, source).to_string()));
@@ -575,7 +451,8 @@ mod tests {
 
         let (short_source, short_tree) = files.get(&short).expect("short.go parses");
         assert_eq!(short_source, "package pkg\n\nfunc Short() {}\n");
-        let node = find_method_node(short_tree.root_node(), 3, "Short", short_source)
+        let node = GO
+            .find_method_node(short_tree.root_node(), 3, "Short", short_source)
             .expect("Short is found in short.go's own (correctly re-parsed) tree");
         // The real assertion is that this matched a node inside `short_source`'s own
         // byte range, not a leftover node from the (much longer) cached `long.go` tree —

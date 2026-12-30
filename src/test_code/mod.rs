@@ -11,6 +11,8 @@ mod python;
 mod rust;
 mod ts;
 
+pub(crate) use ts::test_call as ts_test_call;
+
 use std::collections::BTreeSet;
 use std::path::Path;
 

@@ -4,13 +4,14 @@
 
 use std::path::Path;
 
-use anyhow::{Context, Result};
-use tree_sitter::Node;
+use anyhow::Result;
+use tree_sitter::{Node, Tree};
 
 use super::rust_common::{
     SNIPPET_MAX, callee_last_segment, in_test_code, is_test_path, one_line, text,
 };
 use crate::checker::{CheckContext, Checker, Finding, Language};
+use crate::error_idiom::{self, ErrorIdiom, Site};
 use crate::tree_walk::walk_preorder;
 
 const NAME: &str = "rust-ignored-error";
@@ -83,27 +84,31 @@ impl Checker for RustIgnoredErrorChecker {
         if is_test_path(file) {
             return Ok(Vec::new());
         }
-        let tree = ctx
-            .tree
-            .context("rust-ignored-error requires a parsed tree")?;
-        let mut findings = Vec::new();
+        error_idiom::scan(self, file, ctx)
+    }
+}
+
+impl ErrorIdiom for RustIgnoredErrorChecker {
+    fn name(&self) -> &'static str {
+        NAME
+    }
+
+    fn recognize(&self, _file: &Path, tree: &Tree, source: &str) -> Vec<Site> {
+        let mut sites = Vec::new();
         walk_preorder(tree.root_node(), &mut |node| {
             let finding = match node.kind() {
-                "let_declaration" => ignored_let(node, ctx.source),
-                "call_expression" => bare_unwrap(node, ctx.source),
+                "let_declaration" => ignored_let(node, source),
+                "call_expression" => bare_unwrap(node, source),
                 _ => None,
             };
             if let Some(message) = finding
-                && !in_test_code(node, ctx.source)
+                && !in_test_code(node, source)
             {
-                findings.push(Finding {
-                    line: node.start_position().row + 1,
-                    message,
-                });
+                sites.push(Site::at(node, message));
             }
             true
         });
-        Ok(findings)
+        sites
     }
 }
 
@@ -207,6 +212,50 @@ mod tests {
 
     fn run(src: &str) -> Vec<Finding> {
         crate::test_support::check_rust_source(&RustIgnoredErrorChecker, src).unwrap()
+    }
+
+    #[test]
+    fn findings_have_exact_lines_messages_and_source_order() {
+        let f = run(
+            "fn f(w: W, o: Option<u8>) {\n    let _ =\n        w.flush();\n    o.unwrap();\n}\n",
+        );
+        assert_eq!(
+            f,
+            vec![
+                Finding {
+                    line: 2,
+                    message: "`let _ = w.flush()` discards a possible error \u{2014} handle it, log it, or comment why it is safe to ignore".into()
+                },
+                Finding {
+                    line: 4,
+                    message: "bare `.unwrap()` panics on error \u{2014} propagate with `?`, or use `.expect(\"why this cannot fail\")`".into()
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn test_paths_are_skipped_even_without_a_tree() {
+        let ctx = CheckContext {
+            source: "fn f() { let _ = g(); }",
+            tree: None,
+        };
+        let out = RustIgnoredErrorChecker.check(Path::new("tests/x.rs"), &ctx);
+        assert!(out.unwrap().is_empty());
+        let err = RustIgnoredErrorChecker
+            .check(Path::new("src/x.rs"), &ctx)
+            .unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "rust-ignored-error checker requires a parsed tree"
+        );
+    }
+
+    #[test]
+    fn bare_unwrap_in_a_multiline_chain_is_anchored_at_the_call_start() {
+        let f = run("fn f(w: W) {\n    w\n        .flush()\n        .unwrap();\n}\n");
+        assert_eq!(f.len(), 1);
+        assert_eq!(f[0].line, 2);
     }
 
     #[test]

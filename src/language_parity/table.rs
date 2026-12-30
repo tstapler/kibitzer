@@ -11,6 +11,14 @@ const fn reg(names: &'static [&'static str]) -> LangParity {
     }
 }
 
+/// A cell added by a project PR: `validate_fixtures` requires a `LANG_FIXTURES` entry for it.
+const fn reg_new(names: &'static [&'static str]) -> LangParity {
+    LangParity::Supported {
+        via: Reach::Registered(names),
+        new_cell: true,
+    }
+}
+
 const fn model(names: &'static [&'static str], needs: &'static [Cap]) -> LangParity {
     LangParity::Supported {
         via: Reach::Model { names, needs },
@@ -22,6 +30,14 @@ const fn same(key: &'static str) -> LangParity {
     LangParity::Supported {
         via: Reach::SameAs(key),
         new_cell: false,
+    }
+}
+
+/// A cell served by another row's names that a project PR adds: needs a `LANG_FIXTURES` entry.
+const fn same_new(key: &'static str) -> LangParity {
+    LangParity::Supported {
+        via: Reach::SameAs(key),
+        new_cell: true,
     }
 }
 
@@ -71,7 +87,17 @@ const COLLAPSE: &[Cap] = &[Cap::TypeRelations, Cap::ExportedMethods];
 const MIDDLE_MAN: &[Cap] = &[Cap::CallGraph];
 
 /// TypeScript cells whose registered names cover `.ts` but not `.tsx` (no `-tsx` name exists yet).
-pub static TSX_GAPS: &[&str] = &["sentinel-return"];
+pub static TSX_GAPS: &[&str] = &[
+    "sentinel-return",
+    "test-no-assertion",
+    "ignored-error",
+    "error-context",
+    "lost-exception-cause",
+    "file-complexity",
+    "primitive-obsession",
+    "bulk-fetch-linear-scan",
+    "split-loop",
+];
 
 /// One row per check family of the gap table, in plan order.
 pub static LANGUAGE_PARITY: &[FamilyRow] = &[
@@ -88,7 +114,14 @@ pub static LANGUAGE_PARITY: &[FamilyRow] = &[
     ),
     row(
         "syntax-rules-conditional",
-        [same("syntax-rules"), G, G, G, G, G],
+        [
+            same("syntax-rules"),
+            same_new("syntax-rules"),
+            same_new("syntax-rules"),
+            same_new("syntax-rules"),
+            same_new("syntax-rules"),
+            same_new("syntax-rules"),
+        ],
     ),
     row(
         "comment-quality",
@@ -122,8 +155,8 @@ pub static LANGUAGE_PARITY: &[FamilyRow] = &[
             reg(&["api-compat-typescript", "api-compat-tsx"]),
             reg(&["api-compat-javascript"]),
             reg(&["api-compat-python"]),
-            G,
-            G,
+            reg_new(&["api-compat-java"]),
+            reg_new(&["api-compat-kotlin"]),
         ],
     ),
     row(
@@ -141,10 +174,10 @@ pub static LANGUAGE_PARITY: &[FamilyRow] = &[
         "test-no-assertion",
         [
             reg(&["test-no-assertion-go"]),
-            G,
-            G,
+            reg_new(&["test-no-assertion-typescript"]),
+            reg_new(&["test-no-assertion-javascript"]),
             reg(&["test-no-assertion-python"]),
-            G,
+            reg_new(&["test-no-assertion-java"]),
             reg(&["test-no-assertion-kotlin"]),
         ],
     ),
@@ -152,33 +185,33 @@ pub static LANGUAGE_PARITY: &[FamilyRow] = &[
         "ignored-error",
         [
             reg(&["go-ignored-error"]),
-            G,
-            G,
-            G,
+            reg_new(&["typescript-ignored-error"]),
+            reg_new(&["javascript-ignored-error"]),
+            reg_new(&["python-ignored-error"]),
             reg(&["java-ignored-error"]),
-            G,
+            reg_new(&["kotlin-ignored-error"]),
         ],
     ),
     row(
         "error-context",
         [
             reg(&["go-error-context"]),
-            G,
-            G,
-            G,
+            reg_new(&["typescript-error-context"]),
+            reg_new(&["javascript-error-context"]),
+            reg_new(&["python-error-context"]),
             reg(&["java-error-context"]),
-            G,
+            reg_new(&["kotlin-error-context"]),
         ],
     ),
     row(
         "lost-exception-cause",
         [
             na(NO_CAUSE_CHAIN),
-            G,
-            G,
-            G,
+            reg_new(&["typescript-lost-exception-cause"]),
+            reg_new(&["javascript-lost-exception-cause"]),
+            reg_new(&["python-lost-exception-cause"]),
             reg(&["java-lost-exception-cause"]),
-            G,
+            reg_new(&["kotlin-lost-exception-cause"]),
         ],
     ),
     row(
@@ -194,22 +227,36 @@ pub static LANGUAGE_PARITY: &[FamilyRow] = &[
     ),
     row(
         "file-complexity",
-        [reg(&["file-complexity"]), G, G, G, G, G],
+        [
+            reg(&["file-complexity"]),
+            reg_new(&["file-complexity-typescript"]),
+            reg_new(&["file-complexity-javascript"]),
+            reg_new(&["file-complexity-python"]),
+            reg_new(&["file-complexity-java"]),
+            reg_new(&["file-complexity-kotlin"]),
+        ],
     ),
     row(
         "primitive-obsession",
         [
             reg(&["primitive-obsession"]),
-            G,
+            reg_new(&["primitive-obsession-typescript"]),
             na(NO_TYPES),
             gate("T4.1b"),
-            G,
-            G,
+            reg_new(&["primitive-obsession-java"]),
+            reg_new(&["primitive-obsession-kotlin"]),
         ],
     ),
     row(
         "bulk-fetch-linear-scan",
-        [reg(&["go-bulk-fetch-linear-scan"]), G, G, G, G, G],
+        [
+            reg(&["go-bulk-fetch-linear-scan"]),
+            reg_new(&["bulk-fetch-linear-scan-typescript"]),
+            reg_new(&["bulk-fetch-linear-scan-javascript"]),
+            reg_new(&["bulk-fetch-linear-scan-python"]),
+            reg_new(&["bulk-fetch-linear-scan-java"]),
+            reg_new(&["bulk-fetch-linear-scan-kotlin"]),
+        ],
     ),
     row(
         "table-driven-test",
@@ -222,7 +269,17 @@ pub static LANGUAGE_PARITY: &[FamilyRow] = &[
             gate("T4.1c"),
         ],
     ),
-    row("split-loop", [reg(&["split-loop-go"]), G, G, G, G, G]),
+    row(
+        "split-loop",
+        [
+            reg(&["split-loop-go"]),
+            reg_new(&["split-loop-typescript"]),
+            reg_new(&["split-loop-javascript"]),
+            reg_new(&["split-loop-python"]),
+            reg_new(&["split-loop-java"]),
+            reg_new(&["split-loop-kotlin"]),
+        ],
+    ),
     // `go-type-switch-density` is per-file, not a model check; `Reach` cannot mix kinds in one cell.
     row(
         "type-switch",
@@ -275,11 +332,11 @@ pub static LANGUAGE_PARITY: &[FamilyRow] = &[
         "package-size",
         [
             model(&["go-package-size"], &[Cap::ImportGraph]),
-            G,
-            G,
-            G,
-            G,
-            G,
+            model(&["package-size-typescript"], &[Cap::ImportGraph]),
+            model(&["package-size-javascript"], &[Cap::ImportGraph]),
+            model(&["package-size-python"], &[Cap::ImportGraph]),
+            model(&["package-size-java"], &[Cap::ImportGraph]),
+            model(&["package-size-kotlin"], &[Cap::ImportGraph]),
         ],
     ),
     row(

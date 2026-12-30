@@ -52,7 +52,12 @@ fn read_tree(dir: &Path, base: &Path, out: &mut Files) {
 fn fixture(engine: &str, column: Column) -> Option<Files> {
     let lang = lang_dir(column);
     match engine {
-        "package-size" => Some(oversized_package(lang)),
+        "package-size"
+        | "package-size-typescript"
+        | "package-size-javascript"
+        | "package-size-python"
+        | "package-size-java"
+        | "package-size-kotlin" => Some(oversized_package(lang)),
         "coupling" => Some(coupling_files(lang)),
         _ => {
             let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -74,12 +79,22 @@ fn oversized_package(lang: &str) -> Files {
         format!("a.{lang}"),
         format!(
             "{}{}",
-            if lang == "go" { "package main\n" } else { "" },
+            match lang {
+                "go" => "package main\n",
+                "java" => "package big;\n",
+                "kt" => "package big\n",
+                _ => "",
+            },
             comment.repeat(OVERSIZED_LINES)
         ),
     )];
     if lang == "go" {
         files.push(("go.mod".into(), "module example.com/x\n\ngo 1.21\n".into()));
+    }
+    // Python's package key exists only for a directory holding `__init__.py`.
+    if lang == "py" {
+        files[0].0 = "big/a.py".into();
+        files.push(("big/__init__.py".into(), String::new()));
     }
     files
 }
@@ -143,7 +158,10 @@ fn importer_file(lang: &str, i: usize) -> (String, String) {
 
 /// Findings of `engine` over `files`, through the dispatch `kibitzer check architecture` uses
 /// (per-file `go-type-switch-density` has no architecture entry point, so it runs as a hook would).
-fn finding_count(engine: &str, files: &Files) -> usize {
+/// Findings left after the default catalog's exclusions (`!glob`) for `engine`, so a deliberately
+/// excluded language (Python for the hierarchy checks, T3.4a) counts as silent. Positive globs
+/// are ignored: `god-class`'s `**/*.rs` would otherwise silence its Go cell.
+fn finding_count(engine: &str, files: &Files, defaults: &[Check]) -> usize {
     let refs: Vec<(&str, &str)> = files
         .iter()
         .map(|(p, t)| (p.as_str(), t.as_str()))
@@ -156,9 +174,24 @@ fn finding_count(engine: &str, files: &Files) -> usize {
         .expect("config parses")
         .map(|(c, _)| c.architecture)
         .unwrap_or_default();
+    let scope: Vec<String> = defaults
+        .iter()
+        .find(|c| c.architecture_checker.as_deref() == Some(engine))
+        .map_or(&[][..], |c| &c.scope[..])
+        .iter()
+        .filter(|g| g.starts_with('!'))
+        .cloned()
+        .collect();
     repo.run_registry_entry(engine, &config)
         .expect("checker runs")
-        .len()
+        .iter()
+        .filter(|f| {
+            f.file.as_ref().is_none_or(|p| {
+                let rel = p.strip_prefix(repo.root()).unwrap_or(p);
+                crate::glob::matches_scope(&rel.to_string_lossy(), &scope)
+            })
+        })
+        .count()
 }
 
 fn model_names(row: &FamilyRow) -> BTreeSet<&'static str> {
@@ -192,7 +225,7 @@ fn check_supported(key: &str, column: Column, names: &[&str], defaults: &[Check]
         let at = format!("`{key}` / {} / `{name}`", column.label());
         match fixture(engine(name, defaults), column) {
             None => errors.push(format!("{at}: Supported cell has no fixture")),
-            Some(files) if finding_count(engine(name, defaults), &files) == 0 => {
+            Some(files) if finding_count(engine(name, defaults), &files, defaults) == 0 => {
                 errors.push(format!("{at}: Supported cell, fixture is silent"));
             }
             Some(_) => {}
@@ -208,7 +241,7 @@ fn check_gap(row: &FamilyRow, column: Column, defaults: &[Check]) -> Vec<String>
         let Some(files) = fixture(engine(name, defaults), column) else {
             continue;
         };
-        if finding_count(engine(name, defaults), &files) > 0 {
+        if finding_count(engine(name, defaults), &files, defaults) > 0 {
             errors.push(format!(
                 "`{}` / {} / `{name}`: fixture fires but the cell is not Supported",
                 row.key,
@@ -250,7 +283,7 @@ fn model_cells_should_FireExactlyWhereSupported_When_FixturesRunThroughArchitect
 
 /// `Supported` cells of the model-check rows (24 to 43), the structural row (44) and the row-20
 /// Go type-switch cell.
-const MODEL_CELLS: usize = 43;
+const MODEL_CELLS: usize = 48;
 
 #[test]
 fn model_cells_should_Fail_When_TableClaimsACellThatNeverFires() {

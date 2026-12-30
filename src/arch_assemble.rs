@@ -176,23 +176,24 @@ pub(crate) fn assemble(
     } else {
         std::mem::take(&mut acc.raw_call_sites)
     };
-    let mut call_edges = resolve_call_edges(&acc.packages, raw_calls);
-    if let Some(overlay) = params.overlay {
-        overlay_apply = apply_overlay(overlay, &acc, &mut call_edges);
-    }
-    let field_accesses =
-        resolve_field_access_edges(&acc.struct_fields, &acc.raw_field_access_sites);
     let file_import_aliases = resolve_file_import_aliases(
         &acc.packages,
         &acc.package_short_names,
         std::mem::take(&mut acc.raw_file_imports),
     );
-    // Go qualified-embed resolution (`resolve_one_type_edge`) needs `file_import_aliases`.
+    // Go qualified-embed resolution (`resolve_one_type_edge`) needs `file_import_aliases`;
+    // Python call resolution walks the resolved base chains, so both precede the call edges.
     let type_edges = resolve_type_edges(
         &acc.packages,
         &file_import_aliases,
         std::mem::take(&mut acc.raw_type_relation_sites),
     );
+    let mut call_edges = resolve_call_edges(&acc.packages, &type_edges, raw_calls);
+    if let Some(overlay) = params.overlay {
+        overlay_apply = apply_overlay(overlay, &acc, &mut call_edges);
+    }
+    let field_accesses =
+        resolve_field_access_edges(&acc.struct_fields, &acc.raw_field_access_sites);
     let struct_field_names = struct_field_names(&acc.struct_fields);
     let promoted_field_accesses = resolve_promoted_field_accesses(
         &struct_field_names,

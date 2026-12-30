@@ -4,6 +4,11 @@ use anyhow::{Context, Result};
 use tree_sitter::Node;
 
 use crate::checker::{CheckContext, Checker, Finding, Language};
+use crate::checkers::complexity_spec::{
+    ComplexitySpec, JAVA_SPEC, JAVASCRIPT_SPEC, KOTLIN_SPEC, PYTHON_SPEC, RUST_SPEC,
+    TYPESCRIPT_SPEC, go_spec,
+};
+use crate::language_profile::LanguageProfile;
 use crate::node_kind::{GoKind, RustKind};
 
 /// A function/method whose cyclomatic complexity exceeds this counts toward
@@ -117,6 +122,118 @@ inventory::submit! {
     crate::checker::CheckerFactory(|| vec![Box::new(FileComplexityRustChecker)])
 }
 
+/// One non-Rust, non-Go language's `file-complexity-<lang>`: the same aggregate as
+/// [`FileComplexityChecker`] over the language's [`ComplexitySpec`]. Opt-in until its corpus run.
+struct FileComplexityLangChecker {
+    name: &'static str,
+    description: &'static str,
+    language: Language,
+    globs: &'static [&'static str],
+    spec: &'static ComplexitySpec,
+}
+
+impl Checker for FileComplexityLangChecker {
+    fn name(&self) -> &str {
+        self.name
+    }
+
+    fn description(&self) -> &str {
+        self.description
+    }
+
+    fn language(&self) -> Option<Language> {
+        Some(self.language)
+    }
+
+    fn file_globs(&self) -> &[&str] {
+        self.globs
+    }
+
+    fn check(&self, file: &Path, ctx: &CheckContext) -> Result<Vec<Finding>> {
+        // Same exclusion as the Go and Rust checkers: test suites are long and branchy by design.
+        if crate::checkers::file_size::is_generated(ctx.source)
+            || LanguageProfile::for_language(self.language).is_test_path(file)
+        {
+            return Ok(Vec::new());
+        }
+        let tree = ctx
+            .tree
+            .context("file-complexity checkers require a parsed tree")?;
+        if crate::checkers::split_loop::exceeds_depth(
+            tree.root_node(),
+            crate::checkers::split_loop::MAX_TREE_DEPTH,
+        ) {
+            return Ok(Vec::new());
+        }
+        let mut complex = Vec::new();
+        collect_spec_complex(tree.root_node(), self.spec, &mut complex);
+        if complex.len() < MIN_COMPLEX_FUNCTIONS {
+            return Ok(Vec::new());
+        }
+        Ok(aggregate_findings(&complex))
+    }
+}
+
+inventory::submit! {
+    crate::checker::CheckerFactory(|| {
+        const JS_GLOBS: &[&str] = &["**/*.js", "**/*.jsx", "**/*.mjs", "**/*.cjs"];
+        const KT_GLOBS: &[&str] = &["**/*.kt", "**/*.kts"];
+        let make = |name, description, language, globs, spec| -> Box<dyn Checker> {
+            Box::new(FileComplexityLangChecker { name, description, language, globs, spec })
+        };
+        vec![
+            make(
+                "file-complexity-typescript",
+                "flags a TypeScript file with several functions over a cyclomatic-complexity threshold",
+                Language::TypeScript,
+                &["**/*.ts"],
+                &TYPESCRIPT_SPEC,
+            ),
+            make(
+                "file-complexity-javascript",
+                "flags a JavaScript file with several functions over a cyclomatic-complexity threshold",
+                Language::JavaScript,
+                JS_GLOBS,
+                &JAVASCRIPT_SPEC,
+            ),
+            make(
+                "file-complexity-python",
+                "flags a Python file with several functions over a cyclomatic-complexity threshold",
+                Language::Python,
+                &["**/*.py"],
+                &PYTHON_SPEC,
+            ),
+            make(
+                "file-complexity-java",
+                "flags a Java file with several methods over a cyclomatic-complexity threshold",
+                Language::Java,
+                &["**/*.java"],
+                &JAVA_SPEC,
+            ),
+            make(
+                "file-complexity-kotlin",
+                "flags a Kotlin file with several functions over a cyclomatic-complexity threshold",
+                Language::Kotlin,
+                KT_GLOBS,
+                &KOTLIN_SPEC,
+            ),
+        ]
+    })
+}
+
+fn collect_spec_complex(node: Node, spec: &ComplexitySpec, out: &mut Vec<(usize, usize)>) {
+    if spec.is_function(node) {
+        let complexity = 1 + spec.decision_points(node, &|_| false);
+        if complexity > CYCLOMATIC_COMPLEXITY_THRESHOLD {
+            out.push((node.start_position().row + 1, complexity));
+        }
+    }
+    let mut cursor = node.walk();
+    for child in node.children(&mut cursor) {
+        collect_spec_complex(child, spec, out);
+    }
+}
+
 fn collect_rust_complex(node: Node, source: &str, out: &mut Vec<(usize, usize)>) {
     if matches!(
         RustKind::of(node),
@@ -139,28 +256,9 @@ fn collect_rust_complex(node: Node, source: &str, out: &mut Vec<(usize, usize)>)
 
 /// `if`/`if let`, `for`, `while`, `loop`, each `match` arm but the last (the catch-all), and each
 /// `&&`/`||`. Closures are summed into the enclosing function, as with Go's func literals.
+/// A nested `fn` is its own complexity root (`collect_rust_complex` reports it).
 fn rust_decision_points(node: Node) -> usize {
-    let mut count = match RustKind::of(node) {
-        RustKind::IfExpression
-        | RustKind::ForExpression
-        | RustKind::WhileExpression
-        | RustKind::LoopExpression => 1,
-        RustKind::MatchBlock => node
-            .named_children(&mut node.walk())
-            .filter(|c| RustKind::of(*c) == RustKind::MatchArm)
-            .count()
-            .saturating_sub(1),
-        RustKind::BinaryExpression => usize::from(is_short_circuit(node)),
-        _ => 0,
-    };
-    let mut cursor = node.walk();
-    for child in node.children(&mut cursor) {
-        // A nested `fn` is its own complexity root (`collect_rust_complex` reports it).
-        if RustKind::of(child) != RustKind::FunctionItem {
-            count += rust_decision_points(child);
-        }
-    }
-    count
+    RUST_SPEC.decision_points(node, &|_| false)
 }
 
 /// One finding per complex function, all sharing the same aggregate message — not a
@@ -225,21 +323,19 @@ pub(crate) fn total_rust_complexity(node: Node, source: &str, exclude_tests: boo
 /// functions), and always [`SubtestHandling::IncludeAll`] — hotspot ranking doesn't need
 /// `_test.go`'s subtest carve-out's extra precision.
 pub(crate) fn total_complexity(root: Node, source: &[u8]) -> usize {
-    let function_kinds = crate::checkers::rules::lang_config(Language::Go).function_kinds;
+    let spec = go_spec();
     let mut total = 0;
-    collect_total_complexity(root, function_kinds, source, &mut total);
+    collect_total_complexity(root, spec, source, &mut total);
     total
 }
 
-fn collect_total_complexity(node: Node, function_kinds: &[&str], source: &[u8], total: &mut usize) {
-    // SEAM(typed-node-kind-migration): `function_kinds` is `rules.rs::lang_config`'s
-    // seamed `&'static [&'static str]` field (ADR-001) — left raw, not a gap.
-    if function_kinds.contains(&node.kind()) {
+fn collect_total_complexity(node: Node, spec: &ComplexitySpec, source: &[u8], total: &mut usize) {
+    if spec.is_function(node) {
         *total += cyclomatic_complexity(node, source, SubtestHandling::IncludeAll);
     }
     let mut cursor = node.walk();
     for child in node.children(&mut cursor) {
-        collect_total_complexity(child, function_kinds, source, total);
+        collect_total_complexity(child, spec, source, total);
     }
 }
 
@@ -248,25 +344,20 @@ fn collect_total_complexity(node: Node, function_kinds: &[&str], source: &[u8], 
 /// `is_test_file` gates the `t.Run`/`b.Run`/`m.Run` subtest exclusion (see
 /// [`is_run_subtest_closure`]) to `_test.go` files only.
 fn complex_functions(root: Node, source: &[u8], is_test_file: bool) -> Vec<(usize, usize)> {
-    // Reuses `rules.rs`'s already-verified Go `function_kinds` table instead of an
-    // independently-declared literal of the same two strings, so the two can't
-    // silently drift apart if Go's grammar node names are ever revisited there.
-    let function_kinds = crate::checkers::rules::lang_config(Language::Go).function_kinds;
+    let spec = go_spec();
     let mut out = Vec::new();
-    collect_complex_functions(root, function_kinds, source, is_test_file, &mut out);
+    collect_complex_functions(root, spec, source, is_test_file, &mut out);
     out
 }
 
 fn collect_complex_functions(
     node: Node,
-    function_kinds: &[&str],
+    spec: &ComplexitySpec,
     source: &[u8],
     is_test_file: bool,
     out: &mut Vec<(usize, usize)>,
 ) {
-    // SEAM(typed-node-kind-migration): `function_kinds` is `rules.rs::lang_config`'s
-    // seamed `&'static [&'static str]` field (ADR-001) — left raw, not a gap.
-    if function_kinds.contains(&node.kind()) {
+    if spec.is_function(node) {
         let subtests = subtest_handling_for(is_test_file, node, source);
         let complexity = cyclomatic_complexity(node, source, subtests);
         if complexity > CYCLOMATIC_COMPLEXITY_THRESHOLD {
@@ -275,7 +366,7 @@ fn collect_complex_functions(
     }
     let mut cursor = node.walk();
     for child in node.children(&mut cursor) {
-        collect_complex_functions(child, function_kinds, source, is_test_file, out);
+        collect_complex_functions(child, spec, source, is_test_file, out);
     }
 }
 
@@ -330,26 +421,11 @@ pub(crate) fn cyclomatic_complexity(decl: Node, source: &[u8], subtests: Subtest
 }
 
 fn count_decision_points(node: Node, source: &[u8], subtests: SubtestHandling) -> usize {
-    if subtests == SubtestHandling::ExcludeRunSubtests
-        && GoKind::of(node) == GoKind::FuncLiteral
-        && is_run_subtest_closure(node, source)
-    {
-        return 0;
-    }
-    let mut count = match GoKind::of(node) {
-        GoKind::IfStatement
-        | GoKind::ForStatement
-        | GoKind::ExpressionCase
-        | GoKind::TypeCase
-        | GoKind::CommunicationCase => 1,
-        GoKind::BinaryExpression => usize::from(is_short_circuit(node)),
-        _ => 0,
-    };
-    let mut cursor = node.walk();
-    for child in node.children(&mut cursor) {
-        count += count_decision_points(child, source, subtests);
-    }
-    count
+    go_spec().decision_points(node, &|n| {
+        subtests == SubtestHandling::ExcludeRunSubtests
+            && GoKind::of(n) == GoKind::FuncLiteral
+            && is_run_subtest_closure(n, source)
+    })
 }
 
 /// Rust counterpart of [`cyclomatic_complexity`]: 1 plus [`rust_decision_points`]. The `?`
@@ -359,14 +435,6 @@ fn count_decision_points(node: Node, source: &[u8], subtests: SubtestHandling) -
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn rust_cyclomatic_complexity(decl: Node) -> usize {
     1 + rust_decision_points(decl)
-}
-
-fn is_short_circuit(binary_expression: Node) -> bool {
-    binary_expression
-        .child_by_field_name("operator")
-        // `&&`/`||` are anonymous tokens ("named": false in go.json) — no `GoKind`
-        // variant exists for them, so this stays a raw string comparison.
-        .is_some_and(|op| matches!(op.kind(), "&&" | "||"))
 }
 
 /// True if `func_literal` is passed as an argument to a call whose callee is a
@@ -398,3 +466,7 @@ fn is_run_subtest_closure(func_literal: Node, source: &[u8]) -> bool {
 #[cfg(test)]
 #[path = "complexity_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "complexity_langs_tests.rs"]
+mod lang_tests;

@@ -525,13 +525,13 @@ fn check_throw_statement(
         && !cause_recorded_before(caught, node, src)
     {
         let caught_name = caught.name;
-        findings.push(Finding {
-            line: node.start_position().row + 1,
-            message: format!(
+        findings.push(crate::error_idiom::finding_at(
+            node,
+            format!(
                 "throws a new exception without passing `{caught_name}` as its cause — the \
                  original stack trace is lost (SonarQube S1166)"
             ),
-        });
+        ));
     }
 }
 
@@ -554,6 +554,16 @@ mod tests {
         )
         .unwrap();
         assert_eq!(findings.len(), 1);
+    }
+
+    #[test]
+    fn reports_the_throw_statement_line() {
+        let findings = check_source(
+            "class Foo {\n void bar() {\n  try { a(); } catch (IOException e) {\n   throw new RuntimeException(\"boom\");\n  }\n }\n}",
+        )
+        .unwrap();
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].line, 4);
     }
 
     #[test]

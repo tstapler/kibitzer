@@ -12,8 +12,7 @@ use crate::config::{Check, default_checks};
 const DOC: &str = include_str!("../../docs/language-parity.md");
 
 /// Cell counts of the plan's gap table (section 1.3) after the 2026-12-26 TS/JS fixture re-check: D, O, G, E, N.
-const EXPECTED_TOTALS: [(char, usize); 5] =
-    [('D', 70), ('O', 36), ('G', 111), ('E', 28), ('N', 19)];
+const EXPECTED_TOTALS: [(char, usize); 5] = [('D', 75), ('O', 76), ('G', 66), ('E', 28), ('N', 19)];
 
 fn exempt_names() -> BTreeSet<&'static str> {
     EXEMPT.iter().map(|e| e.name).collect()
@@ -318,11 +317,16 @@ fn registered_cell_should_Fail_When_AgnosticNameGlobsMissTheColumn() {
 
 #[test]
 fn model_cell_should_Fail_When_ExtractorLacksCapability() {
-    let errors = prove_model("x", Column::Python, &["parameter-object"], &[Cap::Params]);
+    let errors = prove_model(
+        "x",
+        Column::Python,
+        &["parameter-object"],
+        &[Cap::StructFieldTypes],
+    );
     assert!(
         errors
             .iter()
-            .any(|e| e.contains("Params is not emitted for Python")),
+            .any(|e| e.contains("StructFieldTypes is not emitted for Python")),
         "{errors:?}"
     );
     assert!(

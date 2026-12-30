@@ -1,9 +1,10 @@
 use std::path::Path;
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use tree_sitter::{Node, Tree};
 
 use crate::checker::{CheckContext, Checker, Finding, Language};
+use crate::error_idiom::{self, ErrorIdiom, Site};
 use crate::go_call_resolution::{self, GoModule};
 use crate::node_kind::GoKind;
 
@@ -23,9 +24,11 @@ use crate::node_kind::GoKind;
 /// see docs/go-ignored-error-false-positives.md for the remaining known gap.
 pub struct IgnoredErrorChecker;
 
+const NAME: &str = "go-ignored-error";
+
 impl Checker for IgnoredErrorChecker {
     fn name(&self) -> &str {
-        "go-ignored-error"
+        NAME
     }
 
     fn description(&self) -> &str {
@@ -41,19 +44,26 @@ impl Checker for IgnoredErrorChecker {
     }
 
     fn check(&self, file: &Path, ctx: &CheckContext) -> Result<Vec<Finding>> {
-        let tree = ctx
-            .tree
-            .context("go-ignored-error checker requires a parsed tree")?;
+        error_idiom::scan(self, file, ctx)
+    }
+}
+
+impl ErrorIdiom for IgnoredErrorChecker {
+    fn name(&self) -> &'static str {
+        NAME
+    }
+
+    fn recognize(&self, file: &Path, tree: &Tree, source: &str) -> Vec<Site> {
         let module = resolve_module(file);
-        let mut findings = Vec::new();
+        let mut sites = Vec::new();
         walk(
             tree.root_node(),
             tree,
-            ctx.source.as_bytes(),
+            source.as_bytes(),
             module.as_ref(),
-            &mut findings,
+            &mut sites,
         );
-        Ok(findings)
+        sites
     }
 }
 
@@ -115,7 +125,7 @@ fn walk(
     tree: &Tree,
     src: &[u8],
     module: Option<&ResolvedModule>,
-    findings: &mut Vec<Finding>,
+    sites: &mut Vec<Site>,
 ) {
     if GoKind::of(node) == GoKind::ShortVarDeclaration
         && let Some(call) = go_call_resolution::single_rhs_call_expression(node)
@@ -131,18 +141,17 @@ fn walk(
             && last.utf8_text(src) == Ok("_")
             && !safe_to_suppress(call, tree, src, module)
         {
-            findings.push(Finding {
-                line: node.start_position().row + 1,
-                message: "discards the last return value via `_` — by convention that's \
-                          the error; if `f()` can fail, handle or explicitly justify \
-                          ignoring it"
-                    .to_string(),
-            });
+            sites.push(Site::at(
+                node,
+                "discards the last return value via `_` — by convention that's \
+                 the error; if `f()` can fail, handle or explicitly justify \
+                 ignoring it",
+            ));
         }
     }
     let mut cursor = node.walk();
     for child in node.children(&mut cursor) {
-        walk(child, tree, src, module, findings);
+        walk(child, tree, src, module, sites);
     }
 }
 
@@ -152,6 +161,41 @@ mod tests {
 
     fn check_source(src: &str) -> Result<Vec<Finding>> {
         crate::test_support::check_go_source(&IgnoredErrorChecker, src)
+    }
+
+    #[test]
+    fn finding_has_exact_line_and_message() {
+        let findings = check_source(
+            "package main\nfunc f() (int, error) { return 0, nil }\nfunc g() {\n\tresult, _ := f()\n\t_ = result\n}\n",
+        )
+        .unwrap();
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].line, 4);
+        assert_eq!(
+            findings[0].message,
+            "discards the last return value via `_` \u{2014} by convention that's the error; \
+             if `f()` can fail, handle or explicitly justify ignoring it"
+        );
+    }
+
+    #[test]
+    fn multi_line_declaration_reports_declaration_start_line() {
+        let findings = check_source(
+            "package main\nfunc f() (int, error) { return 0, nil }\nfunc g() {\n\ta, _ :=\n\t\tf()\n\t_ = a\n}\n",
+        )
+        .unwrap();
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].line, 4);
+    }
+
+    #[test]
+    fn findings_are_reported_in_source_order() {
+        let findings = check_source(
+            "package main\nfunc f() (int, error) { return 0, nil }\nfunc g() {\n\ta, _ := f()\n\tb, _ := f()\n\t_, _ = a, b\n}\n",
+        )
+        .unwrap();
+        let lines: Vec<usize> = findings.iter().map(|f| f.line).collect();
+        assert_eq!(lines, vec![4, 5]);
     }
 
     #[test]

@@ -1,0 +1,5 @@
+# T2.3a-c: four new opt-in lost-exception-cause checkers; no existing check changes
+typescript-lost-exception-cause  # new opt-in name
+javascript-lost-exception-cause  # new opt-in name
+python-lost-exception-cause  # new opt-in name
+kotlin-lost-exception-cause  # new opt-in name

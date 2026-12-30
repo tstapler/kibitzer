@@ -1,0 +1,5 @@
+# T2.1a-c: four new opt-in ignored-error checkers; no existing check changes
+typescript-ignored-error  # new opt-in name
+javascript-ignored-error  # new opt-in name
+python-ignored-error  # new opt-in name
+kotlin-ignored-error  # new opt-in name

@@ -1,9 +1,10 @@
 //! `parameter-object`: Fowler's *Introduce Parameter Object*. Flags a `(name, type)`
 //! parameter group of 2+ that recurs, exactly, across 3+ functions/methods.
 //!
-//! Needs `SymbolNode::params`, which Go, TypeScript/TSX and Rust populate — every other
-//! language is silently skipped. Functions with more than `MAX_ENUMERATED_PARAMS` usable
-//! params are skipped (`long-parameter-list` already covers them). Exact-subset matching only
+//! Needs `SymbolNode::params`, which Go, TypeScript/TSX and Rust are judged on; JavaScript,
+//! Python, Java and Kotlin populate it but are excluded (`EXCLUDED_LANGUAGES`) until a corpus
+//! run, and every other language is silently skipped. Functions with more than
+//! `MAX_ENUMERATED_PARAMS` usable params are skipped (`long-parameter-list` already covers them). Exact-subset matching only
 //! (no fuzzy/Jaccard similarity).
 //!
 //! Rust is a separate opt-in name, `parameter-object-rust` (backtest in
@@ -14,9 +15,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::arch_model::{ArchModel, SymbolKind, SymbolNode};
 use crate::architecture_checks::{ArchFinding, ArchitectureChecker};
+use crate::checker::Language;
 use crate::checkers::rust_errors::{FindingParts, MessageBuilder};
 use crate::config::{ArchitectureConfig, Severity};
 use crate::import_graph::ImportGraph;
+use crate::model_arm::ModelArm;
 use crate::symbol_extract::RUST_PATTERN_PREFIX;
 
 /// Go's ubiquitous first parameter; pairing it with any business parameter would flag
@@ -36,13 +39,6 @@ type Param = (String, String);
 
 const RUST_NAME: &str = "parameter-object-rust";
 
-/// Which files one registered name looks at; the two never cluster together.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Arm {
-    NonRust,
-    Rust,
-}
-
 pub struct ParameterObjectChecker;
 pub struct ParameterObjectRustChecker;
 
@@ -61,7 +57,9 @@ impl ArchitectureChecker for ParameterObjectRustChecker {
         config: &ArchitectureConfig,
         model: Option<&ArchModel>,
     ) -> Vec<ArchFinding> {
-        model.map_or_else(Vec::new, |model| findings_for(model, config, Arm::Rust))
+        model.map_or_else(Vec::new, |model| {
+            findings_for(model, config, ModelArm::Rust)
+        })
     }
 
     fn needs_model(&self) -> bool {
@@ -85,7 +83,9 @@ impl ArchitectureChecker for ParameterObjectChecker {
         config: &ArchitectureConfig,
         model: Option<&ArchModel>,
     ) -> Vec<ArchFinding> {
-        model.map_or_else(Vec::new, |model| findings_for(model, config, Arm::NonRust))
+        model.map_or_else(Vec::new, |model| {
+            findings_for(model, config, ModelArm::NonRust)
+        })
     }
 
     fn needs_model(&self) -> bool {
@@ -93,7 +93,7 @@ impl ArchitectureChecker for ParameterObjectChecker {
     }
 }
 
-fn findings_for(model: &ArchModel, config: &ArchitectureConfig, arm: Arm) -> Vec<ArchFinding> {
+fn findings_for(model: &ArchModel, config: &ArchitectureConfig, arm: ModelArm) -> Vec<ArchFinding> {
     let suppressed: BTreeSet<Param> = match &config.parameter_object_suppress {
         Some(pairs) => pairs.iter().cloned().collect(),
         None => DEFAULT_SUPPRESSED_PAIRS
@@ -108,8 +108,9 @@ fn findings_for(model: &ArchModel, config: &ArchitectureConfig, arm: Arm) -> Vec
         .flat_map(|pkg| pkg.symbols.iter())
         .filter(|s| matches!(s.kind, SymbolKind::Function | SymbolKind::Method))
         .filter(|s| !is_test_file(&s.file) && !in_fixture_dir(&s.file) && !s.is_test_code)
-        .filter(|s| is_rust(&s.file) == (arm == Arm::Rust))
-        .filter(|s| arm != Arm::Rust || is_rust_candidate(model, s))
+        .filter(|s| ModelArm::of_path(&s.file) == arm)
+        .filter(|s| !in_excluded_language(&s.file))
+        .filter(|s| arm != ModelArm::Rust || is_rust_candidate(model, s))
         .collect();
     functions.sort_by(|a, b| (&a.file, a.line).cmp(&(&b.file, b.line)));
 
@@ -144,12 +145,12 @@ fn findings_for(model: &ArchModel, config: &ArchitectureConfig, arm: Arm) -> Vec
             .map(|(subset, fns)| {
                 let first = functions[fns[0]];
                 let message = match arm {
-                    Arm::NonRust => format!(
+                    ModelArm::NonRust => format!(
                         "[parameter-object] {} functions share parameter group ({}) — consider Introduce Parameter Object",
                         fns.len(),
                         format_group(subset)
                     ),
-                    Arm::Rust => messages.build(&FindingParts {
+                    ModelArm::Rust => messages.build(&FindingParts {
                         check: RUST_NAME,
                         symbol: &first.name,
                         line: first.line,
@@ -189,15 +190,27 @@ fn is_interface_implementation(
         && distinct_parents.len() >= MIN_CLUSTER_FUNCTIONS
 }
 
-fn is_rust(file: &std::path::Path) -> bool {
-    file.extension().is_some_and(|e| e == "rs")
-}
-
 /// A trait dictates an `impl Trait for X` signature, so its group is not the author's to
 /// change. `tests/`, `benches/`, `examples/` and `build.rs` are not production code.
 fn is_rust_candidate(model: &ArchModel, s: &SymbolNode) -> bool {
     let rel = s.file.strip_prefix(&model.repo_root).unwrap_or(&s.file);
     !s.in_trait_impl && crate::rust_syntax::is_production_path(rel)
+}
+
+/// Languages whose parameters are extracted but not yet judged against a corpus; the check
+/// stays silent on them until their corpus run lifts the exclusion.
+const EXCLUDED_LANGUAGES: &[Language] = &[
+    Language::JavaScript,
+    Language::Python,
+    Language::Java,
+    Language::Kotlin,
+];
+
+fn in_excluded_language(file: &std::path::Path) -> bool {
+    file.extension()
+        .and_then(|e| e.to_str())
+        .and_then(Language::from_extension)
+        .is_some_and(|l| EXCLUDED_LANGUAGES.contains(&l))
 }
 
 fn in_fixture_dir(file: &std::path::Path) -> bool {
@@ -333,7 +346,7 @@ mod tests {
         findings_for(
             &model_of(symbols),
             &ArchitectureConfig::default(),
-            Arm::NonRust,
+            ModelArm::NonRust,
         )
     }
 
@@ -341,7 +354,7 @@ mod tests {
         findings_for(
             &model_of(symbols),
             &ArchitectureConfig::default(),
-            Arm::Rust,
+            ModelArm::Rust,
         )
     }
 
@@ -405,7 +418,7 @@ mod tests {
             parameter_object_suppress: Some(vec![]),
             ..Default::default()
         };
-        assert_eq!(findings_for(&model, &config, Arm::NonRust).len(), 1);
+        assert_eq!(findings_for(&model, &config, ModelArm::NonRust).len(), 1);
     }
 
     #[test]
@@ -656,5 +669,55 @@ mod tests {
             ];
         }));
         assert!(found.is_empty());
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn parameter_object_should_StaySilent_When_ExtractedLanguageIsExcluded() {
+        use crate::checker::GrammarCache;
+        use crate::symbol_extract::extract_symbols_for_file;
+        let cache = GrammarCache::new();
+        let cases: [(Language, &str, &str); 5] = [
+            (
+                Language::JavaScript,
+                "src/a.js",
+                "function f1(a, b) {}\nfunction f2(a, b) {}\nfunction f3(a, b) {}\n",
+            ),
+            (
+                Language::Python,
+                "src/a.py",
+                "def f1(a: int, b: int): pass\ndef f2(a: int, b: int): pass\ndef f3(a: int, b: int): pass\n",
+            ),
+            (
+                Language::Java,
+                "src/A.java",
+                "class A { void f1(int a, int b) {} void f2(int a, int b) {} void f3(int a, int b) {} }\n",
+            ),
+            (
+                Language::Kotlin,
+                "src/A.kt",
+                "fun f1(a: Int, b: Int) {}\nfun f2(a: Int, b: Int) {}\nfun f3(a: Int, b: Int) {}\n",
+            ),
+            (
+                Language::TypeScript,
+                "src/a.ts",
+                "function f1(a: number, b: number) {}\nfunction f2(a: number, b: number) {}\nfunction f3(a: number, b: number) {}\n",
+            ),
+        ];
+        for (language, path, source) in cases {
+            let tree = cache.parse(language, source).expect("parses");
+            let mut symbols = extract_symbols_for_file(language, source, &tree, "pkg");
+            for s in &mut symbols {
+                s.file = PathBuf::from(path);
+            }
+            let funcs = symbols
+                .iter()
+                .filter(|s| matches!(s.kind, SymbolKind::Function | SymbolKind::Method))
+                .filter(|s| s.params.len() == 2)
+                .count();
+            assert_eq!(funcs, 3, "{language:?} extracted its parameters");
+            let expected = usize::from(language == Language::TypeScript);
+            assert_eq!(run(symbols).len(), expected, "{language:?}");
+        }
     }
 }

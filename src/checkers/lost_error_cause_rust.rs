@@ -48,16 +48,16 @@ impl Checker for LostErrorCauseRustChecker {
             if let Some((line, symbol)) = dropped_cause(node, ctx.source)
                 && !in_test_code(node, ctx.source)
             {
-                findings.push(Finding {
+                findings.push(crate::error_idiom::finding(
                     line,
-                    message: messages.build(&FindingParts {
+                    messages.build(&FindingParts {
                         check: NAME,
                         symbol: &symbol,
                         line,
                         problem: "`.map_err` discards the source error",
                         fix: "keep the cause: make it the new error's `source` (or use `?` with a `From` impl), or add `.context(..)`/`wrap_err(..)` with anyhow/eyre; if the callee's error is unit, opaque or message-only there is no cause, so add `kibitzer:ignore lost-error-cause-rust -- <why>`",
                     }),
-                });
+                ));
             }
             true
         });

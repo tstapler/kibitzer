@@ -3,14 +3,22 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use tree_sitter::Node;
 
+use super::bulk_fetch_core::{BulkFetchSpec, NameStyle};
 use crate::checker::{CheckContext, Checker, Finding, Language};
 use crate::go_call_resolution;
 use crate::node_kind::GoKind;
 
-/// Name prefixes conventionally used for a bulk-fetch-everything call (`ListAllX`,
-/// `GetAllFoo`, `FindAllBar`) — flags the "fetch everything, then find one row" shape
-/// from issue #30's profiled hotspot.
-const BULK_FETCH_PREFIXES: &[&str] = &["List", "GetAll", "FindAll"];
+/// Prefixes conventionally used for a bulk-fetch-everything call (`ListAllX`, `GetAllFoo`,
+/// `FindAllBar`) — flags the "fetch everything, then find one row" shape from issue #30's
+/// profiled hotspot. Go has no find/position call shape; only the range loop is scanned.
+const SPEC: BulkFetchSpec = BulkFetchSpec {
+    prefixes: &["List", "GetAll", "FindAll"],
+    name_style: NameStyle::CamelBoundary,
+    loop_kinds: &[GoKind::ForStatement.as_str()],
+    exit_kinds: &[GoKind::ReturnStatement.as_str()],
+    find_methods: &[],
+    passthrough_methods: &[],
+};
 
 /// Flags a Go function that bulk-fetches a collection (`List*`/`GetAll*`/`FindAll*`)
 /// and then `range`s over it comparing each element's field against one of the
@@ -107,7 +115,7 @@ fn scan_for_lookup<'a>(
     param_names: &[&str],
     active: Option<LoopContext<'a>>,
 ) -> Option<Finding> {
-    if GoKind::of(node) == GoKind::ForStatement
+    if SPEC.is_loop_kind(node.kind())
         && let Some((ranged_name, item_name)) = range_over_bulk_var(node, src, bulk_vars)
     {
         let loop_body = node.child_by_field_name("body")?;
@@ -185,7 +193,7 @@ fn collect_bulk_fetch_vars<'a>(body: Node<'a>, src: &'a [u8]) -> Vec<&'a str> {
 fn bulk_fetch_bound_var<'a>(decl: Node<'a>, src: &'a [u8]) -> Option<&'a str> {
     let call = go_call_resolution::single_rhs_call_expression(decl)?;
     let name = callee_name(call, src)?;
-    if !is_bulk_fetch_name(name) {
+    if !SPEC.is_bulk_name(name) {
         return None;
     }
     let left = decl.child_by_field_name("left")?;
@@ -207,15 +215,6 @@ fn callee_name<'a>(call: Node<'a>, src: &'a [u8]) -> Option<&'a str> {
         _ => return None,
     };
     name_node.utf8_text(src).ok()
-}
-
-fn is_bulk_fetch_name(name: &str) -> bool {
-    BULK_FETCH_PREFIXES.iter().any(|&prefix| {
-        name == prefix
-            || (name.len() > prefix.len()
-                && name.starts_with(prefix)
-                && name.as_bytes()[prefix.len()].is_ascii_uppercase())
-    })
 }
 
 /// When `for_stmt` is `for _, <item> := range <ranged>` and `<ranged>` is one of
@@ -276,7 +275,7 @@ fn matches_lookup_pattern(
     // children — walk the whole subtree rather than assume return sits at depth 1.
     let mut found = false;
     crate::tree_walk::walk_preorder(consequence, &mut |n| {
-        if GoKind::of(n) == GoKind::ReturnStatement {
+        if SPEC.is_exit_kind(n.kind()) {
             found = true;
         }
         !found

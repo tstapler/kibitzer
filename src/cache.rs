@@ -112,7 +112,9 @@ pub struct Cache {
 
 /// 1: Rust `SymbolNode` params and provenance fields (Story 1.2).
 /// 2: Rust field accesses in the model (Story 7.3).
-const CACHE_SCHEMA: u32 = 2;
+/// 3: TypeScript, TSX and JavaScript field data in the model (T3.2b).
+/// 4: Python call edges in the model (T3.3c).
+const CACHE_SCHEMA: u32 = 4;
 
 /// Hand-written so a fresh cache is stamped with the running version, while a deserialized
 /// one without the key (an older binary's file) reads as stamped with nothing.
@@ -572,6 +574,12 @@ mod registry_invalidation_tests {
         )
         .unwrap();
         assert!(Cache::load(&cache_path).entries.is_empty(), "other schema");
+
+        // 2 predates TS/JS field data (T3.2b); 3 predates Python call edges (T3.3c).
+        fs::write(&cache_path, current.replace(&stamp, r#","schema":2"#)).unwrap();
+        assert!(Cache::load(&cache_path).entries.is_empty(), "schema 2");
+        fs::write(&cache_path, current.replace(&stamp, r#","schema":3"#)).unwrap();
+        assert!(Cache::load(&cache_path).entries.is_empty(), "schema 3");
 
         let _ = fs::remove_file(&file_path);
         let _ = fs::remove_file(&config_path);

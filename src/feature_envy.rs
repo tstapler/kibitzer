@@ -15,7 +15,8 @@ use crate::architecture_checks::{ArchFinding, ArchModelChecker, methods_by_type}
 use crate::checkers::is_test_file;
 use crate::config::ArchitectureConfig;
 use crate::edge_index::EdgeIndex;
-use crate::god_class::{FileCache, collect_foreign_field_accesses, find_method_node};
+use crate::god_class::{FileCache, collect_foreign_field_accesses};
+use crate::local_types::{GO, LocalTypes};
 use crate::middle_man::is_intentional_delegation_type;
 
 /// Minimum foreign share of all of a method's counted accesses.
@@ -133,7 +134,7 @@ fn foreign_field_accesses_per_type(
     file_aliases: Option<&HashMap<String, String>>,
 ) -> HashMap<String, usize> {
     let mut pairs: HashSet<(String, String)> = HashSet::new();
-    collect_foreign_field_accesses(method, source, own_type, file_aliases, &mut pairs);
+    collect_foreign_field_accesses(&GO, method, source, own_type, file_aliases, &mut pairs);
     let mut counts: HashMap<String, usize> = HashMap::new();
     for (ty, _field) in pairs {
         *counts.entry(ty).or_insert(0) += 1;
@@ -232,7 +233,8 @@ fn feature_envy_findings_for_package(
             let Some((source, tree)) = files.get(&sym.file) else {
                 continue;
             };
-            let Some(node) = find_method_node(tree.root_node(), sym.line, &sym.name, source) else {
+            let Some(node) = GO.find_method_node(tree.root_node(), sym.line, &sym.name, source)
+            else {
                 continue;
             };
             let file_aliases = model.file_import_aliases.get(&sym.file);

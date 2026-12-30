@@ -1,0 +1,4 @@
+# T1.3b: three new opt-in primitive-obsession checkers; no existing check changes
+primitive-obsession-typescript  # new opt-in name
+primitive-obsession-java  # new opt-in name
+primitive-obsession-kotlin  # new opt-in name

@@ -14,56 +14,43 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use tree_sitter::Node;
 
+use super::primitive_obsession_core::{PrimitiveSpec, primitive_checker};
 use super::rust_common::leading_attrs;
-use crate::checker::{CheckContext, Checker, Finding, Language};
+use crate::checker::{CheckContext, Finding, Language};
 use crate::tree_walk::walk_preorder;
 
-const NAME: &str = "primitive-obsession-rust";
 const MIN_FIELDS: usize = 3;
-const PRIMITIVES: &[&str] = &[
-    "String", "u8", "u16", "u32", "u64", "u128", "usize", "i8", "i16", "i32", "i64", "i128",
-    "isize", "f32", "f64", "bool", "char",
-];
+const SPEC: PrimitiveSpec = PrimitiveSpec {
+    primitive_types: &[
+        "String", "u8", "u16", "u32", "u64", "u128", "usize", "i8", "i16", "i32", "i64", "i128",
+        "isize", "f32", "f64", "bool", "char",
+    ],
+};
 const SKIP_ATTRS: &[&str] = &["Serialize", "Deserialize", "repr(", "cfg(test)"];
 
-pub struct PrimitiveObsessionRustChecker;
+primitive_checker!(
+    PrimitiveObsessionRustChecker,
+    "primitive-obsession-rust",
+    Language::Rust,
+    &["**/*.rs"],
+    "flags a Rust struct whose fields are all raw primitives of mixed types",
+    check_file
+);
 
-impl Checker for PrimitiveObsessionRustChecker {
-    fn name(&self) -> &str {
-        NAME
-    }
-
-    fn description(&self) -> &str {
-        "flags a Rust struct whose fields are all raw primitives of mixed types"
-    }
-
-    fn language(&self) -> Option<Language> {
-        Some(Language::Rust)
-    }
-
-    fn file_globs(&self) -> &[&str] {
-        &["**/*.rs"]
-    }
-
-    fn check(&self, _file: &Path, ctx: &CheckContext) -> Result<Vec<Finding>> {
-        let tree = ctx
-            .tree
-            .context("primitive-obsession-rust requires a parsed tree")?;
-        let mut findings = Vec::new();
-        walk_preorder(tree.root_node(), &mut |node| {
-            if node.kind() == "struct_item"
-                && let Some(f) = check_struct(node, ctx.source)
-            {
-                findings.push(f);
-            }
-            !is_test_module(node, ctx.source)
-        });
-        Ok(findings)
-    }
-}
-
-inventory::submit! {
-    crate::checker::CheckerFactory(|| vec![Box::new(PrimitiveObsessionRustChecker)])
+fn check_file(_file: &Path, ctx: &CheckContext) -> Result<Vec<Finding>> {
+    let tree = ctx
+        .tree
+        .context("primitive-obsession-rust requires a parsed tree")?;
+    let mut findings = Vec::new();
+    walk_preorder(tree.root_node(), &mut |node| {
+        if node.kind() == "struct_item"
+            && let Some(f) = check_struct(node, ctx.source)
+        {
+            findings.push(f);
+        }
+        !is_test_module(node, ctx.source)
+    });
+    Ok(findings)
 }
 
 /// A `#[cfg(test)] mod`: its structs are fixtures, not domain types.
@@ -89,9 +76,7 @@ fn check_struct(node: Node, source: &str) -> Option<Finding> {
         .filter(|c| c.kind() == "field_declaration")
     {
         let ty = source[field.child_by_field_name("type")?.byte_range()].trim();
-        if !PRIMITIVES.contains(&ty) {
-            return None;
-        }
+        SPEC.primitive(ty)?;
         // `pub` fields mark a plain data record (wire/FFI/report types), which backtests showed
         // is overwhelmingly idiomatic; private fields are where an invariant could live.
         if field
@@ -123,6 +108,27 @@ fn check_struct(node: Node, source: &str) -> Option<Finding> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::checker::Checker;
+
+    #[test]
+    fn pins_primitive_list_and_globs() {
+        assert_eq!(
+            SPEC.primitive_types,
+            &[
+                "String", "u8", "u16", "u32", "u64", "u128", "usize", "i8", "i16", "i32", "i64",
+                "i128", "isize", "f32", "f64", "bool", "char",
+            ]
+        );
+        assert_eq!(PrimitiveObsessionRustChecker.file_globs(), &["**/*.rs"]);
+    }
+
+    #[test]
+    fn pins_name() {
+        assert_eq!(
+            PrimitiveObsessionRustChecker.name(),
+            "primitive-obsession-rust"
+        );
+    }
 
     fn run(src: &str) -> Vec<Finding> {
         crate::test_support::check_rust_source(&PrimitiveObsessionRustChecker, src).unwrap()
