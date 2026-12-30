@@ -1412,3 +1412,316 @@ class Outer {
         ],
     );
 }
+
+#[test]
+fn jvm_calls_should_StayUnresolved_When_AnOverloadOfAnotherArityMayBeTheTarget() {
+    let java = "\
+package p;
+class A { void m() {} void v() {} void same() {} void w(String s) {} }
+class I { void m(int x) {} }
+class B extends A {
+    void m(int x) {}
+    void v(int... a) {}
+    void w(int a) {}
+    void w() {}
+    void same() {}
+    void t() {
+        m(); // @overload
+        v(1, 2); // @varargs
+        w(str); // @merged
+        same(); // @override
+    }
+}
+class C extends A implements ext.Marker {
+    void same() {}
+    void u() { same(); } // @unknown-base
+}
+class Two {
+    void o() {}
+    void o(int x) {}
+    void t() { o(1); } // @same-class
+}
+";
+    let kt = "\
+package q
+open class KA {
+    fun m() {}
+    fun d(s: String) {}
+    fun same() {}
+    fun v(s: String) {}
+}
+class KB : KA() {
+    fun m(x: Int) {}
+    fun d(a: Int = 0) {}
+    fun v(vararg a: Int) {}
+    fun same() {}
+    fun t() {
+        m() // @k-overload
+        d(str) // @k-default
+        v(str) // @k-vararg
+        same() // @k-override
+    }
+}
+";
+    let repo = TempRepo::new("jvm-overloads", &[("p/A.java", java), ("q/K.kt", kt)]);
+    let m = model_of(&repo);
+    assert_targets(
+        &m,
+        "p/A.java",
+        java,
+        &[
+            ("// @overload", None),
+            ("// @varargs", None),
+            ("// @merged", None),
+            ("// @override", Some(&id(&m, "p/A.java", "B.same"))),
+            ("// @unknown-base", Some(&id(&m, "p/A.java", "C.same"))),
+            ("// @same-class", Some(&id(&m, "p/A.java", "Two.o"))),
+        ],
+    );
+    assert_targets(
+        &m,
+        "q/K.kt",
+        kt,
+        &[
+            ("// @k-overload", None),
+            ("// @k-default", None),
+            ("// @k-vararg", None),
+            ("// @k-override", Some(&id(&m, "q/K.kt", "KB.same"))),
+        ],
+    );
+}
+
+#[test]
+fn java_calls_should_StayUnresolved_When_TwoBasesDefineTheNameAndTheClassOverridesIt() {
+    let src = "\
+package p;
+interface I { void m(int x); }
+class A { void m() {} }
+class B extends A implements I {
+    void m() {}
+    void t() { m(); } // @conflict
+}
+";
+    let repo = TempRepo::new("jvm-overload-conflict", &[("p/B.java", src)]);
+    let m = model_of(&repo);
+    assert_targets(&m, "p/B.java", src, &[("// @conflict", None)]);
+}
+
+/// One class per table entry, so deleting any single entry flips exactly one assertion.
+#[test]
+fn java_calls_should_NotFallToAStaticImport_When_NameIsAnObjectOrImplicitEnumMember() {
+    let object = [
+        "toString",
+        "equals",
+        "hashCode",
+        "getClass",
+        "notify",
+        "notifyAll",
+        "wait",
+        "clone",
+        "finalize",
+    ];
+    let enum_names = ["values", "valueOf", "ordinal", "name", "compareTo"];
+    let mut lib = String::from("package lib;\npublic class U {\n");
+    let mut users = String::from("package q;\nimport static lib.U.*;\n");
+    for name in object.iter().chain(&enum_names) {
+        lib.push_str(&format!("public static void {name}() {{}}\n"));
+    }
+    for name in object {
+        users.push_str(&format!(
+            "class O{name} {{ void go() {{ {name}(); }} }} // @o-{name}\n"
+        ));
+    }
+    for name in enum_names {
+        users.push_str(&format!(
+            "enum E{name} {{ A; void go() {{ {name}(); }} }} // @e-{name}\n"
+        ));
+    }
+    lib.push_str("}\n");
+    let repo = TempRepo::new(
+        "jvm-java-implicit-members",
+        &[("lib/U.java", &lib), ("q/Use.java", &users)],
+    );
+    let m = model_of(&repo);
+    let mut wrong = Vec::new();
+    for (prefix, name) in object
+        .iter()
+        .map(|n| ("o", n))
+        .chain(enum_names.iter().map(|n| ("e", n)))
+    {
+        let marker = format!("// @{prefix}-{name}");
+        if target(&m, "q/Use.java", line_of(&users, &marker)).is_some() {
+            wrong.push(marker);
+        }
+    }
+    assert!(wrong.is_empty(), "resolved: {wrong:?}");
+}
+
+#[test]
+fn java_calls_should_IgnoreEveryInertBase_When_ResolvingThroughAStaticImport() {
+    let inert = [
+        ("Object", "extends"),
+        ("Any", "extends"),
+        ("Serializable", "implements"),
+        ("Cloneable", "implements"),
+        ("Comparable", "implements"),
+        ("AutoCloseable", "implements"),
+        ("Closeable", "implements"),
+        ("Runnable", "implements"),
+    ];
+    let mut lib = String::from("package lib;\npublic class U {\n");
+    let mut users = String::from("package q;\nimport static lib.U.*;\n");
+    for (i, (base, kw)) in inert.iter().enumerate() {
+        lib.push_str(&format!("public static void hit{i}() {{}}\n"));
+        users.push_str(&format!(
+            "class I{i} {kw} {base} {{ void go() {{ hit{i}(); }} }}\n"
+        ));
+    }
+    lib.push_str("}\n");
+    let repo = TempRepo::new(
+        "jvm-java-inert-bases",
+        &[("lib/U.java", &lib), ("q/Use.java", &users)],
+    );
+    let m = model_of(&repo);
+    let mut wrong = Vec::new();
+    for (i, (base, _)) in inert.iter().enumerate() {
+        let line = line_of(&users, &format!("{{ hit{i}(); }} }}"));
+        let want = Some(id(&m, "lib/U.java", &format!("U.hit{i}")));
+        if target(&m, "q/Use.java", line) != want {
+            wrong.push(*base);
+        }
+    }
+    assert!(wrong.is_empty(), "unresolved: {wrong:?}");
+}
+
+#[test]
+fn kotlin_calls_should_FollowTheStdlibAndReceiverlessTables_ForEveryListedName() {
+    let stdlib = [
+        "require",
+        "check",
+        "error",
+        "assert",
+        "TODO",
+        "println",
+        "print",
+        "listOf",
+        "mapOf",
+        "setOf",
+        "arrayOf",
+        "emptyList",
+        "mutableListOf",
+        "lazy",
+        "run",
+        "with",
+        "apply",
+        "let",
+        "also",
+        "repeat",
+        "synchronized",
+        "maxOf",
+        "minOf",
+    ];
+    let receiverless = [
+        "let",
+        "also",
+        "map",
+        "mapNotNull",
+        "mapIndexed",
+        "flatMap",
+        "forEach",
+        "forEachIndexed",
+        "filter",
+        "filterNot",
+        "any",
+        "all",
+        "none",
+        "first",
+        "firstOrNull",
+        "find",
+        "count",
+        "sumOf",
+        "sortedBy",
+        "groupBy",
+        "associate",
+        "associateBy",
+        "fold",
+        "reduce",
+        "takeIf",
+        "takeUnless",
+        "use",
+        "repeat",
+        "lazy",
+        "synchronized",
+        "onEach",
+        "getOrPut",
+        "getOrElse",
+        "require",
+        "check",
+        "assert",
+    ];
+    let mut src = String::from("package app\n\nfun helper() {}\n");
+    for name in stdlib {
+        src.push_str(&format!("fun {name}() {{}}\n"));
+    }
+    src.push_str("class C(val x: List<Int>) {\n");
+    for name in stdlib {
+        src.push_str(&format!("    fun s_{name}() {{ {name}() }} // @s-{name}\n"));
+    }
+    for name in receiverless {
+        src.push_str(&format!(
+            "    fun r_{name}() {{\n        x.{name} {{\n            helper() // @r-{name}\n        }}\n    }}\n"
+        ));
+    }
+    src.push_str("}\n");
+    let repo = TempRepo::new("jvm-kotlin-tables", &[("app/App.kt", &src)]);
+    let m = model_of(&repo);
+    let helper = id(&m, "app/App.kt", "::helper");
+    let mut wrong = Vec::new();
+    for name in stdlib {
+        let marker = format!("// @s-{name}");
+        if target(&m, "app/App.kt", line_of(&src, &marker)).is_some() {
+            wrong.push(marker);
+        }
+    }
+    for name in receiverless {
+        let marker = format!("// @r-{name}");
+        if target(&m, "app/App.kt", line_of(&src, &marker)) != Some(helper.clone()) {
+            wrong.push(marker);
+        }
+    }
+    assert!(wrong.is_empty(), "wrong: {wrong:?}");
+}
+
+/// The supertype-lookup depth cap trades recall on absurdly deep nesting for termination.
+#[test]
+fn java_calls_should_StayUnresolved_When_NestingIsDeeperThanTheTypeLookupCap() {
+    let build = |levels: usize| {
+        let mut src = String::from("package p;\nclass T { void m() {} }\n");
+        for k in 0..levels {
+            src.push_str(&format!("class E{k} {{}}\n"));
+        }
+        for k in 0..levels {
+            src.push_str(&format!("class C{k} extends E{k} {{\n"));
+        }
+        src.push_str(&format!(
+            "class Leaf extends T {{ void go() {{ m(); }} }} // @deep\n{}",
+            "}\n".repeat(levels)
+        ));
+        src
+    };
+    let (shallow, deep) = (build(3), build(12));
+    let repo = TempRepo::new(
+        "jvm-deep-nesting",
+        &[
+            ("p/Shallow.java", &shallow),
+            ("q/Deep.java", &deep.replace("package p;", "package q;")),
+        ],
+    );
+    let m = model_of(&repo);
+    let found = |file: &str, src: &str| target(&m, file, line_of(src, "// @deep"));
+    assert_eq!(
+        found("p/Shallow.java", &shallow),
+        Some(id(&m, "p/Shallow.java", "T.m"))
+    );
+    assert_eq!(found("q/Deep.java", &deep), None);
+}

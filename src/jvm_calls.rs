@@ -46,9 +46,55 @@ struct Scope {
     superclass: Option<String>,
     /// Declared function names, every visibility (a pruned private one must not fall through).
     members: HashSet<String>,
+    /// Parameter count per declared function; `None` once overloads, defaults or varargs vary it.
+    arity: HashMap<String, Option<usize>>,
     fields: HashSet<String>,
     /// The `SymbolNode::parent` its functions carry; Kotlin objects take the enclosing class's.
     symbol_parent: Option<String>,
+}
+
+impl Scope {
+    fn declare(&mut self, name: String, arity: Option<usize>) {
+        self.members.insert(name.clone());
+        self.arity
+            .entry(name)
+            .and_modify(|known| {
+                if *known != arity {
+                    *known = None;
+                }
+            })
+            .or_insert(arity);
+    }
+}
+
+/// Parameter count of a Java method, `None` with a varargs parameter.
+fn java_arity(method: Node) -> Option<usize> {
+    let params = method.child_by_field_name("parameters")?;
+    let mut cursor = params.walk();
+    let kinds: Vec<&str> = params
+        .named_children(&mut cursor)
+        .map(|c| c.kind())
+        .collect();
+    (!kinds.contains(&"spread_parameter"))
+        .then(|| kinds.iter().filter(|k| **k == "formal_parameter").count())
+}
+
+/// Parameter count of a Kotlin function, `None` with a default value or a vararg.
+fn kotlin_arity(func: Node, source: &str) -> Option<usize> {
+    let mut cursor = func.walk();
+    let params = func
+        .named_children(&mut cursor)
+        .find(|c| c.kind() == "function_value_parameters")?;
+    let raw = text(params, source);
+    if raw.contains('=') || raw.contains("vararg") {
+        return None;
+    }
+    let mut cursor = params.walk();
+    let n = params
+        .named_children(&mut cursor)
+        .filter(|c| c.kind().ends_with("parameter"))
+        .count();
+    Some(n)
 }
 
 /// What the resolver needs from every Java or Kotlin file, calls or not.
@@ -404,7 +450,8 @@ impl JvmFileWalk {
             }
             (false, "method_declaration") => {
                 if let (Some(scope), Some(name)) = (cur, name_of(node)) {
-                    self.facts.scopes[scope].members.insert(name);
+                    let arity = java_arity(node);
+                    self.facts.scopes[scope].declare(name, arity);
                 }
             }
             (false, "field_declaration") => {
@@ -430,7 +477,8 @@ impl JvmFileWalk {
                 if let Some(receiver) = kotlin_receiver(node, source) {
                     self.facts.ext_funcs.push((receiver, name));
                 } else if let Some(scope) = cur {
-                    self.facts.scopes[scope].members.insert(name);
+                    let arity = kotlin_arity(node, source);
+                    self.facts.scopes[scope].declare(name, arity);
                 } else {
                     self.facts.top_funcs.insert(name);
                 }
@@ -744,7 +792,10 @@ pub(crate) fn call_context(
 type ClassRef<'a> = (&'a Path, usize);
 
 enum Probe<'a> {
-    Found(&'a str),
+    /// The id and its parameter count, `None` when it can vary.
+    Found(&'a str, Option<usize>),
+    /// Two bases define the name differently: no single target.
+    Conflict,
     Absent,
     /// An unresolved base or a member with no symbol could hold the name.
     Unknown,
@@ -847,8 +898,8 @@ impl<'a> JvmResolver<'a> {
 
     fn member(&self, class: ClassRef<'a>, name: &str) -> Option<&'a str> {
         match self.probe(class, name, &mut Vec::new()) {
-            Probe::Found(id) => Some(id),
-            Probe::Absent | Probe::Unknown => None,
+            Probe::Found(id, _) => Some(id),
+            Probe::Absent | Probe::Unknown | Probe::Conflict => None,
         }
     }
 
@@ -860,8 +911,8 @@ impl<'a> JvmResolver<'a> {
         if let Some(receiver) = &cx.ctx.ext_receiver {
             let class = self.class_named(cx.file, cx.facts, cx.ctx.scope, receiver)?;
             match self.probe(class, name, &mut Vec::new()) {
-                Probe::Found(id) => return Some(id),
-                Probe::Unknown => return None,
+                Probe::Found(id, _) => return Some(id),
+                Probe::Unknown | Probe::Conflict => return None,
                 Probe::Absent => match self.extension_on(cx, receiver, name) {
                     Some(id) => return Some(id),
                     None if self.ext_names.contains(name) => return None,
@@ -872,8 +923,8 @@ impl<'a> JvmResolver<'a> {
         let mut cur = cx.ctx.scope;
         while let Some(i) = cur {
             match self.probe((cx.file, i), name, &mut Vec::new()) {
-                Probe::Found(id) => return Some(id),
-                Probe::Unknown => return None,
+                Probe::Found(id, _) => return Some(id),
+                Probe::Unknown | Probe::Conflict => return None,
                 Probe::Absent if OBJECT_METHODS.contains(&name) => return None,
                 Probe::Absent => {}
             }
@@ -938,9 +989,9 @@ impl<'a> JvmResolver<'a> {
         {
             let class = self.class_named(cx.file, cx.facts, scope.outer, base)?;
             match self.probe(class, name, &mut Vec::new()) {
-                Probe::Found(id) if found.is_none_or(|f| f == id) => found = Some(id),
+                Probe::Found(id, _) if found.is_none_or(|f| f == id) => found = Some(id),
                 Probe::Absent => {}
-                Probe::Found(_) | Probe::Unknown => return None,
+                Probe::Found(..) | Probe::Unknown | Probe::Conflict => return None,
             }
         }
         found
@@ -959,15 +1010,33 @@ impl<'a> JvmResolver<'a> {
         seen.push(class);
         if scope.members.contains(name) {
             let key = (file, scope.symbol_parent.as_deref(), name);
-            return self
-                .symbols
-                .get(&key)
-                .map_or(Probe::Unknown, |id| Probe::Found(id));
+            let Some(&id) = self.symbols.get(&key) else {
+                return Probe::Unknown;
+            };
+            let own = scope.arity.get(name).copied().flatten();
+            // An inherited definition of another arity may be the one the call means.
+            return match self.inherited(class, name, seen) {
+                Probe::Absent | Probe::Unknown => Probe::Found(id, own),
+                Probe::Found(_, base) if own.is_some() && own == base => Probe::Found(id, own),
+                Probe::Found(..) | Probe::Conflict => Probe::Conflict,
+            };
         }
         if facts.kotlin && scope.fields.contains(name) {
             return Probe::Unknown;
         }
-        let mut found: Option<&str> = None;
+        self.inherited(class, name, seen)
+    }
+
+    fn inherited(
+        &self,
+        class: ClassRef<'a>,
+        name: &str,
+        seen: &mut Vec<ClassRef<'a>>,
+    ) -> Probe<'a> {
+        let (file, i) = class;
+        let facts = &self.files[file];
+        let scope = &facts.scopes[i];
+        let mut found: Option<(&str, Option<usize>)> = None;
         for base in &scope.bases {
             let Some(base_class) = self.class_named(file, facts, scope.outer, base) else {
                 if INERT_BASES.contains(&base.as_str()) {
@@ -978,11 +1047,14 @@ impl<'a> JvmResolver<'a> {
             match self.probe(base_class, name, seen) {
                 Probe::Absent => {}
                 Probe::Unknown => return Probe::Unknown,
-                Probe::Found(id) if found.is_none_or(|f| f == id) => found = Some(id),
-                Probe::Found(_) => return Probe::Unknown,
+                Probe::Conflict => return Probe::Conflict,
+                Probe::Found(id, ar) if found.is_none_or(|(f, _)| f == id) => {
+                    found = Some((id, ar))
+                }
+                Probe::Found(..) => return Probe::Conflict,
             }
         }
-        found.map_or(Probe::Absent, Probe::Found)
+        found.map_or(Probe::Absent, |(id, ar)| Probe::Found(id, ar))
     }
 
     fn static_import(&self, cx: &Cx<'a, '_>, name: &str) -> Option<&'a str> {
@@ -1003,10 +1075,10 @@ impl<'a> JvmResolver<'a> {
                 return None;
             };
             match self.probe(class, name, &mut Vec::new()) {
-                Probe::Found(id) if !import.wildcard => return Some(id),
-                Probe::Found(id) => wildcard.push(id),
-                Probe::Unknown if !import.wildcard => return None,
-                Probe::Absent | Probe::Unknown => {}
+                Probe::Found(id, _) if !import.wildcard => return Some(id),
+                Probe::Found(id, _) => wildcard.push(id),
+                Probe::Unknown | Probe::Conflict if !import.wildcard => return None,
+                Probe::Absent | Probe::Unknown | Probe::Conflict => {}
             }
         }
         wildcard.dedup();
