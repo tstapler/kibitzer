@@ -362,7 +362,7 @@ rate is at most 40%, and an independent labeler's sample confirms it.
 | Condition | Strict mode |
 |---|---|
 | Hand-built positives and negatives | Pass (`testdata/test-quality/go/oracle/`) |
-| Every corpus finding triaged | Done, by the author (57 pooled findings, 11 of them on the corpus) |
+| Every corpus finding triaged | Done for the 2026-12-24 build, by the author (57 pooled findings, 11 of them on the corpus) |
 | Upper bound at most 40% | **Fail**: 58.4% on the author's labels, 55.0% on the independent labels |
 | Independent labeler confirms | **Does not confirm**: 24 of 57 false ([labels of the first strict scan](#independent-labels-of-the-first-strict-scan-2026-12-27)) |
 
@@ -370,6 +370,8 @@ rate is at most 40%, and an independent labeler's sample confirms it.
 false positives are deliberate no-panic tests and tolerated errors. `empty-stub` alone is under the
 bar (independent labels: 2 of 20 false, upper bound 30.1%), but those findings come from an older
 build, so it is a candidate for a narrower mode only after it is re-measured on the current one.
+The [later independent review](#re-backtest-after-the-deliberate-stub-exclusion-2026-12-26) of 37
+findings also missed the bar (15 false, upper bound 56.5%).
 
 ## Unverified / not relied on
 
