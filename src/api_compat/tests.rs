@@ -31,7 +31,7 @@ fn run_fixture(lang: Language, dir: &str, case: &str, ext: &str) -> Vec<ApiChang
 }
 
 /// (language, fixture dir, extension, optional-param case, removed case, renamed case).
-const MATRIX: [(Language, &str, &str, &str, &str, &str); 5] = [
+const MATRIX: [(Language, &str, &str, &str, &str, &str); 7] = [
     (
         Language::Go,
         "go",
@@ -71,6 +71,22 @@ const MATRIX: [(Language, &str, &str, &str, &str, &str); 5] = [
         "add_optional_param",
         "removed",
         "removed",
+    ),
+    (
+        Language::Java,
+        "java",
+        "java",
+        "add_param",
+        "removed",
+        "renamed",
+    ),
+    (
+        Language::Kotlin,
+        "kotlin",
+        "kt",
+        "add_param",
+        "removed",
+        "renamed",
     ),
 ];
 
@@ -187,8 +203,10 @@ fn removed_symbol_is_breaking_in_every_language() {
 
 #[test]
 fn renamed_symbol_is_breaking_and_names_the_new_symbol() {
-    for (lang, dir, ext, _, _, renamed) in
-        [MATRIX[0], MATRIX[1], MATRIX[2], MATRIX[3]].map(|(l, d, e, a, b, c)| (l, d, e, a, b, c))
+    for (lang, dir, ext, _, _, renamed) in [
+        MATRIX[0], MATRIX[1], MATRIX[2], MATRIX[3], MATRIX[5], MATRIX[6],
+    ]
+    .map(|(l, d, e, a, b, c)| (l, d, e, a, b, c))
     {
         let found = run_fixture(lang, dir, renamed, ext);
         assert_eq!(found.len(), 1, "{lang:?}: {found:?}");
@@ -210,6 +228,8 @@ fn private_only_changes_produce_no_findings() {
         (Language::Python, "python", "py"),
         (Language::JavaScript, "javascript", "js"),
         (Language::TypeScript, "typescript", "ts"),
+        (Language::Java, "java", "java"),
+        (Language::Kotlin, "kotlin", "kt"),
     ] {
         assert!(
             run_fixture(lang, dir, "private_only", ext).is_empty(),

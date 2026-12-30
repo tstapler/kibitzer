@@ -133,6 +133,8 @@ pub(super) static LANG_FIXTURES: &[(&str, Column, Fixture)] = &[
     ),
     ("bulk-fetch-linear-scan", Column::Java, bulk_fetch_java),
     ("bulk-fetch-linear-scan", Column::Kotlin, bulk_fetch_kotlin),
+    ("api-compat", Column::Java, api_compat_java),
+    ("api-compat", Column::Kotlin, api_compat_kotlin),
 ];
 
 fn run(
@@ -486,5 +488,45 @@ fn primitive_obsession_kotlin() -> usize {
         "primitive-obsession-kotlin",
         check_kotlin_source,
         "fun f(name: String, email: String) {}",
+    )
+}
+
+/// api-compat diffs against the git baseline, so the fixture commits `before` and runs on `after`.
+fn api_compat_change(name: &str, file: &str, before: &str, after: &str) -> usize {
+    let dir = crate::test_dir::TestDir::new("kibitzer-parity-apicompat-");
+    let git = |args: &[&str]| {
+        let identity = ["-c", "user.name=t", "-c", "user.email=t@t"];
+        let mut cmd = crate::git_cmd::git_command(&dir);
+        cmd.args(identity)
+            .args(["-c", "commit.gpgsign=false"])
+            .args(args);
+        let out = crate::git_cmd::bounded_output(cmd, crate::git_cmd::BASELINE_TIMEOUT);
+        assert!(out.is_some_and(|o| o.status.success()), "git {args:?}");
+    };
+    git(&["init", "-q"]);
+    std::fs::write(dir.join(file), before).expect("write base");
+    git(&["add", "."]);
+    git(&["commit", "-q", "-m", "base"]);
+    std::fs::write(dir.join(file), after).expect("write head");
+    crate::checker::run_checker_configured(name, &dir.join(file), after, None)
+        .expect("checker runs")
+        .len()
+}
+
+fn api_compat_java() -> usize {
+    api_compat_change(
+        "api-compat-java",
+        "Svc.java",
+        "public class Svc { public int f(int a) { return a; } }\n",
+        "public class Svc { public int f(int a, int b) { return a; } }\n",
+    )
+}
+
+fn api_compat_kotlin() -> usize {
+    api_compat_change(
+        "api-compat-kotlin",
+        "Svc.kt",
+        "class Svc { fun f(a: Int): Int = a }\n",
+        "class Svc { fun f(a: Int, b: Int): Int = a }\n",
     )
 }
