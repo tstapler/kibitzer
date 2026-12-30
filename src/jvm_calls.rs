@@ -1,12 +1,10 @@
-//! Java and Kotlin call edges for the architecture model (T3.3d, T3.3e): resolver B of
-//! `project_plans/non-rust-parity-extraction/implementation/spikes/call-edges.md`. A call
-//! resolves only through a class or package it names (`m()`, `this.m()`, `super.m()`,
-//! `Type.m()`, Kotlin's top-level `f()` and extension receivers); a type is found through the
-//! file's declared package and imports, never by a repo-wide name match. Value receivers,
-//! rebound names, receiver lambdas, anonymous classes and ambiguity stay unresolved.
-//! Ids are `<dir>::[Class.]name`, so same-named classes in one directory share an id.
+//! Java and Kotlin call edges (T3.3d, T3.3e), resolver B of the call-edges spike: a call
+//! resolves only through a class or package it names or inherits from (`m()`, `this.m()`,
+//! `Type.m()`, Kotlin top-level and extension calls), found via the file's package and imports.
+//! Value receivers, rebound names, receiver lambdas, anonymous classes and ambiguity stay
+//! unresolved. Ids are `<dir>::[Class.]name`, so same-named classes in one directory share one.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -75,6 +73,7 @@ pub(crate) struct JvmFileWalk {
 /// Names a function binds, each with the byte offset from which it is in scope.
 type Bindings = Vec<(String, usize)>;
 
+const MAX_TYPE_DEPTH: usize = 8;
 const OBJECT_METHODS: &[&str] = &[
     "toString",
     "equals",
@@ -520,10 +519,16 @@ impl JvmFileWalk {
                         .into_iter()
                         .for_each(|i| bind(i, declaration_end(n)));
                 }
-                "parameter" | "class_parameter" | "catch_block" => {
+                "parameter" | "class_parameter" => {
                     first_identifier(n)
                         .into_iter()
                         .for_each(|i| bind(i, n.end_byte()));
+                }
+                // Bound from the name, not the block's end: the block is where it is used.
+                "catch_block" => {
+                    first_identifier(n)
+                        .into_iter()
+                        .for_each(|i| bind(i, i.end_byte()));
                 }
                 _ => {}
             }
@@ -653,7 +658,12 @@ fn lambda_is_receiverless(lambda: Node, source: &str) -> bool {
     let Some(call) = call.filter(|c| c.kind() == "call_expression") else {
         return false;
     };
-    let callee = call.named_child(0).map(|c| text(c, source)).unwrap_or("");
+    // `m.getOrPut(1) { .. }` nests the argument call around the callee.
+    let mut head = call.named_child(0);
+    while let Some(inner) = head.filter(|h| h.kind() == "call_expression") {
+        head = inner.named_child(0);
+    }
+    let callee = head.map(|c| text(c, source)).unwrap_or("");
     let name = callee.rsplit(['.', '?']).next().unwrap_or("");
     RECEIVERLESS.contains(&name)
 }
@@ -695,7 +705,8 @@ pub(crate) fn call_context(
             }
             "lambda_literal" => {
                 outermost_function = Some(n);
-                opaque |= !crossed_class && !lambda_is_receiverless(n, source);
+                // Even behind a local class: names it lacks reach the receiver before the outer class.
+                opaque |= !lambda_is_receiverless(n, source);
             }
             "class_declaration" | "object_declaration" | "object_literal" => crossed_class = true,
             _ => {}
@@ -703,7 +714,10 @@ pub(crate) fn call_context(
         cur = n.parent();
     }
     let head = callee.split('.').next().unwrap_or_default();
-    let keyword = head.starts_with("this") || head.starts_with("super");
+    let keyword = ["this", "super"].iter().any(|k| {
+        head.strip_prefix(k)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('@'))
+    });
     let qualified = callee.contains('.');
     let rebound = (kotlin || qualified) && !keyword && {
         let in_function = outermost_function.is_some_and(|f| {
@@ -737,6 +751,8 @@ enum Probe<'a> {
 }
 
 pub(crate) struct JvmResolver<'a> {
+    /// Nesting of `shadowed_by_inherited_type`, cut off so cyclic supertypes cannot recurse.
+    depth: Cell<usize>,
     files: &'a BTreeMap<PathBuf, JvmFileFacts>,
     symbols: HashMap<(&'a Path, Option<&'a str>, &'a str), &'a str>,
     /// Top-level named scopes by (declared package, name).
@@ -789,6 +805,7 @@ impl<'a> JvmResolver<'a> {
             }
         }
         Self {
+            depth: Cell::new(0),
             files,
             symbols,
             tops,
@@ -1062,6 +1079,9 @@ impl<'a> JvmResolver<'a> {
         context: Option<usize>,
         name: &str,
     ) -> Option<ClassRef<'a>> {
+        if self.shadowed_by_inherited_type(file, facts, context, name) {
+            return None;
+        }
         let mut visible = vec![None];
         let mut chain = context;
         while let Some(i) = chain {
@@ -1105,6 +1125,68 @@ impl<'a> JvmResolver<'a> {
         }
     }
 
+    /// A member type `name` inherited by an enclosing class (or possibly so, through an
+    /// unresolved base) wins over the package and imports, and over outer classes' own.
+    fn shadowed_by_inherited_type(
+        &self,
+        file: &'a Path,
+        facts: &'a JvmFileFacts,
+        context: Option<usize>,
+        name: &str,
+    ) -> bool {
+        let depth = self.depth.get();
+        if depth > MAX_TYPE_DEPTH {
+            return true;
+        }
+        self.depth.set(depth + 1);
+        let mut chain = context;
+        let mut shadowed = false;
+        while let Some(i) = chain {
+            if declares_nested(facts, i, name) {
+                break;
+            }
+            if self.may_inherit_type((file, i), name, &mut Vec::new()) {
+                shadowed = true;
+                break;
+            }
+            chain = facts.scopes[i].outer;
+        }
+        self.depth.set(depth);
+        shadowed
+    }
+
+    fn may_inherit_type(
+        &self,
+        class: ClassRef<'a>,
+        name: &str,
+        seen: &mut Vec<ClassRef<'a>>,
+    ) -> bool {
+        let (file, i) = class;
+        let facts = &self.files[file];
+        let scope = &facts.scopes[i];
+        if scope.name.is_none() {
+            return true;
+        }
+        for base in &scope.bases {
+            let Some(found) = self.class_named(file, facts, scope.outer, base) else {
+                if INERT_BASES.contains(&base.as_str()) {
+                    continue;
+                }
+                return true;
+            };
+            if declares_nested(&self.files[found.0], found.1, name) {
+                return true;
+            }
+            if !seen.contains(&found) {
+                seen.push(found);
+                if self.may_inherit_type(found, name, seen) {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
     /// `a.b.C` or `a.b.C.Inner`: the longest declared package prefix that holds the class.
     fn find_fqn(&self, from: &Path, segments: &[&str]) -> Option<ClassRef<'a>> {
         for split in (0..segments.len()).rev() {
@@ -1132,6 +1214,13 @@ impl<'a> JvmResolver<'a> {
         }
         Some(class)
     }
+}
+
+fn declares_nested(facts: &JvmFileFacts, class: usize, name: &str) -> bool {
+    facts
+        .scopes
+        .iter()
+        .any(|s| s.outer == Some(class) && s.name.as_deref() == Some(name))
 }
 
 struct Cx<'a, 'c> {

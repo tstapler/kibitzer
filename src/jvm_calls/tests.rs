@@ -1040,3 +1040,347 @@ fun outer() {
     let m = model_of(&repo);
     assert_targets(&m, "app/App.kt", src, &[("// @local-recursion", None)]);
 }
+
+#[test]
+fn kotlin_calls_should_StayUnresolved_When_LocalNameMerelyStartsWithThisOrSuper() {
+    let src = "\
+package app
+
+fun superFn() {}
+fun thisBar() {}
+fun helper() {}
+
+class C {
+    fun go() {
+        val superFn = { 1 }
+        superFn() // @super-prefix
+        val thisBar = { 2 }
+        thisBar() // @this-prefix
+        val helper = { 3 }
+        helper() // @plain
+    }
+}
+";
+    let repo = TempRepo::new("jvm-kotlin-keyword-prefix", &[("app/App.kt", src)]);
+    let m = model_of(&repo);
+    assert_targets(
+        &m,
+        "app/App.kt",
+        src,
+        &[
+            ("// @super-prefix", None),
+            ("// @this-prefix", None),
+            ("// @plain", None),
+        ],
+    );
+}
+
+#[test]
+fn java_calls_should_NotResolveToRepoClass_When_ExternalBaseMayDeclareMemberType() {
+    let helper = "package p;\npublic class Helper { public static void go() {} }\n";
+    let external = "\
+package p;
+class Use2 extends ext.Lib {
+    void a() { Helper.go(); } // @external-base
+}
+class Use3 implements Runnable {
+    public void run() { Helper.go(); } // @inert-base
+}
+class Use4 extends Plain {
+    void a() { Helper.go(); } // @resolved-base-no-member
+}
+class Plain {}
+class Use5 extends Holder {
+    void a() { Helper.go(); } // @resolved-base-member
+}
+class Holder { static class Helper { static void go() {} } }
+class Use6 {
+    static class Helper { static void go() {} }
+    class In extends ext.Lib {
+        void a() { Helper.go(); } // @own-outer-shadowed-by-inherited
+    }
+    void b() { Helper.go(); } // @declared-member
+}
+class Use7 extends ext.Lib {
+    static class Helper { static void go() {} }
+    void a() { Helper.go(); } // @declared-beats-inherited
+    void anon() {
+        new ext.Lib() {
+            void f() { Helper.go(); } // @anonymous-body
+        };
+    }
+}
+class Use8 extends Mid {
+    void a() { Helper.go(); } // @transitive-external
+}
+class Mid extends ext.Lib {}
+";
+    let repo = TempRepo::new(
+        "jvm-java-member-types",
+        &[("p/Helper.java", helper), ("p/Use.java", external)],
+    );
+    let m = model_of(&repo);
+    assert_targets(
+        &m,
+        "p/Use.java",
+        external,
+        &[
+            ("// @external-base", None),
+            (
+                "// @inert-base",
+                Some(&id(&m, "p/Helper.java", "Helper.go")),
+            ),
+            (
+                "// @resolved-base-no-member",
+                Some(&id(&m, "p/Helper.java", "Helper.go")),
+            ),
+            ("// @resolved-base-member", None),
+            ("// @own-outer-shadowed-by-inherited", None),
+            (
+                "// @declared-member",
+                Some(&id(&m, "p/Use.java", "Helper.go")),
+            ),
+            (
+                "// @declared-beats-inherited",
+                Some(&id(&m, "p/Use.java", "Helper.go")),
+            ),
+            ("// @anonymous-body", None),
+            ("// @transitive-external", None),
+        ],
+    );
+}
+
+#[test]
+fn kotlin_calls_should_StayUnresolved_When_NameIsImplicitOrBoundInAnUnusualForm() {
+    let src = "\
+package app
+
+fun copy() {}
+fun helper() {}
+fun maxOf() {}
+fun synchronized() {}
+
+data class D(val a: Int) {
+    fun go() {
+        copy() // @data-copy
+    }
+}
+
+class C(val x: List<Int>) {
+    fun catcher() {
+        try {
+            helper() // @before-catch
+        } catch (helper: Exception) {
+            helper() // @catch-param
+        }
+    }
+    fun stdlib() {
+        maxOf() // @maxOf
+        synchronized() // @synchronized
+    }
+    fun receiverless(m: MutableMap<Int, Int>) {
+        m.getOrPut(1) {
+            helper() // @getOrPut
+        }
+        x.sumOf {
+            helper() // @sumOf
+        }
+    }
+    fun receiver() {
+        with(x) {
+            this.plain() // @this-in-receiver-lambda
+        }
+    }
+    fun plain() {}
+    inner class In {
+        fun other() {}
+        fun go() {
+            this@C.plain() // @labelled-owner
+            this@C.other() // @labelled-owner-lacks
+            this@Missing.plain() // @unknown-label
+        }
+    }
+}
+";
+    let repo = TempRepo::new("jvm-kotlin-unusual", &[("app/App.kt", src)]);
+    let m = model_of(&repo);
+    let helper = id(&m, "app/App.kt", "helper");
+    assert_targets(
+        &m,
+        "app/App.kt",
+        src,
+        &[
+            ("// @data-copy", None),
+            ("// @before-catch", Some(&helper)),
+            ("// @catch-param", None),
+            ("// @maxOf", None),
+            ("// @synchronized", None),
+            ("// @getOrPut", Some(&helper)),
+            ("// @sumOf", Some(&helper)),
+            ("// @this-in-receiver-lambda", None),
+            ("// @labelled-owner", Some(&id(&m, "app/App.kt", "C.plain"))),
+            ("// @labelled-owner-lacks", None),
+            ("// @unknown-label", None),
+        ],
+    );
+}
+
+#[test]
+fn java_calls_should_StayUnresolved_When_TypeNameIsBoundByAnUnusualForm() {
+    let util = "package p;\npublic class Util { public static void run() {} }\n";
+    let src = "\
+package p;
+import java.util.List;
+class Use {
+    void forEach(List<Util> l) {
+        for (Util Util : l) { Util.run(); } // @enhanced-for
+    }
+    void caught() {
+        try { } catch (RuntimeException Util) { Util.run(); } // @catch
+    }
+    void resource() throws Exception {
+        try (java.io.Reader Util = null) { Util.run(); } // @resource
+    }
+    void pattern(Object o) {
+        if (o instanceof String Util) { Util.run(); } // @instanceof
+    }
+    void lambda() {
+        java.util.function.BiConsumer<String, String> f = (Util, y) -> Util.run(); // @inferred
+    }
+    void plain() { Util.run(); } // @unbound
+}
+";
+    let repo = TempRepo::new(
+        "jvm-java-bound-forms",
+        &[("p/Util.java", util), ("p/Use.java", src)],
+    );
+    let m = model_of(&repo);
+    assert_targets(
+        &m,
+        "p/Use.java",
+        src,
+        &[
+            ("// @enhanced-for", None),
+            ("// @catch", None),
+            ("// @resource", None),
+            ("// @instanceof", None),
+            ("// @inferred", None),
+            ("// @unbound", Some(&id(&m, "p/Util.java", "Util.run"))),
+        ],
+    );
+}
+
+#[test]
+fn java_calls_should_NotSkipPastAnExternalStaticImport_When_ALaterWildcardMatches() {
+    let util = "package p;\npublic class Util { public static void run() {} }\n";
+    let src = "\
+package q;
+import static ext.Lib.run;
+import static p.Util.*;
+class Use {
+    void go() { run(); } // @single-import-external
+}
+";
+    let repo = TempRepo::new(
+        "jvm-java-static-import",
+        &[("p/Util.java", util), ("q/Use.java", src)],
+    );
+    let m = model_of(&repo);
+    assert_targets(
+        &m,
+        "q/Use.java",
+        src,
+        &[("// @single-import-external", None)],
+    );
+}
+
+#[test]
+fn java_calls_should_StayUnresolved_When_EnumConstantBodyCallsABareName() {
+    let src = "\
+package p;
+enum E {
+    A { void f() { helper(); } }; // @constant-body
+    void helper() {}
+}
+";
+    let repo = TempRepo::new("jvm-java-enum-body", &[("p/E.java", src)]);
+    let m = model_of(&repo);
+    assert_targets(&m, "p/E.java", src, &[("// @constant-body", None)]);
+}
+
+#[test]
+fn java_calls_should_ResolveThroughInertBasesAndObjectMethods_ByTheirListedNames() {
+    let lib = "package lib;\npublic class U {\n";
+    let inert = [
+        "Closeable",
+        "Cloneable",
+        "Serializable",
+        "AutoCloseable",
+        "Comparable",
+    ];
+    let object = ["finalize", "clone", "wait"];
+    let mut u = String::from(lib);
+    let mut users = String::from("package q;\nimport static lib.U.*;\n");
+    for (i, base) in inert.iter().enumerate() {
+        u.push_str(&format!("public static void inert{i}() {{}}\n"));
+        users.push_str(&format!(
+            "class I{i} implements {base} {{ void go() {{ inert{i}(); }} }}\n"
+        ));
+    }
+    for name in object {
+        u.push_str(&format!("public static void {name}() {{}}\n"));
+        users.push_str(&format!(
+            "class O{name} {{ void go() {{ {name}(); }} }} // @o-{name}\n"
+        ));
+    }
+    u.push_str("}\n");
+    let repo = TempRepo::new(
+        "jvm-java-tables",
+        &[("lib/U.java", &u), ("q/Use.java", &users)],
+    );
+    let m = model_of(&repo);
+    for (i, base) in inert.iter().enumerate() {
+        let line = line_of(&users, &format!("{{ inert{i}(); }} }}"));
+        assert_eq!(
+            target(&m, "q/Use.java", line),
+            Some(id(&m, "lib/U.java", &format!("U.inert{i}"))),
+            "{}",
+            base
+        );
+    }
+    for name in object {
+        assert_eq!(
+            target(&m, "q/Use.java", line_of(&users, &format!("// @o-{name}"))),
+            None,
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn kotlin_calls_should_StayUnresolved_When_ALocalClassInAReceiverLambdaCallsAnOuterName() {
+    let src = "\
+package app
+
+class Holder {
+    fun m() {}
+    fun go(x: Int) {
+        with(x) {
+            object Inner {
+                fun run() {
+                    m() // @outer-name-behind-receiver
+                }
+            }
+        }
+    }
+}
+";
+    let repo = TempRepo::new("jvm-kotlin-lambda-class", &[("app/App.kt", src)]);
+    let m = model_of(&repo);
+    assert_targets(
+        &m,
+        "app/App.kt",
+        src,
+        &[("// @outer-name-behind-receiver", None)],
+    );
+}
