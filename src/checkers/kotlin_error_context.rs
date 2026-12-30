@@ -277,6 +277,8 @@ mod tests {
         assert!(lines(src).is_empty());
         let src = "fun g() { try { a() } catch (e: Exception) { fun inner() { throw X(\"m\", e) } } }\nfun f() { try { b() } catch (e: Exception) { throw e } }\n";
         assert!(lines(src).is_empty());
+        let src = "fun g() { try { a() } catch (e: Exception) { val f = fun() { throw X(\"m\", e) } } }\nfun f() { try { b() } catch (e: Exception) { throw e } }\n";
+        assert!(lines(src).is_empty());
     }
 
     #[test]

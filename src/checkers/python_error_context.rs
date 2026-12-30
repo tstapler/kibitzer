@@ -8,7 +8,7 @@ use crate::error_idiom::{self, ErrorIdiom, Site};
 
 /// Flags a `raise X(..)` inside an `except` clause that has no `from` cause. Two shapes:
 /// the raised exception's arguments use the caught name (`raise X(str(e))`, `raise X(f"{e}")`),
-/// which flattens the error to text and drops the chain; and any other new exception, reported
+/// which drops the chain (or flattens it to text); and any other new exception, reported
 /// only in files that already write `raise X(..) from e` (the same same-file signal
 /// `java-error-context` requires, since implicit chaining makes the plain form acceptable).
 ///
@@ -18,7 +18,7 @@ pub struct PythonErrorContext;
 
 const NAME: &str = "python-error-context";
 
-const STRINGIFIED_MESSAGE: &str = "raises a new exception built from the caught one without `from` \u{2014} chain it with `raise X(..) from e` instead of flattening it to text";
+const STRINGIFIED_MESSAGE: &str = "raises a new exception built from the caught one without `from` \u{2014} chain it with `raise X(..) from e` so the cause is kept";
 const UNCHAINED_MESSAGE: &str = "raises a new exception without `from` despite this file's `raise X(..) from e` convention \u{2014} chain the caught exception here too";
 
 impl Checker for PythonErrorContext {
@@ -54,17 +54,19 @@ impl ErrorIdiom for PythonErrorContext {
         let mut unchained = Vec::new();
         let mut sites = Vec::new();
         crate::tree_walk::walk_preorder(tree.root_node(), &mut |n| {
-            if n.kind() != "raise_statement" || !raises_call(n) {
+            if n.kind() != "raise_statement" {
                 return true;
             }
             let caught = enclosing_except(n).map(|e| alias(e, src));
             match n.child_by_field_name("cause") {
+                // `raise X from e` (no call) is the convention too
                 Some(cause) => {
                     chains = chains
                         || caught
                             .flatten()
                             .is_some_and(|a| cause.utf8_text(src) == Ok(a));
                 }
+                None if !raises_call(n) => {}
                 None => match caught {
                     Some(Some(a)) if mentions_args(n, a, src) => {
                         sites.push((n.start_position().row, Site::at(n, STRINGIFIED_MESSAGE)));
@@ -211,6 +213,7 @@ mod tests {
             "raise X(str(e)) from e",
             "raise X(str(e)) from None",
             "raise X('m') from e",
+            "raise X from e",
             "log(e)",
         ] {
             let src = format!("{CHAINS}try:\n    a()\nexcept ValueError as e:\n    {body}\n");
@@ -233,8 +236,23 @@ mod tests {
             let src = format!("try:\n    a()\nexcept ValueError as e:\n    {inner}");
             assert!(lines(&src).is_empty(), "{inner}");
         }
+        // a bare class-body raise is the class's, not the except clause's
+        let src = "try:\n    a()\nexcept ValueError as e:\n    class K:\n        raise X(str(e))\n";
+        assert!(lines(src).is_empty());
         // a nested function's `from e` is not the file's convention either
         let src = "try:\n    a()\nexcept A as e:\n    def g():\n        raise X('m') from e\ntry:\n    a()\nexcept B:\n    raise X('p')\n";
+        assert!(lines(src).is_empty());
+    }
+
+    #[test]
+    fn non_call_chained_raise_is_the_convention() {
+        let src = "try:\n    a()\nexcept A as e:\n    raise X from e\ntry:\n    a()\nexcept B:\n    raise X('p')\n";
+        assert_eq!(lines(src), vec![8]);
+    }
+
+    #[test]
+    fn caught_name_inside_a_string_literal_is_not_a_use() {
+        let src = "try:\n    a()\nexcept ValueError as e:\n    raise X('e')\n";
         assert!(lines(src).is_empty());
     }
 

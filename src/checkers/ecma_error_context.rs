@@ -405,6 +405,44 @@ mod tests {
     }
 
     #[test]
+    fn every_function_form_is_its_own_scope() {
+        for inner in [
+            "function inner() { throw new Error('m', { cause: e }); }",
+            "const f = function () { throw new Error('m', { cause: e }); };",
+            "const f = function* () { throw new Error('m', { cause: e }); };",
+            "function* inner() { throw new Error('m', { cause: e }); }",
+            "class K { m() { throw new Error('m', { cause: e }); } }",
+        ] {
+            let src = format!(
+                "try {{ a(); }} catch (e) {{ {inner} }}\ntry {{ b(); }} catch (e) {{ throw e; }}"
+            );
+            assert!(lines(&src).is_empty(), "{inner}");
+        }
+    }
+
+    #[test]
+    fn only_promise_reject_with_one_argument_is_a_rethrow_or_wrap() {
+        for body in [
+            "try { a(); } catch (e) { return Promise.resolve(e); }",
+            "try { a(); } catch (e) { return Foo.reject(e); }",
+            "try { a(); } catch (e) { return Promise.reject(e, x); }",
+            "p.catch(e => { throw e; }, extra);",
+        ] {
+            assert!(lines(&with_convention(body)).is_empty(), "{body}");
+        }
+        for wrap in [
+            "Promise.resolve(new Error('m', { cause: e }))",
+            "Foo.reject(new Error('m', { cause: e }))",
+            "Promise.reject(new Error('m', { cause: e }), x)",
+        ] {
+            let src = format!(
+                "try {{ a(); }} catch (e) {{ return {wrap}; }}\ntry {{ b(); }} catch (e) {{ throw e; }}"
+            );
+            assert!(lines(&src).is_empty(), "{wrap}");
+        }
+    }
+
+    #[test]
     fn a_throw_outside_a_handler_is_not_the_convention() {
         let src = "function f(e) { throw new Error('m', { cause: e }); }\ntry { b(); } catch (e) { throw e; }";
         assert!(lines(src).is_empty());
