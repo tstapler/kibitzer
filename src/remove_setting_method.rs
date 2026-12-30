@@ -113,6 +113,8 @@ fn is_candidate(
     sym.kind == SymbolKind::Method
         // Rust has no call edges to vet callers; `remove-setting-method-rust` covers it.
         && ModelArm::of_path(&sym.file) == ModelArm::NonRust
+        // TS/JS now have field accesses; T3.6e lifts this once the port has corpus evidence.
+        && sym.file.extension().is_some_and(|e| e == "go")
         && is_setter_name(&sym.name)
         && (!sym.exported || is_internal_package(pkg_path))
         && !is_test_file(sym.file.strip_prefix(repo_root).unwrap_or(&sym.file))
