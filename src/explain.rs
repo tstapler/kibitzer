@@ -205,8 +205,15 @@ fn default_lines(name: &str) -> Vec<String> {
     if let Some(entry) = crate::opt_in::entry_for(name) {
         let snippet = serde_json::to_string_pretty(&serde_json::json!({ "checks": [entry] }))
             .unwrap_or_default();
+        let narrowed = crate::config::NARROWED_DEFAULTS.contains(&name);
         let mut out = vec![
-            "Default: off (opt-in)".to_string(),
+            if narrowed {
+                format!(
+                    "Default: on for empty or TODO-only tests only; turn off with `kibitzer check disable {name}`. The full check is opt-in."
+                )
+            } else {
+                "Default: off (opt-in)".to_string()
+            },
             format!("Enable: kibitzer check enable {name}"),
             "Or add this to .kibitzer/inspect.json:".to_string(),
         ];

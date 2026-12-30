@@ -996,7 +996,26 @@ fn assemble_default_checks(rust: Vec<Check>) -> Vec<Check> {
         .chain(claude_kb_checks())
         .chain(rust)
         .chain(api_compat_checks())
+        .chain(empty_stub_checks())
         .collect()
+}
+
+/// Defaults that run only part of a checker: the rest stays opt-in under the same name, so
+/// `check enable` still writes a full entry that replaces this one.
+pub(crate) const NARROWED_DEFAULTS: &[&str] = &["test-no-assertion-go"];
+
+/// The one part of the test-quality checks that passed the promotion rule
+/// (`docs/test-effectiveness.md`): Go tests with an empty or TODO-only body.
+fn empty_stub_checks() -> Vec<Check> {
+    let option = crate::checkers::test_no_assertion::OPT_EMPTY_STUB;
+    vec![Check {
+        options: Some(serde_json::json!({ option: true })),
+        ..native_check(
+            "test-no-assertion-go",
+            Severity::Advisory,
+            &["**/*_test.go"],
+        )
+    }]
 }
 
 /// Authoring checks for Claude Code's own `.claude/{skills,agents,commands}` trees
@@ -1052,7 +1071,8 @@ fn prose_checks() -> Vec<Check> {
 /// Static test-quality checks, one `Check` per language instance. Registered (via
 /// `inventory::submit!`) and reachable by name, but deliberately NOT chained into
 /// [`default_checks`]: no language passed the owner's per-language promotion rule
-/// (`docs/test-no-assertion-promotion.md`). `test-tautology-<lang>` and `test-mock-only-<lang>`
+/// (`docs/test-no-assertion-promotion.md`). The Go `empty-stub` subset is the exception, see
+/// [`empty_stub_checks`]. `test-tautology-<lang>` and `test-mock-only-<lang>`
 /// join here when those checkers land.
 // Nothing chains this by design; tests and `kibitzer check enable` are its callers.
 #[allow(dead_code)]

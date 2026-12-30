@@ -8,7 +8,7 @@
 use serde_json::{Value, json};
 
 use crate::checker::Language;
-use crate::config::Check;
+use crate::config::{Check, NARROWED_DEFAULTS};
 use crate::language_parity::{Column, FamilyRow, LANGUAGE_PARITY, LangParity, Reach, cell_code};
 use crate::rust_parity::{Coverage, alias_of, coverage_for};
 
@@ -117,7 +117,7 @@ fn runs_by_default(name: &str, defaults: &[Check]) -> bool {
 /// names and aliases, names with a Rust opt-in snippet) keeps its existing path.
 pub fn opt_in(name: &str) -> Option<OptIn> {
     let defaults = crate::config::default_checks();
-    if runs_by_default(name, &defaults) {
+    if runs_by_default(name, &defaults) && !NARROWED_DEFAULTS.contains(&name) {
         return None;
     }
     let (kind, language, own_globs) = if let Some(checker) = crate::checker::lookup(name) {

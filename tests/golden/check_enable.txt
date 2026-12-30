@@ -2035,16 +2035,18 @@ exit=0
   ]
 }
 $ kibitzer check disable test-no-assertion-go
-test-no-assertion-go: disabled (removed from "checks")
+test-no-assertion-go: disabled (added to "disabled")
 wrote <dir>/.kibitzer/inspect.json
 exit=0
 --- config
 {
-  "checks": []
+  "checks": [],
+  "disabled": [
+    "test-no-assertion-go"
+  ]
 }
 $ kibitzer check disable --rust test-no-assertion-go
-test-no-assertion-go: disabled (added to "disabled")
-wrote <dir>/.kibitzer/inspect.json
+test-no-assertion-go: already disabled
 exit=0
 --- config
 {
@@ -2058,7 +2060,7 @@ test-no-assertion-go
 Rust status: Not applicable for Rust (reason: Applies to Go files only; Rust files use `test-no-assertion-rust`.)
 Rust name: (no Rust equivalent)
 Why: Applies to Go files only; Rust files use `test-no-assertion-rust`.
-Default: off (opt-in)
+Default: on for empty or TODO-only tests only; turn off with `kibitzer check disable test-no-assertion-go`. The full check is opt-in.
 Enable: kibitzer check enable test-no-assertion-go
 Or add this to .kibitzer/inspect.json:
   {

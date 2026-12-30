@@ -460,7 +460,9 @@ pub fn render_doc(rows: &[FamilyRow], defaults: &[Check]) -> String {
          `syntax-rules-go` is `D` at name level only: 8 of its 10 Go rules are opt-in through \
          `enable_rules` (#299, #300, #309). Row 2 (`syntax-rules-conditional`) is `D` for the same \
          reason: `consolidate-conditional` and `remove-control-flag` fire in TypeScript, JavaScript, \
-         Python, Java and Kotlin only with `enable_rules`.\n\n",
+         Python, Java and Kotlin only with `enable_rules`. \
+         `test-no-assertion` is `D` for Go in the same partial sense: only empty or TODO-only test \
+         bodies are reported by default.\n\n",
     );
     out.push_str("## Matrix\n\n");
     out.push_str("| # | Family | Go | TypeScript | JavaScript | Python | Java | Kotlin |\n");
