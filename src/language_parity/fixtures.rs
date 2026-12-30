@@ -47,6 +47,18 @@ pub(super) static LANG_FIXTURES: &[(&str, Column, Fixture)] = &[
     ),
     ("ignored-error", Column::Python, ignored_error_python),
     ("ignored-error", Column::Kotlin, ignored_error_kotlin),
+    (
+        "lost-exception-cause",
+        Column::TypeScript,
+        lost_cause_typescript,
+    ),
+    (
+        "lost-exception-cause",
+        Column::JavaScript,
+        lost_cause_javascript,
+    ),
+    ("lost-exception-cause", Column::Python, lost_cause_python),
+    ("lost-exception-cause", Column::Kotlin, lost_cause_kotlin),
     ("sentinel-return", Column::TypeScript, sentinel_typescript),
     ("sentinel-return", Column::JavaScript, sentinel_javascript),
     ("sentinel-return", Column::Python, sentinel_python),
@@ -146,6 +158,35 @@ fn ignored_error_javascript() -> usize {
 fn ignored_error_python() -> usize {
     let src = "try:\n    g()\nexcept Exception:\n    pass\n";
     run("python-ignored-error", check_python_source, src)
+}
+
+const JS_LOST_CAUSE: &str = "try { g(); } catch (e) { throw new Error('wrap'); }";
+
+fn lost_cause_typescript() -> usize {
+    run(
+        "typescript-lost-exception-cause",
+        check_typescript_source,
+        JS_LOST_CAUSE,
+    )
+}
+
+fn lost_cause_javascript() -> usize {
+    run(
+        "javascript-lost-exception-cause",
+        check_javascript_source,
+        JS_LOST_CAUSE,
+    )
+}
+
+fn lost_cause_python() -> usize {
+    let src = "try:\n    g()\nexcept OSError as e:\n    raise ValueError('wrap')\n";
+    run("python-lost-exception-cause", check_python_source, src)
+}
+
+fn lost_cause_kotlin() -> usize {
+    let src =
+        "fun f() { try { g() } catch (e: Exception) { throw IllegalStateException(\"wrap\") } }";
+    run("kotlin-lost-exception-cause", check_kotlin_source, src)
 }
 
 fn ignored_error_kotlin() -> usize {

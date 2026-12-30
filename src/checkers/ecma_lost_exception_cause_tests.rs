@@ -1,0 +1,251 @@
+use super::*;
+use crate::test_support::{check_javascript_source, check_typescript_source};
+
+fn ts(src: &str) -> Vec<usize> {
+    check_typescript_source(&TYPESCRIPT, src)
+        .unwrap()
+        .iter()
+        .map(|f| f.line)
+        .collect()
+}
+
+fn js(src: &str) -> Vec<usize> {
+    check_javascript_source(&JAVASCRIPT, src)
+        .unwrap()
+        .iter()
+        .map(|f| f.line)
+        .collect()
+}
+
+#[test]
+fn flags_message_only_wrap_and_reports_the_throw_line() {
+    let src = "function f() {\n  try { g(); } catch (e) {\n    throw new Error(`wrap: ${e.message}`);\n  }\n}";
+    assert_eq!(ts(src), vec![3]);
+    assert_eq!(js(src), vec![3]);
+}
+
+#[test]
+fn flags_call_style_construction_and_namespaced_constructors() {
+    assert_eq!(
+        ts("try { g(); } catch (e) { throw TypeError('x'); }").len(),
+        1
+    );
+    assert_eq!(
+        ts("try { g(); } catch (e) { throw new errors.HttpError('x'); }").len(),
+        1
+    );
+}
+
+#[test]
+fn allows_cause_in_options_object() {
+    assert!(ts("try { g(); } catch (e) { throw new Error('x', { cause: e }); }").is_empty());
+    assert!(ts("try { g(); } catch (e) { throw new Error('x', { cause }); }").is_empty());
+    assert!(ts("try { g(); } catch (e) { throw new Error('x', { cause: e.inner }); }").is_empty());
+}
+
+#[test]
+fn allows_caught_value_passed_directly_or_in_a_details_object() {
+    assert!(ts("try { g(); } catch (e) { throw new WrapError('x', e); }").is_empty());
+    assert!(ts("try { g(); } catch (e) { throw new WrapError('x', e as Error); }").is_empty());
+    assert!(ts("try { g(); } catch (e) { throw new WrapError('x', { original: e }); }").is_empty());
+    assert!(ts("try { g(); } catch (e) { throw new WrapError('x', { e }); }").is_empty());
+    assert!(ts("try { g(); } catch (e) { throw new AggregateError([e], 'x'); }").is_empty());
+}
+
+#[test]
+fn allows_e_dot_cause_and_nested_wrapper() {
+    assert!(ts("try { g(); } catch (e) { throw new Error('x', { cause: e.cause }); }").is_empty());
+    assert!(ts("try { g(); } catch (e) { throw new WrapError('x', e.cause); }").is_empty());
+    assert!(
+        ts("try { g(); } catch (e) { throw new OuterError(new InnerError('i', e)); }").is_empty()
+    );
+}
+
+#[test]
+fn flags_a_nested_wrapper_that_does_not_carry_the_cause() {
+    assert_eq!(
+        ts("try { g(); } catch (e) { throw new OuterError(new InnerError('i')); }").len(),
+        1
+    );
+}
+
+#[test]
+fn a_non_throwable_nested_constructor_does_not_chain() {
+    assert_eq!(
+        ts("try { g(); } catch (e) { throw new OuterError(new Holder(e)); }").len(),
+        1
+    );
+}
+
+#[test]
+fn ignores_rethrow_zero_arg_and_non_error_constructors() {
+    assert!(ts("try { g(); } catch (e) { throw e; }").is_empty());
+    assert!(ts("try { g(); } catch (e) { throw new Error(); }").is_empty());
+    assert!(ts("try { g(); } catch (e) { throw new Response('x'); }").is_empty());
+    assert!(ts("function f() { throw new Error('x'); }").is_empty());
+}
+
+#[test]
+fn ignores_optional_binding_and_destructured_param() {
+    assert!(ts("try { g(); } catch { throw new Error('x'); }").is_empty());
+    assert!(ts("try { g(); } catch ({ message }) { throw new Error(message); }").is_empty());
+}
+
+#[test]
+fn follows_local_alias_of_the_caught_value() {
+    assert!(
+        ts("try { g(); } catch (e) { const c = e.cause; throw new WrapError('x', c); }").is_empty()
+    );
+    assert_eq!(
+        ts("try { g(); } catch (e) { const c = 1; throw new Error('x', { cause: c }); }").len(),
+        0,
+        "an explicit `cause` key is accepted whatever its value"
+    );
+    assert_eq!(
+        ts("try { g(); } catch (e) { const c = 1; throw new WrapError('x', c); }").len(),
+        1
+    );
+}
+
+#[test]
+fn a_logging_call_before_the_throw_records_the_cause() {
+    assert!(
+        ts("try { g(); } catch (e) { console.error('x', e); throw new Error('y'); }").is_empty()
+    );
+    assert!(
+        ts("try { g(); } catch (e) { logger.warn({ err: e }, 'x'); throw new Error('y'); }")
+            .is_empty()
+    );
+    assert!(
+        ts("async function f() { try { g(); } catch (e) { await report(e); Sentry.captureException(e); throw new Error('y'); } }")
+            .is_empty()
+    );
+}
+
+#[test]
+fn a_logging_call_that_does_not_take_the_caught_value_is_not_a_record() {
+    assert_eq!(
+        ts("try { g(); } catch (e) { console.error('x', e.message); throw new Error('y'); }").len(),
+        1
+    );
+    assert_eq!(
+        ts("try { g(); } catch (e) { cleanup(e); throw new Error('y'); }").len(),
+        1
+    );
+    assert_eq!(
+        ts("try { g(); } catch (e) { console.error('x'); throw new Error('y'); }").len(),
+        1
+    );
+}
+
+#[test]
+fn a_log_after_the_throw_or_in_a_sibling_branch_is_not_a_record() {
+    assert_eq!(
+        ts(
+            "try { g(); } catch (e) { if (a) { console.error(e); } else { throw new Error('y'); } }"
+        )
+        .len(),
+        1
+    );
+}
+
+#[test]
+fn a_dominating_log_outside_the_enclosing_branch_still_records() {
+    assert!(
+        ts("try { g(); } catch (e) { console.error(e); if (a) { throw new Error('y'); } }")
+            .is_empty()
+    );
+}
+
+#[test]
+fn a_throw_inside_a_nested_function_is_not_this_catchs_exit() {
+    for body in [
+        "const h = () => { throw new Error('x'); };",
+        "const h = function () { throw new Error('x'); };",
+        "function h() { throw new Error('x'); }",
+        "const o = { m() { throw new Error('x'); } };",
+        "class K { m() { throw new Error('x'); } }",
+    ] {
+        let src = format!("try {{ g(); }} catch (e) {{ {body} }}");
+        assert!(ts(&src).is_empty(), "{body}");
+    }
+}
+
+#[test]
+fn a_nested_function_holding_its_own_catch_is_scanned_against_that_catch() {
+    let src = "try { g(); } catch (e) { const h = () => { try { k(); } catch (inner) { throw new Error('x'); } }; }";
+    assert_eq!(ts(src).len(), 1);
+}
+
+#[test]
+fn nested_catch_shadows_the_outer_binding() {
+    let src =
+        "try { a(); } catch (e) { try { b(); } catch (f) { throw new Error('x', { cause: e }); } }";
+    assert_eq!(ts(src).len(), 0, "an explicit cause key counts");
+    let src = "try { a(); } catch (e) { try { b(); } catch (f) { throw new WrapError('x', e); } }";
+    assert_eq!(ts(src).len(), 1, "e is not the inner catch's binding");
+}
+
+#[test]
+fn throw_in_a_try_body_inside_the_catch_is_checked_against_the_catch() {
+    let src = "try { a(); } catch (e) { try { b(); throw new Error('x'); } finally {} }";
+    assert_eq!(ts(src).len(), 1);
+}
+
+#[test]
+fn a_throw_in_the_try_body_is_not_in_any_catch() {
+    assert!(ts("try { throw new Error('x'); } catch (e) { handle(e); }").is_empty());
+}
+
+#[test]
+fn javascript_arm_uses_its_own_name_and_globs() {
+    assert_eq!(JAVASCRIPT.name, "javascript-lost-exception-cause");
+    assert!(JAVASCRIPT.globs.contains(&"**/*.mjs"));
+    assert_eq!(TYPESCRIPT.globs, &["**/*.ts"]);
+}
+
+#[test]
+fn registers_both_names_with_the_right_language() {
+    let ts = crate::checker::lookup("typescript-lost-exception-cause").unwrap();
+    assert_eq!(ts.language(), Some(Language::TypeScript));
+    let js = crate::checker::lookup("javascript-lost-exception-cause").unwrap();
+    assert_eq!(js.language(), Some(Language::JavaScript));
+}
+
+#[test]
+fn allows_a_spread_of_the_caught_value_into_the_options() {
+    assert!(ts("try { g(); } catch (e) { throw new WrapError('x', { ...e }); }").is_empty());
+}
+
+#[test]
+fn a_shorthand_property_that_is_not_the_caught_value_does_not_chain() {
+    assert_eq!(
+        ts("try { g(); } catch (e) { const other = 1; throw new WrapError('x', { other }); }")
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn flags_exception_suffixed_constructors_too() {
+    assert_eq!(
+        ts("try { g(); } catch (e) { throw new AppException('x'); }").len(),
+        1
+    );
+}
+
+#[test]
+fn an_alias_declared_after_the_throw_does_not_count() {
+    assert_eq!(
+        ts("try { g(); } catch (e) { if (a) { throw new WrapError('x', c); } const c = e; }").len(),
+        1
+    );
+}
+
+#[test]
+fn an_awaited_logging_call_records_the_cause() {
+    assert!(
+        ts("async function f() { try { g(); } catch (e) { await logger.error(e); throw new Error('y'); } }")
+            .is_empty()
+    );
+}

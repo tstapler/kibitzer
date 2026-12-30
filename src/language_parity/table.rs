@@ -91,6 +91,7 @@ pub static TSX_GAPS: &[&str] = &[
     "sentinel-return",
     "test-no-assertion",
     "ignored-error",
+    "lost-exception-cause",
     "file-complexity",
     "primitive-obsession",
     "bulk-fetch-linear-scan",
@@ -205,11 +206,11 @@ pub static LANGUAGE_PARITY: &[FamilyRow] = &[
         "lost-exception-cause",
         [
             na(NO_CAUSE_CHAIN),
-            G,
-            G,
-            G,
+            reg_new(&["typescript-lost-exception-cause"]),
+            reg_new(&["javascript-lost-exception-cause"]),
+            reg_new(&["python-lost-exception-cause"]),
             reg(&["java-lost-exception-cause"]),
-            G,
+            reg_new(&["kotlin-lost-exception-cause"]),
         ],
     ),
     row(

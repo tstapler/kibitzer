@@ -361,6 +361,22 @@ pub static NON_DEFAULT_PARITY: &[ParityRow] = &[
         "kotlin-ignored-error",
         "Applies to Kotlin files only; Rust files use `rust-ignored-error`.",
     ),
+    other_language(
+        "typescript-lost-exception-cause",
+        "Applies to TypeScript files only; Rust files use `lost-error-cause-rust`.",
+    ),
+    other_language(
+        "javascript-lost-exception-cause",
+        "Applies to JavaScript files only; Rust files use `lost-error-cause-rust`.",
+    ),
+    other_language(
+        "python-lost-exception-cause",
+        "Applies to Python files only; Rust files use `lost-error-cause-rust`.",
+    ),
+    other_language(
+        "kotlin-lost-exception-cause",
+        "Applies to Kotlin files only; Rust files use `lost-error-cause-rust`.",
+    ),
     not_applicable(
         "java-swallowed-interrupt",
         "Rust has no checked thread interruption, so there is no swallowed interrupt to flag.",
