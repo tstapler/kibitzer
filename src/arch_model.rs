@@ -911,10 +911,27 @@ pub(crate) fn resolve_type_edges(
         .filter(|s| is_py(&s.file))
         .map(|s| s.id.as_str())
         .collect();
+    let py_resolver = raw_sites
+        .iter()
+        .any(|s| s.python_import.is_some())
+        .then(|| crate::python_calls::PythonResolver::new(packages, &[]));
     raw_sites
         .into_iter()
         .filter_map(|site| anchor_rust_type_site(&type_index, site))
         .map(|site| {
+            if let (Some(resolver), Some(binding)) = (&py_resolver, &site.python_import)
+                && !resolver.defines_class(&site.file, &site.target_text)
+            {
+                let target = resolver.imported_class(&site.file, binding);
+                return TypeRelationEdge {
+                    resolved: target.is_some(),
+                    to: target.map_or(site.target_text, str::to_string),
+                    from: site.type_id,
+                    kind: site.kind_hint,
+                    file: site.file,
+                    line: site.line,
+                };
+            }
             let from_py = is_py(&site.file);
             let edge =
                 resolve_one_type_edge(&type_index, &package_index, file_import_aliases, site);
@@ -2951,6 +2968,7 @@ mod tests {
             file: PathBuf::from("pkg/dog.go"),
             line: 3,
             dotted_text_is_go_package_qualifier: true,
+            python_import: None,
         };
 
         let edges = resolve_type_edges(&packages, &BTreeMap::new(), vec![site]);
@@ -2985,6 +3003,7 @@ mod tests {
             file: PathBuf::from("pkg/file.go"),
             line: 4,
             dotted_text_is_go_package_qualifier: true,
+            python_import: None,
         };
 
         let edges = resolve_type_edges(&packages, &BTreeMap::new(), vec![site]);
@@ -3015,6 +3034,7 @@ mod tests {
             file: PathBuf::from("pkg/locker.go"),
             line: 2,
             dotted_text_is_go_package_qualifier: true,
+            python_import: None,
         };
 
         let edges = resolve_type_edges(&packages, &BTreeMap::new(), vec![site]);
@@ -3101,6 +3121,7 @@ mod tests {
             file: file.clone(),
             line: 5,
             dotted_text_is_go_package_qualifier: true,
+            python_import: None,
         };
 
         let edges = resolve_type_edges(&packages, &aliases, vec![site]);
@@ -3154,6 +3175,7 @@ mod tests {
             file: PathBuf::from("pkg/dog.go"),
             line: 1,
             dotted_text_is_go_package_qualifier: true,
+            python_import: None,
         };
 
         // No file_import_aliases entry for "other" at all — the fallback path this test
@@ -3204,6 +3226,7 @@ mod tests {
             file: PathBuf::from("app/bar.ts"),
             line: 2,
             dotted_text_is_go_package_qualifier: false,
+            python_import: None,
         };
 
         let edges = resolve_type_edges(&packages, &BTreeMap::new(), vec![site]);
@@ -3227,6 +3250,7 @@ mod tests {
             file: PathBuf::from("app/bar.ts"),
             line: 2,
             dotted_text_is_go_package_qualifier: false,
+            python_import: None,
         };
 
         let edges = resolve_type_edges(&packages, &BTreeMap::new(), vec![site]);
@@ -3267,6 +3291,7 @@ mod tests {
             file: PathBuf::from("app/foo.tsx"),
             line: 1,
             dotted_text_is_go_package_qualifier: false,
+            python_import: None,
         };
 
         let edges = resolve_type_edges(&packages, &BTreeMap::new(), vec![site]);

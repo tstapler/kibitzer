@@ -414,6 +414,8 @@ pub(crate) struct PythonResolver<'a> {
     methods: HashMap<(&'a Path, &'a str, &'a str), &'a str>,
     classes: HashMap<(&'a Path, &'a str), Vec<&'a SymbolNode>>,
     class_by_id: HashMap<&'a str, &'a SymbolNode>,
+    /// Files defining a class of each name, for following a package's re-export.
+    class_files: HashMap<&'a str, Vec<&'a Path>>,
     bases: HashMap<&'a str, Vec<Option<&'a str>>>,
     module_cache: RefCell<ModuleCache<'a>>,
 }
@@ -461,6 +463,10 @@ impl<'a> PythonResolver<'a> {
             .filter(|s| id_count.get(s.id.as_str()) == Some(&1))
             .map(|s| (s.id.as_str(), *s))
             .collect();
+        let mut class_files: HashMap<&str, Vec<&Path>> = HashMap::new();
+        for (file, name) in classes.keys() {
+            class_files.entry(name).or_default().push(file);
+        }
         let mut bases: HashMap<&str, Vec<Option<&str>>> = HashMap::new();
         for edge in type_edges.iter().filter(|e| is_py(&e.file)) {
             bases
@@ -481,6 +487,7 @@ impl<'a> PythonResolver<'a> {
             methods,
             classes,
             class_by_id,
+            class_files,
             bases,
             module_cache: RefCell::default(),
         }
@@ -543,6 +550,37 @@ impl<'a> PythonResolver<'a> {
         }
         let module = self.module_file(file, binding.level, &binding.module)?;
         self.member(self.unique_class(module, imported)?, name)
+    }
+
+    /// The repo class a base name bound by `from m import Name [as Alias]` refers to. `None`
+    /// when the import leaves the repo. When `m` does not define `Name` it is taken to
+    /// re-export it if exactly one class of that name sits in its reach: anywhere under a
+    /// package directory, or beside a plain module.
+    pub(crate) fn imported_class(&self, file: &Path, binding: &ImportBinding) -> Option<&'a str> {
+        let module = self.module_file(file, binding.level, &binding.module)?;
+        let name = binding.name.as_deref()?;
+        if let Some(class) = self.unique_class(module, name) {
+            return Some(class.id.as_str());
+        }
+        let root = module.parent()?;
+        let is_package = module.file_name().is_some_and(|n| n == "__init__.py");
+        let mut reach = self.class_files.get(name)?.iter().filter(|f| {
+            if is_package {
+                f.starts_with(root)
+            } else {
+                f.parent() == Some(root)
+            }
+        });
+        let only = reach.next()?;
+        if reach.next().is_some() {
+            return None;
+        }
+        self.unique_class(only, name).map(|class| class.id.as_str())
+    }
+
+    /// Whether `file` defines a class called `name`, which may rebind an import of that name.
+    pub(crate) fn defines_class(&self, file: &Path, name: &str) -> bool {
+        self.classes.contains_key(&(file, name))
     }
 
     fn function(&self, file: &Path, name: &str) -> Option<&'a str> {
@@ -643,7 +681,8 @@ impl<'a> PythonResolver<'a> {
         let candidates = if module.is_empty() {
             vec![base.join("__init__.py")]
         } else {
-            vec![base.with_extension("py"), base.join("__init__.py")]
+            // CPython's path finder takes a package over a same-named module.
+            vec![base.join("__init__.py"), base.with_extension("py")]
         };
         candidates
             .iter()
@@ -1129,6 +1168,255 @@ def comprehension_in_lambda():
         let m = model_of(&repo);
         resolved_to(&m, "::spaced", 7, "util.py", "::helper");
         assert_eq!(target(&m, "::scoped", 10), ("helper".to_string(), false));
+    }
+
+    /// Line of the first source line containing `needle`.
+    fn line_of(src: &str, needle: &str) -> usize {
+        src.lines()
+            .position(|l| l.contains(needle))
+            .map(|i| i + 1)
+            .expect("needle in source")
+    }
+
+    #[test]
+    fn call_edges_should_FollowTheImport_When_BaseNameMatchesARepoClass() {
+        let app = "\
+from external import Base
+from models.base import Base as Mine
+from models.base import Renamed
+
+class Bar(Base):
+    def g(self):
+        self.run()
+
+class Baz(Mine):
+    def g(self):
+        self.run()
+
+class Qux(Renamed):
+    def g(self):
+        self.run()
+";
+        let local = "\
+from external import Base
+
+class Base:
+    def run(self):
+        return 1
+
+class Q(Base):
+    def h(self):
+        self.run()
+";
+        let repo = TempRepo::new(
+            "python-calls-base-import",
+            &[
+                (
+                    "models/base.py",
+                    "class Base:\n    def run(self):\n        return 1\n\nclass Renamed:\n    pass\n",
+                ),
+                ("other/app.py", app),
+                ("loc/shadow.py", local),
+            ],
+        );
+        let m = model_of(&repo);
+        let run = (ids(&m, "models/base.py", "Base.run"), true);
+        let unresolved = ("self.run".to_string(), false);
+        let at = |needle, nth| {
+            let first = line_of(app, needle);
+            first + nth
+        };
+        assert_eq!(
+            target(&m, "Bar.g", at("class Bar", 2)),
+            unresolved,
+            "external Base"
+        );
+        assert_eq!(
+            target(&m, "Baz.g", at("class Baz", 2)),
+            run,
+            "aliased repo Base"
+        );
+        assert_eq!(
+            target(&m, "Qux.g", at("class Qux", 2)),
+            unresolved,
+            "imported class lacks the method"
+        );
+        assert_eq!(
+            target(&m, "Q.h", line_of(local, "self.run")),
+            (ids(&m, "loc/shadow.py", "Base.run"), true),
+            "a local class of the same name wins over the import"
+        );
+    }
+
+    #[test]
+    fn call_edges_should_FollowReExport_When_ExactlyOneClassOfThatNameIsInReach() {
+        let app = "\
+from pkg import Thing, Twin, Gone
+from pkg.mod import Sibling, Deep
+
+class A(Thing):
+    def g(self):
+        self.run()
+
+class B(Twin):
+    def g(self):
+        self.run()
+
+class C(Gone):
+    def g(self):
+        self.run()
+
+class D(Sibling):
+    def g(self):
+        self.run()
+
+class E(Deep):
+    def g(self):
+        self.run()
+";
+        let run = "class {}:\n    def run(self):\n        return 1\n";
+        let repo = TempRepo::new(
+            "python-calls-reexport",
+            &[
+                ("pkg/__init__.py", "from .impl import Thing\n"),
+                ("pkg/impl.py", &run.replace("{}", "Thing")),
+                ("pkg/a/twin.py", &run.replace("{}", "Twin")),
+                ("pkg/b/twin.py", &run.replace("{}", "Twin")),
+                ("pkg/mod.py", "x = 1\n"),
+                ("pkg/sibling.py", &run.replace("{}", "Sibling")),
+                ("pkg/sub/deep.py", &run.replace("{}", "Deep")),
+                ("elsewhere/gone.py", &run.replace("{}", "Gone")),
+                ("app.py", app),
+            ],
+        );
+        let m = model_of(&repo);
+        let call = |class: &str| line_of(app, &format!("class {class}")) + 2;
+        resolved_to(&m, "A.g", call("A"), "impl.py", "Thing.run");
+        assert!(!target(&m, "B.g", call("B")).1, "two classes named Twin");
+        assert!(!target(&m, "C.g", call("C")).1, "Gone lives outside pkg");
+        resolved_to(&m, "D.g", call("D"), "sibling.py", "Sibling.run");
+        assert!(
+            !target(&m, "E.g", call("E")).1,
+            "a module reaches only its siblings"
+        );
+    }
+
+    #[test]
+    fn call_edges_should_PreferThePackage_When_ModuleAndPackageShareAName() {
+        let repo = TempRepo::new(
+            "python-calls-pkg-vs-module",
+            &[
+                ("pkg/__init__.py", ""),
+                ("pkg/x.py", "def f():\n    return 1\n"),
+                ("pkg/x/__init__.py", "def f():\n    return 2\n"),
+                ("pkg/app.py", "from .x import f\n\ndef run():\n    f()\n"),
+            ],
+        );
+        let m = model_of(&repo);
+        resolved_to(&m, "::run", 4, "x/__init__.py", "::f");
+    }
+
+    #[test]
+    fn call_edges_should_ResolveImportedFunction_When_AMethodHasTheSameName() {
+        let repo = TempRepo::new(
+            "python-calls-method-name",
+            &[
+                ("util.py", "def helper():\n    return 1\n"),
+                (
+                    "app.py",
+                    "from util import helper\n\nclass K:\n    def helper(self):\n        return 2\n\ndef run():\n    helper()\n",
+                ),
+            ],
+        );
+        let m = model_of(&repo);
+        resolved_to(&m, "::run", 8, "util.py", "::helper");
+    }
+
+    #[test]
+    fn call_edges_should_StayUnresolved_When_TwoFilesShareAClassId() {
+        let repo = TempRepo::new(
+            "python-calls-same-class-id",
+            &[
+                (
+                    "pkg/a.py",
+                    "class Config:\n    def m(self):\n        return 1\n",
+                ),
+                (
+                    "pkg/b.py",
+                    "class Config:\n    def n(self):\n        return 2\n",
+                ),
+                (
+                    "pkg/c.py",
+                    "from .a import Config\n\nclass Sub(Config):\n    def g(self):\n        self.m()\n        self.n()\n",
+                ),
+            ],
+        );
+        let m = model_of(&repo);
+        for line in [5, 6] {
+            assert!(!target(&m, "Sub.g", line).1, "line {line}");
+        }
+    }
+
+    #[test]
+    fn call_edges_should_UseNearestClass_When_ClassesAreNested() {
+        let repo = TempRepo::new(
+            "python-calls-nested-class",
+            &[(
+                "n.py",
+                "class Outer:\n    def out(self):\n        return 1\n\n    class Inner:\n        def a(self):\n            self.b()\n            self.out()\n\n        def b(self):\n            return 2\n",
+            )],
+        );
+        let m = model_of(&repo);
+        resolved_to(&m, "Inner.a", 7, "n.py", "Inner.b");
+        assert!(
+            !target(&m, "Inner.a", 8).1,
+            "Outer.out is not an Inner method"
+        );
+    }
+
+    #[test]
+    fn call_edges_should_StayUnresolved_When_AnyComprehensionKindRebindsTheName() {
+        // Inside a lambda: a plain function body already counts every `for` target as bound.
+        let src = "\
+import json
+
+def plain():
+    return lambda: json.dumps(1)
+
+def in_set():
+    return lambda: {json.dumps(1) for json in []}
+
+def in_dict():
+    return lambda: {k: json.dumps(1) for json in []}
+
+def in_generator():
+    return lambda: sum(json.dumps(1) for json in [])
+
+def in_list():
+    return lambda: [json.dumps(1) for json in []]
+";
+        let repo = TempRepo::new(
+            "python-calls-comprehensions",
+            &[
+                ("json.py", "def dumps(x):\n    return x\n"),
+                ("app.py", src),
+            ],
+        );
+        let m = model_of(&repo);
+        // `sum(...)` shares the line, so pick the `json.dumps` edge itself.
+        let dumps_resolved = |caller: &str| {
+            m.call_edges
+                .iter()
+                .find(|e| {
+                    e.from.ends_with(caller) && (e.to == "json.dumps" || e.to.ends_with("::dumps"))
+                })
+                .unwrap_or_else(|| panic!("no dumps edge from {caller}"))
+                .resolved
+        };
+        assert!(dumps_resolved("::plain"), "an unbound name stays resolved");
+        for caller in ["::in_set", "::in_dict", "::in_generator", "::in_list"] {
+            assert!(!dumps_resolved(caller), "{caller}");
+        }
     }
 
     #[test]

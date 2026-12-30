@@ -2332,6 +2332,9 @@ pub struct RawTypeRelationSite {
     /// `resolve_type_edge_target`'s doc comment in `arch_model.rs`. Defaults to `false`;
     /// only `go_embedded_type_relations`/`go_embedded_interface_relations` set it `true`.
     pub dotted_text_is_go_package_qualifier: bool,
+    /// Python only: the module-level import that bound a bare base name, so resolution follows
+    /// the import instead of matching the name against every repo class.
+    pub python_import: Option<crate::python_calls::ImportBinding>,
 }
 
 /// Languages `extract_type_relation_sites_for_file` walks. Mirrors `call_graph_supports`/
@@ -2472,6 +2475,7 @@ fn rust_impl_type_relation(
         file: PathBuf::new(),
         line: impl_item.start_position().row + 1,
         dotted_text_is_go_package_qualifier: false,
+        python_import: None,
     });
 }
 
@@ -2518,6 +2522,7 @@ fn rust_supertrait_relations(
             file: PathBuf::new(),
             line: trait_item.start_position().row + 1,
             dotted_text_is_go_package_qualifier: false,
+            python_import: None,
         });
     }
 }
@@ -2552,6 +2557,7 @@ fn java_class_type_relations(
             file: PathBuf::new(),
             line,
             dotted_text_is_go_package_qualifier: false,
+            python_import: None,
         });
     }
 
@@ -2568,6 +2574,7 @@ fn java_class_type_relations(
                 file: PathBuf::new(),
                 line,
                 dotted_text_is_go_package_qualifier: false,
+                python_import: None,
             });
         }
     }
@@ -2607,6 +2614,7 @@ fn java_interface_type_relations(
             file: PathBuf::new(),
             line,
             dotted_text_is_go_package_qualifier: false,
+            python_import: None,
         });
     }
 }
@@ -2646,6 +2654,7 @@ fn ts_class_heritage_relations(
             file: PathBuf::new(),
             line,
             dotted_text_is_go_package_qualifier: false,
+            python_import: None,
         });
     };
 
@@ -2701,7 +2710,16 @@ fn js_class_heritage_relation(
         file: PathBuf::new(),
         line: class_decl.start_position().row + 1,
         dotted_text_is_go_package_qualifier: false,
+        python_import: None,
     });
+}
+
+fn module_root(node: Node) -> Node {
+    let mut cur = node;
+    while let Some(parent) = cur.parent() {
+        cur = parent;
+    }
+    cur
 }
 
 /// Python `class_definition` → one site per positional base in `class A(B, C)`. `Protocol`
@@ -2722,6 +2740,7 @@ fn python_class_type_relations(
     };
     let type_id = build_id(package_path, None, node_text(name_node, source));
     let line = class_def.start_position().row + 1;
+    let mut module_imports = None;
     let mut cursor = bases.walk();
     for base in bases.named_children(&mut cursor) {
         let target = match PythonKind::of(base) {
@@ -2746,6 +2765,18 @@ fn python_class_type_relations(
         } else {
             TypeRelationKind::Extends
         };
+        // A bare base bound by an import must resolve through it, not by name: the import may
+        // name an external class that merely shares its name with a repo class.
+        let python_import = (PythonKind::of(target) == PythonKind::Identifier)
+            .then(|| {
+                module_imports
+                    .get_or_insert_with(|| {
+                        crate::python_calls::import_bindings(module_root(class_def), source)
+                    })
+                    .get(&target_text)
+                    .cloned()
+            })
+            .flatten();
         out.push(RawTypeRelationSite {
             type_id: type_id.clone(),
             package_path: package_path.to_string(),
@@ -2754,6 +2785,7 @@ fn python_class_type_relations(
             file: PathBuf::new(),
             line,
             dotted_text_is_go_package_qualifier: false,
+            python_import,
         });
     }
 }
@@ -2803,6 +2835,7 @@ fn kotlin_delegation_type_relations(
             file: PathBuf::new(),
             line,
             dotted_text_is_go_package_qualifier: false,
+            python_import: None,
         });
     }
 }
@@ -2912,6 +2945,7 @@ fn go_embedded_type_relations(
                 file: PathBuf::new(),
                 line: type_decl.start_position().row + 1,
                 dotted_text_is_go_package_qualifier: true,
+                python_import: None,
             });
         }
     }
@@ -2968,6 +3002,7 @@ fn go_embedded_interface_relations(
                 file: PathBuf::new(),
                 line: type_decl.start_position().row + 1,
                 dotted_text_is_go_package_qualifier: true,
+                python_import: None,
             });
         }
     }
