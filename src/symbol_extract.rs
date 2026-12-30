@@ -706,7 +706,15 @@ fn extract_params(node: Node, language: Language, source: &str) -> Vec<(String, 
     if !LanguageCapabilities::for_language(language).params {
         return Vec::new();
     }
-    let Some(list) = node.child_by_field_name("parameters") else {
+    // The Kotlin grammar gives the parameter list no field name.
+    let list = if language == Language::Kotlin {
+        let mut c = node.walk();
+        node.children(&mut c)
+            .find(|n| n.kind() == "function_value_parameters")
+    } else {
+        node.child_by_field_name("parameters")
+    };
+    let Some(list) = list else {
         return Vec::new();
     };
     let mut out = Vec::new();
@@ -780,11 +788,142 @@ fn extract_params(node: Node, language: Language, source: &str) -> Vec<(String, 
                 out.push((name, NormalizedType::from_rust(node_text(ty, source)).0));
             }
         }
-        Language::JavaScript
-        | Language::Python
-        | Language::Java
-        | Language::Kotlin
-        | Language::Bash => {
+        // Non-goal (typed-node-kind-migration): per-language parameter kinds are raw strings, like TS above.
+        Language::JavaScript => {
+            for param in list.named_children(&mut cursor) {
+                if param.kind() == "comment" {
+                    continue;
+                }
+                let target = match param.kind() {
+                    "assignment_pattern" => param.child_by_field_name("left"),
+                    _ => Some(param),
+                };
+                let name = target
+                    .filter(|t| {
+                        t.kind() == "identifier"
+                            || (t.kind() == "rest_pattern"
+                                && t.named_child(0).is_some_and(|c| c.kind() == "identifier"))
+                    })
+                    .map_or_else(
+                        || format!("{RUST_PATTERN_PREFIX}{}>", out.len()),
+                        |t| node_text(t, source).to_string(),
+                    );
+                out.push((name, String::new()));
+            }
+        }
+        // Non-goal (typed-node-kind-migration): per-language parameter kinds are raw strings, like TS above.
+        Language::Python => {
+            for param in list.named_children(&mut cursor) {
+                let (name_node, ty) = match param.kind() {
+                    "identifier" | "list_splat_pattern" | "dictionary_splat_pattern" => {
+                        (Some(param), None)
+                    }
+                    "default_parameter" => (param.child_by_field_name("name"), None),
+                    "typed_default_parameter" => (
+                        param.child_by_field_name("name"),
+                        param.child_by_field_name("type"),
+                    ),
+                    "typed_parameter" => (param.named_child(0), param.child_by_field_name("type")),
+                    // py2 tuple parameter: a placeholder keeps later indices stable.
+                    "tuple_pattern" => (Some(param), None),
+                    // `*` / `/` separators and comments.
+                    _ => continue,
+                };
+                let name = name_node
+                    .filter(|n| {
+                        matches!(
+                            n.kind(),
+                            "identifier" | "list_splat_pattern" | "dictionary_splat_pattern"
+                        )
+                    })
+                    .map_or_else(
+                        || format!("{RUST_PATTERN_PREFIX}{}>", out.len()),
+                        |n| node_text(n, source).to_string(),
+                    );
+                // The receiver is not an argument; mirrors Go/Rust receiver exclusion.
+                if out.is_empty() && matches!(name.as_str(), "self" | "cls") {
+                    continue;
+                }
+                let ty = ty.map_or_else(String::new, |t| node_text(t, source).to_string());
+                out.push((name, ty));
+            }
+        }
+        // Non-goal (typed-node-kind-migration): per-language parameter kinds are raw strings, like TS above.
+        Language::Java => {
+            for param in list.named_children(&mut cursor) {
+                match param.kind() {
+                    "formal_parameter" => {
+                        let (Some(name), Some(ty)) = (
+                            param.child_by_field_name("name"),
+                            param.child_by_field_name("type"),
+                        ) else {
+                            continue;
+                        };
+                        let dims = param
+                            .child_by_field_name("dimensions")
+                            .map_or("", |d| node_text(d, source));
+                        out.push((
+                            node_text(name, source).to_string(),
+                            format!("{}{dims}", node_text(ty, source)),
+                        ));
+                    }
+                    "spread_parameter" => {
+                        let mut c = param.walk();
+                        let name = param
+                            .named_children(&mut c)
+                            .find(|n| n.kind() == "variable_declarator")
+                            .and_then(|d| d.child_by_field_name("name"));
+                        let mut c = param.walk();
+                        let ty = param.named_children(&mut c).find(|n| {
+                            !matches!(
+                                n.kind(),
+                                "modifiers"
+                                    | "annotation"
+                                    | "marker_annotation"
+                                    | "variable_declarator"
+                            )
+                        });
+                        if let (Some(name), Some(ty)) = (name, ty) {
+                            out.push((
+                                node_text(name, source).to_string(),
+                                format!("...{}", node_text(ty, source)),
+                            ));
+                        }
+                    }
+                    // `receiver_parameter` is a type-only pseudo-parameter.
+                    _ => {}
+                }
+            }
+        }
+        // Non-goal (typed-node-kind-migration): per-language parameter kinds are raw strings, like TS above.
+        Language::Kotlin => {
+            let mut variadic = false;
+            for child in list.named_children(&mut cursor) {
+                match child.kind() {
+                    "parameter_modifiers" => {
+                        variadic = node_text(child, source).contains("vararg");
+                    }
+                    "parameter" => {
+                        let mut c = child.walk();
+                        let name = child
+                            .named_children(&mut c)
+                            .find(|n| n.kind() == "identifier");
+                        let ty = child.named_child(1);
+                        if let Some(name) = name {
+                            let prefix = if variadic { "..." } else { "" };
+                            let ty = ty.map_or("", |t| node_text(t, source));
+                            out.push((
+                                node_text(name, source).to_string(),
+                                format!("{prefix}{ty}"),
+                            ));
+                        }
+                        variadic = false;
+                    }
+                    _ => {}
+                }
+            }
+        }
+        Language::Bash => {
             debug_assert!(false, "params set for {language:?} without an arm")
         }
     }
@@ -3965,6 +4104,10 @@ mod tests {
             Language::Go,
             Language::TypeScript,
             Language::Tsx,
+            Language::JavaScript,
+            Language::Python,
+            Language::Java,
+            Language::Kotlin,
             Language::Rust,
         ];
         let field_arms = [Language::Go, Language::Rust];
@@ -4256,8 +4399,139 @@ func f(int, string) {}
 
     #[test]
     fn params_empty_for_unsupported_languages() {
-        let symbols = extract(Language::Python, "def f(a, b):\n    pass\n", "pkg");
-        assert!(pairs(&symbols, "f").is_empty());
+        let symbols = extract(Language::Bash, "f() { echo hi; }\n", "pkg");
+        assert!(symbols.iter().all(|s| s.params.is_empty()));
+    }
+
+    fn pairs_in(language: Language, src: &str, name: &str) -> Vec<(String, String)> {
+        pairs(&extract(language, src, "pkg"), name)
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn extract_params_should_KeepPositionalDefaultsAndRest_When_JavaScript() {
+        let src = "function f(a, b = 1, ...rest) {}\n\
+                   function g({x, y}, [p, q], z = 2) {}\n\
+                   class C { m(a, b) {} }\n\
+                   function none() {}\n";
+        let js = |n| pairs_in(Language::JavaScript, src, n);
+        let edge = "function h(a = {x:1}, ...[c, d]) {}\n\
+                    function k(/*c*/ a, b /*d*/) {}\n";
+        let jse = |n| pairs_in(Language::JavaScript, edge, n);
+        assert_eq!(jse("h"), vec![pair("a", ""), pair("<pattern#1>", "")]);
+        assert_eq!(jse("k"), vec![pair("a", ""), pair("b", "")]);
+        assert_eq!(
+            js("f"),
+            vec![pair("a", ""), pair("b", ""), pair("...rest", "")]
+        );
+        assert_eq!(
+            js("g"),
+            vec![
+                pair("<pattern#0>", ""),
+                pair("<pattern#1>", ""),
+                pair("z", "")
+            ]
+        );
+        assert_eq!(js("m"), vec![pair("a", ""), pair("b", "")]);
+        assert!(js("none").is_empty());
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn extract_params_should_SkipReceiverAndKeepSplats_When_Python() {
+        let src = "class C:\n\
+                   \x20   def m(self, a, b: int = 2, *args, c: str, **kwargs):\n\
+                   \x20       pass\n\
+                   \x20   @classmethod\n\
+                   \x20   def k(cls, x: int):\n\
+                   \x20       pass\n\
+                   def f(a, /, b, *, c=1):\n\
+                   \x20   pass\n\
+                   def self_not_first(a, self):\n\
+                   \x20   pass\n";
+        let py = |n| pairs_in(Language::Python, src, n);
+        assert_eq!(
+            py("m"),
+            vec![
+                pair("a", ""),
+                pair("b", "int"),
+                pair("*args", ""),
+                pair("c", "str"),
+                pair("**kwargs", "")
+            ]
+        );
+        assert_eq!(py("k"), vec![pair("x", "int")]);
+        assert_eq!(py("f"), vec![pair("a", ""), pair("b", ""), pair("c", "")]);
+        assert_eq!(py("self_not_first"), vec![pair("a", ""), pair("self", "")]);
+        let tup = pairs_in(Language::Python, "def t((a, b), c): pass\n", "t");
+        assert_eq!(tup, vec![pair("<pattern#0>", ""), pair("c", "")]);
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn extract_params_should_KeepTypesAndVarargs_When_Java() {
+        let src = "class C {\n\
+                   \x20 C(int n) {}\n\
+                   \x20 void m(final String a, List<Map<String, Integer>> b, int c[], String... rest) {}\n\
+                   \x20 void ann(@Nullable String... r) {}\n\
+                   \x20 void fin(final String... r) {}\n\
+                   \x20 void none() {}\n\
+                   }\n";
+        let java = |n| pairs_in(Language::Java, src, n);
+        assert_eq!(
+            java("m"),
+            vec![
+                pair("a", "String"),
+                pair("b", "List<Map<String, Integer>>"),
+                pair("c", "int[]"),
+                pair("rest", "...String")
+            ]
+        );
+        assert_eq!(java("ann"), vec![pair("r", "...String")]);
+        assert_eq!(java("fin"), vec![pair("r", "...String")]);
+        let ctor = extract(Language::Java, src, "pkg")
+            .into_iter()
+            .find(|s| s.kind == SymbolKind::Method && s.name == "C")
+            .expect("constructor symbol");
+        assert_eq!(ctor.params, vec![pair("n", "int")]);
+        assert!(java("none").is_empty());
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn extract_params_should_KeepTypesDefaultsAndVararg_When_Kotlin() {
+        let src = "class C {\n\
+                   \x20 fun m(a: String, b: Int = 2, vararg rest: Int, c: List<String>?) {}\n\
+                   \x20 constructor(x: Int) : this()\n\
+                   }\n\
+                   fun String.ext(n: Int) {}\n\
+                   fun none() {}\n";
+        let kt = |n| pairs_in(Language::Kotlin, src, n);
+        assert_eq!(
+            kt("m"),
+            vec![
+                pair("a", "String"),
+                pair("b", "Int"),
+                pair("rest", "...Int"),
+                pair("c", "List<String>?")
+            ]
+        );
+        assert_eq!(kt("constructor"), vec![pair("x", "Int")]);
+        assert_eq!(kt("ext"), vec![pair("n", "Int")]);
+        assert!(kt("none").is_empty());
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn extract_params_should_NotLeakNestedFunctionParams_When_OuterHasNone() {
+        let js = "function outer() { function inner(a, b) {} }\n";
+        assert!(pairs_in(Language::JavaScript, js, "outer").is_empty());
+        assert_eq!(
+            pairs_in(Language::JavaScript, js, "inner"),
+            vec![pair("a", ""), pair("b", "")]
+        );
+        let kt = "fun outer() { fun inner(a: Int) {} }\n";
+        assert!(pairs_in(Language::Kotlin, kt, "outer").is_empty());
     }
 
     fn rust_pairs(src: &str, name: &str) -> Vec<(String, String)> {
