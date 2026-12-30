@@ -509,6 +509,63 @@ mod tests {
     }
 
     #[test]
+    fn nested_generators_and_abstract_classes_do_not_inherit_this() {
+        for inner in [
+            "function* g() { return this.x; }",
+            "const g = function* () { return this.x; };",
+            "abstract class B { f = this.x; }",
+        ] {
+            let src = format!("class A {{ m() {{ {inner} return this.own; }} }}\n");
+            let got: Vec<String> = accesses(Language::TypeScript, &src)
+                .into_iter()
+                .map(|a| a.1)
+                .collect();
+            assert_eq!(got, s(&["own"]), "{inner}");
+        }
+    }
+
+    #[test]
+    fn optional_parameter_properties_are_declared() {
+        let src = "class A { constructor(private x?: number, y?: number) {} }\n";
+        assert_eq!(names(Language::TypeScript, src), s(&["x"]));
+    }
+
+    #[test]
+    fn stacked_non_null_assertions_keep_the_access_kind() {
+        let got = accesses(Language::TypeScript, "class A { m() { this.a!! = 1; } }\n");
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].2, AccessKind::Write);
+    }
+
+    #[test]
+    fn computed_destructuring_keys_are_not_recorded() {
+        let src = "class A { m() { const { [k]: v, a } = this; } }\n";
+        let got: Vec<String> = accesses(Language::TypeScript, src)
+            .into_iter()
+            .map(|a| a.1)
+            .collect();
+        assert_eq!(got, s(&["a"]));
+    }
+
+    #[test]
+    fn each_access_records_its_one_based_line() {
+        let src = "class A {\n  m() {\n    this.a = 1;\n    const { b } = this;\n    return this.c;\n  }\n}\n";
+        let lines: Vec<(String, usize)> = extract_field_access_sites_for_file(
+            Language::TypeScript,
+            src,
+            &parse(Language::TypeScript, src),
+            "pkg",
+        )
+        .into_iter()
+        .map(|s| (s.field_name, s.line))
+        .collect();
+        assert_eq!(
+            lines,
+            vec![("a".into(), 3), ("b".into(), 4), ("c".into(), 5)]
+        );
+    }
+
+    #[test]
     fn extraction_stays_empty_for_unsupported_languages() {
         let src = "class A:\n    def m(self):\n        return self.a\n";
         assert!(fields(Language::Python, src).is_empty());
