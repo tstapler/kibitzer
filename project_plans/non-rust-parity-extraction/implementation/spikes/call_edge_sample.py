@@ -347,12 +347,14 @@ def chain_names(cname, by_cls, pj, seen=None, near=None):
     return seen
 
 
-def member_in_chain(cname, name, by_cls, pj, skip_self=False, near=None):
+def member_in_chain(cname, name, by_cls, pj, skip_self=False, near=None, pkg=None):
     """Nearest definition of `name` along `cname`'s base chain; every expect/actual half of a class counts as its own members."""
     for i, cn in enumerate(chain_names(cname, by_cls, pj, near=near)):
         if i == 0 and skip_self:
             continue
         for c in sorted(by_cls.get(cn, []), key=lambda c: c.file != near):  # same source set first
+            if pkg is not None and i == 0 and c.pkg != pkg:
+                continue  # `Type.m()` already picked one package's `Type`; a same-named class elsewhere is not it
             hit = [d for d in defs if d.file == c.file and d.cls == c.name and d.name == name]
             if hit and proj(c.file) == pj:
                 return hit[0]
@@ -418,7 +420,7 @@ def resolve_B(call, by_name, by_cls):
         same = [c for c in cs if c.pkg == call['pkg']]
         cs = same if len(same) == 1 else cs
         if len({(c.pkg, c.name) for c in cs}) == 1:  # expect/actual halves are one symbol
-            return member_in_chain(cs[0].name, name, by_cls, proj(call['file']), near=call['file'])
+            return member_in_chain(cs[0].name, name, by_cls, proj(call['file']), near=call['file'], pkg=cs[0].pkg)
         return None
     if LANG == 'python' and form == 'free':
         tgt = imports[call['file']].get(q or name)

@@ -5,7 +5,7 @@ unresolved reported as unresolved), for a resolver that uses the type named at t
 for the in-scope call forms (listed under Method), which are 36% to 44% of all call nodes. T3.3f (the `Planned`
 rows) is not triggered. The owner may veto, as for Rust (ADR-004).
 
-| Language | Corpus | Sample (in-repo calls) | Type-aware resolver (B) | Held-out redraw (B) | Today's `arch_model` algorithm (A) | Verdict |
+| Language | Corpus | Sample (in-repo calls) | Type-aware resolver (B) | Held-out redraw (B) | Resolver A: `arch_model` algorithm ported (see Method) | Verdict |
 |---|---|---|---|---|---|---|
 | Python | flask, requests, httpx | 50 | **50/50 (100%)**, 0 wrong | 17/17 | 40/50 (80%), 1 wrong | GO |
 | Java | gson | 50 | **50/50 (100%)**, 0 wrong | 20/20 | 17/50 (34%), 3 wrong | GO |
@@ -44,8 +44,10 @@ ground truth supplied by a human reader because there is no SCIP-style index for
 - **Labels:** for each drawn call I read the source line and the candidate definitions and recorded the target
   (`file::Class.name`) or `ext` (stdlib, JDK, third party, or not a call to repo code). An overload set is one target
   (the plan's symbol ids are name-based); a Kotlin `expect`/`actual` pair is one target.
-- **Resolver A** is today's [`resolve_call_edges`](https://github.com/tstapler/kibitzer/blob/4219650fbb264ee728f6b58f78fd404d1115d4cd/src/arch_model.rs#L629):
-  last name segment, methods first for a qualified call, same package first, else globally unique, else unresolved.
+- **Resolver A** is a Python port (`resolve_A`) of the per-call algorithm in [`resolve_one_call_edge`](https://github.com/tstapler/kibitzer/blob/4219650fbb264ee728f6b58f78fd404d1115d4cd/src/arch_model.rs#L629),
+  called from [`resolve_call_edges`](https://github.com/tstapler/kibitzer/blob/4219650fbb264ee728f6b58f78fd404d1115d4cd/src/arch_model.rs#L679).
+  Nothing here runs the Rust code, and `call_graph`/`call_edges` are false for these languages, so A is what a plain
+  port would produce, not today's output: last name segment, methods first for a qualified call, same package first, else globally unique, else unresolved.
 - **Resolver B** resolves by the type at the call site: enclosing class then base classes then outer classes for
   `self`/`this`/implicit this; the named class for `Type.m()` (an explicit import must match, otherwise the call stays
   unresolved); module-level function in the same file or through the import for Python; plus, for Kotlin, extension
@@ -58,6 +60,15 @@ ground truth supplied by a human reader because there is no SCIP-style index for
   against the primary sample: `resolve_B` returning nothing gives Python 0/50; disabling the `self`/`this` branch gives
   Python 26/50 and Java 20/50; disabling the `Type.m()` branch gives Java 30/50 and Kotlin 34/50; removing the `super`
   skip gives Kotlin 44/50 with 3 wrong. Reproduce with the commands under Reproduce.
+  Two behaviours that the list above does not exercise (the corpora have no same-named classes) are pinned by a
+  hand-built Java fixture, [`call-edge-fixtures/java`](call-edge-fixtures/java) with
+  [`fixture-java.txt`](call-edge-verdicts/fixture-java.txt): `Util.helper()` in a file that imports `b.Util` while `a.Util`
+  also exists must resolve to `b.Util` (good: 1/1; dropping the import match: 0/1; dropping the `pkg` pin below: 1 wrong),
+  and `Util.helper()` with two candidate `Util` classes and no import must stay unresolved (good: 0 wrongly resolved;
+  accepting the first candidate: 1 wrongly resolved). Building the fixture found a resolver defect that no corpus
+  number showed: after the import chose `b.Util`, `member_in_chain` looked the class up by simple name and returned
+  `a.Util.helper`. `resolve_B` now passes the chosen class's package to `member_in_chain`; the six corpus scores are
+  unchanged (re-run after the fix).
 
 ## Results
 
@@ -69,7 +80,7 @@ Population (call nodes inside function bodies; commands under Reproduce):
 | Java | 3,620 | 1,308 (856 bare, 7 this, 445 type) | 36% | 226 | 1,082 |
 | Kotlin | 4,675 | 1,826 (1,700 bare, 28 this, 98 type) | 39% | 425 | 1,401 |
 
-Primary sample, correct / in-repo calls (A is today's algorithm, B the type-aware one):
+Primary sample, correct / in-repo calls (A is the ported `arch_model` algorithm, B the type-aware one):
 
 | Form | Python A | Python B | Java A | Java B | Kotlin A | Kotlin B |
 |---|---|---|---|---|---|---|
@@ -118,7 +129,12 @@ so arity and static type are never checked.
   not represented. Okio's `actual override fun x() = commonX()` idiom is 9 of its 24 primary bare samples, so Kotlin
   is probably easier here than on typical Android or server code.
 - **Forms in scope are 36% to 44% of call nodes.** `obj.m()` on a local variable or chain (about 60% of call nodes)
-  needs type inference and was not measured, as in ADR-004. Any consumer that needs those edges stays excluded.
+  needs type inference and was not measured, as in ADR-004. Any consumer that needs those edges stays excluded:
+  `remove-middle-man` (31), `single-call-site-delegation` (32) and `unreferenced-private-symbol` (43) in T3.6f need
+  local-variable receivers, so this GO does not cover them.
+- **Thin cells in the held-out sets.** Held-out Kotlin has no `this` calls and held-out Python has no `Type.m()` calls,
+  and the primary Python sample has two `Type.m()` calls; those forms are supported by the primary sample (and, for
+  Java, the fixture) only.
 - **Static dispatch only.** `self.m()` resolves to the enclosing class chain's definition, not to a subclass
   override; the count treats that as correct, the same as the Rust spike's `self.method`.
 - **Expect/actual and overload sets are scored as one target;** a consumer that needs the platform half or the overload
@@ -141,7 +157,7 @@ Verified against `origin/master` `4219650`:
   first child, not a `function` field that `callee_text_for` reads
   ([`symbol_extract.rs:1417`](https://github.com/tstapler/kibitzer/blob/4219650fbb264ee728f6b58f78fd404d1115d4cd/src/symbol_extract.rs#L1417)).
   The test `python_call_sites_are_unsupported_in_v1` (line 3293) pins the current behaviour.
-- Resolution in `arch_model::resolve_call_edges` is resolver A. On this corpus it clears the bar only for Python (80%),
+- `arch_model::resolve_call_edges` (the algorithm resolver A ports) would, once extraction exists, clear the bar only for Python (80%),
   and it resolves external names to unrelated repo symbols (11 of 27 name-matched externals here), so a port that only
   adds extraction would break the "unresolved stays unresolved" rule. Each T3.3 port needs a type-aware resolution
   step and must carry the class and receiver of the call (`RawCallSite` has only `callee_text`; B used the enclosing
@@ -155,10 +171,11 @@ Verified against `origin/master` `4219650`:
 ```sh
 # corpora under $C at the commits above; uv resolves the parsers
 R="uv run --with tree-sitter --with tree-sitter-python==0.23.6 --with tree-sitter-java==0.23.5 --with tree-sitter-kotlin python -I call_edge_sample.py"
-$R dump python $C/pycorp --per 40                       # pycorp = dir holding flask/src, requests/src, httpx
+$R dump python $C/pycorp --per 40                       # pycorp = dir holding flask/flask, requests/requests, httpx/httpx (the package dirs: flask and requests are under their src/)
 $R score python $C/pycorp call-edge-verdicts/python.txt
 $R score java   $C/gson   call-edge-verdicts/java.txt
 $R score kotlin $C/okio   call-edge-verdicts/kotlin.txt --cap 3
+$R score java   call-edge-fixtures/java call-edge-verdicts/fixture-java.txt   # fixture: expects B correct 1, wrong 0, externals wrongly resolved 0
 $R score kotlin $C/okio   call-edge-verdicts/kotlin-heldout.txt --seed 201 --cap 3 --all   # held-out
 ```
 
