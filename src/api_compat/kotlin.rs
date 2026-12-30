@@ -83,7 +83,7 @@ fn signature(node: Node, src: &str, stop: usize) -> String {
 
 fn join(keywords: &[&str], rest: &str) -> String {
     let mut parts = keywords.to_vec();
-    parts.push(rest.trim_end_matches([';', '{', '=', ' ']));
+    parts.push(rest.trim_end_matches([';', '{', '=', ':', ' ']));
     parts.retain(|p| !p.is_empty());
     parts.join(" ")
 }
@@ -259,7 +259,7 @@ impl Walk<'_> {
             let sym = PublicSymbol::new(
                 format!("{}.<init>", owner.key),
                 "constructor",
-                clean(ctor, src),
+                signature(ctor, src, ctor.end_byte()),
                 line_of(ctor),
             )
             .callable(shape, None);
@@ -397,11 +397,8 @@ impl Walk<'_> {
             signature(node, src, stop),
             line_of(node),
         );
-        let abstract_member = owner.is_some_and(|o| {
-            o.interface
-                && variable.next_named_sibling().is_none()
-                && child_of_kind(node, "getter").is_none()
-        });
+        let abstract_member =
+            owner.is_some_and(|o| o.interface && variable.next_named_sibling().is_none());
         match owner {
             Some(o) => self
                 .out

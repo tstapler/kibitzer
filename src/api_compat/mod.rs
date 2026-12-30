@@ -203,6 +203,13 @@ pub(crate) struct Version<'a> {
     pub source: &'a str,
 }
 
+/// A top-level parse error in Java or Kotlin swallows whole declarations, so a diff against it
+/// would report them as removed; no verdict is better than a false `breaking`.
+fn jvm_tree_is_partial(lang: Language, root: Node) -> bool {
+    matches!(lang, Language::Java | Language::Kotlin)
+        && (root.is_error() || named_children(root).iter().any(|n| n.is_error()))
+}
+
 /// Every reportable change from `base` to `head`. `siblings` yields the keys declared in the
 /// other files of a Go package; it is only called when there is a removal or a promotion.
 pub(crate) fn compare(
@@ -211,6 +218,9 @@ pub(crate) fn compare(
     head: Version,
     siblings: impl FnOnce() -> HashSet<String>,
 ) -> Vec<ApiChange> {
+    if jvm_tree_is_partial(lang, base.root) || jvm_tree_is_partial(lang, head.root) {
+        return Vec::new();
+    }
     let public = |v: Version| extract_symbols(lang, v.root, v.source, Scope::Public);
     let (base_public, head_public) = (public(base), public(head));
     let mut changes = diff_symbols(&base_public, &head_public);

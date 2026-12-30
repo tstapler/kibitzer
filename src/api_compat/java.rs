@@ -108,11 +108,7 @@ fn member_key(owner: Owner, name: &str) -> String {
 impl Walk<'_> {
     fn visible(&self, node: Node, owner: Option<Owner>) -> bool {
         let interface = owner.is_some_and(|o| o.interface);
-        let public = has(node, self.src, "public");
-        match owner {
-            None => self.scope == Scope::All || public,
-            Some(_) => visible(node, self.src, interface, self.scope),
-        }
+        visible(node, self.src, interface, self.scope)
     }
 
     fn type_declaration(&mut self, node: Node, owner: Option<Owner>) {
@@ -211,9 +207,7 @@ impl Walk<'_> {
             return;
         };
         let is_abstract = if owner.interface {
-            node.child_by_field_name("body").is_none()
-                && !has(node, src, "static")
-                && !has(node, src, "default")
+            node.child_by_field_name("body").is_none() && !has(node, src, "static")
         } else {
             has(node, src, "abstract")
         };
@@ -272,7 +266,11 @@ impl Walk<'_> {
             let Some(name) = name_of(decl, src) else {
                 continue;
             };
-            let signature = [mods.as_str(), &clean(ty, src), name]
+            let dims = decl
+                .child_by_field_name("dimensions")
+                .map_or_else(String::new, |d| clean(d, src));
+            let name_dims = format!("{name}{dims}");
+            let signature = [mods.as_str(), &clean(ty, src), &name_dims]
                 .into_iter()
                 .filter(|p| !p.is_empty())
                 .collect::<Vec<_>>()
@@ -298,12 +296,18 @@ fn parameters(list: Node, src: &str) -> Vec<Param> {
     named_children(list)
         .into_iter()
         .filter_map(|p| match p.kind() {
-            "formal_parameter" => Some(Param {
-                text: p
+            "formal_parameter" => {
+                let dims = p
+                    .child_by_field_name("dimensions")
+                    .map_or_else(String::new, |d| clean(d, src));
+                let ty = p
                     .child_by_field_name("type")
-                    .map_or_else(|| clean(p, src), |t| clean(t, src)),
-                optional: false,
-            }),
+                    .map_or_else(|| clean(p, src), |t| clean(t, src));
+                Some(Param {
+                    text: format!("{ty}{dims}"),
+                    optional: false,
+                })
+            }
             "spread_parameter" => {
                 let ty = named_children(p)
                     .into_iter()

@@ -166,7 +166,19 @@ impl<'n, 'a> Matcher<'n, 'a> {
     }
 }
 
-fn change(from: &PublicSymbol, from_id: &str, to: &PublicSymbol, to_id: &str) -> ApiChange {
+fn change(
+    lang: Language,
+    from: &PublicSymbol,
+    from_id: &str,
+    to: &PublicSymbol,
+    to_id: &str,
+) -> ApiChange {
+    // Java package-private and Kotlin internal/protected are hidden but not private.
+    let was = if matches!(lang, Language::Java | Language::Kotlin) {
+        "not public"
+    } else {
+        "private"
+    };
     let renamed = if from_id == to_id {
         String::new()
     } else {
@@ -178,7 +190,7 @@ fn change(from: &PublicSymbol, from_id: &str, to: &PublicSymbol, to_id: &str) ->
         kind: ChangeKind::Additive,
         line: to.line,
         summary: format!(
-            "{} `{from_id}` was private and is now public{renamed}",
+            "{} `{from_id}` was {was} and is now public{renamed}",
             from.kind
         ),
         before: Some(from.signature.clone()),
@@ -212,7 +224,7 @@ pub(super) fn promotions(
         .filter_map(|h| {
             let from = matcher.source_of(h)?;
             seen.insert(h.symbol.key.clone())
-                .then(|| change(from.symbol, &from.id, h.symbol, &h.id))
+                .then(|| change(lang, from.symbol, &from.id, h.symbol, &h.id))
         })
         .collect()
 }

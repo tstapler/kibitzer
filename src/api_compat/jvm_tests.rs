@@ -150,7 +150,7 @@ fn java_widening_package_private_to_public_is_a_promotion() {
     ));
     assert_eq!(kind, ChangeKind::Additive);
     assert!(
-        summary.contains("was private and is now public"),
+        summary.contains("was not public and is now public"),
         "{summary}"
     );
 }
@@ -539,5 +539,74 @@ fn kotlin_spelling_out_the_default_public_modifier_is_not_a_change() {
             "public class A {\n    public val x: Int = 1\n    public fun f() {}\n}\n"
         )
         .is_empty()
+    );
+}
+
+#[test]
+fn kotlin_a_top_level_parse_error_yields_no_verdict_instead_of_a_false_removal() {
+    let before = "open class C {\n fun a() {}\n object Nested { fun z() {} }\n}\n";
+    let after = "open class C {\n fun a() {}\n object Nested { fun z() {} }\n \
+                 private class Hid { fun x() {} }\n}\n";
+    let tree = GrammarCache::new().parse(Language::Kotlin, after).unwrap();
+    assert!(
+        named_children(tree.root_node())
+            .iter()
+            .any(|n| n.is_error()),
+        "fixture no longer triggers a top-level ERROR: {}",
+        tree.root_node().to_sexp()
+    );
+    assert_eq!(kotlin(before, after), []);
+    assert_eq!(kotlin(after, before), []);
+}
+
+#[test]
+fn a_clean_tree_is_still_diffed_after_the_partial_tree_guard() {
+    let (kind, _) = only(kotlin("class C { fun a() {} }\n", "class C { }\n"));
+    assert_eq!(kind, ChangeKind::Breaking);
+}
+
+#[test]
+fn java_array_declarator_dimensions_are_part_of_the_type() {
+    let (kind, _) = only(java(
+        "public class A { public int a; }\n",
+        "public class A { public int a[]; }\n",
+    ));
+    assert_eq!(kind, ChangeKind::Breaking);
+    let (kind, _) = only(java(
+        "public class A { public void f(int a) {} }\n",
+        "public class A { public void f(int a[]) {} }\n",
+    ));
+    assert_eq!(kind, ChangeKind::Breaking);
+}
+
+#[test]
+fn java_abstract_method_signature_text_has_no_trailing_punctuation() {
+    let found = java(
+        "public interface I { void run(); }\n",
+        "public interface I { void run(int x); }\n",
+    );
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].before.as_deref(), Some("void run()"));
+    assert_eq!(found[0].after.as_deref(), Some("void run(int x)"));
+}
+
+#[test]
+fn kotlin_enum_and_constructor_signatures_read_cleanly() {
+    let syms = parse_with(
+        Language::Kotlin,
+        "enum class E { A }\nclass K @Inject constructor(val x: Int) {\n \
+         constructor(a: String) : this(1)\n}\n",
+    );
+    let sig = |key: &str| syms.iter().find(|s| s.key == key).unwrap().clone();
+    assert_eq!(sig("E").kind, "enum");
+    assert_eq!(sig("K.<init>").signature, "constructor(val x: Int)");
+    let secondary = syms
+        .iter()
+        .filter(|s| s.key == "K.<init>")
+        .map(|s| s.signature.as_str())
+        .collect::<Vec<_>>();
+    assert!(
+        secondary.contains(&"constructor(a: String)"),
+        "{secondary:?}"
     );
 }
