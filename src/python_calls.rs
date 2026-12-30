@@ -10,7 +10,8 @@
 //! `obj.m()` on a local variable needs type inference and is out of scope.
 
 use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use tree_sitter::Node;
@@ -34,6 +35,9 @@ pub struct PythonCallContext {
     pub class: Option<String>,
     /// The import that bound the callee's first segment, for a one- or two-segment callee.
     pub binding: Option<ImportBinding>,
+    /// The callee's first segment is rebound inside an enclosing function (parameter, local
+    /// assignment, nested `def`), so neither an import nor a module-level name is what it means.
+    pub shadowed: bool,
 }
 
 fn text<'s>(node: Node, source: &'s str) -> &'s str {
@@ -47,6 +51,22 @@ pub(crate) fn import_bindings(root: Node, source: &str) -> HashMap<String, Impor
     let mut out = HashMap::new();
     collect_imports(root, source, &mut out);
     out
+}
+
+/// Per-file facts shared by every call site: the import map and, per function node, the
+/// locally bound names (computed once so a call costs a lookup, not a body walk).
+pub(crate) struct PythonFileFacts {
+    imports: HashMap<String, ImportBinding>,
+    scopes: RefCell<HashMap<usize, HashSet<String>>>,
+}
+
+impl PythonFileFacts {
+    pub(crate) fn new(root: Node, source: &str) -> Self {
+        Self {
+            imports: import_bindings(root, source),
+            scopes: RefCell::default(),
+        }
+    }
 }
 
 fn collect_imports(node: Node, source: &str, out: &mut HashMap<String, ImportBinding>) {
@@ -127,7 +147,7 @@ pub(crate) fn call_context(
     call: Node,
     source: &str,
     callee: &str,
-    imports: &HashMap<String, ImportBinding>,
+    facts: &PythonFileFacts,
 ) -> PythonCallContext {
     let mut class = None;
     let mut cur = call.parent();
@@ -143,9 +163,111 @@ pub(crate) fn call_context(
     let mut segments = callee.split('.');
     let head = segments.next().unwrap_or_default();
     let binding = (callee.split('.').count() <= 2)
-        .then(|| imports.get(head).cloned())
+        .then(|| facts.imports.get(head).cloned())
         .flatten();
-    PythonCallContext { class, binding }
+    let shadowed = !matches!(head, "self" | "cls")
+        && rebound_in_enclosing_function(call, source, head, &facts.scopes);
+    PythonCallContext {
+        class,
+        binding,
+        shadowed,
+    }
+}
+
+fn rebound_in_enclosing_function(
+    call: Node,
+    source: &str,
+    name: &str,
+    scopes: &RefCell<HashMap<usize, HashSet<String>>>,
+) -> bool {
+    let mut cur = call.parent();
+    while let Some(n) = cur {
+        if n.kind() == "function_definition"
+            && scopes
+                .borrow_mut()
+                .entry(n.id())
+                .or_insert_with(|| function_bound_names(n, source))
+                .contains(name)
+        {
+            return true;
+        }
+        cur = n.parent();
+    }
+    false
+}
+
+/// Names a function binds locally: parameters plus targets in its own scope.
+fn function_bound_names(function: Node, source: &str) -> HashSet<String> {
+    let mut out = HashSet::new();
+    if let Some(params) = function.child_by_field_name("parameters") {
+        let mut cursor = params.walk();
+        for p in params.named_children(&mut cursor) {
+            if let Some(id) = first_identifier(p) {
+                out.insert(text(id, source).to_string());
+            }
+        }
+    }
+    if let Some(body) = function.child_by_field_name("body") {
+        collect_bound(body, source, &mut out);
+    }
+    out
+}
+
+fn first_identifier(node: Node) -> Option<Node> {
+    if node.kind() == "identifier" {
+        return Some(node);
+    }
+    node.named_child(0).and_then(first_identifier)
+}
+
+/// Collects names bound in this scope; a nested scope contributes only its own name.
+fn collect_bound(node: Node, source: &str, out: &mut HashSet<String>) {
+    match node.kind() {
+        "function_definition" | "class_definition" => {
+            if let Some(n) = node.child_by_field_name("name") {
+                out.insert(text(n, source).to_string());
+            }
+            return;
+        }
+        "lambda" => return,
+        "assignment" | "augmented_assignment" | "for_statement" | "for_in_clause" => {
+            collect_target(node.child_by_field_name("left"), source, out);
+        }
+        "named_expression" => collect_target(node.child_by_field_name("name"), source, out),
+        "as_pattern" => {
+            let mut cursor = node.walk();
+            for alias in node.children_by_field_name("alias", &mut cursor) {
+                collect_target(Some(alias), source, out);
+            }
+        }
+        _ => {}
+    }
+    let mut cursor = node.walk();
+    for child in node.children(&mut cursor) {
+        collect_bound(child, source, out);
+    }
+}
+
+/// Names bound by an assignment-style target (`x`, `a, (b, *c)`).
+fn collect_target(target: Option<Node>, source: &str, out: &mut HashSet<String>) {
+    let Some(target) = target else { return };
+    match target.kind() {
+        "identifier" => {
+            out.insert(text(target, source).to_string());
+        }
+        "pattern_list"
+        | "tuple_pattern"
+        | "list_pattern"
+        | "list_splat_pattern"
+        | "parenthesized_expression"
+        | "as_pattern_target" => {
+            let mut cursor = target.walk();
+            for c in target.named_children(&mut cursor) {
+                collect_target(Some(c), source, out);
+            }
+        }
+        _ => {}
+    }
 }
 
 /// `a/b.py` and `a/b/__init__.py` are both module `a/b`.
@@ -157,6 +279,14 @@ fn module_path(file: &Path) -> PathBuf {
     }
 }
 
+fn module_leaf(file: &Path) -> Option<&OsStr> {
+    if file.file_name().is_some_and(|n| n == "__init__.py") {
+        file.parent()?.file_name()
+    } else {
+        file.file_stem()
+    }
+}
+
 fn is_identifier(s: &str) -> bool {
     !s.is_empty()
         && !s.starts_with(|c: char| c.is_ascii_digit())
@@ -164,6 +294,7 @@ fn is_identifier(s: &str) -> bool {
 }
 
 /// `(level, module, importing file)` to the file it names, so each import is resolved once.
+/// An absolute module does not depend on the importer, so its key carries an empty path.
 type ModuleCache<'a> = HashMap<(usize, String, PathBuf), Option<&'a Path>>;
 
 /// Result of looking a method up a class's base chain.
@@ -176,6 +307,10 @@ enum Probe<'a> {
 
 pub(crate) struct PythonResolver<'a> {
     files: BTreeSet<&'a Path>,
+    /// Python files by the last component of their module path, so an absolute import scans
+    /// only same-named files instead of the whole repo.
+    modules_by_leaf: HashMap<&'a OsStr, Vec<&'a Path>>,
+    /// A name defined twice (platform or version branches) shares one id, so first wins.
     functions: HashMap<(&'a Path, &'a str), &'a str>,
     methods: HashMap<(&'a Path, &'a str, &'a str), &'a str>,
     classes: HashMap<(&'a Path, &'a str), Vec<&'a SymbolNode>>,
@@ -234,8 +369,15 @@ impl<'a> PythonResolver<'a> {
                 .or_default()
                 .push(edge.resolved.then_some(edge.to.as_str()));
         }
+        let mut modules_by_leaf: HashMap<&OsStr, Vec<&Path>> = HashMap::new();
+        for file in &files {
+            if let Some(leaf) = module_leaf(file) {
+                modules_by_leaf.entry(leaf).or_default().push(file);
+            }
+        }
         Self {
             files,
+            modules_by_leaf,
             functions,
             methods,
             classes,
@@ -247,7 +389,7 @@ impl<'a> PythonResolver<'a> {
 
     /// The `SymbolNode::id` a Python call site targets, or `None` when it is unresolved.
     pub(crate) fn resolve(&self, site: &RawCallSite) -> Option<&'a str> {
-        let ctx = site.python.as_ref()?;
+        let ctx = site.python.as_ref().filter(|c| !c.shadowed)?;
         let segments: Vec<&str> = site.callee_text.split('.').collect();
         if !segments.iter().all(|s| is_identifier(s)) {
             return None;
@@ -267,7 +409,7 @@ impl<'a> PythonResolver<'a> {
         let binding = ctx.binding.as_ref()?;
         let target = binding.name.as_deref()?;
         let module = self.module_file(file, binding.level, &binding.module)?;
-        self.functions.get(&(module, target)).copied()
+        self.function(module, target)
     }
 
     fn qualified_call(
@@ -286,7 +428,7 @@ impl<'a> PythonResolver<'a> {
         };
         let Some(imported) = binding.name.as_deref() else {
             let module = self.module_file(file, binding.level, &binding.module)?;
-            return self.functions.get(&(module, name)).copied();
+            return self.function(module, name);
         };
         let dotted = if binding.module.is_empty() {
             imported.to_string()
@@ -294,10 +436,14 @@ impl<'a> PythonResolver<'a> {
             format!("{}.{imported}", binding.module)
         };
         if let Some(module) = self.module_file(file, binding.level, &dotted) {
-            return self.functions.get(&(module, name)).copied();
+            return self.function(module, name);
         }
         let module = self.module_file(file, binding.level, &binding.module)?;
         self.member(self.unique_class(module, imported)?, name)
+    }
+
+    fn function(&self, file: &Path, name: &str) -> Option<&'a str> {
+        self.functions.get(&(file, name)).copied()
     }
 
     fn unique_class(&self, file: &Path, name: &str) -> Option<&'a SymbolNode> {
@@ -342,7 +488,12 @@ impl<'a> PythonResolver<'a> {
     /// be a package (repo root or a `src/` layout), so `import json` does not bind to a
     /// `json.py` buried inside a package.
     fn module_file(&self, from: &Path, level: usize, module: &str) -> Option<&'a Path> {
-        let key = (level, module.to_string(), from.to_path_buf());
+        let importer = if level == 0 {
+            PathBuf::new()
+        } else {
+            from.to_path_buf()
+        };
+        let key = (level, module.to_string(), importer);
         if let Some(hit) = self.module_cache.borrow().get(&key) {
             return *hit;
         }
@@ -358,7 +509,11 @@ impl<'a> PythonResolver<'a> {
     fn absolute_module(&self, module: &str) -> Option<&'a Path> {
         let wanted = PathBuf::from(module.replace('.', "/"));
         let depth = wanted.components().count();
-        let mut hits = self.files.iter().copied().filter(|file| {
+        let candidates = wanted
+            .file_name()
+            .and_then(|leaf| self.modules_by_leaf.get(leaf))
+            .map_or(&[][..], Vec::as_slice);
+        let mut hits = candidates.iter().copied().filter(|file| {
             let path = module_path(file);
             path.ends_with(&wanted)
                 && path
@@ -619,6 +774,203 @@ def uses_dup():
         let resolver = PythonResolver::new(&m.packages, &m.type_edges);
         assert!(resolver.absolute_module("json").is_none());
         assert!(resolver.absolute_module("pkg.util").is_some());
+    }
+
+    fn resolved_to(model: &ArchModel, caller: &str, line: usize, file: &str, suffix: &str) {
+        assert_eq!(
+            target(model, caller, line),
+            (ids(model, file, suffix), true),
+            "{caller} line {line}"
+        );
+    }
+
+    #[test]
+    fn call_edges_should_ResolveRelativeAndAliasedImports_When_ModuleSitsAboveOrIsAPackage() {
+        let repo = TempRepo::new(
+            "python-calls-relative",
+            &[
+                ("pkg/__init__.py", "def boot():\n    return 1\n"),
+                (
+                    "lib/__init__.py",
+                    "class Cfg:\n    def go(self):\n        return 1\n",
+                ),
+                (
+                    "lib.py",
+                    "class Cfg:\n    def other(self):\n        return 1\n",
+                ),
+                ("pkg/util.py", "def helper():\n    return 1\n"),
+                (
+                    "pkg/sub/deep.py",
+                    "from ..util import helper as h\n\ndef up():\n    h()\n",
+                ),
+                (
+                    "lib/app.py",
+                    "from . import Cfg\nfrom pkg import boot\n\ndef run():\n    Cfg.go()\n    boot()\n",
+                ),
+                (
+                    "pkg/cyc.py",
+                    "class P(Q):\n    def a(self):\n        self.nope()\nclass Q(P):\n    pass\n",
+                ),
+            ],
+        );
+        let m = model_of(&repo);
+        resolved_to(&m, "::up", 4, "util.py", "::helper");
+        resolved_to(&m, "::run", 5, "lib/__init__.py", "Cfg.go");
+        resolved_to(&m, "::run", 6, "pkg/__init__.py", "::boot");
+        assert_eq!(target(&m, "P.a", 3), ("self.nope".to_string(), false));
+    }
+
+    #[test]
+    fn call_edges_should_CapCalleeLength_When_NameIsVeryLong() {
+        let at_cap = "a".repeat(200);
+        let over_cap = "b".repeat(201);
+        let src = format!(
+            "def {at_cap}():\n    return 1\n\ndef {over_cap}():\n    return 1\n\ndef run():\n    {at_cap}()\n    {over_cap}()\n"
+        );
+        let repo = TempRepo::new("python-calls-long", &[("long.py", &src)]);
+        let m = model_of(&repo);
+        let from_run = edges_from(&m, "::run");
+        assert_eq!(from_run.len(), 1, "{from_run:?}");
+        assert!(from_run[0].1, "the 200-char callee resolves");
+    }
+
+    #[test]
+    fn call_edges_should_StayUnresolved_When_NameIsRebound() {
+        let src = "\
+import json
+from pkg import util
+
+def plain():
+    json.dumps({})
+
+def param(json):
+    json.dumps({})
+
+def assigned():
+    json = 1
+    json.dumps({})
+
+def unpacked():
+    a, (json, c) = 1, (2, 3)
+    json.dumps({})
+
+def looped():
+    for json in []:
+        json.dumps({})
+
+def withed():
+    with open('f') as json:
+        json.dumps({})
+
+def walrus():
+    if (json := 1):
+        json.dumps({})
+
+def defaulted(x=json):
+    json.dumps({})
+
+def typed(json: int = 1):
+    json.dumps({})
+
+def starred(*json):
+    json.dumps({})
+
+def outer_binds():
+    json = 1
+    def inner():
+        json.dumps({})
+    inner()
+
+def inner_binds_only():
+    def inner(json):
+        json = 2
+        return json
+    json.dumps({})
+
+def star_assigned():
+    first, *json = [1, 2]
+    json.dumps({})
+
+def helper():
+    return 0
+
+def nested_def_shadow():
+    def helper():
+        return 1
+    helper()
+
+def lambda_scope():
+    f = lambda: (json := 1)
+    json.dumps({})
+
+def aug_assigned():
+    json += 1
+    json.dumps({})
+";
+        let repo = TempRepo::new(
+            "python-calls-shadow",
+            &[
+                ("json.py", "def dumps(x):\n    return x\n"),
+                ("app.py", src),
+                (
+                    "meth.py",
+                    "def helper():\n    return 0\n\nclass K:\n    def m(self):\n        def helper():\n            return 2\n        helper()\n",
+                ),
+            ],
+        );
+        let m = model_of(&repo);
+        let line_of = |needle: &str, nth: usize| {
+            src.lines()
+                .enumerate()
+                .filter(|(_, l)| l.contains(needle))
+                .nth(nth)
+                .map(|(i, _)| i + 1)
+                .expect("line")
+        };
+        // The nth `json.dumps` call in source order, by caller.
+        let dumps = |caller: &str, nth: usize| target(&m, caller, line_of("json.dumps", nth));
+        for (caller, nth) in [
+            ("::plain", 0),
+            ("::defaulted", 7),
+            ("::inner_binds_only", 11),
+            ("::lambda_scope", 13),
+        ] {
+            let (to, resolved) = dumps(caller, nth);
+            assert!(resolved, "{caller} {to}: not shadowed, stays resolved");
+        }
+        for (caller, nth) in [
+            ("::param", 1),
+            ("::assigned", 2),
+            ("::unpacked", 3),
+            ("::looped", 4),
+            ("::withed", 5),
+            ("::walrus", 6),
+            ("::typed", 8),
+            ("::starred", 9),
+            ("::star_assigned", 12),
+            ("::aug_assigned", 14),
+            ("inner", 10),
+        ] {
+            let (to, resolved) = dumps(caller, nth);
+            assert!(!resolved, "{caller}: {to}");
+        }
+        let (to, resolved) = target(&m, "::nested_def_shadow", line_of("    helper()", 0));
+        assert!(!resolved, "nested def shadows the module function: {to}");
+        let (to, resolved) = target(&m, "K.m", 8);
+        assert!(!resolved, "nested def in a method: {to}");
+    }
+
+    #[test]
+    fn call_edges_should_Resolve_When_FunctionIsDefinedInTwoBranches() {
+        let repo = TempRepo::new(
+            "python-calls-dupfn",
+            &[(
+                "a.py",
+                "import os\n\nif os.name == 'nt':\n    def f():\n        return 1\nelse:\n    def f():\n        return 2\n\ndef run():\n    f()\n",
+            )],
+        );
+        let m = model_of(&repo);
+        resolved_to(&m, "::run", 11, "a.py", "::f");
     }
 
     /// Go-shaped positives for every call-graph consumer, in Python. The model must hold

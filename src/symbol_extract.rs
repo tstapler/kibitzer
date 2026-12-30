@@ -1593,7 +1593,7 @@ struct CallWalkCtx<'a> {
     cfg: &'a LangSymbolConfig,
     source: &'a str,
     package_path: &'a str,
-    python_imports: std::collections::HashMap<String, crate::python_calls::ImportBinding>,
+    python_facts: Option<crate::python_calls::PythonFileFacts>,
 }
 
 /// Anonymous function node kinds (Go `func_literal`, JS/TS arrows and function expressions).
@@ -1667,9 +1667,10 @@ fn walk_calls(
             .or_else(|| callback.map(module_level_caller))
         && let Some(callee_text) = callee_text_for(ctx.language, node, ctx.source)
     {
-        let python = (ctx.language == Language::Python).then(|| {
-            crate::python_calls::call_context(node, ctx.source, &callee_text, &ctx.python_imports)
-        });
+        let python = ctx
+            .python_facts
+            .as_ref()
+            .map(|facts| crate::python_calls::call_context(node, ctx.source, &callee_text, facts));
         out.push(RawCallSite {
             caller_id,
             callee_text,
@@ -1729,11 +1730,8 @@ pub fn extract_call_sites_for_file(
         cfg: &cfg,
         source,
         package_path,
-        python_imports: if language == Language::Python {
-            crate::python_calls::import_bindings(tree.root_node(), source)
-        } else {
-            Default::default()
-        },
+        python_facts: (language == Language::Python)
+            .then(|| crate::python_calls::PythonFileFacts::new(tree.root_node(), source)),
     };
     let mut sites = Vec::new();
     walk_calls(tree.root_node(), &ctx, None, None, &mut sites);
