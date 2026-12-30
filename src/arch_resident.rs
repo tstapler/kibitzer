@@ -117,9 +117,11 @@ impl Limits {
             shadow_updates: config.oracle_shadow_updates,
             bulk_fraction: config.sweep_bulk_fraction,
             cadence: Cadence {
-                // Walking beats refusing an answer as stale.
+                // Walking beats refusing an answer as stale; half the bound is left to answer in.
                 min_interval: Duration::from_millis(
-                    config.sweep_min_interval_ms.min(config.staleness_bound_ms),
+                    config
+                        .sweep_min_interval_ms
+                        .min(config.staleness_bound_ms / 2),
                 ),
                 cheap_walk: CHEAP_WALK,
             },

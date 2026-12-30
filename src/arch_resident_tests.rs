@@ -621,14 +621,14 @@ fn an_ignore_file_edit_should_force_a_walk() {
 }
 
 #[test]
-fn an_interval_longer_than_the_bound_should_walk_at_the_bound() {
+fn an_interval_longer_than_the_bound_should_walk_before_the_bound() {
     let config = ResidentConfig {
         sweep_min_interval_ms: 60_000,
         staleness_bound_ms: 15_000,
         ..on()
     };
     let limits = Limits::from_config(&config);
-    assert_eq!(limits.cadence.min_interval, limits.staleness_bound);
+    assert_eq!(limits.cadence.min_interval, limits.staleness_bound / 2);
 }
 
 #[test]
