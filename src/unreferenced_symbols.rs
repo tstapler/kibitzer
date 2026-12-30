@@ -80,7 +80,6 @@ use regex::Regex;
 use crate::arch_model::{ArchModel, SymbolKind, SymbolNode};
 use crate::architecture_checks::{ArchFinding, ArchModelChecker};
 use crate::config::ArchitectureConfig;
-use crate::model_arm::ModelArm;
 
 /// Runtime entrypoints that are unexported by language convention but never explicitly
 /// called from anywhere this repo's call graph could observe.
@@ -236,9 +235,9 @@ fn unreferenced_findings_for_model(model: &ArchModel) -> Vec<ArchFinding> {
     let unresolved_names: HashSet<&str> = model
         .call_edges
         .iter()
-        // Rust call sites exist for `single-call-site-delegation-rust` only; this check skips
-        // Rust, and a Rust `self.0(x)` must not mask a same-named symbol in another language.
-        .filter(|edge| !edge.resolved && ModelArm::of_path(&edge.file) == ModelArm::NonRust)
+        // Rust, Python, Java and Kotlin keep edges only for other checks; their unresolved
+        // names (`self.0(x)`, `Util.make`) must not mask a same-named symbol in a covered language.
+        .filter(|edge| !edge.resolved && has_call_graph_coverage(&edge.file))
         .map(|edge| last_segment(&edge.to))
         .collect();
     let word_counts = build_word_occurrence_counts(model);

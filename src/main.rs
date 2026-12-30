@@ -62,6 +62,7 @@ mod jaccard;
 mod js_fields;
 #[cfg(test)]
 mod js_fields_model_tests;
+mod jvm_calls;
 mod language_caps;
 #[allow(dead_code)] // consumed at runtime from Story 0.3e
 mod language_parity;

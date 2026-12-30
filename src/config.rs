@@ -1166,11 +1166,17 @@ pub(crate) fn hierarchy_checks() -> Vec<Check> {
 /// measured them on; a corpus task lifts this exclusion.
 fn hierarchy_scope(name: &str) -> Vec<String> {
     let mut scope = vec!["!**/*.py".to_string()];
-    if matches!(name, "pull-up-field" | "push-down-field") {
-        use crate::checker::Language;
-        for language in [Language::TypeScript, Language::Tsx, Language::JavaScript] {
-            scope.extend(language.extensions().iter().map(|e| format!("!**/*.{e}")));
+    use crate::checker::Language;
+    let excluded: &[Language] = match name {
+        "pull-up-field" | "push-down-field" => {
+            &[Language::TypeScript, Language::Tsx, Language::JavaScript]
         }
+        // Java and Kotlin call edges (T3.3d, T3.3e) make this fire on them unmeasured.
+        "push-down-method" => &[Language::Java, Language::Kotlin],
+        _ => &[],
+    };
+    for language in excluded {
+        scope.extend(language.extensions().iter().map(|e| format!("!**/*.{e}")));
     }
     scope
 }
