@@ -155,6 +155,10 @@ fn carries(value: Node, src: &[u8], names: &[&str]) -> bool {
         "pair" => value
             .child_by_field_name("value")
             .is_some_and(|v| carries(v, src, names)),
+        // Children are `value if condition else orelse`; the condition is only a test.
+        "conditional_expression" => [0, 2]
+            .iter()
+            .any(|&i| value.named_child(i).is_some_and(|v| carries(v, src, names))),
         "parenthesized_expression"
         | "list"
         | "tuple"
@@ -188,7 +192,7 @@ fn caught_aliases<'a>(caught: Caught<'a>, before: usize, src: &'a [u8]) -> Vec<&
                 .filter(|l| l.kind() == "identifier")
             && let Some(name) = left.utf8_text(src).ok()
             && let Some(right) = n.child_by_field_name("right")
-            && (is_name(right, src, &names) || is_cause_access(right, src, &names))
+            && carries(right, src, &names)
         {
             names.push(name);
         }
@@ -220,6 +224,7 @@ fn is_record_call(call: Node, src: &[u8], names: &[&str]) -> bool {
         "print_exception" | "format_exception" => any_arg(&|a| carries(a, src, names)),
         m if LOGGING_METHODS.contains(&m) => any_arg(&|a| {
             carries(a, src, names)
+                || interpolates(a, src, names)
                 || (a.kind() == "keyword_argument"
                     && a.child_by_field_name("name")
                         .and_then(|n| n.utf8_text(src).ok())
@@ -227,6 +232,25 @@ fn is_record_call(call: Node, src: &[u8], names: &[&str]) -> bool {
         }),
         _ => false,
     }
+}
+
+/// An f-string such as `f"bad {e}"` puts the caught value in the log text.
+fn interpolates(arg: Node, src: &[u8], names: &[&str]) -> bool {
+    let mut cursor = arg.walk();
+    arg.kind() == "string"
+        && arg
+            .named_children(&mut cursor)
+            .filter(|c| c.kind() == "interpolation")
+            .any(|sub| mentions(sub, src, names))
+}
+
+fn mentions(node: Node, src: &[u8], names: &[&str]) -> bool {
+    let mut found = false;
+    crate::tree_walk::walk_preorder(node, &mut |n| {
+        found |= is_name(n, src, names);
+        !found
+    });
+    found
 }
 
 fn statement_records(statement: Node, src: &[u8], names: &[&str]) -> bool {

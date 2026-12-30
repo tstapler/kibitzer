@@ -91,6 +91,7 @@ impl LanguageCapabilities {
             },
             Language::Python => Self {
                 symbols: true,
+                type_relations: true,
                 params: true,
                 import_graph: true,
                 api_compat: true,
@@ -146,7 +147,7 @@ mod tests {
             Language::TypeScript => [true, true, false, false, true, true, true, true, true, true],
             Language::Tsx => [true, true, false, false, true, true, true, true, true, false],
             Language::JavaScript => [true, true, false, false, true, true, true, true, true, true],
-            Language::Python => [true, true, false, false, false, false, false, true, true, true],
+            Language::Python => [true, true, false, false, false, false, true, true, true, true],
             Language::Java => [true, true, false, false, false, false, true, true, false, true],
             Language::Kotlin => [true, true, false, false, false, false, true, true, false, true],
             Language::Rust => [true, true, true, true, false, true, true, true, true, true],

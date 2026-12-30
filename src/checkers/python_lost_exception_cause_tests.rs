@@ -224,3 +224,28 @@ fn a_log_in_the_if_branch_does_not_cover_a_raise_in_the_else_branch() {
     let src = "try:\n    g()\nexcept OSError as e:\n    if c:\n        log.error(e)\n    else:\n        raise AppError(\"bad\")\n";
     assert_eq!(lines(src), vec![7]);
 }
+
+#[test]
+fn a_conditional_argument_that_carries_the_cause_chains() {
+    let r = |arg: &str| handler(&format!("raise ConfigError('x', cause={arg})"));
+    assert!(lines(&r("e if e.errno else None")).is_empty());
+    assert!(lines(&r("None if ok else e")).is_empty());
+    assert_eq!(lines(&r("None if e else None")).len(), 1);
+}
+
+#[test]
+fn a_log_that_interpolates_the_caught_value_records_it() {
+    let t = |log: &str| handler(&format!("{log}\n    raise ConfigError('x')"));
+    assert!(lines(&t("logger.error(f'bad {e}')")).is_empty());
+    assert_eq!(lines(&t("logger.error(f'bad {other}')")).len(), 1);
+    assert_eq!(lines(&t("logger.error('bad e')")).len(), 1);
+    assert_eq!(lines(&t("notify(f'bad {e}')")).len(), 1);
+}
+
+#[test]
+fn a_container_alias_of_the_caught_value_carries_the_cause() {
+    let src = handler("errors = [e]\n    raise ConfigError('x', errors)");
+    assert!(lines(&src).is_empty());
+    let src = handler("errors = [other]\n    raise ConfigError('x', errors)");
+    assert_eq!(lines(&src).len(), 1);
+}

@@ -1,0 +1,6 @@
+# T3.6i: five new opt-in package-size checkers; go-package-size and every other check unchanged
+package-size-typescript  # new opt-in name
+package-size-javascript  # new opt-in name
+package-size-python  # new opt-in name
+package-size-java  # new opt-in name
+package-size-kotlin  # new opt-in name

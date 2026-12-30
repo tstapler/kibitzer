@@ -611,6 +611,10 @@ that still needs the owner's approval.
 | `javascript-ignored-error` | Not applicable for Rust | (reason: Applies to JavaScript files only; Rust files use `rust-ignored-error`.) | n/a |
 | `python-ignored-error` | Not applicable for Rust | (reason: Applies to Python files only; Rust files use `rust-ignored-error`.) | n/a |
 | `kotlin-ignored-error` | Not applicable for Rust | (reason: Applies to Kotlin files only; Rust files use `rust-ignored-error`.) | n/a |
+| `typescript-error-context` | Not applicable for Rust | (reason: Applies to TypeScript files only; Rust files use `rust-error-context`.) | n/a |
+| `javascript-error-context` | Not applicable for Rust | (reason: Applies to JavaScript files only; Rust files use `rust-error-context`.) | n/a |
+| `python-error-context` | Not applicable for Rust | (reason: Applies to Python files only; Rust files use `rust-error-context`.) | n/a |
+| `kotlin-error-context` | Not applicable for Rust | (reason: Applies to Kotlin files only; Rust files use `rust-error-context`.) | n/a |
 | `java-error-context` | Opt-in (off by default) | (enable: see [opt-in](#opt-in)) | n/a |
 | `typescript-lost-exception-cause` | Not applicable for Rust | (reason: Applies to TypeScript files only; Rust files use `lost-error-cause-rust`.) | n/a |
 | `javascript-lost-exception-cause` | Not applicable for Rust | (reason: Applies to JavaScript files only; Rust files use `lost-error-cause-rust`.) | n/a |
@@ -691,6 +695,11 @@ Registered checks that no default entry runs.
 | `split-loop-java` | Not applicable for Rust | (reason: Applies to Java files only; Rust files use `split-loop-rust`.) | n/a |
 | `split-loop-kotlin` | Not applicable for Rust | (reason: Applies to Kotlin files only; Rust files use `split-loop-rust`.) | n/a |
 | `split-loop-python` | Not applicable for Rust | (reason: Applies to Python files only; Rust files use `split-loop-rust`.) | n/a |
+| `package-size-typescript` | Not applicable for Rust | (reason: Applies to TypeScript files only; Rust files use `package-size-rust`.) | n/a |
+| `package-size-javascript` | Not applicable for Rust | (reason: Applies to JavaScript files only; Rust files use `package-size-rust`.) | n/a |
+| `package-size-python` | Not applicable for Rust | (reason: Applies to Python files only; Rust files use `package-size-rust`.) | n/a |
+| `package-size-java` | Not applicable for Rust | (reason: Applies to Java files only; Rust files use `package-size-rust`.) | n/a |
+| `package-size-kotlin` | Not applicable for Rust | (reason: Applies to Kotlin files only; Rust files use `package-size-rust`.) | n/a |
 | `test-no-assertion-go` | Not applicable for Rust | (reason: Applies to Go files only; Rust files use `test-no-assertion-rust`.) | n/a |
 | `test-no-assertion-typescript` | Not applicable for Rust | (reason: Applies to TypeScript files only; Rust files use `test-no-assertion-rust`.) | n/a |
 | `test-no-assertion-javascript` | Not applicable for Rust | (reason: Applies to JavaScript files only; Rust files use `test-no-assertion-rust`.) | n/a |

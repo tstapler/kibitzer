@@ -21,7 +21,7 @@ Codes: `D` default on, `O` registered but off by default, `G` a port that is not
 | 9 | `sentinel-return` | N | O | D | O | D | D |
 | 10 | `test-no-assertion` | O | O | O | O | O | O |
 | 11 | `ignored-error` | D | O | O | O | O | O |
-| 12 | `error-context` | D | G | G | G | D | G |
+| 12 | `error-context` | D | O | O | O | D | O |
 | 13 | `lost-exception-cause` | N | O | O | O | O | O |
 | 14 | `swallowed-interrupt` | N | N | N | N | O | E |
 | 15 | `file-complexity` | D | O | O | O | O | O |
@@ -33,7 +33,7 @@ Codes: `D` default on, `O` registered but off by default, `G` a port that is not
 | 21 | `introduce-special-case` | D | E | E | E | E | E |
 | 22 | `encapsulate-collection` | D | E | E | E | E | E |
 | 23 | `blank-imports` | D | N | N | N | N | N |
-| 24 | `package-size` | D | G | G | G | G | G |
+| 24 | `package-size` | D | O | O | O | O | O |
 | 25 | `package-focus` | O | N | N | N | N | N |
 | 26 | `parameter-object` | D | D | G | G | G | G |
 | 27 | `feature-envy` | O | G | G | G | G | G |
@@ -55,7 +55,7 @@ Codes: `D` default on, `O` registered but off by default, `G` a port that is not
 | 43 | `unreferenced-private-symbol` | O | O | O | G | G | G |
 | 44 | `structural` | O | O | O | O | O | O |
 
-Totals over 44 families and 264 cells: D 75, O 65, G 77, E 28, N 19.
+Totals over 44 families and 264 cells: D 75, O 74, G 68, E 28, N 19.
 
 ## Registered names
 
@@ -72,7 +72,7 @@ Totals over 44 families and 264 cells: D 75, O 65, G 77, E 28, N 19.
 | `sentinel-return` | TypeScript: `sentinel-return-typescript`; JavaScript: `sentinel-return-javascript`; Python: `sentinel-return-python`; Java: `sentinel-return-java`; Kotlin: `sentinel-return-kotlin` |
 | `test-no-assertion` | Go: `test-no-assertion-go`; TypeScript: `test-no-assertion-typescript`; JavaScript: `test-no-assertion-javascript`; Python: `test-no-assertion-python`; Java: `test-no-assertion-java`; Kotlin: `test-no-assertion-kotlin` |
 | `ignored-error` | Go: `go-ignored-error`; TypeScript: `typescript-ignored-error`; JavaScript: `javascript-ignored-error`; Python: `python-ignored-error`; Java: `java-ignored-error`; Kotlin: `kotlin-ignored-error` |
-| `error-context` | Go: `go-error-context`; Java: `java-error-context` |
+| `error-context` | Go: `go-error-context`; TypeScript: `typescript-error-context`; JavaScript: `javascript-error-context`; Python: `python-error-context`; Java: `java-error-context`; Kotlin: `kotlin-error-context` |
 | `lost-exception-cause` | TypeScript: `typescript-lost-exception-cause`; JavaScript: `javascript-lost-exception-cause`; Python: `python-lost-exception-cause`; Java: `java-lost-exception-cause`; Kotlin: `kotlin-lost-exception-cause` |
 | `swallowed-interrupt` | Java: `java-swallowed-interrupt` |
 | `file-complexity` | Go: `file-complexity`; TypeScript: `file-complexity-typescript`; JavaScript: `file-complexity-javascript`; Python: `file-complexity-python`; Java: `file-complexity-java`; Kotlin: `file-complexity-kotlin` |
@@ -84,7 +84,7 @@ Totals over 44 families and 264 cells: D 75, O 65, G 77, E 28, N 19.
 | `introduce-special-case` | Go: `introduce-special-case` |
 | `encapsulate-collection` | Go: `go-encapsulate-collection` |
 | `blank-imports` | Go: `go-blank-imports` |
-| `package-size` | Go: `go-package-size` |
+| `package-size` | Go: `go-package-size`; TypeScript: `package-size-typescript`; JavaScript: `package-size-javascript`; Python: `package-size-python`; Java: `package-size-java`; Kotlin: `package-size-kotlin` |
 | `package-focus` | Go: `go-package-focus` |
 | `parameter-object` | Go: `parameter-object`; TypeScript: `parameter-object` |
 | `feature-envy` | Go: `feature-envy` |
@@ -113,10 +113,6 @@ Totals over 44 families and 264 cells: D 75, O 65, G 77, E 28, N 19.
 | `api-compat` | Java | Planned: #298 |
 | `api-compat` | Kotlin | Planned: #298 |
 | `sentinel-return` | Go | Not applicable: Go returns an error value and has no catch block, so there is no sentinel return inside one. |
-| `error-context` | TypeScript | Planned: #298 |
-| `error-context` | JavaScript | Planned: #298 |
-| `error-context` | Python | Planned: #298 |
-| `error-context` | Kotlin | Planned: #298 |
 | `lost-exception-cause` | Go | Not applicable: Go has no exception cause chain; wrapping an error is covered by `go-error-context`. |
 | `swallowed-interrupt` | Go | Not applicable: This language has no checked thread-interrupt exception that a catch block can swallow. |
 | `swallowed-interrupt` | TypeScript | Not applicable: This language has no checked thread-interrupt exception that a catch block can swallow. |
@@ -150,11 +146,6 @@ Totals over 44 families and 264 cells: D 75, O 65, G 77, E 28, N 19.
 | `blank-imports` | Python | Not applicable: Blank imports are a Go construct; this language has no import-for-side-effect pitfall of this shape. |
 | `blank-imports` | Java | Not applicable: Blank imports are a Go construct; this language has no import-for-side-effect pitfall of this shape. |
 | `blank-imports` | Kotlin | Not applicable: Blank imports are a Go construct; this language has no import-for-side-effect pitfall of this shape. |
-| `package-size` | TypeScript | Planned: #298 |
-| `package-size` | JavaScript | Planned: #298 |
-| `package-size` | Python | Planned: #298 |
-| `package-size` | Java | Planned: #298 |
-| `package-size` | Kotlin | Planned: #298 |
 | `package-focus` | TypeScript | Not applicable: Measures Go package build cost, which has no equivalent in this language's module system. |
 | `package-focus` | JavaScript | Not applicable: Measures Go package build cost, which has no equivalent in this language's module system. |
 | `package-focus` | Python | Not applicable: Measures Go package build cost, which has no equivalent in this language's module system. |

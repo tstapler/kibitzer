@@ -59,6 +59,18 @@ pub(super) static LANG_FIXTURES: &[(&str, Column, Fixture)] = &[
     ),
     ("lost-exception-cause", Column::Python, lost_cause_python),
     ("lost-exception-cause", Column::Kotlin, lost_cause_kotlin),
+    (
+        "error-context",
+        Column::TypeScript,
+        error_context_typescript,
+    ),
+    (
+        "error-context",
+        Column::JavaScript,
+        error_context_javascript,
+    ),
+    ("error-context", Column::Python, error_context_python),
+    ("error-context", Column::Kotlin, error_context_kotlin),
     ("sentinel-return", Column::TypeScript, sentinel_typescript),
     ("sentinel-return", Column::JavaScript, sentinel_javascript),
     ("sentinel-return", Column::Python, sentinel_python),
@@ -192,6 +204,34 @@ fn lost_cause_kotlin() -> usize {
 fn ignored_error_kotlin() -> usize {
     let src = "fun f() { try { g() } catch (e: Exception) { } }";
     run("kotlin-ignored-error", check_kotlin_source, src)
+}
+
+const JS_BARE_RETHROW: &str = "function g() { try { a(); } catch (e) { throw new Error('ctx', { cause: e }); } }\ntry { b(); } catch (e) { throw e; }";
+
+fn error_context_typescript() -> usize {
+    run(
+        "typescript-error-context",
+        check_typescript_source,
+        JS_BARE_RETHROW,
+    )
+}
+
+fn error_context_javascript() -> usize {
+    run(
+        "javascript-error-context",
+        check_javascript_source,
+        JS_BARE_RETHROW,
+    )
+}
+
+fn error_context_python() -> usize {
+    let src = "try:\n    g()\nexcept ValueError as e:\n    raise X(str(e))\n";
+    run("python-error-context", check_python_source, src)
+}
+
+fn error_context_kotlin() -> usize {
+    let src = "fun g() { try { a() } catch (e: Exception) { throw X(\"ctx\", e) } }\nfun f() { try { b() } catch (e: Exception) { throw e } }";
+    run("kotlin-error-context", check_kotlin_source, src)
 }
 
 const JS_SENTINEL: &str = "function f() { try { g(); } catch (e) { return -1; } return 0; }";

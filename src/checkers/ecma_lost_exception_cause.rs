@@ -137,8 +137,8 @@ fn looks_like_throwable_name(name: &str) -> bool {
         && (last.ends_with("Error") || last.ends_with("Exception"))
 }
 
-/// The constructor and argument list of `new X(..)` or a plain `X(..)` call.
-fn construction<'a>(expr: Node<'a>, src: &[u8]) -> Option<(Node<'a>, Node<'a>)> {
+/// The argument list of `new X(..)` or a plain `X(..)` call.
+fn construction<'a>(expr: Node<'a>, src: &[u8]) -> Option<Node<'a>> {
     let (callee, args) = match expr.kind() {
         "new_expression" => (
             expr.child_by_field_name("constructor")?,
@@ -151,7 +151,7 @@ fn construction<'a>(expr: Node<'a>, src: &[u8]) -> Option<(Node<'a>, Node<'a>)> 
         _ => return None,
     };
     let name = callee.utf8_text(src).ok()?;
-    looks_like_throwable_name(name).then_some((callee, args))
+    looks_like_throwable_name(name).then_some(args)
 }
 
 fn strip_wrappers(mut node: Node) -> Node {
@@ -223,6 +223,12 @@ fn carries(value: Node, src: &[u8], names: &[&str]) -> bool {
         "array" => value
             .named_children(&mut cursor)
             .any(|v| carries(v, src, names)),
+        // Either branch may hold the cause; the condition is only a test.
+        "ternary_expression" => ["consequence", "alternative"].iter().any(|f| {
+            value
+                .child_by_field_name(f)
+                .is_some_and(|v| carries(v, src, names))
+        }),
         "call_expression"
             if value
                 .child_by_field_name("function")
@@ -244,7 +250,7 @@ fn preserves_cause(construction_args: Node, src: &[u8], names: &[&str]) -> bool 
     construction_args.named_children(&mut cursor).any(|arg| {
         let arg = strip_wrappers(arg);
         carries(arg, src, names)
-            || construction(arg, src).is_some_and(|(_, inner)| preserves_cause(inner, src, names))
+            || construction(arg, src).is_some_and(|inner| preserves_cause(inner, src, names))
     })
 }
 
@@ -287,8 +293,27 @@ fn is_record_call(call: Node, src: &[u8], names: &[&str]) -> bool {
         && call.child_by_field_name("arguments").is_some_and(|args| {
             let mut cursor = args.walk();
             args.named_children(&mut cursor)
-                .any(|a| carries(a, src, names))
+                .any(|a| carries(a, src, names) || interpolates(a, src, names))
         })
+}
+
+/// A template literal such as `` `failed ${e}` `` puts the caught value in the log text.
+fn interpolates(arg: Node, src: &[u8], names: &[&str]) -> bool {
+    let mut cursor = arg.walk();
+    arg.kind() == "template_string"
+        && arg
+            .named_children(&mut cursor)
+            .filter(|c| c.kind() == "template_substitution")
+            .any(|sub| mentions(sub, src, names))
+}
+
+fn mentions(node: Node, src: &[u8], names: &[&str]) -> bool {
+    let mut found = false;
+    crate::tree_walk::walk_preorder(node, &mut |n| {
+        found |= is_name(n, src, names);
+        !found
+    });
+    found
 }
 
 fn statement_records(statement: Node, src: &[u8], names: &[&str]) -> bool {
@@ -332,7 +357,7 @@ fn check_throw(throw: Node, src: &[u8], caught: Caught, findings: &mut Vec<Findi
     let Some(expr) = throw.named_child(0) else {
         return;
     };
-    let Some((_, args)) = construction(expr, src) else {
+    let Some(args) = construction(expr, src) else {
         return;
     };
     if args.named_child_count() == 0 {

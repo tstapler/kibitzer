@@ -261,3 +261,20 @@ fn for_each_indexed_and_with_lock_are_inlined_scopes() {
         assert_eq!(lines(&src).len(), 1, "{scope}");
     }
 }
+
+#[test]
+fn a_conditional_argument_that_carries_the_cause_chains() {
+    let t = |arg: &str| handler(&format!("throw AppException(\"x\", {arg})"));
+    assert!(lines(&t("if (e is IOException) e else null")).is_empty());
+    assert!(lines(&t("if (ok) null else e.cause")).is_empty());
+    assert_eq!(lines(&t("if (e is IOException) null else null")).len(), 1);
+}
+
+#[test]
+fn a_log_that_interpolates_the_caught_value_records_it() {
+    let t = |log: &str| handler(&format!("{log}\n throw ServiceException(\"wrap\")"));
+    assert!(lines(&t("log.error(\"bad: ${e.message}\")")).is_empty());
+    assert_eq!(lines(&t("log.error(\"bad: ${other}\")")).len(), 1);
+    assert_eq!(lines(&t("log.error(\"bad: e\")")).len(), 1);
+    assert_eq!(lines(&t("notify(\"bad: ${e}\")")).len(), 1);
+}

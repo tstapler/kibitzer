@@ -205,7 +205,34 @@ fn is_cause_access(node: Node, src: &[u8], names: &[&str]) -> bool {
 
 fn carries(value: Node, src: &[u8], names: &[&str]) -> bool {
     let value = strip_wrappers(value);
+    if value.kind() == "if_expression" {
+        // Either branch may hold the cause; the condition is only a test.
+        let mut cursor = value.walk();
+        return value
+            .named_children(&mut cursor)
+            .skip(1)
+            .any(|branch| carries(branch, src, names));
+    }
     is_name(value, src, names) || is_cause_access(value, src, names)
+}
+
+/// A string template such as `"bad: ${e.message}"` puts the caught value in the log text.
+fn interpolates(arg: Node, src: &[u8], names: &[&str]) -> bool {
+    let mut cursor = arg.walk();
+    arg.kind() == "string_literal"
+        && arg
+            .named_children(&mut cursor)
+            .filter(|c| c.kind() == "interpolation")
+            .any(|sub| mentions(sub, src, names))
+}
+
+fn mentions(node: Node, src: &[u8], names: &[&str]) -> bool {
+    let mut found = false;
+    crate::tree_walk::walk_preorder(node, &mut |n| {
+        found |= is_name(n, src, names);
+        !found
+    });
+    found
 }
 
 /// A `value_argument`'s expression: the last child, after an optional `name =`.
@@ -282,7 +309,7 @@ fn is_record_call(mut call: Node, src: &[u8], names: &[&str]) -> bool {
                 let mut cursor = args.walk();
                 args.named_children(&mut cursor)
                     .filter_map(argument_value)
-                    .any(|a| carries(a, src, names))
+                    .any(|a| carries(a, src, names) || interpolates(a, src, names))
             })
     }
 }

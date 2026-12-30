@@ -385,3 +385,22 @@ fn a_log_before_the_if_still_covers_a_throw_inside_it() {
         "try { g(); } catch (e) { console.error(e); if (x) { throw new AppError(\"bad\"); } }";
     assert!(ts(src).is_empty());
 }
+
+#[test]
+fn a_conditional_options_argument_that_carries_the_cause_chains() {
+    let t = |arg: &str| format!("try {{ g() }} catch (e) {{ throw new Error('x', {arg}) }}");
+    assert!(ts(&t("e instanceof Error ? { cause: e } : undefined")).is_empty());
+    assert!(ts(&t("ok ? undefined : { cause: e }")).is_empty());
+    assert_eq!(ts(&t("e ? { code: 1 } : undefined")).len(), 1);
+    assert_eq!(ts(&t("ok ? undefined : null")).len(), 1);
+}
+
+#[test]
+fn a_log_that_interpolates_the_caught_value_records_it() {
+    let t = |log: &str| format!("try {{ g() }} catch (e) {{ {log}; throw new Error('x') }}");
+    assert!(ts(&t("console.error(`failed ${e}`)")).is_empty());
+    assert!(ts(&t("console.error(`failed ${e.message}`)")).is_empty());
+    assert_eq!(ts(&t("console.error(`failed ${other}`)")).len(), 1);
+    assert_eq!(ts(&t("console.error(`failed`)")).len(), 1);
+    assert_eq!(ts(&t("notify(`failed ${e}`)")).len(), 1);
+}

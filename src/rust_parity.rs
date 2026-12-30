@@ -377,6 +377,22 @@ pub static NON_DEFAULT_PARITY: &[ParityRow] = &[
         "kotlin-lost-exception-cause",
         "Applies to Kotlin files only; Rust files use `lost-error-cause-rust`.",
     ),
+    other_language(
+        "typescript-error-context",
+        "Applies to TypeScript files only; Rust files use `rust-error-context`.",
+    ),
+    other_language(
+        "javascript-error-context",
+        "Applies to JavaScript files only; Rust files use `rust-error-context`.",
+    ),
+    other_language(
+        "python-error-context",
+        "Applies to Python files only; Rust files use `rust-error-context`.",
+    ),
+    other_language(
+        "kotlin-error-context",
+        "Applies to Kotlin files only; Rust files use `rust-error-context`.",
+    ),
     not_applicable(
         "java-swallowed-interrupt",
         "Rust has no checked thread interruption, so there is no swallowed interrupt to flag.",
@@ -459,6 +475,26 @@ pub static NON_DEFAULT_PARITY: &[ParityRow] = &[
     other_language(
         "split-loop-python",
         "Applies to Python files only; Rust files use `split-loop-rust`.",
+    ),
+    other_language(
+        "package-size-typescript",
+        "Applies to TypeScript files only; Rust files use `package-size-rust`.",
+    ),
+    other_language(
+        "package-size-javascript",
+        "Applies to JavaScript files only; Rust files use `package-size-rust`.",
+    ),
+    other_language(
+        "package-size-python",
+        "Applies to Python files only; Rust files use `package-size-rust`.",
+    ),
+    other_language(
+        "package-size-java",
+        "Applies to Java files only; Rust files use `package-size-rust`.",
+    ),
+    other_language(
+        "package-size-kotlin",
+        "Applies to Kotlin files only; Rust files use `package-size-rust`.",
     ),
     other_language(
         "test-no-assertion-go",
