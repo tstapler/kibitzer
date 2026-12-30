@@ -235,6 +235,13 @@ fn innermost_local(
 ) -> Local {
     let mut cur = call.parent();
     while let Some(n) = cur {
+        if n.kind() == "lambda" || is_comprehension(n.kind()) {
+            let mut bound = HashSet::new();
+            expression_scope_bound(n, source, &mut bound);
+            if bound.contains(name) {
+                return Local::Rebound;
+            }
+        }
         if n.kind() == "function_definition" {
             let mut scopes = scopes.borrow_mut();
             let scope = scopes
@@ -252,17 +259,45 @@ fn innermost_local(
     Local::None
 }
 
+fn is_comprehension(kind: &str) -> bool {
+    matches!(
+        kind,
+        "list_comprehension"
+            | "set_comprehension"
+            | "dictionary_comprehension"
+            | "generator_expression"
+    )
+}
+
+/// Names a lambda's parameters or a comprehension's `for` targets bind, which also hold at
+/// module level where no `function_definition` scope exists.
+fn expression_scope_bound(node: Node, source: &str, out: &mut HashSet<String>) {
+    if node.kind() == "lambda" {
+        collect_params(node.child_by_field_name("parameters"), source, out);
+        return;
+    }
+    let mut cursor = node.walk();
+    for clause in node.named_children(&mut cursor) {
+        if clause.kind() == "for_in_clause" {
+            collect_target(clause.child_by_field_name("left"), source, out);
+        }
+    }
+}
+
+fn collect_params(params: Option<Node>, source: &str, out: &mut HashSet<String>) {
+    let Some(params) = params else { return };
+    let mut cursor = params.walk();
+    for p in params.named_children(&mut cursor) {
+        if let Some(id) = first_identifier(p) {
+            out.insert(text(id, source).to_string());
+        }
+    }
+}
+
 /// A function's parameters, assignment targets and imports in its own scope.
 fn function_scope(function: Node, source: &str) -> FunctionScope {
     let mut out = HashSet::new();
-    if let Some(params) = function.child_by_field_name("parameters") {
-        let mut cursor = params.walk();
-        for p in params.named_children(&mut cursor) {
-            if let Some(id) = first_identifier(p) {
-                out.insert(text(id, source).to_string());
-            }
-        }
-    }
+    collect_params(function.child_by_field_name("parameters"), source, &mut out);
     let mut imports = HashMap::new();
     if let Some(body) = function.child_by_field_name("body") {
         collect_bound(body, source, &mut out);
@@ -985,6 +1020,12 @@ def lambda_scope():
 def aug_assigned():
     json += 1
     json.dumps({})
+
+def lambda_param():
+    return lambda json: json.dumps({})
+
+def comprehension_in_lambda():
+    return lambda: [json.dumps(1) for json in []]
 ";
         let repo = TempRepo::new(
             "python-calls-shadow",
@@ -1028,6 +1069,8 @@ def aug_assigned():
             ("::starred", 9),
             ("::star_assigned", 12),
             ("::aug_assigned", 14),
+            ("::lambda_param", 15),
+            ("::comprehension_in_lambda", 16),
             ("inner", 10),
         ] {
             let (to, resolved) = dumps(caller, nth);
@@ -1037,6 +1080,55 @@ def aug_assigned():
         assert!(!resolved, "nested def shadows the module function: {to}");
         let (to, resolved) = target(&m, "K.m", 8);
         assert!(!resolved, "nested def in a method: {to}");
+    }
+
+    #[test]
+    fn call_edges_should_ResolveClsCalls_When_CalledInAClassmethod() {
+        let repo = TempRepo::new(
+            "python-calls-cls",
+            &[(
+                "k.py",
+                "class K:\n    @classmethod\n    def make(cls):\n        cls.build()\n\n    @classmethod\n    def build(cls):\n        return 1\n",
+            )],
+        );
+        let m = model_of(&repo);
+        resolved_to(&m, "K.make", 4, "k.py", "K.build");
+    }
+
+    #[test]
+    fn call_edges_should_StayUnresolved_When_AbsoluteModuleIsAmbiguous() {
+        let repo = TempRepo::new(
+            "python-calls-ambiguous-module",
+            &[
+                ("util.py", "def f():\n    return 1\n"),
+                ("a/util.py", "def f():\n    return 2\n"),
+                ("a/x.py", "from util import f\n\ndef run_a():\n    f()\n"),
+                ("b/util/__init__.py", "def g():\n    return 3\n"),
+                ("b/util.py", "def g():\n    return 4\n"),
+                ("b/y.py", "from util import g\n\ndef run_b():\n    g()\n"),
+            ],
+        );
+        let m = model_of(&repo);
+        assert_eq!(target(&m, "::run_a", 4), ("f".to_string(), false));
+        assert_eq!(target(&m, "::run_b", 4), ("g".to_string(), false));
+    }
+
+    #[test]
+    fn call_edges_should_IgnoreWhitespaceInCallee_And_ClassBodyImports() {
+        let repo = TempRepo::new(
+            "python-calls-spacing",
+            &[
+                ("pkg/__init__.py", ""),
+                ("pkg/util.py", "def helper():\n    return 1\n"),
+                (
+                    "app.py",
+                    "from pkg import util\n\nclass K:\n    from pkg.util import helper\n\ndef spaced():\n    util . helper ()\n\ndef scoped():\n    helper()\n",
+                ),
+            ],
+        );
+        let m = model_of(&repo);
+        resolved_to(&m, "::spaced", 7, "util.py", "::helper");
+        assert_eq!(target(&m, "::scoped", 10), ("helper".to_string(), false));
     }
 
     #[test]
