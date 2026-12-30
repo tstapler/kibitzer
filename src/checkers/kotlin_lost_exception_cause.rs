@@ -5,15 +5,10 @@ use tree_sitter::Node;
 
 use crate::checker::{CheckContext, Checker, Finding, Language};
 
-/// Flags `throw XException("...")` inside a `catch (e: T)` block that never passes `e` on: not
-/// as a positional or named argument (`cause = e`), and not through `e.cause`. The original
-/// stack and cause chain are dropped even though the code clearly means to describe the failure.
-///
-/// Narrow like `java-lost-exception-cause`: the constructor is matched by simple name ending in
-/// `Exception`/`Error`, a zero-argument construction is ignored, and an earlier logging call
-/// that takes `e` (or `e.printStackTrace()`) counts as a record of it. A throw inside a nested
-/// function, lambda or class belongs to that scope, not to the catch around it; the inlined scope
-/// functions (`run`, `let`, `also`, `apply`, `with`, `forEach`, `synchronized`, `use`, `repeat`) are the exception.
+/// Flags `throw XException("...")` in a `catch (e: T)` that never passes `e` on (argument,
+/// `cause = e`, or `e.cause`), dropping the original stack. Narrow like
+/// `java-lost-exception-cause`; an earlier log call taking `e` counts as a record. A nested
+/// function, lambda or class owns its throws, except the `INLINE_SCOPE_FUNCTIONS` lambdas.
 pub struct KotlinLostExceptionCause;
 
 const NAME: &str = "kotlin-lost-exception-cause";
@@ -297,7 +292,11 @@ fn is_record_call(mut call: Node, src: &[u8], names: &[&str]) -> bool {
 fn cause_recorded_before(caught: Caught, throw: Node, src: &[u8], names: &[&str]) -> bool {
     let mut current = throw;
     loop {
-        let mut sibling = current.prev_named_sibling();
+        // Sibling branches of an `if` are alternatives, not predecessors.
+        let in_if = current
+            .parent()
+            .is_some_and(|p| p.kind() == "if_expression");
+        let mut sibling = current.prev_named_sibling().filter(|_| !in_if);
         while let Some(s) = sibling {
             if s.kind() == "call_expression" && is_record_call(s, src, names) {
                 return true;

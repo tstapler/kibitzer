@@ -218,3 +218,9 @@ fn set_tuple_and_splat_containers_carry_the_caught_value() {
     }
     assert_eq!(lines(&handler("raise WrapError('x', {1})")).len(), 1);
 }
+
+#[test]
+fn a_log_in_the_if_branch_does_not_cover_a_raise_in_the_else_branch() {
+    let src = "try:\n    g()\nexcept OSError as e:\n    if c:\n        log.error(e)\n    else:\n        raise AppError(\"bad\")\n";
+    assert_eq!(lines(src), vec![7]);
+}

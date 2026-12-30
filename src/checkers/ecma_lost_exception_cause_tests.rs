@@ -367,3 +367,21 @@ fn a_lowercase_factory_call_is_not_a_constructor() {
         1
     );
 }
+
+#[test]
+fn a_log_in_the_then_branch_does_not_cover_a_throw_in_the_else_branch() {
+    for body in [
+        "if (x) console.error(e); else throw new AppError(\"bad\");",
+        "if (x) { console.error(e); } else { throw new AppError(\"bad\"); }",
+    ] {
+        let src = format!("try {{ g(); }} catch (e) {{ {body} }}");
+        assert_eq!(ts(&src).len(), 1, "{body}");
+    }
+}
+
+#[test]
+fn a_log_before_the_if_still_covers_a_throw_inside_it() {
+    let src =
+        "try { g(); } catch (e) { console.error(e); if (x) { throw new AppError(\"bad\"); } }";
+    assert!(ts(src).is_empty());
+}

@@ -5,17 +5,10 @@ use tree_sitter::Node;
 
 use crate::checker::{CheckContext, Checker, Finding, Language};
 
-/// Flags `throw new XError("...")` inside a `catch (e)` block that never passes the caught
-/// value on: not as a direct argument, not as a property of an options or details object
-/// (`{ cause: e }`, `{ error: e }`), and not through `e.cause`. The original stack and cause
-/// chain are dropped even though the code clearly means to describe the failure.
-///
-/// Narrow in the way `java-lost-exception-cause` is: the constructor is matched by simple name
-/// ending in `Error`/`Exception`, a zero-argument construction is ignored, and a logging or
-/// error-reporting call that takes the caught value before the throw counts as a record of it.
-/// A throw inside a nested function belongs to that function, not to the catch around it. A
-/// nested catch starts its own scope: it shadows the outer name, and a binding-less one has
-/// nothing to pass, so its throws are not checked.
+/// Flags `throw new XError("...")` in a `catch (e)` that never passes `e` on (argument, options
+/// object such as `{ cause: e }`, or `e.cause`), dropping the original stack. Narrow like
+/// `java-lost-exception-cause`; an earlier log call taking `e` counts as a record. A nested
+/// function owns its throws, and a nested catch starts its own scope.
 pub struct EcmaLostExceptionCause {
     name: &'static str,
     language: Language,
@@ -319,7 +312,9 @@ fn statement_records(statement: Node, src: &[u8], names: &[&str]) -> bool {
 fn cause_recorded_before(caught: Caught, throw: Node, src: &[u8], names: &[&str]) -> bool {
     let mut current = throw;
     loop {
-        let mut sibling = current.prev_named_sibling();
+        // Sibling branches of an `if` are alternatives, not predecessors.
+        let in_if = current.parent().is_some_and(|p| p.kind() == "if_statement");
+        let mut sibling = current.prev_named_sibling().filter(|_| !in_if);
         while let Some(s) = sibling {
             if statement_records(s, src, names) {
                 return true;

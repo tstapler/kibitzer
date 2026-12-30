@@ -237,3 +237,27 @@ fn inline_stdlib_lambdas_that_leave_the_catch_are_its_exit() {
         assert_eq!(lines(&src).len(), 1, "{scope}");
     }
 }
+
+#[test]
+fn a_log_in_the_then_branch_does_not_cover_a_throw_in_the_else_branch() {
+    for body in [
+        "if (c) log.error(e) else throw IllegalStateException(\"bad\")",
+        "if (c) { log.error(e) } else { throw IllegalStateException(\"bad\") }",
+    ] {
+        assert_eq!(lines(&handler(body)).len(), 1, "{body}");
+    }
+}
+
+#[test]
+fn a_log_before_the_if_still_covers_a_throw_inside_it() {
+    let src = handler("log.error(e)\n if (c) { throw IllegalStateException(\"bad\") }");
+    assert!(lines(&src).is_empty());
+}
+
+#[test]
+fn forEachIndexed_and_withLock_are_inlined_scopes() {
+    for scope in ["x.forEachIndexed", "lock.withLock"] {
+        let src = handler(&format!("{scope} {{ throw IllegalStateException(\"x\") }}"));
+        assert_eq!(lines(&src).len(), 1, "{scope}");
+    }
+}

@@ -5,18 +5,10 @@ use tree_sitter::Node;
 
 use crate::checker::{CheckContext, Checker, Finding, Language};
 
-/// Flags `raise XError("...")` inside an `except ... as e` handler that has no `from` clause and
-/// never passes `e` on: not as an argument or keyword value, and not through `e.__cause__`. The
-/// explicit `__cause__` link is dropped (Python only keeps the implicit `__context__`), even
-/// though the code clearly means to describe the failure. `raise ... from None` is the
-/// deliberate form and is never flagged.
-///
-/// Narrow like `java-lost-exception-cause`: the raised class is matched by simple name ending in
-/// `Error`/`Exception`, a zero-argument construction is ignored, a handler without `as` has
-/// nothing to pass (and starts its own scope, so an enclosing handler's name is not checked
-/// there), and an earlier logging call that takes `e` (or `.exception(..)`, which logs the active
-/// exception) counts as a record of it. A raise inside a nested function or class belongs to that
-/// scope, not to the handler around it.
+/// Flags `raise XError("...")` in an `except ... as e` with no `from` clause that never passes `e`
+/// on (argument, keyword, or `e.__cause__`), dropping the explicit cause. Narrow like
+/// `java-lost-exception-cause`; `raise ... from None` and an earlier log call taking `e` (or
+/// `.exception(..)`) are not flagged. A nested function or class owns its raises.
 pub struct PythonLostExceptionCause;
 
 const NAME: &str = "python-lost-exception-cause";
