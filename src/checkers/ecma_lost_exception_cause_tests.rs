@@ -337,3 +337,33 @@ fn every_javascript_extension_is_globbed() {
         assert!(JAVASCRIPT.globs.contains(&ext), "{ext}");
     }
 }
+
+#[test]
+fn a_class_static_block_is_not_this_catchs_exit() {
+    let src =
+        "function l() { try { g(); } catch (e) { class A { static { throw new Error('y'); } } } }";
+    assert!(ts(src).is_empty());
+    let src = "function l() { try { g(); } catch (e) { class A { static { try { h(); } catch (f) { throw new Error('y'); } } } } }";
+    assert_eq!(
+        ts(src).len(),
+        1,
+        "a catch inside the block is still scanned"
+    );
+}
+
+#[test]
+fn an_options_object_alias_carries_the_cause() {
+    let src = "try { g(); } catch (e) { const o = { cause: e }; throw new Error('x', o); }";
+    assert!(ts(src).is_empty());
+    let src = "try { g(); } catch (e) { const o = { other: 1 }; throw new Error('x', o); }";
+    assert_eq!(ts(src).len(), 1);
+}
+
+#[test]
+fn a_lowercase_factory_call_is_not_a_constructor() {
+    assert!(ts("try { g(); } catch (e) { throw createError('x'); }").is_empty());
+    assert_eq!(
+        ts("try { g(); } catch (e) { throw TypeError('x'); }").len(),
+        1
+    );
+}

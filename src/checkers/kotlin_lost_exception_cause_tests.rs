@@ -229,3 +229,11 @@ fn an_underscore_catch_inside_a_named_catch_is_not_checked_against_the_outer_nam
     let body = "try { b() } catch (_: Exception) { throw IllegalStateException(\"x\") }";
     assert!(lines(&handler(body)).is_empty());
 }
+
+#[test]
+fn inline_stdlib_lambdas_that_leave_the_catch_are_its_exit() {
+    for scope in ["synchronized(lock)", "x.forEach", "x.use", "repeat(2)"] {
+        let src = handler(&format!("{scope} {{ throw IllegalStateException(\"x\") }}"));
+        assert_eq!(lines(&src).len(), 1, "{scope}");
+    }
+}

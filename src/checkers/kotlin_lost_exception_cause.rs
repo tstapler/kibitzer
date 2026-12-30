@@ -13,7 +13,7 @@ use crate::checker::{CheckContext, Checker, Finding, Language};
 /// `Exception`/`Error`, a zero-argument construction is ignored, and an earlier logging call
 /// that takes `e` (or `e.printStackTrace()`) counts as a record of it. A throw inside a nested
 /// function, lambda or class belongs to that scope, not to the catch around it; the inlined scope
-/// functions (`run`, `let`, `also`, `apply`, `with`) are the exception.
+/// functions (`run`, `let`, `also`, `apply`, `with`, `forEach`, `synchronized`, `use`, `repeat`) are the exception.
 pub struct KotlinLostExceptionCause;
 
 const NAME: &str = "kotlin-lost-exception-cause";
@@ -23,7 +23,19 @@ const LOGGING_METHODS: &[&str] = &[
     "i", "v", "wtf",
 ];
 
-const INLINE_SCOPE_FUNCTIONS: &[&str] = &["run", "let", "also", "apply", "with"];
+const INLINE_SCOPE_FUNCTIONS: &[&str] = &[
+    "run",
+    "let",
+    "also",
+    "apply",
+    "with",
+    "forEach",
+    "forEachIndexed",
+    "synchronized",
+    "use",
+    "repeat",
+    "withLock",
+];
 
 impl Checker for KotlinLostExceptionCause {
     fn name(&self) -> &str {

@@ -110,7 +110,8 @@ fn walk<'a>(
         | "generator_function"
         | "generator_function_declaration"
         | "arrow_function"
-        | "method_definition" => {
+        | "method_definition"
+        | "class_static_block" => {
             walk_children(n, src, None, findings);
             false
         }
@@ -138,7 +139,9 @@ fn walk_children<'a>(
 
 fn looks_like_throwable_name(name: &str) -> bool {
     let last = name.rsplit('.').next().unwrap_or(name);
-    last.ends_with("Error") || last.ends_with("Exception")
+    // A lowercase head is a factory (`createError`), not a constructor.
+    last.starts_with(|c: char| c.is_ascii_uppercase())
+        && (last.ends_with("Error") || last.ends_with("Exception"))
 }
 
 /// The constructor and argument list of `new X(..)` or a plain `X(..)` call.
@@ -266,7 +269,7 @@ fn caught_aliases<'a>(caught: Caught<'a>, before: usize, src: &'a [u8]) -> Vec<&
             && let Some(value) = n.child_by_field_name("value")
             && {
                 let value = strip_wrappers(value);
-                is_name(value, src, &names) || is_cause_access(value, src, &names)
+                carries(value, src, &names)
             }
         {
             names.push(name);
