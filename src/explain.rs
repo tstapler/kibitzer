@@ -180,11 +180,11 @@ fn go_opt_in_rule_lines(name: &str) -> Vec<String> {
     let snippet = serde_json::json!({ "options": { "enable_rules": rules } });
     vec![
         format!(
-            "Opt-in rules (off by default for Go, still on for other languages): {}",
+            "Opt-in rules (off by default for Go; other languages are unchanged): {}",
             rules.join(", ")
         ),
         format!(
-            "Enable per repo: set {} on this check in .kibitzer/inspect.json (the entry needs \"severity\": \"advisory\").",
+            "Enable per repo: set {} on this check in .kibitzer/inspect.json (the entry needs a `severity`).",
             snippet
         ),
         "A `kibitzer:ignore <rule>` comment for a rule that is not enabled reports [unused-ignore]; see docs/syntax-rules.md.".to_string(),
