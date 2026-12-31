@@ -26,6 +26,8 @@ mod daemon_lock;
 mod declaration_checks;
 mod declarations;
 mod dedup;
+mod delegation_langs;
+mod delegation_shape;
 mod edge_index;
 mod encapsulate_variable;
 mod encapsulate_variable_rust;

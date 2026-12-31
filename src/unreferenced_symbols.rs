@@ -84,7 +84,7 @@ use crate::model_arm::ModelArm;
 
 /// Runtime entrypoints that are unexported by language convention but never explicitly
 /// called from anywhere this repo's call graph could observe.
-const ENTRYPOINT_NAMES: &[&str] = &["main", "init"];
+pub(crate) const ENTRYPOINT_NAMES: &[&str] = &["main", "init"];
 
 /// React class-component lifecycle methods — reserved names the React runtime calls
 /// directly on a `Component` subclass. `render`/`componentDidMount`/etc. never appear as
@@ -124,11 +124,11 @@ impl ArchModelChecker for UnreferencedPrivateSymbolChecker {
     }
 }
 
-fn last_segment(text: &str) -> &str {
+pub(crate) fn last_segment(text: &str) -> &str {
     text.rsplit_once('.').map_or(text, |(_, last)| last)
 }
 
-fn has_call_graph_coverage(file: &Path) -> bool {
+pub(crate) fn has_call_graph_coverage(file: &Path) -> bool {
     crate::arch_model::language_for_path(file)
         .is_some_and(crate::symbol_extract::call_graph_supports)
 }
@@ -141,7 +141,7 @@ fn has_call_graph_coverage(file: &Path) -> bool {
 /// these as "dead code" would just be surfacing the extractor's own confusion as a finding,
 /// so they're filtered out here rather than fixing extraction (a pre-existing, unrelated
 /// gap this checker happens to be the first consumer to notice at scale).
-fn is_plausible_identifier(name: &str) -> bool {
+pub(crate) fn is_plausible_identifier(name: &str) -> bool {
     !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_')
 }
 
@@ -180,7 +180,7 @@ fn word_regex() -> &'static Regex {
 /// silently skipped — this signal only ever adds suppressions, never findings, so an
 /// undercount here just means one less place a real reference could be found, not a
 /// false finding.
-fn build_word_occurrence_counts(model: &ArchModel) -> HashMap<String, usize> {
+pub(crate) fn build_word_occurrence_counts(model: &ArchModel) -> HashMap<String, usize> {
     let mut counts: HashMap<String, usize> = HashMap::new();
     let mut seen: HashSet<PathBuf> = HashSet::new();
     let mut dirs: BTreeSet<PathBuf> = BTreeSet::new();

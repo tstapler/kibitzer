@@ -1,0 +1,6 @@
+# T3.6f: nine new opt-in names (python/java/kotlin siblings); every existing check unchanged for Go and Rust
+single-call-site-delegation-python django/django  # new opt-in name, +16 raw
+unreferenced-private-symbol-python django/django  # new opt-in name, +7 raw
+single-call-site-delegation-java apache/cassandra  # new opt-in name, +131 raw
+unreferenced-private-symbol-java apache/cassandra  # new opt-in name, +21 raw
+unreferenced-private-symbol-python apache/cassandra  # new opt-in name, +1 raw (its Python tooling)

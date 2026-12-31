@@ -40,8 +40,8 @@ Codes: `D` default on, `O` registered but off by default, `G` a port that is not
 | 28 | `god-class` | O | G | G | G | G | G |
 | 29 | `lcom` | O | E | E | E | E | E |
 | 30 | `isp-fat-interface` | O | G | N | E | G | G |
-| 31 | `remove-middle-man` | O | O | O | G | G | G |
-| 32 | `single-call-site-delegation` | O | O | O | G | G | G |
+| 31 | `remove-middle-man` | O | O | O | O | O | O |
+| 32 | `single-call-site-delegation` | O | O | O | O | O | O |
 | 33 | `remove-setting-method` | O | G | G | G | G | G |
 | 34 | `encapsulate-variable` | D | G | G | G | G | G |
 | 35 | `extract-superclass` | D | G | G | G | G | G |
@@ -52,10 +52,10 @@ Codes: `D` default on, `O` registered but off by default, `G` a port that is not
 | 40 | `push-down-field` | D | G | G | G | G | G |
 | 41 | `remove-subclass` | D | D | D | G | G | G |
 | 42 | `collapse-hierarchy` | D | G | G | G | G | G |
-| 43 | `unreferenced-private-symbol` | O | O | O | G | G | G |
+| 43 | `unreferenced-private-symbol` | O | O | O | O | O | O |
 | 44 | `structural` | O | O | O | O | O | O |
 
-Totals over 44 families and 264 cells: D 75, O 76, G 66, E 28, N 19.
+Totals over 44 families and 264 cells: D 75, O 85, G 57, E 28, N 19.
 
 ## Registered names
 
@@ -91,8 +91,8 @@ Totals over 44 families and 264 cells: D 75, O 76, G 66, E 28, N 19.
 | `god-class` | Go: `god-class` |
 | `lcom` | Go: `lcom` |
 | `isp-fat-interface` | Go: `isp-fat-interface` |
-| `remove-middle-man` | Go: `remove-middle-man`; TypeScript: `remove-middle-man`; JavaScript: `remove-middle-man` |
-| `single-call-site-delegation` | Go: `single-call-site-delegation`; TypeScript: `single-call-site-delegation`; JavaScript: `single-call-site-delegation` |
+| `remove-middle-man` | Go: `remove-middle-man`; TypeScript: `remove-middle-man`; JavaScript: `remove-middle-man`; Python: `remove-middle-man-python`; Java: `remove-middle-man-java`; Kotlin: `remove-middle-man-kotlin` |
+| `single-call-site-delegation` | Go: `single-call-site-delegation`; TypeScript: `single-call-site-delegation`; JavaScript: `single-call-site-delegation`; Python: `single-call-site-delegation-python`; Java: `single-call-site-delegation-java`; Kotlin: `single-call-site-delegation-kotlin` |
 | `remove-setting-method` | Go: `remove-setting-method` |
 | `encapsulate-variable` | Go: `go-encapsulate-variable` |
 | `extract-superclass` | Go: `extract-superclass` |
@@ -103,7 +103,7 @@ Totals over 44 families and 264 cells: D 75, O 76, G 66, E 28, N 19.
 | `push-down-field` | Go: `push-down-field` |
 | `remove-subclass` | Go: `remove-subclass`; TypeScript: `remove-subclass`; JavaScript: `remove-subclass` |
 | `collapse-hierarchy` | Go: `collapse-hierarchy` |
-| `unreferenced-private-symbol` | Go: `unreferenced-private-symbol`; TypeScript: `unreferenced-private-symbol`; JavaScript: `unreferenced-private-symbol` |
+| `unreferenced-private-symbol` | Go: `unreferenced-private-symbol`; TypeScript: `unreferenced-private-symbol`; JavaScript: `unreferenced-private-symbol`; Python: `unreferenced-private-symbol-python`; Java: `unreferenced-private-symbol-java`; Kotlin: `unreferenced-private-symbol-kotlin` |
 | `structural` | Go: `import-cycles`, `instability`, `layering`, `coupling`, `component-deps`, `dip-concrete-coupling`; TypeScript: `import-cycles`, `instability`, `layering`, `coupling`, `component-deps`, `dip-concrete-coupling`; JavaScript: `import-cycles`, `instability`, `layering`, `coupling`, `component-deps`, `dip-concrete-coupling`; Python: `import-cycles`, `instability`, `layering`, `coupling`, `component-deps`, `dip-concrete-coupling`; Java: `import-cycles`, `instability`, `layering`, `coupling`, `component-deps`, `dip-concrete-coupling`; Kotlin: `import-cycles`, `instability`, `layering`, `coupling`, `component-deps`, `dip-concrete-coupling` |
 
 ## Gaps and exclusions
@@ -173,12 +173,6 @@ Totals over 44 families and 264 cells: D 75, O 76, G 66, E 28, N 19.
 | `isp-fat-interface` | Python | Evidence gate: T4.1h |
 | `isp-fat-interface` | Java | Planned: #298 |
 | `isp-fat-interface` | Kotlin | Planned: #298 |
-| `remove-middle-man` | Python | Planned: #298 |
-| `remove-middle-man` | Java | Planned: #298 |
-| `remove-middle-man` | Kotlin | Planned: #298 |
-| `single-call-site-delegation` | Python | Planned: #298 |
-| `single-call-site-delegation` | Java | Planned: #298 |
-| `single-call-site-delegation` | Kotlin | Planned: #298 |
 | `remove-setting-method` | TypeScript | Planned: #298 |
 | `remove-setting-method` | JavaScript | Planned: #298 |
 | `remove-setting-method` | Python | Planned: #298 |
@@ -220,9 +214,6 @@ Totals over 44 families and 264 cells: D 75, O 76, G 66, E 28, N 19.
 | `collapse-hierarchy` | Python | Planned: #298 |
 | `collapse-hierarchy` | Java | Planned: #298 |
 | `collapse-hierarchy` | Kotlin | Planned: #298 |
-| `unreferenced-private-symbol` | Python | Planned: #298 |
-| `unreferenced-private-symbol` | Java | Planned: #298 |
-| `unreferenced-private-symbol` | Kotlin | Planned: #298 |
 
 ## Names outside the table
 

@@ -3,7 +3,8 @@
 //! (`SymbolNode::delegation_field`) happens upstream in `symbol_extract.rs`, since
 //! `ArchModel` drops source/AST after the initial scan.
 //!
-//! `remove-middle-man` covers Go and TS/JS (`symbol_extract::call_graph_supports`);
+//! `remove-middle-man` covers Go and TS/JS (`symbol_extract::call_graph_supports`); the
+//! `-python`/`-java`/`-kotlin` siblings live in `delegation_langs`;
 //! `remove-middle-man-rust` covers `.rs` files with the same thresholds and counts only inherent
 //! `&self`/`self` methods (trait-impl methods are forced by the trait, associated fns have no
 //! receiver to forward). Skipped on purpose, as likely
@@ -57,6 +58,7 @@ impl ArchModelChecker for MiddleManChecker {
             .flat_map(|pkg| {
                 findings_for_package(pkg, &model.repo_root, "remove-middle-man", |sym| {
                     ModelArm::of_path(&sym.file) == ModelArm::NonRust
+                        && crate::unreferenced_symbols::has_call_graph_coverage(&sym.file)
                         && !implements_declared_interface(sym, &implementers)
                 })
             })
@@ -173,7 +175,7 @@ pub(crate) fn implementer_type_ids(model: &ArchModel) -> HashSet<&str> {
         .collect()
 }
 
-fn findings_for_package(
+pub(crate) fn findings_for_package(
     pkg: &PackageNode,
     repo_root: &Path,
     check: &str,
