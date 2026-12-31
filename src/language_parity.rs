@@ -97,6 +97,8 @@ pub enum Cap {
     StructFieldTypes,
     FieldAccesses,
     CallGraph,
+    /// Call edges kept in the model, with or without a default consumer.
+    CallEdges,
     TypeRelations,
     ImportGraph,
     /// `is_constant_return` is computed, not hard-wired false.
@@ -116,6 +118,7 @@ impl Cap {
             Cap::StructFieldTypes => caps.struct_field_types,
             Cap::FieldAccesses => caps.field_accesses,
             Cap::CallGraph => caps.call_graph,
+            Cap::CallEdges => caps.call_edges,
             Cap::TypeRelations => caps.type_relations,
             Cap::ImportGraph => caps.import_graph,
             Cap::ConstantReturns => caps.constant_returns,

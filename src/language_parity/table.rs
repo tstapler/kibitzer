@@ -84,6 +84,7 @@ const PUSH_DOWN: &[Cap] = &[Cap::TypeRelations, Cap::CallGraph, Cap::ExportedMet
 /// TS/JS methods are pruned before it runs; Java and Kotlin are excluded by scope, not skipped.
 const COLLAPSE: &[Cap] = &[Cap::TypeRelations, Cap::ExportedMethods];
 const MIDDLE_MAN: &[Cap] = &[Cap::CallGraph];
+const DELEGATION_LANG: &[Cap] = &[Cap::CallEdges];
 
 /// TypeScript cells whose registered names cover `.ts` but not `.tsx` (no `-tsx` name exists yet).
 pub static TSX_GAPS: &[&str] = &[
@@ -383,11 +384,11 @@ pub static LANGUAGE_PARITY: &[FamilyRow] = &[
         "isp-fat-interface",
         [
             model(&["isp-fat-interface"], &[Cap::Symbols]),
-            G,
+            model(&["isp-fat-interface-typescript"], &[Cap::Symbols]),
             na(NO_INTERFACES),
             gate("T4.1h"),
-            G,
-            G,
+            model(&["isp-fat-interface-java"], &[Cap::Symbols]),
+            model(&["isp-fat-interface-kotlin"], &[Cap::Symbols]),
         ],
     ),
     row(
@@ -396,9 +397,9 @@ pub static LANGUAGE_PARITY: &[FamilyRow] = &[
             model(&["remove-middle-man"], MIDDLE_MAN),
             model(&["remove-middle-man"], MIDDLE_MAN),
             model(&["remove-middle-man"], MIDDLE_MAN),
-            G,
-            G,
-            G,
+            model(&["remove-middle-man-python"], DELEGATION_LANG),
+            model(&["remove-middle-man-java"], DELEGATION_LANG),
+            model(&["remove-middle-man-kotlin"], DELEGATION_LANG),
         ],
     ),
     row(
@@ -407,9 +408,9 @@ pub static LANGUAGE_PARITY: &[FamilyRow] = &[
             model(&["single-call-site-delegation"], MIDDLE_MAN),
             model(&["single-call-site-delegation"], MIDDLE_MAN),
             model(&["single-call-site-delegation"], MIDDLE_MAN),
-            G,
-            G,
-            G,
+            model(&["single-call-site-delegation-python"], DELEGATION_LANG),
+            model(&["single-call-site-delegation-java"], DELEGATION_LANG),
+            model(&["single-call-site-delegation-kotlin"], DELEGATION_LANG),
         ],
     ),
     row(
@@ -493,9 +494,9 @@ pub static LANGUAGE_PARITY: &[FamilyRow] = &[
             model(&["unreferenced-private-symbol"], MIDDLE_MAN),
             model(&["unreferenced-private-symbol"], MIDDLE_MAN),
             model(&["unreferenced-private-symbol"], MIDDLE_MAN),
-            G,
-            G,
-            G,
+            model(&["unreferenced-private-symbol-python"], DELEGATION_LANG),
+            model(&["unreferenced-private-symbol-java"], DELEGATION_LANG),
+            model(&["unreferenced-private-symbol-kotlin"], DELEGATION_LANG),
         ],
     ),
     row("structural", [STRUCTURAL; 6]),
