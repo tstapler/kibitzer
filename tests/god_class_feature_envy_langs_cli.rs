@@ -229,6 +229,97 @@ fn test_files_are_not_judged() {
     }
 }
 
+/// `(language index in LANGS, skipped test layouts, judged production layouts)`: the layouts a
+/// `is_test_file` that only knows the Go notion got wrong in both directions.
+const LAYOUTS: [(usize, &[&str], &[&str]); 4] = [
+    (
+        0,
+        &[
+            "e2e/e.ts",
+            "cypress/i.ts",
+            "src/__mocks__/f.ts",
+            "src/testing/svc.ts",
+            "src/fixtures/l.ts",
+        ],
+        &["src/app/svc.ts"],
+    ),
+    (
+        1,
+        &[
+            "src/stories/m.stories.js",
+            "src/test-utils/k.js",
+            "src/n.e2e-spec.js",
+        ],
+        &["src/lib/svc.js"],
+    ),
+    (
+        2,
+        &[
+            "src/androidTest/java/p/E.java",
+            "src/integrationTest/java/p/F.java",
+            "src/testFixtures/java/p/I.java",
+        ],
+        &[
+            "src/main/java/com/acme/spec/A.java",
+            "src/main/java/com/acme/testing/C.java",
+        ],
+    ),
+    (
+        3,
+        &[
+            "src/commonTest/kotlin/K2.kt",
+            "src/jvmTest/kotlin/K3.kt",
+            "src/iosTest/kotlin/K10.kt",
+            "src/testFixtures/kotlin/K8.kt",
+            "src/main/kotlin/K5Spec.kt",
+        ],
+        &[
+            "src/main/kotlin/com/acme/spec/A.kt",
+            "src/main/kotlin/com/acme/billing/B.kt",
+        ],
+    ),
+];
+
+#[test]
+fn test_layouts_beyond_the_go_notion_are_skipped_and_spec_or_testing_packages_are_judged() {
+    let both = config(&[GOD_ENTRY, ENVY_ENTRY]);
+    for (idx, skipped, judged) in LAYOUTS {
+        let (label, god, envy, _) = LANGS[idx];
+        let mut files: Vec<(&str, &str)> = vec![(".kibitzer/inspect.json", &both)];
+        files.extend(skipped.iter().chain(judged).map(|p| (*p, god)));
+        let output = run(&repo(&format!("layouts-{label}"), &files));
+        let gods = lines(&output, "god-class");
+        for p in skipped {
+            assert!(
+                !gods.iter().any(|l| l.contains(p)),
+                "{p} is test code: {output}"
+            );
+        }
+        for p in judged {
+            assert!(
+                gods.iter().any(|l| l.contains(p)),
+                "{p} is production code: {output}"
+            );
+        }
+        let mut files: Vec<(&str, &str)> = vec![(".kibitzer/inspect.json", &both)];
+        files.extend(skipped.iter().chain(judged).map(|p| (*p, envy)));
+        let output = run(&repo(&format!("layouts-fe-{label}"), &files));
+        let envies = lines(&output, "feature-envy");
+        for p in skipped {
+            assert!(
+                !envies.iter().any(|l| l.contains(p)),
+                "{p} is test code: {output}"
+            );
+        }
+        for p in judged {
+            assert!(
+                envies.iter().any(|l| l.contains(p)),
+                "{p} is production code: {output}"
+            );
+        }
+    }
+}
+
 #[test]
 fn python_stays_silent_because_it_has_no_field_data() {
     let god = include_str!("../testdata/language-parity-model/god-class/py/a.py");

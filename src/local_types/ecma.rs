@@ -71,11 +71,11 @@ impl LocalTypes for EcmaLocalTypes {
         resolve_single_qualifier(type_name, file_aliases)
     }
 
-    // `a.b` that is neither a callee (`a.b()`) nor a class reference (`new a.B()`).
     fn is_library_type(&self, name: &str) -> bool {
         super::ECMA_LIBRARY_TYPES.contains(&name)
     }
 
+    // `a.b` that is neither a callee (`a.b()`) nor a class reference (`new a.B()`).
     fn data_member_access<'a>(&self, node: Node<'a>) -> Option<(Node<'a>, Node<'a>)> {
         if node.kind() != "member_expression" {
             return None;

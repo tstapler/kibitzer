@@ -640,4 +640,105 @@ func M(i interface{}, s []S) {
             assert_eq!(accesses(lang, src), want, "{lang:?}");
         }
     }
+
+    /// Spelled out (not read from the consts) so deleting one name from a list fails.
+    #[test]
+    fn every_listed_library_type_is_recognised_and_a_user_type_is_not() {
+        let ecma = [
+            "Array",
+            "BigInt",
+            "Boolean",
+            "Buffer",
+            "Date",
+            "Error",
+            "EvalError",
+            "Function",
+            "Headers",
+            "Map",
+            "Number",
+            "Object",
+            "Promise",
+            "RangeError",
+            "ReferenceError",
+            "RegExp",
+            "Request",
+            "Response",
+            "Set",
+            "String",
+            "Symbol",
+            "SyntaxError",
+            "TypeError",
+            "URIError",
+            "URL",
+            "URLSearchParams",
+            "WeakMap",
+            "WeakSet",
+        ];
+        let jvm = [
+            "Any",
+            "Boolean",
+            "Byte",
+            "CharSequence",
+            "Char",
+            "Character",
+            "Class",
+            "Collection",
+            "Comparable",
+            "Date",
+            "Double",
+            "Duration",
+            "Error",
+            "Exception",
+            "File",
+            "Float",
+            "Instant",
+            "Int",
+            "Integer",
+            "Iterable",
+            "Iterator",
+            "List",
+            "LocalDate",
+            "LocalDateTime",
+            "Long",
+            "Map",
+            "Number",
+            "Object",
+            "Optional",
+            "Pair",
+            "Path",
+            "Regex",
+            "RuntimeException",
+            "Sequence",
+            "Set",
+            "Short",
+            "String",
+            "StringBuilder",
+            "Thread",
+            "Throwable",
+            "Triple",
+            "URI",
+            "URL",
+            "UUID",
+            "Uri",
+        ];
+        for (lang, names) in [
+            (Language::TypeScript, &ecma[..]),
+            (Language::JavaScript, &ecma[..]),
+            (Language::Java, &jvm[..]),
+            (Language::Kotlin, &jvm[..]),
+        ] {
+            let lt = for_language(lang).unwrap();
+            for name in names {
+                assert!(lt.is_library_type(name), "{lang:?}: {name}");
+            }
+            assert!(!lt.is_library_type("Invoice"), "{lang:?}");
+        }
+        assert_eq!(ECMA_LIBRARY_TYPES.len(), ecma.len());
+        assert_eq!(JVM_LIBRARY_TYPES.len(), jvm.len());
+        assert!(
+            !for_language(Language::Go)
+                .unwrap()
+                .is_library_type("String")
+        );
+    }
 }

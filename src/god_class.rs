@@ -202,9 +202,7 @@ pub(crate) fn is_judged_method(sym: &SymbolNode, repo_root: &Path) -> bool {
         Some(Language::Go) => sym.exported,
         Some(language) if for_language(language).is_some() => {
             let rel = sym.file.strip_prefix(repo_root).unwrap_or(&sym.file);
-            !sym.is_test_code
-                && !crate::checkers::is_test_file(rel)
-                && !LanguageProfile::for_language(language).is_test_path(rel)
+            !sym.is_test_code && !LanguageProfile::for_language(language).is_test_code_path(rel)
         }
         _ => false,
     }

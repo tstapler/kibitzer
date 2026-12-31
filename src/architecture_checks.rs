@@ -1308,24 +1308,17 @@ impl ArchModelChecker for LcomChecker {
 /// its own component — when the true answer is "unknown," not "zero cohesion." See
 /// `LcomChecker`'s doc comment.
 pub(crate) fn methods_by_type(pkg: &crate::arch_model::PackageNode) -> BTreeMap<&str, Vec<&str>> {
-    methods_by_type_where(pkg, |sym| {
+    method_symbols_by_type_where(pkg, |sym| {
         sym.file.extension().is_some_and(|ext| ext == "go")
     })
+    .into_iter()
+    .map(|(ty, syms)| (ty, syms.into_iter().map(|s| s.id.as_str()).collect()))
+    .collect()
 }
 
-/// [`methods_by_type`] with the per-symbol file filter chosen by the caller.
-pub(crate) fn methods_by_type_where(
-    pkg: &crate::arch_model::PackageNode,
-    keep: impl Fn(&crate::arch_model::SymbolNode) -> bool,
-) -> BTreeMap<&str, Vec<&str>> {
-    method_symbols_by_type_where(pkg, keep)
-        .into_iter()
-        .map(|(ty, syms)| (ty, syms.into_iter().map(|s| s.id.as_str()).collect()))
-        .collect()
-}
-
-/// [`methods_by_type_where`] keeping the symbols: overloads share one id, so a per-id lookup
-/// would judge only one of them.
+/// A package's `Method` symbols grouped by owning type, with the per-symbol filter chosen by the
+/// caller. Keeps the symbols (not ids): overloads share one id, so a per-id lookup would judge only
+/// one of them.
 pub(crate) fn method_symbols_by_type_where(
     pkg: &crate::arch_model::PackageNode,
     keep: impl Fn(&crate::arch_model::SymbolNode) -> bool,

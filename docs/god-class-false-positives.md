@@ -177,7 +177,11 @@ The Go arm's walk now runs through the `LocalTypes` adapters (`src/local_types/`
 ATFD and TCC thresholds judge classes in `.ts`, `.tsx`, `.js`, `.java` and `.kt` files. All
 methods count, private ones included (TypeScript and JavaScript class methods are never `exported`,
 so the check now asks for private symbols; the Go and Rust arms filter on `exported` to judge the
-same methods as before, `src/god_class.rs` tests). Test files are skipped.
+same methods as before, `src/god_class.rs` tests). Test code is skipped by `LanguageProfile::is_test_code_path`:
+file-name conventions plus the JVM source sets under `src/` (`commonTest`, `jvmTest`, `androidTest`,
+`integrationTest`, `testFixtures`), `*Spec.kt` (Kotest), and `e2e/`, `cypress/`, `__mocks__/`,
+`fixtures/`, `testing/`, `*.stories.*` for TypeScript and JavaScript. A Java or Kotlin package named `spec` or
+`testing` is production code and is judged.
 
 Off by default: the default entry is scoped to `**/*.rs`. Opt in with
 `kibitzer check enable god-class --lang typescript` (or `javascript`, `java`, `kotlin`), or an
@@ -202,23 +206,13 @@ reading one field twice counted as cohesive with itself) so its output is unchan
 TCC. A TypeScript generic parameter (`m<T>(x: T)`) or an unresolved alias still reads as a foreign
 type, an untriaged false-positive shape.
 
-Keyed-by-file backtest (2026-12-31, debug build, counts only, not triaged): apache/cassandra 89,
-ktorio/ktor 2, angular/angular 28, android/nowinandroid 0. Go output on cli/cli,
-prometheus/prometheus, prometheus/client_golang and prometheus/alertmanager is byte-identical to master.
-
 An existing config whose `god-class` entry has no `scope` (what `check enable` wrote before these
 arms) now also reaches the TypeScript, JavaScript, Java and Kotlin files. Scope it to `**/*.rs` and
 `**/*.go` to keep the previous behaviour; entries written now are scoped that way.
 
-Backtest (2026-12-30, release build, `kibitzer check architecture god-class <repo>`, counts only,
-not triaged): apache/cassandra 90, angular/angular 26, ktorio/ktor 3, denoland/deno 2 (TypeScript;
-its 2 Rust findings are unchanged), android/nowinandroid 0, eslint/eslint 0. No default-on claim.
-
-Review-fix backtest (2026-12-30, debug build, same command, counts only, not triaged), before
-this fix and after: apache/cassandra god-class 90 to 96, ktorio/ktor 3 to 2, angular/angular 26 to
-25, android/nowinandroid 0 to 0. On cassandra the anchor of 19 kept types moved to the first
-overload; 3 types dropped (`AccordTracing`, `ProgressBarrier`, `Transformer`, TCC 0.32 and
-0.16 before, now at or over 0.33 with one node per id) and 9 are new (`BTreeRow` WMC=132, audit
-`Builder`, `RouteJournalIndex`, `StreamingState` and five nested `Serializer`s whose heavier overloads or other files were
-masked by the one-symbol-per-id lookup). Reading the last overload for every one was the cause of
-both directions.
+Backtest at head (2026-12-31, debug build, `kibitzer check architecture god-class <repo>`, counts
+only, not triaged, no default-on claim): apache/cassandra 89, angular/angular 28, ktorio/ktor 2,
+android/nowinandroid 0. Go output on cli/cli, prometheus/prometheus, prometheus/client_golang and
+prometheus/alertmanager was byte-identical to master when last compared (the Go arm's code path is
+untouched since). What moved the counts during review: overloads judged by their own bodies, TCC
+counting distinct methods, and classes keyed by file (cassandra 90 to 96 to 89).

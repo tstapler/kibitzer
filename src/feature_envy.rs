@@ -83,11 +83,14 @@ fn is_record_target(dominant: &str, index: &EdgeIndex) -> bool {
 const TEST_SUPPORT_DIRS: [&str; 4] = ["testutil", "testutils", "testhelper", "testhelpers"];
 
 fn is_test_support_path(path: &Path) -> bool {
-    // `is_test_file` is the Go notion; the other languages add their own naming.
-    is_test_file(path)
-        || Language::for_path(path).is_some_and(|lang| {
-            lang != Language::Go && LanguageProfile::for_language(lang).is_test_path(path)
-        })
+    // `is_test_file` is the Go notion; the other languages use their own layout rules.
+    let test_layout = match Language::for_path(path) {
+        Some(lang) if lang != Language::Go => {
+            LanguageProfile::for_language(lang).is_test_code_path(path)
+        }
+        _ => is_test_file(path),
+    };
+    test_layout
         || path.components().any(|c| {
             c.as_os_str()
                 .to_str()

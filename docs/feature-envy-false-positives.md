@@ -76,7 +76,7 @@ Whole-repo checks take no per-line directive on the flagged site other than
 accesses come from the model's field data, foreign ones from typed parameters and locals (see the
 ceilings in `docs/god-class-false-positives.md`), calls from the call edges. Test files are skipped,
 and so are TypeScript/JavaScript `constructor`s and Java constructors: copying a parameter into the
-new object is their job (cassandra went from 99 to 86 findings, mostly builder-copy constructors).
+new object is their job (mostly builder-copy constructors).
 A Kotlin `fun Foo()` inside `Foo` is a factory, not a constructor, and is judged. Overloads share an
 id and their edges, so they are reported as one method at the first overload. Reads on
 standard-library types are not foreign data (`docs/god-class-false-positives.md`).
@@ -84,21 +84,18 @@ standard-library types are not foreign data (`docs/god-class-false-positives.md`
 `check enable feature-envy` resolves to `feature-envy-rust`, so these arms are enabled with an
 explicit entry (`{"name":"feature-envy","architecture_checker":"feature-envy","scope":["**/*.ts"]}`).
 
-Backtest (2026-12-30, release build, `kibitzer check architecture feature-envy <repo>`, counts
-only, not triaged): apache/cassandra 86, angular/angular 9, ktorio/ktor 9, denoland/deno 0,
-android/nowinandroid 0, eslint/eslint 0. Visitor classes (`AnimationAstBuilderVisitor`) read the
-node they visit by design and are an expected false-positive shape, not yet in the orchestrator
-suffix list because that list is shared with Go. Python has no arm (no field data).
+Backtest at head (2026-12-31, debug build, `kibitzer check architecture feature-envy <repo>`, counts
+only, not triaged): apache/cassandra 101, angular/angular 8, ktorio/ktor 8, android/nowinandroid 0.
+Visitor classes (`AnimationAstBuilderVisitor`) read the node they visit by design and are an expected
+false-positive shape, not yet in the orchestrator suffix list because that list is shared with Go.
+Python has no arm (no field data). Test code is skipped by the same layout rules as `god-class`
+(`docs/god-class-false-positives.md`).
 
 TypeScript recall gaps (known limits, a review probe plus a re-run on this branch): a parameter typed
 `Readonly<Data>`, and an arrow-function property (`calc = (d: Data) => ...`), are not judged; a
 non-null assertion `d!.a` is not counted as a read of `Data`; a `static` method has no receiver, so it
 is skipped by design. `.tsx` behaves like `.ts`.
 
-Review-fix backtest (2026-12-30, debug build, counts only, not triaged), before and after:
-apache/cassandra 86 to 102, ktorio/ktor 9 to 8, angular/angular 9 to 8, android/nowinandroid 0 to 0.
-Cassandra's before-count had 15 duplicate lines (71 distinct sites): overloads printed twice, and
-same-named nested classes (`Serializer` in many files of one package, one id) collapsed onto the
-last one's line. Now each file's class is judged; the 31 added sites are mostly those `Serializer`
-`serialize`/`serializedSize` methods, which read the object they serialize by design, an expected
+Cassandra's count includes many nested `Serializer` classes (one per file, same-named): their
+`serialize`/`serializedSize` methods read the object they serialize by design, an expected
 false-positive shape alongside the visitors above.
