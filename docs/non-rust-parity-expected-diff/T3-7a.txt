@@ -1,0 +1,2 @@
+# T3.7a: the Go-arm model checks on non-Go corpora ran with no code change, so the gate must show no difference.
+# Both sides of the gate were the same release binary (99cb031e); the run is a determinism check plus the finding counts in docs/non-rust-model-arm-backtest.md.

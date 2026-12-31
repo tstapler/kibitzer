@@ -1,0 +1,2253 @@
+[
+ {
+  "repo": "django/django",
+  "commit": "f4fa8276dde1587cdc79d5eb6c97ab3122f680b7",
+  "check": "collapse-hierarchy",
+  "file": "django/contrib/postgres/operations.py",
+  "line": 123,
+  "lang": "python",
+  "message": "[collapse-hierarchy] django/contrib/postgres::AddIndexConcurrently extends django/db/migrations/operations::AddIndex but only 0/3 (0%) of its methods are unique \u2014 consider collapsing the hierarchy (Fowler, Collapse Hierarchy)",
+  "permalink": "https://github.com/django/django/blob/f4fa8276dde1587cdc79d5eb6c97ab3122f680b7/django/contrib/postgres/operations.py#L123"
+ },
+ {
+  "repo": "django/django",
+  "commit": "f4fa8276dde1587cdc79d5eb6c97ab3122f680b7",
+  "check": "collapse-hierarchy",
+  "file": "django/core/files/uploadhandler.py",
+  "line": 162,
+  "lang": "python",
+  "message": "[collapse-hierarchy] django/core/files::TemporaryFileUploadHandler extends django/core/files::FileUploadHandler but only 0/4 (0%) of its methods are unique \u2014 consider collapsing the hierarchy (Fowler, Collapse Hierarchy)",
+  "permalink": "https://github.com/django/django/blob/f4fa8276dde1587cdc79d5eb6c97ab3122f680b7/django/core/files/uploadhandler.py#L162"
+ },
+ {
+  "repo": "django/django",
+  "commit": "f4fa8276dde1587cdc79d5eb6c97ab3122f680b7",
+  "check": "collapse-hierarchy",
+  "file": "django/db/models/fields/__init__.py",
+  "line": 2266,
+  "lang": "python",
+  "message": "[collapse-hierarchy] django/db/models/fields::IPAddressField extends django/db/models/fields::Field but only 0/3 (0%) of its methods are unique \u2014 consider collapsing the hierarchy (Fowler, Collapse Hierarchy)",
+  "permalink": "https://github.com/django/django/blob/f4fa8276dde1587cdc79d5eb6c97ab3122f680b7/django/db/models/fields/__init__.py#L2266"
+ },
+ {
+  "repo": "django/django",
+  "commit": "f4fa8276dde1587cdc79d5eb6c97ab3122f680b7",
+  "check": "collapse-hierarchy",
+  "file": "django/forms/fields.py",
+  "line": 639,
+  "lang": "python",
+  "message": "[collapse-hierarchy] django/forms::FileField extends django/forms::Field but only 0/4 (0%) of its methods are unique \u2014 consider collapsing the hierarchy (Fowler, Collapse Hierarchy)",
+  "permalink": "https://github.com/django/django/blob/f4fa8276dde1587cdc79d5eb6c97ab3122f680b7/django/forms/fields.py#L639"
+ },
+ {
+  "repo": "django/django",
+  "commit": "f4fa8276dde1587cdc79d5eb6c97ab3122f680b7",
+  "check": "collapse-hierarchy",
+  "file": "django/views/generic/edit.py",
+  "line": 76,
+  "lang": "python",
+  "message": "[collapse-hierarchy] django/views/generic::ModelFormMixin extends django/views/generic::FormMixin but only 0/4 (0%) of its methods are unique \u2014 consider collapsing the hierarchy (Fowler, Collapse Hierarchy)",
+  "permalink": "https://github.com/django/django/blob/f4fa8276dde1587cdc79d5eb6c97ab3122f680b7/django/views/generic/edit.py#L76"
+ },
+ {
+  "repo": "django/django",
+  "commit": "f4fa8276dde1587cdc79d5eb6c97ab3122f680b7",
+  "check": "collapse-hierarchy",
+  "file": "django/contrib/postgres/operations.py",
+  "line": 12,
+  "lang": "python",
+  "message": "[collapse-hierarchy] django/contrib/postgres::CreateExtension extends django/db/migrations/operations::Operation but only 1/6 (17%) of its methods are unique \u2014 consider collapsing the hierarchy (Fowler, Collapse Hierarchy)",
+  "permalink": "https://github.com/django/django/blob/f4fa8276dde1587cdc79d5eb6c97ab3122f680b7/django/contrib/postgres/operations.py#L12"
+ },
+ {
+  "repo": "django/django",
+  "commit": "f4fa8276dde1587cdc79d5eb6c97ab3122f680b7",
+  "check": "collapse-hierarchy",
+  "file": "django/core/cache/backends/redis.py",
+  "line": 173,
+  "lang": "python",
+  "message": "[collapse-hierarchy] django/core/cache/backends::RedisCache extends django/core/cache/backends::BaseCache but only 0/12 (0%) of its methods are unique \u2014 consider collapsing the hierarchy (Fowler, Collapse Hierarchy)",
+  "permalink": "https://github.com/django/django/blob/f4fa8276dde1587cdc79d5eb6c97ab3122f680b7/django/core/cache/backends/redis.py#L173"
+ },
+ {
+  "repo": "django/django",
+  "commit": "f4fa8276dde1587cdc79d5eb6c97ab3122f680b7",
+  "check": "collapse-hierarchy",
+  "file": "django/db/backends/oracle/introspection.py",
+  "line": 16,
+  "lang": "python",
+  "message": "[collapse-hierarchy] django/db/backends/oracle::DatabaseIntrospection extends django/db/backends/base::BaseDatabaseIntrospection but only 0/8 (0%) of its methods are unique \u2014 consider collapsing the hierarchy (Fowler, Collapse Hierarchy)",
+  "permalink": "https://github.com/django/django/blob/f4fa8276dde1587cdc79d5eb6c97ab3122f680b7/django/db/backends/oracle/introspection.py#L16"
+ },
+ {
+  "repo": "django/django",
+  "commit": "f4fa8276dde1587cdc79d5eb6c97ab3122f680b7",
+  "check": "collapse-hierarchy",
+  "file": "django/forms/fields.py",
+  "line": 807,
+  "lang": "python",
+  "message": "[collapse-hierarchy] django/forms::BooleanField extends django/forms::Field but only 0/3 (0%) of its methods are unique \u2014 consider collapsing the hierarchy (Fowler, Collapse Hierarchy)",
+  "permalink": "https://github.com/django/django/blob/f4fa8276dde1587cdc79d5eb6c97ab3122f680b7/django/forms/fields.py#L807"
+ },
+ {
+  "repo": "django/django",
+  "commit": "f4fa8276dde1587cdc79d5eb6c97ab3122f680b7",
+  "check": "collapse-hierarchy",
+  "file": "django/contrib/auth/hashers.py",
+  "line": 385,
+  "lang": "python",
+  "message": "[collapse-hierarchy] django/contrib/auth::Argon2PasswordHasher extends django/contrib/auth::BasePasswordHasher but only 1/7 (14%) of its methods are unique \u2014 consider collapsing the hierarchy (Fowler, Collapse Hierarchy)",
+  "permalink": "https://github.com/django/django/blob/f4fa8276dde1587cdc79d5eb6c97ab3122f680b7/django/contrib/auth/hashers.py#L385"
+ },
+ {
+  "repo": "django/django",
+  "commit": "f4fa8276dde1587cdc79d5eb6c97ab3122f680b7",
+  "check": "package-size-javascript",
+  "file": "package:django/contrib/admin/static/admin/js",
+  "line": null,
+  "lang": "dir-level",
+  "message": "[package-size-javascript] django/contrib/admin/static/admin/js totals 2832 lines across its files (over 2000) \u2014 consider splitting it into sub-packages"
+ },
+ {
+  "repo": "django/django",
+  "commit": "f4fa8276dde1587cdc79d5eb6c97ab3122f680b7",
+  "check": "package-size-python",
+  "file": "package:django/contrib/auth",
+  "line": null,
+  "lang": "dir-level",
+  "message": "[package-size-python] django/contrib/auth totals 4901 lines across its files (over 2000) \u2014 consider splitting it into sub-packages"
+ },
+ {
+  "repo": "django/django",
+  "commit": "f4fa8276dde1587cdc79d5eb6c97ab3122f680b7",
+  "check": "package-size-python",
+  "file": "package:django/core/management/commands",
+  "line": null,
+  "lang": "dir-level",
+  "message": "[package-size-python] django/core/management/commands totals 5242 lines across its files (over 2000) \u2014 consider splitting it into sub-packages"
+ },
+ {
+  "repo": "django/django",
+  "commit": "f4fa8276dde1587cdc79d5eb6c97ab3122f680b7",
+  "check": "package-size-python",
+  "file": "package:django/db/models/sql",
+  "line": null,
+  "lang": "dir-level",
+  "message": "[package-size-python] django/db/models/sql totals 6060 lines across its files (over 2000) \u2014 consider splitting it into sub-packages"
+ },
+ {
+  "repo": "django/django",
+  "commit": "f4fa8276dde1587cdc79d5eb6c97ab3122f680b7",
+  "check": "package-size-python",
+  "file": "package:django/forms",
+  "line": null,
+  "lang": "dir-level",
+  "message": "[package-size-python] django/forms totals 6182 lines across its files (over 2000) \u2014 consider splitting it into sub-packages"
+ },
+ {
+  "repo": "django/django",
+  "commit": "f4fa8276dde1587cdc79d5eb6c97ab3122f680b7",
+  "check": "package-size-python",
+  "file": "package:django/http",
+  "line": null,
+  "lang": "dir-level",
+  "message": "[package-size-python] django/http totals 2510 lines across its files (over 2000) \u2014 consider splitting it into sub-packages"
+ },
+ {
+  "repo": "django/django",
+  "commit": "f4fa8276dde1587cdc79d5eb6c97ab3122f680b7",
+  "check": "package-size-python",
+  "file": "package:django/template",
+  "line": null,
+  "lang": "dir-level",
+  "message": "[package-size-python] django/template totals 6314 lines across its files (over 2000) \u2014 consider splitting it into sub-packages"
+ },
+ {
+  "repo": "django/django",
+  "commit": "f4fa8276dde1587cdc79d5eb6c97ab3122f680b7",
+  "check": "package-size-python",
+  "file": "package:django/test",
+  "line": null,
+  "lang": "dir-level",
+  "message": "[package-size-python] django/test totals 6744 lines across its files (over 2000) \u2014 consider splitting it into sub-packages"
+ },
+ {
+  "repo": "django/django",
+  "commit": "f4fa8276dde1587cdc79d5eb6c97ab3122f680b7",
+  "check": "package-size-python",
+  "file": "package:django/utils",
+  "line": null,
+  "lang": "dir-level",
+  "message": "[package-size-python] django/utils totals 9399 lines across its files (over 2000) \u2014 consider splitting it into sub-packages"
+ },
+ {
+  "repo": "django/django",
+  "commit": "f4fa8276dde1587cdc79d5eb6c97ab3122f680b7",
+  "check": "package-size-python",
+  "file": "package:django/contrib/gis/gdal",
+  "line": null,
+  "lang": "dir-level",
+  "message": "[package-size-python] django/contrib/gis/gdal totals 2857 lines across its files (over 2000) \u2014 consider splitting it into sub-packages"
+ },
+ {
+  "repo": "django/django",
+  "commit": "f4fa8276dde1587cdc79d5eb6c97ab3122f680b7",
+  "check": "package-size-python",
+  "file": "package:django/db/backends/base",
+  "line": null,
+  "lang": "dir-level",
+  "message": "[package-size-python] django/db/backends/base totals 5016 lines across its files (over 2000) \u2014 consider splitting it into sub-packages"
+ },
+ {
+  "repo": "django/django",
+  "commit": "f4fa8276dde1587cdc79d5eb6c97ab3122f680b7",
+  "check": "pull-up-constructor-body",
+  "file": "django/db/migrations/operations/models.py",
+  "line": 1204,
+  "lang": "python",
+  "message": "[pull-up-constructor-body] 'constructor' has an identical body in sibling subtypes django/db/migrations/operations::RemoveConstraint, django/db/migrations/operations::RemoveIndex of django/db/migrations/operations::IndexOperation \u2014 consider pulling it up (Fowler, Pull Up Constructor Body)",
+  "permalink": "https://github.com/django/django/blob/f4fa8276dde1587cdc79d5eb6c97ab3122f680b7/django/db/migrations/operations/models.py#L1204"
+ },
+ {
+  "repo": "django/django",
+  "commit": "f4fa8276dde1587cdc79d5eb6c97ab3122f680b7",
+  "check": "pull-up-method",
+  "file": "django/core/handlers/asgi.py",
+  "line": 125,
+  "lang": "python",
+  "message": "[pull-up-method] '_get_post' has an identical body in sibling subtypes django/core/handlers::ASGIRequest, django/core/handlers::WSGIRequest of django/http::HttpRequest \u2014 consider pulling it up (Fowler, Pull Up Method)",
+  "permalink": "https://github.com/django/django/blob/f4fa8276dde1587cdc79d5eb6c97ab3122f680b7/django/core/handlers/asgi.py#L125"
+ },
+ {
+  "repo": "django/django",
+  "commit": "f4fa8276dde1587cdc79d5eb6c97ab3122f680b7",
+  "check": "pull-up-method",
+  "file": "django/db/models/fields/__init__.py",
+  "line": 1587,
+  "lang": "python",
+  "message": "[pull-up-method] 'value_to_string' has an identical body in sibling subtypes django/db/models/fields::DateField, django/db/models/fields::TimeField of django/db/models/fields::DateTimeCheckMixin \u2014 consider pulling it up (Fowler, Pull Up Method)",
+  "permalink": "https://github.com/django/django/blob/f4fa8276dde1587cdc79d5eb6c97ab3122f680b7/django/db/models/fields/__init__.py#L1587"
+ },
+ {
+  "repo": "django/django",
+  "commit": "f4fa8276dde1587cdc79d5eb6c97ab3122f680b7",
+  "check": "pull-up-method",
+  "file": "django/core/files/storage/filesystem.py",
+  "line": 199,
+  "lang": "python",
+  "message": "[pull-up-method] 'url' has an identical body in sibling subtypes django/core/files/storage::FileSystemStorage, django/core/files/storage::InMemoryStorage of django/core/files/storage::StorageSettingsMixin \u2014 consider pulling it up (Fowler, Pull Up Method)",
+  "permalink": "https://github.com/django/django/blob/f4fa8276dde1587cdc79d5eb6c97ab3122f680b7/django/core/files/storage/filesystem.py#L199"
+ },
+ {
+  "repo": "django/django",
+  "commit": "f4fa8276dde1587cdc79d5eb6c97ab3122f680b7",
+  "check": "push-down-method",
+  "file": "django/contrib/gis/gdal/field.py",
+  "line": 50,
+  "lang": "python",
+  "message": "[push-down-method] django/contrib/gis/gdal::Field.as_int on django/contrib/gis/gdal::Field is only called from methods of django/contrib/gis/gdal::OFTInteger (and not from django/contrib/gis/gdal::Field, its other subtypes, or elsewhere) \u2014 consider moving it down (Fowler, Push Down Method)",
+  "permalink": "https://github.com/django/django/blob/f4fa8276dde1587cdc79d5eb6c97ab3122f680b7/django/contrib/gis/gdal/field.py#L50"
+ },
+ {
+  "repo": "django/django",
+  "commit": "f4fa8276dde1587cdc79d5eb6c97ab3122f680b7",
+  "check": "push-down-method",
+  "file": "django/core/cache/backends/memcached.py",
+  "line": 133,
+  "lang": "python",
+  "message": "[push-down-method] django/core/cache/backends::BaseMemcachedCache.delete_many on django/core/cache/backends::BaseMemcachedCache is only called from methods of django/core/cache/backends::PyLibMCCache (and not from django/core/cache/backends::BaseMemcachedCache, its other subtypes, or elsewhere) \u2014 consider moving it down (Fowler, Push Down Method)",
+  "permalink": "https://github.com/django/django/blob/f4fa8276dde1587cdc79d5eb6c97ab3122f680b7/django/core/cache/backends/memcached.py#L133"
+ },
+ {
+  "repo": "django/django",
+  "commit": "f4fa8276dde1587cdc79d5eb6c97ab3122f680b7",
+  "check": "push-down-method",
+  "file": "django/db/backends/base/base.py",
+  "line": 323,
+  "lang": "python",
+  "message": "[push-down-method] django/db/backends/base::BaseDatabaseWrapper.commit on django/db/backends/base::BaseDatabaseWrapper is only called from methods of django/db/backends/oracle::DatabaseWrapper (and not from django/db/backends/base::BaseDatabaseWrapper, its other subtypes, or elsewhere) \u2014 consider moving it down (Fowler, Push Down Method)",
+  "permalink": "https://github.com/django/django/blob/f4fa8276dde1587cdc79d5eb6c97ab3122f680b7/django/db/backends/base/base.py#L323"
+ },
+ {
+  "repo": "django/django",
+  "commit": "f4fa8276dde1587cdc79d5eb6c97ab3122f680b7",
+  "check": "push-down-method",
+  "file": "django/http/response.py",
+  "line": 185,
+  "lang": "python",
+  "message": "[push-down-method] django/http::HttpResponseBase.serialize_headers on django/http::HttpResponseBase is only called from methods of django/http::HttpResponse (and not from django/http::HttpResponseBase, its other subtypes, or elsewhere) \u2014 consider moving it down (Fowler, Push Down Method)",
+  "permalink": "https://github.com/django/django/blob/f4fa8276dde1587cdc79d5eb6c97ab3122f680b7/django/http/response.py#L185"
+ },
+ {
+  "repo": "django/django",
+  "commit": "f4fa8276dde1587cdc79d5eb6c97ab3122f680b7",
+  "check": "push-down-method",
+  "file": "django/template/context.py",
+  "line": 53,
+  "lang": "python",
+  "message": "[push-down-method] django/template::BaseContext.push on django/template::BaseContext is only called from methods of django/template::RenderContext (and not from django/template::BaseContext, its other subtypes, or elsewhere) \u2014 consider moving it down (Fowler, Push Down Method)",
+  "permalink": "https://github.com/django/django/blob/f4fa8276dde1587cdc79d5eb6c97ab3122f680b7/django/template/context.py#L53"
+ },
+ {
+  "repo": "django/django",
+  "commit": "f4fa8276dde1587cdc79d5eb6c97ab3122f680b7",
+  "check": "push-down-method",
+  "file": "django/views/generic/dates.py",
+  "line": 47,
+  "lang": "python",
+  "message": "[push-down-method] django/views/generic::YearMixin.get_next_year on django/views/generic::YearMixin is only called from methods of django/views/generic::BaseYearArchiveView (and not from django/views/generic::YearMixin, its other subtypes, or elsewhere) \u2014 consider moving it down (Fowler, Push Down Method)",
+  "permalink": "https://github.com/django/django/blob/f4fa8276dde1587cdc79d5eb6c97ab3122f680b7/django/views/generic/dates.py#L47"
+ },
+ {
+  "repo": "django/django",
+  "commit": "f4fa8276dde1587cdc79d5eb6c97ab3122f680b7",
+  "check": "push-down-method",
+  "file": "django/contrib/admin/options.py",
+  "line": 411,
+  "lang": "python",
+  "message": "[push-down-method] django/contrib/admin::BaseModelAdmin.get_view_on_site_url on django/contrib/admin::BaseModelAdmin is only called from methods of django/contrib/admin::ModelAdmin (and not from django/contrib/admin::BaseModelAdmin, its other subtypes, or elsewhere) \u2014 consider moving it down (Fowler, Push Down Method)",
+  "permalink": "https://github.com/django/django/blob/f4fa8276dde1587cdc79d5eb6c97ab3122f680b7/django/contrib/admin/options.py#L411"
+ },
+ {
+  "repo": "django/django",
+  "commit": "f4fa8276dde1587cdc79d5eb6c97ab3122f680b7",
+  "check": "push-down-method",
+  "file": "django/db/models/expressions.py",
+  "line": 481,
+  "lang": "python",
+  "message": "[push-down-method] django/db/models::BaseExpression.flatten on django/db/models::BaseExpression is only called from methods of django/db/models::Expression (and not from django/db/models::BaseExpression, its other subtypes, or elsewhere) \u2014 consider moving it down (Fowler, Push Down Method)",
+  "permalink": "https://github.com/django/django/blob/f4fa8276dde1587cdc79d5eb6c97ab3122f680b7/django/db/models/expressions.py#L481"
+ },
+ {
+  "repo": "django/django",
+  "commit": "f4fa8276dde1587cdc79d5eb6c97ab3122f680b7",
+  "check": "push-down-method",
+  "file": "django/template/context.py",
+  "line": 62,
+  "lang": "python",
+  "message": "[push-down-method] django/template::BaseContext.pop on django/template::BaseContext is only called from methods of django/template::RenderContext (and not from django/template::BaseContext, its other subtypes, or elsewhere) \u2014 consider moving it down (Fowler, Push Down Method)",
+  "permalink": "https://github.com/django/django/blob/f4fa8276dde1587cdc79d5eb6c97ab3122f680b7/django/template/context.py#L62"
+ },
+ {
+  "repo": "django/django",
+  "commit": "f4fa8276dde1587cdc79d5eb6c97ab3122f680b7",
+  "check": "push-down-method",
+  "file": "django/views/generic/edit.py",
+  "line": 65,
+  "lang": "python",
+  "message": "[push-down-method] django/views/generic::FormMixin.form_invalid on django/views/generic::FormMixin is only called from methods of django/views/generic::BaseDeleteView (and not from django/views/generic::FormMixin, its other subtypes, or elsewhere) \u2014 consider moving it down (Fowler, Push Down Method)",
+  "permalink": "https://github.com/django/django/blob/f4fa8276dde1587cdc79d5eb6c97ab3122f680b7/django/views/generic/edit.py#L65"
+ },
+ {
+  "repo": "django/django",
+  "commit": "f4fa8276dde1587cdc79d5eb6c97ab3122f680b7",
+  "check": "remove-subclass",
+  "file": "django/contrib/postgres/search.py",
+  "line": 78,
+  "lang": "python",
+  "message": "[remove-subclass] django/contrib/postgres::SearchQueryField is a leaf subtype of django/db/models/fields::Field whose 1 method(s) only return constants \u2014 consider replacing it with a field on the supertype (Fowler, Remove Subclass)",
+  "permalink": "https://github.com/django/django/blob/f4fa8276dde1587cdc79d5eb6c97ab3122f680b7/django/contrib/postgres/search.py#L78"
+ },
+ {
+  "repo": "django/django",
+  "commit": "f4fa8276dde1587cdc79d5eb6c97ab3122f680b7",
+  "check": "remove-subclass",
+  "file": "django/db/backends/dummy/base.py",
+  "line": 53,
+  "lang": "python",
+  "message": "[remove-subclass] django/db/backends/dummy::DatabaseWrapper is a leaf subtype of django/db/backends/base::BaseDatabaseWrapper whose 1 method(s) only return constants \u2014 consider replacing it with a field on the supertype (Fowler, Remove Subclass)",
+  "permalink": "https://github.com/django/django/blob/f4fa8276dde1587cdc79d5eb6c97ab3122f680b7/django/db/backends/dummy/base.py#L53"
+ },
+ {
+  "repo": "django/django",
+  "commit": "f4fa8276dde1587cdc79d5eb6c97ab3122f680b7",
+  "check": "remove-subclass",
+  "file": "django/forms/widgets.py",
+  "line": 983,
+  "lang": "python",
+  "message": "[remove-subclass] django/forms::CheckboxSelectMultiple is a leaf subtype of django/forms::RadioSelect whose 2 method(s) only return constants \u2014 consider replacing it with a field on the supertype (Fowler, Remove Subclass)",
+  "permalink": "https://github.com/django/django/blob/f4fa8276dde1587cdc79d5eb6c97ab3122f680b7/django/forms/widgets.py#L983"
+ },
+ {
+  "repo": "django/django",
+  "commit": "f4fa8276dde1587cdc79d5eb6c97ab3122f680b7",
+  "check": "remove-subclass",
+  "file": "django/template/defaulttags.py",
+  "line": 66,
+  "lang": "python",
+  "message": "[remove-subclass] django/template::CommentNode is a leaf subtype of django/template::Node whose 1 method(s) only return constants \u2014 consider replacing it with a field on the supertype (Fowler, Remove Subclass)",
+  "permalink": "https://github.com/django/django/blob/f4fa8276dde1587cdc79d5eb6c97ab3122f680b7/django/template/defaulttags.py#L66"
+ },
+ {
+  "repo": "django/django",
+  "commit": "f4fa8276dde1587cdc79d5eb6c97ab3122f680b7",
+  "check": "remove-subclass",
+  "file": "django/views/decorators/csrf.py",
+  "line": 16,
+  "lang": "python",
+  "message": "[remove-subclass] django/views/decorators::_EnsureCsrfToken is a leaf subtype of django/middleware::CsrfViewMiddleware whose 1 method(s) only return constants \u2014 consider replacing it with a field on the supertype (Fowler, Remove Subclass)",
+  "permalink": "https://github.com/django/django/blob/f4fa8276dde1587cdc79d5eb6c97ab3122f680b7/django/views/decorators/csrf.py#L16"
+ },
+ {
+  "repo": "django/django",
+  "commit": "f4fa8276dde1587cdc79d5eb6c97ab3122f680b7",
+  "check": "remove-subclass",
+  "file": "django/contrib/postgres/search.py",
+  "line": 73,
+  "lang": "python",
+  "message": "[remove-subclass] django/contrib/postgres::SearchVectorField is a leaf subtype of django/db/models/fields::Field whose 1 method(s) only return constants \u2014 consider replacing it with a field on the supertype (Fowler, Remove Subclass)",
+  "permalink": "https://github.com/django/django/blob/f4fa8276dde1587cdc79d5eb6c97ab3122f680b7/django/contrib/postgres/search.py#L73"
+ },
+ {
+  "repo": "django/django",
+  "commit": "f4fa8276dde1587cdc79d5eb6c97ab3122f680b7",
+  "check": "remove-subclass",
+  "file": "django/db/migrations/serializer.py",
+  "line": 313,
+  "lang": "python",
+  "message": "[remove-subclass] django/db/migrations::SequenceSerializer is a leaf subtype of django/db/migrations::BaseSequenceSerializer whose 1 method(s) only return constants \u2014 consider replacing it with a field on the supertype (Fowler, Remove Subclass)",
+  "permalink": "https://github.com/django/django/blob/f4fa8276dde1587cdc79d5eb6c97ab3122f680b7/django/db/migrations/serializer.py#L313"
+ },
+ {
+  "repo": "django/django",
+  "commit": "f4fa8276dde1587cdc79d5eb6c97ab3122f680b7",
+  "check": "remove-subclass",
+  "file": "django/template/defaulttags.py",
+  "line": 390,
+  "lang": "python",
+  "message": "[remove-subclass] django/template::LoadNode is a leaf subtype of django/template::Node whose 1 method(s) only return constants \u2014 consider replacing it with a field on the supertype (Fowler, Remove Subclass)",
+  "permalink": "https://github.com/django/django/blob/f4fa8276dde1587cdc79d5eb6c97ab3122f680b7/django/template/defaulttags.py#L390"
+ },
+ {
+  "repo": "django/django",
+  "commit": "f4fa8276dde1587cdc79d5eb6c97ab3122f680b7",
+  "check": "remove-subclass",
+  "file": "django/contrib/postgres/fields/ranges.py",
+  "line": 181,
+  "lang": "python",
+  "message": "[remove-subclass] django/contrib/postgres/fields::BigIntegerRangeField is a leaf subtype of django/contrib/postgres/fields::RangeField whose 1 method(s) only return constants \u2014 consider replacing it with a field on the supertype (Fowler, Remove Subclass)",
+  "permalink": "https://github.com/django/django/blob/f4fa8276dde1587cdc79d5eb6c97ab3122f680b7/django/contrib/postgres/fields/ranges.py#L181"
+ },
+ {
+  "repo": "django/django",
+  "commit": "f4fa8276dde1587cdc79d5eb6c97ab3122f680b7",
+  "check": "remove-subclass",
+  "file": "django/db/migrations/serializer.py",
+  "line": 189,
+  "lang": "python",
+  "message": "[remove-subclass] django/db/migrations::FrozensetSerializer is a leaf subtype of django/db/migrations::BaseUnorderedSequenceSerializer whose 1 method(s) only return constants \u2014 consider replacing it with a field on the supertype (Fowler, Remove Subclass)",
+  "permalink": "https://github.com/django/django/blob/f4fa8276dde1587cdc79d5eb6c97ab3122f680b7/django/db/migrations/serializer.py#L189"
+ },
+ {
+  "repo": "django/django",
+  "commit": "f4fa8276dde1587cdc79d5eb6c97ab3122f680b7",
+  "check": "single-call-site-delegation-python",
+  "file": "django/core/serializers/xml_serializer.py",
+  "line": 248,
+  "lang": "python",
+  "message": "[single-call-site-delegation-python] method `_make_parser` does nothing but delegate to another call and has exactly one call site in the repo \u2014 consider inlining it at that call site (Fowler, Inline Function)",
+  "permalink": "https://github.com/django/django/blob/f4fa8276dde1587cdc79d5eb6c97ab3122f680b7/django/core/serializers/xml_serializer.py#L248"
+ },
+ {
+  "repo": "django/django",
+  "commit": "f4fa8276dde1587cdc79d5eb6c97ab3122f680b7",
+  "check": "single-call-site-delegation-python",
+  "file": "django/db/backends/oracle/creation.py",
+  "line": 443,
+  "lang": "python",
+  "message": "[single-call-site-delegation-python] method `_test_database_tblspace_tmp_size` does nothing but delegate to another call and has exactly one call site in the repo \u2014 consider inlining it at that call site (Fowler, Inline Function)",
+  "permalink": "https://github.com/django/django/blob/f4fa8276dde1587cdc79d5eb6c97ab3122f680b7/django/db/backends/oracle/creation.py#L443"
+ },
+ {
+  "repo": "django/django",
+  "commit": "f4fa8276dde1587cdc79d5eb6c97ab3122f680b7",
+  "check": "single-call-site-delegation-python",
+  "file": "django/test/testcases.py",
+  "line": 1777,
+  "lang": "python",
+  "message": "[single-call-site-delegation-python] method `_create_server` does nothing but delegate to another call and has exactly one call site in the repo \u2014 consider inlining it at that call site (Fowler, Inline Function)",
+  "permalink": "https://github.com/django/django/blob/f4fa8276dde1587cdc79d5eb6c97ab3122f680b7/django/test/testcases.py#L1777"
+ },
+ {
+  "repo": "django/django",
+  "commit": "f4fa8276dde1587cdc79d5eb6c97ab3122f680b7",
+  "check": "single-call-site-delegation-python",
+  "file": "django/views/debug.py",
+  "line": 334,
+  "lang": "python",
+  "message": "[single-call-site-delegation-python] method `_get_raw_insecure_uri` does nothing but delegate to another call and has exactly one call site in the repo \u2014 consider inlining it at that call site (Fowler, Inline Function)",
+  "permalink": "https://github.com/django/django/blob/f4fa8276dde1587cdc79d5eb6c97ab3122f680b7/django/views/debug.py#L334"
+ },
+ {
+  "repo": "django/django",
+  "commit": "f4fa8276dde1587cdc79d5eb6c97ab3122f680b7",
+  "check": "single-call-site-delegation-python",
+  "file": "django/core/servers/basehttp.py",
+  "line": 106,
+  "lang": "python",
+  "message": "[single-call-site-delegation-python] method `_close_connections` does nothing but delegate to another call and has exactly one call site in the repo \u2014 consider inlining it at that call site (Fowler, Inline Function)",
+  "permalink": "https://github.com/django/django/blob/f4fa8276dde1587cdc79d5eb6c97ab3122f680b7/django/core/servers/basehttp.py#L106"
+ },
+ {
+  "repo": "django/django",
+  "commit": "f4fa8276dde1587cdc79d5eb6c97ab3122f680b7",
+  "check": "single-call-site-delegation-python",
+  "file": "django/db/backends/oracle/creation.py",
+  "line": 452,
+  "lang": "python",
+  "message": "[single-call-site-delegation-python] method `_test_database_oracle_managed_files` does nothing but delegate to another call and has exactly one call site in the repo \u2014 consider inlining it at that call site (Fowler, Inline Function)",
+  "permalink": "https://github.com/django/django/blob/f4fa8276dde1587cdc79d5eb6c97ab3122f680b7/django/db/backends/oracle/creation.py#L452"
+ },
+ {
+  "repo": "django/django",
+  "commit": "f4fa8276dde1587cdc79d5eb6c97ab3122f680b7",
+  "check": "single-call-site-delegation-python",
+  "file": "django/test/runner.py",
+  "line": 210,
+  "lang": "python",
+  "message": "[single-call-site-delegation-python] method `_print_unpicklable_subtest` does nothing but delegate to another call and has exactly one call site in the repo \u2014 consider inlining it at that call site (Fowler, Inline Function)",
+  "permalink": "https://github.com/django/django/blob/f4fa8276dde1587cdc79d5eb6c97ab3122f680b7/django/test/runner.py#L210"
+ },
+ {
+  "repo": "django/django",
+  "commit": "f4fa8276dde1587cdc79d5eb6c97ab3122f680b7",
+  "check": "single-call-site-delegation-python",
+  "file": "django/db/backends/oracle/creation.py",
+  "line": 449,
+  "lang": "python",
+  "message": "[single-call-site-delegation-python] method `_test_database_tblspace_tmp_extsize` does nothing but delegate to another call and has exactly one call site in the repo \u2014 consider inlining it at that call site (Fowler, Inline Function)",
+  "permalink": "https://github.com/django/django/blob/f4fa8276dde1587cdc79d5eb6c97ab3122f680b7/django/db/backends/oracle/creation.py#L449"
+ },
+ {
+  "repo": "django/django",
+  "commit": "f4fa8276dde1587cdc79d5eb6c97ab3122f680b7",
+  "check": "single-call-site-delegation-python",
+  "file": "django/db/backends/base/schema.py",
+  "line": 1687,
+  "lang": "python",
+  "message": "[single-call-site-delegation-python] method `_rename_index_sql` does nothing but delegate to another call and has exactly one call site in the repo \u2014 consider inlining it at that call site (Fowler, Inline Function)",
+  "permalink": "https://github.com/django/django/blob/f4fa8276dde1587cdc79d5eb6c97ab3122f680b7/django/db/backends/base/schema.py#L1687"
+ },
+ {
+  "repo": "django/django",
+  "commit": "f4fa8276dde1587cdc79d5eb6c97ab3122f680b7",
+  "check": "single-call-site-delegation-python",
+  "file": "django/db/backends/oracle/creation.py",
+  "line": 397,
+  "lang": "python",
+  "message": "[single-call-site-delegation-python] method `_test_database_name` does nothing but delegate to another call and has exactly one call site in the repo \u2014 consider inlining it at that call site (Fowler, Inline Function)",
+  "permalink": "https://github.com/django/django/blob/f4fa8276dde1587cdc79d5eb6c97ab3122f680b7/django/db/backends/oracle/creation.py#L397"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "collapse-hierarchy",
+  "file": "spring-context/src/main/java/org/springframework/ui/ExtendedModelMap.java",
+  "line": 24,
+  "lang": "java",
+  "message": "[collapse-hierarchy] org/springframework/ui::ExtendedModelMap extends org/springframework/ui::ModelMap but only 1/6 (17%) of its methods are unique \u2014 consider collapsing the hierarchy (Fowler, Collapse Hierarchy)",
+  "permalink": "https://github.com/spring-projects/spring-framework/blob/afe05864294a9a6f85adf9c18fa7867fb1955163/spring-context/src/main/java/org/springframework/ui/ExtendedModelMap.java#L24"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "collapse-hierarchy",
+  "file": "spring-core/src/main/java/org/springframework/core/io/AbstractFileResolvingResource.java",
+  "line": 35,
+  "lang": "java",
+  "message": "[collapse-hierarchy] org/springframework/core/io::AbstractFileResolvingResource extends org/springframework/core/io::AbstractResource but only 0/7 (0%) of its methods are unique \u2014 consider collapsing the hierarchy (Fowler, Collapse Hierarchy)",
+  "permalink": "https://github.com/spring-projects/spring-framework/blob/afe05864294a9a6f85adf9c18fa7867fb1955163/spring-core/src/main/java/org/springframework/core/io/AbstractFileResolvingResource.java#L35"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "collapse-hierarchy",
+  "file": "spring-jdbc/src/main/java/org/springframework/jdbc/core/metadata/OracleCallMetaDataProvider.java",
+  "line": 25,
+  "lang": "java",
+  "message": "[collapse-hierarchy] org/springframework/jdbc/core/metadata::OracleCallMetaDataProvider extends org/springframework/jdbc/core/metadata::GenericCallMetaDataProvider but only 1/7 (14%) of its methods are unique \u2014 consider collapsing the hierarchy (Fowler, Collapse Hierarchy)",
+  "permalink": "https://github.com/spring-projects/spring-framework/blob/afe05864294a9a6f85adf9c18fa7867fb1955163/spring-jdbc/src/main/java/org/springframework/jdbc/core/metadata/OracleCallMetaDataProvider.java#L25"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "collapse-hierarchy",
+  "file": "spring-web/src/main/java/org/springframework/http/converter/AbstractGenericHttpMessageConverter.java",
+  "line": 28,
+  "lang": "java",
+  "message": "[collapse-hierarchy] org/springframework/http/converter::AbstractGenericHttpMessageConverter extends org/springframework/http/converter::AbstractHttpMessageConverter but only 0/7 (0%) of its methods are unique \u2014 consider collapsing the hierarchy (Fowler, Collapse Hierarchy)",
+  "permalink": "https://github.com/spring-projects/spring-framework/blob/afe05864294a9a6f85adf9c18fa7867fb1955163/spring-web/src/main/java/org/springframework/http/converter/AbstractGenericHttpMessageConverter.java#L28"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "collapse-hierarchy",
+  "file": "spring-webflux/src/main/java/org/springframework/web/reactive/function/client/support/NotFoundWebClientAdapterDecorator.java",
+  "line": 29,
+  "lang": "java",
+  "message": "[collapse-hierarchy] org/springframework/web/reactive/function/client/support::NotFoundWebClientAdapterDecorator extends org/springframework/web/service/invoker::ReactorHttpExchangeAdapterDecorator but only 1/9 (11%) of its methods are unique \u2014 consider collapsing the hierarchy (Fowler, Collapse Hierarchy)",
+  "permalink": "https://github.com/spring-projects/spring-framework/blob/afe05864294a9a6f85adf9c18fa7867fb1955163/spring-webflux/src/main/java/org/springframework/web/reactive/function/client/support/NotFoundWebClientAdapterDecorator.java#L29"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "collapse-hierarchy",
+  "file": "spring-core/src/main/java/org/springframework/cglib/transform/MethodVisitorTee.java",
+  "line": 26,
+  "lang": "java",
+  "message": "[collapse-hierarchy] org/springframework/cglib/transform::MethodVisitorTee extends org/springframework/asm::MethodVisitor but only 1/32 (3%) of its methods are unique \u2014 consider collapsing the hierarchy (Fowler, Collapse Hierarchy)",
+  "permalink": "https://github.com/spring-projects/spring-framework/blob/afe05864294a9a6f85adf9c18fa7867fb1955163/spring-core/src/main/java/org/springframework/cglib/transform/MethodVisitorTee.java#L26"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "collapse-hierarchy",
+  "file": "spring-jdbc/src/main/java/org/springframework/jdbc/core/metadata/PostgresCallMetaDataProvider.java",
+  "line": 26,
+  "lang": "java",
+  "message": "[collapse-hierarchy] org/springframework/jdbc/core/metadata::PostgresCallMetaDataProvider extends org/springframework/jdbc/core/metadata::GenericCallMetaDataProvider but only 1/7 (14%) of its methods are unique \u2014 consider collapsing the hierarchy (Fowler, Collapse Hierarchy)",
+  "permalink": "https://github.com/spring-projects/spring-framework/blob/afe05864294a9a6f85adf9c18fa7867fb1955163/spring-jdbc/src/main/java/org/springframework/jdbc/core/metadata/PostgresCallMetaDataProvider.java#L26"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "collapse-hierarchy",
+  "file": "spring-web/src/main/java/org/springframework/http/converter/AbstractSmartHttpMessageConverter.java",
+  "line": 28,
+  "lang": "java",
+  "message": "[collapse-hierarchy] org/springframework/http/converter::AbstractSmartHttpMessageConverter extends org/springframework/http/converter::AbstractHttpMessageConverter but only 0/7 (0%) of its methods are unique \u2014 consider collapsing the hierarchy (Fowler, Collapse Hierarchy)",
+  "permalink": "https://github.com/spring-projects/spring-framework/blob/afe05864294a9a6f85adf9c18fa7867fb1955163/spring-web/src/main/java/org/springframework/http/converter/AbstractSmartHttpMessageConverter.java#L28"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "collapse-hierarchy",
+  "file": "spring-core/src/main/java/org/springframework/cglib/transform/ClassVisitorTee.java",
+  "line": 26,
+  "lang": "java",
+  "message": "[collapse-hierarchy] org/springframework/cglib/transform::ClassVisitorTee extends org/springframework/asm::ClassVisitor but only 1/11 (9%) of its methods are unique \u2014 consider collapsing the hierarchy (Fowler, Collapse Hierarchy)",
+  "permalink": "https://github.com/spring-projects/spring-framework/blob/afe05864294a9a6f85adf9c18fa7867fb1955163/spring-core/src/main/java/org/springframework/cglib/transform/ClassVisitorTee.java#L26"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "collapse-hierarchy",
+  "file": "spring-core/src/main/java/org/springframework/core/annotation/AnnotationAwareOrderComparator.java",
+  "line": 37,
+  "lang": "java",
+  "message": "[collapse-hierarchy] org/springframework/core/annotation::AnnotationAwareOrderComparator extends org/springframework/core::OrderComparator but only 0/4 (0%) of its methods are unique \u2014 consider collapsing the hierarchy (Fowler, Collapse Hierarchy)",
+  "permalink": "https://github.com/spring-projects/spring-framework/blob/afe05864294a9a6f85adf9c18fa7867fb1955163/spring-core/src/main/java/org/springframework/core/annotation/AnnotationAwareOrderComparator.java#L37"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "extract-superclass",
+  "file": "spring-aop/src/main/java/org/springframework/aop/support/annotation/AnnotationClassFilter.java",
+  "line": 23,
+  "lang": "java",
+  "message": "[extract-superclass] org/springframework/aop/support/annotation::AnnotationClassFilter and org/springframework/aop/support/annotation::AnnotationMethodMatcher share 100% of their accessed fields (annotationType, checkInherited) with no hierarchy relationship \u2014 consider extracting a common superclass (Fowler, Extract Superclass)",
+  "permalink": "https://github.com/spring-projects/spring-framework/blob/afe05864294a9a6f85adf9c18fa7867fb1955163/spring-aop/src/main/java/org/springframework/aop/support/annotation/AnnotationClassFilter.java#L23"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "extract-superclass",
+  "file": "spring-beans/src/main/java/org/springframework/beans/factory/BeanCreationException.java",
+  "line": 24,
+  "lang": "java",
+  "message": "[extract-superclass] org/springframework/beans/factory::BeanCreationException and org/springframework/beans/factory::BeanDefinitionStoreException share 67% of their accessed fields (beanName, resourceDescription) with no hierarchy relationship \u2014 consider extracting a common superclass (Fowler, Extract Superclass)",
+  "permalink": "https://github.com/spring-projects/spring-framework/blob/afe05864294a9a6f85adf9c18fa7867fb1955163/spring-beans/src/main/java/org/springframework/beans/factory/BeanCreationException.java#L24"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "extract-superclass",
+  "file": "spring-context-support/src/main/java/org/springframework/scheduling/quartz/CronTriggerFactoryBean.java",
+  "line": 48,
+  "lang": "java",
+  "message": "[extract-superclass] org/springframework/scheduling/quartz::CronTriggerFactoryBean and org/springframework/scheduling/quartz::SimpleTriggerFactoryBean share 59% of their accessed fields (beanName, description, group, jobDataMap, jobDetail, misfireInstruction, name, priority, startDelay, startTime) with no hierarchy relationship \u2014 consider extracting a common superclass (Fowler, Extract Superclass)",
+  "permalink": "https://github.com/spring-projects/spring-framework/blob/afe05864294a9a6f85adf9c18fa7867fb1955163/spring-context-support/src/main/java/org/springframework/scheduling/quartz/CronTriggerFactoryBean.java#L48"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "extract-superclass",
+  "file": "spring-context/src/testFixtures/java/org/springframework/context/testfixture/context/annotation/LazyAutowiredMethodComponent.java",
+  "line": 13,
+  "lang": "java",
+  "message": "[extract-superclass] org/springframework/context/testfixture/context/annotation::LazyAutowiredMethodComponent and org/springframework/context/testfixture/context/annotation::LazyResourceMethodComponent share 100% of their accessed fields (environment, resourceLoader) with no hierarchy relationship \u2014 consider extracting a common superclass (Fowler, Extract Superclass)",
+  "permalink": "https://github.com/spring-projects/spring-framework/blob/afe05864294a9a6f85adf9c18fa7867fb1955163/spring-context/src/testFixtures/java/org/springframework/context/testfixture/context/annotation/LazyAutowiredMethodComponent.java#L13"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "extract-superclass",
+  "file": "spring-core/src/main/java/org/springframework/core/type/StandardAnnotationMetadata.java",
+  "line": 37,
+  "lang": "java",
+  "message": "[extract-superclass] org/springframework/core/type::StandardAnnotationMetadata and org/springframework/core/type::StandardMethodMetadata share 50% of their accessed fields (mergedAnnotations, nestedAnnotationsAsMap) with no hierarchy relationship \u2014 consider extracting a common superclass (Fowler, Extract Superclass)",
+  "permalink": "https://github.com/spring-projects/spring-framework/blob/afe05864294a9a6f85adf9c18fa7867fb1955163/spring-core/src/main/java/org/springframework/core/type/StandardAnnotationMetadata.java#L37"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "extract-superclass",
+  "file": "spring-expression/src/main/java/org/springframework/expression/spel/SpelEvaluationException.java",
+  "line": 24,
+  "lang": "java",
+  "message": "[extract-superclass] org/springframework/expression/spel::SpelEvaluationException and org/springframework/expression/spel::SpelParseException share 100% of their accessed fields (inserts, message) with no hierarchy relationship \u2014 consider extracting a common superclass (Fowler, Extract Superclass)",
+  "permalink": "https://github.com/spring-projects/spring-framework/blob/afe05864294a9a6f85adf9c18fa7867fb1955163/spring-expression/src/main/java/org/springframework/expression/spel/SpelEvaluationException.java#L24"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "extract-superclass",
+  "file": "spring-jdbc/src/main/java/org/springframework/jdbc/core/metadata/CallParameterMetaData.java",
+  "line": 20,
+  "lang": "java",
+  "message": "[extract-superclass] org/springframework/jdbc/core/metadata::CallParameterMetaData and org/springframework/jdbc/core/metadata::TableParameterMetaData share 50% of their accessed fields (nullable, parameterName, sqlType) with no hierarchy relationship \u2014 consider extracting a common superclass (Fowler, Extract Superclass)",
+  "permalink": "https://github.com/spring-projects/spring-framework/blob/afe05864294a9a6f85adf9c18fa7867fb1955163/spring-jdbc/src/main/java/org/springframework/jdbc/core/metadata/CallParameterMetaData.java#L20"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "extract-superclass",
+  "file": "spring-jms/src/main/java/org/springframework/jms/support/converter/JacksonJsonMessageConverter.java",
+  "line": 46,
+  "lang": "java",
+  "message": "[extract-superclass] org/springframework/jms/support/converter::JacksonJsonMessageConverter and org/springframework/jms/support/converter::MappingJackson2MessageConverter share 80% of their accessed fields (beanClassLoader, classIdMappings, encoding, encodingPropertyName, idClassMappings, targetType, trustedPackages, typeIdPropertyName) with no hierarchy relationship \u2014 consider extracting a common superclass (Fowler, Extract Superclass)",
+  "permalink": "https://github.com/spring-projects/spring-framework/blob/afe05864294a9a6f85adf9c18fa7867fb1955163/spring-jms/src/main/java/org/springframework/jms/support/converter/JacksonJsonMessageConverter.java#L46"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "extract-superclass",
+  "file": "spring-messaging/src/main/java/org/springframework/messaging/simp/annotation/support/SendToMethodReturnValueHandler.java",
+  "line": 54,
+  "lang": "java",
+  "message": "[extract-superclass] org/springframework/messaging/simp/annotation/support::SendToMethodReturnValueHandler and org/springframework/messaging/simp/annotation/support::SubscriptionMethodReturnValueHandler share 50% of their accessed fields (headerFilter, headerInitializer, messagingTemplate) with no hierarchy relationship \u2014 consider extracting a common superclass (Fowler, Extract Superclass)",
+  "permalink": "https://github.com/spring-projects/spring-framework/blob/afe05864294a9a6f85adf9c18fa7867fb1955163/spring-messaging/src/main/java/org/springframework/messaging/simp/annotation/support/SendToMethodReturnValueHandler.java#L54"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "extract-superclass",
+  "file": "spring-orm/src/main/java/org/springframework/orm/jpa/EntityManagerFactoryAccessor.java",
+  "line": 33,
+  "lang": "java",
+  "message": "[extract-superclass] org/springframework/orm/jpa::EntityManagerFactoryAccessor and org/springframework/orm/jpa::JpaTransactionManager share 50% of their accessed fields (entityManagerFactory, jpaPropertyMap, persistenceUnitName) with no hierarchy relationship \u2014 consider extracting a common superclass (Fowler, Extract Superclass)",
+  "permalink": "https://github.com/spring-projects/spring-framework/blob/afe05864294a9a6f85adf9c18fa7867fb1955163/spring-orm/src/main/java/org/springframework/orm/jpa/EntityManagerFactoryAccessor.java#L33"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "feature-envy",
+  "file": "spring-beans/src/main/java/org/springframework/beans/factory/support/ConstructorResolver.java",
+  "line": 123,
+  "lang": "java",
+  "message": "[feature-envy:move-field] org/springframework/beans/factory/support::ConstructorResolver.autowireConstructor (spring-beans/src/main/java/org/springframework/beans/factory/support/ConstructorResolver.java:123): 6 foreign field accesses (5 to org/springframework/beans/factory/support::RootBeanDefinition) vs 5 own (ratio 0.55, threshold 0.33); dominant target: org/springframework/beans/factory/support::RootBeanDefinition \u2014 consider Move Field",
+  "permalink": "https://github.com/spring-projects/spring-framework/blob/afe05864294a9a6f85adf9c18fa7867fb1955163/spring-beans/src/main/java/org/springframework/beans/factory/support/ConstructorResolver.java#L123"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "feature-envy",
+  "file": "spring-core/src/main/java/org/springframework/asm/SymbolTable.java",
+  "line": 789,
+  "lang": "java",
+  "message": "[feature-envy:move-field] org/springframework/asm::SymbolTable.addConstantUtf8 (spring-core/src/main/java/org/springframework/asm/SymbolTable.java:789): 5 foreign field accesses (5 to org/springframework/asm::Entry) vs 2 own (ratio 0.71, threshold 0.33); dominant target: org/springframework/asm::Entry \u2014 consider Move Field",
+  "permalink": "https://github.com/spring-projects/spring-framework/blob/afe05864294a9a6f85adf9c18fa7867fb1955163/spring-core/src/main/java/org/springframework/asm/SymbolTable.java#L789"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "feature-envy",
+  "file": "spring-web/src/main/java/org/springframework/web/util/pattern/RegexPathElement.java",
+  "line": 117,
+  "lang": "java",
+  "message": "[feature-envy:move-field] org/springframework/web/util/pattern::RegexPathElement.matches (spring-web/src/main/java/org/springframework/web/util/pattern/RegexPathElement.java:117): 5 foreign field accesses (5 to org/springframework/web/util/pattern::MatchingContext) vs 7 own (ratio 0.42, threshold 0.33); dominant target: org/springframework/web/util/pattern::MatchingContext \u2014 consider Move Field",
+  "permalink": "https://github.com/spring-projects/spring-framework/blob/afe05864294a9a6f85adf9c18fa7867fb1955163/spring-web/src/main/java/org/springframework/web/util/pattern/RegexPathElement.java#L117"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "feature-envy",
+  "file": "spring-beans/src/main/java/org/springframework/beans/factory/support/ConstructorResolver.java",
+  "line": 1367,
+  "lang": "java",
+  "message": "[feature-envy:move-field] org/springframework/beans/factory/support::ArgumentsHolder.storeCache (spring-beans/src/main/java/org/springframework/beans/factory/support/ConstructorResolver.java:1367): 5 foreign field accesses (5 to org/springframework/beans/factory/support::RootBeanDefinition) vs 3 own (ratio 0.62, threshold 0.33); dominant target: org/springframework/beans/factory/support::RootBeanDefinition \u2014 consider Move Field",
+  "permalink": "https://github.com/spring-projects/spring-framework/blob/afe05864294a9a6f85adf9c18fa7867fb1955163/spring-beans/src/main/java/org/springframework/beans/factory/support/ConstructorResolver.java#L1367"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "feature-envy",
+  "file": "spring-core/src/main/java/org/springframework/asm/SymbolTable.java",
+  "line": 1084,
+  "lang": "java",
+  "message": "[feature-envy:move-field] org/springframework/asm::SymbolTable.addBootstrapMethod (spring-core/src/main/java/org/springframework/asm/SymbolTable.java:1084): 5 foreign field accesses (4 to org/springframework/asm::Entry) vs 5 own (ratio 0.50, threshold 0.33); dominant target: org/springframework/asm::Entry \u2014 consider Move Field",
+  "permalink": "https://github.com/spring-projects/spring-framework/blob/afe05864294a9a6f85adf9c18fa7867fb1955163/spring-core/src/main/java/org/springframework/asm/SymbolTable.java#L1084"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "feature-envy",
+  "file": "spring-web/src/main/java/org/springframework/web/service/invoker/AbstractNamedValueArgumentResolver.java",
+  "line": 67,
+  "lang": "java",
+  "message": "[feature-envy:move-field] org/springframework/web/service/invoker::AbstractNamedValueArgumentResolver.resolve (spring-web/src/main/java/org/springframework/web/service/invoker/AbstractNamedValueArgumentResolver.java:67): 5 foreign field accesses (5 to org/springframework/web/service/invoker::NamedValueInfo) vs 0 own (ratio 1.00, threshold 0.33); dominant target: org/springframework/web/service/invoker::NamedValueInfo \u2014 consider Move Field",
+  "permalink": "https://github.com/spring-projects/spring-framework/blob/afe05864294a9a6f85adf9c18fa7867fb1955163/spring-web/src/main/java/org/springframework/web/service/invoker/AbstractNamedValueArgumentResolver.java#L67"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "feature-envy",
+  "file": "spring-beans/src/main/java/org/springframework/beans/factory/support/ConstructorResolver.java",
+  "line": 385,
+  "lang": "java",
+  "message": "[feature-envy:move-field] org/springframework/beans/factory/support::ConstructorResolver.instantiateUsingFactoryMethod (spring-beans/src/main/java/org/springframework/beans/factory/support/ConstructorResolver.java:385): 8 foreign field accesses (7 to org/springframework/beans/factory/support::RootBeanDefinition) vs 8 own (ratio 0.50, threshold 0.33); dominant target: org/springframework/beans/factory/support::RootBeanDefinition \u2014 consider Move Field",
+  "permalink": "https://github.com/spring-projects/spring-framework/blob/afe05864294a9a6f85adf9c18fa7867fb1955163/spring-beans/src/main/java/org/springframework/beans/factory/support/ConstructorResolver.java#L385"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "feature-envy",
+  "file": "spring-core/src/main/java/org/springframework/asm/SymbolTable.java",
+  "line": 753,
+  "lang": "java",
+  "message": "[feature-envy:move-field] org/springframework/asm::SymbolTable.addConstantNameAndType (spring-core/src/main/java/org/springframework/asm/SymbolTable.java:753): 6 foreign field accesses (6 to org/springframework/asm::Entry) vs 2 own (ratio 0.75, threshold 0.33); dominant target: org/springframework/asm::Entry \u2014 consider Move Field",
+  "permalink": "https://github.com/spring-projects/spring-framework/blob/afe05864294a9a6f85adf9c18fa7867fb1955163/spring-core/src/main/java/org/springframework/asm/SymbolTable.java#L753"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "feature-envy",
+  "file": "spring-core/src/main/java/org/springframework/asm/MethodWriter.java",
+  "line": 1662,
+  "lang": "java",
+  "message": "[feature-envy:move-field] org/springframework/asm::MethodWriter.computeMaxStackAndLocal (spring-core/src/main/java/org/springframework/asm/MethodWriter.java:1662): 14 foreign field accesses (7 to org/springframework/asm::Label) vs 8 own (ratio 0.64, threshold 0.33); dominant target: org/springframework/asm::Label \u2014 consider Move Field",
+  "permalink": "https://github.com/spring-projects/spring-framework/blob/afe05864294a9a6f85adf9c18fa7867fb1955163/spring-core/src/main/java/org/springframework/asm/MethodWriter.java#L1662"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "feature-envy",
+  "file": "spring-core/src/main/java/org/springframework/asm/MethodWriter.java",
+  "line": 1560,
+  "lang": "java",
+  "message": "[feature-envy:move-field] org/springframework/asm::MethodWriter.computeAllFrames (spring-core/src/main/java/org/springframework/asm/MethodWriter.java:1560): 15 foreign field accesses (7 to org/springframework/asm::Label) vs 18 own (ratio 0.45, threshold 0.33); dominant target: org/springframework/asm::Label \u2014 consider Move Field",
+  "permalink": "https://github.com/spring-projects/spring-framework/blob/afe05864294a9a6f85adf9c18fa7867fb1955163/spring-core/src/main/java/org/springframework/asm/MethodWriter.java#L1560"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "god-class",
+  "file": "spring-beans/src/main/java/org/springframework/beans/factory/support/ConstructorResolver.java",
+  "line": 105,
+  "lang": "java",
+  "message": "[god-class] org/springframework/beans/factory/support::ConstructorResolver has WMC=261 (over 47), ATFD=11 (over 5), TCC=0.24 (under 0.33) across 32 methods \u2014 high complexity, heavy foreign- data access, and low internal cohesion together are a God Class signal; consider Extract Class or moving foreign-data logic closer to the data it uses",
+  "permalink": "https://github.com/spring-projects/spring-framework/blob/afe05864294a9a6f85adf9c18fa7867fb1955163/spring-beans/src/main/java/org/springframework/beans/factory/support/ConstructorResolver.java#L105"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "god-class",
+  "file": "spring-core/src/main/java/org/springframework/util/MimeTypeUtils.java",
+  "line": 483,
+  "lang": "java",
+  "message": "[god-class] org/springframework/util::ParserState has WMC=63 (over 47), ATFD=6 (over 5), TCC=0.00 (under 0.33) across 4 methods \u2014 high complexity, heavy foreign- data access, and low internal cohesion together are a God Class signal; consider Extract Class or moving foreign-data logic closer to the data it uses",
+  "permalink": "https://github.com/spring-projects/spring-framework/blob/afe05864294a9a6f85adf9c18fa7867fb1955163/spring-core/src/main/java/org/springframework/util/MimeTypeUtils.java#L483"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "god-class",
+  "file": "spring-tx/src/main/java/org/springframework/transaction/reactive/AbstractReactiveTransactionManager.java",
+  "line": 81,
+  "lang": "java",
+  "message": "[god-class] org/springframework/transaction/reactive::AbstractReactiveTransactionManager has WMC=60 (over 47), ATFD=6 (over 5), TCC=0.09 (under 0.33) across 35 methods \u2014 high complexity, heavy foreign- data access, and low internal cohesion together are a God Class signal; consider Extract Class or moving foreign-data logic closer to the data it uses",
+  "permalink": "https://github.com/spring-projects/spring-framework/blob/afe05864294a9a6f85adf9c18fa7867fb1955163/spring-tx/src/main/java/org/springframework/transaction/reactive/AbstractReactiveTransactionManager.java#L81"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "god-class",
+  "file": "spring-beans/src/main/java/org/springframework/beans/factory/support/AbstractAutowireCapableBeanFactory.java",
+  "line": 161,
+  "lang": "java",
+  "message": "[god-class] org/springframework/beans/factory/support::AbstractAutowireCapableBeanFactory has WMC=337 (over 47), ATFD=11 (over 5), TCC=0.01 (under 0.33) across 62 methods \u2014 high complexity, heavy foreign- data access, and low internal cohesion together are a God Class signal; consider Extract Class or moving foreign-data logic closer to the data it uses",
+  "permalink": "https://github.com/spring-projects/spring-framework/blob/afe05864294a9a6f85adf9c18fa7867fb1955163/spring-beans/src/main/java/org/springframework/beans/factory/support/AbstractAutowireCapableBeanFactory.java#L161"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "god-class",
+  "file": "spring-core/src/main/java/org/springframework/asm/ClassReader.java",
+  "line": 165,
+  "lang": "java",
+  "message": "[god-class] org/springframework/asm::ClassReader has WMC=910 (over 47), ATFD=22 (over 5), TCC=0.19 (under 0.33) across 46 methods \u2014 high complexity, heavy foreign- data access, and low internal cohesion together are a God Class signal; consider Extract Class or moving foreign-data logic closer to the data it uses",
+  "permalink": "https://github.com/spring-projects/spring-framework/blob/afe05864294a9a6f85adf9c18fa7867fb1955163/spring-core/src/main/java/org/springframework/asm/ClassReader.java#L165"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "god-class",
+  "file": "spring-tx/src/main/java/org/springframework/transaction/support/AbstractPlatformTransactionManager.java",
+  "line": 145,
+  "lang": "java",
+  "message": "[god-class] org/springframework/transaction/support::AbstractPlatformTransactionManager has WMC=152 (over 47), ATFD=6 (over 5), TCC=0.05 (under 0.33) across 54 methods \u2014 high complexity, heavy foreign- data access, and low internal cohesion together are a God Class signal; consider Extract Class or moving foreign-data logic closer to the data it uses",
+  "permalink": "https://github.com/spring-projects/spring-framework/blob/afe05864294a9a6f85adf9c18fa7867fb1955163/spring-tx/src/main/java/org/springframework/transaction/support/AbstractPlatformTransactionManager.java#L145"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "god-class",
+  "file": "spring-core/src/main/java/org/springframework/asm/SymbolTable.java",
+  "line": 145,
+  "lang": "java",
+  "message": "[god-class] org/springframework/asm::SymbolTable has WMC=193 (over 47), ATFD=15 (over 5), TCC=0.09 (under 0.33) across 47 methods \u2014 high complexity, heavy foreign- data access, and low internal cohesion together are a God Class signal; consider Extract Class or moving foreign-data logic closer to the data it uses",
+  "permalink": "https://github.com/spring-projects/spring-framework/blob/afe05864294a9a6f85adf9c18fa7867fb1955163/spring-core/src/main/java/org/springframework/asm/SymbolTable.java#L145"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "isp-fat-interface-java",
+  "file": "package:org/springframework/context/annotation",
+  "line": null,
+  "lang": "dir-level",
+  "message": "[isp-fat-interface-java] org/springframework/context/annotation::ConditionContext declares 5 methods; of 5 observed consumers, the heaviest used only 1 \u2014 likely means no consumer needs the whole interface, though a consumer reached other than through a directly-typed local is still invisible to this check (see the checker's own documented ceiling); worth a second look, not proof \u2014 consider splitting it by usage"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "isp-fat-interface-java",
+  "file": "package:org/springframework/web/util",
+  "line": null,
+  "lang": "dir-level",
+  "message": "[isp-fat-interface-java] org/springframework/web/util::PathComponent declares 6 methods; of 6 observed consumers, the heaviest used only 1 \u2014 likely means no consumer needs the whole interface, though a consumer reached other than through a directly-typed local is still invisible to this check (see the checker's own documented ceiling); worth a second look, not proof \u2014 consider splitting it by usage"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "isp-fat-interface-java",
+  "file": "package:org/springframework/web/reactive/socket",
+  "line": null,
+  "lang": "dir-level",
+  "message": "[isp-fat-interface-java] org/springframework/web/reactive/socket::WebSocketSession declares 13 methods; of 6 observed consumers, the heaviest used only 3 \u2014 likely means no consumer needs the whole interface, though a consumer reached other than through a directly-typed local is still invisible to this check (see the checker's own documented ceiling); worth a second look, not proof \u2014 consider splitting it by usage"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "isp-fat-interface-java",
+  "file": "package:org/springframework/web/servlet/function",
+  "line": null,
+  "lang": "dir-level",
+  "message": "[isp-fat-interface-java] org/springframework/web/servlet/function::BodyBuilder declares 5 methods; of 4 observed consumers, the heaviest used only 1 \u2014 likely means no consumer needs the whole interface, though a consumer reached other than through a directly-typed local is still invisible to this check (see the checker's own documented ceiling); worth a second look, not proof \u2014 consider splitting it by usage"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "isp-fat-interface-java",
+  "file": "package:org/springframework/web/servlet/function",
+  "line": null,
+  "lang": "dir-level",
+  "message": "[isp-fat-interface-java] org/springframework/web/servlet/function::ServerRequest declares 23 methods; of 19 observed consumers, the heaviest used only 10 \u2014 likely means no consumer needs the whole interface, though a consumer reached other than through a directly-typed local is still invisible to this check (see the checker's own documented ceiling); worth a second look, not proof \u2014 consider splitting it by usage"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "isp-fat-interface-java",
+  "file": "package:org/springframework/expression/spel",
+  "line": null,
+  "lang": "dir-level",
+  "message": "[isp-fat-interface-java] org/springframework/expression/spel::SpelNode declares 12 methods; of 3 observed consumers, the heaviest used only 4 \u2014 likely means no consumer needs the whole interface, though a consumer reached other than through a directly-typed local is still invisible to this check (see the checker's own documented ceiling); worth a second look, not proof \u2014 consider splitting it by usage"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "isp-fat-interface-java",
+  "file": "package:org/springframework/http",
+  "line": null,
+  "lang": "dir-level",
+  "message": "[isp-fat-interface-java] org/springframework/http::HttpStatusCode declares 8 methods; of 4 observed consumers, the heaviest used only 1 \u2014 likely means no consumer needs the whole interface, though a consumer reached other than through a directly-typed local is still invisible to this check (see the checker's own documented ceiling); worth a second look, not proof \u2014 consider splitting it by usage"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "isp-fat-interface-java",
+  "file": "package:org/springframework/cache",
+  "line": null,
+  "lang": "dir-level",
+  "message": "[isp-fat-interface-java] org/springframework/cache::Cache declares 10 methods; of 14 observed consumers, the heaviest used only 4 \u2014 likely means no consumer needs the whole interface, though a consumer reached other than through a directly-typed local is still invisible to this check (see the checker's own documented ceiling); worth a second look, not proof \u2014 consider splitting it by usage"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "isp-fat-interface-java",
+  "file": "package:org/springframework/beans/factory/config",
+  "line": null,
+  "lang": "dir-level",
+  "message": "[isp-fat-interface-java] org/springframework/beans/factory/config::ConfigurableListableBeanFactory declares 11 methods; of 5 observed consumers, the heaviest used only 5 \u2014 likely means no consumer needs the whole interface, though a consumer reached other than through a directly-typed local is still invisible to this check (see the checker's own documented ceiling); worth a second look, not proof \u2014 consider splitting it by usage"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "isp-fat-interface-java",
+  "file": "package:org/springframework/web/client",
+  "line": null,
+  "lang": "dir-level",
+  "message": "[isp-fat-interface-java] org/springframework/web/client::RestClient declares 9 methods; of 14 observed consumers, the heaviest used only 1 \u2014 likely means no consumer needs the whole interface, though a consumer reached other than through a directly-typed local is still invisible to this check (see the checker's own documented ceiling); worth a second look, not proof \u2014 consider splitting it by usage"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "package-size-java",
+  "file": "package:@NullMarked",
+  "line": null,
+  "lang": "dir-level",
+  "message": "[package-size-java] @NullMarked totals 3559 lines across its files (over 2000) \u2014 consider splitting it into sub-packages"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "package-size-java",
+  "file": "package:org/springframework/transaction/reactive",
+  "line": null,
+  "lang": "dir-level",
+  "message": "[package-size-java] org/springframework/transaction/reactive totals 3358 lines across its files (over 2000) \u2014 consider splitting it into sub-packages"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "package-size-java",
+  "file": "package:org/springframework/http/server",
+  "line": null,
+  "lang": "dir-level",
+  "message": "[package-size-java] org/springframework/http/server totals 3076 lines across its files (over 2000) \u2014 consider splitting it into sub-packages"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "package-size-java",
+  "file": "package:org/springframework/http/converter",
+  "line": null,
+  "lang": "dir-level",
+  "message": "[package-size-java] org/springframework/http/converter totals 5887 lines across its files (over 2000) \u2014 consider splitting it into sub-packages"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "package-size-java",
+  "file": "package:org/springframework/test/json",
+  "line": null,
+  "lang": "dir-level",
+  "message": "[package-size-java] org/springframework/test/json totals 3271 lines across its files (over 2000) \u2014 consider splitting it into sub-packages"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "package-size-java",
+  "file": "package:org/springframework/jdbc/support",
+  "line": null,
+  "lang": "dir-level",
+  "message": "[package-size-java] org/springframework/jdbc/support totals 4850 lines across its files (over 2000) \u2014 consider splitting it into sub-packages"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "package-size-java",
+  "file": "package:org/springframework/messaging/rsocket/service",
+  "line": null,
+  "lang": "dir-level",
+  "message": "[package-size-java] org/springframework/messaging/rsocket/service totals 2212 lines across its files (over 2000) \u2014 consider splitting it into sub-packages"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "package-size-java",
+  "file": "package:org/springframework/web/socket/config/annotation",
+  "line": null,
+  "lang": "dir-level",
+  "message": "[package-size-java] org/springframework/web/socket/config/annotation totals 3266 lines across its files (over 2000) \u2014 consider splitting it into sub-packages"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "package-size-java",
+  "file": "package:org/springframework/orm/jpa/persistenceunit",
+  "line": null,
+  "lang": "dir-level",
+  "message": "[package-size-java] org/springframework/orm/jpa/persistenceunit totals 3346 lines across its files (over 2000) \u2014 consider splitting it into sub-packages"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "package-size-java",
+  "file": "package:org/springframework/web/socket/sockjs/transport/session",
+  "line": null,
+  "lang": "dir-level",
+  "message": "[package-size-java] org/springframework/web/socket/sockjs/transport/session totals 2215 lines across its files (over 2000) \u2014 consider splitting it into sub-packages"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "package-size-kotlin",
+  "file": "package:org/springframework/web/reactive/function/server",
+  "line": null,
+  "lang": "dir-level",
+  "message": "[package-size-kotlin] org/springframework/web/reactive/function/server totals 3294 lines across its files (over 2000) \u2014 consider splitting it into sub-packages"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "pull-up-constructor-body",
+  "file": "spring-beans/src/main/java/org/springframework/beans/factory/support/CglibSubclassingInstantiationStrategy.java",
+  "line": 228,
+  "lang": "java",
+  "message": "[pull-up-constructor-body] 'constructor' has an identical body in sibling subtypes org/springframework/beans/factory/support::LookupOverrideMethodInterceptor, org/springframework/beans/factory/support::ReplaceOverrideMethodInterceptor of org/springframework/beans/factory/support::CglibIdentitySupport \u2014 consider pulling it up (Fowler, Pull Up Constructor Body)",
+  "permalink": "https://github.com/spring-projects/spring-framework/blob/afe05864294a9a6f85adf9c18fa7867fb1955163/spring-beans/src/main/java/org/springframework/beans/factory/support/CglibSubclassingInstantiationStrategy.java#L228"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "pull-up-constructor-body",
+  "file": "spring-context/src/main/java/org/springframework/context/support/GenericGroovyApplicationContext.java",
+  "line": 151,
+  "lang": "java",
+  "message": "[pull-up-constructor-body] 'constructor' has an identical body in sibling subtypes org/springframework/context/support::GenericGroovyApplicationContext, org/springframework/context/support::GenericXmlApplicationContext of org/springframework/context/support::GenericApplicationContext \u2014 consider pulling it up (Fowler, Pull Up Constructor Body)",
+  "permalink": "https://github.com/spring-projects/spring-framework/blob/afe05864294a9a6f85adf9c18fa7867fb1955163/spring-context/src/main/java/org/springframework/context/support/GenericGroovyApplicationContext.java#L151"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "pull-up-constructor-body",
+  "file": "spring-jdbc/src/main/java/org/springframework/jdbc/object/SqlQuery.java",
+  "line": 67,
+  "lang": "java",
+  "message": "[pull-up-constructor-body] 'constructor' has an identical body in sibling subtypes org/springframework/jdbc/object::SqlQuery, org/springframework/jdbc/object::SqlUpdate of org/springframework/jdbc/object::SqlOperation \u2014 consider pulling it up (Fowler, Pull Up Constructor Body)",
+  "permalink": "https://github.com/spring-projects/spring-framework/blob/afe05864294a9a6f85adf9c18fa7867fb1955163/spring-jdbc/src/main/java/org/springframework/jdbc/object/SqlQuery.java#L67"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "pull-up-constructor-body",
+  "file": "spring-webflux/src/main/java/org/springframework/web/reactive/function/server/RequestPredicates.java",
+  "line": 1031,
+  "lang": "java",
+  "message": "[pull-up-constructor-body] 'constructor' has an identical body in sibling subtypes org/springframework/web/reactive/function/server::AndRequestPredicate, org/springframework/web/reactive/function/server::OrRequestPredicate of org/springframework/web/reactive/function/server::RequestModifyingPredicate \u2014 consider pulling it up (Fowler, Pull Up Constructor Body)",
+  "permalink": "https://github.com/spring-projects/spring-framework/blob/afe05864294a9a6f85adf9c18fa7867fb1955163/spring-webflux/src/main/java/org/springframework/web/reactive/function/server/RequestPredicates.java#L1031"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "pull-up-constructor-body",
+  "file": "spring-webmvc/src/main/java/org/springframework/web/servlet/function/RequestPredicates.java",
+  "line": 1029,
+  "lang": "java",
+  "message": "[pull-up-constructor-body] 'constructor' has an identical body in sibling subtypes org/springframework/web/servlet/function::AndRequestPredicate, org/springframework/web/servlet/function::OrRequestPredicate of org/springframework/web/servlet/function::RequestModifyingPredicate \u2014 consider pulling it up (Fowler, Pull Up Constructor Body)",
+  "permalink": "https://github.com/spring-projects/spring-framework/blob/afe05864294a9a6f85adf9c18fa7867fb1955163/spring-webmvc/src/main/java/org/springframework/web/servlet/function/RequestPredicates.java#L1029"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "pull-up-constructor-body",
+  "file": "spring-context/src/main/java/org/springframework/context/support/GenericGroovyApplicationContext.java",
+  "line": 139,
+  "lang": "java",
+  "message": "[pull-up-constructor-body] 'constructor' has an identical body in sibling subtypes org/springframework/context/support::GenericGroovyApplicationContext, org/springframework/context/support::GenericXmlApplicationContext of org/springframework/context/support::GenericApplicationContext \u2014 consider pulling it up (Fowler, Pull Up Constructor Body)",
+  "permalink": "https://github.com/spring-projects/spring-framework/blob/afe05864294a9a6f85adf9c18fa7867fb1955163/spring-context/src/main/java/org/springframework/context/support/GenericGroovyApplicationContext.java#L139"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "pull-up-constructor-body",
+  "file": "spring-webmvc/src/main/java/org/springframework/web/servlet/view/freemarker/FreeMarkerViewResolver.java",
+  "line": 68,
+  "lang": "java",
+  "message": "[pull-up-constructor-body] 'constructor' has an identical body in sibling subtypes org/springframework/web/servlet/view/freemarker::FreeMarkerViewResolver, org/springframework/web/servlet/view/groovy::GroovyMarkupViewResolver of org/springframework/web/servlet/view::AbstractTemplateViewResolver \u2014 consider pulling it up (Fowler, Pull Up Constructor Body)",
+  "permalink": "https://github.com/spring-projects/spring-framework/blob/afe05864294a9a6f85adf9c18fa7867fb1955163/spring-webmvc/src/main/java/org/springframework/web/servlet/view/freemarker/FreeMarkerViewResolver.java#L68"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "pull-up-constructor-body",
+  "file": "spring-context/src/main/java/org/springframework/context/support/GenericGroovyApplicationContext.java",
+  "line": 129,
+  "lang": "java",
+  "message": "[pull-up-constructor-body] 'constructor' has an identical body in sibling subtypes org/springframework/context/support::GenericGroovyApplicationContext, org/springframework/context/support::GenericXmlApplicationContext of org/springframework/context/support::GenericApplicationContext \u2014 consider pulling it up (Fowler, Pull Up Constructor Body)",
+  "permalink": "https://github.com/spring-projects/spring-framework/blob/afe05864294a9a6f85adf9c18fa7867fb1955163/spring-context/src/main/java/org/springframework/context/support/GenericGroovyApplicationContext.java#L129"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "pull-up-constructor-body",
+  "file": "spring-context/src/main/java/org/springframework/validation/BeanPropertyBindingResult.java",
+  "line": 83,
+  "lang": "java",
+  "message": "[pull-up-constructor-body] 'constructor' has an identical body in sibling subtypes org/springframework/validation::BeanPropertyBindingResult, org/springframework/validation::DirectFieldBindingResult of org/springframework/validation::AbstractPropertyBindingResult \u2014 consider pulling it up (Fowler, Pull Up Constructor Body)",
+  "permalink": "https://github.com/spring-projects/spring-framework/blob/afe05864294a9a6f85adf9c18fa7867fb1955163/spring-context/src/main/java/org/springframework/validation/BeanPropertyBindingResult.java#L83"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "pull-up-constructor-body",
+  "file": "spring-context/src/main/java/org/springframework/context/support/ClassPathXmlApplicationContext.java",
+  "line": 126,
+  "lang": "java",
+  "message": "[pull-up-constructor-body] 'constructor' has an identical body in sibling subtypes org/springframework/context/support::ClassPathXmlApplicationContext, org/springframework/context/support::FileSystemXmlApplicationContext of org/springframework/context/support::AbstractXmlApplicationContext \u2014 consider pulling it up (Fowler, Pull Up Constructor Body)",
+  "permalink": "https://github.com/spring-projects/spring-framework/blob/afe05864294a9a6f85adf9c18fa7867fb1955163/spring-context/src/main/java/org/springframework/context/support/ClassPathXmlApplicationContext.java#L126"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "pull-up-field",
+  "file": "spring-aop/src/main/java/org/springframework/aop/framework/AbstractSingletonProxyFactoryBean.java",
+  "line": 31,
+  "lang": "java",
+  "message": "[pull-up-field] 1 field(s) declared in each of the sibling subtypes org/springframework/aop/framework::AbstractSingletonProxyFactoryBean, org/springframework/aop/framework::ProxyProcessorSupport of org/springframework/aop/framework::ProxyConfig: 'proxyClassLoader' (ClassLoader) \u2014 consider pulling them up (Fowler, Pull Up Field)",
+  "permalink": "https://github.com/spring-projects/spring-framework/blob/afe05864294a9a6f85adf9c18fa7867fb1955163/spring-aop/src/main/java/org/springframework/aop/framework/AbstractSingletonProxyFactoryBean.java#L31"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "pull-up-field",
+  "file": "spring-beans/src/main/java/org/springframework/beans/factory/aot/AutowiredMethodArgumentsResolver.java",
+  "line": 47,
+  "lang": "java",
+  "message": "[pull-up-field] 1 field(s) declared in each of the sibling subtypes org/springframework/beans/factory/aot::AutowiredMethodArgumentsResolver, org/springframework/beans/factory/aot::BeanInstanceSupplier of org/springframework/beans/factory/aot::AutowiredElementResolver: 'shortcutBeanNames' (String @Nullable []) \u2014 consider pulling them up (Fowler, Pull Up Field)",
+  "permalink": "https://github.com/spring-projects/spring-framework/blob/afe05864294a9a6f85adf9c18fa7867fb1955163/spring-beans/src/main/java/org/springframework/beans/factory/aot/AutowiredMethodArgumentsResolver.java#L47"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "pull-up-field",
+  "file": "spring-context-support/src/main/java/org/springframework/cache/jcache/interceptor/CachePutOperation.java",
+  "line": 28,
+  "lang": "java",
+  "message": "[pull-up-field] 1 field(s) declared in each of the sibling subtypes org/springframework/cache/jcache/interceptor::CachePutOperation, org/springframework/cache/jcache/interceptor::CacheRemoveOperation, org/springframework/cache/jcache/interceptor::CacheResultOperation of org/springframework/cache/jcache/interceptor::AbstractJCacheKeyOperation: 'exceptionTypeFilter' (ExceptionTypeFilter) \u2014 consider pulling them up (Fowler, Pull Up Field)",
+  "permalink": "https://github.com/spring-projects/spring-framework/blob/afe05864294a9a6f85adf9c18fa7867fb1955163/spring-context-support/src/main/java/org/springframework/cache/jcache/interceptor/CachePutOperation.java#L28"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "pull-up-field",
+  "file": "spring-context/src/main/java/org/springframework/cache/interceptor/CacheAspectSupport.java",
+  "line": 86,
+  "lang": "java",
+  "message": "[pull-up-field] 1 field(s) declared in each of the sibling subtypes org/springframework/cache/interceptor::CacheAspectSupport, org/springframework/cache/jcache/interceptor::AbstractCacheInterceptor, org/springframework/cache/jcache/interceptor::JCacheAspectSupport of org/springframework/cache/interceptor::AbstractCacheInvoker: 'logger' (Log) \u2014 consider pulling them up (Fowler, Pull Up Field)",
+  "permalink": "https://github.com/spring-projects/spring-framework/blob/afe05864294a9a6f85adf9c18fa7867fb1955163/spring-context/src/main/java/org/springframework/cache/interceptor/CacheAspectSupport.java#L86"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "pull-up-field",
+  "file": "spring-core/src/main/java/org/springframework/core/codec/AbstractDataBufferDecoder.java",
+  "line": 38,
+  "lang": "java",
+  "message": "[pull-up-field] 1 field(s) declared in each of the sibling subtypes org/springframework/core/codec::AbstractDataBufferDecoder, org/springframework/http/codec/xml::Jaxb2XmlDecoder, org/springframework/http/codec/xml::XmlEventDecoder of org/springframework/core/codec::AbstractDecoder: 'maxInMemorySize' (int) \u2014 consider pulling them up (Fowler, Pull Up Field)",
+  "permalink": "https://github.com/spring-projects/spring-framework/blob/afe05864294a9a6f85adf9c18fa7867fb1955163/spring-core/src/main/java/org/springframework/core/codec/AbstractDataBufferDecoder.java#L38"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "pull-up-field",
+  "file": "spring-expression/src/main/java/org/springframework/expression/spel/standard/InternalSpelExpressionParser.java",
+  "line": 82,
+  "lang": "java",
+  "message": "[pull-up-field] 1 field(s) declared in each of the sibling subtypes org/springframework/expression/spel/standard::InternalSpelExpressionParser, org/springframework/expression/spel/standard::SpelExpressionParser of org/springframework/expression/common::TemplateAwareExpressionParser: 'configuration' (SpelParserConfiguration) \u2014 consider pulling them up (Fowler, Pull Up Field)",
+  "permalink": "https://github.com/spring-projects/spring-framework/blob/afe05864294a9a6f85adf9c18fa7867fb1955163/spring-expression/src/main/java/org/springframework/expression/spel/standard/InternalSpelExpressionParser.java#L82"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "pull-up-field",
+  "file": "spring-messaging/src/main/java/org/springframework/messaging/handler/invocation/InvocableHandlerMethod.java",
+  "line": 188,
+  "lang": "java",
+  "message": "[pull-up-field] 2 field(s) declared in each of the sibling subtypes org/springframework/messaging/handler/invocation::AsyncResultMethodParameter, org/springframework/web/servlet/mvc/method/annotation::ConcurrentResultMethodParameter of org/springframework/core/annotation::AnnotatedMethodParameter: 'returnType' (ResolvableType), 'returnValue' (Object) \u2014 consider pulling them up (Fowler, Pull Up Field)",
+  "permalink": "https://github.com/spring-projects/spring-framework/blob/afe05864294a9a6f85adf9c18fa7867fb1955163/spring-messaging/src/main/java/org/springframework/messaging/handler/invocation/InvocableHandlerMethod.java#L188"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "pull-up-field",
+  "file": "spring-tx/src/main/java/org/springframework/transaction/support/DefaultTransactionStatus.java",
+  "line": 41,
+  "lang": "java",
+  "message": "[pull-up-field] 1 field(s) declared in each of the sibling subtypes org/springframework/transaction/support::DefaultTransactionStatus, org/springframework/transaction/support::SimpleTransactionStatus of org/springframework/transaction/support::AbstractTransactionStatus: 'newTransaction' (boolean) \u2014 consider pulling them up (Fowler, Pull Up Field)",
+  "permalink": "https://github.com/spring-projects/spring-framework/blob/afe05864294a9a6f85adf9c18fa7867fb1955163/spring-tx/src/main/java/org/springframework/transaction/support/DefaultTransactionStatus.java#L41"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "pull-up-field",
+  "file": "spring-web/src/main/java/org/springframework/http/codec/multipart/FileStorage.java",
+  "line": 59,
+  "lang": "java",
+  "message": "[pull-up-field] 1 field(s) declared in each of the sibling subtypes org/springframework/http/codec/multipart::PathFileStorage, org/springframework/http/codec/multipart::TempFileStorage of org/springframework/http/codec/multipart::FileStorage: 'directory' (Mono<Path>) \u2014 consider pulling them up (Fowler, Pull Up Field)",
+  "permalink": "https://github.com/spring-projects/spring-framework/blob/afe05864294a9a6f85adf9c18fa7867fb1955163/spring-web/src/main/java/org/springframework/http/codec/multipart/FileStorage.java#L59"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "pull-up-field",
+  "file": "spring-webflux/src/main/java/org/springframework/web/reactive/function/client/WebClientRequestException.java",
+  "line": 21,
+  "lang": "java",
+  "message": "[pull-up-field] 1 field(s) declared in each of the sibling subtypes org/springframework/web/reactive/function/client::WebClientRequestException, org/springframework/web/reactive/function/client::WebClientResponseException of org/springframework/web/reactive/function/client::WebClientException: 'headers' (HttpHeaders) \u2014 consider pulling them up (Fowler, Pull Up Field)",
+  "permalink": "https://github.com/spring-projects/spring-framework/blob/afe05864294a9a6f85adf9c18fa7867fb1955163/spring-webflux/src/main/java/org/springframework/web/reactive/function/client/WebClientRequestException.java#L21"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "pull-up-method",
+  "file": "spring-core/src/main/java/org/springframework/util/xml/StaxEventXMLReader.java",
+  "line": 232,
+  "lang": "java",
+  "message": "[pull-up-method] 'handleEndDocument' has an identical body in sibling subtypes org/springframework/util/xml::StaxEventXMLReader, org/springframework/util/xml::StaxStreamXMLReader of org/springframework/util/xml::AbstractStaxXMLReader \u2014 consider pulling it up (Fowler, Pull Up Method)",
+  "permalink": "https://github.com/spring-projects/spring-framework/blob/afe05864294a9a6f85adf9c18fa7867fb1955163/spring-core/src/main/java/org/springframework/util/xml/StaxEventXMLReader.java#L232"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "pull-up-method",
+  "file": "spring-expression/src/main/java/org/springframework/expression/spel/ast/FloatLiteral.java",
+  "line": 41,
+  "lang": "java",
+  "message": "[pull-up-method] 'generateCode' has an identical body in sibling subtypes org/springframework/expression/spel/ast::FloatLiteral, org/springframework/expression/spel/ast::LongLiteral, org/springframework/expression/spel/ast::RealLiteral, org/springframework/expression/spel/ast::StringLiteral of org/springframework/expression/spel/ast::Literal \u2014 consider pulling it up (Fowler, Pull Up Method)",
+  "permalink": "https://github.com/spring-projects/spring-framework/blob/afe05864294a9a6f85adf9c18fa7867fb1955163/spring-expression/src/main/java/org/springframework/expression/spel/ast/FloatLiteral.java#L41"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "pull-up-method",
+  "file": "spring-messaging/src/main/java/org/springframework/messaging/handler/invocation/InvocableHandlerMethod.java",
+  "line": 206,
+  "lang": "java",
+  "message": "[pull-up-method] 'getParameterType' has an identical body in sibling subtypes org/springframework/messaging/handler/invocation::AsyncResultMethodParameter, org/springframework/web/servlet/mvc/method/annotation::ConcurrentResultMethodParameter of org/springframework/core/annotation::AnnotatedMethodParameter \u2014 consider pulling it up (Fowler, Pull Up Method)",
+  "permalink": "https://github.com/spring-projects/spring-framework/blob/afe05864294a9a6f85adf9c18fa7867fb1955163/spring-messaging/src/main/java/org/springframework/messaging/handler/invocation/InvocableHandlerMethod.java#L206"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "pull-up-method",
+  "file": "spring-web/src/main/java/org/springframework/http/converter/DefaultHttpMessageConverters.java",
+  "line": 466,
+  "lang": "java",
+  "message": "[pull-up-method] 'configureMessageConvertersList' has an identical body in sibling subtypes org/springframework/http/converter::DefaultClientBuilder, org/springframework/http/converter::DefaultServerBuilder of org/springframework/http/converter::DefaultBuilder \u2014 consider pulling it up (Fowler, Pull Up Method)",
+  "permalink": "https://github.com/spring-projects/spring-framework/blob/afe05864294a9a6f85adf9c18fa7867fb1955163/spring-web/src/main/java/org/springframework/http/converter/DefaultHttpMessageConverters.java#L466"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "pull-up-method",
+  "file": "spring-webmvc/src/main/java/org/springframework/web/servlet/i18n/CookieLocaleResolver.java",
+  "line": 230,
+  "lang": "java",
+  "message": "[pull-up-method] 'setDefaultLocaleFunction' has an identical body in sibling subtypes org/springframework/web/servlet/i18n::CookieLocaleResolver, org/springframework/web/servlet/i18n::SessionLocaleResolver of org/springframework/web/servlet/i18n::AbstractLocaleContextResolver \u2014 consider pulling it up (Fowler, Pull Up Method)",
+  "permalink": "https://github.com/spring-projects/spring-framework/blob/afe05864294a9a6f85adf9c18fa7867fb1955163/spring-webmvc/src/main/java/org/springframework/web/servlet/i18n/CookieLocaleResolver.java#L230"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "pull-up-method",
+  "file": "spring-websocket/src/main/java/org/springframework/web/socket/client/standard/AnnotatedEndpointConnectionManager.java",
+  "line": 76,
+  "lang": "java",
+  "message": "[pull-up-method] 'setTaskExecutor' has an identical body in sibling subtypes org/springframework/web/socket/client/standard::AnnotatedEndpointConnectionManager, org/springframework/web/socket/client/standard::EndpointConnectionManager of org/springframework/web/socket/client::ConnectionManagerSupport \u2014 consider pulling it up (Fowler, Pull Up Method)",
+  "permalink": "https://github.com/spring-projects/spring-framework/blob/afe05864294a9a6f85adf9c18fa7867fb1955163/spring-websocket/src/main/java/org/springframework/web/socket/client/standard/AnnotatedEndpointConnectionManager.java#L76"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "pull-up-method",
+  "file": "spring-web/src/main/java/org/springframework/http/converter/DefaultHttpMessageConverters.java",
+  "line": 412,
+  "lang": "java",
+  "message": "[pull-up-method] 'withKotlinSerializationJsonConverter' has an identical body in sibling subtypes org/springframework/http/converter::DefaultClientBuilder, org/springframework/http/converter::DefaultServerBuilder of org/springframework/http/converter::DefaultBuilder \u2014 consider pulling it up (Fowler, Pull Up Method)",
+  "permalink": "https://github.com/spring-projects/spring-framework/blob/afe05864294a9a6f85adf9c18fa7867fb1955163/spring-web/src/main/java/org/springframework/http/converter/DefaultHttpMessageConverters.java#L412"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "pull-up-method",
+  "file": "spring-webmvc/src/main/java/org/springframework/web/servlet/i18n/CookieLocaleResolver.java",
+  "line": 244,
+  "lang": "java",
+  "message": "[pull-up-method] 'setDefaultTimeZoneFunction' has an identical body in sibling subtypes org/springframework/web/servlet/i18n::CookieLocaleResolver, org/springframework/web/servlet/i18n::SessionLocaleResolver of org/springframework/web/servlet/i18n::AbstractLocaleContextResolver \u2014 consider pulling it up (Fowler, Pull Up Method)",
+  "permalink": "https://github.com/spring-projects/spring-framework/blob/afe05864294a9a6f85adf9c18fa7867fb1955163/spring-webmvc/src/main/java/org/springframework/web/servlet/i18n/CookieLocaleResolver.java#L244"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "pull-up-method",
+  "file": "spring-websocket/src/main/java/org/springframework/web/socket/client/standard/AnnotatedEndpointConnectionManager.java",
+  "line": 65,
+  "lang": "java",
+  "message": "[pull-up-method] 'setBeanFactory' has an identical body in sibling subtypes org/springframework/web/socket/client/standard::AnnotatedEndpointConnectionManager, org/springframework/web/socket/client/standard::EndpointConnectionManager of org/springframework/web/socket/client::ConnectionManagerSupport \u2014 consider pulling it up (Fowler, Pull Up Method)",
+  "permalink": "https://github.com/spring-projects/spring-framework/blob/afe05864294a9a6f85adf9c18fa7867fb1955163/spring-websocket/src/main/java/org/springframework/web/socket/client/standard/AnnotatedEndpointConnectionManager.java#L65"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "pull-up-method",
+  "file": "spring-web/src/main/java/org/springframework/http/converter/DefaultHttpMessageConverters.java",
+  "line": 460,
+  "lang": "java",
+  "message": "[pull-up-method] 'configureMessageConverters' has an identical body in sibling subtypes org/springframework/http/converter::DefaultClientBuilder, org/springframework/http/converter::DefaultServerBuilder of org/springframework/http/converter::DefaultBuilder \u2014 consider pulling it up (Fowler, Pull Up Method)",
+  "permalink": "https://github.com/spring-projects/spring-framework/blob/afe05864294a9a6f85adf9c18fa7867fb1955163/spring-web/src/main/java/org/springframework/http/converter/DefaultHttpMessageConverters.java#L460"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "push-down-field",
+  "file": "spring-core/src/jmh/java/org/springframework/core/convert/support/GenericConversionServiceBenchmark.java",
+  "line": 94,
+  "lang": "java",
+  "message": "[push-down-field] field 'collectionSize' of org/springframework/core/convert/support::BenchmarkState is only accessed from methods of org/springframework/core/convert/support::MapBenchmarkState (no access from other subtypes or outside the hierarchy) \u2014 consider moving it down (Fowler, Push Down Field)",
+  "permalink": "https://github.com/spring-projects/spring-framework/blob/afe05864294a9a6f85adf9c18fa7867fb1955163/spring-core/src/jmh/java/org/springframework/core/convert/support/GenericConversionServiceBenchmark.java#L94"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "push-down-field",
+  "file": "spring-web/src/main/java/org/springframework/http/converter/DefaultHttpMessageConverters.java",
+  "line": 66,
+  "lang": "java",
+  "message": "[push-down-field] field 'resourceRegionConverter' of org/springframework/http/converter::DefaultBuilder is only accessed from methods of org/springframework/http/converter::DefaultServerBuilder (no access from other subtypes or outside the hierarchy) \u2014 consider moving it down (Fowler, Push Down Field)",
+  "permalink": "https://github.com/spring-projects/spring-framework/blob/afe05864294a9a6f85adf9c18fa7867fb1955163/spring-web/src/main/java/org/springframework/http/converter/DefaultHttpMessageConverters.java#L66"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "push-down-method",
+  "file": "spring-aop/src/main/java/org/springframework/aop/framework/ProxyConfig.java",
+  "line": 134,
+  "lang": "java",
+  "message": "[push-down-method] org/springframework/aop/framework::ProxyConfig.isFrozen on org/springframework/aop/framework::ProxyConfig is only called from methods of org/springframework/aop/framework::ProxyProcessorSupport (and not from org/springframework/aop/framework::ProxyConfig, its other subtypes, or elsewhere) \u2014 consider moving it down (Fowler, Push Down Method)",
+  "permalink": "https://github.com/spring-projects/spring-framework/blob/afe05864294a9a6f85adf9c18fa7867fb1955163/spring-aop/src/main/java/org/springframework/aop/framework/ProxyConfig.java#L134"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "push-down-method",
+  "file": "spring-beans/src/main/java/org/springframework/beans/BeanMetadataAttributeAccessor.java",
+  "line": 30,
+  "lang": "java",
+  "message": "[push-down-method] org/springframework/beans::BeanMetadataAttributeAccessor.setSource on org/springframework/beans::BeanMetadataAttributeAccessor is only called from methods of org/springframework/beans::PropertyValue (and not from org/springframework/beans::BeanMetadataAttributeAccessor, its other subtypes, or elsewhere) \u2014 consider moving it down (Fowler, Push Down Method)",
+  "permalink": "https://github.com/spring-projects/spring-framework/blob/afe05864294a9a6f85adf9c18fa7867fb1955163/spring-beans/src/main/java/org/springframework/beans/BeanMetadataAttributeAccessor.java#L30"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "push-down-method",
+  "file": "spring-context-support/src/main/java/org/springframework/ui/freemarker/FreeMarkerConfigurationFactory.java",
+  "line": 153,
+  "lang": "java",
+  "message": "[push-down-method] org/springframework/ui/freemarker::FreeMarkerConfigurationFactory.setDefaultCharset on org/springframework/ui/freemarker::FreeMarkerConfigurationFactory is only called from methods of org/springframework/web/reactive/result/view/freemarker::FreeMarkerConfigurer (and not from org/springframework/ui/freemarker::FreeMarkerConfigurationFactory, its other subtypes, or elsewhere) \u2014 consider moving it down (Fowler, Push Down Method)",
+  "permalink": "https://github.com/spring-projects/spring-framework/blob/afe05864294a9a6f85adf9c18fa7867fb1955163/spring-context-support/src/main/java/org/springframework/ui/freemarker/FreeMarkerConfigurationFactory.java#L153"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "push-down-method",
+  "file": "spring-context/src/main/java/org/springframework/context/support/AbstractResourceBasedMessageSource.java",
+  "line": 144,
+  "lang": "java",
+  "message": "[push-down-method] org/springframework/context/support::AbstractResourceBasedMessageSource.setDefaultCharset on org/springframework/context/support::AbstractResourceBasedMessageSource is only called from methods of org/springframework/context/support::ResourceBundleMessageSource (and not from org/springframework/context/support::AbstractResourceBasedMessageSource, its other subtypes, or elsewhere) \u2014 consider moving it down (Fowler, Push Down Method)",
+  "permalink": "https://github.com/spring-projects/spring-framework/blob/afe05864294a9a6f85adf9c18fa7867fb1955163/spring-context/src/main/java/org/springframework/context/support/AbstractResourceBasedMessageSource.java#L144"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "push-down-method",
+  "file": "spring-core/src/main/java/org/springframework/core/env/AbstractEnvironment.java",
+  "line": 427,
+  "lang": "java",
+  "message": "[push-down-method] org/springframework/core/env::AbstractEnvironment.getSystemProperties on org/springframework/core/env::AbstractEnvironment is only called from methods of org/springframework/core/env::StandardEnvironment (and not from org/springframework/core/env::AbstractEnvironment, its other subtypes, or elsewhere) \u2014 consider moving it down (Fowler, Push Down Method)",
+  "permalink": "https://github.com/spring-projects/spring-framework/blob/afe05864294a9a6f85adf9c18fa7867fb1955163/spring-core/src/main/java/org/springframework/core/env/AbstractEnvironment.java#L427"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "push-down-method",
+  "file": "spring-jdbc/src/main/java/org/springframework/jdbc/core/namedparam/AbstractSqlParameterSource.java",
+  "line": 73,
+  "lang": "java",
+  "message": "[push-down-method] org/springframework/jdbc/core/namedparam::AbstractSqlParameterSource.registerTypeName on org/springframework/jdbc/core/namedparam::AbstractSqlParameterSource is only called from methods of org/springframework/jdbc/core/namedparam::MapSqlParameterSource (and not from org/springframework/jdbc/core/namedparam::AbstractSqlParameterSource, its other subtypes, or elsewhere) \u2014 consider moving it down (Fowler, Push Down Method)",
+  "permalink": "https://github.com/spring-projects/spring-framework/blob/afe05864294a9a6f85adf9c18fa7867fb1955163/spring-jdbc/src/main/java/org/springframework/jdbc/core/namedparam/AbstractSqlParameterSource.java#L73"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "push-down-method",
+  "file": "spring-jms/src/main/java/org/springframework/jms/listener/AbstractMessageListenerContainer.java",
+  "line": 233,
+  "lang": "java",
+  "message": "[push-down-method] org/springframework/jms/listener::AbstractMessageListenerContainer.getDestinationName on org/springframework/jms/listener::AbstractMessageListenerContainer is only called from methods of org/springframework/jms/listener::AbstractPollingMessageListenerContainer (and not from org/springframework/jms/listener::AbstractMessageListenerContainer, its other subtypes, or elsewhere) \u2014 consider moving it down (Fowler, Push Down Method)",
+  "permalink": "https://github.com/spring-projects/spring-framework/blob/afe05864294a9a6f85adf9c18fa7867fb1955163/spring-jms/src/main/java/org/springframework/jms/listener/AbstractMessageListenerContainer.java#L233"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "push-down-method",
+  "file": "spring-messaging/src/main/java/org/springframework/messaging/simp/stomp/StompClientSupport.java",
+  "line": 101,
+  "lang": "java",
+  "message": "[push-down-method] org/springframework/messaging/simp/stomp::StompClientSupport.setDefaultHeartbeat on org/springframework/messaging/simp/stomp::StompClientSupport is only called from methods of org/springframework/web/socket/messaging::WebSocketStompClient (and not from org/springframework/messaging/simp/stomp::StompClientSupport, its other subtypes, or elsewhere) \u2014 consider moving it down (Fowler, Push Down Method)",
+  "permalink": "https://github.com/spring-projects/spring-framework/blob/afe05864294a9a6f85adf9c18fa7867fb1955163/spring-messaging/src/main/java/org/springframework/messaging/simp/stomp/StompClientSupport.java#L101"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "push-down-method",
+  "file": "spring-orm/src/main/java/org/springframework/orm/jpa/AbstractEntityManagerFactoryBean.java",
+  "line": 337,
+  "lang": "java",
+  "message": "[push-down-method] org/springframework/orm/jpa::AbstractEntityManagerFactoryBean.getBeanClassLoader on org/springframework/orm/jpa::AbstractEntityManagerFactoryBean is only called from methods of org/springframework/orm/jpa::LocalContainerEntityManagerFactoryBean (and not from org/springframework/orm/jpa::AbstractEntityManagerFactoryBean, its other subtypes, or elsewhere) \u2014 consider moving it down (Fowler, Push Down Method)",
+  "permalink": "https://github.com/spring-projects/spring-framework/blob/afe05864294a9a6f85adf9c18fa7867fb1955163/spring-orm/src/main/java/org/springframework/orm/jpa/AbstractEntityManagerFactoryBean.java#L337"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "push-down-method",
+  "file": "spring-r2dbc/src/main/java/org/springframework/r2dbc/connection/DelegatingConnectionFactory.java",
+  "line": 46,
+  "lang": "java",
+  "message": "[push-down-method] org/springframework/r2dbc/connection::DelegatingConnectionFactory.getTargetConnectionFactory on org/springframework/r2dbc/connection::DelegatingConnectionFactory is only called from methods of org/springframework/r2dbc/connection::TransactionAwareConnectionFactoryProxy (and not from org/springframework/r2dbc/connection::DelegatingConnectionFactory, its other subtypes, or elsewhere) \u2014 consider moving it down (Fowler, Push Down Method)",
+  "permalink": "https://github.com/spring-projects/spring-framework/blob/afe05864294a9a6f85adf9c18fa7867fb1955163/spring-r2dbc/src/main/java/org/springframework/r2dbc/connection/DelegatingConnectionFactory.java#L46"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "remove-middle-man-java",
+  "file": "spring-aop/src/main/java/org/springframework/aop/support/NameMatchMethodPointcutAdvisor.java",
+  "line": 40,
+  "lang": "java",
+  "message": "[remove-middle-man-java] org/springframework/aop/support::NameMatchMethodPointcutAdvisor delegates 4/4 methods through field 'pointcut' \u2014 consider removing this middle man and letting callers talk to 'pointcut' directly (Fowler, Remove Middle Man)",
+  "permalink": "https://github.com/spring-projects/spring-framework/blob/afe05864294a9a6f85adf9c18fa7867fb1955163/spring-aop/src/main/java/org/springframework/aop/support/NameMatchMethodPointcutAdvisor.java#L40"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "remove-middle-man-java",
+  "file": "spring-context/src/testFixtures/java/org/springframework/context/testfixture/context/annotation/InitDestroyComponent.java",
+  "line": 18,
+  "lang": "java",
+  "message": "[remove-middle-man-java] org/springframework/context/testfixture/context/annotation::InitDestroyComponent delegates 4/4 methods through field 'events' \u2014 consider removing this middle man and letting callers talk to 'events' directly (Fowler, Remove Middle Man)",
+  "permalink": "https://github.com/spring-projects/spring-framework/blob/afe05864294a9a6f85adf9c18fa7867fb1955163/spring-context/src/testFixtures/java/org/springframework/context/testfixture/context/annotation/InitDestroyComponent.java#L18"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "remove-subclass",
+  "file": "spring-context-support/src/main/java/org/springframework/cache/jcache/config/JCacheConfigurerSupport.java",
+  "line": 26,
+  "lang": "java",
+  "message": "[remove-subclass] org/springframework/cache/jcache/config::JCacheConfigurerSupport is a leaf subtype of org/springframework/cache/annotation::CachingConfigurerSupport whose 1 method(s) only return constants \u2014 consider replacing it with a field on the supertype (Fowler, Remove Subclass)",
+  "permalink": "https://github.com/spring-projects/spring-framework/blob/afe05864294a9a6f85adf9c18fa7867fb1955163/spring-context-support/src/main/java/org/springframework/cache/jcache/config/JCacheConfigurerSupport.java#L26"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "remove-subclass",
+  "file": "spring-webmvc/src/main/java/org/springframework/web/servlet/tags/form/RadioButtonsTag.java",
+  "line": 219,
+  "lang": "java",
+  "message": "[remove-subclass] org/springframework/web/servlet/tags/form::RadioButtonsTag is a leaf subtype of org/springframework/web/servlet/tags/form::AbstractMultiCheckedElementTag whose 1 method(s) only return constants \u2014 consider replacing it with a field on the supertype (Fowler, Remove Subclass)",
+  "permalink": "https://github.com/spring-projects/spring-framework/blob/afe05864294a9a6f85adf9c18fa7867fb1955163/spring-webmvc/src/main/java/org/springframework/web/servlet/tags/form/RadioButtonsTag.java#L219"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "single-call-site-delegation-java",
+  "file": "spring-aop/src/main/java/org/springframework/aop/config/AbstractInterceptorDrivenBeanDefinitionDecorator.java",
+  "line": 103,
+  "lang": "java",
+  "message": "[single-call-site-delegation-java] method `isProxyFactoryBeanDefinition` does nothing but delegate to another call and has exactly one call site in the repo \u2014 consider inlining it at that call site (Fowler, Inline Function)",
+  "permalink": "https://github.com/spring-projects/spring-framework/blob/afe05864294a9a6f85adf9c18fa7867fb1955163/spring-aop/src/main/java/org/springframework/aop/config/AbstractInterceptorDrivenBeanDefinitionDecorator.java#L103"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "single-call-site-delegation-java",
+  "file": "spring-beans/src/main/java/org/springframework/beans/factory/aot/InstanceSupplierCodeGenerator.java",
+  "line": 391,
+  "lang": "java",
+  "message": "[single-call-site-delegation-java] method `isThrowingCheckedException` does nothing but delegate to another call and has exactly one call site in the repo \u2014 consider inlining it at that call site (Fowler, Inline Function)",
+  "permalink": "https://github.com/spring-projects/spring-framework/blob/afe05864294a9a6f85adf9c18fa7867fb1955163/spring-beans/src/main/java/org/springframework/beans/factory/aot/InstanceSupplierCodeGenerator.java#L391"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "single-call-site-delegation-java",
+  "file": "spring-context-indexer/src/main/java/org/springframework/context/index/processor/MetadataStore.java",
+  "line": 59,
+  "lang": "java",
+  "message": "[single-call-site-delegation-java] method `getMetadataResource` does nothing but delegate to another call and has exactly one call site in the repo \u2014 consider inlining it at that call site (Fowler, Inline Function)",
+  "permalink": "https://github.com/spring-projects/spring-framework/blob/afe05864294a9a6f85adf9c18fa7867fb1955163/spring-context-indexer/src/main/java/org/springframework/context/index/processor/MetadataStore.java#L59"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "single-call-site-delegation-java",
+  "file": "spring-context/src/test/java/org/springframework/context/aot/AotProcessorTests.java",
+  "line": 128,
+  "lang": "java",
+  "message": "[single-call-site-delegation-java] method `createTestSettings` does nothing but delegate to another call and has exactly one call site in the repo \u2014 consider inlining it at that call site (Fowler, Inline Function)",
+  "permalink": "https://github.com/spring-projects/spring-framework/blob/afe05864294a9a6f85adf9c18fa7867fb1955163/spring-context/src/test/java/org/springframework/context/aot/AotProcessorTests.java#L128"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "single-call-site-delegation-java",
+  "file": "spring-core/src/test/java/org/springframework/util/NumberUtilsTests.java",
+  "line": 422,
+  "lang": "java",
+  "message": "[single-call-site-delegation-java] method `assertShortEquals` does nothing but delegate to another call and has exactly one call site in the repo \u2014 consider inlining it at that call site (Fowler, Inline Function)",
+  "permalink": "https://github.com/spring-projects/spring-framework/blob/afe05864294a9a6f85adf9c18fa7867fb1955163/spring-core/src/test/java/org/springframework/util/NumberUtilsTests.java#L422"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "single-call-site-delegation-java",
+  "file": "spring-expression/src/test/java/org/springframework/expression/spel/TestScenarioCreator.java",
+  "line": 125,
+  "lang": "java",
+  "message": "[single-call-site-delegation-java] method `populateVariables` does nothing but delegate to another call and has exactly one call site in the repo \u2014 consider inlining it at that call site (Fowler, Inline Function)",
+  "permalink": "https://github.com/spring-projects/spring-framework/blob/afe05864294a9a6f85adf9c18fa7867fb1955163/spring-expression/src/test/java/org/springframework/expression/spel/TestScenarioCreator.java#L125"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "single-call-site-delegation-java",
+  "file": "spring-jdbc/src/test/java/org/springframework/jdbc/datasource/init/ScriptUtilsTests.java",
+  "line": 247,
+  "lang": "java",
+  "message": "[single-call-site-delegation-java] method `containsSqlScriptDelimiters` does nothing but delegate to another call and has exactly one call site in the repo \u2014 consider inlining it at that call site (Fowler, Inline Function)",
+  "permalink": "https://github.com/spring-projects/spring-framework/blob/afe05864294a9a6f85adf9c18fa7867fb1955163/spring-jdbc/src/test/java/org/springframework/jdbc/datasource/init/ScriptUtilsTests.java#L247"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "single-call-site-delegation-java",
+  "file": "spring-messaging/src/main/java/org/springframework/messaging/rsocket/DefaultRSocketRequesterBuilder.java",
+  "line": 245,
+  "lang": "java",
+  "message": "[single-call-site-delegation-java] method `isCoreCodec` does nothing but delegate to another call and has exactly one call site in the repo \u2014 consider inlining it at that call site (Fowler, Inline Function)",
+  "permalink": "https://github.com/spring-projects/spring-framework/blob/afe05864294a9a6f85adf9c18fa7867fb1955163/spring-messaging/src/main/java/org/springframework/messaging/rsocket/DefaultRSocketRequesterBuilder.java#L245"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "single-call-site-delegation-java",
+  "file": "spring-r2dbc/src/test/java/org/springframework/r2dbc/core/DefaultDatabaseClientTests.java",
+  "line": 472,
+  "lang": "java",
+  "message": "[single-call-site-delegation-java] method `mockSingleColumnEmptyResult` does nothing but delegate to another call and has exactly one call site in the repo \u2014 consider inlining it at that call site (Fowler, Inline Function)",
+  "permalink": "https://github.com/spring-projects/spring-framework/blob/afe05864294a9a6f85adf9c18fa7867fb1955163/spring-r2dbc/src/test/java/org/springframework/r2dbc/core/DefaultDatabaseClientTests.java#L472"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "single-call-site-delegation-java",
+  "file": "spring-test/src/test/java/org/springframework/test/context/support/ContextLoaderUtilsConfigurationAttributesTests.java",
+  "line": 40,
+  "lang": "java",
+  "message": "[single-call-site-delegation-java] method `assertLocationsBarAttributes` does nothing but delegate to another call and has exactly one call site in the repo \u2014 consider inlining it at that call site (Fowler, Inline Function)",
+  "permalink": "https://github.com/spring-projects/spring-framework/blob/afe05864294a9a6f85adf9c18fa7867fb1955163/spring-test/src/test/java/org/springframework/test/context/support/ContextLoaderUtilsConfigurationAttributesTests.java#L40"
+ },
+ {
+  "repo": "spring-projects/spring-framework",
+  "commit": "afe05864294a9a6f85adf9c18fa7867fb1955163",
+  "check": "single-call-site-delegation-kotlin",
+  "file": "spring-context/src/test/kotlin/org/springframework/cache/CacheManagerExtensionsTest.kt",
+  "line": 20,
+  "lang": "kotlin",
+  "message": "[single-call-site-delegation-kotlin] method `createCacheManager` does nothing but delegate to another call and has exactly one call site in the repo \u2014 consider inlining it at that call site (Fowler, Inline Function)",
+  "permalink": "https://github.com/spring-projects/spring-framework/blob/afe05864294a9a6f85adf9c18fa7867fb1955163/spring-context/src/test/kotlin/org/springframework/cache/CacheManagerExtensionsTest.kt#L20"
+ },
+ {
+  "repo": "angular/angular",
+  "commit": "cc84d0dcd204001988a4ff0214d71c4066f46199",
+  "check": "feature-envy",
+  "file": "packages/animations/browser/src/dsl/animation_ast_builder.ts",
+  "line": 378,
+  "lang": "typescript",
+  "message": "[feature-envy:move-field] packages/animations/browser/src/dsl::AnimationAstBuilderVisitor._validateStyleAst (packages/animations/browser/src/dsl/animation_ast_builder.ts:378): 8 foreign field accesses (7 to packages/animations/browser/src/dsl::AnimationAstBuilderContext) vs 1 own (ratio 0.89, threshold 0.33); dominant target: packages/animations/browser/src/dsl::AnimationAstBuilderContext \u2014 consider Move Field",
+  "permalink": "https://github.com/angular/angular/blob/cc84d0dcd204001988a4ff0214d71c4066f46199/packages/animations/browser/src/dsl/animation_ast_builder.ts#L378"
+ },
+ {
+  "repo": "angular/angular",
+  "commit": "cc84d0dcd204001988a4ff0214d71c4066f46199",
+  "check": "feature-envy",
+  "file": "packages/core/primitives/event-dispatch/src/event_dispatcher.ts",
+  "line": 82,
+  "lang": "typescript",
+  "message": "[feature-envy:move-function] packages/core/primitives/event-dispatch/src::EventDispatcher.dispatchToDelegate (packages/core/primitives/event-dispatch/src/event_dispatcher.ts:82): 8 foreign accesses (8 to packages/core/primitives/event-dispatch/src::EventInfoWrapper) vs 1 own (ratio 0.89, threshold 0.33); dominant target: packages/core/primitives/event-dispatch/src::EventInfoWrapper \u2014 consider Move Function",
+  "permalink": "https://github.com/angular/angular/blob/cc84d0dcd204001988a4ff0214d71c4066f46199/packages/core/primitives/event-dispatch/src/event_dispatcher.ts#L82"
+ },
+ {
+  "repo": "angular/angular",
+  "commit": "cc84d0dcd204001988a4ff0214d71c4066f46199",
+  "check": "feature-envy",
+  "file": "packages/animations/browser/src/dsl/animation_ast_builder.ts",
+  "line": 162,
+  "lang": "typescript",
+  "message": "[feature-envy:move-field] packages/animations/browser/src/dsl::AnimationAstBuilderVisitor.visitTrigger (packages/animations/browser/src/dsl/animation_ast_builder.ts:162): 5 foreign field accesses (3 to packages/animations/browser/src/dsl::AnimationAstBuilderContext) vs 0 own (ratio 1.00, threshold 0.33); dominant target: packages/animations/browser/src/dsl::AnimationAstBuilderContext \u2014 consider Move Field",
+  "permalink": "https://github.com/angular/angular/blob/cc84d0dcd204001988a4ff0214d71c4066f46199/packages/animations/browser/src/dsl/animation_ast_builder.ts#L162"
+ },
+ {
+  "repo": "angular/angular",
+  "commit": "cc84d0dcd204001988a4ff0214d71c4066f46199",
+  "check": "feature-envy",
+  "file": "packages/animations/browser/src/render/transition_animation_engine.ts",
+  "line": 228,
+  "lang": "typescript",
+  "message": "[feature-envy:move-function] packages/animations/browser/src/render::AnimationTransitionNamespace.trigger (packages/animations/browser/src/render/transition_animation_engine.ts:228): 8 foreign accesses (5 to packages/animations/browser/src/render::TransitionAnimationPlayer) vs 14 own (ratio 0.36, threshold 0.33); dominant target: packages/animations/browser/src/render::TransitionAnimationPlayer \u2014 consider Move Function",
+  "permalink": "https://github.com/angular/angular/blob/cc84d0dcd204001988a4ff0214d71c4066f46199/packages/animations/browser/src/render/transition_animation_engine.ts#L228"
+ },
+ {
+  "repo": "angular/angular",
+  "commit": "cc84d0dcd204001988a4ff0214d71c4066f46199",
+  "check": "feature-envy",
+  "file": "packages/animations/browser/src/dsl/animation_timeline_builder.ts",
+  "line": 386,
+  "lang": "typescript",
+  "message": "[feature-envy:move-field] packages/animations/browser/src/dsl::AnimationTimelineBuilderVisitor.visitAnimate (packages/animations/browser/src/dsl/animation_timeline_builder.ts:386): 5 foreign field accesses (3 to packages/animations/browser/src/dsl::AnimationTimelineContext) vs 0 own (ratio 1.00, threshold 0.33); dominant target: packages/animations/browser/src/dsl::AnimationTimelineContext \u2014 consider Move Field",
+  "permalink": "https://github.com/angular/angular/blob/cc84d0dcd204001988a4ff0214d71c4066f46199/packages/animations/browser/src/dsl/animation_timeline_builder.ts#L386"
+ },
+ {
+  "repo": "angular/angular",
+  "commit": "cc84d0dcd204001988a4ff0214d71c4066f46199",
+  "check": "feature-envy",
+  "file": "packages/animations/browser/src/dsl/animation_timeline_builder.ts",
+  "line": 244,
+  "lang": "typescript",
+  "message": "[feature-envy:move-function] packages/animations/browser/src/dsl::AnimationTimelineBuilderVisitor.visitAnimateRef (packages/animations/browser/src/dsl/animation_timeline_builder.ts:244): 6 foreign accesses (4 to packages/animations/browser/src/dsl::AnimationTimelineContext) vs 0 own (ratio 1.00, threshold 0.33); dominant target: packages/animations/browser/src/dsl::AnimationTimelineContext \u2014 consider Move Function",
+  "permalink": "https://github.com/angular/angular/blob/cc84d0dcd204001988a4ff0214d71c4066f46199/packages/animations/browser/src/dsl/animation_timeline_builder.ts#L244"
+ },
+ {
+  "repo": "angular/angular",
+  "commit": "cc84d0dcd204001988a4ff0214d71c4066f46199",
+  "check": "feature-envy",
+  "file": "packages/animations/browser/src/dsl/animation_ast_builder.ts",
+  "line": 438,
+  "lang": "typescript",
+  "message": "[feature-envy:move-field] packages/animations/browser/src/dsl::AnimationAstBuilderVisitor.visitKeyframes (packages/animations/browser/src/dsl/animation_ast_builder.ts:438): 5 foreign field accesses (3 to packages/animations/browser/src/dsl::AnimationAstBuilderContext) vs 0 own (ratio 1.00, threshold 0.33); dominant target: packages/animations/browser/src/dsl::AnimationAstBuilderContext \u2014 consider Move Field",
+  "permalink": "https://github.com/angular/angular/blob/cc84d0dcd204001988a4ff0214d71c4066f46199/packages/animations/browser/src/dsl/animation_ast_builder.ts#L438"
+ },
+ {
+  "repo": "angular/angular",
+  "commit": "cc84d0dcd204001988a4ff0214d71c4066f46199",
+  "check": "feature-envy",
+  "file": "packages/animations/browser/src/dsl/animation_timeline_builder.ts",
+  "line": 225,
+  "lang": "typescript",
+  "message": "[feature-envy:move-field] packages/animations/browser/src/dsl::AnimationTimelineBuilderVisitor.visitAnimateChild (packages/animations/browser/src/dsl/animation_timeline_builder.ts:225): 5 foreign field accesses (4 to packages/animations/browser/src/dsl::AnimationTimelineContext) vs 0 own (ratio 1.00, threshold 0.33); dominant target: packages/animations/browser/src/dsl::AnimationTimelineContext \u2014 consider Move Field",
+  "permalink": "https://github.com/angular/angular/blob/cc84d0dcd204001988a4ff0214d71c4066f46199/packages/animations/browser/src/dsl/animation_timeline_builder.ts#L225"
+ },
+ {
+  "repo": "angular/angular",
+  "commit": "cc84d0dcd204001988a4ff0214d71c4066f46199",
+  "check": "god-class",
+  "file": "devtools/projects/ng-devtools/src/lib/devtools-tabs/directive-explorer/directive-forest/directive-forest.component.ts",
+  "line": 167,
+  "lang": "typescript",
+  "message": "[god-class] devtools/projects/ng-devtools/src/lib/devtools-tabs/directive-explorer/directive-forest::DirectiveForestComponent has WMC=59 (over 47), ATFD=6 (over 5), TCC=0.32 (under 0.33) across 22 methods \u2014 high complexity, heavy foreign- data access, and low internal cohesion together are a God Class signal; consider Extract Class or moving foreign-data logic closer to the data it uses",
+  "permalink": "https://github.com/angular/angular/blob/cc84d0dcd204001988a4ff0214d71c4066f46199/devtools/projects/ng-devtools/src/lib/devtools-tabs/directive-explorer/directive-forest/directive-forest.component.ts#L167"
+ },
+ {
+  "repo": "angular/angular",
+  "commit": "cc84d0dcd204001988a4ff0214d71c4066f46199",
+  "check": "god-class",
+  "file": "packages/animations/browser/src/dsl/animation_ast_builder.ts",
+  "line": 131,
+  "lang": "typescript",
+  "message": "[god-class] packages/animations/browser/src/dsl::AnimationAstBuilderVisitor has WMC=49 (over 47), ATFD=39 (over 5), TCC=0.00 (under 0.33) across 18 methods \u2014 high complexity, heavy foreign- data access, and low internal cohesion together are a God Class signal; consider Extract Class or moving foreign-data logic closer to the data it uses",
+  "permalink": "https://github.com/angular/angular/blob/cc84d0dcd204001988a4ff0214d71c4066f46199/packages/animations/browser/src/dsl/animation_ast_builder.ts#L131"
+ },
+ {
+  "repo": "angular/angular",
+  "commit": "cc84d0dcd204001988a4ff0214d71c4066f46199",
+  "check": "god-class",
+  "file": "packages/compiler/src/render3/view/t2_binder.ts",
+  "line": 954,
+  "lang": "typescript",
+  "message": "[god-class] packages/compiler/src/render3/view::TemplateBinder has WMC=54 (over 47), ATFD=20 (over 5), TCC=0.07 (under 0.33) across 27 methods \u2014 high complexity, heavy foreign- data access, and low internal cohesion together are a God Class signal; consider Extract Class or moving foreign-data logic closer to the data it uses",
+  "permalink": "https://github.com/angular/angular/blob/cc84d0dcd204001988a4ff0214d71c4066f46199/packages/compiler/src/render3/view/t2_binder.ts#L954"
+ },
+ {
+  "repo": "angular/angular",
+  "commit": "cc84d0dcd204001988a4ff0214d71c4066f46199",
+  "check": "god-class",
+  "file": "packages/compiler-cli/src/ngtsc/typecheck/src/template_symbol_builder.ts",
+  "line": 96,
+  "lang": "typescript",
+  "message": "[god-class] packages/compiler-cli/src/ngtsc/typecheck/src::SymbolBuilder has WMC=131 (over 47), ATFD=19 (over 5), TCC=0.28 (under 0.33) across 18 methods \u2014 high complexity, heavy foreign- data access, and low internal cohesion together are a God Class signal; consider Extract Class or moving foreign-data logic closer to the data it uses",
+  "permalink": "https://github.com/angular/angular/blob/cc84d0dcd204001988a4ff0214d71c4066f46199/packages/compiler-cli/src/ngtsc/typecheck/src/template_symbol_builder.ts#L96"
+ },
+ {
+  "repo": "angular/angular",
+  "commit": "cc84d0dcd204001988a4ff0214d71c4066f46199",
+  "check": "god-class",
+  "file": "packages/core/schematics/migrations/signal-queries-migration/migration.ts",
+  "line": 102,
+  "lang": "typescript",
+  "message": "[god-class] packages/core/schematics/migrations/signal-queries-migration::SignalQueriesMigration has WMC=56 (over 47), ATFD=11 (over 5), TCC=0.20 (under 0.33) across 6 methods \u2014 high complexity, heavy foreign- data access, and low internal cohesion together are a God Class signal; consider Extract Class or moving foreign-data logic closer to the data it uses",
+  "permalink": "https://github.com/angular/angular/blob/cc84d0dcd204001988a4ff0214d71c4066f46199/packages/core/schematics/migrations/signal-queries-migration/migration.ts#L102"
+ },
+ {
+  "repo": "angular/angular",
+  "commit": "cc84d0dcd204001988a4ff0214d71c4066f46199",
+  "check": "god-class",
+  "file": "packages/forms/signals/src/field/node.ts",
+  "line": 85,
+  "lang": "typescript",
+  "message": "[god-class] packages/forms/signals/src/field::FieldNode has WMC=86 (over 47), ATFD=11 (over 5), TCC=0.19 (under 0.33) across 50 methods \u2014 high complexity, heavy foreign- data access, and low internal cohesion together are a God Class signal; consider Extract Class or moving foreign-data logic closer to the data it uses",
+  "permalink": "https://github.com/angular/angular/blob/cc84d0dcd204001988a4ff0214d71c4066f46199/packages/forms/signals/src/field/node.ts#L85"
+ },
+ {
+  "repo": "angular/angular",
+  "commit": "cc84d0dcd204001988a4ff0214d71c4066f46199",
+  "check": "god-class",
+  "file": "packages/language-service/src/shared/document_symbols.ts",
+  "line": 131,
+  "lang": "typescript",
+  "message": "[god-class] packages/language-service/src/shared::TemplateSymbolVisitor has WMC=99 (over 47), ATFD=80 (over 5), TCC=0.03 (under 0.33) across 29 methods \u2014 high complexity, heavy foreign- data access, and low internal cohesion together are a God Class signal; consider Extract Class or moving foreign-data logic closer to the data it uses",
+  "permalink": "https://github.com/angular/angular/blob/cc84d0dcd204001988a4ff0214d71c4066f46199/packages/language-service/src/shared/document_symbols.ts#L131"
+ },
+ {
+  "repo": "angular/angular",
+  "commit": "cc84d0dcd204001988a4ff0214d71c4066f46199",
+  "check": "god-class",
+  "file": "packages/router/src/recognize.ts",
+  "line": 103,
+  "lang": "typescript",
+  "message": "[god-class] packages/router/src::Recognizer has WMC=101 (over 47), ATFD=16 (over 5), TCC=0.32 (under 0.33) across 15 methods \u2014 high complexity, heavy foreign- data access, and low internal cohesion together are a God Class signal; consider Extract Class or moving foreign-data logic closer to the data it uses",
+  "permalink": "https://github.com/angular/angular/blob/cc84d0dcd204001988a4ff0214d71c4066f46199/packages/router/src/recognize.ts#L103"
+ },
+ {
+  "repo": "angular/angular",
+  "commit": "cc84d0dcd204001988a4ff0214d71c4066f46199",
+  "check": "god-class",
+  "file": "packages/zone.js/lib/zone-impl.ts",
+  "line": 813,
+  "lang": "typescript",
+  "message": "[god-class] packages/zone.js/lib::ZoneImpl has WMC=74 (over 47), ATFD=6 (over 5), TCC=0.14 (under 0.33) across 21 methods \u2014 high complexity, heavy foreign- data access, and low internal cohesion together are a God Class signal; consider Extract Class or moving foreign-data logic closer to the data it uses",
+  "permalink": "https://github.com/angular/angular/blob/cc84d0dcd204001988a4ff0214d71c4066f46199/packages/zone.js/lib/zone-impl.ts#L813"
+ },
+ {
+  "repo": "angular/angular",
+  "commit": "cc84d0dcd204001988a4ff0214d71c4066f46199",
+  "check": "god-class",
+  "file": "devtools/projects/ng-devtools/src/lib/shared/signals-visualizer/signals-visualizer.ts",
+  "line": 106,
+  "lang": "typescript",
+  "message": "[god-class] devtools/projects/ng-devtools/src/lib/shared/signals-visualizer::SignalsGraphVisualizer has WMC=103 (over 47), ATFD=12 (over 5), TCC=0.25 (under 0.33) across 28 methods \u2014 high complexity, heavy foreign- data access, and low internal cohesion together are a God Class signal; consider Extract Class or moving foreign-data logic closer to the data it uses",
+  "permalink": "https://github.com/angular/angular/blob/cc84d0dcd204001988a4ff0214d71c4066f46199/devtools/projects/ng-devtools/src/lib/shared/signals-visualizer/signals-visualizer.ts#L106"
+ },
+ {
+  "repo": "angular/angular",
+  "commit": "cc84d0dcd204001988a4ff0214d71c4066f46199",
+  "check": "isp-fat-interface-typescript",
+  "file": "package:packages/compiler/src/output",
+  "line": null,
+  "lang": "dir-level",
+  "message": "[isp-fat-interface-typescript] packages/compiler/src/output::TypeVisitor declares 5 methods; of 5 observed consumers, the heaviest used only 1 \u2014 likely means no consumer needs the whole interface, though a consumer reached other than through a directly-typed local is still invisible to this check (see the checker's own documented ceiling); worth a second look, not proof \u2014 consider splitting it by usage"
+ },
+ {
+  "repo": "angular/angular",
+  "commit": "cc84d0dcd204001988a4ff0214d71c4066f46199",
+  "check": "isp-fat-interface-typescript",
+  "file": "package:packages/compiler/src/ml_parser",
+  "line": null,
+  "lang": "dir-level",
+  "message": "[isp-fat-interface-typescript] packages/compiler/src/ml_parser::Visitor declares 11 methods; of 10 observed consumers, the heaviest used only 1 \u2014 likely means no consumer needs the whole interface, though a consumer reached other than through a directly-typed local is still invisible to this check (see the checker's own documented ceiling); worth a second look, not proof \u2014 consider splitting it by usage"
+ },
+ {
+  "repo": "angular/angular",
+  "commit": "cc84d0dcd204001988a4ff0214d71c4066f46199",
+  "check": "isp-fat-interface-typescript",
+  "file": "package:packages/compiler/src/i18n",
+  "line": null,
+  "lang": "dir-level",
+  "message": "[isp-fat-interface-typescript] packages/compiler/src/i18n::Visitor declares 7 methods; of 7 observed consumers, the heaviest used only 1 \u2014 likely means no consumer needs the whole interface, though a consumer reached other than through a directly-typed local is still invisible to this check (see the checker's own documented ceiling); worth a second look, not proof \u2014 consider splitting it by usage"
+ },
+ {
+  "repo": "angular/angular",
+  "commit": "cc84d0dcd204001988a4ff0214d71c4066f46199",
+  "check": "isp-fat-interface-typescript",
+  "file": "package:packages/compiler/src/output",
+  "line": null,
+  "lang": "dir-level",
+  "message": "[isp-fat-interface-typescript] packages/compiler/src/output::ExpressionVisitor declares 27 methods; of 27 observed consumers, the heaviest used only 1 \u2014 likely means no consumer needs the whole interface, though a consumer reached other than through a directly-typed local is still invisible to this check (see the checker's own documented ceiling); worth a second look, not proof \u2014 consider splitting it by usage"
+ },
+ {
+  "repo": "angular/angular",
+  "commit": "cc84d0dcd204001988a4ff0214d71c4066f46199",
+  "check": "isp-fat-interface-typescript",
+  "file": "package:packages/compiler/src/expression_parser",
+  "line": null,
+  "lang": "dir-level",
+  "message": "[isp-fat-interface-typescript] packages/compiler/src/expression_parser::AstVisitor declares 31 methods; of 30 observed consumers, the heaviest used only 2 \u2014 likely means no consumer needs the whole interface, though a consumer reached other than through a directly-typed local is still invisible to this check (see the checker's own documented ceiling); worth a second look, not proof \u2014 consider splitting it by usage"
+ },
+ {
+  "repo": "angular/angular",
+  "commit": "cc84d0dcd204001988a4ff0214d71c4066f46199",
+  "check": "isp-fat-interface-typescript",
+  "file": "package:packages/compiler/preprocessor/src",
+  "line": null,
+  "lang": "dir-level",
+  "message": "[isp-fat-interface-typescript] packages/compiler/preprocessor/src::Tracer declares 9 methods; of 3 observed consumers, the heaviest used only 2 \u2014 likely means no consumer needs the whole interface, though a consumer reached other than through a directly-typed local is still invisible to this check (see the checker's own documented ceiling); worth a second look, not proof \u2014 consider splitting it by usage"
+ },
+ {
+  "repo": "angular/angular",
+  "commit": "cc84d0dcd204001988a4ff0214d71c4066f46199",
+  "check": "isp-fat-interface-typescript",
+  "file": "package:packages/compiler/src/output",
+  "line": null,
+  "lang": "dir-level",
+  "message": "[isp-fat-interface-typescript] packages/compiler/src/output::StatementVisitor declares 5 methods; of 5 observed consumers, the heaviest used only 1 \u2014 likely means no consumer needs the whole interface, though a consumer reached other than through a directly-typed local is still invisible to this check (see the checker's own documented ceiling); worth a second look, not proof \u2014 consider splitting it by usage"
+ },
+ {
+  "repo": "angular/angular",
+  "commit": "cc84d0dcd204001988a4ff0214d71c4066f46199",
+  "check": "package-size-javascript",
+  "file": "package:packages/compiler-cli/test/compliance/test_cases/r3_view_compiler_deferred",
+  "line": null,
+  "lang": "dir-level",
+  "message": "[package-size-javascript] packages/compiler-cli/test/compliance/test_cases/r3_view_compiler_deferred totals 4139 lines across its files (over 2000) \u2014 consider splitting it into sub-packages"
+ },
+ {
+  "repo": "angular/angular",
+  "commit": "cc84d0dcd204001988a4ff0214d71c4066f46199",
+  "check": "package-size-javascript",
+  "file": "package:packages/compiler-cli/test/compliance/test_cases/r3_view_compiler_i18n/icu_logic",
+  "line": null,
+  "lang": "dir-level",
+  "message": "[package-size-javascript] packages/compiler-cli/test/compliance/test_cases/r3_view_compiler_i18n/icu_logic totals 3238 lines across its files (over 2000) \u2014 consider splitting it into sub-packages"
+ },
+ {
+  "repo": "angular/angular",
+  "commit": "cc84d0dcd204001988a4ff0214d71c4066f46199",
+  "check": "package-size-javascript",
+  "file": "package:packages/compiler-cli/test/compliance/test_cases/r3_compiler_compliance/components_and_directives/value_composition",
+  "line": null,
+  "lang": "dir-level",
+  "message": "[package-size-javascript] packages/compiler-cli/test/compliance/test_cases/r3_compiler_compliance/components_and_directives/value_composition totals 3467 lines across its files (over 2000) \u2014 consider splitting it into sub-packages"
+ },
+ {
+  "repo": "angular/angular",
+  "commit": "cc84d0dcd204001988a4ff0214d71c4066f46199",
+  "check": "package-size-javascript",
+  "file": "package:packages/compiler-cli/test/compliance/test_cases/r3_view_compiler/safe_access",
+  "line": null,
+  "lang": "dir-level",
+  "message": "[package-size-javascript] packages/compiler-cli/test/compliance/test_cases/r3_view_compiler/safe_access totals 2031 lines across its files (over 2000) \u2014 consider splitting it into sub-packages"
+ },
+ {
+  "repo": "angular/angular",
+  "commit": "cc84d0dcd204001988a4ff0214d71c4066f46199",
+  "check": "package-size-javascript",
+  "file": "package:packages/compiler-cli/test/compliance/test_cases/r3_view_compiler_arrow_functions",
+  "line": null,
+  "lang": "dir-level",
+  "message": "[package-size-javascript] packages/compiler-cli/test/compliance/test_cases/r3_view_compiler_arrow_functions totals 2260 lines across its files (over 2000) \u2014 consider splitting it into sub-packages"
+ },
+ {
+  "repo": "angular/angular",
+  "commit": "cc84d0dcd204001988a4ff0214d71c4066f46199",
+  "check": "package-size-javascript",
+  "file": "package:packages/compiler-cli/test/compliance/test_cases/r3_view_compiler_template",
+  "line": null,
+  "lang": "dir-level",
+  "message": "[package-size-javascript] packages/compiler-cli/test/compliance/test_cases/r3_view_compiler_template totals 5227 lines across its files (over 2000) \u2014 consider splitting it into sub-packages"
+ },
+ {
+  "repo": "angular/angular",
+  "commit": "cc84d0dcd204001988a4ff0214d71c4066f46199",
+  "check": "package-size-javascript",
+  "file": "package:packages/compiler-cli/test/compliance/test_cases/r3_view_compiler_i18n/element_attributes",
+  "line": null,
+  "lang": "dir-level",
+  "message": "[package-size-javascript] packages/compiler-cli/test/compliance/test_cases/r3_view_compiler_i18n/element_attributes totals 2696 lines across its files (over 2000) \u2014 consider splitting it into sub-packages"
+ },
+ {
+  "repo": "angular/angular",
+  "commit": "cc84d0dcd204001988a4ff0214d71c4066f46199",
+  "check": "package-size-javascript",
+  "file": "package:packages/compiler-cli/test/compliance/test_cases/r3_view_compiler_listener",
+  "line": null,
+  "lang": "dir-level",
+  "message": "[package-size-javascript] packages/compiler-cli/test/compliance/test_cases/r3_view_compiler_listener totals 3284 lines across its files (over 2000) \u2014 consider splitting it into sub-packages"
+ },
+ {
+  "repo": "angular/angular",
+  "commit": "cc84d0dcd204001988a4ff0214d71c4066f46199",
+  "check": "package-size-javascript",
+  "file": "package:packages/compiler-cli/test/compliance/test_cases/r3_view_compiler_i18n/ng-container_ng-template",
+  "line": null,
+  "lang": "dir-level",
+  "message": "[package-size-javascript] packages/compiler-cli/test/compliance/test_cases/r3_view_compiler_i18n/ng-container_ng-template totals 2426 lines across its files (over 2000) \u2014 consider splitting it into sub-packages"
+ },
+ {
+  "repo": "angular/angular",
+  "commit": "cc84d0dcd204001988a4ff0214d71c4066f46199",
+  "check": "package-size-javascript",
+  "file": "package:packages/compiler-cli/test/compliance/test_cases/source_mapping/inline_templates",
+  "line": null,
+  "lang": "dir-level",
+  "message": "[package-size-javascript] packages/compiler-cli/test/compliance/test_cases/source_mapping/inline_templates totals 2498 lines across its files (over 2000) \u2014 consider splitting it into sub-packages"
+ },
+ {
+  "repo": "angular/angular",
+  "commit": "cc84d0dcd204001988a4ff0214d71c4066f46199",
+  "check": "package-size-typescript",
+  "file": "package:adev/src/app/editor",
+  "line": null,
+  "lang": "dir-level",
+  "message": "[package-size-typescript] adev/src/app/editor totals 2648 lines across its files (over 2000) \u2014 consider splitting it into sub-packages"
+ },
+ {
+  "repo": "angular/angular",
+  "commit": "cc84d0dcd204001988a4ff0214d71c4066f46199",
+  "check": "package-size-typescript",
+  "file": "package:devtools/projects/ng-devtools/src/lib/devtools-tabs/injector-tree",
+  "line": null,
+  "lang": "dir-level",
+  "message": "[package-size-typescript] devtools/projects/ng-devtools/src/lib/devtools-tabs/injector-tree totals 12499 lines across its files (over 2000) \u2014 consider splitting it into sub-packages"
+ },
+ {
+  "repo": "angular/angular",
+  "commit": "cc84d0dcd204001988a4ff0214d71c4066f46199",
+  "check": "package-size-typescript",
+  "file": "package:packages/animations/browser/src/render",
+  "line": null,
+  "lang": "dir-level",
+  "message": "[package-size-typescript] packages/animations/browser/src/render totals 3195 lines across its files (over 2000) \u2014 consider splitting it into sub-packages"
+ },
+ {
+  "repo": "angular/angular",
+  "commit": "cc84d0dcd204001988a4ff0214d71c4066f46199",
+  "check": "package-size-typescript",
+  "file": "package:packages/common/http/test",
+  "line": null,
+  "lang": "dir-level",
+  "message": "[package-size-typescript] packages/common/http/test totals 7088 lines across its files (over 2000) \u2014 consider splitting it into sub-packages"
+ },
+ {
+  "repo": "angular/angular",
+  "commit": "cc84d0dcd204001988a4ff0214d71c4066f46199",
+  "check": "package-size-typescript",
+  "file": "package:packages/compiler/test/i18n",
+  "line": null,
+  "lang": "dir-level",
+  "message": "[package-size-typescript] packages/compiler/test/i18n totals 3333 lines across its files (over 2000) \u2014 consider splitting it into sub-packages"
+ },
+ {
+  "repo": "angular/angular",
+  "commit": "cc84d0dcd204001988a4ff0214d71c4066f46199",
+  "check": "package-size-typescript",
+  "file": "package:packages/compiler-cli/preprocessor/language-service/src",
+  "line": null,
+  "lang": "dir-level",
+  "message": "[package-size-typescript] packages/compiler-cli/preprocessor/language-service/src totals 5014 lines across its files (over 2000) \u2014 consider splitting it into sub-packages"
+ },
+ {
+  "repo": "angular/angular",
+  "commit": "cc84d0dcd204001988a4ff0214d71c4066f46199",
+  "check": "package-size-typescript",
+  "file": "package:packages/core/src/render3/i18n",
+  "line": null,
+  "lang": "dir-level",
+  "message": "[package-size-typescript] packages/core/src/render3/i18n totals 2496 lines across its files (over 2000) \u2014 consider splitting it into sub-packages"
+ },
+ {
+  "repo": "angular/angular",
+  "commit": "cc84d0dcd204001988a4ff0214d71c4066f46199",
+  "check": "package-size-typescript",
+  "file": "package:packages/forms/signals/test/node/compat",
+  "line": null,
+  "lang": "dir-level",
+  "message": "[package-size-typescript] packages/forms/signals/test/node/compat totals 2812 lines across its files (over 2000) \u2014 consider splitting it into sub-packages"
+ },
+ {
+  "repo": "angular/angular",
+  "commit": "cc84d0dcd204001988a4ff0214d71c4066f46199",
+  "check": "package-size-typescript",
+  "file": "package:packages/language-service/test/legacy",
+  "line": null,
+  "lang": "dir-level",
+  "message": "[package-size-typescript] packages/language-service/test/legacy totals 3205 lines across its files (over 2000) \u2014 consider splitting it into sub-packages"
+ },
+ {
+  "repo": "angular/angular",
+  "commit": "cc84d0dcd204001988a4ff0214d71c4066f46199",
+  "check": "package-size-typescript",
+  "file": "package:packages/localize/tools/test/translate/translation_files/translation_parsers",
+  "line": null,
+  "lang": "dir-level",
+  "message": "[package-size-typescript] packages/localize/tools/test/translate/translation_files/translation_parsers totals 2260 lines across its files (over 2000) \u2014 consider splitting it into sub-packages"
+ },
+ {
+  "repo": "angular/angular",
+  "commit": "cc84d0dcd204001988a4ff0214d71c4066f46199",
+  "check": "pull-up-field",
+  "file": "packages/compiler/src/render3/r3_ast.ts",
+  "line": 360,
+  "lang": "typescript",
+  "message": "[pull-up-field] 2 field(s) declared in each of the sibling subtypes packages/compiler/src/render3::BoundaryBlock, packages/compiler/src/render3::BoundaryErrorBlock, packages/compiler/src/render3::ContentBlock, packages/compiler/src/render3::DeferredBlock, packages/compiler/src/render3::DeferredBlockError, packages/compiler/src/render3::DeferredBlockLoading, packages/compiler/src/render3::DeferredBlockPlaceholder, packages/compiler/src/render3::ForLoopBlock, packages/compiler/src/render3::ForLoopBlockEmpty, packages/compiler/src/render3::IfBlockBranch, packages/compiler/src/render3::SwitchBlockCaseGroup of packages/compiler/src/render3::BlockNode: 'children' (Node[]), 'i18n' (I18nMeta | undefined) \u2014 consider pulling them up (Fowler, Pull Up Field)",
+  "permalink": "https://github.com/angular/angular/blob/cc84d0dcd204001988a4ff0214d71c4066f46199/packages/compiler/src/render3/r3_ast.ts#L360"
+ },
+ {
+  "repo": "angular/angular",
+  "commit": "cc84d0dcd204001988a4ff0214d71c4066f46199",
+  "check": "pull-up-field",
+  "file": "packages/compiler-cli/src/ngtsc/partial_evaluator/src/builtin.ts",
+  "line": 28,
+  "lang": "typescript",
+  "message": "[pull-up-field] 1 field(s) declared in each of the sibling subtypes packages/compiler-cli/src/ngtsc/partial_evaluator/src::ArrayConcatBuiltinFn, packages/compiler-cli/src/ngtsc/partial_evaluator/src::ArraySliceBuiltinFn of ng-analyze::evaluator::value::KnownFn: 'lhs' (ResolvedValueArray) \u2014 consider pulling them up (Fowler, Pull Up Field)",
+  "permalink": "https://github.com/angular/angular/blob/cc84d0dcd204001988a4ff0214d71c4066f46199/packages/compiler-cli/src/ngtsc/partial_evaluator/src/builtin.ts#L28"
+ },
+ {
+  "repo": "angular/angular",
+  "commit": "cc84d0dcd204001988a4ff0214d71c4066f46199",
+  "check": "pull-up-field",
+  "file": "packages/platform-browser/src/dom/dom_renderer.ts",
+  "line": 689,
+  "lang": "typescript",
+  "message": "[pull-up-field] 1 field(s) declared in each of the sibling subtypes packages/platform-browser/src/dom::NoneEncapsulationDomRenderer, packages/platform-browser/src/dom::ShadowDomRenderer of packages/platform-browser/src/dom::DefaultDomRenderer2: 'sharedStylesHost' (SharedStylesHost) \u2014 consider pulling them up (Fowler, Pull Up Field)",
+  "permalink": "https://github.com/angular/angular/blob/cc84d0dcd204001988a4ff0214d71c4066f46199/packages/platform-browser/src/dom/dom_renderer.ts#L689"
+ },
+ {
+  "repo": "angular/angular",
+  "commit": "cc84d0dcd204001988a4ff0214d71c4066f46199",
+  "check": "pull-up-field",
+  "file": "packages/router/src/events.ts",
+  "line": 403,
+  "lang": "typescript",
+  "message": "[pull-up-field] 1 field(s) declared in each of the sibling subtypes packages/router/src::GuardsCheckEnd, packages/router/src::GuardsCheckStart, packages/router/src::NavigationEnd, packages/router/src::ResolveEnd, packages/router/src::ResolveStart, packages/router/src::RoutesRecognized of packages/router/src::RouterEvent: 'urlAfterRedirects' (string) \u2014 consider pulling them up (Fowler, Pull Up Field)",
+  "permalink": "https://github.com/angular/angular/blob/cc84d0dcd204001988a4ff0214d71c4066f46199/packages/router/src/events.ts#L403"
+ },
+ {
+  "repo": "angular/angular",
+  "commit": "cc84d0dcd204001988a4ff0214d71c4066f46199",
+  "check": "pull-up-field",
+  "file": "packages/compiler-cli/src/ngtsc/docs/src/class_extractor.ts",
+  "line": 77,
+  "lang": "typescript",
+  "message": "[pull-up-field] 1 field(s) declared in each of the sibling subtypes packages/compiler-cli/src/ngtsc/docs/src::DirectiveExtractor, packages/compiler-cli/src/ngtsc/docs/src::NgModuleExtractor, packages/compiler-cli/src/ngtsc/docs/src::PipeExtractor of packages/compiler-cli/src/ngtsc/docs/src::ClassExtractor: 'reference' (Reference) \u2014 consider pulling them up (Fowler, Pull Up Field)",
+  "permalink": "https://github.com/angular/angular/blob/cc84d0dcd204001988a4ff0214d71c4066f46199/packages/compiler-cli/src/ngtsc/docs/src/class_extractor.ts#L77"
+ },
+ {
+  "repo": "angular/angular",
+  "commit": "cc84d0dcd204001988a4ff0214d71c4066f46199",
+  "check": "remove-middle-man",
+  "file": "devtools/projects/ng-devtools/src/lib/devtools-tabs/directive-explorer/directive-forest/expansion-model.ts",
+  "line": 25,
+  "lang": "typescript",
+  "message": "[remove-middle-man] devtools/projects/ng-devtools/src/lib/devtools-tabs/directive-explorer/directive-forest::ExpansionModel delegates 4/5 methods through field 'expanded' \u2014 consider removing this middle man and letting callers talk to 'expanded' directly (Fowler, Remove Middle Man)",
+  "permalink": "https://github.com/angular/angular/blob/cc84d0dcd204001988a4ff0214d71c4066f46199/devtools/projects/ng-devtools/src/lib/devtools-tabs/directive-explorer/directive-forest/expansion-model.ts#L25"
+ },
+ {
+  "repo": "angular/angular",
+  "commit": "cc84d0dcd204001988a4ff0214d71c4066f46199",
+  "check": "single-call-site-delegation",
+  "file": "adev/shared-docs/services/navigation-state.service.ts",
+  "line": 127,
+  "lang": "typescript",
+  "message": "[single-call-site-delegation] method `navigateToFirstPageOfTheCategory` does nothing but delegate to another call and has exactly one call site in the repo \u2014 consider inlining it at that call site (Fowler, Inline Function)",
+  "permalink": "https://github.com/angular/angular/blob/cc84d0dcd204001988a4ff0214d71c4066f46199/adev/shared-docs/services/navigation-state.service.ts#L127"
+ },
+ {
+  "repo": "angular/angular",
+  "commit": "cc84d0dcd204001988a4ff0214d71c4066f46199",
+  "check": "single-call-site-delegation",
+  "file": "adev/src/app/editor/terminal/interactive-terminal.ts",
+  "line": 53,
+  "lang": "typescript",
+  "message": "[single-call-site-delegation] method `breakCurrentProcess` does nothing but delegate to another call and has exactly one call site in the repo \u2014 consider inlining it at that call site (Fowler, Inline Function)",
+  "permalink": "https://github.com/angular/angular/blob/cc84d0dcd204001988a4ff0214d71c4066f46199/adev/src/app/editor/terminal/interactive-terminal.ts#L53"
+ },
+ {
+  "repo": "angular/angular",
+  "commit": "cc84d0dcd204001988a4ff0214d71c4066f46199",
+  "check": "single-call-site-delegation",
+  "file": "devtools/cypress/integration/node-search.e2e.js",
+  "line": 17,
+  "lang": "javascript",
+  "message": "[single-call-site-delegation] function `clearSearchInput` does nothing but delegate to another call and has exactly one call site in the repo \u2014 consider inlining it at that call site (Fowler, Inline Function)",
+  "permalink": "https://github.com/angular/angular/blob/cc84d0dcd204001988a4ff0214d71c4066f46199/devtools/cypress/integration/node-search.e2e.js#L17"
+ },
+ {
+  "repo": "angular/angular",
+  "commit": "cc84d0dcd204001988a4ff0214d71c4066f46199",
+  "check": "single-call-site-delegation",
+  "file": "devtools/projects/ng-devtools/src/lib/devtools-tabs/directive-explorer/property-resolver/directive-property-resolver.ts",
+  "line": 82,
+  "lang": "typescript",
+  "message": "[single-call-site-delegation] method `directivePropControls` does nothing but delegate to another call and has exactly one call site in the repo \u2014 consider inlining it at that call site (Fowler, Inline Function)",
+  "permalink": "https://github.com/angular/angular/blob/cc84d0dcd204001988a4ff0214d71c4066f46199/devtools/projects/ng-devtools/src/lib/devtools-tabs/directive-explorer/property-resolver/directive-property-resolver.ts#L82"
+ },
+ {
+  "repo": "angular/angular",
+  "commit": "cc84d0dcd204001988a4ff0214d71c4066f46199",
+  "check": "single-call-site-delegation",
+  "file": "integration/cli-signal-inputs/e2e/src/app.po.ts",
+  "line": 20,
+  "lang": "typescript",
+  "message": "[single-call-site-delegation] method `getUnboundLastNameGreetText` does nothing but delegate to another call and has exactly one call site in the repo \u2014 consider inlining it at that call site (Fowler, Inline Function)",
+  "permalink": "https://github.com/angular/angular/blob/cc84d0dcd204001988a4ff0214d71c4066f46199/integration/cli-signal-inputs/e2e/src/app.po.ts#L20"
+ },
+ {
+  "repo": "angular/angular",
+  "commit": "cc84d0dcd204001988a4ff0214d71c4066f46199",
+  "check": "single-call-site-delegation",
+  "file": "integration/trusted-types/e2e/src/app.po.ts",
+  "line": 47,
+  "lang": "typescript",
+  "message": "[single-call-site-delegation] method `getOuterHTMLText` does nothing but delegate to another call and has exactly one call site in the repo \u2014 consider inlining it at that call site (Fowler, Inline Function)",
+  "permalink": "https://github.com/angular/angular/blob/cc84d0dcd204001988a4ff0214d71c4066f46199/integration/trusted-types/e2e/src/app.po.ts#L47"
+ },
+ {
+  "repo": "angular/angular",
+  "commit": "cc84d0dcd204001988a4ff0214d71c4066f46199",
+  "check": "single-call-site-delegation",
+  "file": "modules/benchmarks/src/hydration/init.ts",
+  "line": 46,
+  "lang": "typescript",
+  "message": "[single-call-site-delegation] function `destroyDom` does nothing but delegate to another call and has exactly one call site in the repo \u2014 consider inlining it at that call site (Fowler, Inline Function)",
+  "permalink": "https://github.com/angular/angular/blob/cc84d0dcd204001988a4ff0214d71c4066f46199/modules/benchmarks/src/hydration/init.ts#L46"
+ },
+ {
+  "repo": "angular/angular",
+  "commit": "cc84d0dcd204001988a4ff0214d71c4066f46199",
+  "check": "single-call-site-delegation",
+  "file": "modules/playground/e2e_test/jsonp/jsonp_spec.ts",
+  "line": 41,
+  "lang": "typescript",
+  "message": "[single-call-site-delegation] function `getComponentText` does nothing but delegate to another call and has exactly one call site in the repo \u2014 consider inlining it at that call site (Fowler, Inline Function)",
+  "permalink": "https://github.com/angular/angular/blob/cc84d0dcd204001988a4ff0214d71c4066f46199/modules/playground/e2e_test/jsonp/jsonp_spec.ts#L41"
+ },
+ {
+  "repo": "angular/angular",
+  "commit": "cc84d0dcd204001988a4ff0214d71c4066f46199",
+  "check": "single-call-site-delegation",
+  "file": "ngp-vscode-ng-language-service/client/src/commands.ts",
+  "line": 84,
+  "lang": "typescript",
+  "message": "[single-call-site-delegation] method `clear` does nothing but delegate to another call and has exactly one call site in the repo \u2014 consider inlining it at that call site (Fowler, Inline Function)",
+  "permalink": "https://github.com/angular/angular/blob/cc84d0dcd204001988a4ff0214d71c4066f46199/ngp-vscode-ng-language-service/client/src/commands.ts#L84"
+ },
+ {
+  "repo": "angular/angular",
+  "commit": "cc84d0dcd204001988a4ff0214d71c4066f46199",
+  "check": "single-call-site-delegation",
+  "file": "ngp-vscode-ng-language-service/server/src/project_manager.ts",
+  "line": 68,
+  "lang": "typescript",
+  "message": "[single-call-site-delegation] method `getLoadedProjects` does nothing but delegate to another call and has exactly one call site in the repo \u2014 consider inlining it at that call site (Fowler, Inline Function)",
+  "permalink": "https://github.com/angular/angular/blob/cc84d0dcd204001988a4ff0214d71c4066f46199/ngp-vscode-ng-language-service/server/src/project_manager.ts#L68"
+ }
+]
