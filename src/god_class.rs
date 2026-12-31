@@ -537,6 +537,18 @@ mod tests {
     }
 
     #[test]
+    fn tcc_does_not_pair_a_method_with_itself_when_it_reads_a_field_twice() {
+        let ids = ["m1", "m2", "m3"];
+        let mut model = empty_test_model();
+        model.field_accesses = vec![
+            field_access("m1", "T", "x", "pkg"),
+            field_access("m1", "T", "x", "pkg"),
+            field_access("m2", "T", "y", "pkg"),
+        ];
+        assert_eq!(tight_class_cohesion(&ids, &model), 0.0);
+    }
+
+    #[test]
     fn tcc_is_zero_when_no_pair_shares_a_field() {
         let ids = ["m1", "m2", "m3"];
         let model = ArchModel {

@@ -762,14 +762,14 @@ fn enable_god_class(
     let all_arms = god_class_arms();
     let rust_and_arms = format!("Rust and {}", arm_names(&all_arms));
     if has_check(map, GOD_CLASS) {
-        if langs.named {
-            if let Some(added) = widen_god_class_scope(map, &all_arms, &langs.arms) {
-                lines.push(format!(
-                    "{prefix}: added {} to the explicit \"god-class\" entry's scope",
-                    added.join(", ")
-                ));
-                return Step::Write;
-            }
+        if langs.named
+            && let Some(added) = widen_god_class_scope(map, &all_arms, &langs.arms)
+        {
+            lines.push(format!(
+                "{prefix}: added {} to the explicit \"god-class\" entry's scope",
+                added.join(", ")
+            ));
+            return Step::Write;
         }
         if god_class_entry_is_inert(map) {
             lines.push(format!(
