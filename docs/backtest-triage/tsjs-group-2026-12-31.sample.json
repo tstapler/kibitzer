@@ -709,5 +709,5 @@
    "permalink": "https://github.com/angular/angular/blob/cc84d0dcd204001988a4ff0214d71c4066f46199/packages/examples/service-worker/push/service_worker_component.ts#L40"
   }
  ],
- "note": "no verdicts; unlabeled sample"
+ "note": "unlabeled sample; the single-labeler verdicts live in tsjs-group-2026-12-31.labels.jsonl (join on index into findings)"
 }

@@ -1,4 +1,6 @@
-"""One-off sampler for tsjs-group-2026-12-31.md: reads the stored run output, writes the unlabeled sample."""
+"""One-off sampler for tsjs-group-2026-12-31.md: reads the stored run output, writes the unlabeled sample.
+
+Needs <T>/out/<es|ng>-<check>.txt and the two clones under <T>/corpus/, neither committed; kept for the method."""
 import glob, os, re, json, random, subprocess, sys
 
 T = sys.argv[1]  # task dir holding out/ and corpus/

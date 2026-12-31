@@ -2,9 +2,11 @@
 
 Plan task T3.7d (`project_plans/non-rust-parity-extraction/implementation/plan.md`): run the merged, opt-in
 TypeScript and JavaScript arms of the model checks over the TS/JS corpus and record counts and an unlabeled
-sample. **No check is promoted, no verdict is recorded, and no `language-parity.md` cell moves.** A promotion
-needs the owner's rule (every finding triaged, Wilson 95% upper bound of the false-positive rate at most 40%,
-an independent labeler); none of that has been done for this sample.
+sample. **No check is promoted and no `language-parity.md` cell moves.** The sample file itself carries no verdicts; a
+single labeler's verdicts are in `tsjs-group-2026-12-31.labels.md` (9 true_positive, 45 false_positive, 7
+needs_discussion). A promotion needs the owner's rule (every finding triaged, Wilson 95% upper bound of the
+false-positive rate at most 40%, an independent labeler); the sample is not every finding, no bound is under
+40%, and independence is not established.
 
 ## Procedure
 
@@ -69,7 +71,9 @@ default-on for TypeScript; it is recorded here as data only.
 has 6 or fewer, otherwise one random finding from each of 6 equal strata of the sorted list (seed 37), drawn
 by the one-off `tsjs-group-2026-12-31.mk_sample.py` next to this page (not by
 `scripts/backtest-triage.py sample`). Each record has file, line, rule, message, repo, commit, a permalink and
-the check's total (`stratum_size`). It carries no verdict field and no triage-store rows exist for it.
+the check's total (`stratum_size`). It carries no verdict field; verdicts are in the separate labels file, and no triage-store rows exist for it.
+The `rule` field is the emitted rule id (`feature-envy:move-field` and `:move-function` for `feature-envy`);
+the labels file records both `check` and `rule`. The raw run output is not committed.
 
 ## Pending (prerequisite not merged or no data, not guessed)
 
