@@ -97,6 +97,8 @@ pub enum Cap {
     StructFieldTypes,
     FieldAccesses,
     CallGraph,
+    /// Call edges kept in the model (`call_edges`), whether or not a default consumer reads them.
+    CallEdges,
     TypeRelations,
     ImportGraph,
     /// Methods survive the model's exported-only prune. Not an extractor flag: TS/JS class
@@ -114,6 +116,7 @@ impl Cap {
             Cap::StructFieldTypes => caps.struct_field_types,
             Cap::FieldAccesses => caps.field_accesses,
             Cap::CallGraph => caps.call_graph,
+            Cap::CallEdges => caps.call_edges,
             Cap::TypeRelations => caps.type_relations,
             Cap::ImportGraph => caps.import_graph,
         }

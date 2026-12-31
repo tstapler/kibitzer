@@ -306,3 +306,106 @@ mod tests {
         assert!(run(&m).is_empty());
     }
 }
+
+#[cfg(test)]
+#[allow(non_snake_case)]
+mod field_language_tests {
+    use super::*;
+
+    fn run(file: &str, src: &str) -> Vec<ArchFinding> {
+        let repo = crate::test_support::TempRepo::new("pull-up-field-lang", &[(file, src)]);
+        repo.run_registry_entry("pull-up-field", &ArchitectureConfig::default())
+            .expect("runs")
+    }
+
+    /// `Base` (with a method, so it is not an empty marker) and subtypes `A`, `B`, `C`; each
+    /// subtype body is given. `ty` is the declared field type per language.
+    fn sample(lang: &str, base: &str, bodies: [&str; 3]) -> (String, String) {
+        let [a, b, c] = bodies;
+        let (file, text) = match lang {
+            "ts" => (
+                "a.ts",
+                format!(
+                    "class Base {{ run() {{}} {base} }}\nclass A extends Base {{ {a} }}\nclass B extends Base {{ {b} }}\nclass C extends Base {{ {c} }}\n"
+                ),
+            ),
+            "js" => (
+                "a.js",
+                format!(
+                    "class Base {{ run() {{}} {base} }}\nclass A extends Base {{ {a} }}\nclass B extends Base {{ {b} }}\nclass C extends Base {{ {c} }}\n"
+                ),
+            ),
+            "java" => (
+                "a.java",
+                format!(
+                    "package p;\nclass Base {{ void run() {{}} {base} }}\nclass A extends Base {{ {a} }}\nclass B extends Base {{ {b} }}\nclass C extends Base {{ {c} }}\n"
+                ),
+            ),
+            _ => (
+                "a.kt",
+                format!(
+                    "package p\nopen class Base {{\n    open fun run() {{}}\n    {base}\n}}\nclass A : Base() {{\n    {a}\n}}\nclass B : Base() {{\n    {b}\n}}\nclass C : Base() {{\n    {c}\n}}\n"
+                ),
+            ),
+        };
+        (file.to_string(), text)
+    }
+
+    fn field(lang: &str, name: &str, ty: &str) -> String {
+        match (lang, ty) {
+            ("ts", _) => format!("{name}: {ty} = 0;"),
+            ("js", _) => format!("{name} = 0;"),
+            ("java", _) => format!("{ty} {name};"),
+            _ => format!("var {name}: {ty} = 0"),
+        }
+    }
+
+    const TYPED: [(&str, &str); 3] = [("ts", "number"), ("java", "int"), ("kt", "Int")];
+
+    #[test]
+    fn pull_up_field_should_Fire_When_MostSiblingsDeclareTheSameNameAndType() {
+        for (lang, ty) in TYPED {
+            let f = field(lang, "id", ty);
+            let (file, src) = sample(lang, "", [&f, &f, ""]);
+            let found = run(&file, &src);
+            assert_eq!(found.len(), 1, "{lang}: {found:?}");
+            assert!(found[0].message.contains("'id'"), "{lang}: {found:?}");
+        }
+    }
+
+    #[test]
+    fn pull_up_field_should_StaySilent_When_TypeDiffersMinorityOrSuperHasIt() {
+        for (lang, ty) in TYPED {
+            let f = field(lang, "id", ty);
+            let other_ty = if ty == "Int" {
+                "Long"
+            } else if ty == "int" {
+                "long"
+            } else {
+                "string"
+            };
+            let g = field(lang, "id", other_ty);
+            let (file, src) = sample(lang, "", [&f, &g, ""]);
+            assert!(
+                run(&file, &src).is_empty(),
+                "{lang}: same name, different type"
+            );
+            let (file, src) = sample(lang, "", [&f, "", ""]);
+            assert!(run(&file, &src).is_empty(), "{lang}: single subtype");
+            let (file, src) = sample(lang, "", [&f, &f, &field(lang, "other", ty)]);
+            assert_eq!(run(&file, &src).len(), 1, "{lang}: 2 of 3 is a majority");
+            let (file, src) = sample(lang, &f, [&f, &f, ""]);
+            assert!(run(&file, &src).is_empty(), "{lang}: supertype declares it");
+        }
+    }
+
+    #[test]
+    fn pull_up_field_should_StaySilent_When_JavaScriptHasNoFieldTypes() {
+        let (file, src) = sample(
+            "js",
+            "",
+            [&field("js", "id", ""), &field("js", "id", ""), ""],
+        );
+        assert!(run(&file, &src).is_empty());
+    }
+}

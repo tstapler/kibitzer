@@ -42,12 +42,12 @@ Codes: `D` default on, `O` registered but off by default, `G` a port that is not
 | 30 | `isp-fat-interface` | O | G | N | E | G | G |
 | 31 | `remove-middle-man` | O | O | O | G | G | G |
 | 32 | `single-call-site-delegation` | O | O | O | G | G | G |
-| 33 | `remove-setting-method` | O | G | G | G | G | G |
+| 33 | `remove-setting-method` | O | O | O | G | O | O |
 | 34 | `encapsulate-variable` | D | G | G | G | G | G |
 | 35 | `extract-superclass` | D | G | G | G | G | G |
 | 36 | `pull-up-method` | D | D | D | G | D | D |
 | 37 | `pull-up-constructor-body` | N | D | D | G | D | D |
-| 38 | `pull-up-field` | D | G | G | G | G | G |
+| 38 | `pull-up-field` | D | G | N | G | G | G |
 | 39 | `push-down-method` | D | G | G | G | G | G |
 | 40 | `push-down-field` | D | G | G | G | G | G |
 | 41 | `remove-subclass` | D | D | D | G | G | G |
@@ -55,7 +55,7 @@ Codes: `D` default on, `O` registered but off by default, `G` a port that is not
 | 43 | `unreferenced-private-symbol` | O | O | O | G | G | G |
 | 44 | `structural` | O | O | O | O | O | O |
 
-Totals over 44 families and 264 cells: D 75, O 76, G 66, E 28, N 19.
+Totals over 44 families and 264 cells: D 75, O 80, G 61, E 28, N 20.
 
 ## Registered names
 
@@ -93,7 +93,7 @@ Totals over 44 families and 264 cells: D 75, O 76, G 66, E 28, N 19.
 | `isp-fat-interface` | Go: `isp-fat-interface` |
 | `remove-middle-man` | Go: `remove-middle-man`; TypeScript: `remove-middle-man`; JavaScript: `remove-middle-man` |
 | `single-call-site-delegation` | Go: `single-call-site-delegation`; TypeScript: `single-call-site-delegation`; JavaScript: `single-call-site-delegation` |
-| `remove-setting-method` | Go: `remove-setting-method` |
+| `remove-setting-method` | Go: `remove-setting-method`; TypeScript: `remove-setting-method`; JavaScript: `remove-setting-method`; Java: `remove-setting-method`; Kotlin: `remove-setting-method` |
 | `encapsulate-variable` | Go: `go-encapsulate-variable` |
 | `extract-superclass` | Go: `extract-superclass` |
 | `pull-up-method` | Go: `pull-up-method`; TypeScript: `pull-up-method`; JavaScript: `pull-up-method`; Java: `pull-up-method`; Kotlin: `pull-up-method` |
@@ -179,11 +179,7 @@ Totals over 44 families and 264 cells: D 75, O 76, G 66, E 28, N 19.
 | `single-call-site-delegation` | Python | Planned: #298 |
 | `single-call-site-delegation` | Java | Planned: #298 |
 | `single-call-site-delegation` | Kotlin | Planned: #298 |
-| `remove-setting-method` | TypeScript | Planned: #298 |
-| `remove-setting-method` | JavaScript | Planned: #298 |
 | `remove-setting-method` | Python | Planned: #298 |
-| `remove-setting-method` | Java | Planned: #298 |
-| `remove-setting-method` | Kotlin | Planned: #298 |
 | `encapsulate-variable` | TypeScript | Planned: #298 |
 | `encapsulate-variable` | JavaScript | Planned: #298 |
 | `encapsulate-variable` | Python | Planned: #298 |
@@ -198,7 +194,7 @@ Totals over 44 families and 264 cells: D 75, O 76, G 66, E 28, N 19.
 | `pull-up-constructor-body` | Go | Not applicable: Go has no constructors or inheritance, so there is no constructor body to pull up. |
 | `pull-up-constructor-body` | Python | Planned: #298 |
 | `pull-up-field` | TypeScript | Planned: #298 |
-| `pull-up-field` | JavaScript | Planned: #298 |
+| `pull-up-field` | JavaScript | Not applicable: JavaScript fields carry no declared type text, and pull-up-field only matches a name together with its type, so it can never fire. |
 | `pull-up-field` | Python | Planned: #298 |
 | `pull-up-field` | Java | Planned: #298 |
 | `pull-up-field` | Kotlin | Planned: #298 |

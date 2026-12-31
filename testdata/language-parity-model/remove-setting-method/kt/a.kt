@@ -1,4 +1,4 @@
 class T {
   var name: String = ""
-  fun setName(n: String) { this.name = n }
+  private fun setName(n: String) { this.name = n }
 }

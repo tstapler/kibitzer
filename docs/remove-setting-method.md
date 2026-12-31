@@ -6,11 +6,17 @@ Fowler's Remove Setting Method (`src/remove_setting_method.rs`,
 
 ## Mechanism
 
-Go only; Rust is the separate `remove-setting-method-rust` (below). A setter is a method named `Set*`/`set*`
+Go, TypeScript/JavaScript, Java and Kotlin (opt-in); Rust is the separate `remove-setting-method-rust` (below). A setter is a method named `Set*`/`set*`
 (uppercase after the prefix) that writes exactly one receiver field, reads no field, and makes
 no calls. It is flagged when no call site names it (callee's last segment, resolved or not), or
 every call site is a same-directory `New*`/`new*` function whose name contains the setter's
 type name (or is bare `New`/`new`).
+
+Outside Go the setter must be non-public (a TS/JS method is never `exported`, so an exported owning
+class stands in), every call must come from the owning type's constructor, that constructor body
+must be flat (no braces, arrow, `function` or `::` inside, so a closure cannot run later), and
+every textual mention of the name must be accounted for by a declaration or a call edge. Python
+has no field data and stays silent.
 
 Skipped: exported setters outside an `internal/` path segment, test files, and types with an
 `implements` edge. Callers match by name alone, so a same-named setter on another type

@@ -1,7 +1,10 @@
-//! Fowler's Remove Setting Method (Go only): a `Set*`/`set*` method that writes one receiver
+//! Fowler's Remove Setting Method (Go, TS/JS, Java, Kotlin): a `Set*`/`set*` method that writes one receiver
 //! field, makes no calls, and is never called or only called from constructors. Callers match
 //! by callee name alone (over-counts, so fewer findings). Skips exported setters outside
 //! `internal/`, test files, and types with an `implements` edge. See docs/remove-setting-method.md.
+//! Outside Go, call edges are partial (unresolved receivers produce none), so a finding also
+//! needs every textual mention of the setter name to be accounted for by an edge or a
+//! declaration; a TS/JS method is never `exported`, so its owning type's flag stands in.
 //! Rust is the separate `remove-setting-method-rust` (`rust.rs`): Rust has no call edges.
 
 mod rust;
@@ -12,8 +15,10 @@ use std::path::Path;
 
 use crate::arch_model::{AccessKind, ArchModel, SymbolKind, SymbolNode};
 use crate::architecture_checks::{ArchFinding, ArchModelChecker};
+use crate::checker::Language;
 use crate::checkers::is_test_file;
 use crate::config::ArchitectureConfig;
+use crate::language_caps::LanguageCapabilities;
 use crate::middle_man::{implementer_type_ids, implements_declared_interface};
 use crate::model_arm::ModelArm;
 
@@ -43,6 +48,12 @@ impl ArchModelChecker for RemoveSettingMethodChecker {
         let makes_calls: HashSet<&str> = model.call_edges.iter().map(|e| e.from.as_str()).collect();
         let writes = single_field_writers(model);
         let callers_by_name = callers_by_callee_name(model, &symbols_by_id);
+        let exported_types: HashSet<&str> = symbols_by_id
+            .values()
+            .filter(|s| s.kind == SymbolKind::Type && s.exported)
+            .map(|s| s.id.as_str())
+            .collect();
+        let mut mentions = Mentions::new(model);
 
         let mut findings: Vec<ArchFinding> = model
             .packages
@@ -51,11 +62,17 @@ impl ArchModelChecker for RemoveSettingMethodChecker {
             .filter(|(pkg_path, sym)| {
                 is_candidate(pkg_path, sym, &model.repo_root, &implementers)
                     && !makes_calls.contains(sym.id.as_str())
+                    && !exported_owner(sym, &exported_types)
             })
             .filter_map(|(pkg_path, sym)| {
                 let field = writes.get(sym.id.as_str())?;
                 let callers = callers_by_name.get(sym.name.as_str());
-                finding_for(pkg_path, sym, field, callers.map_or(&[][..], Vec::as_slice))
+                let callers = callers.map_or(&[][..], Vec::as_slice);
+                let unaccounted = !is_go(sym) && mentions.exceed(&sym.name, callers.len());
+                if unaccounted {
+                    return None;
+                }
+                finding_for(pkg_path, sym, field, callers)
             })
             .collect();
         findings.sort_by(|a, b| (&a.file, a.line).cmp(&(&b.file, b.line)));
@@ -113,12 +130,118 @@ fn is_candidate(
     sym.kind == SymbolKind::Method
         // Rust has no call edges to vet callers; `remove-setting-method-rust` covers it.
         && ModelArm::of_path(&sym.file) == ModelArm::NonRust
-        // TS/JS now have field accesses; T3.6e lifts this once the port has corpus evidence.
-        && sym.file.extension().is_some_and(|e| e == "go")
+        // Python has no field data, so no setter of it ever has a recorded write.
+        && has_field_data(&sym.file)
         && is_setter_name(&sym.name)
         && (!sym.exported || is_internal_package(pkg_path))
         && !is_test_file(sym.file.strip_prefix(repo_root).unwrap_or(&sym.file))
         && !implements_declared_interface(sym, implementers)
+}
+
+fn is_go(sym: &SymbolNode) -> bool {
+    sym.file.extension().is_some_and(|e| e == "go")
+}
+
+fn has_field_data(file: &Path) -> bool {
+    file.extension()
+        .and_then(|e| e.to_str())
+        .and_then(Language::from_extension)
+        .is_some_and(|l| LanguageCapabilities::for_language(l).field_accesses)
+}
+
+/// TS/JS only: `exported` is never set on a class method, so an exported owner means a public API.
+fn exported_owner(sym: &SymbolNode, exported_types: &HashSet<&str>) -> bool {
+    let is_ts_js = sym
+        .file
+        .extension()
+        .and_then(|e| e.to_str())
+        .and_then(Language::from_extension)
+        .is_some_and(|l| {
+            matches!(
+                l,
+                Language::TypeScript | Language::Tsx | Language::JavaScript
+            )
+        });
+    is_ts_js
+        && sym
+            .id
+            .rsplit_once('.')
+            .is_some_and(|(owner, _)| exported_types.contains(owner))
+}
+
+/// Word-boundary mentions of a name across the model's non-Go sources, counted once per name.
+struct Mentions<'a> {
+    model: &'a ArchModel,
+    sources: Option<Vec<String>>,
+    declarations: HashMap<&'a str, usize>,
+}
+
+impl<'a> Mentions<'a> {
+    fn new(model: &'a ArchModel) -> Self {
+        let mut declarations: HashMap<&str, usize> = HashMap::new();
+        for s in model.packages.values().flat_map(|p| &p.symbols) {
+            *declarations.entry(s.name.as_str()).or_default() += 1;
+        }
+        Self {
+            model,
+            sources: None,
+            declarations,
+        }
+    }
+
+    /// True when `name` appears more often than its declarations plus `edges` call edges.
+    fn exceed(&mut self, name: &str, edges: usize) -> bool {
+        let model = self.model;
+        let sources = self.sources.get_or_insert_with(|| {
+            model
+                .packages
+                .values()
+                .flat_map(|p| &p.files)
+                .filter(|f| has_field_data(f) && f.extension().is_some_and(|e| e != "go"))
+                .filter_map(|f| std::fs::read_to_string(f).ok())
+                .collect()
+        });
+        let found: usize = sources.iter().map(|s| word_count(s, name)).sum();
+        found > self.declarations.get(name).copied().unwrap_or(0) + edges
+    }
+}
+
+fn word_count(source: &str, word: &str) -> usize {
+    let is_ident = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
+    source
+        .match_indices(word)
+        .filter(|(i, _)| {
+            let before = source[..*i].chars().next_back();
+            let after = source[i + word.len()..].chars().next();
+            !before.is_some_and(is_ident) && !after.is_some_and(is_ident)
+        })
+        .count()
+}
+
+/// A closure or anonymous class made in a constructor can call the setter long after
+/// construction, and the call edge is attributed to the constructor; only a body with no
+/// brace beyond its own pair and no arrow, `function` or method reference is accepted. Unreadable or unbounded bodies are not.
+fn has_flat_body(method: &SymbolNode) -> bool {
+    let Some(end) = method.end_line else {
+        return false;
+    };
+    let Ok(source) = std::fs::read_to_string(&method.file) else {
+        return false;
+    };
+    let body: String = source
+        .lines()
+        .skip(method.line.saturating_sub(1))
+        .take(end.saturating_sub(method.line) + 1)
+        .collect::<Vec<_>>()
+        .join("\n");
+    let Some(open) = body.find('{') else {
+        return false;
+    };
+    let inner = &body[open + 1..];
+    let nested_fn = ["=>", "->", "function", "::"]
+        .iter()
+        .any(|m| inner.contains(m));
+    !nested_fn && inner.matches('{').count() == 0 && inner.matches('}').count() == 1
 }
 
 fn is_setter_name(name: &str) -> bool {
@@ -134,6 +257,13 @@ fn is_internal_package(pkg_path: &str) -> bool {
 }
 
 fn is_constructor(caller: &SymbolNode, setter: &SymbolNode) -> bool {
+    if !is_go(setter) {
+        return caller.kind == SymbolKind::Method
+            && caller.file == setter.file
+            && caller.parent == setter.parent
+            && crate::hierarchy_checks::is_constructor(caller)
+            && has_flat_body(caller);
+    }
     caller.kind == SymbolKind::Function
         && caller.file.parent() == setter.file.parent()
         && CONSTRUCTOR_PREFIXES.iter().any(|prefix| {
@@ -177,6 +307,209 @@ fn finding_for(
         severity_override: None,
         operation: None,
     })
+}
+
+#[cfg(test)]
+#[allow(non_snake_case)]
+mod field_language_tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn run(file: &str, src: &str) -> Vec<ArchFinding> {
+        let repo = crate::test_support::TempRepo::new("remove-setting-lang", &[(file, src)]);
+        repo.run_registry_entry("remove-setting-method", &ArchitectureConfig::default())
+            .expect("runs")
+    }
+
+    const TS: &str =
+        "class Box {\n  private name = '';\n  setName(v: string) { this.name = v; }\n}\n";
+    const JAVA: &str = "package p;\nclass Box {\n  private String name;\n  private void setName(String v) { this.name = v; }\n";
+    const KT: &str = "package p\nclass Box {\n  private var name = \"\"\n  private fun setName(v: String) { this.name = v }\n";
+
+    fn with_tail(lang: &str, tail: &str) -> (String, String) {
+        let (file, head) = match lang {
+            "ts" => ("a.ts", TS.strip_suffix("}\n").expect("ends with brace")),
+            "java" => ("a.java", JAVA),
+            _ => ("a.kt", KT),
+        };
+        (file.to_string(), format!("{head}{tail}}}\n"))
+    }
+
+    fn found(lang: &str, tail: &str) -> Vec<ArchFinding> {
+        let (file, src) = with_tail(lang, tail);
+        run(&file, &src)
+    }
+
+    #[test]
+    fn remove_setting_method_should_Fire_When_SetterIsNeverCalled() {
+        for lang in ["ts", "java", "kt"] {
+            let f = found(lang, "");
+            assert_eq!(f.len(), 1, "{lang}: {f:?}");
+            assert!(f[0].message.contains("is never called"), "{lang}: {f:?}");
+            assert!(f[0].message.contains("'name'"), "{lang}: {f:?}");
+        }
+    }
+
+    #[test]
+    fn remove_setting_method_should_Fire_When_OnlyTheOwnConstructorCallsIt() {
+        let ctor = [
+            ("ts", "  constructor() { this.setName('a'); }\n"),
+            ("java", "  Box() { setName(\"a\"); }\n"),
+            ("kt", "  constructor() { setName(\"a\") }\n"),
+        ];
+        for (lang, tail) in ctor {
+            let f = found(lang, tail);
+            assert_eq!(f.len(), 1, "{lang}: {f:?}");
+            assert!(
+                f[0].message.contains("only called from constructors"),
+                "{lang}: {f:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn remove_setting_method_should_StaySilent_When_AnotherMethodCallsIt() {
+        let other = [
+            ("ts", "  reset() { this.setName(''); }\n"),
+            ("java", "  void reset() { setName(\"\"); }\n"),
+            ("kt", "  fun reset() { setName(\"\") }\n"),
+        ];
+        for (lang, tail) in other {
+            assert!(found(lang, tail).is_empty(), "{lang}");
+        }
+    }
+
+    #[test]
+    fn remove_setting_method_should_StaySilent_When_CallIsThroughAnUnresolvedReceiver() {
+        let other = [
+            ("ts", "  reset(h: any) { h.inner.setName(''); }\n"),
+            (
+                "java",
+                "  void reset(Object h) { h.inner.setName(\"\"); }\n",
+            ),
+            ("kt", "  fun reset(h: Any) { h.inner.setName(\"\") }\n"),
+        ];
+        for (lang, tail) in other {
+            assert!(found(lang, tail).is_empty(), "{lang}");
+        }
+    }
+
+    #[test]
+    fn remove_setting_method_should_StaySilent_When_SetterIsPublicApi() {
+        let ts = "export class Box {\n  private name = '';\n  setName(v: string) { this.name = v; }\n}\n";
+        assert!(run("a.ts", ts).is_empty(), "exported TS class");
+        let java = JAVA.replace("private void", "public void");
+        assert!(
+            run("a.java", &format!("{java}}}\n")).is_empty(),
+            "public Java setter"
+        );
+        for vis in ["", "public "] {
+            let kt = KT.replace("private fun", &format!("{vis}fun"));
+            assert!(
+                run("a.kt", &format!("{kt}}}\n")).is_empty(),
+                "Kotlin {vis:?} setter"
+            );
+        }
+    }
+
+    #[test]
+    fn remove_setting_method_should_StaySilent_When_SetterDoesMoreThanWriteOneField() {
+        let reads = "class Box {\n  private n = 0;\n  setN(v: number) { if (this.n !== v) { this.n = v; } }\n}\n";
+        assert!(run("a.ts", reads).is_empty(), "read plus write");
+        let two = "class Box {\n  private n = 0; private d = false;\n  setN(v: number) { this.n = v; this.d = true; }\n}\n";
+        assert!(run("a.ts", two).is_empty(), "two fields");
+    }
+
+    #[test]
+    fn remove_setting_method_should_StaySilent_When_NotSetterNamedOrPython() {
+        let ts = TS.replace("setName", "setup");
+        assert!(run("a.ts", &ts).is_empty(), "no uppercase after set");
+        let py = "class Box:\n    def setName(self, v):\n        self.name = v\n";
+        assert!(run("a.py", py).is_empty(), "python has no field data");
+    }
+
+    #[test]
+    fn remove_setting_method_should_Fire_When_JavaScriptSetterIsNeverCalled() {
+        let js = "class Box {\n  #name = '';\n  setName(v) { this.#name = v; }\n}\n";
+        let f = run("a.js", js);
+        assert_eq!(f.len(), 1, "{f:?}");
+    }
+
+    #[test]
+    fn remove_setting_method_should_StaySilent_When_ConstructorOfAnotherTypeOrAClosureCalls() {
+        let other = "class Other {\n  constructor(b: Box) { b.setName('a'); }\n}\n";
+        let (file, src) = with_tail("ts", "");
+        assert!(
+            run(&file, &format!("{src}{other}")).is_empty(),
+            "other type's constructor"
+        );
+        let closure = "  constructor() { setTimeout(() => this.setName('a'), 1); }\n";
+        assert!(
+            found("ts", closure).is_empty(),
+            "closure inside the constructor"
+        );
+        let closure = "  Box() { Runnable r = () -> setName(\"a\"); }\n";
+        assert!(
+            found("java", closure).is_empty(),
+            "lambda inside the constructor"
+        );
+    }
+
+    #[test]
+    fn remove_setting_method_should_StaySilent_When_NameIsMentionedWithoutACallEdge() {
+        let value = [
+            ("ts", "  reset() { const f = this.setName; }\n"),
+            ("java", "  void reset() { Object f = this::setName; }\n"),
+            ("kt", "  fun reset() { val f = this::setName }\n"),
+        ];
+        for (lang, tail) in value {
+            assert!(
+                found(lang, tail).is_empty(),
+                "{lang}: method used as a value"
+            );
+        }
+    }
+
+    #[test]
+    fn remove_setting_method_should_StaySilent_When_AConstructorOfASameNamedClassInAnotherFileCalls()
+     {
+        let (file, src) = with_tail("ts", "");
+        let other = "class Box {\n  constructor(o: any) { o.setName('x'); }\n}\n";
+        let repo = crate::test_support::TempRepo::new(
+            "remove-setting-lang",
+            &[(&file, &src), ("b.ts", other)],
+        );
+        let found = repo
+            .run_registry_entry("remove-setting-method", &ArchitectureConfig::default())
+            .expect("runs");
+        assert!(found.is_empty(), "{found:?}");
+    }
+
+    #[test]
+    fn remove_setting_method_should_StaySilent_When_ConstructorHasANestedBlock() {
+        let nested = "  constructor(x: boolean) { if (x) { this.setName('a'); } }\n";
+        assert!(found("ts", nested).is_empty());
+    }
+
+    #[test]
+    fn word_count_should_RespectIdentifierBoundaries_When_Counting() {
+        assert_eq!(
+            word_count("setName(1); xsetName(2); setNames(3); $setName", "setName"),
+            1
+        );
+        assert_eq!(word_count("a.setName(1) setName", "setName"), 2);
+    }
+
+    #[test]
+    fn exported_owner_should_OnlyApplyToTsJs_When_SymbolExported() {
+        let owner: HashSet<&str> = ["p::Box"].into();
+        let mut s =
+            crate::hierarchy_checks::fixtures::sym("p", "setName", SymbolKind::Method, Some("Box"));
+        s.file = PathBuf::from("/r/a.ts");
+        assert!(exported_owner(&s, &owner));
+        s.file = PathBuf::from("/r/A.java");
+        assert!(!exported_owner(&s, &owner));
+    }
 }
 
 #[cfg(test)]

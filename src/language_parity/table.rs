@@ -71,6 +71,7 @@ const GO_BUILD: &str =
     "Measures Go package build cost, which has no equivalent in this language's module system.";
 const NO_INTERFACES: &str =
     "JavaScript has no interface declarations, so there is no fat interface to split.";
+const NO_FIELD_TYPES: &str = "JavaScript fields carry no declared type text, and pull-up-field only matches a name together with its type, so it can never fire.";
 const NO_CTORS: &str =
     "Go has no constructors or inheritance, so there is no constructor body to pull up.";
 
@@ -85,6 +86,8 @@ const PUSH_DOWN: &[Cap] = &[Cap::TypeRelations, Cap::CallGraph, Cap::ExportedMet
 /// Skips Java and Kotlin subtypes explicitly; TS/JS methods are pruned before it runs.
 const COLLAPSE: &[Cap] = &[Cap::TypeRelations, Cap::ExportedMethods];
 const MIDDLE_MAN: &[Cap] = &[Cap::CallGraph];
+/// Reads call edges directly, so Java and Kotlin (edges without a call-graph consumer) qualify.
+const SETTER: &[Cap] = &[Cap::FieldAccesses, Cap::CallEdges];
 
 /// TypeScript cells whose registered names cover `.ts` but not `.tsx` (no `-tsx` name exists yet).
 pub static TSX_GAPS: &[&str] = &[
@@ -417,11 +420,11 @@ pub static LANGUAGE_PARITY: &[FamilyRow] = &[
         "remove-setting-method",
         [
             model(&["remove-setting-method"], &[Cap::FieldAccesses]),
+            model(&["remove-setting-method"], SETTER),
+            model(&["remove-setting-method"], SETTER),
             G,
-            G,
-            G,
-            G,
-            G,
+            model(&["remove-setting-method"], SETTER),
+            model(&["remove-setting-method"], SETTER),
         ],
     ),
     row(
@@ -463,7 +466,14 @@ pub static LANGUAGE_PARITY: &[FamilyRow] = &[
     ),
     row(
         "pull-up-field",
-        [model(&["pull-up-field"], GO_FIELDS), G, G, G, G, G],
+        [
+            model(&["pull-up-field"], GO_FIELDS),
+            G,
+            na(NO_FIELD_TYPES),
+            G,
+            G,
+            G,
+        ],
     ),
     row(
         "push-down-method",

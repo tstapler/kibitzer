@@ -7,13 +7,13 @@ see `suppressing-checks.md`.
 | Check | Fowler | Fires when | Languages |
 |---|---|---|---|
 | `remove-subclass` | Remove Subclass | Leaf subtype; ≥1 method, every one `SymbolNode::is_constant_return`; no field of the subtype is read by any method | Go, TS/JS (Java/Kotlin never fire: `is_constant_return` is always false) |
-| `extract-superclass` | Extract Superclass | Two same-package types, no edge between them, ≥ `MIN_METHODS_FOR_CLUSTERING` (4) methods with field accesses each, Jaccard of accessed field *names* ≥ 0.5, ≥ 2 shared names; top 3 per package | Go only (field-access data) |
+| `extract-superclass` | Extract Superclass | Two same-package types, no edge between them, ≥ `MIN_METHODS_FOR_CLUSTERING` (4) methods with field accesses each, Jaccard of accessed field *names* ≥ 0.5, ≥ 2 shared names; top 3 per package | Go; Java and Kotlin when scope allows (excluded by default; TS/JS class methods are pruned from the model, so it sees none) |
 | `collapse-hierarchy` | Collapse Hierarchy | Resolved `Extends` edge; subtype has ≥ 3 methods and < 20% of them are absent by name from its direct supertype | Go, TS/JS (Java/Kotlin subtypes skipped, see below) |
 | `push-down-method` | Push Down Method | Supertype method (≥2 subtypes) whose resolved callers, via the caller's own receiver, are all in one direct subtype's subtree | Go, TS/JS (call graph) |
-| `push-down-field` | Push Down Field | Unexported supertype field accessed only from one direct subtype; no access from the supertype or outside | Go only |
+| `push-down-field` | Push Down Field | Unexported supertype field accessed only from one direct subtype; no access from the supertype or outside | Go; TS/JS, Java and Kotlin when scope allows (excluded by default; no visibility data, and a bare inherited read in Java/Kotlin is not seen) |
 | `pull-up-method` | Pull Up Method | ≥2 sibling subtypes (a majority) with a same-signature method whose normalised bodies are identical; supertype lacks it | Go, TS/JS, Java, Kotlin |
 | `pull-up-constructor-body` | Pull Up Constructor Body | Same as `pull-up-method`, constructors only (`constructor`; Java name == type) | TS/JS, Java, Kotlin |
-| `pull-up-field` | Pull Up Field | A majority of subtypes declare a field with the same name and type text; supertype lacks it | Go only |
+| `pull-up-field` | Pull Up Field | A majority of subtypes declare a field with the same name and type text; supertype lacks it | Go; TS, Java and Kotlin when scope allows (excluded by default; JavaScript has no field types) |
 
 The last five have their own false-positive pages: `push-down-method-false-positives.md`,
 `push-down-field-false-positives.md`, `pull-up-method-false-positives.md`,
