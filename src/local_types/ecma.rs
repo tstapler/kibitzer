@@ -1,11 +1,6 @@
 //! `LocalTypes` for TypeScript, TSX and JavaScript (one grammar family, shared kinds).
 //! JavaScript has no annotations, so only `new X()` initialisers yield a type there.
 
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "wired by the T3.6 model-check ports")
-)]
-
 use std::collections::HashMap;
 
 use tree_sitter::Node;
@@ -74,6 +69,26 @@ impl LocalTypes for EcmaLocalTypes {
         file_aliases: Option<&HashMap<String, String>>,
     ) -> Option<String> {
         resolve_single_qualifier(type_name, file_aliases)
+    }
+
+    // `a.b` that is neither a callee (`a.b()`) nor a class reference (`new a.B()`).
+    fn data_member_access<'a>(&self, node: Node<'a>) -> Option<(Node<'a>, Node<'a>)> {
+        if node.kind() != "member_expression" {
+            return None;
+        }
+        let object = node
+            .child_by_field_name("object")
+            .filter(|o| o.kind() == "identifier")?;
+        let property = node.child_by_field_name("property")?;
+        let is_callee_or_ctor = node.parent().is_some_and(|p| {
+            let role = match p.kind() {
+                "call_expression" => "function",
+                "new_expression" => "constructor",
+                _ => return false,
+            };
+            p.child_by_field_name(role) == Some(node)
+        });
+        (!is_callee_or_ctor).then_some((object, property))
     }
 }
 

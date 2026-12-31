@@ -26,6 +26,14 @@ const fn model(names: &'static [&'static str], needs: &'static [Cap]) -> LangPar
     }
 }
 
+/// A shared model check's cell added by a project PR: needs a `LANG_FIXTURES` entry.
+const fn model_new(names: &'static [&'static str], needs: &'static [Cap]) -> LangParity {
+    LangParity::Supported {
+        via: Reach::Model { names, needs },
+        new_cell: true,
+    }
+}
+
 const fn same(key: &'static str) -> LangParity {
     LangParity::Supported {
         via: Reach::SameAs(key),
@@ -363,11 +371,25 @@ pub static LANGUAGE_PARITY: &[FamilyRow] = &[
     ),
     row(
         "feature-envy",
-        [model(&["feature-envy"], GO_FIELDS), G, G, G, G, G],
+        [
+            model(&["feature-envy"], GO_FIELDS),
+            model_new(&["feature-envy"], GO_FIELDS),
+            model_new(&["feature-envy"], GO_FIELDS),
+            G,
+            model_new(&["feature-envy"], GO_FIELDS),
+            model_new(&["feature-envy"], GO_FIELDS),
+        ],
     ),
     row(
         "god-class",
-        [model(&["god-class"], GO_FIELDS), G, G, G, G, G],
+        [
+            model(&["god-class"], GO_FIELDS),
+            model_new(&["god-class"], GO_FIELDS),
+            model_new(&["god-class"], GO_FIELDS),
+            G,
+            model_new(&["god-class"], GO_FIELDS),
+            model_new(&["god-class"], GO_FIELDS),
+        ],
     ),
     row(
         "lcom",
@@ -517,10 +539,15 @@ const STRUCTURAL: LangParity = model(
 const TS_JS_METHODS: &str =
     "TS/JS class methods are never exported, so the model prunes them and the check never fires";
 
+const NO_PY_FIELDS: &str =
+    "Python field data missed the recall bar (T3.2a), so ATFD and TCC have nothing to read.";
+
 /// Why a `Planned` cell is a gap although the plan table had it as built.
 pub static GAP_NOTES: &[(&str, Column, &str)] = &[
     ("push-down-method", Column::TypeScript, TS_JS_METHODS),
     ("push-down-method", Column::JavaScript, TS_JS_METHODS),
     ("collapse-hierarchy", Column::TypeScript, TS_JS_METHODS),
     ("collapse-hierarchy", Column::JavaScript, TS_JS_METHODS),
+    ("feature-envy", Column::Python, NO_PY_FIELDS),
+    ("god-class", Column::Python, NO_PY_FIELDS),
 ];

@@ -1440,7 +1440,11 @@ mod tests {
             repo_langs(true, false),
         );
         let text = text_of(&o);
-        assert_eq!(god_scope(&effective(Some(text))), Some(vec![]));
+        assert_eq!(
+            god_scope(&effective(Some(text))),
+            Some(vec!["**/*.rs".to_string(), "**/*.go".to_string()]),
+            "ported arms stay off: the entry names Rust and Go, not every language"
+        );
         let v: Value = serde_json::from_str(text).unwrap();
         assert_eq!(v["checks"][0]["architecture_checker"], "god-class");
         assert_eq!(v["checks"][0]["triggers"], json!(["batch"]));
@@ -1457,9 +1461,10 @@ mod tests {
         );
         let cfg = effective(Some(text_of(&o)));
         let scope = god_scope(&cfg).expect("entry");
-        assert!(
-            scope.is_empty(),
-            "an unscoped entry reaches .rs and .go: {scope:?}"
+        assert_eq!(
+            scope,
+            ["**/*.rs", "**/*.go"],
+            "reaches .rs and .go but not a ported arm"
         );
     }
 
@@ -1510,7 +1515,10 @@ mod tests {
         );
         let cfg = effective(Some(text_of(&on)));
         assert!(cfg.disabled.is_empty(), "{:?}", cfg.disabled);
-        assert_eq!(god_scope(&cfg), Some(vec![]));
+        assert_eq!(
+            god_scope(&cfg),
+            Some(vec!["**/*.rs".to_string(), "**/*.go".to_string()])
+        );
         let rust_back = plan_in(
             Action::Enable,
             "god-class",
@@ -1798,7 +1806,7 @@ mod tests {
         let out = plan_family(Action::Enable, "god-class", Column::Go, None);
         let msg = out.lines.join("\n");
         assert!(
-            msg.contains("--lang names the Go arm") && !msg.contains("this repo has"),
+            msg.contains("scoped to Rust and Go") && !msg.contains("this repo has"),
             "{msg}"
         );
         assert!(out.new_text.is_some());

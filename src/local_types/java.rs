@@ -2,11 +2,6 @@
 //! nothing. Not recorded (grammar gaps): `try (Foo f = ...)` resources, `instanceof Bar b`
 //! patterns, and record compact constructors (no `compact_constructor_declaration` lookup).
 
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "wired by the T3.6 model-check ports")
-)]
-
 use std::collections::HashMap;
 
 use tree_sitter::Node;
@@ -74,6 +69,17 @@ impl LocalTypes for JavaLocalTypes {
         file_aliases: Option<&HashMap<String, String>>,
     ) -> Option<String> {
         resolve_single_qualifier(type_name, file_aliases)
+    }
+
+    // `field_access` is never a method call; `a.b.m()` reads field `b` of `a`.
+    fn data_member_access<'a>(&self, node: Node<'a>) -> Option<(Node<'a>, Node<'a>)> {
+        if node.kind() != "field_access" {
+            return None;
+        }
+        let object = node
+            .child_by_field_name("object")
+            .filter(|o| o.kind() == "identifier")?;
+        Some((object, node.child_by_field_name("field")?))
     }
 }
 

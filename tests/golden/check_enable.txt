@@ -1200,7 +1200,7 @@ exit=1
 --- no config
 ##### god-class go
 $ kibitzer check enable god-class
-god-class: the Rust arm is on by default; this repo has .go files, so added an unscoped "checks" entry to opt the Go arm in too
+god-class: the Rust arm is on by default; added a "checks" entry scoped to Rust and Go to opt the Go arm in too
 wrote <dir>/.kibitzer/inspect.json
 exit=0
 --- config
@@ -1210,6 +1210,10 @@ exit=0
       "name": "god-class",
       "architecture_checker": "god-class",
       "severity": "advisory",
+      "scope": [
+        "**/*.rs",
+        "**/*.go"
+      ],
       "triggers": [
         "batch"
       ]
@@ -1217,7 +1221,7 @@ exit=0
   ]
 }
 $ kibitzer check enable god-class
-god-class: an explicit "checks" entry decides which languages report (Rust and Go when it has no scope)
+god-class: an explicit "checks" entry decides which languages report (Rust and Go/TypeScript/JavaScript/Java/Kotlin when it has no scope)
 exit=0
 --- config
 {
@@ -1226,6 +1230,10 @@ exit=0
       "name": "god-class",
       "architecture_checker": "god-class",
       "severity": "advisory",
+      "scope": [
+        "**/*.rs",
+        "**/*.go"
+      ],
       "triggers": [
         "batch"
       ]
@@ -1248,7 +1256,7 @@ exit=0
   "checks": []
 }
 $ kibitzer check enable god-class
-god-class: the Rust arm is on by default; this repo has .go files, so added an unscoped "checks" entry to opt the Go arm in too
+god-class: the Rust arm is on by default; added a "checks" entry scoped to Rust and Go to opt the Go arm in too
 wrote <dir>/.kibitzer/inspect.json
 exit=0
 --- config
@@ -1258,6 +1266,10 @@ exit=0
       "name": "god-class",
       "architecture_checker": "god-class",
       "severity": "advisory",
+      "scope": [
+        "**/*.rs",
+        "**/*.go"
+      ],
       "triggers": [
         "batch"
       ]
@@ -1274,6 +1286,10 @@ exit=2
       "name": "god-class",
       "architecture_checker": "god-class",
       "severity": "advisory",
+      "scope": [
+        "**/*.rs",
+        "**/*.go"
+      ],
       "triggers": [
         "batch"
       ]
@@ -1375,7 +1391,7 @@ exit=1
 --- no config
 ##### god-class go+rust
 $ kibitzer check enable god-class
-god-class: the Rust arm is on by default; this repo has .go files, so added an unscoped "checks" entry to opt the Go arm in too
+god-class: the Rust arm is on by default; added a "checks" entry scoped to Rust and Go to opt the Go arm in too
 wrote <dir>/.kibitzer/inspect.json
 exit=0
 --- config
@@ -1385,6 +1401,10 @@ exit=0
       "name": "god-class",
       "architecture_checker": "god-class",
       "severity": "advisory",
+      "scope": [
+        "**/*.rs",
+        "**/*.go"
+      ],
       "triggers": [
         "batch"
       ]
@@ -1392,7 +1412,7 @@ exit=0
   ]
 }
 $ kibitzer check enable god-class
-god-class: an explicit "checks" entry decides which languages report (Rust and Go when it has no scope)
+god-class: an explicit "checks" entry decides which languages report (Rust and Go/TypeScript/JavaScript/Java/Kotlin when it has no scope)
 exit=0
 --- config
 {
@@ -1401,6 +1421,10 @@ exit=0
       "name": "god-class",
       "architecture_checker": "god-class",
       "severity": "advisory",
+      "scope": [
+        "**/*.rs",
+        "**/*.go"
+      ],
       "triggers": [
         "batch"
       ]
@@ -1429,7 +1453,7 @@ exit=0
   ]
 }
 $ kibitzer check enable god-class
-god-class: enabled (removed from "disabled"): the Rust arm is on by default; this repo has .go files, so added an unscoped "checks" entry to opt the Go arm in too
+god-class: enabled (removed from "disabled"): the Rust arm is on by default; added a "checks" entry scoped to Rust and Go to opt the Go arm in too
 wrote <dir>/.kibitzer/inspect.json
 exit=0
 --- config
@@ -1439,6 +1463,10 @@ exit=0
       "name": "god-class",
       "architecture_checker": "god-class",
       "severity": "advisory",
+      "scope": [
+        "**/*.rs",
+        "**/*.go"
+      ],
       "triggers": [
         "batch"
       ]
@@ -1456,6 +1484,10 @@ exit=2
       "name": "god-class",
       "architecture_checker": "god-class",
       "severity": "advisory",
+      "scope": [
+        "**/*.rs",
+        "**/*.go"
+      ],
       "triggers": [
         "batch"
       ]
@@ -1503,7 +1535,7 @@ exit=0
 }
 ##### god-class explicit
 $ kibitzer check enable god-class
-god-class: an explicit "checks" entry decides which languages report (Rust and Go when it has no scope)
+god-class: an explicit "checks" entry decides which languages report (Rust and Go/TypeScript/JavaScript/Java/Kotlin when it has no scope)
 exit=0
 --- config
 {"checks":[{"name":"god-class","architecture_checker":"god-class"}]}$ kibitzer check disable god-class
@@ -1520,7 +1552,7 @@ god-class: already off here: the default entry is Rust-only, this repo has no .r
 exit=0
 --- no config
 $ kibitzer check enable god-class
-god-class: the Rust arm is on by default; this repo has .go files, so added an unscoped "checks" entry to opt the Go arm in too
+god-class: the Rust arm is on by default; added a "checks" entry scoped to Rust and Go to opt the Go arm in too
 wrote <dir>/.kibitzer/inspect.json
 exit=0
 --- config
@@ -1530,6 +1562,10 @@ exit=0
       "name": "god-class",
       "architecture_checker": "god-class",
       "severity": "advisory",
+      "scope": [
+        "**/*.rs",
+        "**/*.go"
+      ],
       "triggers": [
         "batch"
       ]
@@ -1549,7 +1585,7 @@ $ kibitzer explain god-class
 god-class
 Rust status: Supported (new default in v0.1.35)
 Default: on for Rust only (the default entry is scoped to **/*.rs)
-Go arm: opt-in; `kibitzer check enable god-class` adds an unscoped entry when the repo has .go files
+Go arm: opt-in; `kibitzer check enable god-class` adds an entry scoped to Rust and Go when the repo has .go files
 Suppress:
   one site: add `kibitzer:ignore god-class -- <why>` above the flagged type
   whole check: kibitzer check disable god-class (also removes a Go opt-in entry); or add "!**/*.rs" to a god-class entry's scope to skip Rust only
@@ -2943,7 +2979,7 @@ exit=2
 }
 ##### lang case 3
 $ kibitzer check enable god-class --lang go
-god-class: the Rust arm is on by default; --lang names the Go arm, so added an unscoped "checks" entry to opt it in whether or not the repo has .go files
+god-class: the Rust arm is on by default; added a "checks" entry scoped to Rust and Go to opt the Go arm in too
 wrote <dir>/.kibitzer/inspect.json
 exit=0
 --- config
@@ -2953,6 +2989,10 @@ exit=0
       "name": "god-class",
       "architecture_checker": "god-class",
       "severity": "advisory",
+      "scope": [
+        "**/*.rs",
+        "**/*.go"
+      ],
       "triggers": [
         "batch"
       ]
@@ -2960,8 +3000,8 @@ exit=0
   ]
 }
 $ kibitzer check enable god-class --lang typescript
-god-class (TypeScript): not built yet (see #298)
-exit=2
+god-class: an explicit "checks" entry decides which languages report (Rust and Go/TypeScript/JavaScript/Java/Kotlin when it has no scope)
+exit=0
 --- config
 {
   "checks": [
@@ -2969,6 +3009,10 @@ exit=2
       "name": "god-class",
       "architecture_checker": "god-class",
       "severity": "advisory",
+      "scope": [
+        "**/*.rs",
+        "**/*.go"
+      ],
       "triggers": [
         "batch"
       ]
@@ -3332,7 +3376,7 @@ exit=1
 }
 ##### lang god-class without go files
 $ kibitzer check enable god-class --lang go
-god-class: the Rust arm is on by default; --lang names the Go arm, so added an unscoped "checks" entry to opt it in whether or not the repo has .go files
+god-class: the Rust arm is on by default; added a "checks" entry scoped to Rust and Go to opt the Go arm in too
 wrote <dir>/.kibitzer/inspect.json
 exit=0
 --- config
@@ -3342,6 +3386,10 @@ exit=0
       "name": "god-class",
       "architecture_checker": "god-class",
       "severity": "advisory",
+      "scope": [
+        "**/*.rs",
+        "**/*.go"
+      ],
       "triggers": [
         "batch"
       ]

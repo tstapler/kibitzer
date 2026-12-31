@@ -7,7 +7,8 @@
 //! (ATFD) *or* look internally fragmented (TCC) for perfectly ordinary reasons, but all
 //! three at once is a much stronger God Class signal (PMD's `GodClassRule`, iPlasma).
 //!
-//! Go here, Rust in `rust_cohesion`; see [`GodClassChecker`]'s doc comment for the full scope/ceiling
+//! Go, TypeScript, JavaScript, Java and Kotlin here (through the `LocalTypes` adapters), Rust in
+//! `rust_cohesion`; see [`GodClassChecker`]'s doc comment for the full scope/ceiling
 //! list, especially ATFD's syntactic-type-only detection. ATFD's `pkg.Foo`-qualified
 //! locals resolve cross-package via `ArchModel::file_import_aliases`; same-package
 //! resolution needed no such step in the first place.
@@ -18,11 +19,12 @@ use std::path::{Path, PathBuf};
 use tree_sitter::{Node, Tree};
 
 use crate::arch_model::{ArchModel, PackageNode, SymbolNode};
-use crate::architecture_checks::{ArchFinding, ArchModelChecker, methods_by_type};
+use crate::architecture_checks::{ArchFinding, ArchModelChecker, methods_by_type_where};
 use crate::checker::{GrammarCache, Language};
-use crate::checkers::complexity::{SubtestHandling, cyclomatic_complexity};
+use crate::checkers::complexity::cyclomatic_complexity_in;
 use crate::config::ArchitectureConfig;
-use crate::local_types::{GO, LocalTypes};
+use crate::language_profile::LanguageProfile;
+use crate::local_types::{LocalTypes, for_language};
 use crate::node_kind::GoKind;
 
 /// PMD's default God Class thresholds (PMD's `GodClassRule`: `WMC > 47`, `ATFD > 5`,
@@ -92,6 +94,12 @@ impl ArchModelChecker for GodClassChecker {
         "god-class"
     }
 
+    /// TypeScript and JavaScript class methods are never `exported`, so an exported-only model
+    /// has none. The Go and Rust arms filter on `exported` themselves to judge what they did.
+    fn needs_private_symbols(&self) -> bool {
+        true
+    }
+
     fn check(&self, model: &ArchModel, _config: &ArchitectureConfig) -> Vec<ArchFinding> {
         model
             .packages
@@ -105,6 +113,7 @@ impl ArchModelChecker for GodClassChecker {
                     tcc: TCC_THRESHOLD,
                     min_methods: GOD_CLASS_MIN_METHODS,
                 },
+                true,
             ))
             .collect()
     }
@@ -125,33 +134,87 @@ impl ArchModelChecker for GodClassChecker {
 /// `GrammarCache::new()` per file avoids the cross-file reuse entirely.
 pub(crate) struct FileCache {
     cache: HashMap<PathBuf, Option<(String, Tree)>>,
+    by_extension: bool,
 }
 
 impl FileCache {
+    /// Parses every file as Go.
     pub(crate) fn new() -> Self {
         Self {
             cache: HashMap::new(),
+            by_extension: false,
+        }
+    }
+
+    /// Parses each file as the language its extension names, when a `LocalTypes` adapter
+    /// exists for it.
+    pub(crate) fn by_extension() -> Self {
+        Self {
+            by_extension: true,
+            ..Self::new()
         }
     }
 
     pub(crate) fn get(&mut self, file: &Path) -> Option<&(String, Tree)> {
+        let by_extension = self.by_extension;
         self.cache
             .entry(file.to_path_buf())
             .or_insert_with(|| {
+                let language = if by_extension {
+                    Language::for_path(file).filter(|l| for_language(*l).is_some())?
+                } else {
+                    Language::Go
+                };
                 let source = std::fs::read_to_string(file).ok()?;
-                let tree = GrammarCache::new().parse(Language::Go, &source).ok()?;
+                let tree = GrammarCache::new().parse(language, &source).ok()?;
                 Some((source, tree))
             })
             .as_ref()
     }
 }
 
+/// A method's declaration node re-found in its file, with that file's language and adapter.
+pub(crate) struct Located<'a> {
+    pub source: &'a str,
+    pub node: Node<'a>,
+    pub lt: &'static dyn LocalTypes,
+    pub language: Language,
+}
+
+/// `sym`'s declaration in a [`FileCache::by_extension`] cache; `None` for a language without an
+/// adapter, an unreadable file or a declaration that cannot be re-found.
+pub(crate) fn locate_method<'a>(files: &'a mut FileCache, sym: &SymbolNode) -> Option<Located<'a>> {
+    let language = Language::for_path(&sym.file)?;
+    let lt = for_language(language)?;
+    let (source, tree) = files.get(&sym.file)?;
+    let node = lt.find_method_node(tree.root_node(), sym.line, &sym.name, source)?;
+    Some(Located {
+        source,
+        node,
+        lt,
+        language,
+    })
+}
+
+/// Whether the Go, ECMAScript, Java and Kotlin arms judge `sym`: a Go method only when exported
+/// (what an exported-only model used to leave), any other language's unless it is test code.
+pub(crate) fn is_judged_method(sym: &SymbolNode, repo_root: &Path) -> bool {
+    match Language::for_path(&sym.file) {
+        Some(Language::Go) => sym.exported,
+        Some(language) if for_language(language).is_some() => {
+            let rel = sym.file.strip_prefix(repo_root).unwrap_or(&sym.file);
+            !sym.is_test_code && !LanguageProfile::for_language(language).is_test_path(rel)
+        }
+        _ => false,
+    }
+}
+
 fn god_class_findings_for_package(pkg: &PackageNode, model: &ArchModel) -> Vec<ArchFinding> {
     let symbols_by_id: HashMap<&str, &SymbolNode> =
         pkg.symbols.iter().map(|s| (s.id.as_str(), s)).collect();
-    let mut files = FileCache::new();
+    let mut files = FileCache::by_extension();
 
-    methods_by_type(pkg)
+    methods_by_type_where(pkg, |sym| is_judged_method(sym, &model.repo_root))
         .into_iter()
         .filter_map(|(type_name, ids)| {
             if ids.len() < GOD_CLASS_MIN_METHODS {
@@ -203,13 +266,8 @@ fn total_wmc(
     ids.iter()
         .filter_map(|id| symbols_by_id.get(id).copied())
         .filter_map(|sym| {
-            let (source, tree) = files.get(&sym.file)?;
-            let node = GO.find_method_node(tree.root_node(), sym.line, &sym.name, source)?;
-            Some(cyclomatic_complexity(
-                node,
-                source.as_bytes(),
-                SubtestHandling::IncludeAll,
-            ))
+            let loc = locate_method(files, sym)?;
+            cyclomatic_complexity_in(loc.language, loc.node, loc.source.as_bytes())
         })
         .sum()
 }
@@ -272,14 +330,18 @@ fn distinct_foreign_field_accesses(
         let Some(sym) = symbols_by_id.get(id).copied() else {
             continue;
         };
-        let Some((source, tree)) = files.get(&sym.file) else {
-            continue;
-        };
-        let Some(node) = GO.find_method_node(tree.root_node(), sym.line, &sym.name, source) else {
+        let Some(loc) = locate_method(files, sym) else {
             continue;
         };
         let file_aliases = model.file_import_aliases.get(&sym.file);
-        collect_foreign_field_accesses(&GO, node, source, own_type, file_aliases, &mut seen);
+        collect_foreign_field_accesses(
+            loc.lt,
+            loc.node,
+            loc.source,
+            own_type,
+            file_aliases,
+            &mut seen,
+        );
     }
     seen.len()
 }
@@ -342,14 +404,10 @@ fn walk_selectors_on_typed_locals(
     ctx: &ForeignAccessCtx,
     out: &mut HashSet<(String, String)>,
 ) {
-    if GoKind::of(node) == GoKind::SelectorExpression
-        && !is_call_target(node)
-        && let Some(operand) = node.child_by_field_name("operand")
-        && GoKind::of(operand) == GoKind::Identifier
+    if let Some((operand, field)) = ctx.lt.data_member_access(node)
         && let Some(local_type) = ctx.typed_locals.get(node_text(operand, source))
         && let Some(foreign_type) =
             foreign_type_of(ctx.lt, local_type, ctx.own_type, ctx.file_aliases)
-        && let Some(field) = node.child_by_field_name("field")
     {
         out.insert((foreign_type, node_text(field, source).to_string()));
     }
@@ -376,6 +434,7 @@ pub(crate) fn is_call_target(selector: Node) -> bool {
 mod tests {
     use super::*;
     use crate::arch_model::{AccessKind, FieldAccessEdge, SymbolKind};
+    use crate::local_types::GO;
     use std::collections::BTreeMap;
 
     fn write_go_file(dir: &Path, name: &str, contents: &str) -> PathBuf {
@@ -650,5 +709,225 @@ mod tests {
             1,
             "a resolvable cross-package qualified type must now count toward ATFD"
         );
+    }
+
+    /// `(file name, source, method line, method name)` per language, each reading `d.a` and
+    /// `d.b` of a `Data` parameter and branching twice.
+    const POLYGLOT: [(&str, &str, usize, &str); 4] = [
+        (
+            "t.ts",
+            "class T {\n  m(d: Data) { if (d.a) { } if (d.b) { } return d.a; }\n}\n",
+            2,
+            "m",
+        ),
+        (
+            "T.java",
+            "class T {\n  int m(Data d) { if (d.a > 0) { } if (d.b > 0) { } return d.a; }\n}\n",
+            2,
+            "m",
+        ),
+        (
+            "t.kt",
+            "class T {\n  fun m(d: Data): Int { if (d.a > 0) { }; if (d.b > 0) { }; return d.a }\n}\n",
+            2,
+            "m",
+        ),
+        (
+            "t.js",
+            "class T {\n  m() { const d = new Data(); if (d.a) { } if (d.b) { } return d.a; }\n}\n",
+            2,
+            "m",
+        ),
+    ];
+
+    #[test]
+    fn atfd_and_wmc_read_a_non_go_method_through_its_languages_adapter() {
+        let dir = crate::test_support::unique_temp_dir("god-class");
+        for (name, src, line, method) in POLYGLOT {
+            let file = write_go_file(&dir, name, src);
+            let sym = method_symbol("pkg", "T", method, &file, line);
+            let mut map: HashMap<&str, &SymbolNode> = HashMap::new();
+            map.insert("m", &sym);
+            let mut files = FileCache::by_extension();
+            assert_eq!(
+                distinct_foreign_field_accesses(&["m"], &map, "T", &mut files, &empty_test_model()),
+                2,
+                "{name}: (Data, a) and (Data, b)"
+            );
+            assert_eq!(
+                total_wmc(&["m"], &map, &mut files),
+                3,
+                "{name}: 1 + two ifs"
+            );
+        }
+    }
+
+    #[test]
+    fn atfd_ignores_a_non_go_own_type_receiver_and_a_method_call() {
+        let dir = crate::test_support::unique_temp_dir("god-class");
+        let cases = [
+            (
+                "t.ts",
+                "class T {\n  m(o: T, d: Data) { return o.x + d.run(); }\n}\n",
+            ),
+            (
+                "T.java",
+                "class T {\n  int m(T o, Data d) { return o.x + d.run(); }\n}\n",
+            ),
+            (
+                "t.kt",
+                "class T {\n  fun m(o: T, d: Data): Int { return o.x + d.run() }\n}\n",
+            ),
+        ];
+        for (name, src) in cases {
+            let file = write_go_file(&dir, name, src);
+            let sym = method_symbol("pkg", "T", "m", &file, 2);
+            let mut map: HashMap<&str, &SymbolNode> = HashMap::new();
+            map.insert("m", &sym);
+            let mut files = FileCache::by_extension();
+            assert_eq!(
+                distinct_foreign_field_accesses(&["m"], &map, "T", &mut files, &empty_test_model()),
+                0,
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn locate_method_skips_languages_without_an_adapter() {
+        let dir = crate::test_support::unique_temp_dir("god-class");
+        let mut files = FileCache::by_extension();
+        for (name, src, line, method) in [
+            (
+                "t.py",
+                "class T:\n    def m(self, d: Data): return d.a\n",
+                2,
+                "m",
+            ),
+            ("t.rs", "impl T {\n    fn m(&self) {}\n}\n", 2, "m"),
+        ] {
+            let file = write_go_file(&dir, name, src);
+            let sym = method_symbol("pkg", "T", method, &file, line);
+            assert!(locate_method(&mut files, &sym).is_none(), "{name}");
+        }
+    }
+
+    #[test]
+    fn is_judged_method_keeps_only_exported_go_and_every_non_test_ported_method() {
+        let root = Path::new("/repo");
+        let sym = |file: &str, exported: bool| {
+            let mut s = method_symbol("pkg", "T", "m", Path::new(file), 1);
+            s.exported = exported;
+            s
+        };
+        assert!(is_judged_method(&sym("/repo/a.go", true), root));
+        assert!(!is_judged_method(&sym("/repo/a.go", false), root));
+        for ported in ["a.ts", "a.tsx", "a.js", "A.java", "a.kt"] {
+            let file = format!("/repo/src/{ported}");
+            assert!(is_judged_method(&sym(&file, false), root), "{ported}");
+        }
+        for test_path in ["src/test/java/A.java", "a.test.ts", "src/__tests__/a.ts"] {
+            let file = format!("/repo/{test_path}");
+            assert!(!is_judged_method(&sym(&file, true), root), "{test_path}");
+        }
+        for other in ["a.py", "a.rs", "a.sh", "Makefile"] {
+            let file = format!("/repo/{other}");
+            assert!(!is_judged_method(&sym(&file, true), root), "{other}");
+        }
+    }
+
+    #[test]
+    fn a_checkout_under_a_test_directory_is_not_a_test_file() {
+        let sym = method_symbol("pkg", "T", "m", Path::new("/work/tests/repo/src/A.java"), 1);
+        assert!(is_judged_method(&sym, Path::new("/work/tests/repo")));
+    }
+
+    fn heavy_methods(prefixes: &[&str], cond: &str, other: &str) -> String {
+        let branches = cond.repeat(12);
+        prefixes
+            .iter()
+            .enumerate()
+            .map(|(i, head)| {
+                head.replace("{n}", &i.to_string())
+                    .replace("{branches}", &branches)
+                    .replace("{other}", other)
+            })
+            .collect()
+    }
+
+    /// The model-private build must not change what the Go and Rust arms judge: a type whose
+    /// fourth method is unexported (Go) or private (Rust) stays below the method minimum.
+    fn assert_same_on_pruned_and_private_models(files: &[(&str, &str)], expect_findings: usize) {
+        let repo = crate::test_support::TempRepo::new("god-class-private", files);
+        let findings = |include_private| {
+            let model = crate::check::build_arch_model_for_check(
+                repo.root(),
+                repo.files(),
+                include_private,
+            )
+            .unwrap();
+            GodClassChecker
+                .check(&model, &ArchitectureConfig::default())
+                .into_iter()
+                .map(|f| f.message)
+                .collect::<Vec<_>>()
+        };
+        let pruned = findings(false);
+        assert_eq!(findings(true), pruned);
+        assert_eq!(pruned.len(), expect_findings, "{pruned:?}");
+    }
+
+    #[test]
+    fn go_arm_judges_the_same_methods_on_a_model_that_kept_private_symbols() {
+        let method = "func (g *G) {n}(o *Other) int {\n{branches}return g.{f} + o.A + o.B + o.C + o.D + o.E + o.F\n}\n\n";
+        let go = |names: [&str; 4]| {
+            let body: String = names
+                .iter()
+                .zip(["a", "b", "c", "d"])
+                .map(|(n, f)| {
+                    method
+                        .replace("{f}", f)
+                        .replace("{n}", n)
+                        .replace("{branches}", &"if o.A > 0 {\n}\n".repeat(12))
+                })
+                .collect();
+            format!(
+                "package p\n\ntype Other struct{{ A, B, C, D, E, F int }}\n\ntype G struct{{ a, b, c, d int }}\n\n{body}"
+            )
+        };
+        let gomod = ("go.mod", "module example.com/m\n\ngo 1.22\n");
+        let all_exported = go(["Ma", "Mb", "Mc", "Md"]);
+        assert_same_on_pruned_and_private_models(&[gomod, ("p/p.go", &all_exported)], 1);
+        let one_private = go(["Ma", "Mb", "Mc", "md"]);
+        assert_same_on_pruned_and_private_models(&[gomod, ("p/p.go", &one_private)], 0);
+    }
+
+    #[test]
+    fn rust_arm_judges_the_same_methods_on_a_model_that_kept_private_symbols() {
+        let rust = |vis: [&str; 4]| {
+            let body = heavy_methods(
+                &["    {vis0}fn m{n}(&self, o: &Other) -> u8 { {branches}self.{f} + o.a + o.b + o.c + o.d + o.e + o.f }\n";
+                    4],
+                "if o.a > 0 {} ",
+                "",
+            );
+            let mut out = String::new();
+            for (i, line) in body.lines().enumerate() {
+                out.push_str(
+                    &line
+                        .replace("{vis0}", vis[i])
+                        .replace("{f}", ["a", "b", "c", "d"][i]),
+                );
+                out.push('\n');
+            }
+            format!(
+                "pub struct Other {{ pub a: u8, pub b: u8, pub c: u8, pub d: u8, pub e: u8, pub f: u8 }}\npub struct G {{ a: u8, b: u8, c: u8, d: u8 }}\nimpl G {{\n{out}}}\n"
+            )
+        };
+        let toml = ("Cargo.toml", "[package]\nname = \"app\"\n");
+        let all_pub = rust(["pub ", "pub ", "pub ", "pub "]);
+        assert_same_on_pruned_and_private_models(&[toml, ("src/lib.rs", &all_pub)], 1);
+        let one_private = rust(["pub ", "pub ", "pub ", ""]);
+        assert_same_on_pruned_and_private_models(&[toml, ("src/lib.rs", &one_private)], 0);
     }
 }

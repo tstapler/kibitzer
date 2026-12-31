@@ -1301,11 +1301,21 @@ impl ArchModelChecker for LcomChecker {
 /// its own component — when the true answer is "unknown," not "zero cohesion." See
 /// `LcomChecker`'s doc comment.
 pub(crate) fn methods_by_type(pkg: &crate::arch_model::PackageNode) -> BTreeMap<&str, Vec<&str>> {
+    methods_by_type_where(pkg, |sym| {
+        sym.file.extension().is_some_and(|ext| ext == "go")
+    })
+}
+
+/// [`methods_by_type`] with the per-symbol file filter chosen by the caller.
+pub(crate) fn methods_by_type_where(
+    pkg: &crate::arch_model::PackageNode,
+    keep: impl Fn(&crate::arch_model::SymbolNode) -> bool,
+) -> BTreeMap<&str, Vec<&str>> {
     let mut map: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
     for sym in &pkg.symbols {
         if sym.kind == crate::arch_model::SymbolKind::Method
             && let Some(parent) = &sym.parent
-            && sym.file.extension().is_some_and(|ext| ext == "go")
+            && keep(sym)
         {
             map.entry(parent.as_str())
                 .or_default()

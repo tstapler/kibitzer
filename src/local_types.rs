@@ -1,9 +1,9 @@
 //! Per-language adapter for the syntactic local-type walk that `god_class` (ATFD),
 //! `feature_envy` and `isp_fat_interface` share: re-locating a symbol's declaration
 //! node, collecting the locals whose type is readable without type inference, and
-//! resolving a qualified type through the file's import aliases. Go is the only adapter
-//! a consumer is wired to; ECMAScript, Java and Kotlin adapters live in the
-//! submodules and are reached through [`for_language`] once a port (T3.6) wires them.
+//! resolving a qualified type through the file's import aliases. `god_class` and
+//! `feature_envy` reach every adapter through [`for_language`]; `isp_fat_interface` stays
+//! bound to [`GO`]. The ECMAScript, Java and Kotlin adapters live in the submodules.
 //!
 //! Shared limits of the non-Go adapters, each a grammar gap rather than a guess:
 //! - `val x = Foo()` (Kotlin) is indistinguishable from a function call without name
@@ -53,15 +53,14 @@ pub(crate) trait LocalTypes {
         type_name: &str,
         file_aliases: Option<&HashMap<String, String>>,
     ) -> Option<String>;
+
+    /// `(operand, field)` when `node` reads a field (not a method call) of a bare identifier,
+    /// the one shape ATFD counts: `local.field`.
+    fn data_member_access<'a>(&self, node: Node<'a>) -> Option<(Node<'a>, Node<'a>)>;
 }
 
 /// The adapter for `language`, or `None` for one without a local-type walker (Rust, Python
-/// and Bash). No consumer calls this yet: `god_class`, `feature_envy` and `isp_fat_interface`
-/// stay bound to [`GO`], so the new adapters produce no output.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "wired by the T3.6 model-check ports")
-)]
+/// and Bash).
 pub(crate) fn for_language(language: Language) -> Option<&'static dyn LocalTypes> {
     match language {
         Language::Go => Some(&GO),
@@ -200,6 +199,17 @@ impl LocalTypes for GoLocalTypes {
         let (alias, name) = type_name.split_once('.')?;
         let target_package = file_aliases?.get(alias)?;
         Some(format!("{target_package}::{name}"))
+    }
+
+    fn data_member_access<'a>(&self, node: Node<'a>) -> Option<(Node<'a>, Node<'a>)> {
+        if GoKind::of(node) != GoKind::SelectorExpression || crate::god_class::is_call_target(node)
+        {
+            return None;
+        }
+        let operand = node
+            .child_by_field_name("operand")
+            .filter(|o| GoKind::of(*o) == GoKind::Identifier)?;
+        Some((operand, node.child_by_field_name("field")?))
     }
 }
 
@@ -479,6 +489,68 @@ func M(i interface{}, s []S) {
                     .is_some(),
                 "{lang:?} adapter"
             );
+        }
+    }
+
+    fn accesses(lang: Language, src: &str) -> Vec<(String, String)> {
+        fn walk(lt: &dyn LocalTypes, node: Node, src: &str, out: &mut Vec<(String, String)>) {
+            if let Some((operand, field)) = lt.data_member_access(node) {
+                out.push((
+                    node_text(operand, src).to_string(),
+                    node_text(field, src).to_string(),
+                ));
+            }
+            let mut cursor = node.walk();
+            for child in node.children(&mut cursor) {
+                walk(lt, child, src, out);
+            }
+        }
+        let tree = GrammarCache::new().parse(lang, src).unwrap();
+        let mut out = Vec::new();
+        walk(for_language(lang).unwrap(), tree.root_node(), src, &mut out);
+        out
+    }
+
+    #[test]
+    fn data_member_access_counts_a_field_read_and_not_a_call_in_every_language() {
+        let cases = [
+            (
+                Language::Go,
+                "package p\nfunc f(a A) { _ = a.b; a.M(); a.c.M(); _ = (*a).d; _ = f().e }\n",
+                vec![("a", "b"), ("a", "c")],
+            ),
+            (
+                Language::TypeScript,
+                "function f(a: A) { a.b; a.m(); a.c.m(); new a.K(); this.x; a?.d; a[0]; g().e; }",
+                vec![("a", "b"), ("a", "c"), ("a", "d")],
+            ),
+            (
+                Language::Tsx,
+                "function f(a: A) { a.b; a.m(); return <div/>; }",
+                vec![("a", "b")],
+            ),
+            (
+                Language::JavaScript,
+                "function f(a) { a.b; a.m(); a.c.m(); new a.K(); this.x; }",
+                vec![("a", "b"), ("a", "c")],
+            ),
+            (
+                Language::Java,
+                "class A { void f(B a) { int x = a.b; a.m(); a.c.m(); int y = this.x; } }",
+                vec![("a", "b"), ("a", "c")],
+            ),
+            (
+                Language::Kotlin,
+                "class A { fun f(a: B) { val x = a.b; a.m(); a.c.m(); val y = this.x; a?.d } }",
+                vec![("a", "b"), ("a", "c"), ("a", "d")],
+            ),
+        ];
+        for (lang, src, want) in cases {
+            let want: Vec<(String, String)> = want
+                .into_iter()
+                .map(|(a, b)| (a.to_string(), b.to_string()))
+                .collect();
+            assert_eq!(accesses(lang, src), want, "{lang:?}");
         }
     }
 }

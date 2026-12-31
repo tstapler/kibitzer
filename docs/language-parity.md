@@ -36,8 +36,8 @@ Codes: `D` default on, `O` registered but off by default, `G` a port that is not
 | 24 | `package-size` | D | O | O | O | O | O |
 | 25 | `package-focus` | O | N | N | N | N | N |
 | 26 | `parameter-object` | D | D | G | G | G | G |
-| 27 | `feature-envy` | O | G | G | G | G | G |
-| 28 | `god-class` | O | G | G | G | G | G |
+| 27 | `feature-envy` | O | O | O | G | O | O |
+| 28 | `god-class` | O | O | O | G | O | O |
 | 29 | `lcom` | O | E | E | E | E | E |
 | 30 | `isp-fat-interface` | O | G | N | E | G | G |
 | 31 | `remove-middle-man` | O | O | O | G | G | G |
@@ -55,7 +55,7 @@ Codes: `D` default on, `O` registered but off by default, `G` a port that is not
 | 43 | `unreferenced-private-symbol` | O | O | O | G | G | G |
 | 44 | `structural` | O | O | O | O | O | O |
 
-Totals over 44 families and 264 cells: D 75, O 76, G 66, E 28, N 19.
+Totals over 44 families and 264 cells: D 75, O 84, G 58, E 28, N 19.
 
 ## Registered names
 
@@ -87,8 +87,8 @@ Totals over 44 families and 264 cells: D 75, O 76, G 66, E 28, N 19.
 | `package-size` | Go: `go-package-size`; TypeScript: `package-size-typescript`; JavaScript: `package-size-javascript`; Python: `package-size-python`; Java: `package-size-java`; Kotlin: `package-size-kotlin` |
 | `package-focus` | Go: `go-package-focus` |
 | `parameter-object` | Go: `parameter-object`; TypeScript: `parameter-object` |
-| `feature-envy` | Go: `feature-envy` |
-| `god-class` | Go: `god-class` |
+| `feature-envy` | Go: `feature-envy`; TypeScript: `feature-envy`; JavaScript: `feature-envy`; Java: `feature-envy`; Kotlin: `feature-envy` |
+| `god-class` | Go: `god-class`; TypeScript: `god-class`; JavaScript: `god-class`; Java: `god-class`; Kotlin: `god-class` |
 | `lcom` | Go: `lcom` |
 | `isp-fat-interface` | Go: `isp-fat-interface` |
 | `remove-middle-man` | Go: `remove-middle-man`; TypeScript: `remove-middle-man`; JavaScript: `remove-middle-man` |
@@ -153,16 +153,8 @@ Totals over 44 families and 264 cells: D 75, O 76, G 66, E 28, N 19.
 | `parameter-object` | Python | Planned: #298 |
 | `parameter-object` | Java | Planned: #298 |
 | `parameter-object` | Kotlin | Planned: #298 |
-| `feature-envy` | TypeScript | Planned: #298 |
-| `feature-envy` | JavaScript | Planned: #298 |
-| `feature-envy` | Python | Planned: #298 |
-| `feature-envy` | Java | Planned: #298 |
-| `feature-envy` | Kotlin | Planned: #298 |
-| `god-class` | TypeScript | Planned: #298 |
-| `god-class` | JavaScript | Planned: #298 |
-| `god-class` | Python | Planned: #298 |
-| `god-class` | Java | Planned: #298 |
-| `god-class` | Kotlin | Planned: #298 |
+| `feature-envy` | Python | Planned: #298 (Python field data missed the recall bar (T3.2a), so ATFD and TCC have nothing to read.) |
+| `god-class` | Python | Planned: #298 (Python field data missed the recall bar (T3.2a), so ATFD and TCC have nothing to read.) |
 | `lcom` | TypeScript | Evidence gate: T4.1g |
 | `lcom` | JavaScript | Evidence gate: T4.1g |
 | `lcom` | Python | Evidence gate: T4.1g |

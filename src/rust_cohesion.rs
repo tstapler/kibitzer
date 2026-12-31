@@ -21,8 +21,17 @@ pub(crate) fn inherent_methods<'a>(
     model: &ArchModel,
     pkg: &'a PackageNode,
 ) -> BTreeMap<&'a str, Vec<&'a SymbolNode>> {
+    inherent_methods_visible(model, pkg, false)
+}
+
+/// [`inherent_methods`]; `exported_only` drops what an exported-only model prune would have.
+fn inherent_methods_visible<'a>(
+    model: &ArchModel,
+    pkg: &'a PackageNode,
+    exported_only: bool,
+) -> BTreeMap<&'a str, Vec<&'a SymbolNode>> {
     let mut map: BTreeMap<&str, Vec<&SymbolNode>> = BTreeMap::new();
-    for s in &pkg.symbols {
+    for s in pkg.symbols.iter().filter(|s| s.exported || !exported_only) {
         let rel = s.file.strip_prefix(&model.repo_root).unwrap_or(&s.file);
         if s.kind == SymbolKind::Method
             && s.file.extension().is_some_and(|e| e == "rs")
@@ -39,9 +48,15 @@ pub(crate) fn inherent_methods<'a>(
 
 /// Where to anchor a type-level finding: the type's declaration when it shares the module of
 /// its `impl`, else the first method.
-fn anchor<'a>(pkg: &'a PackageNode, type_name: &str, methods: &[&'a SymbolNode]) -> &'a SymbolNode {
+fn anchor<'a>(
+    pkg: &'a PackageNode,
+    type_name: &str,
+    methods: &[&'a SymbolNode],
+    exported_only: bool,
+) -> &'a SymbolNode {
     pkg.symbols
         .iter()
+        .filter(|s| s.exported || !exported_only)
         .find(|s| s.kind == SymbolKind::Type && s.name == type_name)
         .unwrap_or(methods[0])
 }
@@ -309,12 +324,13 @@ fn stateful_type_id<'a>(
     pkg: &PackageNode,
     type_name: &str,
     structs: &[(&'a str, &'a BTreeSet<String>)],
+    exported_only: bool,
 ) -> Option<&'a str> {
     let own = format!("{}::{type_name}", pkg.path);
     let found = structs.iter().find(|(id, _)| *id == own);
     let found = match found {
         Some(found) => Some(found),
-        None if declares_type(pkg, type_name) => None,
+        None if declares_type(pkg, type_name, exported_only) => None,
         None => {
             let mut same_name = structs
                 .iter()
@@ -327,13 +343,20 @@ fn stateful_type_id<'a>(
         .map(|(id, _)| *id)
 }
 
-fn declares_type(pkg: &PackageNode, type_name: &str) -> bool {
+fn declares_type(pkg: &PackageNode, type_name: &str, exported_only: bool) -> bool {
     pkg.symbols
         .iter()
+        .filter(|s| s.exported || !exported_only)
         .any(|s| s.kind == SymbolKind::Type && s.name == type_name)
 }
 
-pub(crate) fn god_class(model: &ArchModel, limits: &GodClassLimits) -> Vec<ArchFinding> {
+/// `exported_only` makes a model that kept private symbols read as an exported-only one, for
+/// a caller that needs the private ones for other languages.
+pub(crate) fn god_class(
+    model: &ArchModel,
+    limits: &GodClassLimits,
+    exported_only: bool,
+) -> Vec<ArchFinding> {
     let fields_by_type = fields_by_type(model);
     let accesses = accesses_by_method(model);
     let structs: Vec<_> = rust_structs(model).collect();
@@ -341,8 +364,8 @@ pub(crate) fn god_class(model: &ArchModel, limits: &GodClassLimits) -> Vec<ArchF
     let mut messages = MessageBuilder::default();
     let mut findings = Vec::new();
     for pkg in model.packages.values() {
-        for (type_name, mut methods) in inherent_methods(model, pkg) {
-            if stateful_type_id(pkg, type_name, &structs).is_none() {
+        for (type_name, mut methods) in inherent_methods_visible(model, pkg, exported_only) {
+            if stateful_type_id(pkg, type_name, &structs, exported_only).is_none() {
                 continue;
             }
             methods.sort_by_key(|m| (&m.file, m.line));
@@ -359,7 +382,7 @@ pub(crate) fn god_class(model: &ArchModel, limits: &GodClassLimits) -> Vec<ArchF
             if wmc <= limits.wmc || atfd <= limits.atfd {
                 continue;
             }
-            let at = anchor(pkg, type_name, &methods);
+            let at = anchor(pkg, type_name, &methods, exported_only);
             findings.push(ArchFinding {
                 related_files: Vec::new(),
                 file: Some(at.file.clone()),

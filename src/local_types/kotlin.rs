@@ -1,11 +1,6 @@
 //! `LocalTypes` for Kotlin. Only explicit annotations are read: `val x = Foo()` is a
 //! call until names resolve, so it records nothing.
 
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "wired by the T3.6 model-check ports")
-)]
-
 use std::collections::HashMap;
 
 use tree_sitter::Node;
@@ -64,6 +59,19 @@ impl LocalTypes for KotlinLocalTypes {
         file_aliases: Option<&HashMap<String, String>>,
     ) -> Option<String> {
         resolve_single_qualifier(type_name, file_aliases)
+    }
+
+    // `a.b` as a receiver or value; `a.b(...)` (the callee of a `call_expression`) is a call.
+    fn data_member_access<'a>(&self, node: Node<'a>) -> Option<(Node<'a>, Node<'a>)> {
+        if node.kind() != "navigation_expression" {
+            return None;
+        }
+        let object = node.named_child(0).filter(|o| o.kind() == "identifier")?;
+        let field = node.named_child(1).filter(|f| f.kind() == "identifier")?;
+        let is_callee = node
+            .parent()
+            .is_some_and(|p| p.kind() == "call_expression" && p.named_child(0) == Some(node));
+        (!is_callee).then_some((object, field))
     }
 }
 

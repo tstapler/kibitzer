@@ -1,8 +1,9 @@
 //! Fowler's **Feature Envy** → **Move Function** / **Move Field**: a method that reaches into
 //! another type's data far more than its own (Tsantalis & Chatzigeorgiou, IEEE TSE 2009).
 //! Foreign field accesses come from `god_class`'s ATFD walker, foreign calls from
-//! `ArchModel::call_edges`, own accesses from `ArchModel::field_accesses`. Go only; opt-in via
-//! `model_registry()`. Skips test files, delegation-named types, pure delegations, tiny methods,
+//! `ArchModel::call_edges`, own accesses from `ArchModel::field_accesses`. Go, TypeScript,
+//! JavaScript, Java and Kotlin (the `LocalTypes` adapters); Rust has `feature-envy-rust`.
+//! Opt-in via `model_registry()`. Skips test files, delegation-named types, pure delegations, tiny methods,
 //! orchestrator/config receivers (`ORCHESTRATOR_SUFFIXES`) and method-less record targets.
 
 use std::collections::{HashMap, HashSet};
@@ -11,12 +12,14 @@ use std::path::Path;
 use tree_sitter::Node;
 
 use crate::arch_model::{ArchModel, PackageNode, SymbolNode};
-use crate::architecture_checks::{ArchFinding, ArchModelChecker, methods_by_type};
+use crate::architecture_checks::{ArchFinding, ArchModelChecker, methods_by_type_where};
+use crate::checker::Language;
 use crate::checkers::is_test_file;
 use crate::config::ArchitectureConfig;
 use crate::edge_index::EdgeIndex;
-use crate::god_class::{FileCache, collect_foreign_field_accesses};
-use crate::local_types::{GO, LocalTypes};
+use crate::god_class::{FileCache, collect_foreign_field_accesses, locate_method};
+use crate::language_profile::LanguageProfile;
+use crate::local_types::{LocalTypes, for_language};
 use crate::middle_man::is_intentional_delegation_type;
 
 /// Minimum foreign share of all of a method's counted accesses.
@@ -81,7 +84,11 @@ fn is_record_target(dominant: &str, index: &EdgeIndex) -> bool {
 const TEST_SUPPORT_DIRS: [&str; 4] = ["testutil", "testutils", "testhelper", "testhelpers"];
 
 fn is_test_support_path(path: &Path) -> bool {
+    // `is_test_file` is the Go notion; the other languages add their own naming.
     is_test_file(path)
+        || Language::for_path(path).is_some_and(|lang| {
+            lang != Language::Go && LanguageProfile::for_language(lang).is_test_path(path)
+        })
         || path.components().any(|c| {
             c.as_os_str()
                 .to_str()
@@ -128,13 +135,14 @@ impl ArchModelChecker for FeatureEnvyChecker {
 
 /// Foreign type -> count of distinct accessed fields, call targets excluded.
 fn foreign_field_accesses_per_type(
+    lt: &dyn LocalTypes,
     method: Node,
     source: &str,
     own_type: &str,
     file_aliases: Option<&HashMap<String, String>>,
 ) -> HashMap<String, usize> {
     let mut pairs: HashSet<(String, String)> = HashSet::new();
-    collect_foreign_field_accesses(&GO, method, source, own_type, file_aliases, &mut pairs);
+    collect_foreign_field_accesses(lt, method, source, own_type, file_aliases, &mut pairs);
     let mut counts: HashMap<String, usize> = HashMap::new();
     for (ty, _field) in pairs {
         *counts.entry(ty).or_insert(0) += 1;
@@ -212,10 +220,12 @@ fn feature_envy_findings_for_package(
 ) -> Vec<ArchFinding> {
     let symbols_by_id: HashMap<&str, &SymbolNode> =
         pkg.symbols.iter().map(|s| (s.id.as_str(), s)).collect();
-    let mut files = FileCache::new();
+    let mut files = FileCache::by_extension();
     let mut findings = Vec::new();
 
-    for (type_name, ids) in methods_by_type(pkg) {
+    for (type_name, ids) in methods_by_type_where(pkg, |sym| {
+        Language::for_path(&sym.file).is_some_and(|lang| for_language(lang).is_some())
+    }) {
         if is_intentional_delegation_type(type_name) || is_orchestrator_receiver(type_name) {
             continue;
         }
@@ -230,16 +240,18 @@ fn feature_envy_findings_for_package(
             {
                 continue;
             }
-            let Some((source, tree)) = files.get(&sym.file) else {
-                continue;
-            };
-            let Some(node) = GO.find_method_node(tree.root_node(), sym.line, &sym.name, source)
-            else {
+            let Some(loc) = locate_method(&mut files, sym) else {
                 continue;
             };
             let file_aliases = model.file_import_aliases.get(&sym.file);
             let field_counts = qualify_keys(
-                foreign_field_accesses_per_type(node, source, type_name, file_aliases),
+                foreign_field_accesses_per_type(
+                    loc.lt,
+                    loc.node,
+                    loc.source,
+                    type_name,
+                    file_aliases,
+                ),
                 &pkg.path,
             );
             // Call edges resolve by bare method name (`arch_model::resolve_one_call_edge`), so

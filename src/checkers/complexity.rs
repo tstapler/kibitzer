@@ -428,6 +428,31 @@ fn count_decision_points(node: Node, source: &[u8], subtests: SubtestHandling) -
     })
 }
 
+/// Cyclomatic complexity of one method declaration in a language with a [`ComplexitySpec`] (Go
+/// counts closures into the method, as [`cyclomatic_complexity`] does); `None` without one.
+pub(crate) fn cyclomatic_complexity_in(
+    language: Language,
+    decl: Node,
+    source: &[u8],
+) -> Option<usize> {
+    let spec = match language {
+        Language::Go => {
+            return Some(cyclomatic_complexity(
+                decl,
+                source,
+                SubtestHandling::IncludeAll,
+            ));
+        }
+        Language::TypeScript | Language::Tsx => &TYPESCRIPT_SPEC,
+        Language::JavaScript => &JAVASCRIPT_SPEC,
+        Language::Python => &PYTHON_SPEC,
+        Language::Java => &JAVA_SPEC,
+        Language::Kotlin => &KOTLIN_SPEC,
+        Language::Rust | Language::Bash => return None,
+    };
+    Some(1 + spec.decision_points(decl, &|_| false))
+}
+
 /// Rust counterpart of [`cyclomatic_complexity`]: 1 plus [`rust_decision_points`]. The `?`
 /// operator (`try_expression`) is deliberately NOT a decision point: it is the idiomatic
 /// error-propagation shorthand, and counting it would make every error-handling function look
