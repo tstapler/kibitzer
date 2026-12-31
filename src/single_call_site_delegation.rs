@@ -65,7 +65,7 @@ impl ArchModelChecker for SingleCallSiteDelegationChecker {
 }
 
 /// Number of resolved invocation edges per callee; separate same-line calls remain separate.
-fn call_site_counts(model: &ArchModel) -> HashMap<&str, usize> {
+pub(crate) fn call_site_counts(model: &ArchModel) -> HashMap<&str, usize> {
     let mut counts = HashMap::new();
     for edge in model
         .call_edges
@@ -133,7 +133,7 @@ fn is_candidate(symbol: &SymbolNode) -> bool {
         && !symbol.is_test_code
 }
 
-fn finding_for(symbol: &SymbolNode, check: &str) -> ArchFinding {
+pub(crate) fn finding_for(symbol: &SymbolNode, check: &str) -> ArchFinding {
     let kind = symbol.kind.function_or_method_word();
     ArchFinding {
         related_files: Vec::new(),
@@ -171,6 +171,7 @@ fn findings_in(model: &ArchModel, language: Language) -> Vec<ArchFinding> {
         .flat_map(|pkg| pkg.symbols.iter())
         .filter(|symbol| is_candidate(symbol))
         .filter(|symbol| ModelArm::of_path(&symbol.file) == arm)
+        .filter(|symbol| rust || crate::unreferenced_symbols::has_call_graph_coverage(&symbol.file))
         // Rust trait-impl methods are excluded by `is_candidate`; an inherent method does not
         // satisfy a trait just because its type implements one.
         .filter(|symbol| rust || !implements_shared_interface(symbol, &implements))

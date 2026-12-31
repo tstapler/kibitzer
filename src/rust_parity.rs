@@ -479,6 +479,42 @@ pub static NON_DEFAULT_PARITY: &[ParityRow] = &[
         "Applies to Python files only; Rust files use `split-loop-rust`.",
     ),
     other_language(
+        "remove-middle-man-python",
+        "Applies to Python files only; Rust files use `remove-middle-man-rust`.",
+    ),
+    other_language(
+        "remove-middle-man-java",
+        "Applies to Java files only; Rust files use `remove-middle-man-rust`.",
+    ),
+    other_language(
+        "remove-middle-man-kotlin",
+        "Applies to Kotlin files only; Rust files use `remove-middle-man-rust`.",
+    ),
+    other_language(
+        "single-call-site-delegation-python",
+        "Applies to Python files only; Rust files use `single-call-site-delegation-rust`.",
+    ),
+    other_language(
+        "single-call-site-delegation-java",
+        "Applies to Java files only; Rust files use `single-call-site-delegation-rust`.",
+    ),
+    other_language(
+        "single-call-site-delegation-kotlin",
+        "Applies to Kotlin files only; Rust files use `single-call-site-delegation-rust`.",
+    ),
+    other_language(
+        "unreferenced-private-symbol-python",
+        "Applies to Python files only; the `dead_code` rustc lint already reports unused private items in Rust.",
+    ),
+    other_language(
+        "unreferenced-private-symbol-java",
+        "Applies to Java files only; the `dead_code` rustc lint already reports unused private items in Rust.",
+    ),
+    other_language(
+        "unreferenced-private-symbol-kotlin",
+        "Applies to Kotlin files only; the `dead_code` rustc lint already reports unused private items in Rust.",
+    ),
+    other_language(
         "package-size-typescript",
         "Applies to TypeScript files only; Rust files use `package-size-rust`.",
     ),
@@ -497,6 +533,18 @@ pub static NON_DEFAULT_PARITY: &[ParityRow] = &[
     other_language(
         "package-size-kotlin",
         "Applies to Kotlin files only; Rust files use `package-size-rust`.",
+    ),
+    other_language(
+        "isp-fat-interface-typescript",
+        "Applies to TypeScript files only; Rust files use `isp-fat-interface-rust`.",
+    ),
+    other_language(
+        "isp-fat-interface-java",
+        "Applies to Java files only; Rust files use `isp-fat-interface-rust`.",
+    ),
+    other_language(
+        "isp-fat-interface-kotlin",
+        "Applies to Kotlin files only; Rust files use `isp-fat-interface-rust`.",
     ),
     other_language(
         "test-no-assertion-go",

@@ -1,11 +1,6 @@
 //! `LocalTypes` for TypeScript, TSX and JavaScript (one grammar family, shared kinds).
 //! JavaScript has no annotations, so only `new X()` initialisers yield a type there.
 
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "wired by the T3.6 model-check ports")
-)]
-
 use std::collections::HashMap;
 
 use tree_sitter::Node;

@@ -103,16 +103,6 @@ fn field_consumers_should_ExcludeJavaAndKotlin_When_Registered() {
 }
 
 #[test]
-fn other_hierarchy_checks_should_StayInScope_When_JavaAndKotlinAreAdded() {
-    for name in ["collapse-hierarchy", "remove-subclass"] {
-        let scope = default_check(name).scope;
-        for path in ["src/A.java", "src/a.kt"] {
-            assert!(crate::glob::matches_scope(path, &scope), "{name} {path}");
-        }
-    }
-}
-
-#[test]
 fn field_consumers_should_ReportNothing_When_OnlyJavaOrKotlinExists() {
     for (file, src) in [("A.java", JAVA), ("a.kt", KOTLIN)] {
         for name in ["pull-up-field", "push-down-field"] {
@@ -128,17 +118,5 @@ fn field_consumers_should_ReportNothing_When_OnlyJavaOrKotlinExists() {
                 "{name} must fire on {file} once the exclusion is lifted"
             );
         }
-    }
-}
-
-#[test]
-fn remove_subclass_should_StaySilent_When_FieldDataExistsForJavaAndKotlin() {
-    // `is_constant_return` is call-graph data, which Java and Kotlin lack, so field data must
-    // not make this default check start firing on them.
-    let java = "class Base { String kind() { return \"a\"; } }\nclass Leaf extends Base { String kind() { return \"b\"; } }\n";
-    let kotlin = "open class Base {\n    fun kind(): String { return \"a\" }\n}\nclass Leaf : Base() {\n    fun kind(): String { return \"b\" }\n}\n";
-    for (file, src) in [("A.java", java), ("a.kt", kotlin)] {
-        let repo = TempRepo::new("jvm-remove-subclass", &[(file, src)]);
-        assert!(passed(&default_check("remove-subclass"), &repo), "{file}");
     }
 }

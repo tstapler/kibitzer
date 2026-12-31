@@ -14,9 +14,6 @@ const COLLAPSE_HIERARCHY_UNIQUE_THRESHOLD: f64 = 0.20;
 /// A subtype with 1-2 methods that all override its parent is the template-method pattern
 /// (backtest: 150+ such hits on cassandra), not a hollow hierarchy.
 const MIN_SUBTYPE_METHODS: usize = 3;
-/// JVM subclasses overwhelmingly implement an abstract parent's methods (backtest: ~85-100%
-/// false positives on cassandra); the model has no `abstract` bit to tell the cases apart.
-const JVM_EXTENSIONS: [&str; 2] = ["java", "kt"];
 
 pub struct CollapseHierarchyChecker;
 
@@ -46,14 +43,8 @@ fn finding_for_edge(
     let (super_pkg, sup) = types[super_id];
     let sub_methods = methods_of(model, sub_pkg, &sub.name);
     // Same name in two files = build-tag variants of one type, not a hierarchy.
-    let is_jvm = sub
-        .file
-        .extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|e| JVM_EXTENSIONS.contains(&e));
     if sub.name == sup.name
         || sub_methods.len() < MIN_SUBTYPE_METHODS
-        || is_jvm
         || is_ignorable_symbol(model, sub)
     {
         return None;
@@ -165,17 +156,23 @@ mod tests {
     }
 
     #[test]
-    fn ignores_jvm_subtypes_and_fixture_files() {
-        let mut jvm = hierarchy(3, 0);
-        for s in &mut jvm.packages.get_mut("pkg").unwrap().symbols {
-            s.file = PathBuf::from("/repo/pkg/S.java");
-        }
-        assert!(run(&jvm).is_empty());
+    fn ignores_fixture_files() {
         let mut fx = hierarchy(3, 0);
         for s in &mut fx.packages.get_mut("pkg").unwrap().symbols {
             s.file = PathBuf::from("/repo/fixtures/a.go");
         }
         assert!(run(&fx).is_empty());
+    }
+
+    #[test]
+    fn fires_on_jvm_and_python_subtypes_when_the_default_scope_is_not_applied() {
+        for ext in ["java", "kt", "py"] {
+            let mut m = hierarchy(3, 0);
+            for s in &mut m.packages.get_mut("pkg").unwrap().symbols {
+                s.file = PathBuf::from(format!("/repo/pkg/S.{ext}"));
+            }
+            assert_eq!(run(&m).len(), 1, "{ext}");
+        }
     }
 
     #[test]

@@ -39,9 +39,9 @@ Codes: `D` default on, `O` registered but off by default, `G` a port that is not
 | 27 | `feature-envy` | O | G | G | G | G | G |
 | 28 | `god-class` | O | G | G | G | G | G |
 | 29 | `lcom` | O | E | E | E | E | E |
-| 30 | `isp-fat-interface` | O | G | N | E | G | G |
-| 31 | `remove-middle-man` | O | O | O | G | G | G |
-| 32 | `single-call-site-delegation` | O | O | O | G | G | G |
+| 30 | `isp-fat-interface` | O | O | N | E | O | O |
+| 31 | `remove-middle-man` | O | O | O | O | O | O |
+| 32 | `single-call-site-delegation` | O | O | O | O | O | O |
 | 33 | `remove-setting-method` | O | O | O | G | O | O |
 | 34 | `encapsulate-variable` | D | G | G | G | G | G |
 | 35 | `extract-superclass` | D | G | G | G | G | G |
@@ -52,10 +52,10 @@ Codes: `D` default on, `O` registered but off by default, `G` a port that is not
 | 40 | `push-down-field` | D | G | G | G | G | G |
 | 41 | `remove-subclass` | D | D | D | G | G | G |
 | 42 | `collapse-hierarchy` | D | G | G | G | G | G |
-| 43 | `unreferenced-private-symbol` | O | O | O | G | G | G |
+| 43 | `unreferenced-private-symbol` | O | O | O | O | O | O |
 | 44 | `structural` | O | O | O | O | O | O |
 
-Totals over 44 families and 264 cells: D 75, O 80, G 61, E 28, N 20.
+Totals over 44 families and 264 cells: D 75, O 92, G 49, E 28, N 20.
 
 ## Registered names
 
@@ -90,9 +90,9 @@ Totals over 44 families and 264 cells: D 75, O 80, G 61, E 28, N 20.
 | `feature-envy` | Go: `feature-envy` |
 | `god-class` | Go: `god-class` |
 | `lcom` | Go: `lcom` |
-| `isp-fat-interface` | Go: `isp-fat-interface` |
-| `remove-middle-man` | Go: `remove-middle-man`; TypeScript: `remove-middle-man`; JavaScript: `remove-middle-man` |
-| `single-call-site-delegation` | Go: `single-call-site-delegation`; TypeScript: `single-call-site-delegation`; JavaScript: `single-call-site-delegation` |
+| `isp-fat-interface` | Go: `isp-fat-interface`; TypeScript: `isp-fat-interface-typescript`; Java: `isp-fat-interface-java`; Kotlin: `isp-fat-interface-kotlin` |
+| `remove-middle-man` | Go: `remove-middle-man`; TypeScript: `remove-middle-man`; JavaScript: `remove-middle-man`; Python: `remove-middle-man-python`; Java: `remove-middle-man-java`; Kotlin: `remove-middle-man-kotlin` |
+| `single-call-site-delegation` | Go: `single-call-site-delegation`; TypeScript: `single-call-site-delegation`; JavaScript: `single-call-site-delegation`; Python: `single-call-site-delegation-python`; Java: `single-call-site-delegation-java`; Kotlin: `single-call-site-delegation-kotlin` |
 | `remove-setting-method` | Go: `remove-setting-method`; TypeScript: `remove-setting-method`; JavaScript: `remove-setting-method`; Java: `remove-setting-method`; Kotlin: `remove-setting-method` |
 | `encapsulate-variable` | Go: `go-encapsulate-variable` |
 | `extract-superclass` | Go: `extract-superclass` |
@@ -103,7 +103,7 @@ Totals over 44 families and 264 cells: D 75, O 80, G 61, E 28, N 20.
 | `push-down-field` | Go: `push-down-field` |
 | `remove-subclass` | Go: `remove-subclass`; TypeScript: `remove-subclass`; JavaScript: `remove-subclass` |
 | `collapse-hierarchy` | Go: `collapse-hierarchy` |
-| `unreferenced-private-symbol` | Go: `unreferenced-private-symbol`; TypeScript: `unreferenced-private-symbol`; JavaScript: `unreferenced-private-symbol` |
+| `unreferenced-private-symbol` | Go: `unreferenced-private-symbol`; TypeScript: `unreferenced-private-symbol`; JavaScript: `unreferenced-private-symbol`; Python: `unreferenced-private-symbol-python`; Java: `unreferenced-private-symbol-java`; Kotlin: `unreferenced-private-symbol-kotlin` |
 | `structural` | Go: `import-cycles`, `instability`, `layering`, `coupling`, `component-deps`, `dip-concrete-coupling`; TypeScript: `import-cycles`, `instability`, `layering`, `coupling`, `component-deps`, `dip-concrete-coupling`; JavaScript: `import-cycles`, `instability`, `layering`, `coupling`, `component-deps`, `dip-concrete-coupling`; Python: `import-cycles`, `instability`, `layering`, `coupling`, `component-deps`, `dip-concrete-coupling`; Java: `import-cycles`, `instability`, `layering`, `coupling`, `component-deps`, `dip-concrete-coupling`; Kotlin: `import-cycles`, `instability`, `layering`, `coupling`, `component-deps`, `dip-concrete-coupling` |
 
 ## Gaps and exclusions
@@ -168,57 +168,45 @@ Totals over 44 families and 264 cells: D 75, O 80, G 61, E 28, N 20.
 | `lcom` | Python | Evidence gate: T4.1g |
 | `lcom` | Java | Evidence gate: T4.1g |
 | `lcom` | Kotlin | Evidence gate: T4.1g |
-| `isp-fat-interface` | TypeScript | Planned: #298 |
 | `isp-fat-interface` | JavaScript | Not applicable: JavaScript has no interface declarations, so there is no fat interface to split. |
 | `isp-fat-interface` | Python | Evidence gate: T4.1h |
-| `isp-fat-interface` | Java | Planned: #298 |
-| `isp-fat-interface` | Kotlin | Planned: #298 |
-| `remove-middle-man` | Python | Planned: #298 |
-| `remove-middle-man` | Java | Planned: #298 |
-| `remove-middle-man` | Kotlin | Planned: #298 |
-| `single-call-site-delegation` | Python | Planned: #298 |
-| `single-call-site-delegation` | Java | Planned: #298 |
-| `single-call-site-delegation` | Kotlin | Planned: #298 |
 | `remove-setting-method` | Python | Planned: #298 |
 | `encapsulate-variable` | TypeScript | Planned: #298 |
 | `encapsulate-variable` | JavaScript | Planned: #298 |
 | `encapsulate-variable` | Python | Planned: #298 |
 | `encapsulate-variable` | Java | Planned: #298 |
 | `encapsulate-variable` | Kotlin | Planned: #298 |
-| `extract-superclass` | TypeScript | Planned: #298 |
-| `extract-superclass` | JavaScript | Planned: #298 |
-| `extract-superclass` | Python | Planned: #298 |
-| `extract-superclass` | Java | Planned: #298 |
-| `extract-superclass` | Kotlin | Planned: #298 |
-| `pull-up-method` | Python | Planned: #298 |
+| `extract-superclass` | TypeScript | Planned: #298 (TS/JS class methods are never exported, so the model prunes them and the check never fires) |
+| `extract-superclass` | JavaScript | Planned: #298 (TS/JS class methods are never exported, so the model prunes them and the check never fires) |
+| `extract-superclass` | Python | Planned: #298 (Python attribute access is not extracted (`field_accesses` is off for Python in language_caps), so the field-data checks cannot see it) |
+| `extract-superclass` | Java | Planned: #298 (Ported in T3.6c/T3.6e with per-language engine tests; the default scope excludes this language until a corpus run lifts it) |
+| `extract-superclass` | Kotlin | Planned: #298 (Ported in T3.6c/T3.6e with per-language engine tests; the default scope excludes this language until a corpus run lifts it) |
+| `pull-up-method` | Python | Planned: #298 (Ported in T3.6g/T3.6h; the default scope excludes this language until a corpus run lifts it) |
 | `pull-up-constructor-body` | Go | Not applicable: Go has no constructors or inheritance, so there is no constructor body to pull up. |
-| `pull-up-constructor-body` | Python | Planned: #298 |
-| `pull-up-field` | TypeScript | Planned: #298 |
+| `pull-up-constructor-body` | Python | Planned: #298 (Ported in T3.6g/T3.6h; the default scope excludes this language until a corpus run lifts it) |
+| `pull-up-field` | TypeScript | Planned: #298 (Ported in T3.6c/T3.6e with per-language engine tests; the default scope excludes this language until a corpus run lifts it) |
 | `pull-up-field` | JavaScript | Not applicable: JavaScript fields carry no declared type text, and pull-up-field only matches a name together with its type, so it can never fire. |
-| `pull-up-field` | Python | Planned: #298 |
-| `pull-up-field` | Java | Planned: #298 |
-| `pull-up-field` | Kotlin | Planned: #298 |
+| `pull-up-field` | Python | Planned: #298 (Python attribute access is not extracted (`field_accesses` is off for Python in language_caps), so the field-data checks cannot see it) |
+| `pull-up-field` | Java | Planned: #298 (Ported in T3.6c/T3.6e with per-language engine tests; the default scope excludes this language until a corpus run lifts it) |
+| `pull-up-field` | Kotlin | Planned: #298 (Ported in T3.6c/T3.6e with per-language engine tests; the default scope excludes this language until a corpus run lifts it) |
 | `push-down-method` | TypeScript | Planned: #298 (TS/JS class methods are never exported, so the model prunes them and the check never fires) |
 | `push-down-method` | JavaScript | Planned: #298 (TS/JS class methods are never exported, so the model prunes them and the check never fires) |
-| `push-down-method` | Python | Planned: #298 |
-| `push-down-method` | Java | Planned: #298 |
-| `push-down-method` | Kotlin | Planned: #298 |
-| `push-down-field` | TypeScript | Planned: #298 |
-| `push-down-field` | JavaScript | Planned: #298 |
-| `push-down-field` | Python | Planned: #298 |
-| `push-down-field` | Java | Planned: #298 |
-| `push-down-field` | Kotlin | Planned: #298 |
-| `remove-subclass` | Python | Planned: #298 |
-| `remove-subclass` | Java | Planned: #298 |
-| `remove-subclass` | Kotlin | Planned: #298 |
+| `push-down-method` | Python | Planned: #298 (Ported in T3.6g/T3.6h; excluded by default scope. Only public methods survive the model's exported-only prune (Java `public`, Python no leading underscore), so most methods are never seen) |
+| `push-down-method` | Java | Planned: #298 (Ported in T3.6g/T3.6h; excluded by default scope. Only public methods survive the model's exported-only prune (Java `public`, Python no leading underscore), so most methods are never seen) |
+| `push-down-method` | Kotlin | Planned: #298 (Ported in T3.6g/T3.6h; the default scope excludes this language until a corpus run lifts it) |
+| `push-down-field` | TypeScript | Planned: #298 (Ported in T3.6c/T3.6e with per-language engine tests; the default scope excludes this language until a corpus run lifts it) |
+| `push-down-field` | JavaScript | Planned: #298 (Ported in T3.6c/T3.6e with per-language engine tests; the default scope excludes this language until a corpus run lifts it) |
+| `push-down-field` | Python | Planned: #298 (Python attribute access is not extracted (`field_accesses` is off for Python in language_caps), so the field-data checks cannot see it) |
+| `push-down-field` | Java | Planned: #298 (Ported in T3.6c/T3.6e with per-language engine tests; the default scope excludes this language until a corpus run lifts it) |
+| `push-down-field` | Kotlin | Planned: #298 (Ported in T3.6c/T3.6e with per-language engine tests; the default scope excludes this language until a corpus run lifts it) |
+| `remove-subclass` | Python | Planned: #298 (Ported in T3.6g/T3.6h; the default scope excludes this language until a corpus run lifts it) |
+| `remove-subclass` | Java | Planned: #298 (Ported in T3.6g/T3.6h; the default scope excludes this language until a corpus run lifts it) |
+| `remove-subclass` | Kotlin | Planned: #298 (Ported in T3.6g/T3.6h; the default scope excludes this language until a corpus run lifts it) |
 | `collapse-hierarchy` | TypeScript | Planned: #298 (TS/JS class methods are never exported, so the model prunes them and the check never fires) |
 | `collapse-hierarchy` | JavaScript | Planned: #298 (TS/JS class methods are never exported, so the model prunes them and the check never fires) |
-| `collapse-hierarchy` | Python | Planned: #298 |
-| `collapse-hierarchy` | Java | Planned: #298 |
-| `collapse-hierarchy` | Kotlin | Planned: #298 |
-| `unreferenced-private-symbol` | Python | Planned: #298 |
-| `unreferenced-private-symbol` | Java | Planned: #298 |
-| `unreferenced-private-symbol` | Kotlin | Planned: #298 |
+| `collapse-hierarchy` | Python | Planned: #298 (Ported in T3.6g/T3.6h; excluded by default scope. Only public methods survive the model's exported-only prune (Java `public`, Python no leading underscore), so most methods are never seen) |
+| `collapse-hierarchy` | Java | Planned: #298 (Ported in T3.6g/T3.6h; excluded by default scope. Only public methods survive the model's exported-only prune (Java `public`, Python no leading underscore), so most methods are never seen) |
+| `collapse-hierarchy` | Kotlin | Planned: #298 (Ported in T3.6g/T3.6h; the default scope excludes this language until a corpus run lifts it) |
 
 ## Names outside the table
 

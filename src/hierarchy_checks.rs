@@ -91,8 +91,10 @@ pub(crate) fn go_subtype_is_foreign(
 }
 
 /// TS/Kotlin: a method named `constructor`. Java: a method named after its owning type.
+/// Python: `__init__`.
 pub(crate) fn is_constructor(sym: &SymbolNode) -> bool {
     sym.name == "constructor"
+        || (sym.file.extension().is_some_and(|e| e == "py") && sym.name == "__init__")
         || (sym.file.extension().is_some_and(|e| e == "java")
             && sym.parent.as_deref() == Some(sym.name.as_str()))
 }
@@ -275,6 +277,9 @@ pub(crate) mod fixtures {
         }
     }
 }
+
+#[cfg(test)]
+mod port_tests;
 
 #[cfg(test)]
 mod tests {

@@ -97,10 +97,12 @@ pub enum Cap {
     StructFieldTypes,
     FieldAccesses,
     CallGraph,
-    /// Call edges kept in the model (`call_edges`), whether or not a default consumer reads them.
+    /// Call edges kept in the model, with or without a default consumer.
     CallEdges,
     TypeRelations,
     ImportGraph,
+    /// `is_constant_return` is computed, not hard-wired false.
+    ConstantReturns,
     /// Methods survive the model's exported-only prune. Not an extractor flag: TS/JS class
     /// methods are never `exported` (`js_ts_is_exported` needs an `export_statement` parent), so
     /// `push-down-method` and `collapse-hierarchy` never see them (one-file fixtures, 2026-12-26).
@@ -119,6 +121,7 @@ impl Cap {
             Cap::CallEdges => caps.call_edges,
             Cap::TypeRelations => caps.type_relations,
             Cap::ImportGraph => caps.import_graph,
+            Cap::ConstantReturns => caps.constant_returns,
         }
     }
 }
