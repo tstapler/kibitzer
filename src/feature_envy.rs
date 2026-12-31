@@ -224,6 +224,8 @@ fn feature_envy_findings_for_package(
     index: &EdgeIndex,
 ) -> Vec<ArchFinding> {
     let mut files = FileCache::by_extension();
+    let by_id: HashMap<&str, &SymbolNode> =
+        pkg.symbols.iter().map(|s| (s.id.as_str(), s)).collect();
     let mut findings = Vec::new();
 
     for (type_name, syms) in method_symbols_by_type_where(pkg, |sym| {
@@ -234,21 +236,29 @@ fn feature_envy_findings_for_package(
         }
         // Overloads share an id and so their edges; judge them as one method, anchored at the
         // first. Same-named nested classes in other files share it too, hence the file in the key.
+        // Go keeps its pre-port semantics (symbol resolved by id, last wins) to stay byte-identical.
+        let mut units: Vec<Vec<&SymbolNode>> = Vec::new();
         let mut keys: Vec<(&str, &Path)> = Vec::new();
         for sym in &syms {
+            if Language::for_path(&sym.file) == Some(Language::Go) {
+                units.push(vec![by_id.get(sym.id.as_str()).copied().unwrap_or(sym)]);
+                continue;
+            }
             let key = (sym.id.as_str(), sym.file.as_path());
             if !keys.contains(&key) {
                 keys.push(key);
+                units.push(
+                    syms.iter()
+                        .copied()
+                        .filter(|s| s.id == key.0 && s.file == key.1)
+                        .collect(),
+                );
             }
         }
-        for (id, file) in keys {
+        for unit in units {
             let mut anchor: Option<&SymbolNode> = None;
             let mut pairs: HashSet<(String, String)> = HashSet::new();
-            for sym in syms
-                .iter()
-                .copied()
-                .filter(|s| s.id == id && s.file == file)
-            {
+            for sym in unit {
                 if sym.is_pure_delegation
                     || is_constructor(sym, type_name)
                     || is_test_support_path(
@@ -276,6 +286,7 @@ fn feature_envy_findings_for_package(
             let Some(sym) = anchor else {
                 continue;
             };
+            let id = sym.id.as_str();
             let field_counts = qualify_keys(count_fields_per_type(pairs), &pkg.path);
             // Call edges resolve by bare method name (`arch_model::resolve_one_call_edge`), so
             // `mu.Lock()` binds to an unrelated `noCopy.Lock`; trust a call target only when the

@@ -1,3 +1,1 @@
-# T3.6a/b: no new names; Rust output unchanged; TS/JS/Java/Kotlin arms are opt-in
-# review fix: god-class TCC no longer counts a method as connected to itself (a repeated read of one field did), so Go TCC drops and borderline classes appear
-god-class prometheus/prometheus  # config.ScrapeConfig now reported; headAppender TCC 0.10 -> 0.05
+# T3.6a/b: no new names; Go and Rust output unchanged; TS/JS/Java/Kotlin arms are opt-in

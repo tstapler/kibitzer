@@ -13,7 +13,7 @@
 //! locals resolve cross-package via `ArchModel::file_import_aliases`; same-package
 //! resolution needed no such step in the first place.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use tree_sitter::{Node, Tree};
@@ -113,7 +113,6 @@ impl ArchModelChecker for GodClassChecker {
                     tcc: TCC_THRESHOLD,
                     min_methods: GOD_CLASS_MIN_METHODS,
                 },
-                true,
             ))
             .collect()
     }
@@ -211,22 +210,54 @@ pub(crate) fn is_judged_method(sym: &SymbolNode, repo_root: &Path) -> bool {
     }
 }
 
+/// One `(type, is_go, methods)` group per judged class. A Go type's methods may span files of
+/// its package, and the Go arm keeps its pre-port semantics (symbols resolved by id, last one
+/// wins, duplicates counted) so its output stays byte-identical. Other languages key on the file
+/// too: same-named nested classes (`Builder`, `Companion`) in one package are distinct types.
+fn god_class_groups<'a>(
+    pkg: &'a PackageNode,
+    repo_root: &Path,
+) -> Vec<(&'a str, bool, Vec<&'a SymbolNode>)> {
+    let by_id: HashMap<&str, &SymbolNode> =
+        pkg.symbols.iter().map(|s| (s.id.as_str(), s)).collect();
+    let mut groups: BTreeMap<(&str, Option<&Path>), Vec<&SymbolNode>> = BTreeMap::new();
+    for (type_name, syms) in method_symbols_by_type_where(pkg, |s| is_judged_method(s, repo_root)) {
+        for sym in syms {
+            if Language::for_path(&sym.file) == Some(Language::Go) {
+                let sym = by_id.get(sym.id.as_str()).copied().unwrap_or(sym);
+                groups.entry((type_name, None)).or_default().push(sym);
+            } else {
+                groups
+                    .entry((type_name, Some(sym.file.as_path())))
+                    .or_default()
+                    .push(sym);
+            }
+        }
+    }
+    groups
+        .into_iter()
+        .map(|((type_name, file), syms)| (type_name, file.is_none(), syms))
+        .collect()
+}
+
 fn god_class_findings_for_package(pkg: &PackageNode, model: &ArchModel) -> Vec<ArchFinding> {
     let mut files = FileCache::by_extension();
 
-    method_symbols_by_type_where(pkg, |sym| is_judged_method(sym, &model.repo_root))
+    god_class_groups(pkg, &model.repo_root)
         .into_iter()
-        .filter_map(|(type_name, syms)| {
-            // Overloads share an id, so the cohesion graph and the method minimum count ids.
+        .filter_map(|(type_name, go, syms)| {
             let mut ids: Vec<&str> = syms.iter().map(|s| s.id.as_str()).collect();
-            ids.sort_unstable();
-            ids.dedup();
+            if !go {
+                // Overloads share an id, so the cohesion graph and the method minimum count ids.
+                ids.sort_unstable();
+                ids.dedup();
+            }
             if ids.len() < GOD_CLASS_MIN_METHODS {
                 return None;
             }
             let wmc = total_wmc(&syms, &mut files);
             let atfd = distinct_foreign_field_accesses(&syms, type_name, &mut files, model);
-            let tcc = tight_class_cohesion(&ids, model);
+            let tcc = tight_class_cohesion(&ids, model, !go);
 
             if wmc <= WMC_THRESHOLD || atfd <= ATFD_THRESHOLD || tcc >= TCC_THRESHOLD {
                 return None;
@@ -278,7 +309,7 @@ pub(crate) fn node_text<'a>(node: Node, source: &'a str) -> &'a str {
 /// state-independent methods: TCC's denominator (`n * (n-1) / 2`) is over *all* of the
 /// type's methods, marker stubs included, matching the metric's own definition rather
 /// than borrowing LCOM's own-signal filter, which would understate `n` and inflate TCC.
-fn tight_class_cohesion(ids: &[&str], model: &ArchModel) -> f64 {
+fn tight_class_cohesion(ids: &[&str], model: &ArchModel, dedupe_members: bool) -> f64 {
     let n = ids.len();
     if n < 2 {
         return 1.0; // Vacuously cohesive — never reached given GOD_CLASS_MIN_METHODS.
@@ -295,9 +326,12 @@ fn tight_class_cohesion(ids: &[&str], model: &ArchModel) -> f64 {
     }
     let mut connected_pairs: HashSet<(usize, usize)> = HashSet::new();
     for members in methods_by_field.values_mut() {
-        // Overloads share an id, so one method can appear many times; a pair needs two distinct methods.
-        members.sort_unstable();
-        members.dedup();
+        // Overloads share an id, so one method can appear many times; a pair needs two distinct
+        // methods. Go keeps the old self-pairing so its output does not change.
+        if dedupe_members {
+            members.sort_unstable();
+            members.dedup();
+        }
         for a in 0..members.len() {
             for b in (a + 1)..members.len() {
                 connected_pairs.insert((members[a].min(members[b]), members[a].max(members[b])));
@@ -533,7 +567,7 @@ mod tests {
             promoted_field_accesses: Default::default(),
             pruning: crate::arch_model::PruningSummary::default(),
         };
-        assert_eq!(tight_class_cohesion(&ids, &model), 1.0);
+        assert_eq!(tight_class_cohesion(&ids, &model, true), 1.0);
     }
 
     #[test]
@@ -545,7 +579,7 @@ mod tests {
             field_access("m1", "T", "x", "pkg"),
             field_access("m2", "T", "y", "pkg"),
         ];
-        assert_eq!(tight_class_cohesion(&ids, &model), 0.0);
+        assert_eq!(tight_class_cohesion(&ids, &model, true), 0.0);
     }
 
     #[test]
@@ -568,7 +602,7 @@ mod tests {
             promoted_field_accesses: Default::default(),
             pruning: crate::arch_model::PruningSummary::default(),
         };
-        assert_eq!(tight_class_cohesion(&ids, &model), 0.0);
+        assert_eq!(tight_class_cohesion(&ids, &model, true), 0.0);
     }
 
     #[test]
@@ -887,6 +921,54 @@ mod tests {
         assert_same_on_pruned_and_private_models(&[gomod, ("p/p.go", &all_exported)], 1);
         let one_private = go(["Ma", "Mb", "Mc", "md"]);
         assert_same_on_pruned_and_private_models(&[gomod, ("p/p.go", &one_private)], 0);
+    }
+
+    fn go_god_class_messages(files: &[(&str, &str)]) -> Vec<String> {
+        let repo = crate::test_support::TempRepo::new("god-class-go-legacy", files);
+        let model =
+            crate::check::build_arch_model_for_check(repo.root(), repo.files(), true).unwrap();
+        GodClassChecker
+            .check(&model, &ArchitectureConfig::default())
+            .into_iter()
+            .map(|f| f.message)
+            .collect()
+    }
+
+    fn go_heavy_method(name: &str, field: &str, reads: usize) -> String {
+        let own = vec![format!("g.{field}"); reads].join(" + ");
+        format!(
+            "func (g *G) {name}(o *Other) int {{\n{}return {own} + o.A + o.B + o.C + o.D + o.E + o.F\n}}\n\n",
+            "if o.A > 0 {\n}\n".repeat(12)
+        )
+    }
+
+    const GO_HEADER: &str = "package p\n\ntype Other struct{ A, B, C, D, E, F int }\n\ntype G struct{ a, b, c, d int }\n\n";
+    const GO_MOD: (&str, &str) = ("go.mod", "module example.com/m\n\ngo 1.22\n");
+
+    #[test]
+    fn go_arm_keeps_counting_a_method_that_reads_its_own_field_twice_as_cohesive() {
+        let body: String = [("Ma", "a"), ("Mb", "b"), ("Mc", "c"), ("Md", "d")]
+            .iter()
+            .map(|(n, f)| go_heavy_method(n, f, 2))
+            .collect();
+        let src = format!("{GO_HEADER}{body}");
+        assert_eq!(
+            go_god_class_messages(&[GO_MOD, ("p/p.go", &src)]),
+            [] as [String; 0]
+        );
+    }
+
+    #[test]
+    fn go_arm_counts_a_method_defined_in_two_files_twice() {
+        let body: String = [("Ma", "a"), ("Mb", "b"), ("Mc", "c"), ("Md", "d")]
+            .iter()
+            .map(|(n, f)| go_heavy_method(n, f, 1))
+            .collect();
+        let src = format!("{GO_HEADER}{body}");
+        let dup = format!("package p\n\n{}", go_heavy_method("Md", "d", 1));
+        let found = go_god_class_messages(&[GO_MOD, ("p/p.go", &src), ("p/p_windows.go", &dup)]);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(found[0].contains("across 5 methods"), "{found:?}");
     }
 
     #[test]

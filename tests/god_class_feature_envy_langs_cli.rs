@@ -503,3 +503,78 @@ fn feature_envy_overload_filter_does_not_merge_same_named_classes_across_files()
     assert_eq!(found.len(), 1, "{output}");
     assert!(found[0].contains("A.java"), "{output}");
 }
+
+/// A nested `Builder` with one method reading six `Data` fields, 13 branches: heavy alone, but
+/// each file's `Builder` is a separate one-method class.
+fn nested_builder_file(class: &str, method: &str) -> String {
+    let branches: String = (0..12)
+        .map(|n| format!("if (d.a > {n}) {{ x++; }} "))
+        .collect();
+    format!(
+        "package p;\npublic class {class} {{\n  public static class Builder {{\n    int {method}(Data d) {{ int x = 0; {branches}return x + d.a + d.b + d.c + d.d + d.e + d.f; }}\n  }}\n}}\n"
+    )
+}
+
+#[test]
+fn god_class_does_not_merge_same_named_nested_classes_in_different_files() {
+    let data = "package p;\nclass Data { int a, b, c, d, e, f; }\n";
+    let files = [("A", "m1"), ("B", "m2"), ("C", "m3"), ("D", "m4")];
+    let bodies: Vec<(String, String)> = files
+        .iter()
+        .map(|(c, m)| (format!("src/p/{c}.java"), nested_builder_file(c, m)))
+        .collect();
+    let mut all: Vec<(&str, &str)> = bodies
+        .iter()
+        .map(|(p, b)| (p.as_str(), b.as_str()))
+        .collect();
+    all.push(("src/p/Data.java", data));
+    let cfg = config(&[GOD_ENTRY]);
+    all.push((".kibitzer/inspect.json", &cfg));
+    let output = run(&repo("gc-nested-merge", &all));
+    assert!(lines(&output, "god-class").is_empty(), "{output}");
+}
+
+#[test]
+fn god_class_still_fires_on_a_nested_class_with_four_methods_in_one_file() {
+    let data = "package p;\nclass Data { int a, b, c, d, e, f; }\n";
+    let branches: String = (0..12)
+        .map(|n| format!("if (d.a > {n}) {{ x++; }} "))
+        .collect();
+    let methods: String = ["m1", "m2", "m3", "m4"]
+        .iter()
+        .map(|m| format!("    int {m}(Data d) {{ int x = 0; {branches}return x + d.a + d.b + d.c + d.d + d.e + d.f; }}\n"))
+        .collect();
+    let host = format!(
+        "package p;\npublic class Host {{\n  public static class Builder {{\n{methods}  }}\n}}\n"
+    );
+    let cfg = config(&[GOD_ENTRY]);
+    let output = run(&repo(
+        "gc-nested-one-file",
+        &[
+            ("src/p/Host.java", &host),
+            ("src/p/Data.java", data),
+            (".kibitzer/inspect.json", &cfg),
+        ],
+    ));
+    assert_eq!(lines(&output, "god-class").len(), 1, "{output}");
+}
+
+#[test]
+fn go_feature_envy_keeps_reporting_a_method_defined_in_two_files_once_per_definition() {
+    let data = "package p\n\ntype Data struct{ A, B, C, D, E, F int }\n\ntype U struct{ n int }\n\nfunc (d *Data) Sum() int { return d.A }\n";
+    let calc = "package p\n\nfunc (u *U) Calc(d *Data) int {\n\treturn d.A + d.B + d.C + d.D + d.E + d.F + u.n\n}\n";
+    let cfg = config(&[ENVY_ENTRY]);
+    let output = run(&repo(
+        "fe-go-dup-id",
+        &[
+            ("go.mod", "module example.com/m\n\ngo 1.22\n"),
+            ("p/data.go", data),
+            ("p/u_linux.go", calc),
+            ("p/u_windows.go", calc),
+            (".kibitzer/inspect.json", &cfg),
+        ],
+    ));
+    let found = lines(&output, "feature-envy");
+    assert_eq!(found.len(), 2, "{output}");
+    assert!(found.iter().all(|l| l.contains("u_windows.go")), "{output}");
+}
