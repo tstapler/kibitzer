@@ -252,3 +252,65 @@ fn each_checker_should_BeSilentForTheOtherLanguagesAndNameItself() {
         "{k:?}"
     );
 }
+
+#[test]
+fn typescript_should_NotCountANamedNestedFunctionAsASecondConsumer() {
+    let src = format!(
+        "{TS_IFACE}export function u1(x: Big) {{ function inner(y: Big) {{ y.a(); }} x.b(); }}\nexport function u2(x: Big) {{ x.c(); }}\n"
+    );
+    assert!(findings("isp-fat-interface-typescript", &[("a.ts", &src)]).is_empty());
+}
+
+#[test]
+fn typescript_should_StillCountASiblingFunctionAfterANestedOne() {
+    let src = format!(
+        "{TS_IFACE}export function u1(x: Big) {{ function inner(y: Big) {{ y.a(); }} x.b(); }}\nexport function u2(x: Big) {{ x.c(); }}\nexport function u3(x: Big) {{ x.d(); }}\n"
+    );
+    assert_eq!(
+        findings("isp-fat-interface-typescript", &[("a.ts", &src)]).len(),
+        1
+    );
+}
+
+#[test]
+fn kotlin_should_NotCountANamedNestedFunctionAsASecondConsumer() {
+    let src = format!(
+        "{KT_IFACE}fun u1(x: Big) {{ fun inner(y: Big) {{ y.a() }}\n x.b() }}\nfun u2(x: Big) {{ x.c() }}\n"
+    );
+    assert!(findings("isp-fat-interface-kotlin", &[("a.kt", &src)]).is_empty());
+}
+
+#[test]
+fn java_should_NotCountALocalClassMethodAsASecondConsumer() {
+    let src = format!(
+        "{JAVA_IFACE}class U {{ void u1(Big x) {{ class L {{ void m(Big y) {{ y.a(); }} }} x.b(); }} void u2(Big x) {{ x.c(); }} }}\n"
+    );
+    assert!(findings("isp-fat-interface-java", &[("a.java", &src)]).is_empty());
+}
+
+#[test]
+fn kotlin_should_IgnoreModifierWordsInsideAnnotationArguments() {
+    let src = "interface Big {\n @Suppress(\"is private now\") fun a()\n fun b()\n fun c()\n fun d()\n fun e()\n}\nfun u1(x: Big) { x.a() }\nfun u2(x: Big) { x.b() }\nfun u3(x: Big) { x.c() }\n";
+    assert_eq!(
+        findings("isp-fat-interface-kotlin", &[("a.kt", src)]).len(),
+        1
+    );
+}
+
+#[test]
+fn java_should_IgnoreModifierWordsInsideAnnotationArguments() {
+    let src = "interface Big { @SuppressWarnings(\"is static now\") void a(); void b(); void c(); void d(); void e(); }\n\
+               class U { void u1(Big x) { x.a(); } void u2(Big x) { x.b(); } void u3(Big x) { x.c(); } }\n";
+    assert_eq!(
+        findings("isp-fat-interface-java", &[("a.java", src)]).len(),
+        1
+    );
+}
+
+#[test]
+fn typescript_should_BeSilent_When_ConsumersUseAQualifiedTypeName() {
+    let src = format!(
+        "{TS_IFACE}export function u1(x: N.Big) {{ x.a(); }}\nexport function u2(x: N.Big) {{ x.b(); }}\nexport function u3(x: N.Big) {{ x.c(); }}\n"
+    );
+    assert!(findings("isp-fat-interface-typescript", &[("a.ts", &src)]).is_empty());
+}

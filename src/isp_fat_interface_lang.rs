@@ -1,15 +1,8 @@
 //! ISP fat-interface detection for TypeScript/TSX, Java and Kotlin: the Go detector's
-//! algorithm (`isp_fat_interface.rs`) with per-language interface-method and call-site
-//! recognizers, and the `LocalTypes` adapter supplying each consumer's typed locals.
-//!
-//! Same ceiling as Go, plus two of its own: import aliases exist only for Go, so a
-//! consumer's type resolves only by bare name within its own package, and a consumer that
-//! reaches the interface through a field (the usual Java/Kotlin injection shape) or an
-//! arrow function (no declaration name to re-locate) is invisible. Both undercount, so
-//! they make the check quieter, not noisier. Generic interfaces and consumers typed with
-//! generics, optionals or unions (`Big<T>`, `Big?`, `Big | null`) are invisible to the
-//! `LocalTypes` adapters for the same reason, and same-named interfaces in one package are
-//! dropped as ambiguous.
+//! algorithm with per-language method/call recognizers. Consumers resolve by bare type name
+//! within their own package/directory (no import resolution), so an unrelated same-named
+//! interface there can be misattributed; fields, arrows and generic/optional types are
+//! invisible, which undercounts.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -22,7 +15,7 @@ use crate::checker::{GrammarCache, Language};
 use crate::config::ArchitectureConfig;
 use crate::god_class::node_text;
 use crate::isp_fat_interface::{ISP_MIN_INTERFACE_METHODS, InterfaceCandidate, build_findings};
-use crate::local_types::{self, LocalTypes};
+use crate::local_types;
 
 pub struct IspFatInterfaceLangChecker {
     name: &'static str,
@@ -143,6 +136,10 @@ impl IspFatInterfaceLangChecker {
                 else {
                     continue;
                 };
+                // The enclosing consumer's walk already folds nested functions in.
+                if is_nested_in_function(node) {
+                    continue;
+                }
                 let mut typed_locals = HashMap::new();
                 adapter.collect_typed_locals(node, source, &mut typed_locals);
                 if typed_locals.is_empty() {
@@ -151,8 +148,6 @@ impl IspFatInterfaceLangChecker {
                 let ctx = UsageCtx {
                     lang,
                     consumer_pkg: &pkg.path,
-                    adapter,
-                    file_aliases: model.file_import_aliases.get(&sym.file),
                     typed_locals: &typed_locals,
                     interfaces,
                 };
@@ -195,20 +190,14 @@ impl LangFileCache {
 struct UsageCtx<'s, 'i> {
     lang: Language,
     consumer_pkg: &'s str,
-    adapter: &'static dyn LocalTypes,
-    file_aliases: Option<&'s HashMap<String, String>>,
     typed_locals: &'s HashMap<String, String>,
     interfaces: &'i HashMap<String, InterfaceCandidate>,
 }
 
 impl UsageCtx<'_, '_> {
-    fn interface_key(&self, local_type: &str) -> Option<String> {
-        if local_type.contains('.') {
-            self.adapter
-                .resolve_qualified_type(local_type, self.file_aliases)
-        } else {
-            Some(package_key(self.consumer_pkg, local_type))
-        }
+    // Qualified types (`N.Big`) stay unresolved: import aliases exist only for Go.
+    fn interface_key(&self, local_type: &str) -> String {
+        package_key(self.consumer_pkg, local_type)
     }
 }
 
@@ -220,8 +209,8 @@ fn walk_calls<'i>(
 ) {
     if let Some((receiver, method)) = call_receiver(node, ctx.lang, source)
         && let Some(local_type) = ctx.typed_locals.get(receiver)
-        && let Some(key) = ctx.interface_key(local_type)
-        && let Some((interface_id, _)) = ctx.interfaces.get_key_value(&key)
+        && let Some((interface_id, _)) =
+            ctx.interfaces.get_key_value(&ctx.interface_key(local_type))
     {
         out.entry(interface_id.as_str())
             .or_default()
@@ -314,16 +303,42 @@ fn is_accessor(signature: Node) -> bool {
 }
 
 /// Static and private interface methods are not part of what an instance consumer can call.
+/// Annotations are skipped: their argument text can contain a modifier word.
 fn has_modifier(method: Node, source: &str, wanted: &[&str]) -> bool {
     let mut cursor = method.walk();
-    method
+    let Some(modifiers) = method
         .children(&mut cursor)
         .find(|c| c.kind() == "modifiers")
-        .is_some_and(|m| {
-            node_text(m, source)
+    else {
+        return false;
+    };
+    let mut inner = modifiers.walk();
+    modifiers
+        .children(&mut inner)
+        .filter(|c| !c.kind().ends_with("annotation"))
+        .any(|c| {
+            node_text(c, source)
                 .split_whitespace()
                 .any(|w| wanted.contains(&w))
         })
+}
+
+/// True for a named function or local class member declared inside another function body.
+fn is_nested_in_function(node: Node) -> bool {
+    const FUNCTION_KINDS: &[&str] = &[
+        "function_declaration",
+        "generator_function_declaration",
+        "function_expression",
+        "generator_function",
+        "arrow_function",
+        "method_definition",
+        "method_declaration",
+        "constructor_declaration",
+        "lambda_expression",
+        "lambda_literal",
+        "anonymous_function",
+    ];
+    std::iter::successors(node.parent(), |n| n.parent()).any(|n| FUNCTION_KINDS.contains(&n.kind()))
 }
 
 fn find_interface<'a>(
