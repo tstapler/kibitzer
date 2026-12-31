@@ -3,5 +3,3 @@ remove-setting-method ktorio/ktor  # Kotlin joins the opt-in remove-setting-meth
 architecture_assessment ktorio/ktor  # same lines in the assessment tool's capped list
 extract-superclass apache/cassandra  # same unscoped-run reason as ktor (Java; subtree copy of db, service, cql3)
 architecture_assessment apache/cassandra  # same lines in the assessment tool's capped list
-remove-setting-method microsoft/vscode  # TypeScript joins remove-setting-method (subtree copy of base/common, editor/common, workbench/contrib/debug)
-architecture_assessment microsoft/vscode  # same line in the assessment tool's capped list

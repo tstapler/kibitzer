@@ -130,8 +130,9 @@ fn is_candidate(
         // Rust has no call edges to vet callers; `remove-setting-method-rust` covers it.
         && ModelArm::of_path(&sym.file) == ModelArm::NonRust
         // Python has no field data, so no setter of it ever has a recorded write.
-        && has_field_data(&sym.file)
+        && records_field_accesses(&sym.file)
         && !is_protected(sym)
+        && !is_annotated(sym)
         && is_setter_name(&sym.name)
         && (!sym.exported || is_internal_package(pkg_path))
         && !is_test_file(sym.file.strip_prefix(repo_root).unwrap_or(&sym.file))
@@ -158,17 +159,38 @@ fn is_protected(sym: &SymbolNode) -> bool {
     false
 }
 
+/// An annotated setter (`@Autowired`, `@Inject`, `@JsonSetter`) is called by a framework through
+/// reflection, so no call edge or mention exists. Only text ahead of the name counts, so a
+/// parameter annotation (`setX(@NonNull String v)`) does not.
+fn is_annotated(sym: &SymbolNode) -> bool {
+    if is_go(sym) {
+        return false;
+    }
+    let Ok(src) = std::fs::read_to_string(&sym.file) else {
+        return false;
+    };
+    for line in src.lines().skip(sym.line.saturating_sub(1)) {
+        if let Some(at) = line.find(&sym.name) {
+            return line[..at].contains('@');
+        }
+        if line.contains('@') {
+            return true;
+        }
+    }
+    false
+}
+
 fn is_go(sym: &SymbolNode) -> bool {
     sym.file.extension().is_some_and(|e| e == "go")
 }
 
-fn has_field_data(file: &Path) -> bool {
+fn records_field_accesses(file: &Path) -> bool {
     crate::language_caps::path_has_field_accesses(file)
 }
 
 /// TS/JS only: `exported` is never set on a class method, so an exported owner means a public API.
-/// The model sees only an inline `export`; `export { T }`, `export default T` and
-/// `module.exports = T` are found in the source text.
+/// The model sees only an inline `export`; `export { T }`, `export default T`, `module.exports = T`
+/// and an exported factory (`export const make = () => new T()`) are found in the source text.
 fn exported_owner(sym: &SymbolNode, exported_types: &HashSet<&str>) -> bool {
     let is_ts_js = sym
         .file
@@ -193,8 +215,13 @@ fn exported_owner(sym: &SymbolNode, exported_types: &HashSet<&str>) -> bool {
 }
 
 fn exports_by_statement(source: &str, owner: &str) -> bool {
-    const LISTS: [(&str, Option<char>); 5] = [
+    const LISTS: [(&str, Option<char>); 10] = [
         ("export {", Some('}')),
+        ("export const ", None),
+        ("export let ", None),
+        ("export var ", None),
+        ("export function ", None),
+        ("export async function ", None),
         ("export default ", Some(';')),
         ("export =", Some(';')),
         ("module.exports", Some(';')),
@@ -278,7 +305,7 @@ impl<'a> Mentions<'a> {
 /// Declarations are counted only in files whose text is scanned, or a same-named method in an
 /// unscanned (Go, Python) file would give slack that hides a real mention.
 fn is_scanned(file: &Path) -> bool {
-    has_field_data(file) && file.extension().is_some_and(|e| e != "go")
+    records_field_accesses(file) && file.extension().is_some_and(|e| e != "go")
 }
 
 fn word_count(source: &str, word: &str) -> usize {
@@ -680,6 +707,42 @@ mod field_language_tests {
         assert!(run("a.kt", &format!("{kt}}}\n")).is_empty(), "kotlin");
         let ts = TS.replace("  setName", "  protected setName");
         assert!(run("a.ts", &ts).is_empty(), "ts");
+    }
+
+    #[test]
+    fn remove_setting_method_should_StaySilent_When_SetterIsAnnotated() {
+        let same_line = "package p;\nclass Svc {\n  private Object ds;\n  @Autowired void setDs(Object d) { this.ds = d; }\n}\n";
+        assert!(run("a.java", same_line).is_empty(), "java same line");
+        let own_line = same_line.replace("@Autowired void", "@Autowired\n  void");
+        assert!(run("a.java", &own_line).is_empty(), "java own line");
+        let kt = "package p\nclass Svc {\n  private var ds = 0\n  @Inject\n  private fun setDs(d: Int) { this.ds = d }\n}\n";
+        assert!(run("a.kt", kt).is_empty(), "kotlin");
+        let ts = TS.replace("  setName", "  @Input() setName");
+        assert!(run("a.ts", &ts).is_empty(), "ts decorator");
+        let param = JAVA.replace("setName(String v)", "setName(@NonNull String v)");
+        assert_eq!(
+            run("a.java", &format!("{param}}}\n")).len(),
+            1,
+            "param annotation"
+        );
+    }
+
+    #[test]
+    fn remove_setting_method_should_StaySilent_When_OwnerIsExportedThroughAFactory() {
+        let forms = [
+            "export const make = () => new Box();\n",
+            "export function make(): Box {\n  return new Box();\n}\n",
+            "export async function make() {\n  return new Box();\n}\n",
+        ];
+        for tail in forms {
+            let f = run("a.ts", &format!("{}{tail}", box_class("a.ts")));
+            assert!(f.is_empty(), "{tail}: {f:?}");
+        }
+        let other = format!(
+            "{}export const make = () => new Other();\n",
+            box_class("a.ts")
+        );
+        assert_eq!(run("a.ts", &other).len(), 1, "factory of another type");
     }
 
     #[test]
