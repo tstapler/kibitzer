@@ -1,2 +1,0 @@
-{"commit": "5a35a5544c707a34163cff20c2ac5ea2796e7ad2", "file": "io/ktor/openapi::GenericElement", "line": 0, "note": "small or cohesive internal interface, or public framework API whose real consumers are outside the repo", "rule": "isp-fat-interface-kotlin", "verdict": "false_positive"}
-{"commit": "5a35a5544c707a34163cff20c2ac5ea2796e7ad2", "file": "io/ktor/util::StringValues", "line": 0, "note": "small or cohesive internal interface, or public framework API whose real consumers are outside the repo", "rule": "isp-fat-interface-kotlin", "verdict": "false_positive"}

@@ -25,7 +25,10 @@ for f in sorted(glob.glob(f'{T}/out/*.txt')):
         if m and m.group(1).startswith('/'):
             path = m.group(1).replace(root, '')
             if os.path.splitext(path)[1] not in EXT[slug]: continue
-            recs.append({'file': path, 'line': int(m.group(2)), 'rule': m.group(3) or check, 'message': m.group(4)})
+            raw = m.group(3) or check
+            rec = {'file': path, 'line': int(m.group(2)), 'rule': raw.split(':')[0], 'message': m.group(4)}
+            if raw != rec['rule']: rec['raw_rule'] = raw  # store key drops the ':suffix', as backtest-triage.py does
+            recs.append(rec)
         else:
             recs.append({'file': None, 'line': None, 'rule': check, 'message': re.sub(r'^\[[\w-]+\] ', '', l)})
     counts.setdefault(REPOS[slug][0], {})[check] = len(recs)
@@ -38,6 +41,6 @@ for f in sorted(glob.glob(f'{T}/out/*.txt')):
                  permalink=(f"https://github.com/{REPOS[slug][0]}/blob/{shas[slug]}/{r['file']}#L{r['line']}" if r['file'] else None),
                  stratum_size=len(recs))
         sample.append(r)
-json.dump({'seed': 37, 'per_repo_check': PER, 'shas': {REPOS[k][0]: v for k, v in shas.items()}, 'counts': counts, 'findings': sample, 'note': 'sample as drawn, no verdict fields'},
+json.dump({'seed': 37, 'per_repo_check': PER, 'shas': {REPOS[k][0]: v for k, v in shas.items()}, 'counts': counts, 'findings': sample, 'note': 'sample as drawn, no verdict fields; no triage-store rows exist for it. rule is the key form scripts/backtest-triage.py uses (raw_rule keeps a ":suffix" form)'},
           open(f'{T}/sample.json', 'w'), indent=1)
 print(len(sample)); print(json.dumps(counts))

@@ -217,68 +217,74 @@
   {
    "file": "src/java/org/apache/cassandra/cql3/Relation.java",
    "line": 194,
-   "rule": "feature-envy:move-field",
+   "rule": "feature-envy",
    "message": "org/apache/cassandra/cql3::Relation.toRestriction (src/java/org/apache/cassandra/cql3/Relation.java:194): 7 foreign field accesses (4 to org/apache/cassandra/cql3::ColumnSpecification) vs 10 own (ratio 0.41, threshold 0.33); dominant target: org/apache/cassandra/cql3::ColumnSpecification \u2014 consider Move Field",
    "repo": "apache/cassandra",
    "sha": "afbf83d68d22b5106082adc076b26606aa33b58d",
    "check": "feature-envy",
    "permalink": "https://github.com/apache/cassandra/blob/afbf83d68d22b5106082adc076b26606aa33b58d/src/java/org/apache/cassandra/cql3/Relation.java#L194",
-   "stratum_size": 102
+   "stratum_size": 102,
+   "raw_rule": "feature-envy:move-field"
   },
   {
    "file": "src/java/org/apache/cassandra/db/filter/DataLimits.java",
    "line": 1526,
-   "rule": "feature-envy:move-field",
+   "rule": "feature-envy",
    "message": "org/apache/cassandra/db/filter::Serializer.serializedSize (src/java/org/apache/cassandra/db/filter/DataLimits.java:1526): 12 foreign field accesses (6 to org/apache/cassandra/db/filter::CQLGroupByLimits) vs 0 own (ratio 1.00, threshold 0.33); dominant target: org/apache/cassandra/db/filter::CQLGroupByLimits \u2014 consider Move Field",
    "repo": "apache/cassandra",
    "sha": "afbf83d68d22b5106082adc076b26606aa33b58d",
    "check": "feature-envy",
    "permalink": "https://github.com/apache/cassandra/blob/afbf83d68d22b5106082adc076b26606aa33b58d/src/java/org/apache/cassandra/db/filter/DataLimits.java#L1526",
-   "stratum_size": 102
+   "stratum_size": 102,
+   "raw_rule": "feature-envy:move-field"
   },
   {
    "file": "src/java/org/apache/cassandra/metrics/DecayingEstimatedHistogramReservoir.java",
    "line": 416,
-   "rule": "feature-envy:move-field",
+   "rule": "feature-envy",
    "message": "org/apache/cassandra/metrics::DecayingEstimatedHistogramReservoir.rebase (src/java/org/apache/cassandra/metrics/DecayingEstimatedHistogramReservoir.java:416): 5 foreign field accesses (4 to org/apache/cassandra/metrics::EstimatedHistogramReservoirSnapshot) vs 5 own (ratio 0.50, threshold 0.33); dominant target: org/apache/cassandra/metrics::EstimatedHistogramReservoirSnapshot \u2014 consider Move Field",
    "repo": "apache/cassandra",
    "sha": "afbf83d68d22b5106082adc076b26606aa33b58d",
    "check": "feature-envy",
    "permalink": "https://github.com/apache/cassandra/blob/afbf83d68d22b5106082adc076b26606aa33b58d/src/java/org/apache/cassandra/metrics/DecayingEstimatedHistogramReservoir.java#L416",
-   "stratum_size": 102
+   "stratum_size": 102,
+   "raw_rule": "feature-envy:move-field"
   },
   {
    "file": "src/java/org/apache/cassandra/service/GCInspector.java",
    "line": 269,
-   "rule": "feature-envy:move-field",
+   "rule": "feature-envy",
    "message": "org/apache/cassandra/service::GCInspector.handleNotification (src/java/org/apache/cassandra/service/GCInspector.java:269): 5 foreign field accesses (5 to org/apache/cassandra/service::GCState) vs 3 own (ratio 0.62, threshold 0.33); dominant target: org/apache/cassandra/service::GCState \u2014 consider Move Field",
    "repo": "apache/cassandra",
    "sha": "afbf83d68d22b5106082adc076b26606aa33b58d",
    "check": "feature-envy",
    "permalink": "https://github.com/apache/cassandra/blob/afbf83d68d22b5106082adc076b26606aa33b58d/src/java/org/apache/cassandra/service/GCInspector.java#L269",
-   "stratum_size": 102
+   "stratum_size": 102,
+   "raw_rule": "feature-envy:move-field"
   },
   {
    "file": "src/java/org/apache/cassandra/service/accord/execution/AccordCacheEntry.java",
    "line": 683,
-   "rule": "feature-envy:move-field",
+   "rule": "feature-envy",
    "message": "org/apache/cassandra/service/accord/execution::AccordCacheEntry.unsafeQueuedTasks (src/java/org/apache/cassandra/service/accord/execution/AccordCacheEntry.java:683): 8 foreign field accesses (8 to org/apache/cassandra/service/accord/execution::AccordCacheEntryQueue) vs 5 own (ratio 0.62, threshold 0.33); dominant target: org/apache/cassandra/service/accord/execution::AccordCacheEntryQueue \u2014 consider Move Field",
    "repo": "apache/cassandra",
    "sha": "afbf83d68d22b5106082adc076b26606aa33b58d",
    "check": "feature-envy",
    "permalink": "https://github.com/apache/cassandra/blob/afbf83d68d22b5106082adc076b26606aa33b58d/src/java/org/apache/cassandra/service/accord/execution/AccordCacheEntry.java#L683",
-   "stratum_size": 102
+   "stratum_size": 102,
+   "raw_rule": "feature-envy:move-field"
   },
   {
    "file": "src/java/org/apache/cassandra/tools/StandaloneSplitter.java",
    "line": 65,
-   "rule": "feature-envy:move-field",
+   "rule": "feature-envy",
    "message": "org/apache/cassandra/tools::StandaloneSplitter.main (src/java/org/apache/cassandra/tools/StandaloneSplitter.java:65): 7 foreign field accesses (4 to org/apache/cassandra/tools::Options) vs 0 own (ratio 1.00, threshold 0.33); dominant target: org/apache/cassandra/tools::Options \u2014 consider Move Field",
    "repo": "apache/cassandra",
    "sha": "afbf83d68d22b5106082adc076b26606aa33b58d",
    "check": "feature-envy",
    "permalink": "https://github.com/apache/cassandra/blob/afbf83d68d22b5106082adc076b26606aa33b58d/src/java/org/apache/cassandra/tools/StandaloneSplitter.java#L65",
-   "stratum_size": 102
+   "stratum_size": 102,
+   "raw_rule": "feature-envy:move-field"
   },
   {
    "file": "src/java/org/apache/cassandra/db/ReadCommand.java",
@@ -1020,68 +1026,74 @@
   {
    "file": "ktor-client/ktor-client-webrtc/android/src/io/ktor/client/webrtc/Engine.kt",
    "line": 53,
-   "rule": "feature-envy:move-field",
+   "rule": "feature-envy",
    "message": "io/ktor/client/webrtc::AndroidWebRtcEngine.createPeerConnection (ktor-client/ktor-client-webrtc/android/src/io/ktor/client/webrtc/Engine.kt:53): 6 foreign field accesses (6 to io/ktor/client/webrtc::WebRtcConnectionConfig) vs 1 own (ratio 0.86, threshold 0.33); dominant target: io/ktor/client/webrtc::WebRtcConnectionConfig \u2014 consider Move Field",
    "repo": "ktorio/ktor",
    "sha": "5a35a5544c707a34163cff20c2ac5ea2796e7ad2",
    "check": "feature-envy",
    "permalink": "https://github.com/ktorio/ktor/blob/5a35a5544c707a34163cff20c2ac5ea2796e7ad2/ktor-client/ktor-client-webrtc/android/src/io/ktor/client/webrtc/Engine.kt#L53",
-   "stratum_size": 8
+   "stratum_size": 8,
+   "raw_rule": "feature-envy:move-field"
   },
   {
    "file": "ktor-client/ktor-client-webrtc/ios/src/io/ktor/client/webrtc/Engine.kt",
    "line": 54,
-   "rule": "feature-envy:move-field",
+   "rule": "feature-envy",
    "message": "io/ktor/client/webrtc::IosWebRtcEngine.createPeerConnection (ktor-client/ktor-client-webrtc/ios/src/io/ktor/client/webrtc/Engine.kt:54): 6 foreign field accesses (6 to io/ktor/client/webrtc::WebRtcConnectionConfig) vs 1 own (ratio 0.86, threshold 0.33); dominant target: io/ktor/client/webrtc::WebRtcConnectionConfig \u2014 consider Move Field",
    "repo": "ktorio/ktor",
    "sha": "5a35a5544c707a34163cff20c2ac5ea2796e7ad2",
    "check": "feature-envy",
    "permalink": "https://github.com/ktorio/ktor/blob/5a35a5544c707a34163cff20c2ac5ea2796e7ad2/ktor-client/ktor-client-webrtc/ios/src/io/ktor/client/webrtc/Engine.kt#L54",
-   "stratum_size": 8
+   "stratum_size": 8,
+   "raw_rule": "feature-envy:move-field"
   },
   {
    "file": "ktor-client/ktor-client-webrtc/jvm/src/io/ktor/client/webrtc/JvmWebRtcEngine.kt",
    "line": 43,
-   "rule": "feature-envy:move-field",
+   "rule": "feature-envy",
    "message": "io/ktor/client/webrtc::JvmWebRtcEngine.createPeerConnection (ktor-client/ktor-client-webrtc/jvm/src/io/ktor/client/webrtc/JvmWebRtcEngine.kt:43): 6 foreign field accesses (6 to io/ktor/client/webrtc::WebRtcConnectionConfig) vs 1 own (ratio 0.86, threshold 0.33); dominant target: io/ktor/client/webrtc::WebRtcConnectionConfig \u2014 consider Move Field",
    "repo": "ktorio/ktor",
    "sha": "5a35a5544c707a34163cff20c2ac5ea2796e7ad2",
    "check": "feature-envy",
    "permalink": "https://github.com/ktorio/ktor/blob/5a35a5544c707a34163cff20c2ac5ea2796e7ad2/ktor-client/ktor-client-webrtc/jvm/src/io/ktor/client/webrtc/JvmWebRtcEngine.kt#L43",
-   "stratum_size": 8
+   "stratum_size": 8,
+   "raw_rule": "feature-envy:move-field"
   },
   {
    "file": "ktor-compiler-plugin/src/io/ktor/openapi/routing/RouteField.kt",
    "line": 121,
-   "rule": "feature-envy:move-field",
+   "rule": "feature-envy",
    "message": "io/ktor/openapi/routing::Response.merge (ktor-compiler-plugin/src/io/ktor/openapi/routing/RouteField.kt:121): 5 foreign field accesses (5 to io/ktor/openapi/routing::RouteField) vs 5 own (ratio 0.50, threshold 0.33); dominant target: io/ktor/openapi/routing::RouteField \u2014 consider Move Field",
    "repo": "ktorio/ktor",
    "sha": "5a35a5544c707a34163cff20c2ac5ea2796e7ad2",
    "check": "feature-envy",
    "permalink": "https://github.com/ktorio/ktor/blob/5a35a5544c707a34163cff20c2ac5ea2796e7ad2/ktor-compiler-plugin/src/io/ktor/openapi/routing/RouteField.kt#L121",
-   "stratum_size": 8
+   "stratum_size": 8,
+   "raw_rule": "feature-envy:move-field"
   },
   {
    "file": "ktor-shared/ktor-websockets/jvm/src/io/ktor/websocket/Serializer.kt",
    "line": 47,
-   "rule": "feature-envy:move-field",
+   "rule": "feature-envy",
    "message": "io/ktor/websocket::Serializer.serializeHeader (ktor-shared/ktor-websockets/jvm/src/io/ktor/websocket/Serializer.kt:47): 6 foreign field accesses (6 to io/ktor/websocket::Frame) vs 4 own (ratio 0.60, threshold 0.33); dominant target: io/ktor/websocket::Frame \u2014 consider Move Field",
    "repo": "ktorio/ktor",
    "sha": "5a35a5544c707a34163cff20c2ac5ea2796e7ad2",
    "check": "feature-envy",
    "permalink": "https://github.com/ktorio/ktor/blob/5a35a5544c707a34163cff20c2ac5ea2796e7ad2/ktor-shared/ktor-websockets/jvm/src/io/ktor/websocket/Serializer.kt#L47",
-   "stratum_size": 8
+   "stratum_size": 8,
+   "raw_rule": "feature-envy:move-field"
   },
   {
    "file": "ktor-shared/ktor-websockets/jvm/src/io/ktor/websocket/WebSocketDeflateExtension.kt",
    "line": 132,
-   "rule": "feature-envy:move-field",
+   "rule": "feature-envy",
    "message": "io/ktor/websocket::WebSocketDeflateExtension.processOutgoingFrame (ktor-shared/ktor-websockets/jvm/src/io/ktor/websocket/WebSocketDeflateExtension.kt:132): 5 foreign field accesses (5 to io/ktor/websocket::Frame) vs 4 own (ratio 0.56, threshold 0.33); dominant target: io/ktor/websocket::Frame \u2014 consider Move Field",
    "repo": "ktorio/ktor",
    "sha": "5a35a5544c707a34163cff20c2ac5ea2796e7ad2",
    "check": "feature-envy",
    "permalink": "https://github.com/ktorio/ktor/blob/5a35a5544c707a34163cff20c2ac5ea2796e7ad2/ktor-shared/ktor-websockets/jvm/src/io/ktor/websocket/WebSocketDeflateExtension.kt#L132",
-   "stratum_size": 8
+   "stratum_size": 8,
+   "raw_rule": "feature-envy:move-field"
   },
   {
    "file": "ktor-client/ktor-client-curl/desktop/src/io/ktor/client/engine/curl/internal/CurlMultiApiHandler.kt",
@@ -1526,68 +1538,74 @@
   {
    "file": "spring-beans/src/main/java/org/springframework/beans/factory/support/ConstructorResolver.java",
    "line": 123,
-   "rule": "feature-envy:move-field",
+   "rule": "feature-envy",
    "message": "org/springframework/beans/factory/support::ConstructorResolver.autowireConstructor (spring-beans/src/main/java/org/springframework/beans/factory/support/ConstructorResolver.java:123): 6 foreign field accesses (5 to org/springframework/beans/factory/support::RootBeanDefinition) vs 5 own (ratio 0.55, threshold 0.33); dominant target: org/springframework/beans/factory/support::RootBeanDefinition \u2014 consider Move Field",
    "repo": "spring-projects/spring-framework",
    "sha": "afe05864294a9a6f85adf9c18fa7867fb1955163",
    "check": "feature-envy",
    "permalink": "https://github.com/spring-projects/spring-framework/blob/afe05864294a9a6f85adf9c18fa7867fb1955163/spring-beans/src/main/java/org/springframework/beans/factory/support/ConstructorResolver.java#L123",
-   "stratum_size": 17
+   "stratum_size": 17,
+   "raw_rule": "feature-envy:move-field"
   },
   {
    "file": "spring-core/src/main/java/org/springframework/asm/MethodWriter.java",
    "line": 1560,
-   "rule": "feature-envy:move-field",
+   "rule": "feature-envy",
    "message": "org/springframework/asm::MethodWriter.computeAllFrames (spring-core/src/main/java/org/springframework/asm/MethodWriter.java:1560): 15 foreign field accesses (7 to org/springframework/asm::Label) vs 18 own (ratio 0.45, threshold 0.33); dominant target: org/springframework/asm::Label \u2014 consider Move Field",
    "repo": "spring-projects/spring-framework",
    "sha": "afe05864294a9a6f85adf9c18fa7867fb1955163",
    "check": "feature-envy",
    "permalink": "https://github.com/spring-projects/spring-framework/blob/afe05864294a9a6f85adf9c18fa7867fb1955163/spring-core/src/main/java/org/springframework/asm/MethodWriter.java#L1560",
-   "stratum_size": 17
+   "stratum_size": 17,
+   "raw_rule": "feature-envy:move-field"
   },
   {
    "file": "spring-core/src/main/java/org/springframework/asm/SymbolTable.java",
    "line": 583,
-   "rule": "feature-envy:move-field",
+   "rule": "feature-envy",
    "message": "org/springframework/asm::SymbolTable.addConstantMemberReference (spring-core/src/main/java/org/springframework/asm/SymbolTable.java:583): 6 foreign field accesses (6 to org/springframework/asm::Entry) vs 2 own (ratio 0.75, threshold 0.33); dominant target: org/springframework/asm::Entry \u2014 consider Move Field",
    "repo": "spring-projects/spring-framework",
    "sha": "afe05864294a9a6f85adf9c18fa7867fb1955163",
    "check": "feature-envy",
    "permalink": "https://github.com/spring-projects/spring-framework/blob/afe05864294a9a6f85adf9c18fa7867fb1955163/spring-core/src/main/java/org/springframework/asm/SymbolTable.java#L583",
-   "stratum_size": 17
+   "stratum_size": 17,
+   "raw_rule": "feature-envy:move-field"
   },
   {
    "file": "spring-core/src/main/java/org/springframework/asm/SymbolTable.java",
    "line": 828,
-   "rule": "feature-envy:move-field",
+   "rule": "feature-envy",
    "message": "org/springframework/asm::SymbolTable.addConstantMethodHandle (spring-core/src/main/java/org/springframework/asm/SymbolTable.java:828): 7 foreign field accesses (7 to org/springframework/asm::Entry) vs 3 own (ratio 0.70, threshold 0.33); dominant target: org/springframework/asm::Entry \u2014 consider Move Field",
    "repo": "spring-projects/spring-framework",
    "sha": "afe05864294a9a6f85adf9c18fa7867fb1955163",
    "check": "feature-envy",
    "permalink": "https://github.com/spring-projects/spring-framework/blob/afe05864294a9a6f85adf9c18fa7867fb1955163/spring-core/src/main/java/org/springframework/asm/SymbolTable.java#L828",
-   "stratum_size": 17
+   "stratum_size": 17,
+   "raw_rule": "feature-envy:move-field"
   },
   {
    "file": "spring-core/src/main/java/org/springframework/asm/SymbolTable.java",
    "line": 1197,
-   "rule": "feature-envy:move-field",
+   "rule": "feature-envy",
    "message": "org/springframework/asm::SymbolTable.addType (spring-core/src/main/java/org/springframework/asm/SymbolTable.java:1197): 5 foreign field accesses (5 to org/springframework/asm::Entry) vs 1 own (ratio 0.83, threshold 0.33); dominant target: org/springframework/asm::Entry \u2014 consider Move Field",
    "repo": "spring-projects/spring-framework",
    "sha": "afe05864294a9a6f85adf9c18fa7867fb1955163",
    "check": "feature-envy",
    "permalink": "https://github.com/spring-projects/spring-framework/blob/afe05864294a9a6f85adf9c18fa7867fb1955163/spring-core/src/main/java/org/springframework/asm/SymbolTable.java#L1197",
-   "stratum_size": 17
+   "stratum_size": 17,
+   "raw_rule": "feature-envy:move-field"
   },
   {
    "file": "spring-web/src/main/java/org/springframework/web/util/pattern/RegexPathElement.java",
    "line": 117,
-   "rule": "feature-envy:move-field",
+   "rule": "feature-envy",
    "message": "org/springframework/web/util/pattern::RegexPathElement.matches (spring-web/src/main/java/org/springframework/web/util/pattern/RegexPathElement.java:117): 5 foreign field accesses (5 to org/springframework/web/util/pattern::MatchingContext) vs 7 own (ratio 0.42, threshold 0.33); dominant target: org/springframework/web/util/pattern::MatchingContext \u2014 consider Move Field",
    "repo": "spring-projects/spring-framework",
    "sha": "afe05864294a9a6f85adf9c18fa7867fb1955163",
    "check": "feature-envy",
    "permalink": "https://github.com/spring-projects/spring-framework/blob/afe05864294a9a6f85adf9c18fa7867fb1955163/spring-web/src/main/java/org/springframework/web/util/pattern/RegexPathElement.java#L117",
-   "stratum_size": 17
+   "stratum_size": 17,
+   "raw_rule": "feature-envy:move-field"
   },
   {
    "file": "spring-beans/src/main/java/org/springframework/beans/factory/support/AbstractAutowireCapableBeanFactory.java",
@@ -2250,5 +2268,5 @@
    "stratum_size": 7
   }
  ],
- "note": "sample as drawn, no verdict fields; verdicts are in the triage store"
+ "note": "sample as drawn, no verdict fields; no triage-store rows exist for it. rule is the key form scripts/backtest-triage.py uses (raw_rule keeps a \":suffix\" form)"
 }
