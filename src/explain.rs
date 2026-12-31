@@ -201,7 +201,7 @@ const GO_OPT_IN_RULE_INFO: &[GoOptInRuleInfo] = &[
     },
     GoOptInRuleInfo {
         rule: "replace-magic-literal",
-        flags: "a literal repeated in a function body that could be a named constant",
+        flags: "a literal that appears 3 or more times in one file and could be a named constant",
         strict: 90,
         lenient: 82,
     },
@@ -213,13 +213,13 @@ const GO_OPT_IN_RULE_INFO: &[GoOptInRuleInfo] = &[
     },
     GoOptInRuleInfo {
         rule: "long-parameter-list",
-        flags: "a parameter list with too many identifiers",
+        flags: "a parameter list naming more than 6 identifiers",
         strict: 86,
         lenient: 67,
     },
     GoOptInRuleInfo {
         rule: "decompose-conditional",
-        flags: "a condition chaining many logical operators or ternaries",
+        flags: "a condition with 5 or more logical operators or ternaries",
         strict: 86,
         lenient: 65,
     },
@@ -231,7 +231,7 @@ const GO_OPT_IN_RULE_INFO: &[GoOptInRuleInfo] = &[
     },
     GoOptInRuleInfo {
         rule: "extract-variable",
-        flags: "an expression nesting many levels of operators or calls",
+        flags: "an expression whose operator/call nesting reaches 5 levels",
         strict: 87,
         lenient: 63,
     },
