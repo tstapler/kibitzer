@@ -1,0 +1,332 @@
+//! ISP fat-interface detection for TypeScript/TSX, Java and Kotlin: the Go detector's
+//! algorithm (`isp_fat_interface.rs`) with per-language interface-method and call-site
+//! recognizers, and the `LocalTypes` adapter supplying each consumer's typed locals.
+//!
+//! Same ceiling as Go, plus two of its own: import aliases exist only for Go, so a
+//! consumer's type resolves only by bare name within its own package, and a consumer that
+//! reaches the interface through a field (the usual Java/Kotlin injection shape) or an
+//! arrow function (no declaration name to re-locate) is invisible. Both undercount, so
+//! they make the check quieter, not noisier.
+
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+
+use tree_sitter::{Node, Tree};
+
+use crate::arch_model::{ArchModel, SymbolKind, SymbolNode};
+use crate::architecture_checks::{ArchFinding, ArchModelChecker};
+use crate::checker::{GrammarCache, Language};
+use crate::config::ArchitectureConfig;
+use crate::god_class::node_text;
+use crate::isp_fat_interface::{ISP_MIN_INTERFACE_METHODS, InterfaceCandidate, build_findings};
+use crate::local_types::{self, LocalTypes};
+
+pub struct IspFatInterfaceLangChecker {
+    name: &'static str,
+    languages: &'static [Language],
+}
+
+pub const ISP_LANG_CHECKERS: [IspFatInterfaceLangChecker; 3] = [
+    IspFatInterfaceLangChecker {
+        name: "isp-fat-interface-typescript",
+        languages: &[Language::TypeScript, Language::Tsx],
+    },
+    IspFatInterfaceLangChecker {
+        name: "isp-fat-interface-java",
+        languages: &[Language::Java],
+    },
+    IspFatInterfaceLangChecker {
+        name: "isp-fat-interface-kotlin",
+        languages: &[Language::Kotlin],
+    },
+];
+
+impl ArchModelChecker for IspFatInterfaceLangChecker {
+    fn name(&self) -> &str {
+        self.name
+    }
+
+    // TS class methods are never `exported`, so the default prune would hide most consumers.
+    fn needs_private_symbols(&self) -> bool {
+        true
+    }
+
+    fn check(&self, model: &ArchModel, _config: &ArchitectureConfig) -> Vec<ArchFinding> {
+        let mut files = LangFileCache::default();
+        let interfaces = self.collect_interfaces(model, &mut files);
+        if interfaces.is_empty() {
+            return Vec::new();
+        }
+        let usage = self.collect_usage(model, &mut files, &interfaces);
+        build_findings(self.name, &interfaces, &usage)
+    }
+}
+
+impl IspFatInterfaceLangChecker {
+    fn covers(&self, file: &Path) -> Option<Language> {
+        Language::for_path(file).filter(|l| self.languages.contains(l))
+    }
+
+    fn collect_interfaces(
+        &self,
+        model: &ArchModel,
+        files: &mut LangFileCache,
+    ) -> HashMap<String, InterfaceCandidate> {
+        let mut interfaces = HashMap::new();
+        for pkg in model.packages.values() {
+            for sym in pkg
+                .symbols
+                .iter()
+                .filter(|s| s.kind == SymbolKind::Interface)
+            {
+                let Some(lang) = self.covers(&sym.file) else {
+                    continue;
+                };
+                let Some(methods) = declared_methods(sym, lang, files) else {
+                    continue;
+                };
+                if methods.len() < ISP_MIN_INTERFACE_METHODS {
+                    continue;
+                }
+                interfaces.insert(
+                    package_key(&pkg.path, &sym.name),
+                    InterfaceCandidate {
+                        pkg_path: pkg.path.clone(),
+                        name: sym.name.clone(),
+                        methods,
+                    },
+                );
+            }
+        }
+        interfaces
+    }
+
+    fn collect_usage<'a>(
+        &self,
+        model: &ArchModel,
+        files: &mut LangFileCache,
+        interfaces: &'a HashMap<String, InterfaceCandidate>,
+    ) -> HashMap<&'a str, Vec<usize>> {
+        let mut usage: HashMap<&str, Vec<usize>> = HashMap::new();
+        for pkg in model.packages.values() {
+            for sym in &pkg.symbols {
+                if sym.kind != SymbolKind::Function && sym.kind != SymbolKind::Method {
+                    continue;
+                }
+                let Some(lang) = self.covers(&sym.file) else {
+                    continue;
+                };
+                let Some(adapter) = local_types::for_language(lang) else {
+                    continue;
+                };
+                let Some((source, tree)) = files.get(&sym.file) else {
+                    continue;
+                };
+                let Some(node) =
+                    adapter.find_method_node(tree.root_node(), sym.line, &sym.name, source)
+                else {
+                    continue;
+                };
+                let mut typed_locals = HashMap::new();
+                adapter.collect_typed_locals(node, source, &mut typed_locals);
+                if typed_locals.is_empty() {
+                    continue;
+                }
+                let ctx = UsageCtx {
+                    lang,
+                    consumer_pkg: &pkg.path,
+                    adapter,
+                    file_aliases: model.file_import_aliases.get(&sym.file),
+                    typed_locals: &typed_locals,
+                    interfaces,
+                };
+                let mut used: HashMap<&str, HashSet<String>> = HashMap::new();
+                walk_calls(node, source, &ctx, &mut used);
+                for (interface_id, methods) in used {
+                    usage.entry(interface_id).or_default().push(methods.len());
+                }
+            }
+        }
+        usage
+    }
+}
+
+fn package_key(pkg_path: &str, name: &str) -> String {
+    format!("{pkg_path}::{name}")
+}
+
+/// Source and tree per file, parsed with the file's own grammar (the Go checker's
+/// `FileCache` always parses Go).
+#[derive(Default)]
+struct LangFileCache {
+    cache: HashMap<PathBuf, Option<(String, Tree)>>,
+}
+
+impl LangFileCache {
+    fn get(&mut self, file: &Path) -> Option<&(String, Tree)> {
+        self.cache
+            .entry(file.to_path_buf())
+            .or_insert_with(|| {
+                let lang = Language::for_path(file)?;
+                let source = std::fs::read_to_string(file).ok()?;
+                let tree = GrammarCache::new().parse(lang, &source).ok()?;
+                Some((source, tree))
+            })
+            .as_ref()
+    }
+}
+
+struct UsageCtx<'s, 'i> {
+    lang: Language,
+    consumer_pkg: &'s str,
+    adapter: &'static dyn LocalTypes,
+    file_aliases: Option<&'s HashMap<String, String>>,
+    typed_locals: &'s HashMap<String, String>,
+    interfaces: &'i HashMap<String, InterfaceCandidate>,
+}
+
+impl UsageCtx<'_, '_> {
+    fn interface_key(&self, local_type: &str) -> Option<String> {
+        if local_type.contains('.') {
+            self.adapter
+                .resolve_qualified_type(local_type, self.file_aliases)
+        } else {
+            Some(package_key(self.consumer_pkg, local_type))
+        }
+    }
+}
+
+fn walk_calls<'i>(
+    node: Node,
+    source: &str,
+    ctx: &UsageCtx<'_, 'i>,
+    out: &mut HashMap<&'i str, HashSet<String>>,
+) {
+    if let Some((receiver, method)) = call_receiver(node, ctx.lang, source)
+        && let Some(local_type) = ctx.typed_locals.get(receiver)
+        && let Some(key) = ctx.interface_key(local_type)
+        && let Some((interface_id, _)) = ctx.interfaces.get_key_value(&key)
+    {
+        out.entry(interface_id.as_str())
+            .or_default()
+            .insert(method.to_string());
+    }
+    let mut cursor = node.walk();
+    for child in node.children(&mut cursor) {
+        walk_calls(child, source, ctx, out);
+    }
+}
+
+/// `(local, method)` when `node` is a call written `local.method(...)` with a bare
+/// identifier receiver; `this.x.m()`, chained calls and `x!!.m()` yield `None`.
+fn call_receiver<'s>(node: Node, lang: Language, source: &'s str) -> Option<(&'s str, &'s str)> {
+    let (object, name) = match lang {
+        Language::Java if node.kind() == "method_invocation" => (
+            node.child_by_field_name("object")?,
+            node.child_by_field_name("name")?,
+        ),
+        Language::Kotlin if node.kind() == "call_expression" => {
+            let nav = node
+                .named_child(0)
+                .filter(|n| n.kind() == "navigation_expression")?;
+            (nav.named_child(0)?, nav.named_child(1)?)
+        }
+        Language::TypeScript | Language::Tsx if node.kind() == "call_expression" => {
+            let callee = node
+                .child_by_field_name("function")
+                .filter(|f| f.kind() == "member_expression")?;
+            (
+                callee.child_by_field_name("object")?,
+                callee.child_by_field_name("property")?,
+            )
+        }
+        _ => return None,
+    };
+    (object.kind() == "identifier").then(|| (node_text(object, source), node_text(name, source)))
+}
+
+/// Method names the interface declares directly; inherited ones are not followed (the Go
+/// checker's ceiling too).
+fn declared_methods(
+    sym: &SymbolNode,
+    lang: Language,
+    files: &mut LangFileCache,
+) -> Option<HashSet<String>> {
+    let (source, tree) = files.get(&sym.file)?;
+    let decl = find_interface(tree.root_node(), lang, sym.line, &sym.name, source)?;
+    let body = if lang == Language::Kotlin {
+        let mut cursor = decl.walk();
+        decl.children(&mut cursor)
+            .find(|c| c.kind() == "class_body")
+    } else {
+        decl.child_by_field_name("body")
+    }?;
+    let mut methods = HashSet::new();
+    let mut cursor = body.walk();
+    for member in body.named_children(&mut cursor) {
+        if let Some(name) = member_method_name(member, lang, source) {
+            methods.insert(name.to_string());
+        }
+    }
+    Some(methods)
+}
+
+fn member_method_name<'s>(member: Node, lang: Language, source: &'s str) -> Option<&'s str> {
+    let name = member.child_by_field_name("name")?;
+    let is_method = match (lang, member.kind()) {
+        (Language::Java, "method_declaration") => !is_static(member, source),
+        (Language::Kotlin, "function_declaration") | (_, "method_signature") => true,
+        // `c: () => void` is a method in all but syntax.
+        (_, "property_signature") => member
+            .child_by_field_name("type")
+            .and_then(|t| t.named_child(0))
+            .is_some_and(|t| t.kind() == "function_type"),
+        _ => false,
+    };
+    is_method.then(|| node_text(name, source))
+}
+
+/// A static interface method is not part of what an instance consumer can call.
+fn is_static(method: Node, source: &str) -> bool {
+    let mut cursor = method.walk();
+    method
+        .children(&mut cursor)
+        .find(|c| c.kind() == "modifiers")
+        .is_some_and(|m| {
+            node_text(m, source)
+                .split_whitespace()
+                .any(|w| w == "static")
+        })
+}
+
+fn find_interface<'a>(
+    node: Node<'a>,
+    lang: Language,
+    line: usize,
+    name: &str,
+    source: &str,
+) -> Option<Node<'a>> {
+    if is_interface_declaration(node, lang)
+        && node.start_position().row + 1 == line
+        && node
+            .child_by_field_name("name")
+            .is_some_and(|n| node_text(n, source) == name)
+    {
+        return Some(node);
+    }
+    let mut cursor = node.walk();
+    node.children(&mut cursor)
+        .find_map(|child| find_interface(child, lang, line, name, source))
+}
+
+fn is_interface_declaration(node: Node, lang: Language) -> bool {
+    if lang == Language::Kotlin {
+        let mut cursor = node.walk();
+        return node.kind() == "class_declaration"
+            && node.children(&mut cursor).any(|c| c.kind() == "interface");
+    }
+    node.kind() == "interface_declaration"
+}
+
+#[cfg(test)]
+mod tests;

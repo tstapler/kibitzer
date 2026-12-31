@@ -384,11 +384,11 @@ pub static LANGUAGE_PARITY: &[FamilyRow] = &[
         "isp-fat-interface",
         [
             model(&["isp-fat-interface"], &[Cap::Symbols]),
-            G,
+            model(&["isp-fat-interface-typescript"], &[Cap::Symbols]),
             na(NO_INTERFACES),
             gate("T4.1h"),
-            G,
-            G,
+            model(&["isp-fat-interface-java"], &[Cap::Symbols]),
+            model(&["isp-fat-interface-kotlin"], &[Cap::Symbols]),
         ],
     ),
     row(

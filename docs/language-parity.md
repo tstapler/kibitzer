@@ -39,7 +39,7 @@ Codes: `D` default on, `O` registered but off by default, `G` a port that is not
 | 27 | `feature-envy` | O | G | G | G | G | G |
 | 28 | `god-class` | O | G | G | G | G | G |
 | 29 | `lcom` | O | E | E | E | E | E |
-| 30 | `isp-fat-interface` | O | G | N | E | G | G |
+| 30 | `isp-fat-interface` | O | O | N | E | O | O |
 | 31 | `remove-middle-man` | O | O | O | G | G | G |
 | 32 | `single-call-site-delegation` | O | O | O | G | G | G |
 | 33 | `remove-setting-method` | O | G | G | G | G | G |
@@ -55,7 +55,7 @@ Codes: `D` default on, `O` registered but off by default, `G` a port that is not
 | 43 | `unreferenced-private-symbol` | O | O | O | G | G | G |
 | 44 | `structural` | O | O | O | O | O | O |
 
-Totals over 44 families and 264 cells: D 75, O 76, G 66, E 28, N 19.
+Totals over 44 families and 264 cells: D 75, O 79, G 63, E 28, N 19.
 
 ## Registered names
 
@@ -90,7 +90,7 @@ Totals over 44 families and 264 cells: D 75, O 76, G 66, E 28, N 19.
 | `feature-envy` | Go: `feature-envy` |
 | `god-class` | Go: `god-class` |
 | `lcom` | Go: `lcom` |
-| `isp-fat-interface` | Go: `isp-fat-interface` |
+| `isp-fat-interface` | Go: `isp-fat-interface`; TypeScript: `isp-fat-interface-typescript`; Java: `isp-fat-interface-java`; Kotlin: `isp-fat-interface-kotlin` |
 | `remove-middle-man` | Go: `remove-middle-man`; TypeScript: `remove-middle-man`; JavaScript: `remove-middle-man` |
 | `single-call-site-delegation` | Go: `single-call-site-delegation`; TypeScript: `single-call-site-delegation`; JavaScript: `single-call-site-delegation` |
 | `remove-setting-method` | Go: `remove-setting-method` |
@@ -168,11 +168,8 @@ Totals over 44 families and 264 cells: D 75, O 76, G 66, E 28, N 19.
 | `lcom` | Python | Evidence gate: T4.1g |
 | `lcom` | Java | Evidence gate: T4.1g |
 | `lcom` | Kotlin | Evidence gate: T4.1g |
-| `isp-fat-interface` | TypeScript | Planned: #298 |
 | `isp-fat-interface` | JavaScript | Not applicable: JavaScript has no interface declarations, so there is no fat interface to split. |
 | `isp-fat-interface` | Python | Evidence gate: T4.1h |
-| `isp-fat-interface` | Java | Planned: #298 |
-| `isp-fat-interface` | Kotlin | Planned: #298 |
 | `remove-middle-man` | Python | Planned: #298 |
 | `remove-middle-man` | Java | Planned: #298 |
 | `remove-middle-man` | Kotlin | Planned: #298 |

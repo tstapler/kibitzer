@@ -1,11 +1,6 @@
 //! `LocalTypes` for Kotlin. Only explicit annotations are read: `val x = Foo()` is a
 //! call until names resolve, so it records nothing.
 
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "wired by the T3.6 model-check ports")
-)]
-
 use std::collections::HashMap;
 
 use tree_sitter::Node;

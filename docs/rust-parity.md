@@ -702,6 +702,9 @@ Registered checks that no default entry runs.
 | `package-size-python` | Not applicable for Rust | (reason: Applies to Python files only; Rust files use `package-size-rust`.) | n/a |
 | `package-size-java` | Not applicable for Rust | (reason: Applies to Java files only; Rust files use `package-size-rust`.) | n/a |
 | `package-size-kotlin` | Not applicable for Rust | (reason: Applies to Kotlin files only; Rust files use `package-size-rust`.) | n/a |
+| `isp-fat-interface-typescript` | Not applicable for Rust | (reason: Applies to TypeScript files only; Rust files use `isp-fat-interface-rust`.) | n/a |
+| `isp-fat-interface-java` | Not applicable for Rust | (reason: Applies to Java files only; Rust files use `isp-fat-interface-rust`.) | n/a |
+| `isp-fat-interface-kotlin` | Not applicable for Rust | (reason: Applies to Kotlin files only; Rust files use `isp-fat-interface-rust`.) | n/a |
 | `test-no-assertion-go` | Not applicable for Rust | (reason: Applies to Go files only; Rust files use `test-no-assertion-rust`.) | n/a |
 | `test-no-assertion-typescript` | Not applicable for Rust | (reason: Applies to TypeScript files only; Rust files use `test-no-assertion-rust`.) | n/a |
 | `test-no-assertion-javascript` | Not applicable for Rust | (reason: Applies to JavaScript files only; Rust files use `test-no-assertion-rust`.) | n/a |
