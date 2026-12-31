@@ -966,7 +966,7 @@ mod tests {
     }
 
     #[test]
-    fn owner_line_should_PickTheDeclarationOnTheMethodsOwnLine_When_ClassIsOneLine() {
+    fn owner_line_picks_the_declaration_on_the_methods_own_line_when_class_is_one_line() {
         let file = Path::new("a.ts");
         let mut decl = symbol("", "Row", file, 5);
         decl.id = "pkg::Row".to_string();
