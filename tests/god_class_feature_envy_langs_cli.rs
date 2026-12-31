@@ -262,3 +262,45 @@ fn check_enable_opts_a_typescript_repo_in_by_lang_and_leaves_java_off() {
     assert_eq!(found.len(), 1, "{output}");
     assert!(found[0].contains("a.ts"), "{output}");
 }
+
+#[test]
+fn a_constructor_copying_from_a_parameter_is_not_feature_envy() {
+    let cases = [
+        (
+            "src/a.ts",
+            "export class Data { a = 1; b = 2; c = 3; d = 4; e = 5; f = 6; sum() { return this.a; } }\nexport class U {\n  n = 0;\n  constructor(d: Data) { this.n = d.a + d.b + d.c + d.d + d.e + d.f; }\n}\n",
+        ),
+        (
+            "src/a.java",
+            "class Data { int a, b, c, d, e, f; int sum() { return a; } }\nclass U {\n  int n;\n  U(Data d) { n = d.a + d.b + d.c + d.d + d.e + d.f; }\n}\n",
+        ),
+    ];
+    for (path, src) in cases {
+        let dir = repo(
+            &format!("ctor-{}", path.rsplit('.').next().unwrap()),
+            &[
+                (path, src),
+                (".kibitzer/inspect.json", &config(&[ENVY_ENTRY])),
+            ],
+        );
+        let output = run(&dir);
+        assert!(
+            lines(&output, "feature-envy").is_empty(),
+            "{path}: {output}"
+        );
+        // The same body as a plain method is the control: it must fire.
+        let method = src
+            .replace("constructor(d: Data)", "calc(d: Data)")
+            .replace("U(Data d)", "int calc(Data d)");
+        assert_ne!(method, src);
+        let control = repo(
+            &format!("ctor-control-{}", path.rsplit('.').next().unwrap()),
+            &[
+                (path, &method),
+                (".kibitzer/inspect.json", &config(&[ENVY_ENTRY])),
+            ],
+        );
+        let output = run(&control);
+        assert_eq!(lines(&output, "feature-envy").len(), 1, "{path}: {output}");
+    }
+}

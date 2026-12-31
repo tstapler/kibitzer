@@ -96,6 +96,14 @@ fn is_test_support_path(path: &Path) -> bool {
         })
 }
 
+/// A TypeScript/JavaScript `constructor` or a Java method named after its class: copying a
+/// parameter's fields into the new object is its job, as for a builder. Go has no constructors,
+/// so a Go method that happens to share its type's name is still judged.
+fn is_constructor(sym: &SymbolNode, type_name: &str) -> bool {
+    Language::for_path(&sym.file).is_some_and(|lang| lang != Language::Go)
+        && (sym.name == "constructor" || sym.name == type_name)
+}
+
 /// A `pkg::Type` dominant target whose package path is test scaffolding: a method that mostly
 /// reads a test helper's type is test glue, not an envious member.
 fn is_test_support_target(dominant: &str) -> bool {
@@ -234,6 +242,7 @@ fn feature_envy_findings_for_package(
                 continue;
             };
             if sym.is_pure_delegation
+                || is_constructor(sym, type_name)
                 || is_test_support_path(
                     sym.file.strip_prefix(&model.repo_root).unwrap_or(&sym.file),
                 )
@@ -898,5 +907,20 @@ mod tests {
         let findings = FeatureEnvyChecker.check(&model, &ArchitectureConfig::default());
         assert_eq!(findings.len(), 1);
         assert!(findings[0].message.contains("pkg::Order.Calc"));
+    }
+
+    #[test]
+    fn is_constructor_matches_ts_and_java_constructors_but_never_a_go_method() {
+        let sym = |file: &str, name: &str| symbol("U", name, Path::new(file), 1);
+        assert!(is_constructor(&sym("a.ts", "constructor"), "U"));
+        assert!(is_constructor(&sym("a.js", "constructor"), "U"));
+        assert!(is_constructor(&sym("U.java", "U"), "U"));
+        assert!(!is_constructor(&sym("U.java", "calc"), "U"));
+        assert!(!is_constructor(&sym("U.java", "V"), "U"));
+        assert!(
+            !is_constructor(&sym("a.go", "U"), "U"),
+            "Go has no constructors"
+        );
+        assert!(!is_constructor(&sym("a.go", "constructor"), "U"));
     }
 }
