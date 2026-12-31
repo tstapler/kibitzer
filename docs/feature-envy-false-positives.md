@@ -1,6 +1,6 @@
 # `feature-envy` check — known false positives and tuning
 
-`feature-envy` (Go, `src/feature_envy.rs`, opt-in) and `feature-envy-rust` (Rust,
+`feature-envy` (Go, TypeScript, JavaScript, Java and Kotlin, `src/feature_envy.rs`, opt-in) and `feature-envy-rust` (Rust,
 `src/rust_feature_envy.rs`, **on by default**) are Fowler's *Feature Envy* / *Move Function*: a
 method that reads another type's data far more than its own. Advisory, batch-only, whole-repo.
 
@@ -69,3 +69,39 @@ seen; a field reached through a `for` binding or a closure parameter is not seen
 Whole-repo checks take no per-line directive on the flagged site other than
 `kibitzer:ignore feature-envy-rust -- <why>` at the finding's `file:line`; or disable the check
 (`kibitzer check disable feature-envy-rust`); see `docs/suppressing-checks.md`.
+
+## TypeScript, JavaScript, Java and Kotlin (opt-in, T3.6a)
+
+`feature-envy` runs the Go walk through the `LocalTypes` adapters with the same thresholds. Own
+accesses come from the model's field data, foreign ones from typed parameters and locals (see the
+ceilings in `docs/god-class-false-positives.md`), calls from the call edges. Test files are skipped,
+and so are TypeScript/JavaScript `constructor`s and Java constructors: copying a parameter into the
+new object is their job (mostly builder-copy constructors).
+Getter-style access (`d.getA()`) is a call, not a field read, so a Java or Kotlin method that reaches
+foreign data only through getters is not reported; calls count only for a type whose fields the
+walker also saw read in that method.
+A Kotlin `fun Foo()` inside `Foo` is a factory, not a constructor, and is judged. Overloads share an
+id and their edges, so they are reported as one method at the first overload. Reads on
+standard-library types are not foreign data (`docs/god-class-false-positives.md`).
+
+`check enable feature-envy` resolves to `feature-envy-rust`, so these arms are enabled with an
+explicit entry (`{"name":"feature-envy","architecture_checker":"feature-envy","severity":"advisory","scope":["**/*.ts"],"triggers":["batch"]}`).
+An existing unscoped `feature-envy` entry (formerly the Go-only opt-in) now also reaches TypeScript,
+JavaScript, Java and Kotlin; add a `scope` to keep it to Go. Same-named nested classes (`Row`,
+`Impl`) are judged separately, keyed by file and declaration line, even two in one file.
+
+Backtest at head (2026-12-31, debug build, `kibitzer check architecture feature-envy <repo>`, counts
+only, not triaged): apache/cassandra 101, angular/angular 8, ktorio/ktor 8, android/nowinandroid 0.
+Visitor classes (`AnimationAstBuilderVisitor`) read the node they visit by design and are an expected
+false-positive shape, not yet in the orchestrator suffix list because that list is shared with Go.
+Python has no arm (no field data). Test code is skipped by the same layout rules as `god-class`
+(`docs/god-class-false-positives.md`).
+
+TypeScript recall gaps (known limits, a review probe plus a re-run on this branch): a parameter typed
+`Readonly<Data>`, and an arrow-function property (`calc = (d: Data) => ...`), are not judged; a
+non-null assertion `d!.a` is not counted as a read of `Data`; a `static` method has no receiver, so it
+is skipped by design. `.tsx` behaves like `.ts`.
+
+Cassandra's count includes many nested `Serializer` classes (one per file, same-named): their
+`serialize`/`serializedSize` methods read the object they serialize by design, an expected
+false-positive shape alongside the visitors above.

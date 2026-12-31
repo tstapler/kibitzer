@@ -21,8 +21,25 @@ pub(crate) fn inherent_methods<'a>(
     model: &ArchModel,
     pkg: &'a PackageNode,
 ) -> BTreeMap<&'a str, Vec<&'a SymbolNode>> {
+    inherent_methods_where(model, pkg, |_| true)
+}
+
+/// [`inherent_methods`] over the exported symbols only, as the god-class check judged them when
+/// its model was pruned to exported symbols.
+fn exported_inherent_methods<'a>(
+    model: &ArchModel,
+    pkg: &'a PackageNode,
+) -> BTreeMap<&'a str, Vec<&'a SymbolNode>> {
+    inherent_methods_where(model, pkg, |s| s.exported)
+}
+
+fn inherent_methods_where<'a>(
+    model: &ArchModel,
+    pkg: &'a PackageNode,
+    keep: impl Fn(&SymbolNode) -> bool,
+) -> BTreeMap<&'a str, Vec<&'a SymbolNode>> {
     let mut map: BTreeMap<&str, Vec<&SymbolNode>> = BTreeMap::new();
-    for s in &pkg.symbols {
+    for s in pkg.symbols.iter().filter(|s| keep(s)) {
         let rel = s.file.strip_prefix(&model.repo_root).unwrap_or(&s.file);
         if s.kind == SymbolKind::Method
             && s.file.extension().is_some_and(|e| e == "rs")
@@ -42,6 +59,7 @@ pub(crate) fn inherent_methods<'a>(
 fn anchor<'a>(pkg: &'a PackageNode, type_name: &str, methods: &[&'a SymbolNode]) -> &'a SymbolNode {
     pkg.symbols
         .iter()
+        .filter(|s| s.exported)
         .find(|s| s.kind == SymbolKind::Type && s.name == type_name)
         .unwrap_or(methods[0])
 }
@@ -330,6 +348,7 @@ fn stateful_type_id<'a>(
 fn declares_type(pkg: &PackageNode, type_name: &str) -> bool {
     pkg.symbols
         .iter()
+        .filter(|s| s.exported)
         .any(|s| s.kind == SymbolKind::Type && s.name == type_name)
 }
 
@@ -341,7 +360,7 @@ pub(crate) fn god_class(model: &ArchModel, limits: &GodClassLimits) -> Vec<ArchF
     let mut messages = MessageBuilder::default();
     let mut findings = Vec::new();
     for pkg in model.packages.values() {
-        for (type_name, mut methods) in inherent_methods(model, pkg) {
+        for (type_name, mut methods) in exported_inherent_methods(model, pkg) {
             if stateful_type_id(pkg, type_name, &structs).is_none() {
                 continue;
             }
@@ -401,6 +420,33 @@ mod tests {
         )
         .run_registry_entry(check, &ArchitectureConfig::default())
         .expect("check runs")
+    }
+
+    fn pkg_of(symbols: Vec<SymbolNode>) -> PackageNode {
+        PackageNode {
+            path: "pkg".to_string(),
+            files: vec![],
+            symbols,
+        }
+    }
+
+    #[test]
+    fn anchor_and_declares_type_ignore_a_private_type_of_the_same_name() {
+        use crate::hierarchy_checks::fixtures::sym;
+        let mut private = sym("pkg", "G", SymbolKind::Type, None);
+        private.exported = false;
+        private.line = 1;
+        let mut public = sym("pkg", "G", SymbolKind::Type, None);
+        public.line = 9;
+        let method = sym("pkg", "m", SymbolKind::Method, Some("G"));
+        let both = pkg_of(vec![private.clone(), public, method.clone()]);
+        assert_eq!(anchor(&both, "G", &[&method]).line, 9);
+        let only_private = pkg_of(vec![private, method.clone()]);
+        assert!(!declares_type(&only_private, "G"));
+        assert_eq!(
+            anchor(&only_private, "G", &[&method]).kind,
+            SymbolKind::Method
+        );
     }
 
     fn god_source() -> String {

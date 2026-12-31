@@ -17,8 +17,8 @@ pub(crate) struct LanguageCapabilities {
     pub field_accesses: bool,
     /// Call sites feeding `call_graph_supports` consumers; Rust is excluded on purpose.
     pub call_graph: bool,
-    /// Call edges kept in the model: `call_graph` plus Rust and Python, whose edges no
-    /// default consumer reads yet.
+    /// Call edges kept in the model: `call_graph` plus Rust, Python, Java and Kotlin, whose
+    /// edges no default consumer reads yet.
     pub call_edges: bool,
     /// Type relations (`type_relation_supports`).
     pub type_relations: bool,
@@ -28,6 +28,8 @@ pub(crate) struct LanguageCapabilities {
     pub api_compat: bool,
     /// `test-no-assertion` is registered for the language.
     pub test_no_assertion: bool,
+    /// `SymbolNode::is_constant_return` is computed (`remove-subclass` input).
+    pub constant_returns: bool,
 }
 
 const NONE: LanguageCapabilities = LanguageCapabilities {
@@ -41,7 +43,16 @@ const NONE: LanguageCapabilities = LanguageCapabilities {
     import_graph: false,
     api_compat: false,
     test_no_assertion: false,
+    constant_returns: false,
 };
+
+/// True when `file`'s extension maps to a language whose field accesses are recorded.
+pub(crate) fn path_has_field_accesses(file: &std::path::Path) -> bool {
+    file.extension()
+        .and_then(|e| e.to_str())
+        .and_then(Language::from_extension)
+        .is_some_and(|l| LanguageCapabilities::for_language(l).field_accesses)
+}
 
 impl LanguageCapabilities {
     pub(crate) fn for_language(language: Language) -> Self {
@@ -57,6 +68,7 @@ impl LanguageCapabilities {
                 import_graph: true,
                 api_compat: true,
                 test_no_assertion: true,
+                constant_returns: true,
             },
             Language::TypeScript => Self {
                 symbols: true,
@@ -69,6 +81,7 @@ impl LanguageCapabilities {
                 import_graph: true,
                 api_compat: true,
                 test_no_assertion: true,
+                constant_returns: true,
             },
             Language::Tsx => Self {
                 symbols: true,
@@ -80,6 +93,7 @@ impl LanguageCapabilities {
                 type_relations: true,
                 import_graph: true,
                 api_compat: true,
+                constant_returns: true,
                 ..NONE
             },
             Language::JavaScript => Self {
@@ -93,6 +107,7 @@ impl LanguageCapabilities {
                 import_graph: true,
                 api_compat: true,
                 test_no_assertion: true,
+                constant_returns: true,
             },
             Language::Python => Self {
                 symbols: true,
@@ -102,24 +117,33 @@ impl LanguageCapabilities {
                 api_compat: true,
                 test_no_assertion: true,
                 call_edges: true,
+                constant_returns: true,
                 ..NONE
             },
             Language::Java => Self {
                 symbols: true,
                 params: true,
+                struct_field_types: true,
+                field_accesses: true,
                 type_relations: true,
                 import_graph: true,
                 api_compat: true,
                 test_no_assertion: true,
+                call_edges: true,
+                constant_returns: true,
                 ..NONE
             },
             Language::Kotlin => Self {
                 symbols: true,
                 params: true,
+                struct_field_types: true,
+                field_accesses: true,
                 type_relations: true,
                 import_graph: true,
                 api_compat: true,
                 test_no_assertion: true,
+                call_edges: true,
+                constant_returns: true,
                 ..NONE
             },
             Language::Rust => Self {
@@ -143,10 +167,21 @@ impl LanguageCapabilities {
 mod tests {
     use super::*;
 
+    #[test]
+    #[allow(non_snake_case)]
+    fn constant_returns_should_FollowCallGraphPlusPythonJavaKotlin_When_TableRead() {
+        for &lang in Language::ALL {
+            let c = LanguageCapabilities::for_language(lang);
+            let expected = c.call_graph
+                || matches!(lang, Language::Python | Language::Java | Language::Kotlin);
+            assert_eq!(c.constant_returns, expected, "{lang:?}");
+        }
+    }
+
     /// Frozen results of the pre-table predicates (`a7c8705`..`fcc1d13`), one row per
     /// `Language::ALL` entry, in this field order. `params` has since been raised for
     /// JavaScript, Python, Java and Kotlin (T3.1), and the two field flags for TypeScript, TSX
-    /// and JavaScript (T3.2b).
+    /// and JavaScript (T3.2b), Java and Kotlin (T3.2d).
     #[rustfmt::skip]
     fn frozen(lang: Language) -> [bool; 10] {
         // symbols, params, struct_field_types, field_accesses, call_graph, call_edges,
@@ -157,8 +192,8 @@ mod tests {
             Language::Tsx => [true, true, true, true, true, true, true, true, true, false],
             Language::JavaScript => [true, true, true, true, true, true, true, true, true, true],
             Language::Python => [true, true, false, false, false, true, true, true, true, true],
-            Language::Java => [true, true, false, false, false, false, true, true, true, true],
-            Language::Kotlin => [true, true, false, false, false, false, true, true, true, true],
+            Language::Java => [true, true, true, true, false, true, true, true, true, true],
+            Language::Kotlin => [true, true, true, true, false, true, true, true, true, true],
             Language::Rust => [true, true, true, true, false, true, true, true, true, true],
             Language::Bash => [false; 10],
         }

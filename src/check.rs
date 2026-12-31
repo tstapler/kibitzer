@@ -1337,7 +1337,8 @@ pub fn run_architecture_check_with(
                     Ok(model) => model,
                     Err(err) => return Ok(error_result(format!("{err:#}"))),
                 };
-            let found = checker.check(&model, arch_config);
+            let in_scope = |f: &Path| matches_scope(&relativize(repo_root, f), &check.scope);
+            let found = checker.check_in_scope(&model, arch_config, &in_scope);
             retain_in_scope(found, check, repo_root)
         }
         AnyArchitectureChecker::Declaration(checker) => {

@@ -1,0 +1,10 @@
+remove-subclass django/django  # raw registry run is unscoped; Python constant returns now feed it (19 findings); the default catalog scopes it with !**/*.py
+push-down-method django/django  # raw run only: Python `self.m()` receiver now accepted (26 findings); default scope excludes .py
+pull-up-method django/django  # raw run only: Python indentation-delimited bodies now read (3 findings); default scope excludes .py
+pull-up-constructor-body django/django  # raw run only: `__init__` counts as a constructor (1 finding); default scope excludes .py
+architecture_assessment django/django  # the same 49 unscoped findings surface in the assessment's count line and capped list
+remove-subclass spring-projects/spring-framework  # raw run only: Java constant returns now feed it (2 findings); default scope now excludes .java/.kt/.kts
+collapse-hierarchy spring-projects/spring-framework  # raw run only: the hard-coded .java/.kt skip became a default-scope exclusion (10 findings)
+architecture_assessment spring-projects/spring-framework  # the same unscoped findings surface in the assessment's count line and capped list
+collapse-hierarchy ktorio/ktor  # same as spring-framework, Kotlin (2 findings)
+architecture_assessment ktorio/ktor  # the same unscoped findings surface in the assessment's count line and capped list

@@ -145,9 +145,9 @@ pub struct SymbolNode {
     /// True iff this `Function`/`Method`'s entire body is one statement that's a bare
     /// call or `return <call>` — Fowler's *Inline Function* shape (see
     /// `unreferenced_symbols::UnreferencedPrivateSymbolChecker`'s sibling checker,
-    /// `single_call_site_delegation::SingleCallSiteDelegationChecker`, issue #48). Only
-    /// ever `true` for a language `symbol_extract::call_graph_supports` covers (Go/TS/
-    /// Tsx/JS) — every other language's symbols get `false` unconditionally, same
+    /// `single_call_site_delegation::SingleCallSiteDelegationChecker`, issue #48). Set for
+    /// Go/TS/Tsx/JS (`symbol_extract::call_graph_supports`), Python/Java/Kotlin
+    /// (`delegation_shape`) and Rust; `false` for every other language, same
     /// "no evidence, not zero usage" stance as `call_edges` itself. Always `false` for
     /// `Type`/`Interface` symbols. `#[serde(default)]` so a `SymbolNode` cached to
     /// `cache.json` before this field existed still deserializes (same additive-field
@@ -706,11 +706,13 @@ pub(crate) fn resolve_call_site(
 /// and `Method` symbols built fresh from `packages` — the call graph's only source of
 /// resolution truth.
 ///
-/// Python sites go to `PythonResolver` (type- and module-aware, never a name guess); `type_edges`
-/// supplies its class base chains.
+/// Python sites go to `PythonResolver` and Java/Kotlin sites to `JvmResolver` (type- and
+/// module-aware, never a name guess); `type_edges` supplies Python's class base chains and
+/// `jvm_files` the Java/Kotlin per-file facts.
 pub(crate) fn resolve_call_edges(
     packages: &BTreeMap<String, PackageNode>,
     type_edges: &[TypeRelationEdge],
+    jvm_files: &BTreeMap<PathBuf, crate::jvm_calls::JvmFileFacts>,
     raw_sites: Vec<RawCallSite>,
 ) -> Vec<CallEdge> {
     // A call never resolves across the Rust/non-Rust boundary: a Rust `self.0(x)` must not
@@ -721,11 +723,18 @@ pub(crate) fn resolve_call_edges(
         .iter()
         .any(|s| s.python.is_some())
         .then(|| crate::python_calls::PythonResolver::new(packages, type_edges));
+    let jvm = raw_sites
+        .iter()
+        .any(|s| s.jvm.is_some())
+        .then(|| crate::jvm_calls::JvmResolver::new(packages, jvm_files));
     raw_sites
         .into_iter()
         .map(|site| {
             if let Some(resolver) = python.as_ref().filter(|_| site.python.is_some()) {
-                return python_call_edge(resolver, site);
+                return heuristic_call_edge(resolver.resolve(&site), site);
+            }
+            if let Some(resolver) = jvm.as_ref().filter(|_| site.jvm.is_some()) {
+                return heuristic_call_edge(resolver.resolve(&site), site);
             }
             let (functions, methods) = if is_rust_file(&site.file) {
                 &rust
@@ -737,8 +746,7 @@ pub(crate) fn resolve_call_edges(
         .collect()
 }
 
-fn python_call_edge(resolver: &crate::python_calls::PythonResolver, site: RawCallSite) -> CallEdge {
-    let target = resolver.resolve(&site);
+fn heuristic_call_edge(target: Option<&str>, site: RawCallSite) -> CallEdge {
     CallEdge {
         from: site.caller_id,
         resolved: target.is_some(),

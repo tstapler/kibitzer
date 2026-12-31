@@ -1975,13 +1975,26 @@ fn signature_and_body(
     }
     let lines = sources.lines(model, &m.file)?;
     let slice = lines.get(m.line - 1..end.min(lines.len()))?;
-    let body = normalise_body(slice)?;
+    let is_python = m.file.extension().is_some_and(|e| e == "py");
+    let body = if is_python {
+        crate::pull_up_python::normalise_body(slice)
+            .filter(|b| crate::pull_up_python::is_pullable(b))?
+    } else {
+        normalise_body(slice)?
+    };
     // Guards against a stale model: the sliced signature must still name the method.
     if !signature_names_method(slice, &m.name) {
         return None;
     }
     let sig = if m.file.extension().is_some_and(|e| e == "go") {
         String::new()
+    } else if is_python {
+        // Decorators and `async` change what the body means once moved.
+        format!(
+            "{} {}",
+            crate::pull_up_python::header_kind(&lines[..m.line - 1], slice),
+            signature_params_text(slice, &m.name)
+        )
     } else {
         signature_params_text(slice, &m.name)
     };

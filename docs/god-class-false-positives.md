@@ -24,8 +24,9 @@ defects removed in review, so few findings are not evidence of a bad check. The 
 scoped to `**/*.rs` (`config::rust_checks()`). The Go arm's findings are anchored to the type's first
 `.go` file, so that scope drops them and the Go arm stays opt-in, including in a mixed Go and Rust
 repo (`tests/god_class_cli.rs`). `kibitzer check enable god-class` is repo-aware: when the repo has
-`.go` files it adds an unscoped `god-class` entry to `.kibitzer/inspect.json` (an entry replaces the
-scoped default by name, so Rust stays on and Go joins), and it is idempotent; with no `.go` files it
+`.go` files it adds a `god-class` entry scoped to Rust and Go to `.kibitzer/inspect.json` (an entry
+replaces the scoped default by name, so Rust stays on and Go joins, but the TypeScript, JavaScript,
+Java and Kotlin arms below stay off), and it is idempotent; with no `.go` files it
 writes nothing and says the Go arm is opt-in. `kibitzer check disable god-class` adds the name to
 `disabled` and also removes an explicit `god-class` entry (an entry survives `disabled`); on a repo
 with `.go` but no `.rs` files it does not write a no-op `disabled`, so on such a repo `disable` with no entry changes nothing and adding `.rs` files later turns the Rust arm on (put `god-class` in `disabled` by hand to keep it off everywhere). A `!glob` in `scope` or a
@@ -169,3 +170,49 @@ the CSI gRPC adapter, the scheduler plugin dispatch table, the PromQL evaluator,
 `docs/backtest-triage/{kubernetes-kubernetes,prometheus-prometheus}/god-class.jsonl`; procedure and
 reconciliation in `docs/backtest-triage/go-arms-2026-12-25.md`.
 Caveat: the labelers used few tool calls (the isp labeler 4), so their reading was shallow, and "rubric written first, author labeled first" is the author's account, not verifiable from the repo.
+
+## TypeScript, JavaScript, Java and Kotlin arms (opt-in, T3.6b)
+
+The Go arm's walk now runs through the `LocalTypes` adapters (`src/local_types/`), so the same WMC,
+ATFD and TCC thresholds judge classes in `.ts`, `.tsx`, `.js`, `.java` and `.kt` files. All
+methods count, private ones included (TypeScript and JavaScript class methods are never `exported`,
+so the check now asks for private symbols; the Go and Rust arms filter on `exported` to judge the
+same methods as before, `src/god_class.rs` tests). Test code is skipped by `LanguageProfile::is_test_code_path`:
+file-name conventions plus the JVM source sets under `src/` (`commonTest`, `jvmTest`, `androidTest`,
+`integrationTest`, `testFixtures`), `*Spec.kt` (Kotest), and `e2e/`, `cypress/`, `__mocks__/`,
+`fixtures/`, `testing/`, `*.stories.*` for TypeScript and JavaScript. A Java or Kotlin package named `spec` or
+`testing` is production code and is judged.
+
+Off by default: the default entry is scoped to `**/*.rs`. Opt in with
+`kibitzer check enable god-class --lang typescript` (or `javascript`, `java`, `kotlin`), or an
+explicit `god-class` entry (unscoped, it reaches every ported language).
+
+Ceilings, each a syntactic limit of the adapters: ATFD only sees a parameter or local whose type is
+written out (`d: Data`, `Data d`, `val d: Data`), plus `new Data()` in TypeScript, JavaScript and
+Java `var`, so untyped JavaScript parameters and Kotlin `val d = Data()` are invisible; a
+cross-package qualified type is dropped, not guessed; closures and lambdas are scanned for ATFD as
+part of the method, but WMC counts a TypeScript, JavaScript, Java or Kotlin lambda as its own root
+(Go sums closures into the method), so branches inside `run { }` or an arrow function do not add to
+it. Reads on standard-library types (`String`, `Throwable`, `File`, `Date`, ...) are not foreign
+data; the lists are by name (`is_library_type`), so a user type reusing one is not counted either.
+Overloads share one symbol id; each overload's body is judged, and the cohesion graph has one node
+per id, so a class of one overloaded method is never a god class. Python has no arm: its field data
+missed the recall bar (T3.2a).
+
+Outside Go, a class is keyed by its file and its declaration line too: same-named nested classes
+(`Builder`, `Impl`) in one package, even two in one file, are separate classes, not one merged type. The Go arm keeps its previous
+counting (symbols resolved by id, a method defined in two build-tagged files counted twice, a method
+reading one field twice counted as cohesive with itself) so its output is unchanged; Rust has its own
+TCC. A TypeScript generic parameter (`m<T>(x: T)`) or an unresolved alias still reads as a foreign
+type, an untriaged false-positive shape.
+
+An existing config whose `god-class` entry has no `scope` (what `check enable` wrote before these
+arms) now also reaches the TypeScript, JavaScript, Java and Kotlin files. Scope it to `**/*.rs` and
+`**/*.go` to keep the previous behaviour; entries written now are scoped that way.
+
+Backtest at head (2026-12-31, debug build, `kibitzer check architecture god-class <repo>`, counts
+only, not triaged, no default-on claim): apache/cassandra 89, angular/angular 28, ktorio/ktor 2,
+android/nowinandroid 0. Go output on cli/cli, prometheus/prometheus, prometheus/client_golang and
+prometheus/alertmanager was byte-identical to master when last compared (the Go arm's code path is
+untouched since). What moved the counts during review: overloads judged by their own bodies, TCC
+counting distinct methods, and classes keyed by file (cassandra 90 to 96 to 89).

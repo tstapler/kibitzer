@@ -227,7 +227,7 @@ fn default_lines(name: &str) -> Vec<String> {
         }
         Coverage::Supported if name == "god-class" => vec![
             "Default: on for Rust only (the default entry is scoped to **/*.rs)".into(),
-            "Go arm: opt-in; `kibitzer check enable god-class` adds an unscoped entry when the repo has .go files".into(),
+            "Go arm: opt-in; `kibitzer check enable god-class` adds an entry scoped to Rust and Go when the repo has .go files".into(),
         ],
         Coverage::Supported => vec!["Default: on".into()],
         Coverage::Unmapped => {

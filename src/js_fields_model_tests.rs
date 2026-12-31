@@ -86,7 +86,7 @@ fn export_should_ListTypeScriptFieldAccesses_When_ModelIsSerialized() {
 
 #[test]
 fn field_consumers_should_ExcludeTypeScriptAndJavaScript_When_Registered() {
-    for name in ["pull-up-field", "push-down-field"] {
+    for name in ["pull-up-field", "push-down-field", "extract-superclass"] {
         let scope = default_check(name).scope;
         for ext in ["ts", "tsx", "js", "jsx", "mjs", "cjs", "py"] {
             assert!(
@@ -105,11 +105,7 @@ fn field_consumers_should_ExcludeTypeScriptAndJavaScript_When_Registered() {
 
 #[test]
 fn other_hierarchy_checks_should_StayInScope_When_TypeScriptIsAdded() {
-    for name in [
-        "collapse-hierarchy",
-        "extract-superclass",
-        "remove-subclass",
-    ] {
+    for name in ["collapse-hierarchy", "remove-subclass"] {
         let scope = default_check(name).scope;
         assert!(crate::glob::matches_scope("src/a.ts", &scope), "{name}");
     }

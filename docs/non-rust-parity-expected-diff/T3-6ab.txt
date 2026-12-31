@@ -1,0 +1,1 @@
+# T3.6a/b: no new names; Go and Rust output unchanged; TS/JS/Java/Kotlin arms are opt-in

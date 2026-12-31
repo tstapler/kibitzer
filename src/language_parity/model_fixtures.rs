@@ -49,7 +49,7 @@ fn read_tree(dir: &Path, base: &Path, out: &mut Files) {
 
 /// `package-size` and `coupling` need volume (thousands of lines, a dozen importers), so those
 /// two are generated; every other fixture is a committed directory.
-fn fixture(engine: &str, column: Column) -> Option<Files> {
+pub(super) fn fixture(engine: &str, column: Column) -> Option<Files> {
     let lang = lang_dir(column);
     match engine {
         "package-size"
@@ -161,7 +161,7 @@ fn importer_file(lang: &str, i: usize) -> (String, String) {
 /// Findings left after the default catalog's exclusions (`!glob`) for `engine`, so a deliberately
 /// excluded language (Python for the hierarchy checks, T3.4a) counts as silent. Positive globs
 /// are ignored: `god-class`'s `**/*.rs` would otherwise silence its Go cell.
-fn finding_count(engine: &str, files: &Files, defaults: &[Check]) -> usize {
+pub(super) fn finding_count(engine: &str, files: &Files, defaults: &[Check]) -> usize {
     let refs: Vec<(&str, &str)> = files
         .iter()
         .map(|(p, t)| (p.as_str(), t.as_str()))
@@ -283,7 +283,7 @@ fn model_cells_should_FireExactlyWhereSupported_When_FixturesRunThroughArchitect
 
 /// `Supported` cells of the model-check rows (24 to 43), the structural row (44) and the row-20
 /// Go type-switch cell.
-const MODEL_CELLS: usize = 48;
+const MODEL_CELLS: usize = 72;
 
 #[test]
 fn model_cells_should_Fail_When_TableClaimsACellThatNeverFires() {
