@@ -530,6 +530,20 @@ fn feature_envy_judges_same_named_nested_classes_in_different_files_separately()
     assert_eq!(found.len(), 2, "{output}");
 }
 
+#[test]
+fn feature_envy_does_not_merge_same_named_nested_classes_in_one_file() {
+    let src = "package p;\nclass Data { public int a, b, c, d, e, f; int sum() { return a; } }\nclass A { static class Row { int n; int m(Data x) { return x.a + x.b + x.c + n; } } }\nclass B { static class Row { int n; int m(Data x) { return x.d + x.e + x.f + n; } } }\n";
+    let dir = repo(
+        "fe-nested-one-file",
+        &[
+            ("src/Two.java", src),
+            (".kibitzer/inspect.json", &config(&[ENVY_ENTRY])),
+        ],
+    );
+    let output = run(&dir);
+    assert!(lines(&output, "feature-envy").is_empty(), "{output}");
+}
+
 /// Four methods (`foo` and `bar` each overloaded twice); every overload of `foo` reads `p`
 /// and of `bar` reads `q`, `n1` and `n2` read nothing shared. True TCC is 0/6.
 fn overloaded_cohesion_class(ifs: usize) -> String {
@@ -622,6 +636,36 @@ fn god_class_does_not_merge_same_named_nested_classes_in_different_files() {
     let cfg = config(&[GOD_ENTRY]);
     all.push((".kibitzer/inspect.json", &cfg));
     let output = run(&repo("gc-nested-merge", &all));
+    assert!(lines(&output, "god-class").is_empty(), "{output}");
+}
+
+#[test]
+fn god_class_does_not_merge_same_named_nested_classes_in_one_file() {
+    let data = "package p;\nclass Data { int a, b, c, d, e, f; }\n";
+    let branches: String = (0..12)
+        .map(|n| format!("if (d.a > {n}) {{ x++; }} "))
+        .collect();
+    let nested = |outer: &str, ms: [&str; 2]| {
+        let methods: String = ms
+            .iter()
+            .map(|m| format!("    int {m}(Data d) {{ int x = 0; {branches}return x + d.a + d.b + d.c + d.d + d.e + d.f; }}\n"))
+            .collect();
+        format!("class {outer} {{\n  static class Builder {{\n{methods}  }}\n}}\n")
+    };
+    let two = format!(
+        "package p;\n{}{}",
+        nested("A", ["m1", "m2"]),
+        nested("B", ["m3", "m4"])
+    );
+    let cfg = config(&[GOD_ENTRY]);
+    let output = run(&repo(
+        "gc-nested-two-in-file",
+        &[
+            ("src/p/Two.java", &two),
+            ("src/p/Data.java", data),
+            (".kibitzer/inspect.json", &cfg),
+        ],
+    ));
     assert!(lines(&output, "god-class").is_empty(), "{output}");
 }
 

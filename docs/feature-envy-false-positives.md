@@ -83,6 +83,9 @@ standard-library types are not foreign data (`docs/god-class-false-positives.md`
 
 `check enable feature-envy` resolves to `feature-envy-rust`, so these arms are enabled with an
 explicit entry (`{"name":"feature-envy","architecture_checker":"feature-envy","scope":["**/*.ts"]}`).
+An existing unscoped `feature-envy` entry (formerly the Go-only opt-in) now also reaches TypeScript,
+JavaScript, Java and Kotlin; add a `scope` to keep it to Go. Same-named nested classes (`Row`,
+`Impl`) are judged separately, keyed by file and declaration line, even two in one file.
 
 Backtest at head (2026-12-31, debug build, `kibitzer check architecture feature-envy <repo>`, counts
 only, not triaged): apache/cassandra 101, angular/angular 8, ktorio/ktor 8, android/nowinandroid 0.

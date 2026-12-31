@@ -786,6 +786,10 @@ fn enable_god_class(
             lines.push(format!(
                 "{prefix}: the explicit \"god-class\" entry has no \"architecture_checker\" (or \"command\"), so it is inert and reports nothing; add \"architecture_checker\": \"god-class\" to it"
             ));
+        } else if let Some(scope) = god_class_entry_scope(map) {
+            lines.push(format!(
+                "{prefix}: the explicit \"god-class\" entry's scope decides which languages report: {scope}"
+            ));
         } else {
             lines.push(format!(
                 "{prefix}: an explicit \"checks\" entry decides which languages report ({rust_and_arms} when it has no scope)"
@@ -838,6 +842,21 @@ fn enable_god_class(
     } else {
         Step::NoOp
     }
+}
+
+/// The first scoped `god-class` entry's globs, comma-joined.
+fn god_class_entry_scope(map: &Map<String, Value>) -> Option<String> {
+    let entry = map
+        .get("checks")?
+        .as_array()?
+        .iter()
+        .find(|c| c["name"] == GOD_CLASS && c["scope"].is_array())?;
+    let globs: Vec<&str> = entry["scope"]
+        .as_array()?
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    Some(globs.join(", "))
 }
 
 /// `--lang` after an earlier scoped `enable`: appends the selected arms' globs to the entry's
@@ -1715,6 +1734,37 @@ mod tests {
             "{scope:?}"
         );
         assert!(o.lines.join("\n").contains("**/*.kt"), "{:?}", o.lines);
+    }
+
+    #[test]
+    fn enable_god_class_should_DropScope_When_WideningCoversEveryArm() {
+        let all = god_class_arms();
+        let (last, rest) = all.split_last().unwrap();
+        let mut globs = vec![RUST_GLOB.to_string()];
+        globs.extend(opt_in::column_globs(rest));
+        let src = json!({"checks":[{"name":"god-class","architecture_checker":"god-class","scope":globs}]}).to_string();
+        let langs = |arm: Column| RepoLangs {
+            arms: vec![arm],
+            rust: true,
+            named: true,
+        };
+        let o = plan_in(Action::Enable, "god-class", false, Some(&src), langs(*last));
+        let v: Value = serde_json::from_str(text_of(&o)).unwrap();
+        assert!(v["checks"][0].get("scope").is_none(), "{v}");
+        // Idempotent re-run on a still-scoped entry names the scope in force.
+        let narrow = r#"{"checks":[{"name":"god-class","architecture_checker":"god-class","scope":["**/*.rs","**/*.java"]}]}"#;
+        let again = plan_in(
+            Action::Enable,
+            "god-class",
+            false,
+            Some(narrow),
+            langs(Column::Java),
+        );
+        let said = again.lines.join("\n");
+        assert!(
+            said.contains("**/*.rs, **/*.java") && !said.contains("when it has no scope"),
+            "{said}"
+        );
     }
 
     #[test]

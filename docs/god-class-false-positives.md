@@ -199,8 +199,8 @@ Overloads share one symbol id; each overload's body is judged, and the cohesion 
 per id, so a class of one overloaded method is never a god class. Python has no arm: its field data
 missed the recall bar (T3.2a).
 
-Outside Go, a class is keyed by its file too: same-named nested classes (`Builder`, `Companion`,
-`Impl`) in one package are separate classes, not one merged type. The Go arm keeps its previous
+Outside Go, a class is keyed by its file and its declaration line too: same-named nested classes
+(`Builder`, `Impl`) in one package, even two in one file, are separate classes, not one merged type. The Go arm keeps its previous
 counting (symbols resolved by id, a method defined in two build-tagged files counted twice, a method
 reading one field twice counted as cohesive with itself) so its output is unchanged; Rust has its own
 TCC. A TypeScript generic parameter (`m<T>(x: T)`) or an unresolved alias still reads as a foreign

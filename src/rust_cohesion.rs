@@ -422,6 +422,33 @@ mod tests {
         .expect("check runs")
     }
 
+    fn pkg_of(symbols: Vec<SymbolNode>) -> PackageNode {
+        PackageNode {
+            path: "pkg".to_string(),
+            files: vec![],
+            symbols,
+        }
+    }
+
+    #[test]
+    fn anchor_and_declares_type_ignore_a_private_type_of_the_same_name() {
+        use crate::hierarchy_checks::fixtures::sym;
+        let mut private = sym("pkg", "G", SymbolKind::Type, None);
+        private.exported = false;
+        private.line = 1;
+        let mut public = sym("pkg", "G", SymbolKind::Type, None);
+        public.line = 9;
+        let method = sym("pkg", "m", SymbolKind::Method, Some("G"));
+        let both = pkg_of(vec![private.clone(), public, method.clone()]);
+        assert_eq!(anchor(&both, "G", &[&method]).line, 9);
+        let only_private = pkg_of(vec![private, method.clone()]);
+        assert!(!declares_type(&only_private, "G"));
+        assert_eq!(
+            anchor(&only_private, "G", &[&method]).kind,
+            SymbolKind::Method
+        );
+    }
+
     fn god_source() -> String {
         let other = "pub struct Other { pub a: u8, pub b: u8, pub c: u8, pub d: u8, pub e: u8, pub f: u8 }\n";
         let branches = "if o.a > 0 {} ".repeat(12);

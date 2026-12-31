@@ -19,7 +19,9 @@ use std::path::{Path, PathBuf};
 use tree_sitter::{Node, Tree};
 
 use crate::arch_model::{ArchModel, PackageNode, SymbolNode};
-use crate::architecture_checks::{ArchFinding, ArchModelChecker, method_symbols_by_type_where};
+use crate::architecture_checks::{
+    ArchFinding, ArchModelChecker, TypeDeclLines, method_symbols_by_type_where,
+};
 use crate::checker::{GrammarCache, Language};
 use crate::checkers::complexity::cyclomatic_complexity_in;
 use crate::config::ArchitectureConfig;
@@ -220,22 +222,28 @@ pub(crate) fn is_judged_method(sym: &SymbolNode, repo_root: &Path) -> bool {
 /// One `(type, is_go, methods)` group per judged class. A Go type's methods may span files of
 /// its package, and the Go arm keeps its pre-port semantics (symbols resolved by id, last one
 /// wins, duplicates counted) so its output stays byte-identical. Other languages key on the file
-/// too: same-named nested classes (`Builder`, `Companion`) in one package are distinct types.
+/// and the owner's declaration line: same-named nested classes (`Builder`, `Impl`) are distinct
+/// types, even two in one file.
 fn god_class_groups<'a>(
     pkg: &'a PackageNode,
     repo_root: &Path,
 ) -> Vec<(&'a str, bool, Vec<&'a SymbolNode>)> {
     let by_id: HashMap<&str, &SymbolNode> =
         pkg.symbols.iter().map(|s| (s.id.as_str(), s)).collect();
-    let mut groups: BTreeMap<(&str, Option<&Path>), Vec<&SymbolNode>> = BTreeMap::new();
+    let decl_lines = TypeDeclLines::new(pkg);
+    let mut groups: BTreeMap<(&str, Option<&Path>, usize), Vec<&SymbolNode>> = BTreeMap::new();
     for (type_name, syms) in method_symbols_by_type_where(pkg, |s| is_judged_method(s, repo_root)) {
         for sym in syms {
             if Language::for_path(&sym.file) == Some(Language::Go) {
                 let sym = by_id.get(sym.id.as_str()).copied().unwrap_or(sym);
-                groups.entry((type_name, None)).or_default().push(sym);
+                groups.entry((type_name, None, 0)).or_default().push(sym);
             } else {
                 groups
-                    .entry((type_name, Some(sym.file.as_path())))
+                    .entry((
+                        type_name,
+                        Some(sym.file.as_path()),
+                        decl_lines.owner_line(sym),
+                    ))
                     .or_default()
                     .push(sym);
             }
@@ -243,7 +251,7 @@ fn god_class_groups<'a>(
     }
     groups
         .into_iter()
-        .map(|((type_name, file), syms)| (type_name, file.is_none(), syms))
+        .map(|((type_name, file, _), syms)| (type_name, file.is_none(), syms))
         .collect()
 }
 

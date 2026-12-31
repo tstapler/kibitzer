@@ -1327,6 +1327,40 @@ pub(crate) fn methods_by_type(pkg: &crate::arch_model::PackageNode) -> BTreeMap<
     .collect()
 }
 
+/// Declaration lines of each type per file, to tell apart same-named classes nested in one file
+/// (`A.Row`, `B.Row`), whose methods share both id and file.
+pub(crate) struct TypeDeclLines<'a>(
+    std::collections::HashMap<(&'a std::path::Path, &'a str), Vec<usize>>,
+);
+
+impl<'a> TypeDeclLines<'a> {
+    pub(crate) fn new(pkg: &'a crate::arch_model::PackageNode) -> Self {
+        let mut map: std::collections::HashMap<(&std::path::Path, &str), Vec<usize>> =
+            std::collections::HashMap::new();
+        for sym in &pkg.symbols {
+            if sym.kind != crate::arch_model::SymbolKind::Method
+                && sym.kind != crate::arch_model::SymbolKind::Function
+            {
+                map.entry((sym.file.as_path(), sym.id.as_str()))
+                    .or_default()
+                    .push(sym.line);
+            }
+        }
+        Self(map)
+    }
+
+    /// Line of the closest declaration of `method`'s owner at or above it; 0 when none is found.
+    pub(crate) fn owner_line(&self, method: &crate::arch_model::SymbolNode) -> usize {
+        let Some((owner_id, _)) = method.id.rsplit_once('.') else {
+            return 0;
+        };
+        self.0
+            .get(&(method.file.as_path(), owner_id))
+            .and_then(|lines| lines.iter().copied().filter(|&l| l <= method.line).max())
+            .unwrap_or(0)
+    }
+}
+
 /// A package's `Method` symbols grouped by owning type, with the per-symbol filter chosen by the
 /// caller. Keeps the symbols (not ids): overloads share one id, so a per-id lookup would judge only
 /// one of them.
