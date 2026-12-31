@@ -1,13 +1,8 @@
-//! `remove-middle-man`, `single-call-site-delegation` and `unreferenced-private-symbol` for
-//! Python, Java and Kotlin, each under its own opt-in `<check>-<language>` name. They run the
-//! Go/TS cores over the call edges those languages gained in T3.3c-e; the base names stay on
-//! `call_graph_supports` languages so their output does not change.
-//!
-//! The model keeps `exported` only (Java: `public`; Kotlin: not `private`/`internal`; Python: no
-//! leading underscore), which is wider than "private", so the two symbol checks read the
-//! declaration header back from disk and keep only plain `private` (Python: `_name`) members with
-//! no annotation or decorator. Any extra textual occurrence of the name vetoes a finding (value
-//! uses, overrides and unresolved calls all show up that way), the base checks' stance.
+//! Opt-in `remove-middle-man`, `single-call-site-delegation` and `unreferenced-private-symbol`
+//! for Python, Java and Kotlin, run over the call edges those languages gained in T3.3c-e.
+//! The model keeps only `exported`, so the two symbol checks read the declaration header back
+//! and keep plain `private` (Python: `_name`) members with no annotation or decorator; any extra
+//! textual occurrence of the name vetoes a finding.
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -23,6 +18,15 @@ use crate::unreferenced_symbols::{
 
 /// Lines of declaration header read back; covers annotations stacked above a signature.
 const HEADER_LINES: usize = 8;
+
+/// Private Java/Kotlin members the JVM calls by name, so no call site ever mentions them.
+const JVM_RUNTIME_INVOKED: &[&str] = &[
+    "writeObject",
+    "readObject",
+    "readObjectNoData",
+    "readResolve",
+    "writeReplace",
+];
 
 pub struct MiddleManLangChecker {
     name: &'static str,
@@ -117,6 +121,7 @@ impl ArchModelChecker for MiddleManLangChecker {
 
     fn check(&self, model: &ArchModel, _config: &ArchitectureConfig) -> Vec<ArchFinding> {
         let implementers = crate::middle_man::implementer_type_ids(model);
+        let mut declarations = Declarations::default();
         let mut findings: Vec<ArchFinding> = model
             .packages
             .values()
@@ -125,12 +130,18 @@ impl ArchModelChecker for MiddleManLangChecker {
                     in_language(sym, self.language)
                         && !is_constructor(sym, self.language)
                         && !crate::middle_man::implements_declared_interface(sym, &implementers)
+                        && !declarations.overrides(sym, self.language)
                 })
             })
             .collect();
         findings.sort_by(|a, b| (&a.file, a.line).cmp(&(&b.file, b.line)));
         findings
     }
+}
+
+fn has_word(text: &str, word: &str) -> bool {
+    text.split(|c: char| !c.is_alphanumeric() && c != '_')
+        .any(|w| w == word)
 }
 
 /// Source lines per file, read once; an unreadable file reads as "not a plain private member".
@@ -146,14 +157,35 @@ impl Declarations {
         {
             return false;
         }
+        if language != Language::Python && JVM_RUNTIME_INVOKED.contains(&sym.name.as_str()) {
+            return false;
+        }
         if language == Language::Python {
             let dunder = sym.name.starts_with("__") && sym.name.ends_with("__");
             // `exported` is false only for `_`-prefixed names, so a public name never gets here.
             return !dunder && !self.is_decorated(sym);
         }
-        let Some(lines) = self.lines(sym) else {
+        let Some(header) = self.header(sym) else {
             return false;
         };
+        let has_word = |w: &str| has_word(&header, w);
+        // `a + b` and `a()` reach an `operator fun` without ever naming it.
+        !header.contains('@') && has_word("private") && !has_word("operator")
+    }
+
+    /// Java `@Override` / Kotlin `override`: the supertype forces the method, so a forward is not
+    /// a middle man to remove.
+    fn overrides(&mut self, sym: &SymbolNode, language: Language) -> bool {
+        match (language, self.header(sym)) {
+            (Language::Java, Some(h)) => h.contains("@Override"),
+            (Language::Kotlin, Some(h)) => has_word(&h, "override"),
+            _ => false,
+        }
+    }
+
+    /// Everything before the parameter list: annotations, modifiers, type and name.
+    fn header(&mut self, sym: &SymbolNode) -> Option<String> {
+        let lines = self.lines(sym)?;
         let header = lines
             .iter()
             .skip(sym.line.saturating_sub(1))
@@ -161,12 +193,7 @@ impl Declarations {
             .cloned()
             .collect::<Vec<_>>()
             .join("\n");
-        // Everything before the parameter list: annotations, modifiers, type and name.
-        let header = header.split('(').next().unwrap_or_default();
-        !header.contains('@')
-            && header
-                .split(|c: char| !c.is_alphanumeric() && c != '_')
-                .any(|word| word == "private")
+        Some(header.split('(').next().unwrap_or_default().to_string())
     }
 
     /// A decorator line sits directly above the `def`, possibly several for a multi-line call.
@@ -369,6 +396,45 @@ mod tests {
     }
 
     #[test]
+    fn middle_man_should_FindBareFieldReceivers_When_JavaOrKotlinDeclaresTheField() {
+        let java = "class Outer {\n  private Inner inner;\n  int a() { return inner.a(); }\n  int b() { return inner.b(); }\n  int c() { return inner.c(); }\n}\n";
+        let found = run("remove-middle-man-java", &[("Outer.java", java)]);
+        assert!(
+            found[0].contains("delegates 3/3 methods through field 'inner'"),
+            "{found:?}"
+        );
+        let kt = "class Outer(private val inner: Inner) {\n    fun a(): Int = inner.a()\n    fun b(): Int = inner.b()\n    fun c(): Int = inner.c()\n}\n";
+        let found = run("remove-middle-man-kotlin", &[("a.kt", kt)]);
+        assert!(
+            found[0].contains("delegates 3/3 methods through field 'inner'"),
+            "{found:?}"
+        );
+        let static_calls = java.replace("private Inner inner;", "");
+        assert!(run("remove-middle-man-java", &[("Outer.java", &static_calls)]).is_empty());
+    }
+
+    #[test]
+    fn middle_man_should_StaySilent_When_ForwardsAreForcedBySupertypeOverrides() {
+        let java = "class Outer extends Base {\n  private Inner inner;\n  @Override int a() { return inner.a(); }\n  @Override int b() { return inner.b(); }\n  @Override int c() { return inner.c(); }\n}\n";
+        assert!(run("remove-middle-man-java", &[("Outer.java", java)]).is_empty());
+        let kt = "class KOuter(private val inner: Inner) : Base() {\n    override fun a(): Int = inner.a()\n    override fun b(): Int = inner.b()\n    override fun c(): Int = inner.c()\n}\n";
+        assert!(run("remove-middle-man-kotlin", &[("a.kt", kt)]).is_empty());
+        // Two plain forwards among overrides: the overrides leave the ratio, 2 < 3 methods.
+        let mixed = kt.replace(
+            "override fun c(): Int = inner.c()",
+            "fun c(): Int = inner.c()",
+        );
+        assert!(run("remove-middle-man-kotlin", &[("a.kt", &mixed)]).is_empty());
+    }
+
+    #[test]
+    fn middle_man_should_IgnorePythonDunderNewInTheRatio() {
+        let src = PY_OUTER.replace("__init__", "__new__");
+        let found = run("remove-middle-man-python", &[("a.py", &src)]);
+        assert!(found[0].contains("delegates 3/3 methods"), "{found:?}");
+    }
+
+    #[test]
     fn middle_man_should_StaySilent_When_TypeImplementsADeclaredInterface() {
         let java = "interface Svc { int a(); int b(); int c(); }\nclass Outer implements Svc {\n  private Inner inner;\n  public int a() { return this.inner.a(); }\n  public int b() { return this.inner.b(); }\n  public int c() { return this.inner.c(); }\n}\n";
         assert!(run("remove-middle-man-java", &[("Outer.java", java)]).is_empty());
@@ -511,6 +577,37 @@ mod tests {
             &[("a.py", py), ("b.py", "x = '_unused'\n")],
         );
         assert!(found.is_empty(), "{found:?}");
+    }
+
+    #[test]
+    fn unreferenced_should_SkipMembersTheLanguageOrJvmInvokesImplicitly() {
+        let java = "class S implements java.io.Serializable {\n  private void writeObject(java.io.ObjectOutputStream o) { }\n  private void readObject(java.io.ObjectInputStream i) { }\n  private Object readResolve() { return this; }\n  private Object writeReplace() { return this; }\n  private void readObjectNoData() { }\n  public int f() { return 2; }\n}\n";
+        let found = run("unreferenced-private-symbol-java", &[("S.java", java)]);
+        assert!(found.is_empty(), "{found:?}");
+        let kt_ser = "class K : java.io.Serializable {\n    private fun readResolve(): Any = this\n    private fun writeObject(o: java.io.ObjectOutputStream) { }\n    fun f(): Int { return 2 }\n}\n";
+        let found = run("unreferenced-private-symbol-kotlin", &[("k.kt", kt_ser)]);
+        assert!(found.is_empty(), "{found:?}");
+        let kt = "class V {\n    private operator fun plus(o: V): V = o\n    private operator fun invoke() { }\n    fun f(): Int { return 2 }\n}\n";
+        let found = run("unreferenced-private-symbol-kotlin", &[("a.kt", kt)]);
+        assert!(found.is_empty(), "{found:?}");
+        let plain = kt.replace("operator ", "");
+        let found = run("unreferenced-private-symbol-kotlin", &[("a.kt", &plain)]);
+        assert_eq!(found.len(), 2, "{found:?}");
+    }
+
+    #[test]
+    fn single_call_site_should_ReadModifiersAcrossHeaderLines() {
+        let java = |head: &str| {
+            format!(
+                "class A {{\n  int t(int x) {{ return x; }}\n  {head}\n  int h(int x) {{ return t(x); }}\n  int run() {{ return h(1); }}\n}}\n"
+            )
+        };
+        let name = "single-call-site-delegation-java";
+        assert_eq!(
+            run(name, &[("A.java", &java("static\n  private"))]).len(),
+            1
+        );
+        assert!(run(name, &[("A.java", &java("private\n  @Deprecated"))]).is_empty());
     }
 
     #[test]

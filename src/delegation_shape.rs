@@ -2,9 +2,12 @@
 //! and `delegation_field` inputs that Go, TS/JS and Rust get from `symbol_extract`. Reuses each
 //! language's call-site callee text so the receiver reads the same way the call edges do.
 
+use std::collections::HashSet;
+
 use tree_sitter::Node;
 
 use crate::checker::Language;
+use crate::{java_fields, kotlin_fields};
 
 /// A single-statement body that is one call. `field` is the own field it routes through
 /// (`self.inner.f()` and `this.inner.f()` give `inner`); a deeper chain or other receiver gives `None`.
@@ -30,11 +33,11 @@ pub(crate) fn delegation(language: Language, method: Node, source: &str) -> Opti
         }
         Language::Java if method.kind() == "method_declaration" => {
             let call = java_call(method)?;
-            (call, java_field(call, source))
+            (call, java_field(method, call, source))
         }
         Language::Kotlin if method.kind() == "function_declaration" => {
             let call = kotlin_call(method)?;
-            (call, kotlin_field(call, source))
+            (call, kotlin_field(method, call, source))
         }
         _ => return None,
     };
@@ -65,23 +68,53 @@ fn is_identifier(s: &str) -> bool {
     !s.is_empty() && s.chars().all(|c| c.is_alphanumeric() || c == '_')
 }
 
-/// `this.inner.f()`: the invocation's object is a `field_access` on `this`.
-fn java_field(call: Node, source: &str) -> Option<String> {
-    let access = call.child_by_field_name("object")?;
-    let owner = access.child_by_field_name("object")?;
-    if access.kind() != "field_access" || owner.kind() != "this" {
+/// `this.inner.f()`, or a bare `inner.f()` that names an instance field of the enclosing class.
+fn java_field(method: Node, call: Node, source: &str) -> Option<String> {
+    let object = call.child_by_field_name("object")?;
+    if object.kind() == "identifier" {
+        let name = text(object, source);
+        let mut shadow = HashSet::new();
+        if let Some(params) = method.child_by_field_name("parameters") {
+            java_fields::collect_shadow(params, source, &mut shadow);
+        }
+        let class = method.parent()?.parent()?;
+        let (_, body) = java_fields::class_parts(class)?;
+        return (!shadow.contains(name)
+            && java_fields::own_fields(class, body, source)
+                .iter()
+                .any(|(field, _)| field == name))
+        .then(|| name.to_string());
+    }
+    let owner = object.child_by_field_name("object")?;
+    if object.kind() != "field_access" || owner.kind() != "this" {
         return None;
     }
-    Some(text(access.child_by_field_name("field")?, source).to_string())
+    Some(text(object.child_by_field_name("field")?, source).to_string())
 }
 
-/// `this.inner.f()`: an unlabelled `this` receiver (`this@Outer` is another instance).
-fn kotlin_field(call: Node, source: &str) -> Option<String> {
+/// `this.inner.f()` (an unlabelled `this`; `this@Outer` is another instance), or a bare
+/// `inner.f()` that names a property of the enclosing class.
+fn kotlin_field(method: Node, call: Node, source: &str) -> Option<String> {
     let callee = call.named_child(0)?;
     let [receiver, _name] = named(callee)[..] else {
         return None;
     };
-    if callee.kind() != "navigation_expression" || receiver.kind() != "navigation_expression" {
+    if callee.kind() != "navigation_expression" {
+        return None;
+    }
+    if receiver.kind() == "identifier" {
+        let name = text(receiver, source);
+        let mut shadow = HashSet::new();
+        kotlin_fields::collect_shadow(method, source, &mut shadow);
+        let class = method.parent()?.parent()?;
+        let (_, body) = kotlin_fields::class_parts(class)?;
+        return (!shadow.contains(name)
+            && kotlin_fields::own_fields(class, body, source)
+                .iter()
+                .any(|(field, _)| field == name))
+        .then(|| name.to_string());
+    }
+    if receiver.kind() != "navigation_expression" {
         return None;
     }
     let [this, field] = named(receiver)[..] else {
@@ -273,6 +306,65 @@ mod tests {
             "",
         ] {
             assert!(shape(Language::Java, &j(body)).is_none(), "{body}");
+        }
+    }
+
+    #[test]
+    fn java_bare_receiver_counts_only_as_a_declared_instance_field() {
+        let j = |members: &str, params: &str| {
+            format!("class A {{ {members} int f({params}) {{ return inner.f(); }} }}")
+        };
+        assert_eq!(
+            shape(Language::Java, &j("private Inner inner;", "")),
+            some("inner")
+        );
+        for (why, src) in [
+            ("undeclared (a class name or inherited)", j("", "")),
+            ("static field", j("static Inner inner;", "")),
+            ("shadowed by a parameter", j("Inner inner;", "Inner inner")),
+            ("another field", j("Inner other;", "")),
+        ] {
+            assert_eq!(shape(Language::Java, &src), Some(None), "{why}");
+        }
+        let record = "record R(Inner inner) { int f() { return inner.f(); } }";
+        assert_eq!(shape(Language::Java, record), some("inner"));
+        let anon =
+            "class A { Inner inner; Object o = new Object() { int f() { return inner.f(); } }; }";
+        assert_eq!(shape(Language::Java, anon), Some(None));
+    }
+
+    #[test]
+    fn kotlin_bare_receiver_counts_only_as_a_declared_property() {
+        let k = |header: &str, members: &str, params: &str| {
+            format!("class A{header} {{ {members}\n fun f({params}): Int = inner.f() }}")
+        };
+        assert_eq!(
+            shape(Language::Kotlin, &k("(val inner: Inner)", "", "")),
+            some("inner")
+        );
+        assert_eq!(
+            shape(Language::Kotlin, &k("", "private val inner = Inner()", "")),
+            some("inner")
+        );
+        for (why, src) in [
+            ("undeclared", k("", "", "")),
+            ("plain constructor parameter", k("(inner: Inner)", "", "")),
+            ("shadowed", k("(val inner: Inner)", "", "inner: Inner")),
+        ] {
+            assert_eq!(shape(Language::Kotlin, &src), Some(None), "{why}");
+        }
+        let object = "object O { val inner = Inner()\n fun f(): Int = inner.f() }";
+        assert_eq!(shape(Language::Kotlin, object), Some(None));
+    }
+
+    #[test]
+    fn kotlin_anonymous_function_and_object_are_own_logic() {
+        let k = |arg: &str| format!("class A {{ fun f(): Int = this.inner.f({arg}) }}");
+        for arg in [
+            "fun(y: Int): Int { return y }",
+            "object : Runnable { override fun run() {} }",
+        ] {
+            assert!(shape(Language::Kotlin, &k(arg)).is_none(), "{arg}");
         }
     }
 

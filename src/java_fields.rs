@@ -62,7 +62,7 @@ pub(crate) fn dedup_from(out: &mut Vec<(String, String, String)>, start: usize) 
     );
 }
 
-fn class_parts(node: Node) -> Option<(Node, Node)> {
+pub(crate) fn class_parts(node: Node) -> Option<(Node, Node)> {
     if !matches!(
         node.kind(),
         "class_declaration" | "enum_declaration" | "record_declaration"
@@ -99,7 +99,7 @@ fn is_static(member: Node) -> bool {
 
 /// `(field, type text)` of every instance field: non-static field declarations and record
 /// components.
-fn own_fields(class: Node, body: Node, source: &str) -> Vec<(String, String)> {
+pub(crate) fn own_fields(class: Node, body: Node, source: &str) -> Vec<(String, String)> {
     let mut out = Vec::new();
     if let Some(params) = class.child_by_field_name("parameters") {
         let mut cursor = params.walk();
@@ -208,7 +208,7 @@ fn scan_method(
 
 /// Every name a parameter or local of the method binds, anywhere in it: a late local hides the
 /// field for the whole method, trading a little recall for no false field read.
-fn collect_shadow(node: Node, source: &str, shadow: &mut HashSet<String>) {
+pub(crate) fn collect_shadow(node: Node, source: &str, shadow: &mut HashSet<String>) {
     if NESTED_TYPES.contains(&node.kind()) {
         return;
     }
