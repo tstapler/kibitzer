@@ -59,7 +59,7 @@ pub(crate) enum ModelSkip {
 }
 
 /// The model part: present only for a file the full build does not skip.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(crate) struct ModelFacts {
     pub package: PackageKey,
     pub go_package_name: Option<String>,
@@ -74,7 +74,7 @@ pub(crate) struct ModelFacts {
     pub type_sites: Vec<RawTypeRelationSite>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(crate) struct FileFacts {
     pub path: PathBuf,
     pub language: Option<Language>,
