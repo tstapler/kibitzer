@@ -78,6 +78,7 @@ struct Accum {
     struct_fields: HashMap<(String, String), HashSet<String>>,
     package_short_names: HashMap<String, String>,
     raw_file_imports: Vec<(PathBuf, Vec<GoImportSpec>)>,
+    jvm_files: BTreeMap<PathBuf, crate::jvm_calls::JvmFileFacts>,
     /// Every symbol, pruned ones included; kept only for the overlay.
     all_symbols: Vec<SymbolNode>,
 }
@@ -136,6 +137,9 @@ impl Accum {
             package.symbols.push(symbol);
         }
         self.raw_call_sites.extend(model.call_sites);
+        if let Some(jvm) = model.jvm {
+            self.jvm_files.insert(path.to_path_buf(), jvm);
+        }
         for (type_name, field_name, type_text) in model.struct_field_types {
             let key = format!("{package_path}::{type_name}");
             self.struct_field_types
@@ -188,7 +192,7 @@ pub(crate) fn assemble(
         &file_import_aliases,
         std::mem::take(&mut acc.raw_type_relation_sites),
     );
-    let mut call_edges = resolve_call_edges(&acc.packages, &type_edges, raw_calls);
+    let mut call_edges = resolve_call_edges(&acc.packages, &type_edges, &acc.jvm_files, raw_calls);
     if let Some(overlay) = params.overlay {
         overlay_apply = apply_overlay(overlay, &acc, &mut call_edges);
     }

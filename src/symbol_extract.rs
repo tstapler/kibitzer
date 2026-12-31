@@ -1531,6 +1531,8 @@ pub struct RawCallSite {
     pub name_at: (usize, usize),
     /// Python-only resolution inputs; `None` for every other language.
     pub python: Option<crate::python_calls::PythonCallContext>,
+    /// Java and Kotlin resolution inputs; `None` for every other language.
+    pub jvm: Option<crate::jvm_calls::JvmCallContext>,
 }
 
 /// Call-graph extraction is scoped to Go and TS/JS for v1 (see the issue's "reuse
@@ -1562,6 +1564,9 @@ fn callee_text_for(language: Language, call: Node, source: &str) -> Option<Strin
     }
     if language == Language::Python {
         return crate::python_calls::callee_text(call, source);
+    }
+    if matches!(language, Language::Java | Language::Kotlin) {
+        return crate::jvm_calls::callee_text(language == Language::Kotlin, call, source);
     }
     let function = call.child_by_field_name("function")?;
     match function.kind() {
@@ -1595,6 +1600,7 @@ struct CallWalkCtx<'a> {
     source: &'a str,
     package_path: &'a str,
     python_facts: Option<crate::python_calls::PythonFileFacts>,
+    jvm_walk: Option<crate::jvm_calls::JvmFileWalk>,
 }
 
 /// Anonymous function node kinds (Go `func_literal`, JS/TS arrows and function expressions).
@@ -1657,10 +1663,10 @@ fn walk_calls(
     // already-seamed `function_kinds.contains` check just above.
     let module_level_caller =
         |start: usize| format!("{}::{MODULE_LEVEL_CALLBACK} @{start}>", ctx.package_path);
-    let call_kind = if ctx.language == Language::Python {
-        "call"
-    } else {
-        "call_expression"
+    let call_kind = match ctx.language {
+        Language::Python => "call",
+        Language::Java => "method_invocation",
+        _ => "call_expression",
     };
     if node.kind() == call_kind
         && let Some(caller_id) = current_caller
@@ -1672,6 +1678,10 @@ fn walk_calls(
             .python_facts
             .as_ref()
             .map(|facts| crate::python_calls::call_context(node, ctx.source, &callee_text, facts));
+        let jvm = ctx
+            .jvm_walk
+            .as_ref()
+            .map(|walk| crate::jvm_calls::call_context(node, ctx.source, &callee_text, walk));
         out.push(RawCallSite {
             caller_id,
             callee_text,
@@ -1679,6 +1689,7 @@ fn walk_calls(
             line: node.start_position().row + 1,
             name_at: callee_name_at(node, ctx.source),
             python,
+            jvm,
         });
     }
 
@@ -1701,6 +1712,7 @@ fn walk_calls(
                 line,
                 name_at: (line, column),
                 python: None,
+                jvm: None,
             });
         }
     }
@@ -1716,14 +1728,26 @@ fn walk_calls(
 /// for a language `call_graph_supports` doesn't cover yet (see its doc comment). No file
 /// I/O; `RawCallSite::file` is left empty for the caller to fill in, same convention as
 /// `extract_symbols_for_file`.
+#[cfg(test)]
 pub fn extract_call_sites_for_file(
     language: Language,
     source: &str,
     tree: &Tree,
     package_path: &str,
 ) -> Vec<RawCallSite> {
+    extract_call_sites_and_jvm_facts(language, source, tree, package_path).0
+}
+
+/// [`extract_call_sites_for_file`] plus, for Java and Kotlin, the per-file facts their call
+/// resolution reads for every file (a file with no calls can still be a call target).
+pub(crate) fn extract_call_sites_and_jvm_facts(
+    language: Language,
+    source: &str,
+    tree: &Tree,
+    package_path: &str,
+) -> (Vec<RawCallSite>, Option<crate::jvm_calls::JvmFileFacts>) {
     if !call_edges_supported(language) {
-        return Vec::new();
+        return (Vec::new(), None);
     }
     let cfg = lang_symbol_config(language);
     let ctx = CallWalkCtx {
@@ -1733,10 +1757,20 @@ pub fn extract_call_sites_for_file(
         package_path,
         python_facts: (language == Language::Python)
             .then(|| crate::python_calls::PythonFileFacts::new(tree.root_node(), source)),
+        jvm_walk: matches!(language, Language::Java | Language::Kotlin).then(|| {
+            crate::jvm_calls::JvmFileWalk::new(
+                tree.root_node(),
+                source,
+                language == Language::Kotlin,
+            )
+        }),
     };
     let mut sites = Vec::new();
     walk_calls(tree.root_node(), &ctx, None, None, &mut sites);
-    sites
+    (
+        sites,
+        ctx.jvm_walk.map(crate::jvm_calls::JvmFileWalk::into_facts),
+    )
 }
 
 // ---------------------------------------------------------------------------------
@@ -1862,7 +1896,9 @@ pub fn extract_struct_field_types_for_file(
         Language::TypeScript | Language::Tsx | Language::JavaScript => {
             crate::js_fields::struct_fields(tree.root_node(), source, language, &mut out)
         }
-        Language::Python | Language::Java | Language::Kotlin | Language::Bash => {
+        Language::Java => crate::java_fields::struct_fields(tree.root_node(), source, &mut out),
+        Language::Kotlin => crate::kotlin_fields::struct_fields(tree.root_node(), source, &mut out),
+        Language::Python | Language::Bash => {
             debug_assert!(
                 false,
                 "struct_field_types set for {language:?} without an arm"
@@ -1891,9 +1927,9 @@ pub struct RawFieldAccessSite {
 }
 
 /// Go fields are accessed through an explicit `recv.Field` selector, Rust ones through
-/// `self.field` (`rust_fields`) and TS/TSX/JS ones through `this.field` (`js_fields`); the
-/// other languages (attribute access in Python, implicit access in Java/Kotlin) would each
-/// need their own handling, deferred rather than guessed at.
+/// `self.field` (`rust_fields`), TS/TSX/JS ones through `this.field` (`js_fields`) and Java and
+/// Kotlin ones by bare name or `this.field` (`java_fields`, `kotlin_fields`); Python attribute
+/// access would need its own handling, deferred rather than guessed at.
 fn field_access_supports(language: Language) -> bool {
     LanguageCapabilities::for_language(language).field_accesses
 }
@@ -2173,6 +2209,12 @@ pub fn extract_field_access_sites_for_file(
         Language::TypeScript | Language::Tsx | Language::JavaScript
     ) {
         return crate::js_fields::this_accesses(tree.root_node(), source, package_path);
+    }
+    if language == Language::Java {
+        return crate::java_fields::field_accesses(tree.root_node(), source, package_path);
+    }
+    if language == Language::Kotlin {
+        return crate::kotlin_fields::field_accesses(tree.root_node(), source, package_path);
     }
     let mut sites = Vec::new();
     walk_field_accesses(tree.root_node(), source, package_path, None, &mut sites);
@@ -4227,6 +4269,8 @@ func F(a *o.A) {
             Language::TypeScript,
             Language::Tsx,
             Language::JavaScript,
+            Language::Java,
+            Language::Kotlin,
         ];
         for &lang in Language::ALL {
             let caps = LanguageCapabilities::for_language(lang);

@@ -17,8 +17,8 @@ pub(crate) struct LanguageCapabilities {
     pub field_accesses: bool,
     /// Call sites feeding `call_graph_supports` consumers; Rust is excluded on purpose.
     pub call_graph: bool,
-    /// Call edges kept in the model: `call_graph` plus Rust and Python, whose edges no
-    /// default consumer reads yet.
+    /// Call edges kept in the model: `call_graph` plus Rust, Python, Java and Kotlin, whose
+    /// edges no default consumer reads yet.
     pub call_edges: bool,
     /// Type relations (`type_relation_supports`).
     pub type_relations: bool,
@@ -107,19 +107,25 @@ impl LanguageCapabilities {
             Language::Java => Self {
                 symbols: true,
                 params: true,
+                struct_field_types: true,
+                field_accesses: true,
                 type_relations: true,
                 import_graph: true,
                 api_compat: true,
                 test_no_assertion: true,
+                call_edges: true,
                 ..NONE
             },
             Language::Kotlin => Self {
                 symbols: true,
                 params: true,
+                struct_field_types: true,
+                field_accesses: true,
                 type_relations: true,
                 import_graph: true,
                 api_compat: true,
                 test_no_assertion: true,
+                call_edges: true,
                 ..NONE
             },
             Language::Rust => Self {
@@ -146,7 +152,7 @@ mod tests {
     /// Frozen results of the pre-table predicates (`a7c8705`..`fcc1d13`), one row per
     /// `Language::ALL` entry, in this field order. `params` has since been raised for
     /// JavaScript, Python, Java and Kotlin (T3.1), and the two field flags for TypeScript, TSX
-    /// and JavaScript (T3.2b).
+    /// and JavaScript (T3.2b), Java and Kotlin (T3.2d).
     #[rustfmt::skip]
     fn frozen(lang: Language) -> [bool; 10] {
         // symbols, params, struct_field_types, field_accesses, call_graph, call_edges,
@@ -157,8 +163,8 @@ mod tests {
             Language::Tsx => [true, true, true, true, true, true, true, true, true, false],
             Language::JavaScript => [true, true, true, true, true, true, true, true, true, true],
             Language::Python => [true, true, false, false, false, true, true, true, true, true],
-            Language::Java => [true, true, false, false, false, false, true, true, true, true],
-            Language::Kotlin => [true, true, false, false, false, false, true, true, true, true],
+            Language::Java => [true, true, true, true, false, true, true, true, true, true],
+            Language::Kotlin => [true, true, true, true, false, true, true, true, true, true],
             Language::Rust => [true, true, true, true, false, true, true, true, true, true],
             Language::Bash => [false; 10],
         }

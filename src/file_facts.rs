@@ -26,7 +26,7 @@ use crate::import_graph::{
 };
 use crate::rust_syntax::RustCap;
 use crate::symbol_extract::{
-    RawCallSite, RawFieldAccessSite, RawTypeRelationSite, extract_call_sites_for_file,
+    RawCallSite, RawFieldAccessSite, RawTypeRelationSite, extract_call_sites_and_jvm_facts,
     extract_field_access_sites_for_file, extract_struct_field_types_for_file,
     extract_symbols_for_file, extract_type_relation_sites_for_file, function_value_names,
 };
@@ -68,6 +68,7 @@ pub(crate) struct ModelFacts {
     /// Every symbol, pruned ones included (`file` filled in).
     pub symbols: Vec<SymbolNode>,
     pub call_sites: Vec<RawCallSite>,
+    pub jvm: Option<crate::jvm_calls::JvmFileFacts>,
     pub struct_field_types: Vec<(String, String, String)>,
     pub field_sites: Vec<RawFieldAccessSite>,
     pub type_sites: Vec<RawTypeRelationSite>,
@@ -320,18 +321,20 @@ fn extract_model_facts(
         })
         .collect();
     let with_file = |file: &Path| file.to_path_buf();
+    let (call_sites, jvm) = extract_call_sites_and_jvm_facts(language, source, tree, package_path);
     ModelFacts {
         go_package_name,
         go_imports,
         value_names: function_value_names(language, source, tree),
         symbols,
-        call_sites: extract_call_sites_for_file(language, source, tree, package_path)
+        call_sites: call_sites
             .into_iter()
             .map(|s| RawCallSite {
                 file: with_file(path),
                 ..s
             })
             .collect(),
+        jvm,
         struct_field_types: extract_struct_field_types_for_file(language, source, tree),
         field_sites: extract_field_access_sites_for_file(language, source, tree, package_path)
             .into_iter()

@@ -15,15 +15,15 @@ use crate::arch_model::AccessKind;
 use crate::checker::Language;
 use crate::symbol_extract::{RawFieldAccessSite, build_id, strip_generic_params};
 
-fn text<'a>(node: Node, source: &'a str) -> &'a str {
+pub(crate) fn text<'a>(node: Node, source: &'a str) -> &'a str {
     &source[node.byte_range()]
 }
 
-fn squash(type_text: &str) -> String {
+pub(crate) fn squash(type_text: &str) -> String {
     type_text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-fn has_token(node: Node, token: &str) -> bool {
+pub(crate) fn has_token(node: Node, token: &str) -> bool {
     let mut cursor = node.walk();
     node.children(&mut cursor).any(|c| c.kind() == token)
 }
