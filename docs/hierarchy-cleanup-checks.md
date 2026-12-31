@@ -34,6 +34,8 @@ Python: class bases (`class A(B, C)`; `Protocol` and `ABC` as `Implements`) now 
 but the default catalog scopes all eight checks with `!**/*.py` (`hierarchy_checks()` in `src/config.rs`)
 until Python has measured evidence (T3.6h). `kibitzer check architecture <name>` is unscoped and
 still reports on Python.
+`push-down-method` is likewise scoped with `!**/*.java !**/*.kt !**/*.kts` since Java and Kotlin
+call edges (T3.3d, T3.3e) give it callers it has no measured false-positive rate for.
 A Python base resolves only to a Python class: a bare name another language also declares stays unresolved.
 
 ## Backtest (release build, 2026-11-04)

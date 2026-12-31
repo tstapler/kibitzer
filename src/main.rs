@@ -63,6 +63,7 @@ mod java_fields;
 mod js_fields;
 #[cfg(test)]
 mod js_fields_model_tests;
+mod jvm_calls;
 #[cfg(test)]
 mod jvm_fields_model_tests;
 mod kotlin_fields;

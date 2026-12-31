@@ -677,11 +677,13 @@ fn resolve_one_call_edge(
 /// and `Method` symbols built fresh from `packages` — the call graph's only source of
 /// resolution truth.
 ///
-/// Python sites go to `PythonResolver` (type- and module-aware, never a name guess); `type_edges`
-/// supplies its class base chains.
+/// Python sites go to `PythonResolver` and Java/Kotlin sites to `JvmResolver` (type- and
+/// module-aware, never a name guess); `type_edges` supplies Python's class base chains and
+/// `jvm_files` the Java/Kotlin per-file facts.
 pub(crate) fn resolve_call_edges(
     packages: &BTreeMap<String, PackageNode>,
     type_edges: &[TypeRelationEdge],
+    jvm_files: &BTreeMap<PathBuf, crate::jvm_calls::JvmFileFacts>,
     raw_sites: Vec<RawCallSite>,
 ) -> Vec<CallEdge> {
     // A call never resolves across the Rust/non-Rust boundary: a Rust `self.0(x)` must not
@@ -692,11 +694,18 @@ pub(crate) fn resolve_call_edges(
         .iter()
         .any(|s| s.python.is_some())
         .then(|| crate::python_calls::PythonResolver::new(packages, type_edges));
+    let jvm = raw_sites
+        .iter()
+        .any(|s| s.jvm.is_some())
+        .then(|| crate::jvm_calls::JvmResolver::new(packages, jvm_files));
     raw_sites
         .into_iter()
         .map(|site| {
             if let Some(resolver) = python.as_ref().filter(|_| site.python.is_some()) {
-                return python_call_edge(resolver, site);
+                return heuristic_call_edge(resolver.resolve(&site), site);
+            }
+            if let Some(resolver) = jvm.as_ref().filter(|_| site.jvm.is_some()) {
+                return heuristic_call_edge(resolver.resolve(&site), site);
             }
             let (functions, methods) = if is_rust_file(&site.file) {
                 &rust
@@ -708,8 +717,7 @@ pub(crate) fn resolve_call_edges(
         .collect()
 }
 
-fn python_call_edge(resolver: &crate::python_calls::PythonResolver, site: RawCallSite) -> CallEdge {
-    let target = resolver.resolve(&site);
+fn heuristic_call_edge(target: Option<&str>, site: RawCallSite) -> CallEdge {
     CallEdge {
         from: site.caller_id,
         resolved: target.is_some(),
