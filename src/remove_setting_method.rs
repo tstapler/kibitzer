@@ -132,10 +132,21 @@ fn is_candidate(
         && ModelArm::of_path(&sym.file) == ModelArm::NonRust
         // Python has no field data, so no setter of it ever has a recorded write.
         && has_field_data(&sym.file)
+        && !is_protected(sym)
         && is_setter_name(&sym.name)
         && (!sym.exported || is_internal_package(pkg_path))
         && !is_test_file(sym.file.strip_prefix(repo_root).unwrap_or(&sym.file))
         && !implements_declared_interface(sym, implementers)
+}
+
+/// A `protected` setter is API for subclasses the model may not contain.
+fn is_protected(sym: &SymbolNode) -> bool {
+    !is_go(sym)
+        && std::fs::read_to_string(&sym.file).is_ok_and(|src| {
+            src.lines()
+                .nth(sym.line.saturating_sub(1))
+                .is_some_and(|l| word_count(l, "protected") > 0)
+        })
 }
 
 fn is_go(sym: &SymbolNode) -> bool {
@@ -150,6 +161,8 @@ fn has_field_data(file: &Path) -> bool {
 }
 
 /// TS/JS only: `exported` is never set on a class method, so an exported owner means a public API.
+/// The model sees only an inline `export`; `export { T }`, `export default T` and
+/// `module.exports = T` are found in the source text.
 fn exported_owner(sym: &SymbolNode, exported_types: &HashSet<&str>) -> bool {
     let is_ts_js = sym
         .file
@@ -163,10 +176,31 @@ fn exported_owner(sym: &SymbolNode, exported_types: &HashSet<&str>) -> bool {
             )
         });
     is_ts_js
-        && sym
+        && (sym
             .id
             .rsplit_once('.')
             .is_some_and(|(owner, _)| exported_types.contains(owner))
+            || sym.parent.as_deref().is_some_and(|owner| {
+                std::fs::read_to_string(&sym.file)
+                    .is_ok_and(|src| exports_by_statement(&src, owner))
+            }))
+}
+
+fn exports_by_statement(source: &str, owner: &str) -> bool {
+    const LISTS: [(&str, Option<char>); 5] = [
+        ("export {", Some('}')),
+        ("export default ", Some(';')),
+        ("export =", Some(';')),
+        ("module.exports", Some(';')),
+        ("exports.", Some(';')),
+    ];
+    LISTS.iter().any(|(start, end)| {
+        source.match_indices(start).any(|(i, _)| {
+            let rest = &source[i..];
+            let stop = rest.find(|c| Some(c) == *end || c == '\n' && *start != "export {");
+            word_count(&rest[..stop.unwrap_or(rest.len())], owner) > 0
+        })
+    })
 }
 
 /// Word-boundary mentions of a name across the model's non-Go sources, counted once per name.
@@ -220,8 +254,9 @@ fn word_count(source: &str, word: &str) -> usize {
 
 /// A closure or anonymous class made in a constructor can call the setter long after
 /// construction, and the call edge is attributed to the constructor; only a body with no
-/// brace beyond its own pair and no arrow, `function` or method reference is accepted. Unreadable or unbounded bodies are not.
-fn has_flat_body(method: &SymbolNode) -> bool {
+/// brace beyond its own pair and no arrow is accepted (a method reference or `function` is caught
+/// by the mention guard), and the setter must be called on `this`. Unreadable bodies are not.
+fn has_flat_body(method: &SymbolNode, setter: &str) -> bool {
     let Some(end) = method.end_line else {
         return false;
     };
@@ -238,10 +273,18 @@ fn has_flat_body(method: &SymbolNode) -> bool {
         return false;
     };
     let inner = &body[open + 1..];
-    let nested_fn = ["=>", "->", "function", "::"]
-        .iter()
-        .any(|m| inner.contains(m));
-    !nested_fn && inner.matches('{').count() == 0 && inner.matches('}').count() == 1
+    let nested_fn = ["=>", "->"].iter().any(|m| inner.contains(m));
+    !nested_fn && inner.matches('}').count() == 1 && only_own_receiver(inner, setter)
+}
+
+/// `o.setName(..)` in a copy constructor mutates an already-built `o`, so it is not construction.
+fn only_own_receiver(body: &str, setter: &str) -> bool {
+    body.match_indices(setter).all(|(i, _)| {
+        let before = &body[..i];
+        before
+            .strip_suffix('.')
+            .is_none_or(|recv| recv.ends_with("this") && !recv.ends_with(".this"))
+    })
 }
 
 fn is_setter_name(name: &str) -> bool {
@@ -262,7 +305,7 @@ fn is_constructor(caller: &SymbolNode, setter: &SymbolNode) -> bool {
             && caller.file == setter.file
             && caller.parent == setter.parent
             && crate::hierarchy_checks::is_constructor(caller)
-            && has_flat_body(caller);
+            && has_flat_body(caller, &setter.name);
     }
     caller.kind == SymbolKind::Function
         && caller.file.parent() == setter.file.parent()
@@ -492,12 +535,105 @@ mod field_language_tests {
     }
 
     #[test]
+    fn remove_setting_method_should_StaySilent_When_OwnerIsExportedByAStatement() {
+        let body =
+            "class Box {\n  private name = '';\n  setName(v: string) { this.name = v; }\n}\n";
+        let forms = [
+            ("a.ts", "export { Box };\n"),
+            ("a.ts", "export {\n  Other,\n  Box as B,\n};\n"),
+            ("a.ts", "export default Box;\n"),
+            ("a.ts", "export = Box;\n"),
+            ("a.js", "export { Box };\n"),
+            ("a.js", "module.exports = Box;\n"),
+            ("a.js", "exports.Box = Box;\n"),
+        ];
+        for (file, tail) in forms {
+            assert!(
+                run(file, &format!("{body}{tail}")).is_empty(),
+                "{file}: {tail}"
+            );
+        }
+        let unrelated = format!("{body}export {{ Other }};\nexport default Boxes;\n");
+        assert_eq!(
+            run("a.ts", &unrelated).len(),
+            1,
+            "other names do not export Box"
+        );
+    }
+
+    #[test]
+    fn remove_setting_method_should_StaySilent_When_TsxOwnerIsExported() {
+        let tsx = "export class Box {\n  private name = '';\n  setName(v: string) { this.name = v; }\n}\n";
+        assert!(run("a.tsx", tsx).is_empty());
+    }
+
+    #[test]
+    fn remove_setting_method_should_StaySilent_When_ConstructorCallsSetterOnAnotherInstance() {
+        let copy = [
+            ("ts", "  constructor(o: Box) { o.setName('a'); }\n"),
+            ("java", "  Box(Box o) { o.setName(\"a\"); }\n"),
+            ("kt", "  constructor(o: Box) { o.setName(\"a\") }\n"),
+            ("ts", "  constructor(o: any) { this.other.setName('a'); }\n"),
+        ];
+        for (lang, tail) in copy {
+            assert!(found(lang, tail).is_empty(), "{lang}: {tail}");
+        }
+        let own = "  constructor(o: Box) { this.setName(o.name); }\n";
+        assert_eq!(found("ts", own).len(), 1, "own receiver still counts");
+    }
+
+    #[test]
+    fn remove_setting_method_should_StaySilent_When_ConstructorTakesAMethodReference() {
+        let java = "  Box() { Runnable r = this::setName; }\n";
+        assert!(found("java", java).is_empty());
+    }
+
+    #[test]
+    fn remove_setting_method_should_StaySilent_When_SetterIsProtected() {
+        let java = JAVA.replace("private void", "protected void");
+        assert!(run("a.java", &format!("{java}}}\n")).is_empty(), "java");
+        let kt = KT.replace("private fun", "protected fun");
+        assert!(run("a.kt", &format!("{kt}}}\n")).is_empty(), "kotlin");
+        let ts = TS.replace("  setName", "  protected setName");
+        assert!(run("a.ts", &ts).is_empty(), "ts");
+    }
+
+    #[test]
+    fn remove_setting_method_should_Fire_When_AGoFileMentionsTheName() {
+        let (file, src) = with_tail("ts", "");
+        let go = "package p\n\n// setName is unrelated here\nfunc f() {}\n";
+        let repo = crate::test_support::TempRepo::new(
+            "remove-setting-lang",
+            &[(&file, &src), ("g.go", go)],
+        );
+        let found = repo
+            .run_registry_entry("remove-setting-method", &ArchitectureConfig::default())
+            .expect("runs");
+        assert_eq!(found.len(), 1, "{found:?}");
+    }
+
+    #[test]
+    fn is_candidate_should_RejectPythonSetters_When_NamedLikeSetters() {
+        let mut s =
+            crate::hierarchy_checks::fixtures::sym("p", "setName", SymbolKind::Method, Some("Box"));
+        s.exported = false;
+        s.file = PathBuf::from("/r/a.ts");
+        assert!(is_candidate("p", &s, Path::new("/r"), &HashSet::new()));
+        s.file = PathBuf::from("/r/a.py");
+        assert!(!is_candidate("p", &s, Path::new("/r"), &HashSet::new()));
+    }
+
+    #[test]
     fn word_count_should_RespectIdentifierBoundaries_When_Counting() {
         assert_eq!(
             word_count("setName(1); xsetName(2); setNames(3); $setName", "setName"),
             1
         );
         assert_eq!(word_count("a.setName(1) setName", "setName"), 2);
+        assert_eq!(
+            word_count("_setName(1); setName_x(2); setName", "setName"),
+            1
+        );
     }
 
     #[test]

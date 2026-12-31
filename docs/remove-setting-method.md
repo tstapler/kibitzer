@@ -12,10 +12,11 @@ no calls. It is flagged when no call site names it (callee's last segment, resol
 every call site is a same-directory `New*`/`new*` function whose name contains the setter's
 type name (or is bare `New`/`new`).
 
-Outside Go the setter must be non-public (a TS/JS method is never `exported`, so an exported owning
-class stands in), every call must come from the owning type's constructor, that constructor body
-must be flat (no braces, arrow, `function` or `::` inside, so a closure cannot run later), and
-every textual mention of the name must be accounted for by a declaration or a call edge. Python
+Outside Go the setter must be non-public and not `protected` (a TS/JS method is never `exported`, so
+an exported owning class stands in, whether by inline `export`, `export { T }`, `export default T`
+or `module.exports = T`), every call must come from the owning type's constructor, that constructor body
+must be flat (no nested braces or arrow, so a closure cannot run later) and call the setter on
+`this` or unqualified (not on another instance), and every textual mention of the name must be accounted for by a declaration or a call edge. Python
 has no field data and stays silent.
 
 Skipped: exported setters outside an `internal/` path segment, test files, and types with an
