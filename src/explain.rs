@@ -154,6 +154,7 @@ fn check_page(name: &str, config: &Config) -> Vec<String> {
         out.push(format!("Why: {reason}"));
     }
     out.extend(default_lines(name));
+    out.extend(go_opt_in_rule_lines(name));
     out.extend(strict_lines(name));
     out.extend(suppress_lines(name));
     out.push(match false_positive_doc_url(name) {
@@ -168,6 +169,26 @@ fn check_page(name: &str, config: &Config) -> Vec<String> {
         },
     );
     out
+}
+
+/// The Go syntax-rules rules that are off by default and how to turn them on.
+fn go_opt_in_rule_lines(name: &str) -> Vec<String> {
+    if name != "syntax-rules-go" {
+        return Vec::new();
+    }
+    let rules = crate::checkers::rules::GO_OPT_IN_RULES;
+    let snippet = serde_json::json!({ "options": { "enable_rules": rules } });
+    vec![
+        format!(
+            "Opt-in rules (off by default for Go; other languages are unchanged): {}",
+            rules.join(", ")
+        ),
+        format!(
+            "Enable per repo: set {} on this check in .kibitzer/inspect.json (the entry needs a `severity`).",
+            snippet
+        ),
+        "A `kibitzer:ignore <rule>` comment for a rule that is not enabled reports [unused-ignore]; see docs/syntax-rules.md.".to_string(),
+    ]
 }
 
 /// How to narrow the Go test check to likely defects. The option is read from the config only, so
@@ -355,6 +376,17 @@ mod tests {
         assert!(body.contains("kibitzer check native"), "{body}");
         let other = text(&explain("test-no-assertion-rust", &defaults()).1);
         assert!(!other.contains("strict_only"), "{other}");
+    }
+
+    #[test]
+    fn explain_should_ListEveryGoOptInRule_When_SyntaxRulesGo() {
+        let body = text(&explain("syntax-rules-go", &defaults()).1);
+        for rule in crate::checkers::rules::GO_OPT_IN_RULES {
+            assert!(body.contains(rule), "{rule} missing: {body}");
+        }
+        assert!(body.contains("enable_rules"), "{body}");
+        let other = text(&explain("syntax-rules-rust", &defaults()).1);
+        assert!(!other.contains("enable_rules"), "{other}");
     }
 
     #[test]
