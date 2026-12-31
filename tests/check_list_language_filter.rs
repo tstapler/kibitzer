@@ -145,7 +145,7 @@ const FAMILIES: [&str; 44] = [
 
 /// Cell codes per language, in `FAMILIES` order; pinned from the gap table in `language_parity/table.rs`.
 const EXPECTED: [(&str, &str, &str); 7] = [
-    ("go", "Go", "DDDDDODDNODDNNDDDDODDDDDODOOOOOOODDDNDDDDDOO"),
+    ("go", "Go", "DDDDDODDNDDDNNDDDDODDDDDODOOOOOOODDDNDDDDDOO"),
     (
         "typescript",
         "TypeScript",
