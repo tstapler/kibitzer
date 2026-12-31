@@ -1,5 +1,6 @@
 import glob, os, re, json, random, subprocess
-T = '<task dir>'  # one-off draw; edit before reusing
+# One-off record of the draw: set T to a dir holding out/<slug>-<check>.txt and corpus/django-django.
+T = '<task dir>'
 REPOS = {'dj': ('django/django', 'corpus/django-django')}
 EXT = {'dj': {'.py'}}
 shas = {k: subprocess.check_output(['git', '-C', f'{T}/{v[1]}', 'rev-parse', 'HEAD'], text=True).strip() for k, v in REPOS.items()}
@@ -32,6 +33,6 @@ for f in sorted(glob.glob(f'{T}/out/*.txt')):
                  permalink=(f"https://github.com/{REPOS[slug][0]}/blob/{shas[slug]}/{r['file']}#L{r['line']}" if r['file'] else None),
                  stratum_size=len(recs))
         sample.append(r)
-json.dump({'seed': 37, 'per_repo_check': PER, 'shas': {REPOS[k][0]: v for k, v in shas.items()}, 'counts': counts, 'findings': sample, 'note': 'no verdicts; unlabeled sample'},
+json.dump({'seed': 37, 'per_repo_check': PER, 'shas': {REPOS[k][0]: v for k, v in shas.items()}, 'counts': counts, 'findings': sample, 'note': 'verdicts are in docs/backtest-triage/django-django/'},
           open(f'{T}/sample.json', 'w'), indent=1)
 print(len(sample)); print(json.dumps(counts))

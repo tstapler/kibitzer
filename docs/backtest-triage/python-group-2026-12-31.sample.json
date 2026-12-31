@@ -450,5 +450,5 @@
    "stratum_size": 7
   }
  ],
- "note": "no verdicts; unlabeled sample"
+ "note": "no verdict field here; verdicts are in docs/backtest-triage/django-django/"
 }
