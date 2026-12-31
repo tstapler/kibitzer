@@ -1862,7 +1862,9 @@ pub fn extract_struct_field_types_for_file(
         Language::TypeScript | Language::Tsx | Language::JavaScript => {
             crate::js_fields::struct_fields(tree.root_node(), source, language, &mut out)
         }
-        Language::Python | Language::Java | Language::Kotlin | Language::Bash => {
+        Language::Java => crate::java_fields::struct_fields(tree.root_node(), source, &mut out),
+        Language::Kotlin => crate::kotlin_fields::struct_fields(tree.root_node(), source, &mut out),
+        Language::Python | Language::Bash => {
             debug_assert!(
                 false,
                 "struct_field_types set for {language:?} without an arm"
@@ -1891,9 +1893,9 @@ pub struct RawFieldAccessSite {
 }
 
 /// Go fields are accessed through an explicit `recv.Field` selector, Rust ones through
-/// `self.field` (`rust_fields`) and TS/TSX/JS ones through `this.field` (`js_fields`); the
-/// other languages (attribute access in Python, implicit access in Java/Kotlin) would each
-/// need their own handling, deferred rather than guessed at.
+/// `self.field` (`rust_fields`), TS/TSX/JS ones through `this.field` (`js_fields`) and Java and
+/// Kotlin ones by bare name or `this.field` (`java_fields`, `kotlin_fields`); Python attribute
+/// access would need its own handling, deferred rather than guessed at.
 fn field_access_supports(language: Language) -> bool {
     LanguageCapabilities::for_language(language).field_accesses
 }
@@ -2173,6 +2175,12 @@ pub fn extract_field_access_sites_for_file(
         Language::TypeScript | Language::Tsx | Language::JavaScript
     ) {
         return crate::js_fields::this_accesses(tree.root_node(), source, package_path);
+    }
+    if language == Language::Java {
+        return crate::java_fields::field_accesses(tree.root_node(), source, package_path);
+    }
+    if language == Language::Kotlin {
+        return crate::kotlin_fields::field_accesses(tree.root_node(), source, package_path);
     }
     let mut sites = Vec::new();
     walk_field_accesses(tree.root_node(), source, package_path, None, &mut sites);
@@ -4227,6 +4235,8 @@ func F(a *o.A) {
             Language::TypeScript,
             Language::Tsx,
             Language::JavaScript,
+            Language::Java,
+            Language::Kotlin,
         ];
         for &lang in Language::ALL {
             let caps = LanguageCapabilities::for_language(lang);
