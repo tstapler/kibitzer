@@ -203,7 +203,9 @@ pub(crate) fn is_judged_method(sym: &SymbolNode, repo_root: &Path) -> bool {
         Some(Language::Go) => sym.exported,
         Some(language) if for_language(language).is_some() => {
             let rel = sym.file.strip_prefix(repo_root).unwrap_or(&sym.file);
-            !sym.is_test_code && !LanguageProfile::for_language(language).is_test_path(rel)
+            !sym.is_test_code
+                && !crate::checkers::is_test_file(rel)
+                && !LanguageProfile::for_language(language).is_test_path(rel)
         }
         _ => false,
     }
@@ -826,7 +828,13 @@ mod tests {
             let file = format!("/repo/src/{ported}");
             assert!(is_judged_method(&sym(&file, false), root), "{ported}");
         }
-        for test_path in ["src/test/java/A.java", "a.test.ts", "src/__tests__/a.ts"] {
+        for test_path in [
+            "src/test/java/A.java",
+            "a.test.ts",
+            "src/__tests__/a.ts",
+            "tests/unit/inspector_test.ts",
+            "src/TestA.java",
+        ] {
             let file = format!("/repo/{test_path}");
             assert!(!is_judged_method(&sym(&file, true), root), "{test_path}");
         }
