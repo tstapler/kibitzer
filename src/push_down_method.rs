@@ -1,7 +1,7 @@
 //! Fowler's **Push Down Method**: a supertype method whose only resolved callers are
 //! methods of exactly one direct subtype (or that subtype's descendants) belongs on that
-//! subtype. Needs `call_edges` (Go/TS/JS only), so other languages never fire — "no
-//! resolved callers" is "no evidence", not "unused", and is skipped.
+//! subtype. Needs resolved `call_edges` (Go, TS/JS, Python, Java, Kotlin), so other languages
+//! never fire — "no resolved callers" is "no evidence", not "unused", and is skipped.
 //!
 //! Conservative gates: the supertype needs ≥2 direct subtypes (with one, it's
 //! `collapse-hierarchy` territory); a caller on the supertype itself or outside the
@@ -153,6 +153,8 @@ fn called_through_own_receiver(
             .and_then(go_receiver_ident_from_line)
             .unwrap_or_default()
             .to_string()
+    } else if caller.file.extension().is_some_and(|e| e == "py") {
+        "self".to_string()
     } else {
         "this".to_string()
     };

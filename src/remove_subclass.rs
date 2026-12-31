@@ -1,6 +1,6 @@
 //! Fowler's **Remove Subclass**: a leaf subtype whose every method is a bare constant
 //! return, and which carries no state of its own, could be a field value on its supertype.
-//! Input is `SymbolNode::is_constant_return` (Go/TS only, so Java/Kotlin never fire).
+//! Input is `SymbolNode::is_constant_return` (Go, TS/JS, Python, Java, Kotlin).
 //! "No additional fields" is a proxy — a field of the subtype that some method reads
 //! (`FieldAccessEdge`) disqualifies it; a declared-but-unread field is a known false-negative.
 
