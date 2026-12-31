@@ -80,7 +80,8 @@ fn s6_check_list_should_ShowDefaultOff_When_UntilPromoted() {
         .find(|l| l.starts_with("test-no-assertion-go:"))
         .unwrap_or_else(|| panic!("{stdout}"));
     assert!(go.contains("language: Go"), "{go}");
-    assert!(go.ends_with("state: off)"), "{go}");
+    // Go is on by default for empty or TODO-only tests only.
+    assert!(go.ends_with("state: on)"), "{go}");
     let py = stdout
         .lines()
         .find(|l| l.starts_with("test-no-assertion-python:"))
@@ -104,7 +105,7 @@ fn s6_check_list_should_ShowDefaultOff_When_UntilPromoted() {
         .unwrap_or_else(|| panic!("{stdout}"));
     assert_eq!(
         summary,
-        "test-no-assertion (rule): languages: Go, TypeScript, JavaScript, Python, Java, Kotlin, Rust (state: off)"
+        "test-no-assertion (rule): languages: Go, TypeScript, JavaScript, Python, Java, Kotlin, Rust (state: on)"
     );
 }
 
@@ -256,5 +257,77 @@ fn check_config_should_RejectStrictOnly_When_NotGoOrNotBoolean() {
             String::from_utf8_lossy(&out.stderr)
         );
         assert!(all.contains("strict_only"), "{all}");
+    }
+}
+
+/// An empty test, a discarded result and a smoke call: only the first is an `empty-stub`.
+const MIXED_GO: &str = "package p\n\nimport \"testing\"\n\nfunc TestEmpty(t *testing.T) {}\n\nfunc TestReturnsError(t *testing.T) {\n\t_ = Parse(\"\")\n}\n\nfunc TestSmoke(t *testing.T) {\n\tParse(\"\")\n}\n";
+
+fn findings(out: &str, test: &str) -> usize {
+    out.matches(&format!("[test-no-assertion] {test}:")).count()
+}
+
+#[test]
+fn default_run_should_ReportOnlyEmptyStubs_When_NoConfig() {
+    let dir = temp_dir("stub-default");
+    std::fs::write(dir.join("a_test.go"), MIXED_GO).unwrap();
+    let stdout = run(&dir);
+    assert_eq!(findings(&stdout, "TestEmpty"), 1, "{stdout}");
+    assert_eq!(findings(&stdout, "TestReturnsError"), 0, "{stdout}");
+    assert_eq!(findings(&stdout, "TestSmoke"), 0, "{stdout}");
+}
+
+#[test]
+fn default_should_BeOff_When_Disabled() {
+    let dir = temp_dir("stub-off");
+    std::fs::write(dir.join("a_test.go"), MIXED_GO).unwrap();
+    let out = kibitzer(&dir, &["check", "disable", "test-no-assertion-go"]);
+    assert!(out.status.success());
+    let stdout = run(&dir);
+    assert!(!stdout.contains("[test-no-assertion]"), "{stdout}");
+}
+
+#[test]
+fn entry_under_another_name_should_ReplaceTheDefault_When_SameChecker() {
+    let dir = temp_dir("stub-renamed");
+    std::fs::write(dir.join("a_test.go"), MIXED_GO).unwrap();
+    write_config(
+        &dir,
+        r#"{"checks":[{"name":"strict-tests","checker":"test-no-assertion-go","severity":"advisory","options":{"strict_only":true}}]}"#,
+    );
+    let stdout = run(&dir);
+    assert_eq!(findings(&stdout, "TestEmpty"), 1, "{stdout}");
+    assert_eq!(findings(&stdout, "TestReturnsError"), 1, "{stdout}");
+    assert_eq!(findings(&stdout, "TestSmoke"), 0, "{stdout}");
+}
+
+#[test]
+fn check_enable_should_WriteTheFullCheck_When_DefaultIsNarrowed() {
+    let dir = temp_dir("stub-enable");
+    std::fs::write(dir.join("a_test.go"), MIXED_GO).unwrap();
+    let out = kibitzer(&dir, &["check", "enable", "test-no-assertion-go"]);
+    assert!(out.status.success());
+    let stdout = run(&dir);
+    assert_eq!(findings(&stdout, "TestEmpty"), 1, "{stdout}");
+    assert_eq!(findings(&stdout, "TestSmoke"), 1, "{stdout}");
+}
+
+#[test]
+fn config_should_Fail_When_EmptyStubOnlyIsNotABoolOrNotGo() {
+    for (checker, value) in [
+        ("test-no-assertion-go", r#""yes""#),
+        ("test-no-assertion-python", "true"),
+    ] {
+        let dir = temp_dir("stub-bad-option");
+        write_config(
+            &dir,
+            &format!(
+                r#"{{"checks":[{{"name":"x","checker":"{checker}","severity":"advisory","options":{{"empty_stub_only":{value}}}}}]}}"#
+            ),
+        );
+        let out = kibitzer(&dir, &["run", "."]);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success(), "{checker}: {stderr}");
+        assert!(stderr.contains("empty_stub_only"), "{checker}: {stderr}");
     }
 }

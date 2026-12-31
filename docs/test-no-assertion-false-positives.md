@@ -1,6 +1,6 @@
 # test-no-assertion (Go, TypeScript, JavaScript, Python, Java, Kotlin): known false positives
 
-Opt-in (off by default) for every language: `kibitzer check enable test-no-assertion-go` (or `-typescript`, `-javascript`, `-python`, `-java`, `-kotlin`).
+Opt-in (off by default) for every language: `kibitzer check enable test-no-assertion-go` (or `-typescript`, `-javascript`, `-python`, `-java`, `-kotlin`). The one exception: Go tests with an empty or TODO-only body are reported by default ([evidence](test-effectiveness.md#empty-stub-on-by-default)).
 The Rust arm has its own page, [test-no-assertion-rust-false-positives.md](test-no-assertion-rust-false-positives.md).
 Evidence, counts and the owner's rulings: [test-no-assertion-promotion.md](test-no-assertion-promotion.md).
 
@@ -28,7 +28,7 @@ Known limits of the TypeScript, JavaScript and Java arms:
 - A receiver-less `expected*` callee is matched by the profile's `expect*` pattern (false negative); a qualified `cfg.expectedCount()` is not an oracle.
 
 Go smoke tests whose only oracle is "does not panic, hang or race" are not false positives by the checker's own claim, and
-the owner ruled they are legitimate tests; they are why Go stays opt-in. Escape hatch for helpers the checker cannot see:
+the owner ruled they are legitimate tests; they are why the full Go check stays opt-in. Escape hatch for helpers the checker cannot see:
 `assertion_helpers` in the check's `options`.
 
 Go compile-time oracle (`var _ Iface = <value>` in a test body counts as an assertion): what it accepts and its limits.

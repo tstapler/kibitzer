@@ -4,7 +4,7 @@ Last verified: 2026-12-27
 
 Which check families serve each language besides Rust. This page is generated from `src/language_parity.rs` (run `cargo test language_parity::tests::bless_doc -- --ignored` to rewrite it); `cargo test language_parity` fails if it drifts from the table or if a registered check has no row. Rust has its own page, [rust-parity.md](rust-parity.md).
 
-Codes: `D` default on, `O` registered but off by default, `G` a port that is not built yet (tracked by the umbrella issue until Task T5.4), `E` an analogue that needs evidence before anyone builds it, `N` not applicable (reason below). `D` and `O` are derived from the check registry, not stored. Cells for the shared whole-repo checks (rows 24 to 43) and the Go type-switch cell (row 20) come from the extractor capability table and are confirmed by per-language fixtures (`testdata/language-parity-model/`, Task T0.3g). `syntax-rules-go` is `D` at name level only: 8 of its 10 Go rules are opt-in through `enable_rules` (#299, #300, #309). Row 2 (`syntax-rules-conditional`) is `D` for the same reason: `consolidate-conditional` and `remove-control-flag` fire in TypeScript, JavaScript, Python, Java and Kotlin only with `enable_rules`.
+Codes: `D` default on, `O` registered but off by default, `G` a port that is not built yet (tracked by the umbrella issue until Task T5.4), `E` an analogue that needs evidence before anyone builds it, `N` not applicable (reason below). `D` and `O` are derived from the check registry, not stored. Cells for the shared whole-repo checks (rows 24 to 43) and the Go type-switch cell (row 20) come from the extractor capability table and are confirmed by per-language fixtures (`testdata/language-parity-model/`, Task T0.3g). `syntax-rules-go` is `D` at name level only: 8 of its 10 Go rules are opt-in through `enable_rules` (#299, #300, #309). Row 2 (`syntax-rules-conditional`) is `D` for the same reason: `consolidate-conditional` and `remove-control-flag` fire in TypeScript, JavaScript, Python, Java and Kotlin only with `enable_rules`. `test-no-assertion` is `D` for Go in the same partial sense: only empty or TODO-only test bodies are reported by default.
 
 ## Matrix
 
@@ -19,7 +19,7 @@ Codes: `D` default on, `O` registered but off by default, `G` a port that is not
 | 7 | `inline-ignore` | D | D | D | D | D | D |
 | 8 | `api-compat` | D | D | D | D | O | O |
 | 9 | `sentinel-return` | N | O | D | O | D | D |
-| 10 | `test-no-assertion` | O | O | O | O | O | O |
+| 10 | `test-no-assertion` | D | O | O | O | O | O |
 | 11 | `ignored-error` | D | O | O | O | O | O |
 | 12 | `error-context` | D | O | O | O | D | O |
 | 13 | `lost-exception-cause` | N | O | O | O | O | O |
@@ -55,7 +55,7 @@ Codes: `D` default on, `O` registered but off by default, `G` a port that is not
 | 43 | `unreferenced-private-symbol` | O | O | O | O | O | O |
 | 44 | `structural` | O | O | O | O | O | O |
 
-Totals over 44 families and 264 cells: D 75, O 100, G 41, E 28, N 20.
+Totals over 44 families and 264 cells: D 76, O 99, G 41, E 28, N 20.
 
 ## Registered names
 

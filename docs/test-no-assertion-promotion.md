@@ -1,5 +1,7 @@
 # test-no-assertion: per-language promotion evidence (2026-12-25)
 
+Since 2026-12-30 one Go subset, `empty-stub`, is on by default ([evidence](test-effectiveness.md#empty-stub-on-by-default)); the decision below is about the full checks.
+
 Decision: **all four arms (`-go`, `-python`, `-kotlin`, `-rust`) stay opt-in.** The first pass of this evidence put Go over the
 rule, and the owner then ruled that deliberate no-panic, hang or race smoke tests are legitimate tests, not true positives for the
 default-on bar. A blind relabel under that ruling, relayed by the coordinator session (33 Go findings: 8 true positives, 1 false positive,

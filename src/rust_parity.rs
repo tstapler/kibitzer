@@ -134,6 +134,10 @@ const LCOM_NOISE: &str = "Shared-field cohesion does not separate responsibiliti
 
 /// One row per `config::default_checks()` name.
 pub static DEFAULT_PARITY: &[ParityRow] = &[
+    other_language(
+        "test-no-assertion-go",
+        "Applies to Go files only; Rust files use `test-no-assertion-rust`.",
+    ),
     supported("file-complexity-rust", Reach::ScopeGlob),
     supported("rust-ignored-error", Reach::ScopeGlob),
     supported("sentinel-return-rust", Reach::ScopeGlob),
@@ -545,10 +549,6 @@ pub static NON_DEFAULT_PARITY: &[ParityRow] = &[
     other_language(
         "isp-fat-interface-kotlin",
         "Applies to Kotlin files only; Rust files use `isp-fat-interface-rust`.",
-    ),
-    other_language(
-        "test-no-assertion-go",
-        "Applies to Go files only; Rust files use `test-no-assertion-rust`.",
     ),
     other_language(
         "test-no-assertion-typescript",
