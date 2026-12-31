@@ -499,6 +499,18 @@ pub static NON_DEFAULT_PARITY: &[ParityRow] = &[
         "Applies to Kotlin files only; Rust files use `package-size-rust`.",
     ),
     other_language(
+        "isp-fat-interface-typescript",
+        "Applies to TypeScript files only; Rust files use `isp-fat-interface-rust`.",
+    ),
+    other_language(
+        "isp-fat-interface-java",
+        "Applies to Java files only; Rust files use `isp-fat-interface-rust`.",
+    ),
+    other_language(
+        "isp-fat-interface-kotlin",
+        "Applies to Kotlin files only; Rust files use `isp-fat-interface-rust`.",
+    ),
+    other_language(
         "test-no-assertion-go",
         "Applies to Go files only; Rust files use `test-no-assertion-rust`.",
     ),

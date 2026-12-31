@@ -2,8 +2,8 @@
 //! `feature_envy` and `isp_fat_interface` share: re-locating a symbol's declaration
 //! node, collecting the locals whose type is readable without type inference, and
 //! resolving a qualified type through the file's import aliases. Go is the only adapter
-//! a consumer is wired to; ECMAScript, Java and Kotlin adapters live in the
-//! submodules and are reached through [`for_language`] once a port (T3.6) wires them.
+//! `god_class` and `feature_envy` are wired to; ECMAScript, Java and Kotlin adapters live in the
+//! submodules and are reached through [`for_language`] (wired by `isp_fat_interface_lang`).
 //!
 //! Shared limits of the non-Go adapters, each a grammar gap rather than a guess:
 //! - `val x = Foo()` (Kotlin) is indistinguishable from a function call without name
@@ -56,12 +56,8 @@ pub(crate) trait LocalTypes {
 }
 
 /// The adapter for `language`, or `None` for one without a local-type walker (Rust, Python
-/// and Bash). No consumer calls this yet: `god_class`, `feature_envy` and `isp_fat_interface`
-/// stay bound to [`GO`], so the new adapters produce no output.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "wired by the T3.6 model-check ports")
-)]
+/// and Bash). `isp_fat_interface_lang` is the only consumer of the non-Go adapters so far;
+/// `god_class` and `feature_envy` stay bound to [`GO`].
 pub(crate) fn for_language(language: Language) -> Option<&'static dyn LocalTypes> {
     match language {
         Language::Go => Some(&GO),
