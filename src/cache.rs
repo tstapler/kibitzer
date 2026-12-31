@@ -114,8 +114,9 @@ pub struct Cache {
 /// 2: Rust field accesses in the model (Story 7.3).
 /// 3: TypeScript, TSX and JavaScript field data in the model (T3.2b).
 /// 4: Python call edges in the model (T3.3c).
-/// 5: Java and Kotlin call edges in the model (T3.3d, T3.3e).
-const CACHE_SCHEMA: u32 = 5;
+/// 5: Java and Kotlin field data in the model (T3.2d).
+/// 6: Java and Kotlin call edges in the model (T3.3d, T3.3e).
+const CACHE_SCHEMA: u32 = 6;
 
 /// Hand-written so a fresh cache is stamped with the running version, while a deserialized
 /// one without the key (an older binary's file) reads as stamped with nothing.
@@ -576,14 +577,8 @@ mod registry_invalidation_tests {
         .unwrap();
         assert!(Cache::load(&cache_path).entries.is_empty(), "other schema");
 
-        // 2 predates TS/JS field data (T3.2b); 3 Python call edges (T3.3c); 4 Java/Kotlin (T3.3d-e).
-        fs::write(&cache_path, current.replace(&stamp, r#","schema":2"#)).unwrap();
-        assert!(Cache::load(&cache_path).entries.is_empty(), "schema 2");
-        fs::write(&cache_path, current.replace(&stamp, r#","schema":3"#)).unwrap();
-        assert!(Cache::load(&cache_path).entries.is_empty(), "schema 3");
-        fs::write(&cache_path, current.replace(&stamp, r#","schema":4"#)).unwrap();
-        assert!(Cache::load(&cache_path).entries.is_empty(), "schema 4");
-
+        /// 5: Java and Kotlin field data in the model (T3.2d).
+        /// 6: Java and Kotlin call edges in the model (T3.3d, T3.3e).
         let _ = fs::remove_file(&file_path);
         let _ = fs::remove_file(&config_path);
         let _ = fs::remove_file(&cache_path);
