@@ -18,7 +18,6 @@ use crate::architecture_checks::{ArchFinding, ArchModelChecker};
 use crate::checker::Language;
 use crate::checkers::is_test_file;
 use crate::config::ArchitectureConfig;
-use crate::language_caps::LanguageCapabilities;
 use crate::middle_man::{implementer_type_ids, implements_declared_interface};
 use crate::model_arm::ModelArm;
 
@@ -139,14 +138,24 @@ fn is_candidate(
         && !implements_declared_interface(sym, implementers)
 }
 
-/// A `protected` setter is API for subclasses the model may not contain.
+/// A `protected` setter is API for subclasses the model may not contain. The declaration starts
+/// at its first annotation, so modifiers can sit on any line down to the one naming the method.
 fn is_protected(sym: &SymbolNode) -> bool {
-    !is_go(sym)
-        && std::fs::read_to_string(&sym.file).is_ok_and(|src| {
-            src.lines()
-                .nth(sym.line.saturating_sub(1))
-                .is_some_and(|l| word_count(l, "protected") > 0)
-        })
+    if is_go(sym) {
+        return false;
+    }
+    let Ok(src) = std::fs::read_to_string(&sym.file) else {
+        return false;
+    };
+    for line in src.lines().skip(sym.line.saturating_sub(1)) {
+        if word_count(line, "protected") > 0 {
+            return true;
+        }
+        if word_count(line, &sym.name) > 0 {
+            return false;
+        }
+    }
+    false
 }
 
 fn is_go(sym: &SymbolNode) -> bool {
@@ -154,10 +163,7 @@ fn is_go(sym: &SymbolNode) -> bool {
 }
 
 fn has_field_data(file: &Path) -> bool {
-    file.extension()
-        .and_then(|e| e.to_str())
-        .and_then(Language::from_extension)
-        .is_some_and(|l| LanguageCapabilities::for_language(l).field_accesses)
+    crate::language_caps::path_has_field_accesses(file)
 }
 
 /// TS/JS only: `exported` is never set on a class method, so an exported owner means a public API.
@@ -198,9 +204,34 @@ fn exports_by_statement(source: &str, owner: &str) -> bool {
         source.match_indices(start).any(|(i, _)| {
             let rest = &source[i..];
             let stop = rest.find(|c| Some(c) == *end || c == '\n' && *start != "export {");
-            word_count(&rest[..stop.unwrap_or(rest.len())], owner) > 0
+            let stmt = &rest[..stop.unwrap_or(rest.len())];
+            // `= {` / `default {` opens an object literal that spans lines: read to its close.
+            let stmt = if stmt.trim_end().ends_with('{') {
+                object_literal(&rest[stmt.trim_end().len() - 1..])
+            } else {
+                stmt
+            };
+            word_count(stmt, owner) > 0
         })
     })
+}
+
+/// The text of a `{ .. }` literal at the start of `s`, to its matching brace (or the end).
+fn object_literal(s: &str) -> &str {
+    let mut depth = 0usize;
+    for (i, c) in s.char_indices() {
+        match c {
+            '{' => depth += 1,
+            '}' => {
+                depth -= 1;
+                if depth == 0 {
+                    return &s[..=i];
+                }
+            }
+            _ => {}
+        }
+    }
+    s
 }
 
 /// Word-boundary mentions of a name across the model's non-Go sources, counted once per name.
@@ -234,6 +265,7 @@ impl<'a> Mentions<'a> {
                 .packages
                 .values()
                 .flat_map(|p| &p.files)
+                .chain(&model.pruning.files_with_parse_errors)
                 .filter(|f| is_scanned(f))
                 .filter_map(|f| std::fs::read_to_string(f).ok())
                 .collect()
@@ -537,6 +569,15 @@ mod field_language_tests {
         assert!(found.is_empty(), "{found:?}");
     }
 
+    /// A class body valid in the file's language (JS has no `private`).
+    fn box_class(file: &str) -> &'static str {
+        if file.ends_with(".js") {
+            "class Box {\n  #name = '';\n  setName(v) { this.#name = v; }\n}\n"
+        } else {
+            "class Box {\n  private name = '';\n  setName(v: string) { this.name = v; }\n}\n"
+        }
+    }
+
     fn run_files(files: &[(&str, &str)]) -> Vec<ArchFinding> {
         let repo = crate::test_support::TempRepo::new("remove-setting-lang", files);
         repo.run_registry_entry("remove-setting-method", &ArchitectureConfig::default())
@@ -580,8 +621,6 @@ mod field_language_tests {
 
     #[test]
     fn remove_setting_method_should_StaySilent_When_OwnerIsExportedByAStatement() {
-        let body =
-            "class Box {\n  private name = '';\n  setName(v: string) { this.name = v; }\n}\n";
         let forms = [
             ("a.ts", "export { Box };\n"),
             ("a.ts", "export {\n  Other,\n  Box as B,\n};\n"),
@@ -593,10 +632,11 @@ mod field_language_tests {
         ];
         for (file, tail) in forms {
             assert!(
-                run(file, &format!("{body}{tail}")).is_empty(),
+                run(file, &format!("{}{tail}", box_class(file))).is_empty(),
                 "{file}: {tail}"
             );
         }
+        let body = box_class("a.ts");
         let unrelated = format!("{body}export {{ Other }};\nexport default Boxes;\n");
         assert_eq!(
             run("a.ts", &unrelated).len(),
@@ -654,6 +694,73 @@ mod field_language_tests {
             .run_registry_entry("remove-setting-method", &ArchitectureConfig::default())
             .expect("runs");
         assert_eq!(found.len(), 1, "{found:?}");
+    }
+
+    #[test]
+    fn remove_setting_method_should_StillFireOnGo_When_AnotherLanguageMentionsTheName() {
+        let go = "package p\n\ntype B struct{ n int }\n\nfunc (b *B) setName(v int) { b.n = v }\n";
+        let ts = "// setName is the frontend helper\n";
+        let found = run_files(&[("b.go", go), ("c.ts", ts)]);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(
+            found[0]
+                .file
+                .as_deref()
+                .is_some_and(|f| f.ends_with("b.go")),
+            "{found:?}"
+        );
+    }
+
+    #[test]
+    fn remove_setting_method_should_StaySilent_When_ProtectedSitsOnALineAboveTheName() {
+        let java = "package p;\nclass Box {\n  private String name;\n  @Deprecated\n  protected\n  void setName(String v) { this.name = v; }\n}\n";
+        assert!(run("A.java", java).is_empty());
+        let after_stmt = "package p;\nclass Box {\n  private String name;\n  protected int other;\n  void setName(String v) { this.name = v; }\n}\n";
+        assert_eq!(
+            run("A.java", after_stmt).len(),
+            1,
+            "a prior statement is a boundary"
+        );
+    }
+
+    #[test]
+    fn remove_setting_method_should_Fire_When_GoLineSaysProtected() {
+        let go = "package p\n\ntype B struct{ n int }\n\nfunc (b *B) setName(v int) { b.n = v } // protected\n";
+        assert_eq!(run("b.go", go).len(), 1);
+    }
+
+    #[test]
+    fn remove_setting_method_should_StaySilent_When_OwnerIsExportedByAMultiLineObject() {
+        let forms = [
+            ("a.js", "module.exports = {\n  Box,\n  other: 1,\n};\n"),
+            ("a.ts", "export default {\n  Box\n};\n"),
+            (
+                "a.js",
+                "module.exports = {\n  nested: { x: 1 },\n  Box,\n};\n",
+            ),
+        ];
+        for (file, tail) in forms {
+            assert!(
+                run(file, &format!("{}{tail}", box_class(file))).is_empty(),
+                "{file}: {tail}"
+            );
+        }
+        let unrelated = format!(
+            "{}module.exports = {{\n  Other,\n}};\nconst Box2 = 1;\n",
+            box_class("a.js")
+        );
+        assert_eq!(run("a.js", &unrelated).len(), 1);
+    }
+
+    #[test]
+    fn remove_setting_method_should_StaySilent_When_ACallerFileHasParseErrors() {
+        let kt = "package p\nclass Box {\n  internal var name = \"\"\n  internal fun setName(v: String) { this.name = v }\n}\n";
+        let caller = "package p\nclass U { fun go(b: Box) { b.setName(\"x\") } }\n";
+        let clean = run_files(&[("Box.kt", kt)]);
+        assert_eq!(clean.len(), 1, "{clean:?}");
+        let broken = format!("{caller}class {{{{ (\n");
+        let found = run_files(&[("Box.kt", kt), ("Use.kt", &broken)]);
+        assert!(found.is_empty(), "{found:?}");
     }
 
     #[test]

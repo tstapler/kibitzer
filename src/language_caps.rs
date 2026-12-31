@@ -43,6 +43,14 @@ const NONE: LanguageCapabilities = LanguageCapabilities {
     test_no_assertion: false,
 };
 
+/// True when `file`'s extension maps to a language whose field accesses are recorded.
+pub(crate) fn path_has_field_accesses(file: &std::path::Path) -> bool {
+    file.extension()
+        .and_then(|e| e.to_str())
+        .and_then(Language::from_extension)
+        .is_some_and(|l| LanguageCapabilities::for_language(l).field_accesses)
+}
+
 impl LanguageCapabilities {
     pub(crate) fn for_language(language: Language) -> Self {
         match language {

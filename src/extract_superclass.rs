@@ -130,14 +130,8 @@ fn type_fields<'a>(
 /// Languages whose field accesses are recorded and that are not Rust (its own arm): Go plus
 /// TS/JS/Java/Kotlin. Python has no field data, so it never reaches the comparison.
 fn has_field_data(file: &std::path::Path) -> bool {
-    file.extension()
-        .and_then(|e| e.to_str())
-        .and_then(crate::checker::Language::from_extension)
-        .is_some_and(|l| {
-            crate::language_caps::LanguageCapabilities::for_language(l).field_accesses
-                && crate::model_arm::ModelArm::for_language(l)
-                    == crate::model_arm::ModelArm::NonRust
-        })
+    crate::language_caps::path_has_field_accesses(file)
+        && crate::model_arm::ModelArm::of_path(file) == crate::model_arm::ModelArm::NonRust
 }
 
 fn rust_type_fields<'a>(
