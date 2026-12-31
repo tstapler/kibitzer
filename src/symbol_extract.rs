@@ -632,7 +632,11 @@ fn classify_node(
     } else {
         None
     };
-    let is_pure_delegation = delegating.is_some();
+    // Python, Java and Kotlin: `call_graph_supports` is false, so `delegating` is `None` there.
+    let forward = is_fn
+        .then(|| crate::delegation_shape::delegation(language, node, source))
+        .flatten();
+    let is_pure_delegation = delegating.is_some() || forward.is_some();
     let is_constant_return = matches!(symbol_kind, SymbolKind::Function | SymbolKind::Method)
         && call_graph_supports(language)
         && node
@@ -642,6 +646,8 @@ fn classify_node(
         (symbol_kind == SymbolKind::Method)
             .then(|| rust_delegation_field(node, source))
             .flatten()
+    } else if let Some(forward) = forward {
+        forward.field.filter(|_| symbol_kind == SymbolKind::Method)
     } else {
         delegating
             .filter(|_| symbol_kind == SymbolKind::Method)

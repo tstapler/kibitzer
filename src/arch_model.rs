@@ -145,9 +145,9 @@ pub struct SymbolNode {
     /// True iff this `Function`/`Method`'s entire body is one statement that's a bare
     /// call or `return <call>` — Fowler's *Inline Function* shape (see
     /// `unreferenced_symbols::UnreferencedPrivateSymbolChecker`'s sibling checker,
-    /// `single_call_site_delegation::SingleCallSiteDelegationChecker`, issue #48). Only
-    /// ever `true` for a language `symbol_extract::call_graph_supports` covers (Go/TS/
-    /// Tsx/JS) — every other language's symbols get `false` unconditionally, same
+    /// `single_call_site_delegation::SingleCallSiteDelegationChecker`, issue #48). Set for
+    /// Go/TS/Tsx/JS (`symbol_extract::call_graph_supports`), Python/Java/Kotlin
+    /// (`delegation_shape`) and Rust; `false` for every other language, same
     /// "no evidence, not zero usage" stance as `call_edges` itself. Always `false` for
     /// `Type`/`Interface` symbols. `#[serde(default)]` so a `SymbolNode` cached to
     /// `cache.json` before this field existed still deserializes (same additive-field

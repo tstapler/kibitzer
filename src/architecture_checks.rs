@@ -1097,6 +1097,7 @@ pub fn model_registry() -> Vec<Box<dyn ArchModelChecker>> {
         Box::new(crate::checkers::go_type_switch_clustering::TypeSwitchClusteringChecker),
         Box::new(crate::go_package_focus::GoPackageFocusChecker::default()),
     ];
+    checkers.extend(crate::delegation_langs::lang_checkers());
     checkers.extend(
         crate::isp_fat_interface_lang::ISP_LANG_CHECKERS
             .into_iter()

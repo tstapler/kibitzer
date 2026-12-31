@@ -24,7 +24,7 @@ fn is_interface(class: Node) -> bool {
     class.children(&mut cursor).any(|c| c.kind() == "interface")
 }
 
-fn class_parts(node: Node) -> Option<(Node, Node)> {
+pub(crate) fn class_parts(node: Node) -> Option<(Node, Node)> {
     if node.kind() != "class_declaration" || is_interface(node) {
         return None;
     }
@@ -64,7 +64,7 @@ fn first_identifier<'a>(node: Node<'a>) -> Option<Node<'a>> {
 
 /// `(property, type text)` of every constructor `val`/`var` and body property. Properties with
 /// an extension receiver are not data of the instance.
-fn own_fields(class: Node, body: Node, source: &str) -> Vec<(String, String)> {
+pub(crate) fn own_fields(class: Node, body: Node, source: &str) -> Vec<(String, String)> {
     let mut out = constructor_properties(class, source);
     out.extend(body_properties(body, source));
     out
@@ -189,7 +189,7 @@ fn scan_member(
 }
 
 /// Every name a parameter or local of the function binds, anywhere in it (see Java).
-fn collect_shadow(node: Node, source: &str, shadow: &mut HashSet<String>) {
+pub(crate) fn collect_shadow(node: Node, source: &str, shadow: &mut HashSet<String>) {
     if NESTED_TYPES.contains(&node.kind()) {
         return;
     }
