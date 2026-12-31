@@ -395,6 +395,17 @@ fn family_step(
     if code == 'D' {
         return default_step(action, name, column, text);
     }
+    if name == "feature-envy" && action == Action::Enable {
+        // The bare name resolves to the Rust arm, so the only opt-in is an explicit entry.
+        return Outcome::fail(
+            EXIT_REFUSED,
+            format!(
+                "{name}: no `check enable` path for the {} arm (the bare name resolves to feature-envy-rust); add to \"checks\": {{\"name\":\"feature-envy\",\"architecture_checker\":\"feature-envy\",\"scope\":{}}}",
+                column.label(),
+                serde_json::to_string(&opt_in::column_globs(&[column])).unwrap_or_default()
+            ),
+        );
+    }
     Outcome::fail(
         EXIT_REFUSED,
         format!(
@@ -819,7 +830,7 @@ fn enable_god_class(
         return Step::Write;
     }
     lines.push(format!(
-        "{prefix}: the Rust arm is on by default; the {arm} arm is opt-in and this repo has no {} files, so nothing to add (to opt in anyway, add to \"checks\": {GOD_CLASS_UNSCOPED_ENTRY})",
+        "{prefix}: the Rust arm is on by default; the {arm} arm is opt-in and this repo has no {} files, so nothing to add (to opt in anyway, run `kibitzer check enable god-class --lang <lang>`, or add to \"checks\" an entry that reaches every ported arm: {GOD_CLASS_UNSCOPED_ENTRY})",
         arm_exts(&bare_arms())
     ));
     if was_disabled {
@@ -1704,6 +1715,18 @@ mod tests {
             "{scope:?}"
         );
         assert!(o.lines.join("\n").contains("**/*.kt"), "{:?}", o.lines);
+    }
+
+    #[test]
+    fn enable_feature_envy_should_NameTheExplicitEntry_When_LangHasNoEnablePath() {
+        let out = plan_family(Action::Enable, "feature-envy", Column::Java, None);
+        let msg = out.lines.join("\n");
+        assert_eq!(out.code, EXIT_REFUSED, "{msg}");
+        assert!(
+            msg.contains(r#""architecture_checker":"feature-envy","scope":["**/*.java"]"#)
+                && !msg.contains("without --lang"),
+            "{msg}"
+        );
     }
 
     #[test]

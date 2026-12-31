@@ -1116,7 +1116,7 @@ exit=0
 --- config
 {"checks":5}##### bad config "{\"checks\":5}" god-class
 $ kibitzer check enable god-class
-god-class: the Rust arm is on by default; the Go arm is opt-in and this repo has no .go files, so nothing to add (to opt in anyway, add to "checks": {"name":"god-class","architecture_checker":"god-class","severity":"advisory","triggers":["batch"]})
+god-class: the Rust arm is on by default; the Go arm is opt-in and this repo has no .go files, so nothing to add (to opt in anyway, run `kibitzer check enable god-class --lang <lang>`, or add to "checks" an entry that reaches every ported arm: {"name":"god-class","architecture_checker":"god-class","severity":"advisory","triggers":["batch"]})
 exit=0
 --- config
 {"checks":5}$ kibitzer check disable god-class
@@ -1132,11 +1132,11 @@ exit=0
 }
 ##### god-class none
 $ kibitzer check enable god-class
-god-class: the Rust arm is on by default; the Go arm is opt-in and this repo has no .go files, so nothing to add (to opt in anyway, add to "checks": {"name":"god-class","architecture_checker":"god-class","severity":"advisory","triggers":["batch"]})
+god-class: the Rust arm is on by default; the Go arm is opt-in and this repo has no .go files, so nothing to add (to opt in anyway, run `kibitzer check enable god-class --lang <lang>`, or add to "checks" an entry that reaches every ported arm: {"name":"god-class","architecture_checker":"god-class","severity":"advisory","triggers":["batch"]})
 exit=0
 --- no config
 $ kibitzer check enable god-class
-god-class: the Rust arm is on by default; the Go arm is opt-in and this repo has no .go files, so nothing to add (to opt in anyway, add to "checks": {"name":"god-class","architecture_checker":"god-class","severity":"advisory","triggers":["batch"]})
+god-class: the Rust arm is on by default; the Go arm is opt-in and this repo has no .go files, so nothing to add (to opt in anyway, run `kibitzer check enable god-class --lang <lang>`, or add to "checks" an entry that reaches every ported arm: {"name":"god-class","architecture_checker":"god-class","severity":"advisory","triggers":["batch"]})
 exit=0
 --- no config
 $ kibitzer check disable god-class
@@ -1159,7 +1159,7 @@ exit=0
   ]
 }
 $ kibitzer check enable god-class
-god-class: enabled (removed from "disabled"): the Rust arm is on by default; the Go arm is opt-in and this repo has no .go files, so nothing to add (to opt in anyway, add to "checks": {"name":"god-class","architecture_checker":"god-class","severity":"advisory","triggers":["batch"]})
+god-class: enabled (removed from "disabled"): the Rust arm is on by default; the Go arm is opt-in and this repo has no .go files, so nothing to add (to opt in anyway, run `kibitzer check enable god-class --lang <lang>`, or add to "checks" an entry that reaches every ported arm: {"name":"god-class","architecture_checker":"god-class","severity":"advisory","triggers":["batch"]})
 wrote <dir>/.kibitzer/inspect.json
 exit=0
 --- config
@@ -1323,11 +1323,11 @@ exit=1
 --- no config
 ##### god-class rust
 $ kibitzer check enable god-class
-god-class: the Rust arm is on by default; the Go arm is opt-in and this repo has no .go files, so nothing to add (to opt in anyway, add to "checks": {"name":"god-class","architecture_checker":"god-class","severity":"advisory","triggers":["batch"]})
+god-class: the Rust arm is on by default; the Go arm is opt-in and this repo has no .go files, so nothing to add (to opt in anyway, run `kibitzer check enable god-class --lang <lang>`, or add to "checks" an entry that reaches every ported arm: {"name":"god-class","architecture_checker":"god-class","severity":"advisory","triggers":["batch"]})
 exit=0
 --- no config
 $ kibitzer check enable god-class
-god-class: the Rust arm is on by default; the Go arm is opt-in and this repo has no .go files, so nothing to add (to opt in anyway, add to "checks": {"name":"god-class","architecture_checker":"god-class","severity":"advisory","triggers":["batch"]})
+god-class: the Rust arm is on by default; the Go arm is opt-in and this repo has no .go files, so nothing to add (to opt in anyway, run `kibitzer check enable god-class --lang <lang>`, or add to "checks" an entry that reaches every ported arm: {"name":"god-class","architecture_checker":"god-class","severity":"advisory","triggers":["batch"]})
 exit=0
 --- no config
 $ kibitzer check disable god-class
@@ -1350,7 +1350,7 @@ exit=0
   ]
 }
 $ kibitzer check enable god-class
-god-class: enabled (removed from "disabled"): the Rust arm is on by default; the Go arm is opt-in and this repo has no .go files, so nothing to add (to opt in anyway, add to "checks": {"name":"god-class","architecture_checker":"god-class","severity":"advisory","triggers":["batch"]})
+god-class: enabled (removed from "disabled"): the Rust arm is on by default; the Go arm is opt-in and this repo has no .go files, so nothing to add (to opt in anyway, run `kibitzer check enable god-class --lang <lang>`, or add to "checks" an entry that reaches every ported arm: {"name":"god-class","architecture_checker":"god-class","severity":"advisory","triggers":["batch"]})
 wrote <dir>/.kibitzer/inspect.json
 exit=0
 --- config

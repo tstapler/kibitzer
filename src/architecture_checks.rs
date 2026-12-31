@@ -1064,6 +1064,17 @@ pub trait ArchModelChecker {
     fn needs_private_symbols(&self) -> bool {
         false
     }
+
+    /// `check` for a caller that will drop findings anchored outside `in_scope` anyway, so a
+    /// checker whose per-file work is costly can skip it. The default ignores the filter.
+    fn check_in_scope(
+        &self,
+        model: &crate::arch_model::ArchModel,
+        config: &ArchitectureConfig,
+        _in_scope: &dyn Fn(&std::path::Path) -> bool,
+    ) -> Vec<ArchFinding> {
+        self.check(model, config)
+    }
 }
 
 pub fn model_registry() -> Vec<Box<dyn ArchModelChecker>> {

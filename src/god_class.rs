@@ -100,11 +100,20 @@ impl ArchModelChecker for GodClassChecker {
         true
     }
 
-    fn check(&self, model: &ArchModel, _config: &ArchitectureConfig) -> Vec<ArchFinding> {
+    fn check(&self, model: &ArchModel, config: &ArchitectureConfig) -> Vec<ArchFinding> {
+        self.check_in_scope(model, config, &|_| true)
+    }
+
+    fn check_in_scope(
+        &self,
+        model: &ArchModel,
+        _config: &ArchitectureConfig,
+        in_scope: &dyn Fn(&Path) -> bool,
+    ) -> Vec<ArchFinding> {
         model
             .packages
             .values()
-            .flat_map(|pkg| god_class_findings_for_package(pkg, model))
+            .flat_map(|pkg| god_class_findings_for_package(pkg, model, in_scope))
             .chain(crate::rust_cohesion::god_class(
                 model,
                 &crate::rust_cohesion::GodClassLimits {
@@ -238,12 +247,21 @@ fn god_class_groups<'a>(
         .collect()
 }
 
-fn god_class_findings_for_package(pkg: &PackageNode, model: &ArchModel) -> Vec<ArchFinding> {
+fn god_class_findings_for_package(
+    pkg: &PackageNode,
+    model: &ArchModel,
+    in_scope: &dyn Fn(&Path) -> bool,
+) -> Vec<ArchFinding> {
     let mut files = FileCache::by_extension();
 
     god_class_groups(pkg, &model.repo_root)
         .into_iter()
         .filter_map(|(type_name, go, syms)| {
+            // A group anchored out of scope is dropped by the caller; skip its WMC/ATFD parse.
+            let anchor = syms.iter().min_by_key(|s| (&s.file, s.line));
+            if anchor.is_some_and(|a| !in_scope(&a.file)) {
+                return None;
+            }
             let mut ids: Vec<&str> = syms.iter().map(|s| s.id.as_str()).collect();
             if !go {
                 // Overloads share an id, so the cohesion graph and the method minimum count ids.
@@ -261,7 +279,6 @@ fn god_class_findings_for_package(pkg: &PackageNode, model: &ArchModel) -> Vec<A
                 return None;
             }
             // Anchored so a `**/*.go` scope (or the Rust-only default entry's `**/*.rs`) can place it.
-            let anchor = syms.iter().min_by_key(|s| (&s.file, s.line));
             Some(ArchFinding {
                 related_files: Vec::new(),
                 file: anchor.map(|s| s.file.clone()),
@@ -618,6 +635,19 @@ mod tests {
         assert_eq!(total_wmc(&[&a, &b], &mut files), 5);
     }
 
+    #[test]
+    fn wmc_scores_typescript_and_javascript_with_the_ecmascript_branch_kinds() {
+        let dir = crate::test_support::unique_temp_dir("god-class");
+        // for-of + two `case`s + ternary + `&&`: none but the ternary and `&&` exist in Java's spec.
+        let body = "class T {\n  m(xs, a, b) { for (const x of xs) {} switch (a) { case 1: break; case 2: break; default: break; } return a && b ? 1 : 2; }\n}\n";
+        for name in ["t.ts", "t.tsx", "t.js"] {
+            let file = write_go_file(&dir, name, body);
+            let sym = method_symbol("pkg", "T", "m", &file, 2);
+            let mut files = FileCache::by_extension();
+            assert_eq!(total_wmc(&[&sym], &mut files), 6, "{name}");
+        }
+    }
+
     fn model_with_aliases(aliases: BTreeMap<PathBuf, HashMap<String, String>>) -> ArchModel {
         ArchModel {
             repo_root: PathBuf::new(),
@@ -859,6 +889,20 @@ mod tests {
     fn a_checkout_under_a_test_directory_is_not_a_test_file() {
         let sym = method_symbol("pkg", "T", "m", Path::new("/work/tests/repo/src/A.java"), 1);
         assert!(is_judged_method(&sym, Path::new("/work/tests/repo")));
+    }
+
+    #[test]
+    fn check_in_scope_skips_a_group_anchored_outside_the_scope() {
+        let java = include_str!("../testdata/language-parity-model/god-class/java/a.java");
+        let repo = crate::test_support::TempRepo::new("god-class-scope", &[("src/a.java", java)]);
+        let model =
+            crate::check::build_arch_model_for_check(repo.root(), repo.files(), true).unwrap();
+        let run = |keep: bool| {
+            GodClassChecker
+                .check_in_scope(&model, &ArchitectureConfig::default(), &|_| keep)
+                .len()
+        };
+        assert_eq!((run(true), run(false)), (1, 0));
     }
 
     fn heavy_methods(prefixes: &[&str], cond: &str, other: &str) -> String {

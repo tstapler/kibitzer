@@ -67,14 +67,22 @@ fn component_names(path: &Path) -> Vec<String> {
 }
 
 fn jvm_test_layout(path: &Path, language: Language) -> bool {
+    let cased: Vec<&str> = path
+        .components()
+        .filter_map(|c| c.as_os_str().to_str())
+        .collect();
+    let cased = &cased[..cased.len().saturating_sub(1)];
+    // A KMP/Gradle source set is the directory right under `src`: `commonTest`, `jvmTest`,
+    // `androidTest`, `integrationTest`, `testFixtures`. Case-sensitive on the `Test` suffix so
+    // production sets like `latest` and `contest` are not read as tests.
+    let source_set_is_test = cased.windows(2).any(|w| {
+        w[0].eq_ignore_ascii_case("src")
+            && (w[1].ends_with("Test")
+                || w[1].ends_with("Tests")
+                || w[1].eq_ignore_ascii_case("testfixtures"))
+    });
     let dirs = component_names(path);
     let dirs = &dirs[..dirs.len().saturating_sub(1)];
-    // A KMP/Gradle source set is the directory right under `src`: `commonTest`, `jvmTest`,
-    // `androidTest`, `integrationTest`, `testFixtures`.
-    let source_set_is_test = dirs.windows(2).any(|w| {
-        w[0] == "src"
-            && (w[1].ends_with("test") || w[1].ends_with("tests") || w[1] == "testfixtures")
-    });
     let in_test_dir = dirs.iter().any(|d| d == "test" || d == "tests");
     let stem = path.file_stem().and_then(|n| n.to_str()).unwrap_or("");
     // `Spec` is a Kotest naming convention only; in Java `JobSpec` is an ordinary model class.
@@ -190,6 +198,7 @@ mod tests {
             "src/test/java/p/A.java",
             "src/main/java/p/ATest.java",
             "src/main/java/p/AIT.java",
+            "src/componentTests/java/p/G.java",
         ] {
             assert!(is(Language::Java, p), "{p}");
         }
@@ -198,6 +207,8 @@ mod tests {
             "src/main/kotlin/com/acme/testing/A.kt",
             "src/main/kotlin/p/Latest.kt",
             "src/main/kotlin/p/Contest.kt",
+            "src/latest/kotlin/p/A.kt",
+            "src/contest/kotlin/p/A.kt",
         ] {
             assert!(!is(Language::Kotlin, p), "{p}");
         }
@@ -207,6 +218,8 @@ mod tests {
             "src/main/java/com/acme/billing/B.java",
             "src/main/java/com/acme/JobSpec.java",
             "src/main/java/com/acme/src/Latest.java",
+            "src/latest/java/p/A.java",
+            "src/contest/java/p/A.java",
         ] {
             assert!(!is(Language::Java, p), "{p}");
         }
@@ -218,6 +231,10 @@ mod tests {
             "src/testing/t.ts",
             "src/stories/m.stories.ts",
             "src/test-utils/k.ts",
+            "src/__fixtures__/a.ts",
+            "src/testutils/a.ts",
+            "src/test-helpers/a.ts",
+            "src/login.cy.ts",
             "src/n.e2e-spec.ts",
             "src/a.spec.ts",
             "spec/a.js",
