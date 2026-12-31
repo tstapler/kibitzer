@@ -36,7 +36,7 @@ struct Import {
 }
 
 /// A class, interface, enum, record or object body; anonymous bodies have no name.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 struct Scope {
     name: Option<String>,
     outer: Option<usize>,
@@ -98,7 +98,7 @@ fn kotlin_arity(func: Node, source: &str) -> Option<usize> {
 }
 
 /// What the resolver needs from every Java or Kotlin file, calls or not.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct JvmFileFacts {
     kotlin: bool,
     package: String,

@@ -499,7 +499,7 @@ fn collect_go_imports(node: Node, src: &[u8], out: &mut Vec<(String, usize)>) {
 /// `pkg.Type`-qualified local's package back to a real import path (see
 /// `arch_model`'s `file_import_aliases`), which requires knowing whether the alias was
 /// written explicitly or must fall back to the imported package's own declared name.
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct GoImportSpec {
     pub path: String,
     pub alias: Option<String>,
@@ -639,6 +639,59 @@ fn string_fragment_text(string_node: Node, src: &[u8]) -> Option<String> {
     None
 }
 
+/// `path` without `.` and resolvable `..` components. A `..` that leaves the path's start is
+/// kept, so it cannot collapse onto an unrelated file under a relative root.
+fn lexical(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for component in path.components() {
+        match component {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir
+                if matches!(
+                    out.components().next_back(),
+                    Some(std::path::Component::Normal(_))
+                ) =>
+            {
+                out.pop();
+            }
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+/// The canonical form of a missing `path`, through its parent directory.
+fn via_parent(path: &Path) -> Option<PathBuf> {
+    let parent = path.parent()?.canonicalize().ok()?;
+    Some(parent.join(path.file_name()?))
+}
+
+/// Looks `path` up by its canonical form; one that is not on disk, by where its parent
+/// directory leads and then by its spelling.
+fn known_at<'a, V>(known: &'a std::collections::HashMap<PathBuf, V>, path: &Path) -> Option<&'a V> {
+    match path.canonicalize() {
+        Ok(canonical) => known.get(&canonical),
+        Err(_) => via_parent(path)
+            .and_then(|p| known.get(&p))
+            .or_else(|| known.get(&lexical(path))),
+    }
+}
+
+/// Keys each value by its path's spelling and canonical form, so a path that is briefly
+/// missing from disk is still found.
+fn key_by_path<V: Clone>(
+    paths: impl Iterator<Item = (PathBuf, V)>,
+) -> std::collections::HashMap<PathBuf, V> {
+    let mut known = std::collections::HashMap::new();
+    for (path, value) in paths {
+        if let Some(canonical) = path.canonicalize().ok().or_else(|| via_parent(&path)) {
+            known.insert(canonical, value.clone());
+        }
+        known.insert(lexical(&path), value);
+    }
+    known
+}
+
 /// Resolves a relative import spec to one of the original (non-canonicalized) file
 /// paths in `files` — matching happens on the canonical form (to correctly follow `..`
 /// and any symlinks on the way, e.g. macOS's `/tmp` → `/private/tmp`), but the returned
@@ -657,11 +710,9 @@ fn resolve_relative_import(
     for ext in ["ts", "tsx", "js", "jsx", "mjs", "cjs"] {
         candidates.push(base.join(format!("index.{ext}")));
     }
-    candidates.into_iter().find_map(|c| {
-        c.canonicalize()
-            .ok()
-            .and_then(|canon| known.get(&canon).cloned())
-    })
+    candidates
+        .into_iter()
+        .find_map(|c| known_at(known, &c).cloned())
 }
 
 fn build_js(files: &[&PathBuf], graph: &mut ImportGraph) -> Result<()> {
@@ -1135,13 +1186,13 @@ fn resolve_python_relative_import(
     if !dotted_suffix.is_empty() {
         base = base.join(dotted_suffix.replace('.', "/"));
     }
-    known.get(&base.canonicalize().ok()?).cloned()
+    known_at(known, &base).cloned()
 }
 
 /// Each import target `collect_python_imports` finds, tagged by which of the two
 /// resolvers (`resolve_python_absolute_import` / `resolve_python_relative_import`)
 /// handles it.
-#[derive(Debug, Clone)]
+#[derive(PartialEq, Debug, Clone)]
 pub(crate) enum PythonImportTarget {
     Absolute(String),
     Relative { dots: usize, suffix: String },
@@ -1628,7 +1679,7 @@ fn build_rust(repo_root: &Path, files: &[&PathBuf], graph: &mut ImportGraph) -> 
 // ---------------------------------------------------------------------------------
 
 /// One file's raw import-graph contribution (no cross-file resolution yet).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) enum ImportPart {
     /// Go, Java, Kotlin.
     Qualified {
@@ -1790,10 +1841,7 @@ fn resolve_js_parts(graph: &mut ImportGraph, parts: &[ImportPartRef<'_>]) {
             _ => None,
         })
         .collect();
-    let known_files: std::collections::HashMap<PathBuf, PathBuf> = js
-        .iter()
-        .filter_map(|(f, _)| f.canonicalize().ok().map(|canon| (canon, (*f).clone())))
-        .collect();
+    let known_files = key_by_path(js.iter().map(|(f, _)| ((*f).clone(), (*f).clone())));
     for (file, _) in &js {
         let key = dir_key(&js_module_dir(file));
         graph.nodes.insert(key.clone());
@@ -1822,8 +1870,7 @@ fn resolve_js_parts(graph: &mut ImportGraph, parts: &[ImportPartRef<'_>]) {
 }
 
 fn resolve_python_parts(graph: &mut ImportGraph, parts: &[ImportPartRef<'_>]) {
-    let mut known_dirs: std::collections::HashMap<PathBuf, String> =
-        std::collections::HashMap::new();
+    let mut dirs = Vec::new();
     let mut registered = Vec::new();
     for p in parts.iter().filter(|p| p.language == Language::Python) {
         let ImportPart::Python {
@@ -1835,11 +1882,12 @@ fn resolve_python_parts(graph: &mut ImportGraph, parts: &[ImportPartRef<'_>]) {
         };
         graph.nodes.insert(pkg.clone());
         graph.file_packages.insert(p.file.clone(), pkg.clone());
-        if let Some(dir) = p.file.parent().and_then(|d| d.canonicalize().ok()) {
-            known_dirs.insert(dir, pkg.clone());
+        if let Some(dir) = p.file.parent() {
+            dirs.push((dir.to_path_buf(), pkg.clone()));
         }
         registered.push((p.file, pkg, imports));
     }
+    let known_dirs = key_by_path(dirs.into_iter());
     for (file, pkg, imports) in registered {
         for (target, line) in imports {
             let resolved = match target {
@@ -3517,5 +3565,20 @@ mod tests {
             "dot and blank imports must be skipped, not aliased"
         );
         assert_eq!(result.imports[0].path, "fmt");
+    }
+}
+
+#[cfg(test)]
+mod lexical_path_tests {
+    use super::lexical;
+    use std::path::{Path, PathBuf};
+
+    #[test]
+    fn lexical_should_keep_a_parent_step_that_leaves_the_path_start() {
+        assert_eq!(
+            lexical(Path::new("./src/../../b.ts")),
+            PathBuf::from("../b.ts")
+        );
+        assert_eq!(lexical(Path::new("./src/../b.ts")), PathBuf::from("b.ts"));
     }
 }

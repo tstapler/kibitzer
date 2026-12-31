@@ -274,3 +274,196 @@ Timing (single run, gates not enforced here): clean wall ratio 0.90 (ripgrep), 0
 ## Story 5.1.1a: owned `EdgeIndex` parity (MEASURED 2026-12-22)
 
 `EdgeIndex` moved from `src/feature_envy.rs` to `src/edge_index.rs` as an owned index (ids are `String` aliased `SymbolId`, no borrow of `ArchModel`), with incoming edges and a type-to-methods map added and `remove_file` / `add_model_file` for per-file maintenance. `scripts/feature-envy-parity.sh <base-bin> <head-bin> <repo>...` (the `fan-in-out-backtest.sh` pattern) runs the batch `feature-envy` check with the pre-change and post-change binaries and requires byte-identical output. Result: identical on stapler-squad (2 findings), kubernetes (37), ripgrep, deno and servo (0 each; Go-only check), and on the nine other Go repos of the Story 5.0.1 selection corpus (nomad 75, terraform 44, vault 70, istio 17, argo-cd 14, helm 2, grafana 97, cockroach 308; 666 findings in all), compared against the saved pre-change output. Not measured: the per-file maintenance path inside `ModelState` (Story 5.1.1b, gated).
+
+## Resident model (Epics 3 and 4, MCP queries)
+
+Off by default (ADR-004, D-1(a), option (i)). Opt a repo in with `.kibitzer/inspect.json`:
+
+```json
+{ "architecture": { "incremental": true } }
+```
+
+When on, the MCP tools `list_architecture_symbols`, `get_architecture_node`, `list_callers`,
+`list_callees`, `list_supertypes`, `list_subtypes` and `get_impact` ask the daemon. The daemon
+keeps one model per repo root, re-reads only the files that changed, and patches the model in
+place. Whenever it cannot answer, the MCP server computes the answer the old
+way, so the tool output does not depend on the setting. No hook check reads the model: a hook only pre-warms it (the daemon starts the build after an
+edit to a source file in an opted-in repo, so the first query finds it ready).
+
+### Keys (under `architecture`)
+
+| Key | Default | Meaning |
+|---|---|---|
+| `incremental` | `false` | Opt in. |
+| `resident_budget_mb` | 2048 | A repo's own model may not exceed it; all models together may not exceed the largest value among loaded repos. Capped at 8192. |
+| `resident_idle_minutes` | 30 | An unused model is dropped after this (1 to 1440). |
+| `query_deadline_ms` | 500 | Wait for a busy model before falling back. |
+| `warmup_concurrency` | 1 | Warm-ups at once. |
+| `oracle_shadow_updates` | 50 | Each of a model's first N updates is compared with a full build. |
+| `oracle_sample_every` | 100 | After that, one update in N (0: never). |
+| `sweep_bulk_fraction` | 0.2 | A sweep finding more changed files than this fraction (floor 50) rebuilds in the background. |
+| `sweep_min_interval_ms` | 5000 | On a repo whose walk for new files takes over 40 ms, skip it for this long while nothing shows a change. 0: walk on every query. Capped at half of `staleness_bound_ms`. |
+| `staleness_bound_ms` | 15000 | An answer whose last walk is older than this is refused. |
+
+### Freshness
+
+Every query stat-checks every tracked file and manifest, so edits and deletes are always seen.
+The walk that discovers new files also runs when `HEAD`, the index, the checked-out ref,
+`packed-refs` or `.git/info/exclude` change, or when a directory holding source (or its
+`.gitignore`) changes. While the walk is skipped, two changes wait for the next one, at most
+`sweep_min_interval_ms` later: a file created in a directory that held no walked file, and an
+edit to `core.excludesFile`.
+
+### When the batch path answers
+
+`kibitzer status` counts resident answers and fallbacks, by reason.
+
+| Reason | Meaning | What to do |
+|---|---|---|
+| `daemon_not_running`, `no_answer_yet` | Daemon or model still starting | Nothing |
+| `warmup_busy` | Another repo is warming | Nothing |
+| `deadline_exceeded` | The model was busy longer than `query_deadline_ms` | Raise the key if frequent |
+| `too_large`, `over_budget` | Estimated or actual size exceeds the budget | Raise `resident_budget_mb`, or turn the model off |
+| `overlay_covered` | The repo configures a SCIP index, which the resident path does not apply | Nothing |
+| `disabled` | An oracle divergence, or 3 panics in 10 minutes | `kibitzer status --reset`; report a divergence as a bug |
+| `untrusted`, `untrusted_socket` | Repo root or daemon socket is not owned privately by you | Fix ownership |
+| `daemon_too_old` | An older daemon was retired | Nothing |
+| `daemon_version_mismatch` | The daemon is newer than this MCP server | Restart the MCP server |
+| `stale_beyond_bound` | The sweep itself took longer than `staleness_bound_ms` allows | Raise the key if frequent |
+| `unsupported_language` | The repo holds no source the model reads | Nothing |
+| `daemon_wedged`, `bad_reply`, `build_failed`, `panicked` | The daemon failed | Report it; the daemon discards its own output |
+
+### How it differs from the plan
+
+- **The import graph is not patched.** It is recomputed from cached per-file import lists when
+  one file's list or presence changes. Above 16 changed files a sweep reassembles the model
+  instead of patching it file by file. Patching a Python file whose symbols or base classes
+  changed re-resolves every Python file.
+- The walk is skipped on directory stamps and the git fence; the plan's `git ls-files --others`
+  comparison and per-target stats are replaced by a stat of every tracked file.
+- Pre-warm runs on a hook the running daemon serves, so the first hook after a daemon start
+  does not pre-warm. It is not retried for 60 s for a repo that got no slot.
+- The two-writers test is inline in `src/arch_resident_tests.rs` (the crate has no library for
+  `tests/` to force a slow walk through).
+- `--hook-path` measures; there is no hook check.
+- One model slot per repo root, not per `(repo, include_private)` (ADR-001).
+- A SCIP overlay is a fallback, not cached in the daemon (Task 3.3.1d's sanctioned option).
+- The size estimate uses source bytes.
+- The oracle runs off-thread, one comparison at a time, so not every update in the early window
+  is compared when updates arrive faster than full builds finish.
+- Added beyond the plan, for the first consumer (MCP queries): the daemon query request, the
+  MCP fallback, and the query counter in `kibitzer status`.
+- Known gaps: a file skipped for the Rust time cap stays skipped until it changes (the oracle
+  can then report a divergence); two file names that differ only in non-UTF-8 bytes share one
+  entry; two spellings of one repo path get two slots; a repo's own config sets the budget that
+  bounds all slots.
+- Import targets are matched by their spelling as well as their canonical path (fixed
+  2026-12-31). Matching by canonical path alone consulted the disk each time the graph was
+  recomputed, so a TS, JS or Python edge was lost when its target was briefly renamed away while
+  an importer changed, and nothing recomputed it once the target returned unchanged. A target
+  reachable only through a symlink can still be lost that way.
+- A changed Java or Kotlin file that alters anything the type-aware resolver reads re-resolves
+  the calls of every Java and Kotlin file.
+- Not built: Epics 5 and 6.
+
+### Adoption target (accepted by the owner 2026-12-30, unchanged)
+
+Measured with `kibitzer status` over any 14 days with at least 100 MCP architecture queries from
+opted-in repos:
+
+1. at least 90% answered by the resident model,
+2. resident p95 at most 500 ms,
+3. zero oracle divergences.
+
+Missing 1 or 2 means fixing the cause or removing the feature; any divergence already disables
+the repo. If no repo is opted in, or fewer than 100 queries arrive in 14 days, the target is not
+measurable and the consumer assumption (ADR-004) should be revisited. The counter is a local
+log (`arch-mcp-queries.jsonl` in the cache directory, not rotated).
+
+### Measurements (MEASURED 2026-12-30, final code; earlier runs 2026-12-24 and 2026-12-27)
+
+One shared machine at 1-minute load 21 to 45, against 10 to 57 for the earlier runs. Times are
+noisy and the two sets are not a controlled before/after comparison. "Before" is the first
+version of this branch, which reassembled the model and walked the tree on every query.
+
+**Real MCP stdio, resident against batch**
+(`scripts/arch-resident-e2e.py <kibitzer> <repo> [rounds]`): the same edits and queries on two
+clones, one opted in. Times in ms, p50 / p95.
+
+| Repo (tracked source) | Answers compared, differing | Resident | Batch | Resident after an edit | Batch after an edit | First resident answer |
+|---|---|---|---|---|---|---|
+| ripgrep (1.9 MB), 20 rounds, before | 104, 0 | 29 / 41 (n=84) | 721 / 773 | 44 / 68 (n=20) | 735 / 784 | 2.0 s |
+| ripgrep, final | 104, 0 | 36 / 46 (n=84) | 895 / 1168 | 40 / 64 (n=20) | 955 / 1116 | 2.2 s |
+| stapler-squad (19.4 MB), 8 rounds, before | 44, 0 | 209 / 434 (n=36) | 7245 / 10050 | 498 / 727 (n=8) | 7379 / 11181 | 15.0 s |
+| stapler-squad, final | 44, 0 | 250 / 590 (n=36) | 9871 / 12999 | 299 / 360 (n=8) | 10774 / 11889 | 20.6 s |
+
+The stapler-squad resident p95 of 590 ms (n=36) is over the 500 ms target. The script runs a
+batch query of about 10 s between resident queries, so each of them walks the tree again.
+
+**Repeated runs on stapler-squad** (MEASURED 2026-12-31 at `70423594`, stapler-squad
+`d320c038c`, 24 CPUs, five rounds of the two scripts above alternated; load is the 1-minute
+average at the start and end of each run, not sampled in between). Resident times in ms.
+
+| Run | MCP script: load | p50 / p95 (n=36) | after edit p95 (n=8) | Hook replay: load | query p50 / p95 / p99 (n=100) |
+|---|---|---|---|---|---|
+| 1 | 41 to 36 | 225 / 548 | 462 | 36 to 30 | 91 / 335 / 612 |
+| 2 | 30 to 15 | 204 / 454 | 295 | 15 to 15 | 86 / 243 / 312 |
+| 3 | 15 to 53 | 277 / 2702 | 2485 | 53 to 33 | 69 / 168 / 236 |
+| 4 | 33 to 29 | 215 / 692 | 588 | 29 to 23 | 71 / 138 / 236 |
+| 5 | 23 to 25 | 204 / 496 | 460 | 25 to 16 | 65 / 96 / 221 |
+
+**The 500 ms target is not reliably met under the MCP script**: p95 was over it in 3 of 5 runs
+(454 to 2702 ms, median 548), while p50 stayed at 204 to 277 ms. Run 3's load rose to 53
+(72 in one sample taken during it), so its 2702 ms is probably contention (INFERRED). The hook
+replay was under 500 ms at p95 in all five. No quiet-machine run exists, so these numbers do not
+say what p95 is on an idle machine. All 220 compared answers matched the batch path. In the MCP
+script's `kibitzer status` output only 63% to 83% of queries were resident, all fallbacks being
+`no_answer_yet` or `daemon_not_running` before the first resident answer (16 to 30 s); the
+script sends 65 to 122 queries a run, so this says little about the 90% target over 14 days.
+
+Each round appends to one source file; the ripgrep edits cannot change the answers checked for
+Rust (`get_impact` by file is unsupported there), so for Rust the history replay is the
+evidence that edits are applied.
+
+**Through the real hook** (`scripts/arch-oracle-replay.sh --hook-path <repo> [edits]`): 100
+edits, each sent through `kibitzer hook` on both clones, then one MCP query on the opted-in
+one. Times in ms, p50 / p95 / p99. Answers are not compared with batch here.
+
+| Repo | Hook, model off | Hook, model on | Query after the hook, resident |
+|---|---|---|---|
+| ripgrep | 130 / 287 / 417 | 133 / 284 / 395 | 17 / 86 / 121 (n=100) |
+| stapler-squad | 86 / 161 / 240 | 87 / 148 / 224 | 87 / 263 / 412 (n=100) |
+
+**History replay** (`scripts/arch-oracle-replay.sh <repo> <commits> [subdir]`): the patched
+model equalled a full build, order included, at every replayed commit. It does not exercise the
+daemon. "Reassembled" commits changed more than 16 files.
+
+| Repo | Commits: patched, reassembled, rebuilt | Files re-read | Update p50 / p95 ms, before to final | Full build p50 / p95 ms, final run |
+|---|---|---|---|---|
+| ripgrep | 200: 143, 1, 54 | 292 | 152 / 1897 to 102 / 1307 | 985 / 1239 |
+| stapler-squad | 30: 26, 2, 1 | 228 | 723 / 2222 to 519 / 1790 | 9678 / 13341 |
+| kubernetes `apimachinery` | 14 (shallow clone): 11, 0, 3 | 33 | 206 / 4049 to 78 / 1945 | 1490 / 1974 |
+| deno | 20: 19, 0, 1 | 77 | 1146 / 1393 to 1287 / 6874 | 24693 / 30468 |
+
+Deno's update times did not improve; its full build also read 25 s here against 15 s before, so
+load may account for it (INFERRED).
+
+**Oracle gate**: `KIBITZER_ORACLE_SEEDS=200 cargo test --release arch_resident_oracle`, Go,
+TS, Rust, Python and Java, announced and swept, zero differences.
+
+**Batch path unchanged** (`scripts/arch-model-backtest.sh`, base `origin/master` at
+`00f5ac0a`): the export is identical on ripgrep, stapler-squad, deno, servo and kubernetes, and
+peak RSS is within 6% (35 to 37 MB on ripgrep, under 1% elsewhere). Head-to-base wall-time
+ratios, one run each: 0.72, 0.70, 0.65, 0.69, 0.94.
+
+### Resident memory
+
+Daemon RSS in the final e2e runs was 68 MB (peak 86) on ripgrep and 404 MB (peak 676) on
+stapler-squad; before patching, 97 (peak 105) and 419 (peak 501), and an earlier, longer
+stapler-squad run was read at 759 MB peak. The stapler-squad peak is about 35 bytes of RSS per
+byte of source, under the pre-build estimate of 40 (`EST_BYTES_PER_SOURCE_BYTE`), so with the
+2048 MB default, repos over about 51 MB of source answer `too_large`. The in-memory item count
+is scaled by 4; on stapler-squad it read 612 MB, above RSS. Both factors rest on these two
+repos only (INFERRED beyond them).
+
+Not measured: deno, servo or kubernetes in the daemon; cold page cache.

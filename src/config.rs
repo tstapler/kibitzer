@@ -220,6 +220,52 @@ pub struct ArchitectureConfig {
     /// the files they cover; relative to the repo root. See `docs/scip-overlay.md`.
     #[serde(default)]
     pub scip: Vec<String>,
+    /// The resident architecture model; see [`ResidentConfig`].
+    #[serde(flatten)]
+    pub resident: ResidentConfig,
+}
+
+/// `architecture.*` keys of the resident model that answers MCP architecture queries from the
+/// daemon. Off by default (ADR-004, D-1(a)); see `docs/arch-model-incremental.md`.
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct ResidentConfig {
+    pub incremental: bool,
+    /// Total heap budget for resident models, in MiB.
+    pub resident_budget_mb: usize,
+    /// A slot unused this long is dropped.
+    pub resident_idle_minutes: u64,
+    /// How long a query waits for a busy slot before using the batch path.
+    pub query_deadline_ms: u64,
+    pub warmup_concurrency: usize,
+    /// After the early window, compare one update in this many with a full build (0: never).
+    pub oracle_sample_every: usize,
+    /// Every one of a slot's first this-many updates is compared with a full build.
+    pub oracle_shadow_updates: usize,
+    /// A sweep finding more than this fraction of files changed rebuilds in the background.
+    pub sweep_bulk_fraction: f64,
+    /// A slow walk for new files is skipped for this long while nothing shows a change
+    /// (0: walk on every query).
+    pub sweep_min_interval_ms: u64,
+    /// No answer is served from a walk older than this.
+    pub staleness_bound_ms: u64,
+}
+
+impl Default for ResidentConfig {
+    fn default() -> Self {
+        Self {
+            incremental: false,
+            resident_budget_mb: 2048,
+            resident_idle_minutes: 30,
+            query_deadline_ms: 500,
+            warmup_concurrency: 1,
+            oracle_sample_every: 100,
+            oracle_shadow_updates: 50,
+            sweep_bulk_fraction: 0.2,
+            sweep_min_interval_ms: 5000,
+            staleness_bound_ms: 15000,
+        }
+    }
 }
 
 /// Bail-out globs that apply only when Go is in scope (`affected`'s `--lang`/detection).
@@ -449,7 +495,12 @@ fn unknown_key_warnings(unknown: &[String], source: Option<&Path>) -> Vec<String
     unknown
         .iter()
         .map(|key| {
-            let hint = nearest_name(key, &valid)
+            let nearest = match key.strip_prefix("architecture.") {
+                Some(nested) => nearest_name(nested, &valid_architecture_keys())
+                    .map(|n| format!("architecture.{n}")),
+                None => nearest_name(key, &valid).map(str::to_string),
+            };
+            let hint = nearest
                 .map(|n| format!("; did you mean \"{n}\"?"))
                 .unwrap_or_default();
             format!("warning: {location} has unknown key \"{key}\", which is ignored{hint}")
@@ -466,17 +517,39 @@ fn valid_top_level_keys() -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// Top-level keys of `raw` that `Config` doesn't define; `$schema` (editor hint) is allowed.
+/// Every key of the `architecture` block, from the same schema (flattened fields included).
+fn valid_architecture_keys() -> Vec<String> {
+    let schema =
+        serde_json::to_value(schemars::schema_for!(ArchitectureConfig)).unwrap_or_default();
+    schema["properties"]
+        .as_object()
+        .map(|p| p.keys().cloned().collect())
+        .unwrap_or_default()
+}
+
+/// Top-level and `architecture.*` keys of `raw` that `Config` doesn't define; `$schema` (editor
+/// hint) is allowed.
 fn find_unknown_keys(raw: &serde_json::Value) -> Vec<String> {
     let valid = valid_top_level_keys();
-    raw.as_object()
+    let mut unknown: Vec<String> = raw
+        .as_object()
         .map(|o| {
             o.keys()
                 .filter(|k| *k != "$schema" && !valid.contains(k))
                 .cloned()
                 .collect()
         })
-        .unwrap_or_default()
+        .unwrap_or_default();
+    if let Some(architecture) = raw.get("architecture").and_then(|a| a.as_object()) {
+        let valid = valid_architecture_keys();
+        unknown.extend(
+            architecture
+                .keys()
+                .filter(|k| !valid.contains(k))
+                .map(|k| format!("architecture.{k}")),
+        );
+    }
+    unknown
 }
 
 /// `warning:` lines for check names in `config` that match nothing (policy item 8): a typo'd
@@ -2734,5 +2807,32 @@ mod tests {
         };
         assert_eq!(severity_of("markdown-link-integrity"), Severity::Blocking);
         assert_eq!(severity_of("inline-ignore"), Severity::Advisory);
+    }
+}
+
+#[cfg(test)]
+mod resident_config_tests {
+    use super::*;
+
+    #[test]
+    fn typoed_architecture_key_should_warn_with_the_nearest_name() {
+        let raw = serde_json::json!({"architecture": {"incrementl": false, "layers": []}});
+        let unknown = find_unknown_keys(&raw);
+        assert_eq!(unknown, ["architecture.incrementl"]);
+        let warnings = unknown_key_warnings(&unknown, None);
+        assert!(
+            warnings[0].contains("did you mean \"architecture.incremental\"?"),
+            "{warnings:?}"
+        );
+    }
+
+    #[test]
+    fn resident_model_should_be_off_by_default_and_keys_should_parse_flat() {
+        let off: Config = serde_json::from_str("{}").unwrap();
+        assert!(!off.architecture.resident.incremental);
+        let on: Config =
+            serde_json::from_str(r#"{"architecture": {"incremental": true}}"#).unwrap();
+        assert!(on.architecture.resident.incremental);
+        assert_eq!(on.architecture.resident.query_deadline_ms, 500);
     }
 }

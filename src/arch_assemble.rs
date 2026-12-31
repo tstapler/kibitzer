@@ -19,7 +19,8 @@ use crate::file_facts::{
     extract_file_facts,
 };
 use crate::import_graph::{
-    GoImportSpec, ImportEdge, ImportPart, ImportPartRef, graph_from_parts, has_import_graph,
+    GoImportSpec, ImportEdge, ImportGraph, ImportPart, ImportPartRef, graph_from_parts,
+    has_import_graph,
 };
 use crate::scip_overlay::Overlay;
 use crate::symbol_extract::{RawCallSite, RawFieldAccessSite, RawTypeRelationSite};
@@ -294,7 +295,7 @@ fn struct_field_names(
 /// Index `CalleeName -> raw call sites` plus `SymbolId -> defining files` (reference
 /// counted), so incoming-edge re-resolution after a file change is exact and cheap.
 #[derive(Debug, Default)]
-#[cfg_attr(not(test), allow(dead_code))] // consumed by `ModelState` in Epic 3
+#[cfg_attr(not(test), allow(dead_code))] // unused: `ModelState` reassembles instead of patching edges
 pub(crate) struct NameSidecar {
     sites_by_callee: HashMap<CalleeName, Vec<RawCallSite>>,
     defining: HashMap<SymbolId, HashMap<PathBuf, usize>>,
@@ -374,15 +375,15 @@ pub(crate) struct RepoBuild {
     pub any_supported_file: bool,
 }
 
-struct ReadFiles {
-    readable: Vec<(PathBuf, String)>,
+pub(crate) struct ReadFiles {
+    pub readable: Vec<(PathBuf, String)>,
     /// Graph-language files that are not valid UTF-8: no model, but a JS one still registers a node.
-    unreadable_js: Vec<PathBuf>,
+    pub unreadable_js: Vec<PathBuf>,
 }
 
 /// Reads `paths`, matching the old two-reader behaviour: a graph-language file with a non-UTF-8
 /// body is skipped (`InvalidData`), any other I/O error on one aborts, other files are dropped silently.
-fn read_files(paths: &[PathBuf]) -> Result<ReadFiles> {
+pub(crate) fn read_files(paths: &[PathBuf]) -> Result<ReadFiles> {
     let mut readable = Vec::with_capacity(paths.len());
     let mut unreadable_js = Vec::new();
     for path in paths {
@@ -439,33 +440,9 @@ pub(crate) fn build_repo_model(
     ctx.add_to(&mut timings);
 
     let graph_start = Instant::now();
-    let empty_js = ImportPart::Js {
-        imports: Vec::new(),
-    };
-    let mut parts: Vec<ImportPartRef<'_>> = facts
-        .iter()
-        .filter_map(|f| {
-            Some(ImportPartRef {
-                file: &f.path,
-                language: f.language?,
-                part: f.import.as_ref()?,
-            })
-        })
-        .collect();
-    for path in &unreadable_js {
-        if let Some(language) = crate::checker::Language::for_path(path) {
-            parts.push(ImportPartRef {
-                file: path,
-                language,
-                part: &empty_js,
-            });
-        }
-    }
-    sort_by_path_order(repo_root, &mut parts, |p| p.file.as_path());
-    let mut graph = graph_from_parts(&parts);
-    graph.root = repo_root.to_path_buf();
+    let fact_refs: Vec<&FileFacts> = facts.iter().collect();
+    let mut graph = graph_from_facts(repo_root, &fact_refs, &unreadable_js);
     graph.files = paths.clone();
-    drop(parts);
     timings.import_graph = graph_start.elapsed();
 
     let any_supported_file = readable
@@ -488,6 +465,41 @@ pub(crate) fn build_repo_model(
         timings,
         any_supported_file,
     })
+}
+
+/// Resolves the import parts of `facts` (plus unreadable JS files, which still register a node)
+/// in `PathOrder`.
+pub(crate) fn graph_from_facts(
+    repo_root: &Path,
+    facts: &[&FileFacts],
+    unreadable_js: &[PathBuf],
+) -> ImportGraph {
+    let empty_js = ImportPart::Js {
+        imports: Vec::new(),
+    };
+    let mut parts: Vec<ImportPartRef<'_>> = facts
+        .iter()
+        .filter_map(|f| {
+            Some(ImportPartRef {
+                file: &f.path,
+                language: f.language?,
+                part: f.import.as_ref()?,
+            })
+        })
+        .collect();
+    for path in unreadable_js {
+        if let Some(language) = crate::checker::Language::for_path(path) {
+            parts.push(ImportPartRef {
+                file: path,
+                language,
+                part: &empty_js,
+            });
+        }
+    }
+    sort_by_path_order(repo_root, &mut parts, |p| p.file.as_path());
+    let mut graph = graph_from_parts(&parts);
+    graph.root = repo_root.to_path_buf();
+    graph
 }
 
 /// Loads the configured SCIP overlay, printing its warnings (`None` when none is configured).

@@ -14,6 +14,7 @@ use crate::arch_model::{
     ArchModel, CallEdge, EdgeSource, ModelCache, ModelLevel, SymbolKind, SymbolNode,
     TypeRelationEdge, load_cached_model,
 };
+use crate::arch_query::ArchQuery;
 use crate::check::{CheckResult, run_architecture_check, run_check, walk_and_collect_files};
 use crate::config::{
     Check, ConfigSource, DEFAULTS_NOTE, Severity, find_config, find_effective_config_with,
@@ -100,40 +101,40 @@ fn default_true() -> bool {
     true
 }
 
-#[derive(Serialize, Deserialize, JsonSchema)]
-struct ListArchitectureSymbolsRequest {
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone)]
+pub(crate) struct ListArchitectureSymbolsRequest {
     /// Any path inside the repo to query (the repo root or a subdirectory).
-    path: String,
+    pub(crate) path: String,
     /// Optional glob (relative to the repo root, `**` supported) restricting which
     /// packages are in scope. Defaults to the whole repo (no scope filter).
     #[serde(default)]
-    scope: Option<String>,
+    pub(crate) scope: Option<String>,
     /// Restrict results to symbols belonging to exactly this package path (an
     /// `ArchModel::package` key, e.g. a Go module-qualified import path or a JS/TS
     /// directory path). Defaults to no package filter (all packages considered).
     #[serde(default)]
-    package: Option<String>,
+    pub(crate) package: Option<String>,
     /// Restrict results to one symbol kind: "type", "interface", "function", or
     /// "method". Defaults to no kind filter (all kinds returned).
     #[serde(default)]
-    kind: Option<String>,
+    pub(crate) kind: Option<String>,
     /// "component" or "code". Defaults to "code" (individual symbols returned);
     /// "component" returns packages with `symbols` cleared, so it always yields zero
     /// symbol matches — pass "code" (or omit `level`) to see symbols.
     #[serde(default = "default_level")]
-    level: String,
+    pub(crate) level: String,
     /// Whether to include unexported/private symbols. Defaults to false (exported-only,
     /// matching every other pruning default in this tool).
     #[serde(default)]
-    include_private: bool,
+    pub(crate) include_private: bool,
     /// Maximum number of symbols to return in one page. Defaults to 200; values above
     /// 1000 are clamped down to 1000.
     #[serde(default = "default_limit")]
-    limit: usize,
+    pub(crate) limit: usize,
     /// Opaque pagination cursor from a previous response's `next_cursor`. Defaults to
     /// `None`, which starts from the first match.
     #[serde(default)]
-    cursor: Option<String>,
+    pub(crate) cursor: Option<String>,
 }
 
 fn default_level() -> String {
@@ -187,14 +188,14 @@ struct ReportFalsePositiveRequest {
     session: Option<String>,
 }
 
-#[derive(Serialize, Deserialize, JsonSchema)]
-struct GetArchitectureNodeRequest {
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone)]
+pub(crate) struct GetArchitectureNodeRequest {
     /// Any path inside the repo to query (the repo root or a subdirectory).
-    path: String,
+    pub(crate) path: String,
     /// The node to resolve: tried first as an exact `ArchModel::package` path, then as a
     /// `SymbolNode::id` (`"<package>::<Name>"`, or `"<package>::<Type>.<Method>"` for an
     /// owner-qualified method).
-    node: String,
+    pub(crate) node: String,
 }
 
 /// Upper bound on `split_sim`'s `max_ref_sites`, so one call cannot request an unbounded response.
@@ -252,27 +253,27 @@ struct ApplyRefactorRequest {
     allow_dirty: bool,
 }
 
-#[derive(Serialize, Deserialize, JsonSchema)]
-struct ImpactRequest {
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone)]
+pub(crate) struct ImpactRequest {
     /// Any path inside the repo to query (the repo root or a subdirectory).
-    path: String,
+    pub(crate) path: String,
     /// A `SymbolNode::id` whose callers to measure. Exactly one of `node`/`file` is required.
     #[serde(default)]
-    node: Option<String>,
+    pub(crate) node: Option<String>,
     /// A repo-relative (or absolute) file path: the impact of changing any symbol in it.
     #[serde(default)]
-    file: Option<String>,
+    pub(crate) file: Option<String>,
     /// Caller hops to follow. Defaults to 3; clamped to [1, `MAX_CALL_DEPTH`].
     #[serde(default = "default_impact_depth")]
-    depth: usize,
+    pub(crate) depth: usize,
     /// Cap on each returned list (symbols, files, tests); the rest is a "+N more" tail.
     /// Defaults to 50; clamped to [1, 500].
     #[serde(default = "default_impact_limit")]
-    limit: usize,
+    pub(crate) limit: usize,
     /// Include unexported symbols. Defaults to true: a private function's callers are the
     /// usual impact question.
     #[serde(default = "default_true")]
-    include_private: bool,
+    pub(crate) include_private: bool,
 }
 
 fn default_impact_depth() -> usize {
@@ -283,18 +284,18 @@ fn default_impact_limit() -> usize {
     50
 }
 
-#[derive(Serialize, Deserialize, JsonSchema)]
-struct CallTraversalRequest {
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone)]
+pub(crate) struct CallTraversalRequest {
     /// Any path inside the repo to query (the repo root or a subdirectory).
-    path: String,
+    pub(crate) path: String,
     /// The `SymbolNode::id` to traverse from — as returned by `list_architecture_symbols`
     /// or `get_architecture_node`.
-    node: String,
+    pub(crate) node: String,
     /// How many hops to follow. Defaults to 1 (immediate callers/callees only); clamped
     /// to [1, `MAX_CALL_DEPTH`]. The walk keeps a visited-node set so a recursive or
     /// mutually-recursive call chain can't loop forever.
     #[serde(default = "default_depth")]
-    depth: usize,
+    pub(crate) depth: usize,
 }
 
 fn default_depth() -> usize {
@@ -411,30 +412,30 @@ fn count_unresolved(
     }
 }
 
-#[derive(Serialize, Deserialize, JsonSchema)]
-struct TypeHierarchyRequest {
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone)]
+pub(crate) struct TypeHierarchyRequest {
     /// Any path inside the repo to query (the repo root or a subdirectory).
-    path: String,
+    pub(crate) path: String,
     /// The `SymbolNode::id` (a `Type` or `Interface`) to traverse from — as returned by
     /// `list_architecture_symbols` or `get_architecture_node`.
-    node: String,
+    pub(crate) node: String,
     /// How many hops to follow. Defaults to 1 (immediate super-/subtypes only); clamped
     /// to [1, `MAX_TYPE_HIERARCHY_DEPTH`]. The walk keeps a visited-node set so a cyclic
     /// hierarchy can't loop forever.
     #[serde(default = "default_depth")]
-    depth: usize,
+    pub(crate) depth: usize,
     /// Whether to include unexported/private symbols when loading the model. Defaults to
     /// false, matching every other pruning default in this tool family.
     #[serde(default)]
-    include_private: bool,
+    pub(crate) include_private: bool,
     /// Maximum number of edges to return in one page. Defaults to 200; values above 1000
     /// are clamped down to 1000.
     #[serde(default = "default_limit")]
-    limit: usize,
+    pub(crate) limit: usize,
     /// Opaque pagination cursor from a previous response's `next_cursor`. Defaults to
     /// `None`, which starts from the first match.
     #[serde(default)]
-    cursor: Option<String>,
+    pub(crate) cursor: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -492,8 +493,8 @@ fn json_error(message: String) -> String {
 
 /// Which direction `traverse_call_edges` walks — an enum instead of a boolean flag so
 /// call sites read as `CallDirection::Callees`/`Callers` rather than a bare `true`/`false`.
-#[derive(Debug, Clone, Copy)]
-enum CallDirection {
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub(crate) enum CallDirection {
     /// Follows `from -> to`: "what does this node call?"
     Callees,
     /// Follows `to -> from`: "what calls this node?"
@@ -589,8 +590,8 @@ fn traverse_call_edges(
 
 /// Which direction `traverse_type_edges` walks — mirrors `CallDirection`'s reasoning for
 /// the type-hierarchy graph.
-#[derive(Debug, Clone, Copy)]
-enum TypeHierarchyDirection {
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub(crate) enum TypeHierarchyDirection {
     /// Follows `from -> to`: "what does this type extend/implement?"
     Supertypes,
     /// Follows `to -> from`: "what extends/implements this type?"
@@ -738,6 +739,192 @@ fn paginate<T>(items: Vec<T>, offset: usize, limit: usize) -> (Vec<T>, usize, Op
 /// this helper via `type_hierarchy`.
 /// Linear scan for a `SymbolNode` by id across every package — shared by
 /// `get_architecture_node` and `non_type_node_hint` rather than each reimplementing it.
+pub(crate) fn list_symbols_response(
+    model: &ArchModel,
+    req: &ListArchitectureSymbolsRequest,
+) -> String {
+    let level = if req.level.eq_ignore_ascii_case("component") {
+        ModelLevel::Component
+    } else {
+        ModelLevel::Code
+    };
+    let limit = req.limit.clamp(1, 1000);
+    let offset = match parse_cursor(req.cursor.as_deref()) {
+        Ok(offset) => offset,
+        Err(e) => return json_error(e),
+    };
+
+    let scope: Vec<String> = req.scope.iter().cloned().collect();
+    let filtered = model.filtered(&scope, level);
+
+    let mut matches: Vec<(String, SymbolNode)> = Vec::new();
+    for (pkg_path, pkg) in &filtered.packages {
+        if let Some(want_pkg) = &req.package
+            && pkg_path != want_pkg
+        {
+            continue;
+        }
+        for sym in &pkg.symbols {
+            if let Some(k) = &req.kind
+                && !symbol_kind_matches(sym.kind, k)
+            {
+                continue;
+            }
+            matches.push((pkg_path.clone(), sym.clone()));
+        }
+    }
+
+    let (page, total_matched, next_cursor) = paginate(matches, offset, limit);
+    let returned = page.len();
+
+    let possibly_pruned = total_matched == 0
+        && !req.include_private
+        && match &req.package {
+            Some(pkg) => {
+                let prefix = format!("{pkg}::");
+                model
+                    .pruning
+                    .pruned_symbol_ids
+                    .iter()
+                    .any(|id| id.starts_with(&prefix))
+            }
+            None => !model.pruning.pruned_symbol_ids.is_empty(),
+        };
+
+    let symbols: Vec<SymbolListEntry> = page
+        .into_iter()
+        .map(|(package, symbol)| SymbolListEntry { package, symbol })
+        .collect();
+
+    let response = ListArchitectureSymbolsResponse {
+        total_matched,
+        returned,
+        next_cursor,
+        possibly_pruned,
+        symbols,
+    };
+    serde_json::to_string(&response)
+        .unwrap_or_else(|e| json_error(format!("error serializing response: {e}")))
+}
+
+/// Always resolved against the default (`include_private: false`) model: the "exists but
+/// pruned" step (Story 3.1.2 AC3) depends on `pruning.pruned_symbol_ids`, which is only
+/// populated on that model.
+pub(crate) fn node_response(model: &ArchModel, req: &GetArchitectureNodeRequest) -> String {
+    let value = if let Some(pkg) = model.package(&req.node) {
+        serde_json::json!({ "kind": "package", "package": pkg })
+    } else if let Some(sym) = find_symbol(model, &req.node) {
+        serde_json::json!({ "kind": "symbol", "symbol": sym })
+    } else if model.pruning.pruned_symbol_ids.contains(&req.node) {
+        serde_json::json!({
+            "kind": "not_found",
+            "node": req.node,
+            "exists_but_pruned": true,
+            "hint": "retry with include_private: true",
+        })
+    } else {
+        serde_json::json!({
+            "kind": "not_found",
+            "node": req.node,
+            "exists_but_pruned": false,
+        })
+    };
+    serde_json::to_string(&value)
+        .unwrap_or_else(|e| json_error(format!("error serializing response: {e}")))
+}
+
+pub(crate) fn impact_response(model: &ArchModel, req: &ImpactRequest) -> String {
+    let target = match (&req.node, &req.file) {
+        (Some(n), None) => crate::impact::ImpactTarget::Symbol(n),
+        (None, Some(f)) => crate::impact::ImpactTarget::File(f),
+        _ => return json_error("provide exactly one of `node` or `file`".to_string()),
+    };
+    let report = crate::impact::compute_impact(
+        model,
+        target,
+        req.depth.clamp(1, MAX_CALL_DEPTH),
+        req.limit.clamp(1, 500),
+    );
+    serde_json::to_string(&report)
+        .unwrap_or_else(|e| json_error(format!("error serializing response: {e}")))
+}
+
+pub(crate) fn call_traversal_response(
+    model: &ArchModel,
+    req: &CallTraversalRequest,
+    direction: CallDirection,
+) -> String {
+    let depth = req.depth.clamp(1, MAX_CALL_DEPTH);
+    let (edges, truncated) = traverse_call_edges(&model.call_edges, &req.node, depth, direction);
+
+    let unresolved_count = count_unresolved(&model.call_edges, &edges, &req.node, direction);
+    let response = CallTraversalResponse {
+        node: req.node.clone(),
+        depth,
+        truncated,
+        unresolved_count,
+        edges: edges.into_iter().map(CallEdgeEntry::from).collect(),
+    };
+    serde_json::to_string(&response)
+        .unwrap_or_else(|e| json_error(format!("error serializing response: {e}")))
+}
+
+pub(crate) fn type_hierarchy_response(
+    model: &ArchModel,
+    req: &TypeHierarchyRequest,
+    direction: TypeHierarchyDirection,
+) -> String {
+    let depth = req.depth.clamp(1, MAX_TYPE_HIERARCHY_DEPTH);
+    let limit = req.limit.clamp(1, 1000);
+    let offset = match parse_cursor(req.cursor.as_deref()) {
+        Ok(offset) => offset,
+        Err(e) => return json_error(e),
+    };
+
+    let (all_edges, truncated) =
+        traverse_type_edges(&model.type_edges, &req.node, depth, direction);
+    let (edges, total_matched, next_cursor) = paginate(all_edges, offset, limit);
+    let returned = edges.len();
+
+    // `non_type_node_hint` is only ever informative on a zero-match result: a
+    // Function/Method id can never match a TypeRelationEdge endpoint (every edge's
+    // `from`/`to` is a Type/Interface id when resolved), so BFS already returns empty
+    // for exactly the case this hint explains — checking it eagerly, before BFS, would
+    // pay its own whole-model linear scan on every call for no benefit.
+    let (node_kind, hint) = if total_matched == 0 {
+        match non_type_node_hint(model, &req.node, direction) {
+            Some((kind, hint)) => (Some(kind), Some(hint)),
+            None => (None, None),
+        }
+    } else {
+        (None, None)
+    };
+
+    // `node_kind.is_some()` means `node` definitively resolved to a real, non-pruned
+    // symbol (just not a Type/Interface) — an unrelated symbol being pruned elsewhere
+    // in the model doesn't make that ambiguous, so `possibly_pruned` only applies to
+    // the "nothing matched at all" case.
+    let possibly_pruned = node_kind.is_none()
+        && total_matched == 0
+        && !req.include_private
+        && !model.pruning.pruned_symbol_ids.is_empty();
+
+    let response = TypeHierarchyResponse {
+        node: req.node.clone(),
+        depth,
+        truncated,
+        total_matched,
+        returned,
+        next_cursor,
+        possibly_pruned,
+        node_kind,
+        hint,
+        edges,
+    };
+    serde_json::to_string(&response)
+        .unwrap_or_else(|e| json_error(format!("error serializing response: {e}")))
+}
+
 fn find_symbol<'a>(model: &'a ArchModel, id: &str) -> Option<&'a SymbolNode> {
     model
         .packages
@@ -1316,77 +1503,11 @@ impl KibitzerServer {
             Err(e) => return json_error(e),
         };
 
-        let level = if req.level.eq_ignore_ascii_case("component") {
-            ModelLevel::Component
-        } else {
-            ModelLevel::Code
-        };
-        let limit = req.limit.clamp(1, 1000);
-
-        let offset = match parse_cursor(req.cursor.as_deref()) {
-            Ok(offset) => offset,
-            Err(e) => return json_error(e),
-        };
-
-        let model = match self
-            .load_model_off_stack(repo_root, req.include_private)
-            .await
-        {
-            Ok(m) => m,
-            Err(e) => return json_error(e),
-        };
-
-        let scope: Vec<String> = req.scope.iter().cloned().collect();
-        let filtered = model.filtered(&scope, level);
-
-        let mut matches: Vec<(String, SymbolNode)> = Vec::new();
-        for (pkg_path, pkg) in &filtered.packages {
-            if let Some(want_pkg) = &req.package
-                && pkg_path != want_pkg
-            {
-                continue;
-            }
-            for sym in &pkg.symbols {
-                if let Some(k) = &req.kind
-                    && !symbol_kind_matches(sym.kind, k)
-                {
-                    continue;
-                }
-                matches.push((pkg_path.clone(), sym.clone()));
-            }
+        if let Err(e) = parse_cursor(req.cursor.as_deref()) {
+            return json_error(e);
         }
-
-        let (page, total_matched, next_cursor) = paginate(matches, offset, limit);
-        let returned = page.len();
-
-        let possibly_pruned = total_matched == 0
-            && !req.include_private
-            && match &req.package {
-                Some(pkg) => {
-                    let prefix = format!("{pkg}::");
-                    model
-                        .pruning
-                        .pruned_symbol_ids
-                        .iter()
-                        .any(|id| id.starts_with(&prefix))
-                }
-                None => !model.pruning.pruned_symbol_ids.is_empty(),
-            };
-
-        let symbols: Vec<SymbolListEntry> = page
-            .into_iter()
-            .map(|(package, symbol)| SymbolListEntry { package, symbol })
-            .collect();
-
-        let response = ListArchitectureSymbolsResponse {
-            total_matched,
-            returned,
-            next_cursor,
-            possibly_pruned,
-            symbols,
-        };
-        serde_json::to_string(&response)
-            .unwrap_or_else(|e| json_error(format!("error serializing response: {e}")))
+        self.arch_query(repo_root, ArchQuery::ListSymbols { req })
+            .await
     }
 
     /// Shared prologue for the refactor tools: resolve the repo root and load the model.
@@ -1501,45 +1622,7 @@ impl KibitzerServer {
             Err(e) => return json_error(e),
         };
 
-        // Always resolved against the default (`include_private: false`) model: the
-        // "exists but pruned" resolution step (Story 3.1.2 AC3) depends on
-        // `pruning.pruned_symbol_ids`, which is only populated on that model. This also
-        // shares the same `ModelCacheKey` `list_architecture_symbols` uses by default, so
-        // the two tools share one cache slot within a session.
-        let model = match self.load_model_off_stack(repo_root, false).await {
-            Ok(m) => m,
-            Err(e) => return json_error(e),
-        };
-
-        if let Some(pkg) = model.package(&req.node) {
-            let value = serde_json::json!({ "kind": "package", "package": pkg });
-            return serde_json::to_string(&value)
-                .unwrap_or_else(|e| json_error(format!("error serializing response: {e}")));
-        }
-
-        if let Some(sym) = find_symbol(&model, &req.node) {
-            let value = serde_json::json!({ "kind": "symbol", "symbol": sym });
-            return serde_json::to_string(&value)
-                .unwrap_or_else(|e| json_error(format!("error serializing response: {e}")));
-        }
-
-        let exists_but_pruned = model.pruning.pruned_symbol_ids.contains(&req.node);
-        let value = if exists_but_pruned {
-            serde_json::json!({
-                "kind": "not_found",
-                "node": req.node,
-                "exists_but_pruned": true,
-                "hint": "retry with include_private: true",
-            })
-        } else {
-            serde_json::json!({
-                "kind": "not_found",
-                "node": req.node,
-                "exists_but_pruned": false,
-            })
-        };
-        serde_json::to_string(&value)
-            .unwrap_or_else(|e| json_error(format!("error serializing response: {e}")))
+        self.arch_query(repo_root, ArchQuery::GetNode { req }).await
     }
 
     #[tool(
@@ -1585,30 +1668,14 @@ impl KibitzerServer {
     )]
     async fn get_impact(&self, req: Parameters<ImpactRequest>) -> String {
         let req = req.0;
-        let target_arg = match (&req.node, &req.file) {
-            (Some(n), None) => crate::impact::ImpactTarget::Symbol(n),
-            (None, Some(f)) => crate::impact::ImpactTarget::File(f),
-            _ => return json_error("provide exactly one of `node` or `file`".to_string()),
-        };
+        if req.node.is_some() == req.file.is_some() {
+            return json_error("provide exactly one of `node` or `file`".to_string());
+        }
         let repo_root = match Self::resolve_repo_root(&PathBuf::from(&req.path)) {
             Ok(root) => root,
             Err(e) => return json_error(e),
         };
-        let model = match self
-            .load_model_off_stack(repo_root, req.include_private)
-            .await
-        {
-            Ok(m) => m,
-            Err(e) => return json_error(e),
-        };
-        let report = crate::impact::compute_impact(
-            &model,
-            target_arg,
-            req.depth.clamp(1, MAX_CALL_DEPTH),
-            req.limit.clamp(1, 500),
-        );
-        serde_json::to_string(&report)
-            .unwrap_or_else(|e| json_error(format!("error serializing response: {e}")))
+        self.arch_query(repo_root, ArchQuery::Impact { req }).await
     }
 
     #[tool(
@@ -2015,36 +2082,25 @@ impl KibitzerServer {
 }
 
 impl KibitzerServer {
+    /// Runs `query` on the daemon's resident model or the batch path, off the async stack.
+    async fn arch_query(&self, repo_root: PathBuf, query: ArchQuery) -> String {
+        let cache = Arc::clone(&self.model_cache);
+        tokio::task::spawn_blocking(move || crate::arch_query::run(&cache, &repo_root, &query))
+            .await
+            .map_err(|e| format!("architecture model build task failed: {e}"))
+            .and_then(|answer| answer)
+            .unwrap_or_else(json_error)
+    }
+
     /// Shared body for `list_callers`/`list_callees` — the two tools differ only in
     /// which direction they walk `ArchModel::call_edges`.
     async fn call_traversal(&self, req: CallTraversalRequest, direction: CallDirection) -> String {
-        let path = PathBuf::from(&req.path);
-        let repo_root = match Self::resolve_repo_root(&path) {
+        let repo_root = match Self::resolve_repo_root(&PathBuf::from(&req.path)) {
             Ok(root) => root,
             Err(e) => return json_error(e),
         };
-        let depth = req.depth.clamp(1, MAX_CALL_DEPTH);
-
-        // Same default-model choice as `get_architecture_node`: unscoped, exported-only,
-        // sharing that tool's cache slot.
-        let model = match self.load_model_off_stack(repo_root, false).await {
-            Ok(m) => m,
-            Err(e) => return json_error(e),
-        };
-
-        let (edges, truncated) =
-            traverse_call_edges(&model.call_edges, &req.node, depth, direction);
-
-        let unresolved_count = count_unresolved(&model.call_edges, &edges, &req.node, direction);
-        let response = CallTraversalResponse {
-            node: req.node,
-            depth,
-            truncated,
-            unresolved_count,
-            edges: edges.into_iter().map(CallEdgeEntry::from).collect(),
-        };
-        serde_json::to_string(&response)
-            .unwrap_or_else(|e| json_error(format!("error serializing response: {e}")))
+        self.arch_query(repo_root, ArchQuery::Calls { req, direction })
+            .await
     }
 
     /// Shared body for `list_supertypes`/`list_subtypes` — the two tools differ only in
@@ -2054,69 +2110,15 @@ impl KibitzerServer {
         req: TypeHierarchyRequest,
         direction: TypeHierarchyDirection,
     ) -> String {
-        let path = PathBuf::from(&req.path);
-        let repo_root = match Self::resolve_repo_root(&path) {
+        let repo_root = match Self::resolve_repo_root(&PathBuf::from(&req.path)) {
             Ok(root) => root,
             Err(e) => return json_error(e),
         };
-        let depth = req.depth.clamp(1, MAX_TYPE_HIERARCHY_DEPTH);
-        let limit = req.limit.clamp(1, 1000);
-
-        let offset = match parse_cursor(req.cursor.as_deref()) {
-            Ok(offset) => offset,
-            Err(e) => return json_error(e),
-        };
-
-        let model = match self
-            .load_model_off_stack(repo_root, req.include_private)
+        if let Err(e) = parse_cursor(req.cursor.as_deref()) {
+            return json_error(e);
+        }
+        self.arch_query(repo_root, ArchQuery::Types { req, direction })
             .await
-        {
-            Ok(m) => m,
-            Err(e) => return json_error(e),
-        };
-
-        let (all_edges, truncated) =
-            traverse_type_edges(&model.type_edges, &req.node, depth, direction);
-        let (edges, total_matched, next_cursor) = paginate(all_edges, offset, limit);
-        let returned = edges.len();
-
-        // `non_type_node_hint` is only ever informative on a zero-match result: a
-        // Function/Method id can never match a TypeRelationEdge endpoint (every edge's
-        // `from`/`to` is a Type/Interface id when resolved), so BFS already returns empty
-        // for exactly the case this hint explains — checking it eagerly, before BFS, would
-        // pay its own whole-model linear scan on every call for no benefit.
-        let (node_kind, hint) = if total_matched == 0 {
-            match non_type_node_hint(&model, &req.node, direction) {
-                Some((kind, hint)) => (Some(kind), Some(hint)),
-                None => (None, None),
-            }
-        } else {
-            (None, None)
-        };
-
-        // `node_kind.is_some()` means `node` definitively resolved to a real, non-pruned
-        // symbol (just not a Type/Interface) — an unrelated symbol being pruned elsewhere
-        // in the model doesn't make that ambiguous, so `possibly_pruned` only applies to
-        // the "nothing matched at all" case.
-        let possibly_pruned = node_kind.is_none()
-            && total_matched == 0
-            && !req.include_private
-            && !model.pruning.pruned_symbol_ids.is_empty();
-
-        let response = TypeHierarchyResponse {
-            node: req.node,
-            depth,
-            truncated,
-            total_matched,
-            returned,
-            next_cursor,
-            possibly_pruned,
-            node_kind,
-            hint,
-            edges,
-        };
-        serde_json::to_string(&response)
-            .unwrap_or_else(|e| json_error(format!("error serializing response: {e}")))
     }
 }
 
