@@ -1,6 +1,6 @@
 # `feature-envy` check — known false positives and tuning
 
-`feature-envy` (Go, `src/feature_envy.rs`, opt-in) and `feature-envy-rust` (Rust,
+`feature-envy` (Go, TypeScript, JavaScript, Java and Kotlin, `src/feature_envy.rs`, opt-in) and `feature-envy-rust` (Rust,
 `src/rust_feature_envy.rs`, **on by default**) are Fowler's *Feature Envy* / *Move Function*: a
 method that reads another type's data far more than its own. Advisory, batch-only, whole-repo.
 
@@ -69,3 +69,20 @@ seen; a field reached through a `for` binding or a closure parameter is not seen
 Whole-repo checks take no per-line directive on the flagged site other than
 `kibitzer:ignore feature-envy-rust -- <why>` at the finding's `file:line`; or disable the check
 (`kibitzer check disable feature-envy-rust`); see `docs/suppressing-checks.md`.
+
+## TypeScript, JavaScript, Java and Kotlin (opt-in, T3.6a)
+
+`feature-envy` runs the Go walk through the `LocalTypes` adapters with the same thresholds. Own
+accesses come from the model's field data, foreign ones from typed parameters and locals (see the
+ceilings in `docs/god-class-false-positives.md`), calls from the call edges. Test files are skipped,
+and so are TypeScript/JavaScript `constructor`s and Java constructors: copying a parameter into the
+new object is their job (cassandra went from 99 to 86 findings, mostly builder-copy constructors).
+
+`check enable feature-envy` resolves to `feature-envy-rust`, so these arms are enabled with an
+explicit entry (`{"name":"feature-envy","architecture_checker":"feature-envy","scope":["**/*.ts"]}`).
+
+Backtest (2026-12-30, release build, `kibitzer check architecture feature-envy <repo>`, counts
+only, not triaged): apache/cassandra 86, angular/angular 9, ktorio/ktor 9, denoland/deno 0,
+android/nowinandroid 0, eslint/eslint 0. Visitor classes (`AnimationAstBuilderVisitor`) read the
+node they visit by design and are an expected false-positive shape, not yet in the orchestrator
+suffix list because that list is shared with Go. Python has no arm (no field data).

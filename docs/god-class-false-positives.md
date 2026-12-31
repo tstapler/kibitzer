@@ -24,8 +24,9 @@ defects removed in review, so few findings are not evidence of a bad check. The 
 scoped to `**/*.rs` (`config::rust_checks()`). The Go arm's findings are anchored to the type's first
 `.go` file, so that scope drops them and the Go arm stays opt-in, including in a mixed Go and Rust
 repo (`tests/god_class_cli.rs`). `kibitzer check enable god-class` is repo-aware: when the repo has
-`.go` files it adds an unscoped `god-class` entry to `.kibitzer/inspect.json` (an entry replaces the
-scoped default by name, so Rust stays on and Go joins), and it is idempotent; with no `.go` files it
+`.go` files it adds a `god-class` entry scoped to Rust and Go to `.kibitzer/inspect.json` (an entry
+replaces the scoped default by name, so Rust stays on and Go joins, but the TypeScript, JavaScript,
+Java and Kotlin arms below stay off), and it is idempotent; with no `.go` files it
 writes nothing and says the Go arm is opt-in. `kibitzer check disable god-class` adds the name to
 `disabled` and also removes an explicit `god-class` entry (an entry survives `disabled`); on a repo
 with `.go` but no `.rs` files it does not write a no-op `disabled`, so on such a repo `disable` with no entry changes nothing and adding `.rs` files later turns the Rust arm on (put `god-class` in `disabled` by hand to keep it off everywhere). A `!glob` in `scope` or a
@@ -169,3 +170,25 @@ the CSI gRPC adapter, the scheduler plugin dispatch table, the PromQL evaluator,
 `docs/backtest-triage/{kubernetes-kubernetes,prometheus-prometheus}/god-class.jsonl`; procedure and
 reconciliation in `docs/backtest-triage/go-arms-2026-12-25.md`.
 Caveat: the labelers used few tool calls (the isp labeler 4), so their reading was shallow, and "rubric written first, author labeled first" is the author's account, not verifiable from the repo.
+
+## TypeScript, JavaScript, Java and Kotlin arms (opt-in, T3.6b)
+
+The Go arm's walk now runs through the `LocalTypes` adapters (`src/local_types/`), so the same WMC,
+ATFD and TCC thresholds judge classes in `.ts`, `.tsx`, `.js`, `.java` and `.kt` files. All
+methods count, private ones included (TypeScript and JavaScript class methods are never `exported`,
+so the check now asks for private symbols; the Go and Rust arms filter on `exported` to judge the
+same methods as before, `src/god_class.rs` tests). Test files are skipped.
+
+Off by default: the default entry is scoped to `**/*.rs`. Opt in with
+`kibitzer check enable god-class --lang typescript` (or `javascript`, `java`, `kotlin`), or an
+explicit `god-class` entry (unscoped, it reaches every ported language).
+
+Ceilings, each a syntactic limit of the adapters: ATFD only sees a parameter or local whose type is
+written out (`d: Data`, `Data d`, `val d: Data`), plus `new Data()` in TypeScript, JavaScript and
+Java `var`, so untyped JavaScript parameters and Kotlin `val d = Data()` are invisible; a
+cross-package qualified type is dropped, not guessed; closures and lambdas are scanned as part of the
+method. Python has no arm: its field data missed the recall bar (T3.2a).
+
+Backtest (2026-12-30, release build, `kibitzer check architecture god-class <repo>`, counts only,
+not triaged): apache/cassandra 90, angular/angular 26, ktorio/ktor 3, denoland/deno 2 (TypeScript;
+its 2 Rust findings are unchanged), android/nowinandroid 0, eslint/eslint 0. No default-on claim.
