@@ -119,12 +119,19 @@ fn type_fields<'a>(
         .filter_map(|ty| {
             let methods = methods_of(model, pkg, &ty.name)
                 .into_iter()
-                .filter(|m| m.file.extension().is_some_and(|e| e == "go"));
+                .filter(|m| has_field_data(&m.file));
             fields_of_type(ty, methods, accesses)
         })
         .collect();
     out.sort_by(|a, b| a.name.cmp(b.name));
     out
+}
+
+/// Languages whose field accesses are recorded and that are not Rust (its own arm): Go plus
+/// TS/JS/Java/Kotlin. Python has no field data, so it never reaches the comparison.
+fn has_field_data(file: &std::path::Path) -> bool {
+    crate::language_caps::path_has_field_accesses(file)
+        && crate::model_arm::ModelArm::of_path(file) == crate::model_arm::ModelArm::NonRust
 }
 
 fn rust_type_fields<'a>(
@@ -356,6 +363,161 @@ mod rust_tests {
             .run_registry_entry("extract-superclass", &config)
             .expect("runs");
         assert!(default.is_empty(), "{default:?}");
+    }
+}
+
+#[cfg(test)]
+#[allow(non_snake_case)]
+mod field_language_tests {
+    use super::*;
+
+    fn run(files: &[(&str, &str)]) -> Vec<ArchFinding> {
+        let repo = crate::test_support::TempRepo::new("extract-superclass-lang", files);
+        repo.run_registry_entry("extract-superclass", &ArchitectureConfig::default())
+            .expect("runs")
+    }
+
+    /// Source of class `name` in `lang` with `n` methods that each read the fields in `uses[i]`.
+    fn class(lang: &str, name: &str, uses: &[&[&str]]) -> String {
+        let methods: String = uses
+            .iter()
+            .enumerate()
+            .map(|(i, fs)| {
+                let sum = |f: &str| match lang {
+                    "ts" | "js" => format!("this.{f}"),
+                    _ => f.to_string(),
+                };
+                let expr = fs.iter().map(|f| sum(f)).collect::<Vec<_>>().join(" + ");
+                match lang {
+                    "ts" => format!("  m{i}(): number {{ return {expr}; }}\n"),
+                    "js" => format!("  m{i}() {{ return {expr}; }}\n"),
+                    "java" => format!("  public int m{i}() {{ return {expr}; }}\n"),
+                    _ => format!("  fun m{i}(): Int {{ return {expr} }}\n"),
+                }
+            })
+            .collect();
+        match lang {
+            "ts" => format!("class {name} {{\n  x = 0; y = 0; z = 0;\n{methods}}}\n"),
+            "js" => format!("class {name} {{\n  x = 0; y = 0; z = 0;\n{methods}}}\n"),
+            "java" => format!("public class {name} {{\n  int x; int y; int z;\n{methods}}}\n"),
+            _ => format!("class {name} {{\n  var x = 0\n  var y = 0\n  var z = 0\n{methods}}}\n"),
+        }
+    }
+
+    const XY: [&[&str]; 4] = [&["x", "y"], &["x"], &["y"], &["x", "y"]];
+
+    fn pair(lang: &str, a: &[&[&str]], b: &[&[&str]]) -> Vec<ArchFinding> {
+        let src = format!("{}{}", class(lang, "A", a), class(lang, "B", b));
+        let pkg = match lang {
+            "java" => format!("package p;\n{src}"),
+            "kt" => format!("package p\n{src}"),
+            _ => src,
+        };
+        run(&[(&format!("a.{lang}"), &pkg)])
+    }
+
+    #[test]
+    fn extract_superclass_should_Fire_When_SameFilePeersShareFieldsInEachFieldLanguage() {
+        for lang in ["java", "kt"] {
+            let found = pair(lang, &XY, &XY);
+            assert_eq!(found.len(), 1, "{lang}: {found:?}");
+            assert!(
+                found[0].message.contains("share 100%") && found[0].message.contains("x, y"),
+                "{lang}: {found:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn extract_superclass_should_StaySilent_When_TsJsPeersShareEveryField() {
+        // The model prunes TS/JS class methods, so even a full overlap cannot reach the engine.
+        for lang in ["ts", "js"] {
+            let found = pair(lang, &XY, &XY);
+            assert!(found.is_empty(), "{lang}: {found:?}");
+        }
+    }
+
+    #[test]
+    fn extract_superclass_should_StaySilent_When_FieldsDisjointOrTooFewMethods() {
+        for lang in ["ts", "js", "java", "kt"] {
+            let zw: [&[&str]; 4] = [&["z"]; 4];
+            assert!(pair(lang, &XY, &zw).is_empty(), "{lang}: disjoint");
+            assert!(
+                pair(lang, &XY[..3], &XY[..3]).is_empty(),
+                "{lang}: 3 methods"
+            );
+        }
+    }
+
+    #[test]
+    fn extract_superclass_should_StaySilentByDefault_When_OnlyAFieldLanguageExists() {
+        use crate::config::{Check, default_checks};
+        let default = default_checks()
+            .into_iter()
+            .find(|c| c.name == "extract-superclass")
+            .expect("default entry");
+        let passed = |check: &Check, file: &str, src: &str| {
+            let repo =
+                crate::test_support::TempRepo::new("extract-superclass-scope", &[(file, src)]);
+            crate::check::run_architecture_check(
+                check,
+                repo.root(),
+                repo.files(),
+                &ArchitectureConfig::default(),
+            )
+            .unwrap()
+            .passed
+        };
+        for lang in ["java", "kt"] {
+            let src = format!(
+                "package p\n{}{}",
+                class(lang, "A", &XY),
+                class(lang, "B", &XY)
+            );
+            let src = if lang == "java" {
+                src.replacen("package p", "package p;", 1)
+            } else {
+                src
+            };
+            let file = format!("a.{lang}");
+            assert!(passed(&default, &file, &src), "{lang} fired by default");
+            let unscoped = Check {
+                scope: vec![],
+                ..default.clone()
+            };
+            assert!(
+                !passed(&unscoped, &file, &src),
+                "{lang} must fire once unscoped"
+            );
+        }
+    }
+
+    #[test]
+    fn extract_superclass_should_StaySilent_When_PeersAlreadyRelated() {
+        let src = format!(
+            "{}{}",
+            class("ts", "A", &XY),
+            class("ts", "B", &XY).replace("class B", "class B extends A")
+        );
+        assert!(run(&[("a.ts", &src)]).is_empty());
+    }
+
+    #[test]
+    fn has_field_data_should_ExcludePythonAndRust_When_PathTested() {
+        for (p, want) in [
+            ("a.go", true),
+            ("a.ts", true),
+            ("a.tsx", true),
+            ("a.js", true),
+            ("a.java", true),
+            ("a.kt", true),
+            ("a.py", false),
+            ("a.rs", false),
+            ("a.sh", false),
+            ("Makefile", false),
+        ] {
+            assert_eq!(has_field_data(std::path::Path::new(p)), want, "{p}");
+        }
     }
 }
 

@@ -1164,12 +1164,13 @@ pub(crate) fn hierarchy_checks() -> Vec<Check> {
 }
 
 /// TS/JS and Java/Kotlin field data (T3.2b, T3.2d) makes the field consumers fire on a
-/// language nobody has measured them on; a corpus task lifts this exclusion.
+/// language nobody has measured them on; a corpus task lifts this exclusion. `extract-superclass`
+/// (T3.6c) reads the same data.
 fn hierarchy_scope(name: &str) -> Vec<String> {
     let mut scope = vec!["!**/*.py".to_string()];
     use crate::checker::Language;
     let excluded: &[Language] = match name {
-        "pull-up-field" | "push-down-field" => &[
+        "pull-up-field" | "push-down-field" | "extract-superclass" => &[
             Language::TypeScript,
             Language::Tsx,
             Language::JavaScript,
