@@ -63,9 +63,11 @@ How to read it:
   `remove-middle-man-kotlin` on the `testdata/language-parity-model/*/kt` fixtures.
 - The hierarchy rows (`extract-superclass`, `pull-up-*`, `push-down-*`,
   `remove-subclass`, `collapse-hierarchy`) fire on Python and Java here only
-  because the gate config has no scope. `kibitzer check enable` answers "not built
-  yet (see #298)" for those arms, and `docs/language-parity.md` records their
-  default scope as excluding the language. The numbers show what a corpus run
+  because the gate config has no scope. For most of them `kibitzer check enable
+  --lang <language>` answers "not built yet (see #298)" (`pull-up-method`,
+  `pull-up-constructor-body` and `remove-subclass` instead report "already enabled
+  by default" for TypeScript, JavaScript, Java and Kotlin), and
+  `docs/language-parity.md` records the default scope as excluding the language. The numbers show what a corpus run
   would face; they are not a shipped surface.
 - Python field data missed the T3.2a recall bar, so `feature-envy` and
   `god-class` are zero on django by design (`docs/language-parity.md`, rows 27 and
