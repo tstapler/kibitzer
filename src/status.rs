@@ -65,11 +65,72 @@ fn format_age(secs_ago: u64) -> String {
     }
 }
 
+/// The resident architecture model: MCP query counter, disabled repos and, when the daemon
+/// runs, its slots.
+fn print_arch_status(now: u64) {
+    let records = crate::arch_telemetry::read_queries(&crate::arch_telemetry::query_log_path());
+    println!("{}", crate::arch_telemetry::render_queries(&records));
+    for (repo, marker) in crate::arch_telemetry::Markers::default().all() {
+        println!(
+            "  disabled: {}: {} ({}), {}; clears on a kibitzer upgrade or kibitzer status --reset",
+            display_path(&repo),
+            marker.cause.describe(),
+            format_age(now.saturating_sub(marker.timestamp_unix)),
+            escape_path(&marker.detail)
+        );
+    }
+    if records.is_empty() {
+        return;
+    }
+    let Some(report) = crate::daemon::resident_report() else {
+        println!("  resident slots: daemon not running (starts on the next query)");
+        return;
+    };
+    println!(
+        "  oracle: {} comparisons, {} divergences (since the daemon started)",
+        report.oracle_runs, report.oracle_divergences
+    );
+    for slot in report.slots {
+        println!(
+            "  {}: {}, about {} MB{}{}",
+            display_path(&slot.repo),
+            slot.state,
+            slot.approx_mb,
+            slot.first_answer_ms
+                .map_or_else(String::new, |ms| format!(", time to first answer {ms} ms")),
+            slot.last_sweep
+                .map_or_else(String::new, |(ms, walked)| format!(
+                    ", last sweep {ms} ms ({})",
+                    if walked { "walk" } else { "stat only" }
+                ))
+        );
+    }
+}
+
+/// `kibitzer status --reset`: re-arms repos the resident model disabled.
+pub fn reset_resident_disables() -> Result<ExitCode> {
+    crate::arch_telemetry::Markers::default().clear()?;
+    println!("architecture model: disable markers cleared");
+    Ok(ExitCode::SUCCESS)
+}
+
 /// Reads `hook-log.jsonl` and prints a summary: total firings, time range, blocked
 /// count, per-check pass/fail/blocked counts, and per-repo firing counts. Malformed
 /// lines (e.g. from an older log format) are counted and skipped rather than failing
 /// the whole report, matching `hook_log::record`'s best-effort philosophy.
 pub fn run_status() -> Result<ExitCode> {
+    let code = print_hook_status()?;
+    println!();
+    print_arch_status(
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0),
+    );
+    Ok(code)
+}
+
+fn print_hook_status() -> Result<ExitCode> {
     let path = log_path();
     let raw = match std::fs::read_to_string(&path) {
         Ok(raw) => raw,

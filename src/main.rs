@@ -7,9 +7,17 @@ mod api_compat;
 mod arch_assemble;
 mod arch_diagram;
 mod arch_export;
+mod arch_fence;
 mod arch_model;
 #[cfg(test)]
 mod arch_model_oracle;
+mod arch_patch;
+mod arch_query;
+mod arch_resident;
+#[cfg(test)]
+mod arch_resident_oracle;
+mod arch_state;
+mod arch_telemetry;
 mod architecture_checks;
 mod backtest;
 mod cache;
@@ -224,7 +232,11 @@ enum Command {
     },
     /// Summarize the PostToolUse hook log: firing counts, per-check pass/fail/blocked
     /// stats, and per-repo activity.
-    Status,
+    Status {
+        /// Re-enable repos whose resident architecture model was disabled.
+        #[arg(long)]
+        reset: bool,
+    },
     /// Install kibitzer's PostToolUse hook into a Claude Code settings.json, merging
     /// with whatever hooks are already configured there, and add a short steering block
     /// to the agent instruction file (CLAUDE.md / AGENTS.md / GEMINI.md).
@@ -1103,7 +1115,8 @@ fn main() -> Result<ExitCode> {
             }
             Ok(ExitCode::from(code))
         }
-        Command::Status => status::run_status(),
+        Command::Status { reset: false } => status::run_status(),
+        Command::Status { reset: true } => status::reset_resident_disables(),
         Command::Install {
             global,
             dry_run,
