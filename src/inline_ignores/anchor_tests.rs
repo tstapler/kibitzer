@@ -18,6 +18,9 @@ type Source = fn() -> String;
 /// (check name, fixture path, source) where the real checker fires.
 const ANCHOR_FIXTURES: &[(&str, &str, Source)] = &[
     ("markdown-link-integrity", "n.md", md_undefined_link),
+    ("test-no-assertion-go", "x_test.go", || {
+        "package main\n\nimport \"testing\"\n\nfunc TestA(t *testing.T) {}\n".into()
+    }),
     ("primitive-obsession", "x.go", go_primitive_obsession),
     ("file-complexity", "x.go", go_three_complex_functions),
     ("duplicate-code", "x.go", go_triplicated_block),

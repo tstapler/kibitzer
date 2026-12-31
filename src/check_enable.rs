@@ -583,7 +583,7 @@ fn plan_opt_in(action: Action, opt: &OptIn, column: Option<Column>, text: Option
             false
         }
         (Action::Enable, _) => {
-            remove_name(&mut map, "disabled", name);
+            let was_disabled = remove_name(&mut map, "disabled", name);
             let Some(arr) = map
                 .entry("checks")
                 .or_insert_with(|| json!([]))
@@ -594,6 +594,11 @@ fn plan_opt_in(action: Action, opt: &OptIn, column: Option<Column>, text: Option
             let columns = narrow.map(|c| [c]);
             arr.push(opt.entry(columns.as_ref().map(|c| c.as_slice())));
             lines.push(format!("{name}: enabled (added to \"checks\")"));
+            if was_disabled && crate::config::NARROWED_DEFAULTS.contains(&name) {
+                lines.push(format!(
+                    "{name}: this adds the full check; to get back only the default, delete the \"checks\" entry and leave the name out of \"disabled\""
+                ));
+            }
             true
         }
         (Action::Disable, Some(c)) if has_check(&map, name) => {
@@ -625,6 +630,28 @@ fn plan_opt_in(action: Action, opt: &OptIn, column: Option<Column>, text: Option
                     false
                 }
             }
+        }
+        (Action::Disable, _) if crate::config::NARROWED_DEFAULTS.contains(&name) => {
+            // A default still runs under this name, so removing the entry is not enough.
+            let removed = remove_check(&mut map, name);
+            let Some(arr) = map
+                .entry("disabled")
+                .or_insert_with(|| json!([]))
+                .as_array_mut()
+            else {
+                return Outcome::fail(EXIT_UNREADABLE, "\"disabled\" is not an array".to_string());
+            };
+            let listed = arr.iter().any(|d| d == name);
+            if !listed {
+                arr.push(Value::String(name.to_string()));
+            }
+            let changed = removed || !listed;
+            lines.push(if changed {
+                format!("{name}: disabled (added to \"disabled\")")
+            } else {
+                format!("{name}: already disabled")
+            });
+            changed
         }
         (Action::Disable, _) => {
             let removed = remove_check(&mut map, name);

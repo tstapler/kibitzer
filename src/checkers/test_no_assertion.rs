@@ -1,6 +1,6 @@
 //! `test-no-assertion`: flags a test function whose body and same-file helpers contain no
-//! assertion call (Story 1.1.2). Advisory and registry-only: reachable by name, never chained
-//! into `config::default_checks()` (ADR-004).
+//! assertion call (Story 1.1.2). Advisory. Only the Go `empty-stub` subset runs by default
+//! (`empty_stub_only`); everything else is opt-in (ADR-004).
 //!
 //! One [`CheckerFactory`](crate::checker::CheckerFactory) returns one instance per supported
 //! language (`test-no-assertion-go`, `-typescript`, `-javascript`, `-python`, `-java`, `-kotlin`,
@@ -13,7 +13,8 @@
 //! Options: `assertion_helpers` (extra assertion callee names, trailing `*` is a prefix),
 //! `precision_first` (an unresolved call whose name looks assertion-ish counts as asserting),
 //! `assertion_ish` (extra words for that look), `strict_only` (Go: report only the findings tagged
-//! `empty-stub` or `discarded-result`). Any other key is a load-time error.
+//! `empty-stub` or `discarded-result`), `empty_stub_only` (Go: only `empty-stub`; what the default
+//! entry sets). Any other key is a load-time error.
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -92,7 +93,14 @@ const OPT_HELPERS: &str = "assertion_helpers";
 const OPT_PRECISION: &str = "precision_first";
 const OPT_ISH: &str = "assertion_ish";
 const OPT_STRICT: &str = "strict_only";
-const VALID_OPTIONS: &[&str] = &[OPT_HELPERS, OPT_ISH, OPT_PRECISION, OPT_STRICT];
+pub(crate) const OPT_EMPTY_STUB: &str = "empty_stub_only";
+const VALID_OPTIONS: &[&str] = &[
+    OPT_HELPERS,
+    OPT_ISH,
+    OPT_PRECISION,
+    OPT_STRICT,
+    OPT_EMPTY_STUB,
+];
 
 /// Directory components whose files are never runnable tests of the project: Go tooling ignores
 /// `testdata`, and `vendor` / `node_modules` / `third_party` hold someone else's code. Deliberately
@@ -206,6 +214,7 @@ pub struct TestNoAssertionChecker {
     precision_first: bool,
     assertion_ish: Vec<String>,
     strict_only: bool,
+    empty_stub_only: bool,
 }
 
 impl TestNoAssertionChecker {
@@ -219,6 +228,7 @@ impl TestNoAssertionChecker {
                 .map(|w| w.to_string())
                 .collect(),
             strict_only: false,
+            empty_stub_only: false,
         }
     }
 
@@ -269,13 +279,18 @@ impl TestNoAssertionChecker {
                         .as_bool()
                         .with_context(|| format!("{name}: option `{key}` must be true or false"))?;
                 }
-                OPT_STRICT => {
+                OPT_STRICT | OPT_EMPTY_STUB => {
                     if self.lang != Language::Go {
                         bail!("{name}: option `{key}` is supported for Go only");
                     }
-                    next.strict_only = value
+                    let on = value
                         .as_bool()
                         .with_context(|| format!("{name}: option `{key}` must be true or false"))?;
+                    if key == OPT_STRICT {
+                        next.strict_only = on;
+                    } else {
+                        next.empty_stub_only = on;
+                    }
                 }
                 other => bail!(
                     "{name}: unknown option `{other}`; valid keys: {}",
@@ -828,7 +843,9 @@ impl Checker for TestNoAssertionChecker {
                 continue;
             }
             let tag = (self.lang == Language::Go
-                && (self.strict_only || crate::test_code::oracle_tag::enabled()))
+                && (self.strict_only
+                    || self.empty_stub_only
+                    || crate::test_code::oracle_tag::enabled()))
             .then(|| {
                 crate::test_code::oracle_tag::tag_go(
                     test,
@@ -838,6 +855,11 @@ impl Checker for TestNoAssertionChecker {
             })
             .flatten();
             if self.strict_only && !tag.is_some_and(|t| t.is_likely_defect()) {
+                continue;
+            }
+            if self.empty_stub_only
+                && tag != Some(crate::test_code::oracle_tag::OracleTag::EmptyStub)
+            {
                 continue;
             }
             let mut message = self.message(test);

@@ -1,0 +1,149 @@
+{"id": "B001", "label": "TRUE", "reason": "Body is only 'TODO: add it', an unfinished test."}
+{"id": "B002", "label": "FALSE", "reason": "Author commented out the check and says it always fails without Docker, so it is deliberately not tested here."}
+{"id": "B003", "label": "TRUE", "reason": "Body is fully commented out under a TODO saying it cannot yet be unit tested elsewhere, so it is deferred work."}
+{"id": "B004", "label": "FALSE", "reason": "The helper calls t.Skip with a TODO, so the test is visibly and deliberately skipped."}
+{"id": "B005", "label": "TRUE", "reason": "All assertions are commented out with no explanation."}
+{"id": "B006", "label": "TRUE", "reason": "Empty body with no stated purpose."}
+{"id": "B007", "label": "TRUE", "reason": "Only a TODO saying the author does not know how to test this, so it is unfinished."}
+{"id": "B008", "label": "TRUE", "reason": "Empty integration test with no stated purpose."}
+{"id": "B009", "label": "TRUE", "reason": "Empty body with a TODO to enable and run the test."}
+{"id": "B010", "label": "TRUE", "reason": "All code is commented out with no reason given."}
+{"id": "B011", "label": "FALSE", "reason": "Deliberate fixture in a stubpkg-tagged test-data package that exists to produce a passing result."}
+{"id": "B012", "label": "TRUE", "reason": "The only call is commented out with no explanation."}
+{"id": "B013", "label": "TRUE", "reason": "Empty body with a TODO to enable it."}
+{"id": "B014", "label": "TRUE", "reason": "Empty body with no stated purpose."}
+{"id": "B015", "label": "TRUE", "reason": "Empty body with no stated purpose."}
+{"id": "B016", "label": "TRUE", "reason": "Only commented-out scratch code and no stated reason for having no check."}
+{"id": "B017", "label": "FALSE", "reason": "Intentionally passing fixture in a stubpkg-tagged test-data package."}
+{"id": "B018", "label": "TRUE", "reason": "Body commented out under a TODO, so the test is deferred work."}
+{"id": "B019", "label": "TRUE", "reason": "Body commented out under a TODO, so the test is deferred work."}
+{"id": "B020", "label": "UNSURE", "reason": "Empty one-line stub whose 'RequiresEE' name hints at a deliberate Enterprise placeholder, but nothing states it."}
+{"id": "B021", "label": "TRUE", "reason": "Empty body with no stated purpose."}
+{"id": "B022", "label": "TRUE", "reason": "The only call is commented out with no explanation."}
+{"id": "B023", "label": "TRUE", "reason": "Body commented out under a TODO, so the test is deferred work."}
+{"id": "B024", "label": "UNSURE", "reason": "Empty stub grouped with the 'RequiresEE' placeholders, and the linked source does not say whether it is intentional."}
+{"id": "B025", "label": "TRUE", "reason": "Empty body with no stated purpose."}
+{"id": "B026", "label": "FALSE", "reason": "The helper calls t.Skip with a TODO, so the test is visibly and deliberately skipped."}
+{"id": "B027", "label": "TRUE", "reason": "Only a TODO describing a future testing plan, so the test is unfinished."}
+{"id": "B028", "label": "TRUE", "reason": "Empty body with a TODO to enable and run the test."}
+{"id": "B029", "label": "TRUE", "reason": "All code is commented out with no reason given."}
+{"id": "B030", "label": "TRUE", "reason": "Only TODO notes listing checks still to be written."}
+{"id": "B031", "label": "TRUE", "reason": "Only TODOs to implement the testing."}
+{"id": "B032", "label": "TRUE", "reason": "Empty body with no stated purpose."}
+{"id": "B033", "label": "FALSE", "reason": "Intentionally passing fixture in a package documented as generating testdata."}
+{"id": "B034", "label": "TRUE", "reason": "Body commented out under a TODO, so the test is deferred work."}
+{"id": "B035", "label": "TRUE", "reason": "Body commented out under a TODO, so the test is deferred work."}
+{"id": "B036", "label": "FALSE", "reason": "Comment states the behavior is covered by TestLoadAll."}
+{"id": "B037", "label": "UNSURE", "reason": "Empty one-line stub whose 'RequiresEE' name hints at a deliberate Enterprise placeholder, but nothing states it."}
+{"id": "B038", "label": "TRUE", "reason": "The whole table test is commented out with no reason given."}
+{"id": "B039", "label": "FALSE", "reason": "Named as a deliberate dummy to suppress the no-tests warning."}
+{"id": "B040", "label": "FALSE", "reason": "Deliberate workshop exercise telling the student to implement the body."}
+{"id": "B041", "label": "TRUE", "reason": "Empty body with no stated purpose."}
+{"id": "B042", "label": "TRUE", "reason": "Only a TODO to write the test."}
+{"id": "B043", "label": "FALSE", "reason": "The helper calls t.Skip with a TODO, so the test is visibly and deliberately skipped."}
+{"id": "B044", "label": "TRUE", "reason": "Body commented out under a TODO, so the test is deferred work."}
+{"id": "B045", "label": "TRUE", "reason": "Empty body with no stated purpose."}
+{"id": "B046", "label": "TRUE", "reason": "Only a TODO to implement the test."}
+{"id": "B047", "label": "TRUE", "reason": "All code is commented out with no reason given."}
+{"id": "B048", "label": "FALSE", "reason": "Header says this is a deliberate teaching skeleton to be filled in with the instructor."}
+{"id": "B049", "label": "TRUE", "reason": "Empty body with no stated purpose."}
+{"id": "B050", "label": "TRUE", "reason": "All code is commented out with no reason given."}
+{"id": "B051", "label": "TRUE", "reason": "Only a TODO."}
+{"id": "B052", "label": "TRUE", "reason": "All code including the assertions is commented out with no reason given."}
+{"id": "B053", "label": "TRUE", "reason": "The suite run is commented out with no reason given."}
+{"id": "B054", "label": "FALSE", "reason": "Comment states it is tested during TestAuthUpdRecord."}
+{"id": "B055", "label": "TRUE", "reason": "Only commented-out debugging prints and no stated reason."}
+{"id": "B056", "label": "TRUE", "reason": "Only 'TODO: add it'."}
+{"id": "B057", "label": "FALSE", "reason": "Comment states the behavior is covered by TestLoadAll."}
+{"id": "B058", "label": "TRUE", "reason": "Empty body with no stated purpose."}
+{"id": "B059", "label": "TRUE", "reason": "Body commented out under a TODO, so the test is deferred work."}
+{"id": "B060", "label": "TRUE", "reason": "Empty 'Smoke' test under the integration tag that exercises nothing and states no purpose."}
+{"id": "B061", "label": "FALSE", "reason": "The helper calls t.Skip with a TODO, so the test is visibly and deliberately skipped."}
+{"id": "B062", "label": "FALSE", "reason": "File comment says it is a dummy test used for testing 'plz query affectedtests'."}
+{"id": "B063", "label": "TRUE", "reason": "Body commented out under a TODO, so the test is deferred work."}
+{"id": "B064", "label": "TRUE", "reason": "Empty body with no stated purpose."}
+{"id": "B065", "label": "TRUE", "reason": "Empty body with no stated purpose."}
+{"id": "B066", "label": "TRUE", "reason": "The whole table test is commented out with no reason given."}
+{"id": "B067", "label": "TRUE", "reason": "Only a note that it is to be done after resource APIs exist."}
+{"id": "B068", "label": "FALSE", "reason": "Comment states the behavior is covered by TestLoadAll."}
+{"id": "B069", "label": "TRUE", "reason": "Only t.Parallel; the interface check lives in a separate test."}
+{"id": "B070", "label": "FALSE", "reason": "Comment states it is tested during TestUserDelete."}
+{"id": "B071", "label": "FALSE", "reason": "Intentionally passing fixture in a stubpkg-tagged test-data package."}
+{"id": "B072", "label": "TRUE", "reason": "Only logs that the tests are still to be implemented."}
+{"id": "B073", "label": "TRUE", "reason": "Empty body with no stated purpose."}
+{"id": "B074", "label": "TRUE", "reason": "The suite run is commented out with no reason given."}
+{"id": "B075", "label": "TRUE", "reason": "Empty body with no stated purpose."}
+{"id": "B076", "label": "UNSURE", "reason": "Empty one-line stub whose 'RequiresEE' name hints at a deliberate Enterprise placeholder, but nothing states it."}
+{"id": "B077", "label": "TRUE", "reason": "Only a TODO listing error cases still to be covered."}
+{"id": "B078", "label": "TRUE", "reason": "Empty body with no stated purpose."}
+{"id": "B079", "label": "TRUE", "reason": "Only a TODO."}
+{"id": "B080", "label": "TRUE", "reason": "Assertions are commented out with no reason given."}
+{"id": "B081", "label": "TRUE", "reason": "Empty integration test with no stated purpose."}
+{"id": "B082", "label": "TRUE", "reason": "Empty body with no stated purpose."}
+{"id": "B083", "label": "FALSE", "reason": "Comment states it is tested during TestUserDelete."}
+{"id": "B084", "label": "TRUE", "reason": "All code is commented out with no reason given."}
+{"id": "B085", "label": "TRUE", "reason": "Only a TODO."}
+{"id": "B086", "label": "TRUE", "reason": "Body commented out under a TODO, so the test is deferred work."}
+{"id": "B087", "label": "TRUE", "reason": "All code is commented out with no reason given."}
+{"id": "B088", "label": "TRUE", "reason": "Body commented out under a TODO, so the test is deferred work."}
+{"id": "B089", "label": "FALSE", "reason": "Author commented out the checks and says they always fail without Docker, so it is deliberately not tested here."}
+{"id": "B090", "label": "TRUE", "reason": "Empty body with no stated purpose."}
+{"id": "B091", "label": "TRUE", "reason": "All code is commented out with no reason given."}
+{"id": "B092", "label": "TRUE", "reason": "Only a TODO."}
+{"id": "B093", "label": "TRUE", "reason": "Only a TODO."}
+{"id": "B094", "label": "TRUE", "reason": "Body commented out under a TODO, so the test is deferred work."}
+{"id": "B095", "label": "TRUE", "reason": "Empty body with no stated purpose."}
+{"id": "B096", "label": "TRUE", "reason": "The suite run is commented out with no reason given."}
+{"id": "B097", "label": "TRUE", "reason": "The whole table test is commented out with no reason given."}
+{"id": "B098", "label": "TRUE", "reason": "All code is commented out with no reason given."}
+{"id": "B099", "label": "TRUE", "reason": "All assertions are commented out with no reason given."}
+{"id": "B100", "label": "FALSE", "reason": "Comment says the empty test deliberately runs the init() of enabled plugins."}
+{"id": "B101", "label": "TRUE", "reason": "Empty body marked TODO."}
+{"id": "B102", "label": "TRUE", "reason": "The example code is entirely commented out with no reason given."}
+{"id": "B103", "label": "TRUE", "reason": "Only a TODO to add tests once the metrics exist."}
+{"id": "B104", "label": "TRUE", "reason": "The whole body is commented out with no reason given."}
+{"id": "B105", "label": "TRUE", "reason": "Only a TODO to write the test."}
+{"id": "B106", "label": "TRUE", "reason": "The whole body is commented out with no reason given."}
+{"id": "B107", "label": "TRUE", "reason": "Body commented out under a TODO, so the test is deferred work."}
+{"id": "B108", "label": "TRUE", "reason": "Body commented out under a TODO, so the test is deferred work."}
+{"id": "B109", "label": "FALSE", "reason": "Comment says to ignore this test because the approach is abandoned for now."}
+{"id": "B110", "label": "TRUE", "reason": "Only a TODO to build the method and test it."}
+{"id": "B111", "label": "TRUE", "reason": "Body commented out under a TODO, so the test is deferred work."}
+{"id": "B112", "label": "TRUE", "reason": "Only a TODO."}
+{"id": "B113", "label": "TRUE", "reason": "Only a TODO."}
+{"id": "B114", "label": "FALSE", "reason": "Comment states it is tested during TestAuthUpdRecord."}
+{"id": "B115", "label": "TRUE", "reason": "Empty body with no stated purpose."}
+{"id": "B116", "label": "TRUE", "reason": "Empty body with no stated purpose."}
+{"id": "B117", "label": "TRUE", "reason": "All code is commented out with no reason given."}
+{"id": "B118", "label": "TRUE", "reason": "Empty body with a TODO to enable and run the test."}
+{"id": "B119", "label": "TRUE", "reason": "Empty body with no stated purpose."}
+{"id": "B120", "label": "FALSE", "reason": "Deliberate workshop exercise telling the student to implement the body."}
+{"id": "B121", "label": "TRUE", "reason": "Documented behavior has only a TODO as its body."}
+{"id": "B122", "label": "TRUE", "reason": "Body commented out under a TODO, so the test is deferred work."}
+{"id": "B123", "label": "TRUE", "reason": "All code is commented out with no reason given."}
+{"id": "B124", "label": "TRUE", "reason": "Commented out with a note to write better tests later."}
+{"id": "B125", "label": "TRUE", "reason": "Only a TODO."}
+{"id": "B126", "label": "FALSE", "reason": "Comment says the function exists only to shape godoc example output."}
+{"id": "B127", "label": "UNSURE", "reason": "Empty one-line stub whose 'RequiresEE' name hints at a deliberate Enterprise placeholder, but nothing states it."}
+{"id": "B128", "label": "TRUE", "reason": "Only a FIXME."}
+{"id": "B129", "label": "TRUE", "reason": "Empty body with a placeholder name."}
+{"id": "B130", "label": "TRUE", "reason": "All code is commented out with no reason given."}
+{"id": "B131", "label": "TRUE", "reason": "Only a TODO."}
+{"id": "B132", "label": "TRUE", "reason": "Empty placeholder test beside benchmarks, with no stated purpose."}
+{"id": "B133", "label": "TRUE", "reason": "Only a TODO."}
+{"id": "B134", "label": "TRUE", "reason": "Only 'TODO: add it'."}
+{"id": "B135", "label": "FALSE", "reason": "Comment says the conformance tests were deliberately disabled because there is no Azure account."}
+{"id": "B136", "label": "TRUE", "reason": "Only a FIXME."}
+{"id": "B137", "label": "TRUE", "reason": "Placeholder that says to replace it with a real test."}
+{"id": "B138", "label": "TRUE", "reason": "Only 'TODO: add it'."}
+{"id": "B139", "label": "TRUE", "reason": "The whole body is commented out with no reason given."}
+{"id": "B140", "label": "FALSE", "reason": "Comment says to ignore this test because the approach is abandoned for now."}
+{"id": "B141", "label": "TRUE", "reason": "Empty body with a TODO to enable and run the test."}
+{"id": "B142", "label": "TRUE", "reason": "Only a TODO listing checks still to be written."}
+{"id": "B143", "label": "TRUE", "reason": "Empty body with a TODO to enable and run the test."}
+{"id": "B144", "label": "FALSE", "reason": "Comment states it is tested during TestUserDelete."}
+{"id": "B145", "label": "TRUE", "reason": "Empty body with no stated purpose."}
+{"id": "B146", "label": "TRUE", "reason": "Empty body with no stated purpose."}
+{"id": "B147", "label": "TRUE", "reason": "Only a TODO."}
+{"id": "B148", "label": "TRUE", "reason": "Empty body with no stated purpose."}
+{"id": "B149", "label": "TRUE", "reason": "The suite run is commented out with no reason given."}

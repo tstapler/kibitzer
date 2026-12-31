@@ -1,0 +1,33 @@
+package hb
+
+import "testing"
+
+func TestPosEmpty(t *testing.T) {}
+
+func TestPosTodo(t *testing.T) {
+	// TODO: write this
+}
+
+func TestPosParallelOnly(t *testing.T) {
+	t.Parallel()
+}
+
+// placeholder for later, FIXME
+func TestPosFixmeWins(t *testing.T) {}
+
+// TestNegDummy is a dummy test so the package has one.
+func TestNegDummy(t *testing.T) {}
+
+func TestNegOnPurpose(t *testing.T) {
+	// does nothing on purpose
+}
+
+func TestNegAsserts(t *testing.T) {
+	if Add(1, 1) != 2 {
+		t.Fatal("bad")
+	}
+}
+
+func TestNegSkipped(t *testing.T) {
+	t.Skip("needs network")
+}

@@ -1069,7 +1069,26 @@ fn assemble_default_checks(rust: Vec<Check>) -> Vec<Check> {
         .chain(claude_kb_checks())
         .chain(rust)
         .chain(api_compat_checks())
+        .chain(empty_stub_checks())
         .collect()
+}
+
+/// Defaults that run only part of a checker: the rest stays opt-in under the same name, so
+/// `check enable` still writes a full entry that replaces this one.
+pub(crate) const NARROWED_DEFAULTS: &[&str] = &["test-no-assertion-go"];
+
+/// The one part of the test-quality checks that passed the promotion rule
+/// (`docs/test-effectiveness.md`): Go tests with an empty or TODO-only body.
+fn empty_stub_checks() -> Vec<Check> {
+    let option = crate::checkers::test_no_assertion::OPT_EMPTY_STUB;
+    vec![Check {
+        options: Some(serde_json::json!({ option: true })),
+        ..native_check(
+            "test-no-assertion-go",
+            Severity::Advisory,
+            &["**/*_test.go"],
+        )
+    }]
 }
 
 /// Authoring checks for Claude Code's own `.claude/{skills,agents,commands}` trees
@@ -1125,7 +1144,8 @@ fn prose_checks() -> Vec<Check> {
 /// Static test-quality checks, one `Check` per language instance. Registered (via
 /// `inventory::submit!`) and reachable by name, but deliberately NOT chained into
 /// [`default_checks`]: no language passed the owner's per-language promotion rule
-/// (`docs/test-no-assertion-promotion.md`). `test-tautology-<lang>` and `test-mock-only-<lang>`
+/// (`docs/test-no-assertion-promotion.md`). The Go `empty-stub` subset is the exception, see
+/// [`empty_stub_checks`]. `test-tautology-<lang>` and `test-mock-only-<lang>`
 /// join here when those checkers land.
 // Nothing chains this by design; tests and `kibitzer check enable` are its callers.
 #[allow(dead_code)]
@@ -1471,11 +1491,19 @@ fn comment_quality_checks() -> Vec<Check> {
 
 /// Overlays `local`'s `checks`/`disabled` onto `defaults`: a default named in
 /// `local.disabled` is dropped; a `local.checks` entry whose `name` matches a surviving
-/// default replaces it in place, and any other `local.checks` entry is appended.
+/// default replaces it in place, and any other `local.checks` entry is appended. A narrowed
+/// default also gives way to any local entry running its checker, whatever that entry's name.
 fn merge_checks(defaults: Vec<Check>, local: &Config) -> Vec<Check> {
     let mut merged: Vec<Check> = defaults
         .into_iter()
         .filter(|c| !local.disabled.contains(&c.name))
+        .filter(|c| {
+            !NARROWED_DEFAULTS.contains(&c.name.as_str())
+                || !local
+                    .checks
+                    .iter()
+                    .any(|l| l.name != c.name && l.checker == c.checker)
+        })
         .collect();
     for check in &local.checks {
         match merged.iter_mut().find(|c| c.name == check.name) {
