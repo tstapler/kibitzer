@@ -178,6 +178,28 @@ fn feature_envy_fires_with_an_entry_and_not_without_foreign_data() {
 }
 
 #[test]
+fn feature_envy_ignores_getter_style_access_in_java() {
+    // Documented ceiling: only field reads are foreign data, and call edges count only for a
+    // type whose fields the walker also saw read in the same method.
+    let (_, _, envy, path) = LANGS.iter().find(|l| l.0 == "java").expect("java row");
+    let mut getters = envy.to_string();
+    for f in ["a", "b", "c", "d", "e", "f"] {
+        getters = getters.replace(&format!("d.{f} "), &format!("d.get{}() ", f.to_uppercase()));
+        getters = getters.replace(&format!("d.{f};"), &format!("d.get{}();", f.to_uppercase()));
+    }
+    assert_ne!(&getters, envy, "the rewrite must change the fixture");
+    let dir = repo(
+        "fe-getters-java",
+        &[
+            (path, &getters),
+            (".kibitzer/inspect.json", &config(&[ENVY_ENTRY])),
+        ],
+    );
+    let output = run(&dir);
+    assert!(lines(&output, "feature-envy").is_empty(), "{output}");
+}
+
+#[test]
 fn an_entry_scoped_to_another_language_keeps_the_rest_silent() {
     let scoped = |glob: &str| {
         format!(

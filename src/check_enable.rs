@@ -400,7 +400,7 @@ fn family_step(
         return Outcome::fail(
             EXIT_REFUSED,
             format!(
-                "{name}: no `check enable` path for the {} arm (the bare name resolves to feature-envy-rust); add to \"checks\": {{\"name\":\"feature-envy\",\"architecture_checker\":\"feature-envy\",\"scope\":{}}}",
+                "{name}: no `check enable` path for the {} arm (the bare name resolves to feature-envy-rust); add to \"checks\": {{\"name\":\"feature-envy\",\"architecture_checker\":\"feature-envy\",\"severity\":\"advisory\",\"scope\":{},\"triggers\":[\"batch\"]}}",
                 column.label(),
                 serde_json::to_string(&opt_in::column_globs(&[column])).unwrap_or_default()
             ),
@@ -1773,10 +1773,18 @@ mod tests {
         let msg = out.lines.join("\n");
         assert_eq!(out.code, EXIT_REFUSED, "{msg}");
         assert!(
-            msg.contains(r#""architecture_checker":"feature-envy","scope":["**/*.java"]"#)
+            msg.contains(r#""architecture_checker":"feature-envy","severity":"advisory","scope":["**/*.java"],"triggers":["batch"]"#)
                 && !msg.contains("without --lang"),
             "{msg}"
         );
+        let start = msg
+            .find("{\"name\":\"feature-envy\"")
+            .expect("entry in hint");
+        let entry = &msg[start..];
+        let cfg = format!("{{\"checks\":[{entry}]}}");
+        let parsed: crate::config::Config = serde_json::from_str(&cfg)
+            .unwrap_or_else(|e| panic!("hint is not a valid entry: {e}: {cfg}"));
+        assert_eq!(parsed.checks.len(), 1);
     }
 
     #[test]

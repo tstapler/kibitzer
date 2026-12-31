@@ -77,12 +77,15 @@ accesses come from the model's field data, foreign ones from typed parameters an
 ceilings in `docs/god-class-false-positives.md`), calls from the call edges. Test files are skipped,
 and so are TypeScript/JavaScript `constructor`s and Java constructors: copying a parameter into the
 new object is their job (mostly builder-copy constructors).
+Getter-style access (`d.getA()`) is a call, not a field read, so a Java or Kotlin method that reaches
+foreign data only through getters is not reported; calls count only for a type whose fields the
+walker also saw read in that method.
 A Kotlin `fun Foo()` inside `Foo` is a factory, not a constructor, and is judged. Overloads share an
 id and their edges, so they are reported as one method at the first overload. Reads on
 standard-library types are not foreign data (`docs/god-class-false-positives.md`).
 
 `check enable feature-envy` resolves to `feature-envy-rust`, so these arms are enabled with an
-explicit entry (`{"name":"feature-envy","architecture_checker":"feature-envy","scope":["**/*.ts"]}`).
+explicit entry (`{"name":"feature-envy","architecture_checker":"feature-envy","severity":"advisory","scope":["**/*.ts"],"triggers":["batch"]}`).
 An existing unscoped `feature-envy` entry (formerly the Go-only opt-in) now also reaches TypeScript,
 JavaScript, Java and Kotlin; add a `scope` to keep it to Go. Same-named nested classes (`Row`,
 `Impl`) are judged separately, keyed by file and declaration line, even two in one file.

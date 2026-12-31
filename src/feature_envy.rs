@@ -412,7 +412,9 @@ fn evaluate_method(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::arch_model::{AccessKind, CallEdge, FieldAccessEdge, PruningSummary, SymbolKind};
+    use crate::arch_model::{
+        AccessKind, CallEdge, FieldAccessEdge, PackageNode, PruningSummary, SymbolKind,
+    };
     use std::collections::BTreeMap;
     use std::path::{Path, PathBuf};
 
@@ -960,5 +962,24 @@ mod tests {
         );
         assert!(!is_constructor(&sym("a.go", "constructor"), "U"));
         assert!(!is_constructor(&sym("U.kt", "U"), "U"), "a Kotlin factory");
+        assert!(is_constructor(&sym("a.tsx", "constructor"), "U"));
+    }
+
+    #[test]
+    fn owner_line_should_PickTheDeclarationOnTheMethodsOwnLine_When_ClassIsOneLine() {
+        let file = Path::new("a.ts");
+        let mut decl = symbol("", "Row", file, 5);
+        decl.id = "pkg::Row".to_string();
+        decl.kind = SymbolKind::Type;
+        decl.parent = None;
+        let mut outer = decl.clone();
+        outer.line = 1;
+        let method = symbol("Row", "calc", file, 5);
+        let pkg = PackageNode {
+            path: "pkg".to_string(),
+            files: vec![],
+            symbols: vec![outer, decl, method.clone()],
+        };
+        assert_eq!(TypeDeclLines::new(&pkg).owner_line(&method), 5);
     }
 }
