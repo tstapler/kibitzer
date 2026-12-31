@@ -400,6 +400,27 @@ clones, one opted in. Times in ms, p50 / p95.
 The stapler-squad resident p95 of 590 ms (n=36) is over the 500 ms target. The script runs a
 batch query of about 10 s between resident queries, so each of them walks the tree again.
 
+**Repeated runs on stapler-squad** (MEASURED 2026-12-31 at `70423594`, stapler-squad
+`d320c038c`, 24 CPUs, five rounds of the two scripts above alternated; load is the 1-minute
+average at the start and end of each run, not sampled in between). Resident times in ms.
+
+| Run | MCP script: load | p50 / p95 (n=36) | after edit p95 (n=8) | Hook replay: load | query p50 / p95 / p99 (n=100) |
+|---|---|---|---|---|---|
+| 1 | 41 to 36 | 225 / 548 | 462 | 36 to 30 | 91 / 335 / 612 |
+| 2 | 30 to 15 | 204 / 454 | 295 | 15 to 15 | 86 / 243 / 312 |
+| 3 | 15 to 53 | 277 / 2702 | 2485 | 53 to 33 | 69 / 168 / 236 |
+| 4 | 33 to 29 | 215 / 692 | 588 | 29 to 23 | 71 / 138 / 236 |
+| 5 | 23 to 25 | 204 / 496 | 460 | 25 to 16 | 65 / 96 / 221 |
+
+**The 500 ms target is not reliably met under the MCP script**: p95 was over it in 3 of 5 runs
+(454 to 2702 ms, median 548), while p50 stayed at 204 to 277 ms. Run 3's load rose to 53
+(72 in one sample taken during it), so its 2702 ms is probably contention (INFERRED). The hook
+replay was under 500 ms at p95 in all five. No quiet-machine run exists, so these numbers do not
+say what p95 is on an idle machine. All 220 compared answers matched the batch path. In the MCP
+script's `kibitzer status` output only 63% to 83% of queries were resident, all fallbacks being
+`no_answer_yet` or `daemon_not_running` before the first resident answer (16 to 30 s); the
+script sends 65 to 122 queries a run, so this says little about the 90% target over 14 days.
+
 Each round appends to one source file; the ripgrep edits cannot change the answers checked for
 Rust (`get_impact` by file is unsupported there), so for Rust the history replay is the
 evidence that edits are applied.
