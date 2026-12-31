@@ -355,9 +355,15 @@ edit to `core.excludesFile`.
   MCP fallback, and the query counter in `kibitzer status`.
 - Known gaps: a file skipped for the Rust time cap stays skipped until it changes (the oracle
   can then report a divergence); two file names that differ only in non-UTF-8 bytes share one
-  entry; a TS, JS or Python import edge computed while its target was briefly missing stays
-  missing until another import changes; two spellings of one repo path get two slots; a repo's
-  own config sets the budget that bounds all slots.
+  entry; two spellings of one repo path get two slots; a repo's own config sets the budget that
+  bounds all slots.
+- Import targets are matched by their spelling as well as their canonical path (fixed
+  2026-12-31). Matching by canonical path alone consulted the disk each time the graph was
+  recomputed, so a TS, JS or Python edge was lost when its target was briefly renamed away while
+  an importer changed, and nothing recomputed it once the target returned unchanged. A target
+  reachable only through a symlink can still be lost that way.
+- A changed Java or Kotlin file that alters anything the type-aware resolver reads re-resolves
+  the calls of every Java and Kotlin file.
 - Not built: Epics 5 and 6.
 
 ### Adoption target (accepted by the owner 2026-12-30, unchanged)

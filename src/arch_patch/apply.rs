@@ -85,7 +85,7 @@ impl PatchIndex {
                     .flat_map(|f| f.keys().cloned()),
             );
         }
-        if is_jvm(&path) && jvm_structure_differs(old, new) {
+        if is_jvm(&path) && jvm_structure_differs(old, new, self.prune) {
             call_files.extend(self.jvm_keys.iter().cloned());
         }
         if python || python_types_changed {

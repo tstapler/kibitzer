@@ -639,13 +639,19 @@ fn string_fragment_text(string_node: Node, src: &[u8]) -> Option<String> {
     None
 }
 
-/// `path` without `.` and `..` components, for a file that cannot be canonicalized.
+/// `path` without `.` and resolvable `..` components. A `..` that leaves the path's start is
+/// kept, so it cannot collapse onto an unrelated file under a relative root.
 fn lexical(path: &Path) -> PathBuf {
     let mut out = PathBuf::new();
     for component in path.components() {
         match component {
             std::path::Component::CurDir => {}
-            std::path::Component::ParentDir => {
+            std::path::Component::ParentDir
+                if matches!(
+                    out.components().next_back(),
+                    Some(std::path::Component::Normal(_))
+                ) =>
+            {
                 out.pop();
             }
             other => out.push(other),
@@ -654,12 +660,21 @@ fn lexical(path: &Path) -> PathBuf {
     out
 }
 
-/// Looks `path` up by its canonical form, else by its spelling.
+/// The canonical form of a missing `path`, through its parent directory.
+fn via_parent(path: &Path) -> Option<PathBuf> {
+    let parent = path.parent()?.canonicalize().ok()?;
+    Some(parent.join(path.file_name()?))
+}
+
+/// Looks `path` up by its canonical form; one that is not on disk, by where its parent
+/// directory leads and then by its spelling.
 fn known_at<'a, V>(known: &'a std::collections::HashMap<PathBuf, V>, path: &Path) -> Option<&'a V> {
-    let canonical = path.canonicalize().ok();
-    canonical
-        .and_then(|c| known.get(&c))
-        .or_else(|| known.get(&lexical(path)))
+    match path.canonicalize() {
+        Ok(canonical) => known.get(&canonical),
+        Err(_) => via_parent(path)
+            .and_then(|p| known.get(&p))
+            .or_else(|| known.get(&lexical(path))),
+    }
 }
 
 /// Keys each value by its path's spelling and canonical form, so a path that is briefly
@@ -669,7 +684,7 @@ fn key_by_path<V: Clone>(
 ) -> std::collections::HashMap<PathBuf, V> {
     let mut known = std::collections::HashMap::new();
     for (path, value) in paths {
-        if let Ok(canonical) = path.canonicalize() {
+        if let Some(canonical) = path.canonicalize().ok().or_else(|| via_parent(&path)) {
             known.insert(canonical, value.clone());
         }
         known.insert(lexical(&path), value);
@@ -3550,5 +3565,20 @@ mod tests {
             "dot and blank imports must be skipped, not aliased"
         );
         assert_eq!(result.imports[0].path, "fmt");
+    }
+}
+
+#[cfg(test)]
+mod lexical_path_tests {
+    use super::lexical;
+    use std::path::{Path, PathBuf};
+
+    #[test]
+    fn lexical_should_keep_a_parent_step_that_leaves_the_path_start() {
+        assert_eq!(
+            lexical(Path::new("./src/../../b.ts")),
+            PathBuf::from("../b.ts")
+        );
+        assert_eq!(lexical(Path::new("./src/../b.ts")), PathBuf::from("b.ts"));
     }
 }

@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use super::*;
 use crate::arch_assemble::{path_ordered, read_files};
 use crate::arch_model::build_model_from_files;
-use crate::arch_state::{ApplyOutcome, FileChange, ModelState};
+use crate::arch_state::{ApplyOutcome, FileChange, ModelState, RebuildReason};
 use crate::test_dir::TestDir;
 
 struct Tree {
@@ -282,6 +282,47 @@ fn a_python_relative_import_edge_should_survive_its_target_being_briefly_missing
     ]);
     change_while_missing(&mut tree, "pkg/sub", "pkg/a.py", "from .sub import m\n");
     assert!(!tree.state.model(true).import_edges.is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn an_import_through_a_symlinked_directory_should_survive_its_target_being_briefly_missing() {
+    let mut tree = Tree::new(&[
+        ("a.ts", "export const x = 1;\n"),
+        ("real/b.ts", "export function b() {}\n"),
+    ]);
+    std::os::unix::fs::symlink("real", tree.root.join("link")).unwrap();
+    change_while_missing(
+        &mut tree,
+        "real/b.ts",
+        "a.ts",
+        "import { b } from './link/b';\nexport const x = b();\n",
+    );
+    assert!(!tree.state.model(true).import_edges.is_empty());
+}
+
+#[test]
+fn a_python_file_reread_without_its_init_should_ask_for_a_rebuild() {
+    let mut tree = Tree::new(&[("pkg/__init__.py", ""), ("pkg/a.py", "x = 1\n")]);
+    std::fs::remove_file(tree.root.join("pkg/__init__.py")).unwrap();
+    let outcome = tree.state.apply_file_change(
+        &tree.root.join("pkg/a.py"),
+        FileChange::Upserted("x = 2\n".to_string()),
+    );
+    assert_eq!(
+        outcome,
+        ApplyOutcome::RebuildRequired(RebuildReason::ManifestChanged)
+    );
+}
+
+#[test]
+fn a_java_visibility_change_should_re_resolve_calls_in_other_files() {
+    let util = "package p;\n\npublic class S {\n    public static void trim() {}\n}\n";
+    let main = "package p;\n\npublic class Main {\n    void run() { S.trim(); }\n}\n";
+    let mut tree = Tree::new(&[("p/S.java", util), ("p/Main.java", main)]);
+    let hidden = util.replace("public static", "private static");
+    tree.change("p/S.java", Some(&hidden));
+    tree.change("p/S.java", Some(util));
 }
 
 #[test]

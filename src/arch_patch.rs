@@ -226,7 +226,11 @@ fn is_jvm(path: &Path) -> bool {
 }
 
 /// Whether anything the Java/Kotlin resolver reads differs between the two versions of a file.
-fn jvm_structure_differs(old: Option<&FileFacts>, new: Option<&FileFacts>) -> bool {
+fn jvm_structure_differs(
+    old: Option<&FileFacts>,
+    new: Option<&FileFacts>,
+    prune: PruneConfig,
+) -> bool {
     fn model(f: Option<&FileFacts>) -> Option<&ModelFacts> {
         f.and_then(|f| f.model.as_ref().ok())
     }
@@ -236,6 +240,7 @@ fn jvm_structure_differs(old: Option<&FileFacts>, new: Option<&FileFacts>) -> bo
     };
     old.is_some() != new.is_some()
         || signatures(old, all) != signatures(new, all)
+        || signatures(old, prune) != signatures(new, prune)
         || old.and_then(|m| m.jvm.as_ref()) != new.and_then(|m| m.jvm.as_ref())
 }
 

@@ -13,6 +13,7 @@ use crate::arch_model::{ArchBuildTimings, ArchModel, PruneConfig};
 use crate::arch_patch::{FactsByKey, PatchIndex, PatchStats};
 use crate::file_facts::{ExtractCtx, FileFacts, ModelSkip, PackageSource, extract_file_facts};
 use crate::import_graph::ImportGraph;
+use crate::import_graph::ImportPart;
 
 /// One change to one file of the worktree.
 #[derive(Debug, Clone)]
@@ -102,6 +103,16 @@ impl ModelState {
             .contains_key(&path_order_key(&self.repo_root, path))
     }
 
+    /// How many directories, from `path`'s upward, hold an `__init__.py` this state tracks.
+    fn tracked_package_depth(&self, path: &Path) -> usize {
+        path.ancestors()
+            .skip(1)
+            .take_while(|dir| {
+                dir.starts_with(&self.repo_root) && self.contains(&dir.join("__init__.py"))
+            })
+            .count()
+    }
+
     fn insert(&mut self, ctx: &mut ExtractCtx<'_>, path: &Path, source: &str) -> ApplyOutcome {
         let facts = match extract_file_facts(ctx, path, source) {
             Ok(facts) => facts,
@@ -111,6 +122,14 @@ impl ModelState {
                 )));
             }
         };
+        // `__init__.py` was off disk while the package was derived; its return rebuilds
+        // nothing, so the short key would stick.
+        if let Some(ImportPart::Python { pkg, .. }) = &facts.import {
+            let depth = pkg.as_ref().map_or(0, |p| p.split('/').count());
+            if depth < self.tracked_package_depth(path) {
+                return ApplyOutcome::RebuildRequired(RebuildReason::ManifestChanged);
+            }
+        }
         let broken = matches!(facts.model, Err(ModelSkip::ParseError));
         self.replace(path, Some(Entry::Facts(Box::new(facts))));
         ApplyOutcome::Applied { broken }
