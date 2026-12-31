@@ -953,6 +953,9 @@ Rust status: Not applicable for Rust (reason: Applies to Go files only; Rust fil
 Rust name: (no Rust equivalent)
 Why: Applies to Go files only; Rust files use `syntax-rules-rust`.
 Default: nothing to enable for Rust
+Opt-in rules (off by default for Go; other languages are unchanged): consolidate-conditional, flag-argument, replace-magic-literal, long-function, long-parameter-list, decompose-conditional, deep-nesting, extract-variable
+Enable per repo: set {"options":{"enable_rules":["consolidate-conditional","flag-argument","replace-magic-literal","long-function","long-parameter-list","decompose-conditional","deep-nesting","extract-variable"]}} on this check in .kibitzer/inspect.json (the entry needs a `severity`).
+A `kibitzer:ignore <rule>` comment for a rule that is not enabled reports [unused-ignore]; see docs/syntax-rules.md.
 Suppress:
   one site: not available for whole-repo checks yet
   whole check: kibitzer check disable syntax-rules-go (turns it off for every language)
