@@ -1,5 +1,5 @@
 # One-off sampler for jvm-group-2026-12-31.sample.json (not backtest-triage.py sample). Usage: mk_sample.py <work-dir>
-# Expects <work-dir>/out/<slug>-<check>.txt (check output) and <work-dir>/corpus/<owner>-<repo> clones; kept as the record of the draw.
+# Expects <work-dir>/out/<slug>-<check>.txt (check output) and <work-dir>/corpus/<owner>-<repo> clones; kept as the record of the method (those inputs are not committed, so it is not re-runnable from the repo alone).
 import glob, os, re, json, random, subprocess
 import sys
 T = sys.argv[1]
