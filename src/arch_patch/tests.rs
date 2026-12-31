@@ -316,6 +316,18 @@ fn a_python_file_reread_without_its_init_should_ask_for_a_rebuild() {
 }
 
 #[test]
+fn a_python_root_package_should_not_ask_for_a_rebuild() {
+    let mut tree = Tree::new(&[
+        ("__init__.py", ""),
+        ("b.py", "x = 1\n"),
+        ("pkg/__init__.py", ""),
+        ("pkg/a.py", "x = 1\n"),
+    ]);
+    tree.change("pkg/a.py", Some("x = 2\n"));
+    tree.change("b.py", Some("x = 2\n"));
+}
+
+#[test]
 fn a_java_visibility_change_should_re_resolve_calls_in_other_files() {
     let util = "package p;\n\npublic class S {\n    public static void trim() {}\n}\n";
     let main = "package p;\n\npublic class Main {\n    void run() { S.trim(); }\n}\n";

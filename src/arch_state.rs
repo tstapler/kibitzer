@@ -104,11 +104,15 @@ impl ModelState {
     }
 
     /// How many directories, from `path`'s upward, hold an `__init__.py` this state tracks.
+    /// Matches `python_package_of`: the repo root counts only for a file directly in it.
     fn tracked_package_depth(&self, path: &Path) -> usize {
         path.ancestors()
             .skip(1)
-            .take_while(|dir| {
-                dir.starts_with(&self.repo_root) && self.contains(&dir.join("__init__.py"))
+            .enumerate()
+            .take_while(|(level, dir)| {
+                (*level == 0 || *dir != self.repo_root)
+                    && dir.starts_with(&self.repo_root)
+                    && self.contains(&dir.join("__init__.py"))
             })
             .count()
     }
