@@ -1142,7 +1142,8 @@ fn core_checks() -> Vec<Check> {
 
 /// Language-agnostic type-hierarchy architecture checks (docs/hierarchy-cleanup-checks.md).
 /// Python is excluded until its hierarchy checks have measured evidence (T3.6h): its class
-/// edges feed the model, but no default finding may be anchored in a `.py` file.
+/// edges feed the model, but no default finding may be anchored in a `.py` file. Java and
+/// Kotlin are excluded per check in `hierarchy_scope` until T3.6g's evidence.
 pub(crate) fn hierarchy_checks() -> Vec<Check> {
     [
         "remove-subclass",
@@ -1177,6 +1178,10 @@ fn hierarchy_scope(name: &str) -> Vec<String> {
         ],
         // Java and Kotlin call edges (T3.3d, T3.3e) make this fire on them unmeasured.
         "push-down-method" => &[Language::Java, Language::Kotlin],
+        // The extractor now emits `is_constant_return` for Java and Kotlin (T3.6g), and the
+        // check's old hard-coded JVM skip is this exclusion (85-100% FP on cassandra, with
+        // no `abstract` bit in the model to tell template-method overrides apart).
+        "remove-subclass" | "collapse-hierarchy" => &[Language::Java, Language::Kotlin],
         _ => &[],
     };
     for language in excluded {

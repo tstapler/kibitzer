@@ -1,0 +1,4 @@
+# T3.6d: three new opt-in isp-fat-interface checkers; isp-fat-interface, isp-fat-interface-rust and every other check unchanged
+isp-fat-interface-typescript  # new opt-in name
+isp-fat-interface-java  # new opt-in name
+isp-fat-interface-kotlin  # new opt-in name

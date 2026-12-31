@@ -87,12 +87,12 @@ const PULL_UP_METHOD: LangParity = model(&["pull-up-method"], HIERARCHY);
 
 const GO_FIELDS: &[Cap] = &[Cap::StructFieldTypes, Cap::FieldAccesses];
 const HIERARCHY: &[Cap] = &[Cap::TypeRelations];
-/// `is_constant_return` is only computed where the call graph is (Java and Kotlin never fire).
-const REMOVE_SUBCLASS: &[Cap] = &[Cap::TypeRelations, Cap::CallGraph];
+const REMOVE_SUBCLASS: &[Cap] = &[Cap::TypeRelations, Cap::ConstantReturns];
 const PUSH_DOWN: &[Cap] = &[Cap::TypeRelations, Cap::CallGraph, Cap::ExportedMethods];
-/// Skips Java and Kotlin subtypes explicitly; TS/JS methods are pruned before it runs.
+/// TS/JS methods are pruned before it runs; Java and Kotlin are excluded by scope, not skipped.
 const COLLAPSE: &[Cap] = &[Cap::TypeRelations, Cap::ExportedMethods];
 const MIDDLE_MAN: &[Cap] = &[Cap::CallGraph];
+const DELEGATION_LANG: &[Cap] = &[Cap::CallEdges];
 
 /// TypeScript cells whose registered names cover `.ts` but not `.tsx` (no `-tsx` name exists yet).
 pub static TSX_GAPS: &[&str] = &[
@@ -406,11 +406,11 @@ pub static LANGUAGE_PARITY: &[FamilyRow] = &[
         "isp-fat-interface",
         [
             model(&["isp-fat-interface"], &[Cap::Symbols]),
-            G,
+            model(&["isp-fat-interface-typescript"], &[Cap::Symbols]),
             na(NO_INTERFACES),
             gate("T4.1h"),
-            G,
-            G,
+            model(&["isp-fat-interface-java"], &[Cap::Symbols]),
+            model(&["isp-fat-interface-kotlin"], &[Cap::Symbols]),
         ],
     ),
     row(
@@ -419,9 +419,9 @@ pub static LANGUAGE_PARITY: &[FamilyRow] = &[
             model(&["remove-middle-man"], MIDDLE_MAN),
             model(&["remove-middle-man"], MIDDLE_MAN),
             model(&["remove-middle-man"], MIDDLE_MAN),
-            G,
-            G,
-            G,
+            model(&["remove-middle-man-python"], DELEGATION_LANG),
+            model(&["remove-middle-man-java"], DELEGATION_LANG),
+            model(&["remove-middle-man-kotlin"], DELEGATION_LANG),
         ],
     ),
     row(
@@ -430,9 +430,9 @@ pub static LANGUAGE_PARITY: &[FamilyRow] = &[
             model(&["single-call-site-delegation"], MIDDLE_MAN),
             model(&["single-call-site-delegation"], MIDDLE_MAN),
             model(&["single-call-site-delegation"], MIDDLE_MAN),
-            G,
-            G,
-            G,
+            model(&["single-call-site-delegation-python"], DELEGATION_LANG),
+            model(&["single-call-site-delegation-java"], DELEGATION_LANG),
+            model(&["single-call-site-delegation-kotlin"], DELEGATION_LANG),
         ],
     ),
     row(
@@ -516,9 +516,9 @@ pub static LANGUAGE_PARITY: &[FamilyRow] = &[
             model(&["unreferenced-private-symbol"], MIDDLE_MAN),
             model(&["unreferenced-private-symbol"], MIDDLE_MAN),
             model(&["unreferenced-private-symbol"], MIDDLE_MAN),
-            G,
-            G,
-            G,
+            model(&["unreferenced-private-symbol-python"], DELEGATION_LANG),
+            model(&["unreferenced-private-symbol-java"], DELEGATION_LANG),
+            model(&["unreferenced-private-symbol-kotlin"], DELEGATION_LANG),
         ],
     ),
     row("structural", [STRUCTURAL; 6]),
@@ -541,6 +541,10 @@ const TS_JS_METHODS: &str =
 
 const NO_PY_FIELDS: &str =
     "Python field data missed the recall bar (T3.2a), so ATFD and TCC have nothing to read.";
+const PORTED_EXCLUDED: &str =
+    "Ported in T3.6g/T3.6h; the default scope excludes this language until a corpus run lifts it";
+const PUBLIC_ONLY: &str = "Ported in T3.6g/T3.6h; excluded by default scope. Only public methods survive the model's exported-only prune (Java `public`, Python no leading underscore), so most methods are never seen";
+const PY_FIELDS: &str = "Python attribute access is not extracted (`field_accesses` is off for Python in language_caps), so the field-data checks cannot see it";
 
 /// Why a `Planned` cell is a gap although the plan table had it as built.
 pub static GAP_NOTES: &[(&str, Column, &str)] = &[
@@ -550,4 +554,18 @@ pub static GAP_NOTES: &[(&str, Column, &str)] = &[
     ("collapse-hierarchy", Column::JavaScript, TS_JS_METHODS),
     ("feature-envy", Column::Python, NO_PY_FIELDS),
     ("god-class", Column::Python, NO_PY_FIELDS),
+    ("pull-up-method", Column::Python, PORTED_EXCLUDED),
+    ("pull-up-constructor-body", Column::Python, PORTED_EXCLUDED),
+    ("remove-subclass", Column::Python, PORTED_EXCLUDED),
+    ("remove-subclass", Column::Java, PORTED_EXCLUDED),
+    ("remove-subclass", Column::Kotlin, PORTED_EXCLUDED),
+    ("push-down-method", Column::Python, PUBLIC_ONLY),
+    ("push-down-method", Column::Java, PUBLIC_ONLY),
+    ("push-down-method", Column::Kotlin, PORTED_EXCLUDED),
+    ("collapse-hierarchy", Column::Python, PUBLIC_ONLY),
+    ("collapse-hierarchy", Column::Java, PUBLIC_ONLY),
+    ("collapse-hierarchy", Column::Kotlin, PORTED_EXCLUDED),
+    ("pull-up-field", Column::Python, PY_FIELDS),
+    ("push-down-field", Column::Python, PY_FIELDS),
+    ("extract-superclass", Column::Python, PY_FIELDS),
 ];

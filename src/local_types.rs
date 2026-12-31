@@ -3,7 +3,8 @@
 //! node, collecting the locals whose type is readable without type inference, and
 //! resolving a qualified type through the file's import aliases. `god_class` and
 //! `feature_envy` reach every adapter through [`for_language`]; `isp_fat_interface` stays
-//! bound to [`GO`]. The ECMAScript, Java and Kotlin adapters live in the submodules.
+//! bound to [`GO`] (`isp_fat_interface_lang` reaches the others). The ECMAScript, Java and Kotlin
+//! adapters live in the submodules.
 //!
 //! Shared limits of the non-Go adapters, each a grammar gap rather than a guess:
 //! - `val x = Foo()` (Kotlin) is indistinguishable from a function call without name

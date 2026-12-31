@@ -2971,11 +2971,24 @@ exit=0
   "checks": []
 }
 $ kibitzer check enable unreferenced-private-symbol --lang python
-unreferenced-private-symbol (Python): not built yet (see #298)
-exit=2
+unreferenced-private-symbol-python: enabled (added to "checks")
+wrote <dir>/.kibitzer/inspect.json
+exit=0
 --- config
 {
-  "checks": []
+  "checks": [
+    {
+      "name": "unreferenced-private-symbol-python",
+      "architecture_checker": "unreferenced-private-symbol-python",
+      "severity": "advisory",
+      "scope": [
+        "**/*.py"
+      ],
+      "triggers": [
+        "batch"
+      ]
+    }
+  ]
 }
 ##### lang case 3
 $ kibitzer check enable god-class --lang go

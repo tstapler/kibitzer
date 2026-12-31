@@ -116,7 +116,9 @@ pub struct Cache {
 /// 4: Python call edges in the model (T3.3c).
 /// 5: Java and Kotlin field data in the model (T3.2d).
 /// 6: Java and Kotlin call edges in the model (T3.3d, T3.3e).
-const CACHE_SCHEMA: u32 = 6;
+/// 7: Python, Java and Kotlin pure-delegation flags and fields (T3.6f).
+/// 8: `is_constant_return` for Python, Java and Kotlin (T3.6g, T3.6h).
+const CACHE_SCHEMA: u32 = 8;
 
 /// Hand-written so a fresh cache is stamped with the running version, while a deserialized
 /// one without the key (an older binary's file) reads as stamped with nothing.
@@ -578,8 +580,9 @@ mod registry_invalidation_tests {
         assert!(Cache::load(&cache_path).entries.is_empty(), "other schema");
 
         // 2 predates TS/JS field data (T3.2b); 3 Python call edges (T3.3c); 4 Java/Kotlin field
-        // data (T3.2d); 5 Java/Kotlin call edges (T3.3d-e).
-        for old in [2, 3, 4, 5] {
+        // data (T3.2d); 5 Java/Kotlin call edges (T3.3d-e); 6 delegation flags (T3.6f); 7 constant
+        // returns (T3.6g-h).
+        for old in [2, 3, 4, 5, 6, 7] {
             let stale = current.replace(&stamp, &format!(r#","schema":{old}"#));
             fs::write(&cache_path, stale).unwrap();
             assert!(Cache::load(&cache_path).entries.is_empty(), "schema {old}");

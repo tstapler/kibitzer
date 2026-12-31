@@ -1067,7 +1067,7 @@ pub trait ArchModelChecker {
 }
 
 pub fn model_registry() -> Vec<Box<dyn ArchModelChecker>> {
-    vec![
+    let mut checkers: Vec<Box<dyn ArchModelChecker>> = vec![
         Box::new(InstabilityChecker),
         Box::new(DipConcreteCouplingChecker),
         Box::new(LcomChecker),
@@ -1096,7 +1096,14 @@ pub fn model_registry() -> Vec<Box<dyn ArchModelChecker>> {
         Box::new(crate::pull_up_field::PullUpFieldChecker),
         Box::new(crate::checkers::go_type_switch_clustering::TypeSwitchClusteringChecker),
         Box::new(crate::go_package_focus::GoPackageFocusChecker::default()),
-    ]
+    ];
+    checkers.extend(crate::delegation_langs::lang_checkers());
+    checkers.extend(
+        crate::isp_fat_interface_lang::ISP_LANG_CHECKERS
+            .into_iter()
+            .map(|c| Box::new(c) as Box<dyn ArchModelChecker>),
+    );
+    checkers
 }
 
 pub fn lookup_model(name: &str) -> Option<Box<dyn ArchModelChecker>> {
