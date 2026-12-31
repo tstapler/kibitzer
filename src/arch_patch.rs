@@ -21,6 +21,7 @@ use crate::file_facts::{FileFacts, ModelFacts, ModelSkip};
 mod apply;
 #[cfg(test)]
 mod tests;
+use crate::jvm_calls::{JvmFileFacts, JvmResolver};
 use crate::python_calls::PythonResolver;
 use crate::symbol_extract::{RawCallSite, RawFieldAccessSite, RawTypeRelationSite};
 
@@ -137,6 +138,14 @@ fn type_site_names(site: &RawTypeRelationSite) -> Vec<&str> {
     names
 }
 
+/// The call sites looked up by callee name, not by a language resolver.
+fn name_resolved(model: &ModelFacts) -> impl Iterator<Item = &RawCallSite> {
+    model
+        .call_sites
+        .iter()
+        .filter(|s| s.python.is_none() && s.jvm.is_none())
+}
+
 fn visible(model: &ModelFacts, prune: PruneConfig) -> impl Iterator<Item = &SymbolNode> {
     model
         .symbols
@@ -211,6 +220,25 @@ fn dirty_names(
     (calls, types)
 }
 
+fn is_jvm(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|e| e == "java" || e == "kt" || e == "kts")
+}
+
+/// Whether anything the Java/Kotlin resolver reads differs between the two versions of a file.
+fn jvm_structure_differs(old: Option<&FileFacts>, new: Option<&FileFacts>) -> bool {
+    fn model(f: Option<&FileFacts>) -> Option<&ModelFacts> {
+        f.and_then(|f| f.model.as_ref().ok())
+    }
+    let (old, new) = (model(old), model(new));
+    let all = PruneConfig {
+        include_private: true,
+    };
+    old.is_some() != new.is_some()
+        || signatures(old, all) != signatures(new, all)
+        || old.and_then(|m| m.jvm.as_ref()) != new.and_then(|m| m.jvm.as_ref())
+}
+
 /// Whether anything the Python resolver reads differs between the two versions of a file.
 fn python_structure_differs(old: Option<&FileFacts>, new: Option<&FileFacts>) -> bool {
     fn model(f: Option<&FileFacts>) -> Option<&ModelFacts> {
@@ -254,6 +282,9 @@ pub(crate) struct PatchIndex {
     type_refs: Refs,
     field_refs: Refs,
     python_files: BTreeSet<String>,
+    /// Java and Kotlin files with a model, and the facts their resolver reads.
+    jvm_keys: BTreeSet<String>,
+    jvm_files: BTreeMap<PathBuf, JvmFileFacts>,
     go_import_files: BTreeSet<String>,
     field_site_files: BTreeSet<String>,
     /// type name -> package -> file -> what that file declares.
@@ -284,6 +315,8 @@ impl PatchIndex {
             type_refs: Refs::new(),
             field_refs: Refs::new(),
             python_files: BTreeSet::new(),
+            jvm_keys: BTreeSet::new(),
+            jvm_files: BTreeMap::new(),
             go_import_files: BTreeSet::new(),
             field_site_files: BTreeSet::new(),
             struct_fields: HashMap::new(),
@@ -372,7 +405,11 @@ impl PatchIndex {
                 *self.python_ids.entry(symbol.id.clone()).or_default() += 1;
             }
         }
-        for site in model.call_sites.iter().filter(|s| s.python.is_none()) {
+        if let Some(jvm) = &model.jvm {
+            self.jvm_keys.insert(key.to_string());
+            self.jvm_files.insert(fact.path.clone(), jvm.clone());
+        }
+        for site in name_resolved(model) {
             add_ref(&mut self.call_refs, callee_name(&site.callee_text), key);
         }
         for site in &model.type_sites {
@@ -438,7 +475,9 @@ impl PatchIndex {
                 }
             }
         }
-        for site in model.call_sites.iter().filter(|s| s.python.is_none()) {
+        self.jvm_keys.remove(key);
+        self.jvm_files.remove(&fact.path);
+        for site in name_resolved(model) {
             drop_ref(&mut self.call_refs, callee_name(&site.callee_text), key);
         }
         for site in &model.type_sites {

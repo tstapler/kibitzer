@@ -62,6 +62,11 @@ impl Tree {
             "{outcome:?}"
         );
         let stats = self.state.last_patch.clone();
+        self.assert_equals_full_build(rel);
+        stats
+    }
+
+    fn assert_equals_full_build(&mut self, rel: &str) {
         let files: Vec<PathBuf> = self.paths.iter().cloned().collect();
         let files = path_ordered(&self.root, &files);
         for include_private in [false, true] {
@@ -70,7 +75,6 @@ impl Tree {
             let want = build_model_from_files(&self.root, &files, &prune).unwrap();
             assert_eq!(*got, want, "{rel}, include_private {include_private}");
         }
-        stats
     }
 }
 
@@ -234,4 +238,73 @@ fn skipped_files_should_keep_the_counts_and_lists_in_order() {
     );
     tree.change("a/b.go", Some("package a\n\nfunc b1() {}\nfunc b2() {}\n"));
     tree.change("a/a.go", None);
+}
+
+/// Applies a change while `missing` is renamed away, as a rename-style save or checkout does.
+/// The state still holds `missing`'s facts, and nothing announces it, so the patched model must
+/// already be right once it is back.
+fn change_while_missing(tree: &mut Tree, missing: &str, rel: &str, content: &str) {
+    let (from, away) = (tree.root.join(missing), tree.root.join("away"));
+    std::fs::rename(&from, &away).unwrap();
+    let path = tree.root.join(rel);
+    std::fs::write(&path, content).unwrap();
+    for include_private in [false, true] {
+        tree.state.model(include_private);
+    }
+    tree.state
+        .apply_file_change(&path, FileChange::Upserted(content.to_string()));
+    std::fs::rename(&away, &from).unwrap();
+    tree.assert_equals_full_build(rel);
+}
+
+#[test]
+fn a_ts_import_edge_should_survive_its_target_being_briefly_missing() {
+    let mut tree = Tree::new(&[
+        ("a.ts", "export const x = 1;\n"),
+        ("lib/b.ts", "export function b() {}\n"),
+    ]);
+    change_while_missing(
+        &mut tree,
+        "lib/b.ts",
+        "a.ts",
+        "import { b } from './lib/b';\nexport const x = b();\n",
+    );
+    assert!(!tree.state.model(true).import_edges.is_empty());
+}
+
+#[test]
+fn a_python_relative_import_edge_should_survive_its_target_being_briefly_missing() {
+    let mut tree = Tree::new(&[
+        ("pkg/__init__.py", ""),
+        ("pkg/a.py", "x = 1\n"),
+        ("pkg/sub/__init__.py", ""),
+        ("pkg/sub/m.py", "def f():\n    pass\n"),
+    ]);
+    change_while_missing(&mut tree, "pkg/sub", "pkg/a.py", "from .sub import m\n");
+    assert!(!tree.state.model(true).import_edges.is_empty());
+}
+
+#[test]
+fn a_java_target_change_should_re_resolve_calls_in_other_files() {
+    let util =
+        "package com.acme.util;\n\npublic class Strings {\n    public static void trim() {}\n}\n";
+    let mut tree = Tree::new(&[
+        ("com/acme/util/Strings.java", util),
+        (
+            "com/acme/app/Main.java",
+            "package com.acme.app;\n\nimport com.acme.util.Strings;\n\npublic class Main {\n    void run() { Strings.trim(); }\n}\n",
+        ),
+    ]);
+    assert!(tree.state.model(true).call_edges.iter().any(|e| e.resolved));
+    let other = util.replace("class Strings", "class Other");
+    tree.change("com/acme/util/Strings.java", Some(&other));
+    assert!(
+        tree.state
+            .model(true)
+            .call_edges
+            .iter()
+            .all(|e| !e.resolved)
+    );
+    tree.change("com/acme/util/Strings.java", Some(util));
+    tree.change("com/acme/util/Strings.java", None);
 }

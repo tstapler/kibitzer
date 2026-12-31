@@ -677,12 +677,16 @@ fn resolve_one_call_edge(
 /// its callee name and language; the incremental patch keeps those indexed.
 pub(crate) fn resolve_call_site(
     python: Option<&crate::python_calls::PythonResolver>,
+    jvm: Option<&crate::jvm_calls::JvmResolver>,
     functions: &[(String, String)],
     methods: &[(String, String)],
     site: RawCallSite,
 ) -> CallEdge {
     if let Some(resolver) = python.filter(|_| site.python.is_some()) {
-        return python_call_edge(resolver, site);
+        return heuristic_call_edge(resolver.resolve(&site), site);
+    }
+    if let Some(resolver) = jvm.filter(|_| site.jvm.is_some()) {
+        return heuristic_call_edge(resolver.resolve(&site), site);
     }
     let name = site
         .callee_text

@@ -85,6 +85,9 @@ impl PatchIndex {
                     .flat_map(|f| f.keys().cloned()),
             );
         }
+        if is_jvm(&path) && jvm_structure_differs(old, new) {
+            call_files.extend(self.jvm_keys.iter().cloned());
+        }
         if python || python_types_changed {
             call_files.extend(self.python_files.iter().cloned());
         }
@@ -318,6 +321,10 @@ impl PatchIndex {
             .any(|k| sites(k).iter().any(|s| s.python.is_some()));
         let resolver =
             needs_resolver.then(|| PythonResolver::new(&model.packages, &model.type_edges));
+        let jvm = files
+            .iter()
+            .any(|k| sites(k).iter().any(|s| s.jvm.is_some()))
+            .then(|| JvmResolver::new(&model.packages, &self.jvm_files));
         let mut resolved = Vec::with_capacity(files.len());
         for k in files {
             let edges: Vec<CallEdge> = sites(k)
@@ -337,6 +344,7 @@ impl PatchIndex {
                         };
                     resolve_call_site(
                         resolver.as_ref(),
+                        jvm.as_ref(),
                         &candidates(&self.functions),
                         &candidates(&self.methods),
                         site.clone(),
@@ -345,7 +353,7 @@ impl PatchIndex {
                 .collect();
             resolved.push((k, edges));
         }
-        drop(resolver);
+        drop((resolver, jvm));
         for (k, edges) in resolved {
             self.calls.replace(&mut model.call_edges, k, edges);
         }

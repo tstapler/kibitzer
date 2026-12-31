@@ -639,6 +639,44 @@ fn string_fragment_text(string_node: Node, src: &[u8]) -> Option<String> {
     None
 }
 
+/// `path` without `.` and `..` components, for a file that cannot be canonicalized.
+fn lexical(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for component in path.components() {
+        match component {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+/// Looks `path` up by its canonical form, else by its spelling.
+fn known_at<'a, V>(known: &'a std::collections::HashMap<PathBuf, V>, path: &Path) -> Option<&'a V> {
+    let canonical = path.canonicalize().ok();
+    canonical
+        .and_then(|c| known.get(&c))
+        .or_else(|| known.get(&lexical(path)))
+}
+
+/// Keys each value by its path's spelling and canonical form, so a path that is briefly
+/// missing from disk is still found.
+fn key_by_path<V: Clone>(
+    paths: impl Iterator<Item = (PathBuf, V)>,
+) -> std::collections::HashMap<PathBuf, V> {
+    let mut known = std::collections::HashMap::new();
+    for (path, value) in paths {
+        if let Ok(canonical) = path.canonicalize() {
+            known.insert(canonical, value.clone());
+        }
+        known.insert(lexical(&path), value);
+    }
+    known
+}
+
 /// Resolves a relative import spec to one of the original (non-canonicalized) file
 /// paths in `files` — matching happens on the canonical form (to correctly follow `..`
 /// and any symlinks on the way, e.g. macOS's `/tmp` → `/private/tmp`), but the returned
@@ -657,11 +695,9 @@ fn resolve_relative_import(
     for ext in ["ts", "tsx", "js", "jsx", "mjs", "cjs"] {
         candidates.push(base.join(format!("index.{ext}")));
     }
-    candidates.into_iter().find_map(|c| {
-        c.canonicalize()
-            .ok()
-            .and_then(|canon| known.get(&canon).cloned())
-    })
+    candidates
+        .into_iter()
+        .find_map(|c| known_at(known, &c).cloned())
 }
 
 fn build_js(files: &[&PathBuf], graph: &mut ImportGraph) -> Result<()> {
@@ -1135,7 +1171,7 @@ fn resolve_python_relative_import(
     if !dotted_suffix.is_empty() {
         base = base.join(dotted_suffix.replace('.', "/"));
     }
-    known.get(&base.canonicalize().ok()?).cloned()
+    known_at(known, &base).cloned()
 }
 
 /// Each import target `collect_python_imports` finds, tagged by which of the two
@@ -1790,10 +1826,7 @@ fn resolve_js_parts(graph: &mut ImportGraph, parts: &[ImportPartRef<'_>]) {
             _ => None,
         })
         .collect();
-    let known_files: std::collections::HashMap<PathBuf, PathBuf> = js
-        .iter()
-        .filter_map(|(f, _)| f.canonicalize().ok().map(|canon| (canon, (*f).clone())))
-        .collect();
+    let known_files = key_by_path(js.iter().map(|(f, _)| ((*f).clone(), (*f).clone())));
     for (file, _) in &js {
         let key = dir_key(&js_module_dir(file));
         graph.nodes.insert(key.clone());
@@ -1822,8 +1855,7 @@ fn resolve_js_parts(graph: &mut ImportGraph, parts: &[ImportPartRef<'_>]) {
 }
 
 fn resolve_python_parts(graph: &mut ImportGraph, parts: &[ImportPartRef<'_>]) {
-    let mut known_dirs: std::collections::HashMap<PathBuf, String> =
-        std::collections::HashMap::new();
+    let mut dirs = Vec::new();
     let mut registered = Vec::new();
     for p in parts.iter().filter(|p| p.language == Language::Python) {
         let ImportPart::Python {
@@ -1835,11 +1867,12 @@ fn resolve_python_parts(graph: &mut ImportGraph, parts: &[ImportPartRef<'_>]) {
         };
         graph.nodes.insert(pkg.clone());
         graph.file_packages.insert(p.file.clone(), pkg.clone());
-        if let Some(dir) = p.file.parent().and_then(|d| d.canonicalize().ok()) {
-            known_dirs.insert(dir, pkg.clone());
+        if let Some(dir) = p.file.parent() {
+            dirs.push((dir.to_path_buf(), pkg.clone()));
         }
         registered.push((p.file, pkg, imports));
     }
+    let known_dirs = key_by_path(dirs.into_iter());
     for (file, pkg, imports) in registered {
         for (target, line) in imports {
             let resolved = match target {
