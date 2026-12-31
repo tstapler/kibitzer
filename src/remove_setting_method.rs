@@ -214,6 +214,9 @@ impl<'a> Mentions<'a> {
     fn new(model: &'a ArchModel) -> Self {
         let mut declarations: HashMap<&str, usize> = HashMap::new();
         for s in model.packages.values().flat_map(|p| &p.symbols) {
+            if !is_scanned(&s.file) {
+                continue;
+            }
             *declarations.entry(s.name.as_str()).or_default() += 1;
         }
         Self {
@@ -231,13 +234,19 @@ impl<'a> Mentions<'a> {
                 .packages
                 .values()
                 .flat_map(|p| &p.files)
-                .filter(|f| has_field_data(f) && f.extension().is_some_and(|e| e != "go"))
+                .filter(|f| is_scanned(f))
                 .filter_map(|f| std::fs::read_to_string(f).ok())
                 .collect()
         });
         let found: usize = sources.iter().map(|s| word_count(s, name)).sum();
         found > self.declarations.get(name).copied().unwrap_or(0) + edges
     }
+}
+
+/// Declarations are counted only in files whose text is scanned, or a same-named method in an
+/// unscanned (Go, Python) file would give slack that hides a real mention.
+fn is_scanned(file: &Path) -> bool {
+    has_field_data(file) && file.extension().is_some_and(|e| e != "go")
 }
 
 fn word_count(source: &str, word: &str) -> usize {
@@ -526,6 +535,41 @@ mod field_language_tests {
             .run_registry_entry("remove-setting-method", &ArchitectureConfig::default())
             .expect("runs");
         assert!(found.is_empty(), "{found:?}");
+    }
+
+    fn run_files(files: &[(&str, &str)]) -> Vec<ArchFinding> {
+        let repo = crate::test_support::TempRepo::new("remove-setting-lang", files);
+        repo.run_registry_entry("remove-setting-method", &ArchitectureConfig::default())
+            .expect("runs")
+    }
+
+    #[test]
+    fn remove_setting_method_should_StaySilent_When_AnotherTypeOrFileCallsOnThis() {
+        let (file, src) = with_tail("ts", "");
+        let other_type = "class Other {\n  constructor() { this.setName('x'); }\n}\n";
+        let same_name = "class Box {\n  constructor() { this.setName('x'); }\n}\n";
+        let f = run_files(&[(&file, &format!("{src}{other_type}"))]);
+        assert!(f.is_empty(), "other type, same file: {f:?}");
+        let f = run_files(&[(&file, &src), ("b.ts", same_name)]);
+        assert!(f.is_empty(), "same-named type, other file: {f:?}");
+    }
+
+    #[test]
+    fn remove_setting_method_should_StaySilent_When_AGoOrPythonDeclarationSharesTheName() {
+        let (file, src) = with_tail("ts", "  reset() { const f = this.setName; }\n");
+        let go = "package p\n\ntype B struct{ n, m int }\n\nfunc (b *B) setName(v int) { b.n = v; b.m = v }\n";
+        let f = run_files(&[(&file, &src), ("g.go", go)]);
+        assert!(f.is_empty(), "go declaration: {f:?}");
+        let py = "class B:\n    def setName(self, v):\n        self.n = v\n";
+        let f = run_files(&[(&file, &src), ("p.py", py)]);
+        assert!(f.is_empty(), "python declaration: {f:?}");
+    }
+
+    #[test]
+    fn remove_setting_method_should_Fire_When_APythonFileMentionsTheName() {
+        let (file, src) = with_tail("ts", "");
+        let f = run_files(&[(&file, &src), ("p.py", "# setName is unrelated\n")]);
+        assert_eq!(f.len(), 1, "python mention: {f:?}");
     }
 
     #[test]
