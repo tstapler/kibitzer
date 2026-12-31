@@ -762,6 +762,15 @@ fn enable_god_class(
     let all_arms = god_class_arms();
     let rust_and_arms = format!("Rust and {}", arm_names(&all_arms));
     if has_check(map, GOD_CLASS) {
+        if langs.named {
+            if let Some(added) = widen_god_class_scope(map, &all_arms, &langs.arms) {
+                lines.push(format!(
+                    "{prefix}: added {} to the explicit \"god-class\" entry's scope",
+                    added.join(", ")
+                ));
+                return Step::Write;
+            }
+        }
         if god_class_entry_is_inert(map) {
             lines.push(format!(
                 "{prefix}: the explicit \"god-class\" entry has no \"architecture_checker\" (or \"command\"), so it is inert and reports nothing; add \"architecture_checker\": \"god-class\" to it"
@@ -818,6 +827,35 @@ fn enable_god_class(
     } else {
         Step::NoOp
     }
+}
+
+/// `--lang` after an earlier scoped `enable`: appends the selected arms' globs to the entry's
+/// scope (dropping it once every arm is covered). `None` when no scoped entry lacks one.
+fn widen_god_class_scope(
+    map: &mut Map<String, Value>,
+    all_arms: &[Column],
+    selected: &[Column],
+) -> Option<Vec<String>> {
+    let wanted = opt_in::column_globs(selected);
+    let every = opt_in::column_globs(all_arms);
+    let entry = map
+        .get_mut("checks")?
+        .as_array_mut()?
+        .iter_mut()
+        .find(|c| c["name"] == GOD_CLASS && c["scope"].is_array())?;
+    let scope = entry["scope"].as_array_mut()?;
+    let missing: Vec<String> = wanted
+        .into_iter()
+        .filter(|g| !scope.iter().any(|v| v == g))
+        .collect();
+    if missing.is_empty() {
+        return None;
+    }
+    scope.extend(missing.iter().map(|g| Value::String(g.clone())));
+    if every.iter().all(|g| scope.iter().any(|v| v == g)) {
+        entry.as_object_mut()?.remove("scope");
+    }
+    Some(missing)
 }
 
 /// Empty (unscoped) when `selected` covers every opt-in arm, else Rust plus the selected arms.
@@ -1643,6 +1681,29 @@ mod tests {
             repo_langs(false, true),
         );
         assert!(!o.lines.join("\n").contains("inert"));
+    }
+
+    #[test]
+    fn enable_god_class_should_WidenScopedEntry_When_SecondLangNamed() {
+        let src = r#"{"checks":[{"name":"god-class","architecture_checker":"god-class","scope":["**/*.rs","**/*.java"]}]}"#;
+        let kotlin = RepoLangs {
+            arms: vec![Column::Kotlin],
+            rust: true,
+            named: true,
+        };
+        let o = plan_in(Action::Enable, "god-class", false, Some(src), kotlin);
+        let v: Value = serde_json::from_str(text_of(&o)).unwrap();
+        let scope: Vec<&str> = v["checks"][0]["scope"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(Value::as_str)
+            .collect();
+        assert!(
+            scope.contains(&"**/*.java") && scope.contains(&"**/*.kt"),
+            "{scope:?}"
+        );
+        assert!(o.lines.join("\n").contains("**/*.kt"), "{:?}", o.lines);
     }
 
     #[test]

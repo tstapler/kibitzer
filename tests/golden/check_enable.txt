@@ -3000,7 +3000,8 @@ exit=0
   ]
 }
 $ kibitzer check enable god-class --lang typescript
-god-class: an explicit "checks" entry decides which languages report (Rust and Go/TypeScript/JavaScript/Java/Kotlin when it has no scope)
+god-class: added **/*.ts, **/*.tsx to the explicit "god-class" entry's scope
+wrote <dir>/.kibitzer/inspect.json
 exit=0
 --- config
 {
@@ -3011,7 +3012,9 @@ exit=0
       "severity": "advisory",
       "scope": [
         "**/*.rs",
-        "**/*.go"
+        "**/*.go",
+        "**/*.ts",
+        "**/*.tsx"
       ],
       "triggers": [
         "batch"
@@ -3025,14 +3028,42 @@ wrote <dir>/.kibitzer/inspect.json
 exit=0
 --- config
 {
-  "checks": []
+  "checks": [
+    {
+      "name": "god-class",
+      "architecture_checker": "god-class",
+      "severity": "advisory",
+      "scope": [
+        "**/*.rs",
+        "**/*.ts",
+        "**/*.tsx"
+      ],
+      "triggers": [
+        "batch"
+      ]
+    }
+  ]
 }
 $ kibitzer check disable god-class --lang go
-god-class: the Go arm is already off (no explicit entry)
+god-class: the Go arm is already off
 exit=0
 --- config
 {
-  "checks": []
+  "checks": [
+    {
+      "name": "god-class",
+      "architecture_checker": "god-class",
+      "severity": "advisory",
+      "scope": [
+        "**/*.rs",
+        "**/*.ts",
+        "**/*.tsx"
+      ],
+      "triggers": [
+        "batch"
+      ]
+    }
+  ]
 }
 $ kibitzer check enable go-package-focus --lang go
 go-package-focus: enabled (added to "checks")
@@ -3041,6 +3072,19 @@ exit=0
 --- config
 {
   "checks": [
+    {
+      "name": "god-class",
+      "architecture_checker": "god-class",
+      "severity": "advisory",
+      "scope": [
+        "**/*.rs",
+        "**/*.ts",
+        "**/*.tsx"
+      ],
+      "triggers": [
+        "batch"
+      ]
+    },
     {
       "name": "go-package-focus",
       "architecture_checker": "go-package-focus",
@@ -3061,6 +3105,19 @@ exit=0
 --- config
 {
   "checks": [
+    {
+      "name": "god-class",
+      "architecture_checker": "god-class",
+      "severity": "advisory",
+      "scope": [
+        "**/*.rs",
+        "**/*.ts",
+        "**/*.tsx"
+      ],
+      "triggers": [
+        "batch"
+      ]
+    },
     {
       "name": "go-package-focus",
       "architecture_checker": "go-package-focus",
@@ -3089,6 +3146,19 @@ exit=2
 {
   "checks": [
     {
+      "name": "god-class",
+      "architecture_checker": "god-class",
+      "severity": "advisory",
+      "scope": [
+        "**/*.rs",
+        "**/*.ts",
+        "**/*.tsx"
+      ],
+      "triggers": [
+        "batch"
+      ]
+    },
+    {
       "name": "go-package-focus",
       "architecture_checker": "go-package-focus",
       "severity": "advisory",
@@ -3115,6 +3185,19 @@ exit=1
 --- config
 {
   "checks": [
+    {
+      "name": "god-class",
+      "architecture_checker": "god-class",
+      "severity": "advisory",
+      "scope": [
+        "**/*.rs",
+        "**/*.ts",
+        "**/*.tsx"
+      ],
+      "triggers": [
+        "batch"
+      ]
+    },
     {
       "name": "go-package-focus",
       "architecture_checker": "go-package-focus",
@@ -3143,6 +3226,19 @@ exit=1
 {
   "checks": [
     {
+      "name": "god-class",
+      "architecture_checker": "god-class",
+      "severity": "advisory",
+      "scope": [
+        "**/*.rs",
+        "**/*.ts",
+        "**/*.tsx"
+      ],
+      "triggers": [
+        "batch"
+      ]
+    },
+    {
       "name": "go-package-focus",
       "architecture_checker": "go-package-focus",
       "severity": "advisory",
@@ -3169,6 +3265,19 @@ exit=2
 --- config
 {
   "checks": [
+    {
+      "name": "god-class",
+      "architecture_checker": "god-class",
+      "severity": "advisory",
+      "scope": [
+        "**/*.rs",
+        "**/*.ts",
+        "**/*.tsx"
+      ],
+      "triggers": [
+        "batch"
+      ]
+    },
     {
       "name": "go-package-focus",
       "architecture_checker": "go-package-focus",
@@ -3202,6 +3311,19 @@ exit=2
 {
   "checks": [
     {
+      "name": "god-class",
+      "architecture_checker": "god-class",
+      "severity": "advisory",
+      "scope": [
+        "**/*.rs",
+        "**/*.ts",
+        "**/*.tsx"
+      ],
+      "triggers": [
+        "batch"
+      ]
+    },
+    {
       "name": "go-package-focus",
       "architecture_checker": "go-package-focus",
       "severity": "advisory",
@@ -3228,6 +3350,19 @@ exit=0
 --- config
 {
   "checks": [
+    {
+      "name": "god-class",
+      "architecture_checker": "god-class",
+      "severity": "advisory",
+      "scope": [
+        "**/*.rs",
+        "**/*.ts",
+        "**/*.tsx"
+      ],
+      "triggers": [
+        "batch"
+      ]
+    },
     {
       "name": "go-package-focus",
       "architecture_checker": "go-package-focus",
@@ -3256,6 +3391,19 @@ exit=0
 --- config
 {
   "checks": [
+    {
+      "name": "god-class",
+      "architecture_checker": "god-class",
+      "severity": "advisory",
+      "scope": [
+        "**/*.rs",
+        "**/*.ts",
+        "**/*.tsx"
+      ],
+      "triggers": [
+        "batch"
+      ]
+    },
     {
       "name": "go-package-focus",
       "architecture_checker": "go-package-focus",
@@ -3288,6 +3436,19 @@ exit=0
 {
   "checks": [
     {
+      "name": "god-class",
+      "architecture_checker": "god-class",
+      "severity": "advisory",
+      "scope": [
+        "**/*.rs",
+        "**/*.ts",
+        "**/*.tsx"
+      ],
+      "triggers": [
+        "batch"
+      ]
+    },
+    {
       "name": "go-package-focus",
       "architecture_checker": "go-package-focus",
       "severity": "advisory",
@@ -3319,6 +3480,19 @@ exit=1
 {
   "checks": [
     {
+      "name": "god-class",
+      "architecture_checker": "god-class",
+      "severity": "advisory",
+      "scope": [
+        "**/*.rs",
+        "**/*.ts",
+        "**/*.tsx"
+      ],
+      "triggers": [
+        "batch"
+      ]
+    },
+    {
       "name": "go-package-focus",
       "architecture_checker": "go-package-focus",
       "severity": "advisory",
@@ -3349,6 +3523,19 @@ exit=1
 --- config
 {
   "checks": [
+    {
+      "name": "god-class",
+      "architecture_checker": "god-class",
+      "severity": "advisory",
+      "scope": [
+        "**/*.rs",
+        "**/*.ts",
+        "**/*.tsx"
+      ],
+      "triggers": [
+        "batch"
+      ]
+    },
     {
       "name": "go-package-focus",
       "architecture_checker": "go-package-focus",

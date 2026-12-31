@@ -306,7 +306,7 @@ fn a_constructor_copying_from_a_parameter_is_not_feature_envy() {
 }
 
 /// A Java `G` whose four `m` overloads (one id) carry `ifs` branches in the overload at
-/// `heavy` (0-based) and read six `Data` fields there; `n1` and `n2` keep TCC at 0.
+/// `heavy` (0-based) and read six `Data` fields there; `n1`..`n3` keep TCC at 0 and the id count at four.
 fn overloaded_god_class(heavy: usize, ifs: usize) -> String {
     let params = [
         "Data d",
@@ -314,7 +314,7 @@ fn overloaded_god_class(heavy: usize, ifs: usize) -> String {
         "Data d, int k, int j",
         "Data d, int k, int j, int i",
     ];
-    let mut src = String::from("class Data { int a, b, c, d, e, f; }\nclass G {\n  int q, r;\n");
+    let mut src = String::from("class Data { int a, b, c, d, e, f; }\nclass G {\n  int q, r, t;\n");
     for (i, p) in params.iter().enumerate() {
         if i == heavy {
             src.push_str(&format!(
@@ -328,7 +328,9 @@ fn overloaded_god_class(heavy: usize, ifs: usize) -> String {
             src.push_str(&format!("  int m({p}) {{ return 0; }}\n"));
         }
     }
-    src.push_str("  int n1() { return q; }\n  int n2() { return r; }\n}\n");
+    src.push_str(
+        "  int n1() { return q; }\n  int n2() { return r; }\n  int n3() { return t; }\n}\n",
+    );
     src
 }
 
@@ -349,14 +351,14 @@ fn god_class_lines_for(label: &str, src: &str) -> Vec<String> {
 
 #[test]
 fn god_class_judges_each_overload_by_its_own_body() {
-    // True WMC is 1 + 1 + 1 + 16 + 1 + 1 = 21 (under 47); one id's last overload read for
+    // True WMC is 1 + 1 + 1 + 16 + 1 + 1 + 1 = 22 (under 47); one id's last overload read for
     // all four overloads made it 66.
     let light = god_class_lines_for("ovl-light", &overloaded_god_class(3, 15));
     assert!(light.is_empty(), "{light:?}");
-    // True WMC is 51 + 1 + 1 + 1 + 1 + 1 = 56; reading only the trivial last overload hid it.
+    // True WMC is 51 + 1 + 1 + 1 + 1 + 1 + 1 = 57; reading only the trivial last overload hid it.
     let heavy = god_class_lines_for("ovl-heavy", &overloaded_god_class(0, 50));
     assert_eq!(heavy.len(), 1, "{heavy:?}");
-    assert!(heavy[0].contains("WMC=56"), "{heavy:?}");
+    assert!(heavy[0].contains("WMC=57"), "{heavy:?}");
 }
 
 #[test]
@@ -435,4 +437,69 @@ fn feature_envy_judges_same_named_nested_classes_in_different_files_separately()
     let output = run(&dir);
     let found = lines(&output, "feature-envy");
     assert_eq!(found.len(), 2, "{output}");
+}
+
+/// Four methods (`foo` and `bar` each overloaded twice); every overload of `foo` reads `p`
+/// and of `bar` reads `q`, `n1` and `n2` read nothing shared. True TCC is 0/6.
+fn overloaded_cohesion_class(ifs: usize) -> String {
+    let body = |field: &str, params: &str| {
+        let branches: String = (0..ifs)
+            .map(|n| format!("if (x > {n}) {{ x++; }}\n"))
+            .collect();
+        format!(
+            "  int {field}({params}) {{ int x = d.a + d.b + d.c + d.d + d.e + d.f + {field}F;\n{branches}return x; }}\n"
+        )
+    };
+    let mut src =
+        String::from("class Data { int a, b, c, d, e, f; }\nclass G {\n  int fooF, barF, r, s;\n");
+    for (name, params) in [
+        ("foo", "Data d"),
+        ("foo", "Data d, int k"),
+        ("bar", "Data d"),
+        ("bar", "Data d, int k"),
+    ] {
+        src.push_str(&body(name, params));
+    }
+    src.push_str("  int n1() { return r; }\n  int n2() { return s; }\n}\n");
+    src
+}
+
+#[test]
+fn overloads_sharing_a_field_do_not_make_a_method_cohesive_with_itself() {
+    let lines = god_class_lines_for("ovl-tcc", &overloaded_cohesion_class(12));
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].contains("TCC=0.00"), "{lines:?}");
+    assert!(lines[0].contains("across 4 methods"), "{lines:?}");
+}
+
+#[test]
+fn overloads_of_few_distinct_methods_do_not_reach_the_method_minimum() {
+    // Three overloads of `foo` plus `bar`: four symbols but two methods.
+    let src = "class Data { int a, b, c, d, e, f; }\nclass G {\n  int p, q;\n  int foo(Data d) { IFS return p + d.a + d.b + d.c + d.d + d.e + d.f; }\n  int foo(Data d, int k) { IFS return p + d.a + d.b + d.c + d.d + d.e + d.f; }\n  int foo(Data d, long k) { IFS return p + d.a + d.b + d.c + d.d + d.e + d.f; }\n  int bar(Data d) { return q + d.a; }\n}\n";
+    let ifs: String = (0..16)
+        .map(|n| format!("if (d.a > {n}) {{ p++; }} "))
+        .collect();
+    let lines = god_class_lines_for("ovl-min", &src.replace("IFS", &ifs));
+    assert!(lines.is_empty(), "{lines:?}");
+}
+
+#[test]
+fn feature_envy_overload_filter_does_not_merge_same_named_classes_across_files() {
+    let data = "class Data { int a, b, c, d, e, f; int sum() { return a; } }\n";
+    let a = format!(
+        "{data}class A {{\n  static class S {{\n    int n;\n    int calc(Data d) {{ return d.a + d.b + d.c + d.d + d.e + d.f + n; }}\n  }}\n}}\n"
+    );
+    let b = "class B {\n  static class S {\n    int n;\n    int calc(Data d) { return d.a + n + n + n + n + n; }\n  }\n}\n".to_string();
+    let dir = repo(
+        "fe-nested-merge",
+        &[
+            ("src/A.java", &a),
+            ("src/B.java", &b),
+            (".kibitzer/inspect.json", &config(&[ENVY_ENTRY])),
+        ],
+    );
+    let output = run(&dir);
+    let found = lines(&output, "feature-envy");
+    assert_eq!(found.len(), 1, "{output}");
+    assert!(found[0].contains("A.java"), "{output}");
 }

@@ -217,15 +217,15 @@ fn god_class_findings_for_package(pkg: &PackageNode, model: &ArchModel) -> Vec<A
     method_symbols_by_type_where(pkg, |sym| is_judged_method(sym, &model.repo_root))
         .into_iter()
         .filter_map(|(type_name, syms)| {
-            if syms.len() < GOD_CLASS_MIN_METHODS {
+            // Overloads share an id, so the cohesion graph and the method minimum count ids.
+            let mut ids: Vec<&str> = syms.iter().map(|s| s.id.as_str()).collect();
+            ids.sort_unstable();
+            ids.dedup();
+            if ids.len() < GOD_CLASS_MIN_METHODS {
                 return None;
             }
             let wmc = total_wmc(&syms, &mut files);
             let atfd = distinct_foreign_field_accesses(&syms, type_name, &mut files, model);
-            // Overloads share an id, so the cohesion graph has one node per id.
-            let mut ids: Vec<&str> = syms.iter().map(|s| s.id.as_str()).collect();
-            ids.sort_unstable();
-            ids.dedup();
             let tcc = tight_class_cohesion(&ids, model);
 
             if wmc <= WMC_THRESHOLD || atfd <= ATFD_THRESHOLD || tcc >= TCC_THRESHOLD {
@@ -245,7 +245,7 @@ fn god_class_findings_for_package(pkg: &PackageNode, model: &ArchModel) -> Vec<A
                      signal; consider Extract Class or moving foreign-data logic closer \
                      to the data it uses",
                     pkg.path,
-                    syms.len()
+                    ids.len()
                 ),
                 severity_override: None,
                 operation: None,
@@ -294,7 +294,10 @@ fn tight_class_cohesion(ids: &[&str], model: &ArchModel) -> f64 {
         }
     }
     let mut connected_pairs: HashSet<(usize, usize)> = HashSet::new();
-    for members in methods_by_field.values() {
+    for members in methods_by_field.values_mut() {
+        // Overloads share an id, so one method can appear many times; a pair needs two distinct methods.
+        members.sort_unstable();
+        members.dedup();
         for a in 0..members.len() {
             for b in (a + 1)..members.len() {
                 connected_pairs.insert((members[a].min(members[b]), members[a].max(members[b])));
@@ -799,6 +802,9 @@ mod tests {
             let file = format!("/repo/{test_path}");
             assert!(!is_judged_method(&sym(&file, true), root), "{test_path}");
         }
+        let mut flagged = sym("/repo/src/Prod.java", true);
+        flagged.is_test_code = true;
+        assert!(!is_judged_method(&flagged, root));
         for other in ["a.py", "a.rs", "a.sh", "Makefile"] {
             let file = format!("/repo/{other}");
             assert!(!is_judged_method(&sym(&file, true), root), "{other}");

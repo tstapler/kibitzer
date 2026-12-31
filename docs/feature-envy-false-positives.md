@@ -90,6 +90,11 @@ android/nowinandroid 0, eslint/eslint 0. Visitor classes (`AnimationAstBuilderVi
 node they visit by design and are an expected false-positive shape, not yet in the orchestrator
 suffix list because that list is shared with Go. Python has no arm (no field data).
 
+TypeScript recall gaps (known limits, a review probe plus a re-run on this branch): a parameter typed
+`Readonly<Data>`, and an arrow-function property (`calc = (d: Data) => ...`), are not judged; a
+non-null assertion `d!.a` is not counted as a read of `Data`; a `static` method has no receiver, so it
+is skipped by design. `.tsx` behaves like `.ts`.
+
 Review-fix backtest (2026-12-30, debug build, counts only, not triaged), before and after:
 apache/cassandra 86 to 102, ktorio/ktor 9 to 8, angular/angular 9 to 8, android/nowinandroid 0 to 0.
 Cassandra's before-count had 15 duplicate lines (71 distinct sites): overloads printed twice, and
