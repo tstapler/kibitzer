@@ -44,9 +44,9 @@ string templates and f-strings are not constants), and `collapse-hierarchy`'s fo
 skip (85-100% false positives on cassandra, the model has no `abstract` bit) became that scope entry.
 For Python, `pull-up-constructor-body` treats `__init__` as the constructor, the pull-up engine reads
 indentation-delimited bodies (`src/pull_up_python.rs`, relative indentation kept; a body using `super(`
-or a `__mangled` name is not movable), and `push-down-method` takes `self` as the receiver.
+or a `__mangled` name is not movable; siblings whose decorators or `async` differ are not identical), and `push-down-method` takes `self` as the receiver.
 `push-down-method` and `collapse-hierarchy` only see exported methods (Java `public`, Python no
-leading underscore). Counts from the unscoped runs are in the PR that landed them; no false-positive
+leading underscore). The explicit `kibitzer check architecture collapse-hierarchy <dir>` and MCP paths are unscoped, so they now report Java and Kotlin subtypes they used to skip (the 85-100% cassandra false-positive shape). Counts from the unscoped runs are in the PR that landed them; no false-positive
 rate has been measured, so every Java/Kotlin/Python cell stays `G` in `language-parity.md` and the
 exclusions stay until a corpus task with an independent labeler lifts them.
 A Python base resolves only to a Python class: a bare name another language also declares stays unresolved.

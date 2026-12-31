@@ -245,3 +245,57 @@ fn pull_up_method_should_FollowPythonBlockStructure_When_IndentationDiffers() {
     assert!(fires("pull-up-method", PYTHON, &src(outside), false));
     assert!(!fires("pull-up-method", PYTHON, &src(inside), false));
 }
+
+fn py_siblings(a_def: &str, b_def: &str, body: &str) -> String {
+    let m = |def: &str, n: &str| format!("    {def}\n{}", body.replace("N", n));
+    format!(
+        "class Base:\n    pass\n\nclass A(Base):\n{}\nclass B(Base):\n{}",
+        m(a_def, "1"),
+        m(b_def, "2")
+    )
+}
+
+#[test]
+fn pull_up_method_should_ReadWholeBody_When_HeaderDefaultHoldsHashOrBracket() {
+    // The `if` block is nested under the def, so a body that wrongly starts at the second line
+    // would still look identical if the differing `a = N` line were skipped.
+    let body = "        a = N\n        if d:\n            print(d)\n        return a\n";
+    for default in ["\"#\"", "'#'", "\")\"", "\"(\"", "'\\\"#'", "\"\"\"#\"\"\""] {
+        let def = format!("def do(self, d={default}):");
+        assert!(
+            !fires(
+                "pull-up-method",
+                PYTHON,
+                &py_siblings(&def, &def, body),
+                false
+            ),
+            "{default}: bodies differ in `a = N`"
+        );
+    }
+    let same = "        a = 1\n        if d:\n            print(d)\n        return a\n";
+    let def = "def do(self, d=\"#\"):";
+    let src = py_siblings(def, def, same);
+    assert!(
+        fires("pull-up-method", PYTHON, &src, false),
+        "identical bodies still fire"
+    );
+}
+
+#[test]
+fn pull_up_method_should_StaySilent_When_DecoratorOrAsyncDiffers() {
+    let body = "        a = 1\n        if d:\n            print(d)\n        return a\n";
+    let plain = "def do(self, d):";
+    for other in [
+        "@staticmethod\n    def do(self, d):",
+        "async def do(self, d):",
+    ] {
+        let src = py_siblings(plain, other, body);
+        assert!(!fires("pull-up-method", PYTHON, &src, false), "{other}");
+    }
+    assert!(fires(
+        "pull-up-method",
+        PYTHON,
+        &py_siblings(plain, plain, body),
+        false
+    ));
+}

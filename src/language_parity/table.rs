@@ -519,6 +519,7 @@ const TS_JS_METHODS: &str =
 const PORTED_EXCLUDED: &str =
     "Ported in T3.6g/T3.6h; the default scope excludes this language until a corpus run lifts it";
 const PUBLIC_ONLY: &str = "Ported in T3.6g/T3.6h; excluded by default scope. Only public methods survive the model's exported-only prune (Java `public`, Python no leading underscore), so most methods are never seen";
+const PY_FIELDS: &str = "Python attribute access is not extracted (`field_accesses` is off for Python in language_caps), so the field-data checks cannot see it";
 
 /// Why a `Planned` cell is a gap although the plan table had it as built.
 pub static GAP_NOTES: &[(&str, Column, &str)] = &[
@@ -537,4 +538,7 @@ pub static GAP_NOTES: &[(&str, Column, &str)] = &[
     ("collapse-hierarchy", Column::Python, PUBLIC_ONLY),
     ("collapse-hierarchy", Column::Java, PUBLIC_ONLY),
     ("collapse-hierarchy", Column::Kotlin, PORTED_EXCLUDED),
+    ("pull-up-field", Column::Python, PY_FIELDS),
+    ("push-down-field", Column::Python, PY_FIELDS),
+    ("extract-superclass", Column::Python, PY_FIELDS),
 ];

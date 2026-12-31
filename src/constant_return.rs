@@ -190,7 +190,7 @@ mod tests {
     #[test]
     fn java_should_BeConstant_When_BodyIsOneLiteralReturn() {
         for lit in [
-            "\"x\"", "1", "0x1F", "1.5", "'c'", "true", "false", "null", "0b1", "017",
+            "\"x\"", "1", "0x1F", "1.5", "'c'", "true", "false", "null", "0b1", "017", "0x1p3",
         ] {
             assert!(java(&format!("return {lit};")), "{lit}");
         }
@@ -238,6 +238,11 @@ mod tests {
     fn kotlin_should_NotBeConstant_When_TemplateOrComputed() {
         assert!(!kotlin("fun f() = \"a$b\""));
         assert!(!kotlin("fun f() = \"a${b}\""));
+        assert!(
+            !kotlin("fun f() = \"\"\"a$b\"\"\""),
+            "template in a raw string"
+        );
+        assert!(!kotlin("fun f() = \"\"\"a${b}\"\"\""));
         assert!(!kotlin("fun f() = x"));
         assert!(!kotlin("fun f() = 1 + 2"));
         assert!(!kotlin("fun f() = g()"));

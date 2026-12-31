@@ -1988,6 +1988,13 @@ fn signature_and_body(
     }
     let sig = if m.file.extension().is_some_and(|e| e == "go") {
         String::new()
+    } else if is_python {
+        // Decorators and `async` change what the body means once moved.
+        format!(
+            "{} {}",
+            crate::pull_up_python::header_kind(&lines[..m.line - 1], slice),
+            signature_params_text(slice, &m.name)
+        )
     } else {
         signature_params_text(slice, &m.name)
     };
