@@ -283,7 +283,7 @@ fn model_cells_should_FireExactlyWhereSupported_When_FixturesRunThroughArchitect
 
 /// `Supported` cells of the model-check rows (24 to 43), the structural row (44) and the row-20
 /// Go type-switch cell.
-const MODEL_CELLS: usize = 57;
+const MODEL_CELLS: usize = 60;
 
 #[test]
 fn model_cells_should_Fail_When_TableClaimsACellThatNeverFires() {

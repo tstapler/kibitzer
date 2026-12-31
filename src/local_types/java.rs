@@ -2,11 +2,6 @@
 //! nothing. Not recorded (grammar gaps): `try (Foo f = ...)` resources, `instanceof Bar b`
 //! patterns, and record compact constructors (no `compact_constructor_declaration` lookup).
 
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "wired by the T3.6 model-check ports")
-)]
-
 use std::collections::HashMap;
 
 use tree_sitter::Node;

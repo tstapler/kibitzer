@@ -39,7 +39,7 @@ Codes: `D` default on, `O` registered but off by default, `G` a port that is not
 | 27 | `feature-envy` | O | G | G | G | G | G |
 | 28 | `god-class` | O | G | G | G | G | G |
 | 29 | `lcom` | O | E | E | E | E | E |
-| 30 | `isp-fat-interface` | O | G | N | E | G | G |
+| 30 | `isp-fat-interface` | O | O | N | E | O | O |
 | 31 | `remove-middle-man` | O | O | O | O | O | O |
 | 32 | `single-call-site-delegation` | O | O | O | O | O | O |
 | 33 | `remove-setting-method` | O | G | G | G | G | G |
@@ -55,7 +55,7 @@ Codes: `D` default on, `O` registered but off by default, `G` a port that is not
 | 43 | `unreferenced-private-symbol` | O | O | O | O | O | O |
 | 44 | `structural` | O | O | O | O | O | O |
 
-Totals over 44 families and 264 cells: D 75, O 85, G 57, E 28, N 19.
+Totals over 44 families and 264 cells: D 75, O 88, G 54, E 28, N 19.
 
 ## Registered names
 
@@ -90,7 +90,7 @@ Totals over 44 families and 264 cells: D 75, O 85, G 57, E 28, N 19.
 | `feature-envy` | Go: `feature-envy` |
 | `god-class` | Go: `god-class` |
 | `lcom` | Go: `lcom` |
-| `isp-fat-interface` | Go: `isp-fat-interface` |
+| `isp-fat-interface` | Go: `isp-fat-interface`; TypeScript: `isp-fat-interface-typescript`; Java: `isp-fat-interface-java`; Kotlin: `isp-fat-interface-kotlin` |
 | `remove-middle-man` | Go: `remove-middle-man`; TypeScript: `remove-middle-man`; JavaScript: `remove-middle-man`; Python: `remove-middle-man-python`; Java: `remove-middle-man-java`; Kotlin: `remove-middle-man-kotlin` |
 | `single-call-site-delegation` | Go: `single-call-site-delegation`; TypeScript: `single-call-site-delegation`; JavaScript: `single-call-site-delegation`; Python: `single-call-site-delegation-python`; Java: `single-call-site-delegation-java`; Kotlin: `single-call-site-delegation-kotlin` |
 | `remove-setting-method` | Go: `remove-setting-method` |
@@ -168,11 +168,8 @@ Totals over 44 families and 264 cells: D 75, O 85, G 57, E 28, N 19.
 | `lcom` | Python | Evidence gate: T4.1g |
 | `lcom` | Java | Evidence gate: T4.1g |
 | `lcom` | Kotlin | Evidence gate: T4.1g |
-| `isp-fat-interface` | TypeScript | Planned: #298 |
 | `isp-fat-interface` | JavaScript | Not applicable: JavaScript has no interface declarations, so there is no fat interface to split. |
 | `isp-fat-interface` | Python | Evidence gate: T4.1h |
-| `isp-fat-interface` | Java | Planned: #298 |
-| `isp-fat-interface` | Kotlin | Planned: #298 |
 | `remove-setting-method` | TypeScript | Planned: #298 |
 | `remove-setting-method` | JavaScript | Planned: #298 |
 | `remove-setting-method` | Python | Planned: #298 |
