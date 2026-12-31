@@ -70,6 +70,21 @@ impl LocalTypes for JavaLocalTypes {
     ) -> Option<String> {
         resolve_single_qualifier(type_name, file_aliases)
     }
+
+    fn is_library_type(&self, name: &str) -> bool {
+        super::JVM_LIBRARY_TYPES.contains(&name)
+    }
+
+    // `field_access` is never a method call; `a.b.m()` reads field `b` of `a`.
+    fn data_member_access<'a>(&self, node: Node<'a>) -> Option<(Node<'a>, Node<'a>)> {
+        if node.kind() != "field_access" {
+            return None;
+        }
+        let object = node
+            .child_by_field_name("object")
+            .filter(|o| o.kind() == "identifier")?;
+        Some((object, node.child_by_field_name("field")?))
+    }
 }
 
 impl JavaLocalTypes {

@@ -149,17 +149,17 @@ const EXPECTED: [(&str, &str, &str); 7] = [
     (
         "typescript",
         "TypeScript",
-        "DDDDDODDOOOOONOOOEOEEENONDGGEOOOOGGDDGGGDGOO",
+        "DDDDDODDOOOOONOOOEOEEENONDOOEOOOOGGDDGGGDGOO",
     ),
     (
         "tsx",
         "TypeScript",
-        "DDDDDODDOOOOONOOOEOEEENONDGGEOOOOGGDDGGGDGOO",
+        "DDDDDODDOOOOONOOOEOEEENONDOOEOOOOGGDDGGGDGOO",
     ),
     (
         "javascript",
         "JavaScript",
-        "DDDDDODDDOOOONONOEOEEENONGGGENOOOGGDDNGGDGOO",
+        "DDDDDODDDOOOONONOEOEEENONGOOENOOOGGDDNGGDGOO",
     ),
     (
         "python",
@@ -169,12 +169,12 @@ const EXPECTED: [(&str, &str, &str); 7] = [
     (
         "java",
         "Java",
-        "DDDDDODODOODOOOOOEOEEENONGGGEOOOOGGDDGGGGGOO",
+        "DDDDDODODOODOOOOOEOEEENONGOOEOOOOGGDDGGGGGOO",
     ),
     (
         "kotlin",
         "Kotlin",
-        "DDDDDODODOOOOEOOOEOEEENONGGGEOOOOGGDDGGGGGOO",
+        "DDDDDODODOOOOEOOOEOEEENONGOOEOOOOGGDDGGGGGOO",
     ),
 ];
 

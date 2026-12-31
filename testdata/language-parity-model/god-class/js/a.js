@@ -1,7 +1,8 @@
 export class Data { a = 1; b = 2; c = 3; d = 4; e = 5; f = 6; }
 export class G {
   p = 0; q = 0; r = 0; s = 0;
-  m1(d) {
+  m1() {
+    const d = new Data();
     let x = d.a + d.b + d.c + d.d + d.e + d.f;
     if (x > 0) { x++; }
     if (x > 1) { x++; }

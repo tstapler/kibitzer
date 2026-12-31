@@ -1,9 +1,10 @@
 //! Per-language adapter for the syntactic local-type walk that `god_class` (ATFD),
 //! `feature_envy` and `isp_fat_interface` share: re-locating a symbol's declaration
 //! node, collecting the locals whose type is readable without type inference, and
-//! resolving a qualified type through the file's import aliases. Go is the only adapter
-//! `god_class` and `feature_envy` are wired to; ECMAScript, Java and Kotlin adapters live in the
-//! submodules and are reached through [`for_language`] (wired by `isp_fat_interface_lang`).
+//! resolving a qualified type through the file's import aliases. `god_class` and
+//! `feature_envy` reach every adapter through [`for_language`]; `isp_fat_interface` stays
+//! bound to [`GO`] (`isp_fat_interface_lang` reaches the others). The ECMAScript, Java and Kotlin
+//! adapters live in the submodules.
 //!
 //! Shared limits of the non-Go adapters, each a grammar gap rather than a guess:
 //! - `val x = Foo()` (Kotlin) is indistinguishable from a function call without name
@@ -53,11 +54,100 @@ pub(crate) trait LocalTypes {
         type_name: &str,
         file_aliases: Option<&HashMap<String, String>>,
     ) -> Option<String>;
+
+    /// `(operand, field)` when `node` reads a field (not a method call) of a bare identifier,
+    /// the one shape ATFD counts: `local.field`.
+    fn data_member_access<'a>(&self, node: Node<'a>) -> Option<(Node<'a>, Node<'a>)>;
+
+    /// Whether the unqualified `name` is a standard-library type, whose members are not a
+    /// user type's data: reading `s.length` or `e.message` is not foreign-data access.
+    /// Matched by name, so a user type that reuses one of these names is not counted either.
+    fn is_library_type(&self, _name: &str) -> bool {
+        false
+    }
 }
 
+const ECMA_LIBRARY_TYPES: &[&str] = &[
+    "Array",
+    "BigInt",
+    "Boolean",
+    "Buffer",
+    "Date",
+    "Error",
+    "EvalError",
+    "Function",
+    "Headers",
+    "Map",
+    "Number",
+    "Object",
+    "Promise",
+    "RangeError",
+    "ReferenceError",
+    "RegExp",
+    "Request",
+    "Response",
+    "Set",
+    "String",
+    "Symbol",
+    "SyntaxError",
+    "TypeError",
+    "URIError",
+    "URL",
+    "URLSearchParams",
+    "WeakMap",
+    "WeakSet",
+];
+
+const JVM_LIBRARY_TYPES: &[&str] = &[
+    "Any",
+    "Boolean",
+    "Byte",
+    "CharSequence",
+    "Char",
+    "Character",
+    "Class",
+    "Collection",
+    "Comparable",
+    "Date",
+    "Double",
+    "Duration",
+    "Error",
+    "Exception",
+    "File",
+    "Float",
+    "Instant",
+    "Int",
+    "Integer",
+    "Iterable",
+    "Iterator",
+    "List",
+    "LocalDate",
+    "LocalDateTime",
+    "Long",
+    "Map",
+    "Number",
+    "Object",
+    "Optional",
+    "Pair",
+    "Path",
+    "Regex",
+    "RuntimeException",
+    "Sequence",
+    "Set",
+    "Short",
+    "String",
+    "StringBuilder",
+    "Thread",
+    "Throwable",
+    "Triple",
+    "URI",
+    "URL",
+    "UUID",
+    "Uri",
+];
+
 /// The adapter for `language`, or `None` for one without a local-type walker (Rust, Python
-/// and Bash). `isp_fat_interface_lang` is the only consumer of the non-Go adapters so far;
-/// `god_class` and `feature_envy` stay bound to [`GO`].
+/// and Bash).
 pub(crate) fn for_language(language: Language) -> Option<&'static dyn LocalTypes> {
     match language {
         Language::Go => Some(&GO),
@@ -196,6 +286,17 @@ impl LocalTypes for GoLocalTypes {
         let (alias, name) = type_name.split_once('.')?;
         let target_package = file_aliases?.get(alias)?;
         Some(format!("{target_package}::{name}"))
+    }
+
+    fn data_member_access<'a>(&self, node: Node<'a>) -> Option<(Node<'a>, Node<'a>)> {
+        if GoKind::of(node) != GoKind::SelectorExpression || crate::god_class::is_call_target(node)
+        {
+            return None;
+        }
+        let operand = node
+            .child_by_field_name("operand")
+            .filter(|o| GoKind::of(*o) == GoKind::Identifier)?;
+        Some((operand, node.child_by_field_name("field")?))
     }
 }
 
@@ -476,5 +577,168 @@ func M(i interface{}, s []S) {
                 "{lang:?} adapter"
             );
         }
+    }
+
+    fn accesses(lang: Language, src: &str) -> Vec<(String, String)> {
+        fn walk(lt: &dyn LocalTypes, node: Node, src: &str, out: &mut Vec<(String, String)>) {
+            if let Some((operand, field)) = lt.data_member_access(node) {
+                out.push((
+                    node_text(operand, src).to_string(),
+                    node_text(field, src).to_string(),
+                ));
+            }
+            let mut cursor = node.walk();
+            for child in node.children(&mut cursor) {
+                walk(lt, child, src, out);
+            }
+        }
+        let tree = GrammarCache::new().parse(lang, src).unwrap();
+        let mut out = Vec::new();
+        walk(for_language(lang).unwrap(), tree.root_node(), src, &mut out);
+        out
+    }
+
+    #[test]
+    fn data_member_access_counts_a_field_read_and_not_a_call_in_every_language() {
+        let cases = [
+            (
+                Language::Go,
+                "package p\nfunc f(a A) { _ = a.b; a.M(); a.c.M(); _ = (*a).d; _ = f().e }\n",
+                vec![("a", "b"), ("a", "c")],
+            ),
+            (
+                Language::TypeScript,
+                "function f(a: A) { a.b; a.m(); a.c.m(); new a.K(); this.x; a?.d; a[0]; g().e; }",
+                vec![("a", "b"), ("a", "c"), ("a", "d")],
+            ),
+            (
+                Language::Tsx,
+                "function f(a: A) { a.b; a.m(); return <div/>; }",
+                vec![("a", "b")],
+            ),
+            (
+                Language::JavaScript,
+                "function f(a) { a.b; a.m(); a.c.m(); new a.K(); this.x; }",
+                vec![("a", "b"), ("a", "c")],
+            ),
+            (
+                Language::Java,
+                "class A { void f(B a) { int x = a.b; a.m(); a.c.m(); int y = this.x; } }",
+                vec![("a", "b"), ("a", "c")],
+            ),
+            (
+                Language::Kotlin,
+                "class A { fun f(a: B) { val x = a.b; a.m(); a.c.m(); val y = this.x; a?.d } }",
+                vec![("a", "b"), ("a", "c"), ("a", "d")],
+            ),
+        ];
+        for (lang, src, want) in cases {
+            let want: Vec<(String, String)> = want
+                .into_iter()
+                .map(|(a, b)| (a.to_string(), b.to_string()))
+                .collect();
+            assert_eq!(accesses(lang, src), want, "{lang:?}");
+        }
+    }
+
+    /// Spelled out (not read from the consts) so deleting one name from a list fails.
+    #[test]
+    fn every_listed_library_type_is_recognised_and_a_user_type_is_not() {
+        let ecma = [
+            "Array",
+            "BigInt",
+            "Boolean",
+            "Buffer",
+            "Date",
+            "Error",
+            "EvalError",
+            "Function",
+            "Headers",
+            "Map",
+            "Number",
+            "Object",
+            "Promise",
+            "RangeError",
+            "ReferenceError",
+            "RegExp",
+            "Request",
+            "Response",
+            "Set",
+            "String",
+            "Symbol",
+            "SyntaxError",
+            "TypeError",
+            "URIError",
+            "URL",
+            "URLSearchParams",
+            "WeakMap",
+            "WeakSet",
+        ];
+        let jvm = [
+            "Any",
+            "Boolean",
+            "Byte",
+            "CharSequence",
+            "Char",
+            "Character",
+            "Class",
+            "Collection",
+            "Comparable",
+            "Date",
+            "Double",
+            "Duration",
+            "Error",
+            "Exception",
+            "File",
+            "Float",
+            "Instant",
+            "Int",
+            "Integer",
+            "Iterable",
+            "Iterator",
+            "List",
+            "LocalDate",
+            "LocalDateTime",
+            "Long",
+            "Map",
+            "Number",
+            "Object",
+            "Optional",
+            "Pair",
+            "Path",
+            "Regex",
+            "RuntimeException",
+            "Sequence",
+            "Set",
+            "Short",
+            "String",
+            "StringBuilder",
+            "Thread",
+            "Throwable",
+            "Triple",
+            "URI",
+            "URL",
+            "UUID",
+            "Uri",
+        ];
+        for (lang, names) in [
+            (Language::TypeScript, &ecma[..]),
+            (Language::JavaScript, &ecma[..]),
+            (Language::Java, &jvm[..]),
+            (Language::Kotlin, &jvm[..]),
+        ] {
+            let lt = for_language(lang).unwrap();
+            for name in names {
+                assert!(lt.is_library_type(name), "{lang:?}: {name}");
+            }
+            assert!(!lt.is_library_type("Invoice"), "{lang:?}");
+        }
+        assert_eq!(ECMA_LIBRARY_TYPES.len(), ecma.len());
+        assert_eq!(JVM_LIBRARY_TYPES.len(), jvm.len());
+        assert!(
+            !for_language(Language::Go)
+                .unwrap()
+                .is_library_type("String")
+        );
     }
 }

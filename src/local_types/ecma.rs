@@ -70,6 +70,30 @@ impl LocalTypes for EcmaLocalTypes {
     ) -> Option<String> {
         resolve_single_qualifier(type_name, file_aliases)
     }
+
+    fn is_library_type(&self, name: &str) -> bool {
+        super::ECMA_LIBRARY_TYPES.contains(&name)
+    }
+
+    // `a.b` that is neither a callee (`a.b()`) nor a class reference (`new a.B()`).
+    fn data_member_access<'a>(&self, node: Node<'a>) -> Option<(Node<'a>, Node<'a>)> {
+        if node.kind() != "member_expression" {
+            return None;
+        }
+        let object = node
+            .child_by_field_name("object")
+            .filter(|o| o.kind() == "identifier")?;
+        let property = node.child_by_field_name("property")?;
+        let is_callee_or_ctor = node.parent().is_some_and(|p| {
+            let role = match p.kind() {
+                "call_expression" => "function",
+                "new_expression" => "constructor",
+                _ => return false,
+            };
+            p.child_by_field_name(role) == Some(node)
+        });
+        (!is_callee_or_ctor).then_some((object, property))
+    }
 }
 
 impl EcmaLocalTypes {

@@ -38,10 +38,88 @@ impl LanguageProfile {
         self.test_path.is_some_and(|f| f(path))
     }
 
+    /// [`is_test_path`](Self::is_test_path) plus the JVM source-set and ECMAScript layouts it
+    /// misses (`commonTest`, `testFixtures`, `*Spec.kt`, `e2e/`, `*.stories.ts`). Unlike
+    /// `checkers::is_test_file` it never reads a `spec` or `testing` directory as test code
+    /// for Java/Kotlin, where those are ordinary package names.
+    pub(crate) fn is_test_code_path(&self, path: &Path) -> bool {
+        self.is_test_path(path)
+            || match self.language {
+                Language::Java | Language::Kotlin => jvm_test_layout(path, self.language),
+                Language::TypeScript | Language::Tsx | Language::JavaScript => {
+                    ecma_test_layout(path)
+                }
+                _ => false,
+            }
+    }
+
     /// Rust uses `is_generated_rust` (also `@generated`); the others `file_size::is_generated`.
     pub(crate) fn has_generated_header(&self, source: &str) -> bool {
         (self.generated_header)(source)
     }
+}
+
+fn component_names(path: &Path) -> Vec<String> {
+    path.components()
+        .filter_map(|c| c.as_os_str().to_str())
+        .map(str::to_ascii_lowercase)
+        .collect()
+}
+
+fn jvm_test_layout(path: &Path, language: Language) -> bool {
+    let cased: Vec<&str> = path
+        .components()
+        .filter_map(|c| c.as_os_str().to_str())
+        .collect();
+    let cased = &cased[..cased.len().saturating_sub(1)];
+    // A KMP/Gradle source set is the directory right under `src`: `commonTest`, `jvmTest`,
+    // `androidTest`, `integrationTest`, `testFixtures`. Case-sensitive on the `Test` suffix so
+    // production sets like `latest` and `contest` are not read as tests.
+    let source_set_is_test = cased.windows(2).any(|w| {
+        w[0].eq_ignore_ascii_case("src")
+            && (w[1].ends_with("Test")
+                || w[1].ends_with("Tests")
+                || w[1].eq_ignore_ascii_case("testfixtures"))
+    });
+    let dirs = component_names(path);
+    let dirs = &dirs[..dirs.len().saturating_sub(1)];
+    let in_test_dir = dirs.iter().any(|d| d == "test" || d == "tests");
+    let stem = path.file_stem().and_then(|n| n.to_str()).unwrap_or("");
+    // `Spec` is a Kotest naming convention only; in Java `JobSpec` is an ordinary model class.
+    let test_name =
+        stem.ends_with("TestBase") || (language == Language::Kotlin && stem.ends_with("Spec"));
+    source_set_is_test || in_test_dir || test_name
+}
+
+fn ecma_test_layout(path: &Path) -> bool {
+    const DIRS: &[&str] = &[
+        "test",
+        "tests",
+        "spec",
+        "__tests__",
+        "__mocks__",
+        "__fixtures__",
+        "fixtures",
+        "e2e",
+        "cypress",
+        "test-utils",
+        "testutils",
+        "test-helpers",
+        "testing",
+    ];
+    let dirs = component_names(path);
+    let in_test_dir = dirs[..dirs.len().saturating_sub(1)]
+        .iter()
+        .any(|d| DIRS.contains(&d.as_str()));
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+    let segments: Vec<&str> = name.split('.').collect();
+    let marked = segments
+        .get(1..segments.len().saturating_sub(1))
+        .is_some_and(|mid| {
+            mid.iter()
+                .any(|m| matches!(*m, "test" | "spec" | "e2e" | "e2e-spec" | "stories" | "cy"))
+        });
+    in_test_dir || marked
 }
 
 /// Paths that separate near-identical test-file rules; shared by the migration oracle tests.
@@ -95,6 +173,83 @@ mod tests {
         assert!(!rust.is_test_path(Path::new("src/a_test.rs")));
         let ts = LanguageProfile::for_language(Language::TypeScript);
         assert!(ts.is_test_path(Path::new("src/a.spec.ts")));
+    }
+
+    #[test]
+    fn test_code_path_covers_jvm_source_sets_and_ecma_layouts_but_not_spec_packages() {
+        let is =
+            |lang, p: &str| LanguageProfile::for_language(lang).is_test_code_path(Path::new(p));
+        for p in [
+            "src/commonTest/kotlin/K.kt",
+            "src/jvmTest/kotlin/K.kt",
+            "src/androidTest/kotlin/K.kt",
+            "src/testFixtures/kotlin/K.kt",
+            "src/main/kotlin/KSpec.kt",
+            "src/test/kotlin/K.kt",
+            "tests/K.kt",
+            "src/main/kotlin/FooTestBase.kt",
+        ] {
+            assert!(is(Language::Kotlin, p), "{p}");
+        }
+        for p in [
+            "src/androidTest/java/p/E.java",
+            "src/integrationTest/java/p/F.java",
+            "src/testFixtures/java/p/I.java",
+            "src/test/java/p/A.java",
+            "src/main/java/p/ATest.java",
+            "src/main/java/p/AIT.java",
+            "src/componentTests/java/p/G.java",
+        ] {
+            assert!(is(Language::Java, p), "{p}");
+        }
+        for p in [
+            "src/main/kotlin/com/acme/spec/A.kt",
+            "src/main/kotlin/com/acme/testing/A.kt",
+            "src/main/kotlin/p/Latest.kt",
+            "src/main/kotlin/p/Contest.kt",
+            "src/latest/kotlin/p/A.kt",
+            "src/contest/kotlin/p/A.kt",
+        ] {
+            assert!(!is(Language::Kotlin, p), "{p}");
+        }
+        for p in [
+            "src/main/java/com/acme/spec/A.java",
+            "src/main/java/com/acme/testing/C.java",
+            "src/main/java/com/acme/billing/B.java",
+            "src/main/java/com/acme/JobSpec.java",
+            "src/main/java/com/acme/src/Latest.java",
+            "src/latest/java/p/A.java",
+            "src/contest/java/p/A.java",
+        ] {
+            assert!(!is(Language::Java, p), "{p}");
+        }
+        for p in [
+            "e2e/e.ts",
+            "cypress/i.ts",
+            "src/__mocks__/f.ts",
+            "src/fixtures/l.ts",
+            "src/testing/t.ts",
+            "src/stories/m.stories.ts",
+            "src/test-utils/k.ts",
+            "src/__fixtures__/a.ts",
+            "src/testutils/a.ts",
+            "src/test-helpers/a.ts",
+            "src/login.cy.ts",
+            "src/n.e2e-spec.ts",
+            "src/a.spec.ts",
+            "spec/a.js",
+        ] {
+            let lang = Language::for_path(Path::new(p)).unwrap();
+            assert!(is(lang, p), "{p}");
+        }
+        for p in [
+            "src/app/service.ts",
+            "src/testing-library.ts",
+            "src/contest/a.ts",
+            "src/e2e.ts",
+        ] {
+            assert!(!is(Language::TypeScript, p), "{p}");
+        }
     }
 
     #[test]

@@ -60,6 +60,23 @@ impl LocalTypes for KotlinLocalTypes {
     ) -> Option<String> {
         resolve_single_qualifier(type_name, file_aliases)
     }
+
+    fn is_library_type(&self, name: &str) -> bool {
+        super::JVM_LIBRARY_TYPES.contains(&name)
+    }
+
+    // `a.b` as a receiver or value; `a.b(...)` (the callee of a `call_expression`) is a call.
+    fn data_member_access<'a>(&self, node: Node<'a>) -> Option<(Node<'a>, Node<'a>)> {
+        if node.kind() != "navigation_expression" {
+            return None;
+        }
+        let object = node.named_child(0).filter(|o| o.kind() == "identifier")?;
+        let field = node.named_child(1).filter(|f| f.kind() == "identifier")?;
+        let is_callee = node
+            .parent()
+            .is_some_and(|p| p.kind() == "call_expression" && p.named_child(0) == Some(node));
+        (!is_callee).then_some((object, field))
+    }
 }
 
 // Matches the `vararg` modifier node itself: annotation text such as `@Suppress("vararg")`

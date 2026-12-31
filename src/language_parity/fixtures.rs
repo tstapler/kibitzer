@@ -135,7 +135,53 @@ pub(super) static LANG_FIXTURES: &[(&str, Column, Fixture)] = &[
     ("bulk-fetch-linear-scan", Column::Kotlin, bulk_fetch_kotlin),
     ("api-compat", Column::Java, api_compat_java),
     ("api-compat", Column::Kotlin, api_compat_kotlin),
+    ("feature-envy", Column::TypeScript, feature_envy_typescript),
+    ("feature-envy", Column::JavaScript, feature_envy_javascript),
+    ("feature-envy", Column::Java, feature_envy_java),
+    ("feature-envy", Column::Kotlin, feature_envy_kotlin),
+    ("god-class", Column::TypeScript, god_class_typescript),
+    ("god-class", Column::JavaScript, god_class_javascript),
+    ("god-class", Column::Java, god_class_java),
+    ("god-class", Column::Kotlin, god_class_kotlin),
 ];
+
+/// The committed `testdata/language-parity-model` fixture through the architecture dispatch.
+fn model_fixture(engine: &str, column: Column) -> usize {
+    let files = super::model_fixtures::fixture(engine, column).expect("fixture dir exists");
+    super::model_fixtures::finding_count(engine, &files, &crate::config::default_checks())
+}
+
+fn feature_envy_typescript() -> usize {
+    model_fixture("feature-envy", Column::TypeScript)
+}
+
+fn feature_envy_javascript() -> usize {
+    model_fixture("feature-envy", Column::JavaScript)
+}
+
+fn feature_envy_java() -> usize {
+    model_fixture("feature-envy", Column::Java)
+}
+
+fn feature_envy_kotlin() -> usize {
+    model_fixture("feature-envy", Column::Kotlin)
+}
+
+fn god_class_typescript() -> usize {
+    model_fixture("god-class", Column::TypeScript)
+}
+
+fn god_class_javascript() -> usize {
+    model_fixture("god-class", Column::JavaScript)
+}
+
+fn god_class_java() -> usize {
+    model_fixture("god-class", Column::Java)
+}
+
+fn god_class_kotlin() -> usize {
+    model_fixture("god-class", Column::Kotlin)
+}
 
 fn run(
     name: &str,

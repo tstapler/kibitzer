@@ -12,7 +12,8 @@ use crate::config::{Check, default_checks};
 const DOC: &str = include_str!("../../docs/language-parity.md");
 
 /// Cell counts of the plan's gap table (section 1.3) after the 2026-12-26 TS/JS fixture re-check: D, O, G, E, N.
-const EXPECTED_TOTALS: [(char, usize); 5] = [('D', 75), ('O', 92), ('G', 49), ('E', 28), ('N', 20)];
+const EXPECTED_TOTALS: [(char, usize); 5] =
+    [('D', 75), ('O', 100), ('G', 41), ('E', 28), ('N', 20)];
 
 fn exempt_names() -> BTreeSet<&'static str> {
     EXEMPT.iter().map(|e| e.name).collect()
