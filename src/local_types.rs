@@ -2,12 +2,12 @@
 //! `feature_envy` and `isp_fat_interface` share: re-locating a symbol's declaration
 //! node, collecting the locals whose type is readable without type inference, and
 //! resolving a qualified type through the file's import aliases. Go is the only adapter
-//! a consumer is wired to; ECMAScript, Python, Java and Kotlin adapters live in the
+//! a consumer is wired to; ECMAScript, Java and Kotlin adapters live in the
 //! submodules and are reached through [`for_language`] once a port (T3.6) wires them.
 //!
 //! Shared limits of the non-Go adapters, each a grammar gap rather than a guess:
-//! - `x = Foo()` (Python) and `val x = Foo()` (Kotlin) are indistinguishable from a
-//!   function call without name resolution, so only annotated locals are recorded.
+//! - `val x = Foo()` (Kotlin) is indistinguishable from a function call without name
+//!   resolution, so only annotated locals are recorded.
 //! - Import aliases are Go-only (`ArchModel::file_import_aliases`), so a dotted type
 //!   resolves to `None` for every other language until an alias model exists.
 //! - Generic, union, array and function types resolve to `None`, as Go's do.
@@ -23,7 +23,6 @@ use crate::node_kind::GoKind;
 mod ecma;
 mod java;
 mod kotlin;
-mod python;
 
 pub(crate) trait LocalTypes {
     /// Finds the function or method declaration node whose declared name and 1-indexed
@@ -56,8 +55,8 @@ pub(crate) trait LocalTypes {
     ) -> Option<String>;
 }
 
-/// The adapter for `language`, or `None` for one without a local-type walker (Rust and
-/// Bash). No consumer calls this yet: `god_class`, `feature_envy` and `isp_fat_interface`
+/// The adapter for `language`, or `None` for one without a local-type walker (Rust, Python
+/// and Bash). No consumer calls this yet: `god_class`, `feature_envy` and `isp_fat_interface`
 /// stay bound to [`GO`], so the new adapters produce no output.
 #[cfg_attr(
     not(test),
@@ -67,15 +66,17 @@ pub(crate) fn for_language(language: Language) -> Option<&'static dyn LocalTypes
     match language {
         Language::Go => Some(&GO),
         Language::TypeScript | Language::Tsx | Language::JavaScript => Some(&ecma::ECMA),
-        Language::Python => Some(&python::PYTHON),
         Language::Java => Some(&java::JAVA),
         Language::Kotlin => Some(&kotlin::KOTLIN),
-        Language::Rust | Language::Bash => None,
+        // No Python adapter: its field-data spike missed the recall bar (T3.2a), so T3.5c
+        // does not run.
+        Language::Python | Language::Rust | Language::Bash => None,
     }
 }
 
 /// Depth-first search for a node of one of `kinds` whose `name` field reads `name` and
-/// whose start line is `line` (1-indexed); the shared body of the non-Go `find_method_node`s.
+/// whose start line is `line` (1-indexed). The name is compared raw, so a symbol whose
+/// extracted name was rewritten (a TS computed method) is not found.
 fn find_named_declaration<'a>(
     node: Node<'a>,
     line: usize,
@@ -449,14 +450,17 @@ func M(i interface{}, s []S) {
     #[test]
     fn for_language_covers_every_language_with_a_walker() {
         for lang in Language::ALL {
-            let expected = !matches!(lang, Language::Rust | Language::Bash);
+            let expected = !matches!(lang, Language::Rust | Language::Python | Language::Bash);
             assert_eq!(for_language(*lang).is_some(), expected, "{lang:?}");
         }
     }
 
     #[test]
     fn each_adapter_finds_its_own_languages_declaration() {
+        // Go's `method_declaration` is the one kind no ECMAScript declaration shares, so a
+        // Go source fails to find its method under any other adapter.
         let cases = [
+            (Language::Go, "package p; func (r R) M(a Foo) {}\n", "M"),
             (Language::TypeScript, "class A { m(a: Foo) {} }\n", "m"),
             (Language::JavaScript, "function f(a) {}\n", "f"),
             (
@@ -464,7 +468,6 @@ func M(i interface{}, s []S) {
                 "function f(a: Foo) { return <div/>; }\n",
                 "f",
             ),
-            (Language::Python, "def f(a: Foo): pass\n", "f"),
             (Language::Java, "class A { void m(Foo a) {} }\n", "m"),
             (Language::Kotlin, "fun f(a: Foo) {}\n", "f"),
         ];

@@ -67,13 +67,22 @@ impl LocalTypes for KotlinLocalTypes {
     }
 }
 
+// Matches the `vararg` modifier node itself: annotation text such as `@Suppress("vararg")`
+// must not count.
+fn has_vararg_modifier(modifiers: Node, source: &str) -> bool {
+    let mut cursor = modifiers.walk();
+    modifiers
+        .named_children(&mut cursor)
+        .any(|m| m.kind() == "parameter_modifier" && node_text(m, source) == "vararg")
+}
+
 impl KotlinLocalTypes {
     fn collect_parameters(&self, params: Node, source: &str, out: &mut HashMap<String, String>) {
         let mut variadic = false;
         let mut cursor = params.walk();
         for child in params.named_children(&mut cursor) {
             match child.kind() {
-                "parameter_modifiers" => variadic = node_text(child, source).contains("vararg"),
+                "parameter_modifiers" => variadic = has_vararg_modifier(child, source),
                 "parameter" => {
                     // A `vararg` parameter is an array of its declared type.
                     if !variadic && let Some((name, ty)) = self.declared(child, source) {
@@ -118,7 +127,7 @@ mod tests {
     use crate::checker::{GrammarCache, Language};
 
     const SRC: &str = "class A(val f: Foo) {
-    fun m(a: Foo, b: ns.Bar, c: Foo?, d: List<Foo>, vararg e: Foo, g: Foo) {
+    fun m(a: Foo, b: ns.Bar, c: Foo?, d: List<Foo>, vararg e: Foo, g: Foo, noinline n: Foo, @Suppress(\"vararg\") s: Foo) {
         val x: Foo = Foo()
         var y = Pt()
         val (p: P, q) = pair
@@ -154,7 +163,9 @@ fun String.ext(h: H) {}
                 ("c", "Foo"),
                 ("deep", "Deep"),
                 ("g", "Foo"),
+                ("n", "Foo"),
                 ("p", "P"),
+                ("s", "Foo"),
                 ("x", "Foo"),
                 ("z", "ns.Q"),
             ])
