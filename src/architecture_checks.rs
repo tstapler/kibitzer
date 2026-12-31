@@ -1311,15 +1311,25 @@ pub(crate) fn methods_by_type_where(
     pkg: &crate::arch_model::PackageNode,
     keep: impl Fn(&crate::arch_model::SymbolNode) -> bool,
 ) -> BTreeMap<&str, Vec<&str>> {
-    let mut map: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    method_symbols_by_type_where(pkg, keep)
+        .into_iter()
+        .map(|(ty, syms)| (ty, syms.into_iter().map(|s| s.id.as_str()).collect()))
+        .collect()
+}
+
+/// [`methods_by_type_where`] keeping the symbols: overloads share one id, so a per-id lookup
+/// would judge only one of them.
+pub(crate) fn method_symbols_by_type_where(
+    pkg: &crate::arch_model::PackageNode,
+    keep: impl Fn(&crate::arch_model::SymbolNode) -> bool,
+) -> BTreeMap<&str, Vec<&crate::arch_model::SymbolNode>> {
+    let mut map: BTreeMap<&str, Vec<&crate::arch_model::SymbolNode>> = BTreeMap::new();
     for sym in &pkg.symbols {
         if sym.kind == crate::arch_model::SymbolKind::Method
             && let Some(parent) = &sym.parent
             && keep(sym)
         {
-            map.entry(parent.as_str())
-                .or_default()
-                .push(sym.id.as_str());
+            map.entry(parent.as_str()).or_default().push(sym);
         }
     }
     map

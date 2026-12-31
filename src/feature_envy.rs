@@ -3,23 +3,22 @@
 //! Foreign field accesses come from `god_class`'s ATFD walker, foreign calls from
 //! `ArchModel::call_edges`, own accesses from `ArchModel::field_accesses`. Go, TypeScript,
 //! JavaScript, Java and Kotlin (the `LocalTypes` adapters); Rust has `feature-envy-rust`.
-//! Opt-in via `model_registry()`. Skips test files, delegation-named types, pure delegations, tiny methods,
-//! orchestrator/config receivers (`ORCHESTRATOR_SUFFIXES`) and method-less record targets.
+//! Opt-in via `model_registry()`. Skips test files, delegation-named types, pure delegations,
+//! tiny methods, orchestrator/config receivers (`ORCHESTRATOR_SUFFIXES`) and method-less record
+//! targets.
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
-use tree_sitter::Node;
-
 use crate::arch_model::{ArchModel, PackageNode, SymbolNode};
-use crate::architecture_checks::{ArchFinding, ArchModelChecker, methods_by_type_where};
+use crate::architecture_checks::{ArchFinding, ArchModelChecker, method_symbols_by_type_where};
 use crate::checker::Language;
 use crate::checkers::is_test_file;
 use crate::config::ArchitectureConfig;
 use crate::edge_index::EdgeIndex;
 use crate::god_class::{FileCache, collect_foreign_field_accesses, locate_method};
 use crate::language_profile::LanguageProfile;
-use crate::local_types::{LocalTypes, for_language};
+use crate::local_types::for_language;
 use crate::middle_man::is_intentional_delegation_type;
 
 /// Minimum foreign share of all of a method's counted accesses.
@@ -98,10 +97,16 @@ fn is_test_support_path(path: &Path) -> bool {
 
 /// A TypeScript/JavaScript `constructor` or a Java method named after its class: copying a
 /// parameter's fields into the new object is its job, as for a builder. Go has no constructors,
-/// so a Go method that happens to share its type's name is still judged.
+/// so a Go method sharing its type's name is still judged; a Kotlin `fun Foo()` is a factory
+/// (its constructors are nameless and never reach here).
 fn is_constructor(sym: &SymbolNode, type_name: &str) -> bool {
-    Language::for_path(&sym.file).is_some_and(|lang| lang != Language::Go)
-        && (sym.name == "constructor" || sym.name == type_name)
+    match Language::for_path(&sym.file) {
+        Some(Language::TypeScript | Language::Tsx | Language::JavaScript) => {
+            sym.name == "constructor"
+        }
+        Some(Language::Java) => sym.name == type_name,
+        _ => false,
+    }
 }
 
 /// A `pkg::Type` dominant target whose package path is test scaffolding: a method that mostly
@@ -142,15 +147,7 @@ impl ArchModelChecker for FeatureEnvyChecker {
 }
 
 /// Foreign type -> count of distinct accessed fields, call targets excluded.
-fn foreign_field_accesses_per_type(
-    lt: &dyn LocalTypes,
-    method: Node,
-    source: &str,
-    own_type: &str,
-    file_aliases: Option<&HashMap<String, String>>,
-) -> HashMap<String, usize> {
-    let mut pairs: HashSet<(String, String)> = HashSet::new();
-    collect_foreign_field_accesses(lt, method, source, own_type, file_aliases, &mut pairs);
+fn count_fields_per_type(pairs: HashSet<(String, String)>) -> HashMap<String, usize> {
     let mut counts: HashMap<String, usize> = HashMap::new();
     for (ty, _field) in pairs {
         *counts.entry(ty).or_insert(0) += 1;
@@ -226,43 +223,60 @@ fn feature_envy_findings_for_package(
     model: &ArchModel,
     index: &EdgeIndex,
 ) -> Vec<ArchFinding> {
-    let symbols_by_id: HashMap<&str, &SymbolNode> =
-        pkg.symbols.iter().map(|s| (s.id.as_str(), s)).collect();
     let mut files = FileCache::by_extension();
     let mut findings = Vec::new();
 
-    for (type_name, ids) in methods_by_type_where(pkg, |sym| {
+    for (type_name, syms) in method_symbols_by_type_where(pkg, |sym| {
         Language::for_path(&sym.file).is_some_and(|lang| for_language(lang).is_some())
     }) {
         if is_intentional_delegation_type(type_name) || is_orchestrator_receiver(type_name) {
             continue;
         }
-        for id in ids {
-            let Some(sym) = symbols_by_id.get(id).copied() else {
-                continue;
-            };
-            if sym.is_pure_delegation
-                || is_constructor(sym, type_name)
-                || is_test_support_path(
-                    sym.file.strip_prefix(&model.repo_root).unwrap_or(&sym.file),
-                )
-            {
-                continue;
+        // Overloads share an id and so their edges; judge them as one method, anchored at the
+        // first. Same-named nested classes in other files share it too, hence the file in the key.
+        let mut keys: Vec<(&str, &Path)> = Vec::new();
+        for sym in &syms {
+            let key = (sym.id.as_str(), sym.file.as_path());
+            if !keys.contains(&key) {
+                keys.push(key);
             }
-            let Some(loc) = locate_method(&mut files, sym) else {
-                continue;
-            };
-            let file_aliases = model.file_import_aliases.get(&sym.file);
-            let field_counts = qualify_keys(
-                foreign_field_accesses_per_type(
+        }
+        for (id, file) in keys {
+            let mut anchor: Option<&SymbolNode> = None;
+            let mut pairs: HashSet<(String, String)> = HashSet::new();
+            for sym in syms
+                .iter()
+                .copied()
+                .filter(|s| s.id == id && s.file == file)
+            {
+                if sym.is_pure_delegation
+                    || is_constructor(sym, type_name)
+                    || is_test_support_path(
+                        sym.file.strip_prefix(&model.repo_root).unwrap_or(&sym.file),
+                    )
+                {
+                    continue;
+                }
+                let Some(loc) = locate_method(&mut files, sym) else {
+                    continue;
+                };
+                let file_aliases = model.file_import_aliases.get(&sym.file);
+                collect_foreign_field_accesses(
                     loc.lt,
                     loc.node,
                     loc.source,
                     type_name,
                     file_aliases,
-                ),
-                &pkg.path,
-            );
+                    &mut pairs,
+                );
+                if anchor.is_none_or(|a| (&sym.file, sym.line) < (&a.file, a.line)) {
+                    anchor = Some(sym);
+                }
+            }
+            let Some(sym) = anchor else {
+                continue;
+            };
+            let field_counts = qualify_keys(count_fields_per_type(pairs), &pkg.path);
             // Call edges resolve by bare method name (`arch_model::resolve_one_call_edge`), so
             // `mu.Lock()` binds to an unrelated `noCopy.Lock`; trust a call target only when the
             // type-aware field walker also saw that type accessed in this method.
@@ -922,5 +936,6 @@ mod tests {
             "Go has no constructors"
         );
         assert!(!is_constructor(&sym("a.go", "constructor"), "U"));
+        assert!(!is_constructor(&sym("U.kt", "U"), "U"), "a Kotlin factory");
     }
 }

@@ -57,7 +57,93 @@ pub(crate) trait LocalTypes {
     /// `(operand, field)` when `node` reads a field (not a method call) of a bare identifier,
     /// the one shape ATFD counts: `local.field`.
     fn data_member_access<'a>(&self, node: Node<'a>) -> Option<(Node<'a>, Node<'a>)>;
+
+    /// Whether the unqualified `name` is a standard-library type, whose members are not a
+    /// user type's data: reading `s.length` or `e.message` is not foreign-data access.
+    /// Matched by name, so a user type that reuses one of these names is not counted either.
+    fn is_library_type(&self, _name: &str) -> bool {
+        false
+    }
 }
+
+const ECMA_LIBRARY_TYPES: &[&str] = &[
+    "Array",
+    "BigInt",
+    "Boolean",
+    "Buffer",
+    "Date",
+    "Error",
+    "EvalError",
+    "Function",
+    "Headers",
+    "Map",
+    "Number",
+    "Object",
+    "Promise",
+    "RangeError",
+    "ReferenceError",
+    "RegExp",
+    "Request",
+    "Response",
+    "Set",
+    "String",
+    "Symbol",
+    "SyntaxError",
+    "TypeError",
+    "URIError",
+    "URL",
+    "URLSearchParams",
+    "WeakMap",
+    "WeakSet",
+];
+
+const JVM_LIBRARY_TYPES: &[&str] = &[
+    "Any",
+    "Boolean",
+    "Byte",
+    "CharSequence",
+    "Char",
+    "Character",
+    "Class",
+    "Collection",
+    "Comparable",
+    "Date",
+    "Double",
+    "Duration",
+    "Error",
+    "Exception",
+    "File",
+    "Float",
+    "Instant",
+    "Int",
+    "Integer",
+    "Iterable",
+    "Iterator",
+    "List",
+    "LocalDate",
+    "LocalDateTime",
+    "Long",
+    "Map",
+    "Number",
+    "Object",
+    "Optional",
+    "Pair",
+    "Path",
+    "Regex",
+    "RuntimeException",
+    "Sequence",
+    "Set",
+    "Short",
+    "String",
+    "StringBuilder",
+    "Thread",
+    "Throwable",
+    "Triple",
+    "URI",
+    "URL",
+    "UUID",
+    "Uri",
+];
 
 /// The adapter for `language`, or `None` for one without a local-type walker (Rust, Python
 /// and Bash).

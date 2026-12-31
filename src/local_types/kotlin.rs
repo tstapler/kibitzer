@@ -62,6 +62,10 @@ impl LocalTypes for KotlinLocalTypes {
     }
 
     // `a.b` as a receiver or value; `a.b(...)` (the callee of a `call_expression`) is a call.
+    fn is_library_type(&self, name: &str) -> bool {
+        super::JVM_LIBRARY_TYPES.contains(&name)
+    }
+
     fn data_member_access<'a>(&self, node: Node<'a>) -> Option<(Node<'a>, Node<'a>)> {
         if node.kind() != "navigation_expression" {
             return None;

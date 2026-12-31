@@ -304,3 +304,135 @@ fn a_constructor_copying_from_a_parameter_is_not_feature_envy() {
         assert_eq!(lines(&output, "feature-envy").len(), 1, "{path}: {output}");
     }
 }
+
+/// A Java `G` whose four `m` overloads (one id) carry `ifs` branches in the overload at
+/// `heavy` (0-based) and read six `Data` fields there; `n1` and `n2` keep TCC at 0.
+fn overloaded_god_class(heavy: usize, ifs: usize) -> String {
+    let params = [
+        "Data d",
+        "Data d, int k",
+        "Data d, int k, int j",
+        "Data d, int k, int j, int i",
+    ];
+    let mut src = String::from("class Data { int a, b, c, d, e, f; }\nclass G {\n  int q, r;\n");
+    for (i, p) in params.iter().enumerate() {
+        if i == heavy {
+            src.push_str(&format!(
+                "  int m({p}) {{ int x = d.a + d.b + d.c + d.d + d.e + d.f;\n"
+            ));
+            for n in 0..ifs {
+                src.push_str(&format!("    if (x > {n}) {{ x++; }}\n"));
+            }
+            src.push_str("    return x; }\n");
+        } else {
+            src.push_str(&format!("  int m({p}) {{ return 0; }}\n"));
+        }
+    }
+    src.push_str("  int n1() { return q; }\n  int n2() { return r; }\n}\n");
+    src
+}
+
+fn god_class_lines_for(label: &str, src: &str) -> Vec<String> {
+    let dir = repo(
+        label,
+        &[
+            ("src/G.java", src),
+            (".kibitzer/inspect.json", &config(&[GOD_ENTRY])),
+        ],
+    );
+    let output = run(&dir);
+    lines(&output, "god-class")
+        .into_iter()
+        .map(String::from)
+        .collect()
+}
+
+#[test]
+fn god_class_judges_each_overload_by_its_own_body() {
+    // True WMC is 1 + 1 + 1 + 16 + 1 + 1 = 21 (under 47); one id's last overload read for
+    // all four overloads made it 66.
+    let light = god_class_lines_for("ovl-light", &overloaded_god_class(3, 15));
+    assert!(light.is_empty(), "{light:?}");
+    // True WMC is 51 + 1 + 1 + 1 + 1 + 1 = 56; reading only the trivial last overload hid it.
+    let heavy = god_class_lines_for("ovl-heavy", &overloaded_god_class(0, 50));
+    assert_eq!(heavy.len(), 1, "{heavy:?}");
+    assert!(heavy[0].contains("WMC=56"), "{heavy:?}");
+}
+
+#[test]
+fn feature_envy_reports_overloads_as_one_method() {
+    let src = "class Data { int a, b, c, d, e, f; int sum() { return a; } }\nclass U {\n  int n;\n  int calc(Data d) { return d.a + d.b + d.c + d.d + d.e + d.f + n; }\n  int calc(Data d, int k) { return d.a + d.b + d.c + d.d + d.e + d.f + n + k; }\n}\n";
+    let dir = repo(
+        "fe-overloads",
+        &[
+            ("src/U.java", src),
+            (".kibitzer/inspect.json", &config(&[ENVY_ENTRY])),
+        ],
+    );
+    let output = run(&dir);
+    let found = lines(&output, "feature-envy");
+    assert_eq!(found.len(), 1, "{output}");
+    assert!(
+        found[0].contains("U.java:4"),
+        "anchored at the first overload: {output}"
+    );
+}
+
+#[test]
+fn reads_on_standard_library_types_are_not_foreign_data() {
+    for (label, god, _, path) in LANGS {
+        let src = god.replace("Data", "Date");
+        let dir = repo(
+            &format!("gc-lib-{label}"),
+            &[
+                (path, &src),
+                (".kibitzer/inspect.json", &config(&[GOD_ENTRY])),
+            ],
+        );
+        let output = run(&dir);
+        assert!(lines(&output, "god-class").is_empty(), "{label}: {output}");
+    }
+}
+
+#[test]
+fn a_kotlin_function_named_like_its_class_is_judged_not_skipped_as_a_constructor() {
+    let src = "class Data {\n    var a = 1\n    var b = 2\n    var c = 3\n    var d = 4\n    var e = 5\n    var f = 6\n    fun sum(): Int { return a }\n}\n\nclass U {\n    var n = 0\n    fun U(d: Data): Int { return d.a + d.b + d.c + d.d + d.e + d.f + n }\n}\n";
+    let dir = repo(
+        "fe-kt-factory",
+        &[
+            ("src/a.kt", src),
+            (".kibitzer/inspect.json", &config(&[ENVY_ENTRY])),
+        ],
+    );
+    let output = run(&dir);
+    assert_eq!(lines(&output, "feature-envy").len(), 1, "{output}");
+}
+
+#[test]
+fn a_class_of_one_overloaded_method_is_not_a_god_class() {
+    let src = "class Data { int a, b, c, d, e, f; }\nclass G {\n  int m(Data d) { return 0; }\n  int m(Data d, int k) { return 0; }\n  int m(Data d, int k, int j) { return 0; }\n  int m(Data d, int k, int j, int i) { int x = d.a + d.b + d.c + d.d + d.e + d.f;\n IFS return x; }\n}\n";
+    let ifs: String = (0..50)
+        .map(|n| format!("if (x > {n}) {{ x++; }}\n"))
+        .collect();
+    let lines = god_class_lines_for("ovl-single", &src.replace("IFS", &ifs));
+    assert!(lines.is_empty(), "{lines:?}");
+}
+
+#[test]
+fn feature_envy_judges_same_named_nested_classes_in_different_files_separately() {
+    let body = "  static class S {\n    int n;\n    int calc(Data d) { return d.a + d.b + d.c + d.d + d.e + d.f + n; }\n  }\n";
+    let data = "class Data { int a, b, c, d, e, f; int sum() { return a; } }\n";
+    let a = format!("{data}class A {{\n{body}}}\n");
+    let b = format!("class B {{\n{body}}}\n");
+    let dir = repo(
+        "fe-nested",
+        &[
+            ("src/A.java", &a),
+            ("src/B.java", &b),
+            (".kibitzer/inspect.json", &config(&[ENVY_ENTRY])),
+        ],
+    );
+    let output = run(&dir);
+    let found = lines(&output, "feature-envy");
+    assert_eq!(found.len(), 2, "{output}");
+}

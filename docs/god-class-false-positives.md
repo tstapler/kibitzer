@@ -186,9 +186,28 @@ explicit `god-class` entry (unscoped, it reaches every ported language).
 Ceilings, each a syntactic limit of the adapters: ATFD only sees a parameter or local whose type is
 written out (`d: Data`, `Data d`, `val d: Data`), plus `new Data()` in TypeScript, JavaScript and
 Java `var`, so untyped JavaScript parameters and Kotlin `val d = Data()` are invisible; a
-cross-package qualified type is dropped, not guessed; closures and lambdas are scanned as part of the
-method. Python has no arm: its field data missed the recall bar (T3.2a).
+cross-package qualified type is dropped, not guessed; closures and lambdas are scanned for ATFD as
+part of the method, but WMC counts a TypeScript, JavaScript, Java or Kotlin lambda as its own root
+(Go sums closures into the method), so branches inside `run { }` or an arrow function do not add to
+it. Reads on standard-library types (`String`, `Throwable`, `File`, `Date`, ...) are not foreign
+data; the lists are by name (`is_library_type`), so a user type reusing one is not counted either.
+Overloads share one symbol id; each overload's body is judged, and the cohesion graph has one node
+per id, so a class of one overloaded method is never a god class. Python has no arm: its field data
+missed the recall bar (T3.2a).
+
+An existing config whose `god-class` entry has no `scope` (what `check enable` wrote before these
+arms) now also reaches the TypeScript, JavaScript, Java and Kotlin files. Scope it to `**/*.rs` and
+`**/*.go` to keep the previous behaviour; entries written now are scoped that way.
 
 Backtest (2026-12-30, release build, `kibitzer check architecture god-class <repo>`, counts only,
 not triaged): apache/cassandra 90, angular/angular 26, ktorio/ktor 3, denoland/deno 2 (TypeScript;
 its 2 Rust findings are unchanged), android/nowinandroid 0, eslint/eslint 0. No default-on claim.
+
+Review-fix backtest (2026-12-30, debug build, same command, counts only, not triaged), before
+this fix and after: apache/cassandra god-class 90 to 96, ktorio/ktor 3 to 2, angular/angular 26 to
+25, android/nowinandroid 0 to 0. On cassandra the anchor of 19 kept types moved to the first
+overload; 3 types dropped (`AccordTracing`, `ProgressBarrier`, `Transformer`, TCC 0.32 and
+0.16 before, now at or over 0.33 with one node per id) and 9 are new (`BTreeRow` WMC=132, audit
+`Builder`, `RouteJournalIndex`, `StreamingState` and five nested `Serializer`s whose heavier overloads or other files were
+masked by the one-symbol-per-id lookup). Reading the last overload for every one was the cause of
+both directions.

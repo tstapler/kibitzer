@@ -428,8 +428,10 @@ fn count_decision_points(node: Node, source: &[u8], subtests: SubtestHandling) -
     })
 }
 
-/// Cyclomatic complexity of one method declaration in a language with a [`ComplexitySpec`] (Go
-/// counts closures into the method, as [`cyclomatic_complexity`] does); `None` without one.
+/// Cyclomatic complexity of one method declaration in a language with a `LocalTypes` adapter (Go,
+/// ECMAScript, Java, Kotlin); `None` otherwise. Go counts closures into the method, as
+/// [`cyclomatic_complexity`] does; the others treat a nested lambda as its own root, so branches
+/// inside one are not added to the enclosing method.
 pub(crate) fn cyclomatic_complexity_in(
     language: Language,
     decl: Node,
@@ -445,10 +447,9 @@ pub(crate) fn cyclomatic_complexity_in(
         }
         Language::TypeScript | Language::Tsx => &TYPESCRIPT_SPEC,
         Language::JavaScript => &JAVASCRIPT_SPEC,
-        Language::Python => &PYTHON_SPEC,
         Language::Java => &JAVA_SPEC,
         Language::Kotlin => &KOTLIN_SPEC,
-        Language::Rust | Language::Bash => return None,
+        Language::Python | Language::Rust | Language::Bash => return None,
     };
     Some(1 + spec.decision_points(decl, &|_| false))
 }

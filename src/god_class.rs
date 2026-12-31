@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 use tree_sitter::{Node, Tree};
 
 use crate::arch_model::{ArchModel, PackageNode, SymbolNode};
-use crate::architecture_checks::{ArchFinding, ArchModelChecker, methods_by_type_where};
+use crate::architecture_checks::{ArchFinding, ArchModelChecker, method_symbols_by_type_where};
 use crate::checker::{GrammarCache, Language};
 use crate::checkers::complexity::cyclomatic_complexity_in;
 use crate::config::ArchitectureConfig;
@@ -161,7 +161,7 @@ impl FileCache {
             .entry(file.to_path_buf())
             .or_insert_with(|| {
                 let language = if by_extension {
-                    Language::for_path(file).filter(|l| for_language(*l).is_some())?
+                    Language::for_path(file)?
                 } else {
                     Language::Go
                 };
@@ -212,29 +212,27 @@ pub(crate) fn is_judged_method(sym: &SymbolNode, repo_root: &Path) -> bool {
 }
 
 fn god_class_findings_for_package(pkg: &PackageNode, model: &ArchModel) -> Vec<ArchFinding> {
-    let symbols_by_id: HashMap<&str, &SymbolNode> =
-        pkg.symbols.iter().map(|s| (s.id.as_str(), s)).collect();
     let mut files = FileCache::by_extension();
 
-    methods_by_type_where(pkg, |sym| is_judged_method(sym, &model.repo_root))
+    method_symbols_by_type_where(pkg, |sym| is_judged_method(sym, &model.repo_root))
         .into_iter()
-        .filter_map(|(type_name, ids)| {
-            if ids.len() < GOD_CLASS_MIN_METHODS {
+        .filter_map(|(type_name, syms)| {
+            if syms.len() < GOD_CLASS_MIN_METHODS {
                 return None;
             }
-            let wmc = total_wmc(&ids, &symbols_by_id, &mut files);
-            let atfd =
-                distinct_foreign_field_accesses(&ids, &symbols_by_id, type_name, &mut files, model);
+            let wmc = total_wmc(&syms, &mut files);
+            let atfd = distinct_foreign_field_accesses(&syms, type_name, &mut files, model);
+            // Overloads share an id, so the cohesion graph has one node per id.
+            let mut ids: Vec<&str> = syms.iter().map(|s| s.id.as_str()).collect();
+            ids.sort_unstable();
+            ids.dedup();
             let tcc = tight_class_cohesion(&ids, model);
 
             if wmc <= WMC_THRESHOLD || atfd <= ATFD_THRESHOLD || tcc >= TCC_THRESHOLD {
                 return None;
             }
             // Anchored so a `**/*.go` scope (or the Rust-only default entry's `**/*.rs`) can place it.
-            let anchor = ids
-                .iter()
-                .filter_map(|id| symbols_by_id.get(id))
-                .min_by_key(|s| (&s.file, s.line));
+            let anchor = syms.iter().min_by_key(|s| (&s.file, s.line));
             Some(ArchFinding {
                 related_files: Vec::new(),
                 file: anchor.map(|s| s.file.clone()),
@@ -247,7 +245,7 @@ fn god_class_findings_for_package(pkg: &PackageNode, model: &ArchModel) -> Vec<A
                      signal; consider Extract Class or moving foreign-data logic closer \
                      to the data it uses",
                     pkg.path,
-                    ids.len()
+                    syms.len()
                 ),
                 severity_override: None,
                 operation: None,
@@ -260,13 +258,8 @@ fn god_class_findings_for_package(pkg: &PackageNode, model: &ArchModel) -> Vec<A
 /// moved/deleted between model build and this check, or a real I/O error) contributes 0
 /// rather than aborting the whole type's evaluation — same "skip what we can't read"
 /// tolerance `PackageSizeChecker` shows for an unreadable file.
-fn total_wmc(
-    ids: &[&str],
-    symbols_by_id: &HashMap<&str, &SymbolNode>,
-    files: &mut FileCache,
-) -> usize {
-    ids.iter()
-        .filter_map(|id| symbols_by_id.get(id).copied())
+fn total_wmc(syms: &[&SymbolNode], files: &mut FileCache) -> usize {
+    syms.iter()
         .filter_map(|sym| {
             let loc = locate_method(files, sym)?;
             cyclomatic_complexity_in(loc.language, loc.node, loc.source.as_bytes())
@@ -321,17 +314,13 @@ fn tight_class_cohesion(ids: &[&str], model: &ArchModel) -> f64 {
 /// cross-package resolution existed — never counted under its raw, ambiguous
 /// `"alias.Foo"` text.
 fn distinct_foreign_field_accesses(
-    ids: &[&str],
-    symbols_by_id: &HashMap<&str, &SymbolNode>,
+    syms: &[&SymbolNode],
     own_type: &str,
     files: &mut FileCache,
     model: &ArchModel,
 ) -> usize {
     let mut seen: HashSet<(String, String)> = HashSet::new();
-    for id in ids {
-        let Some(sym) = symbols_by_id.get(id).copied() else {
-            continue;
-        };
+    for sym in syms {
         let Some(loc) = locate_method(files, sym) else {
             continue;
         };
@@ -361,7 +350,7 @@ fn foreign_type_of(
 ) -> Option<String> {
     if local_type.contains('.') {
         lt.resolve_qualified_type(local_type, file_aliases)
-    } else if local_type != own_type {
+    } else if local_type != own_type && !lt.is_library_type(local_type) {
         Some(local_type.to_string())
     } else {
         None
@@ -575,15 +564,11 @@ mod tests {
             "t.go",
             "package pkg\n\ntype T struct{}\n\nfunc (t T) A() {\n\tif true {\n\t}\n}\n\nfunc (t T) B() {\n\tif true {\n\t} else if false {\n\t}\n}\n",
         );
-        let symbols_by_id: HashMap<&str, &SymbolNode> = HashMap::new();
         let a = method_symbol("pkg", "T", "A", &file, 5);
         let b = method_symbol("pkg", "T", "B", &file, 10);
-        let mut map = symbols_by_id;
-        map.insert("a", &a);
-        map.insert("b", &b);
         let mut files = FileCache::new();
         // A: 1 (base) + 1 (if) = 2. B: 1 (base) + 1 (if) + 1 (else if) = 3. Total 5.
-        assert_eq!(total_wmc(&["a", "b"], &map, &mut files), 5);
+        assert_eq!(total_wmc(&[&a, &b], &mut files), 5);
     }
 
     fn model_with_aliases(aliases: BTreeMap<PathBuf, HashMap<String, String>>) -> ArchModel {
@@ -615,11 +600,9 @@ mod tests {
             "package pkg\n\ntype T struct{}\n\ntype Other struct{ Y int }\n\nfunc (t T) M(o *Other) {\n\t_ = o.Y\n\t_ = o.Y\n}\n",
         );
         let sym = method_symbol("pkg", "T", "M", &file, 7);
-        let mut map: HashMap<&str, &SymbolNode> = HashMap::new();
-        map.insert("m", &sym);
         let mut files = FileCache::new();
         assert_eq!(
-            distinct_foreign_field_accesses(&["m"], &map, "T", &mut files, &empty_test_model()),
+            distinct_foreign_field_accesses(&[&sym], "T", &mut files, &empty_test_model()),
             1,
             "same (Other, Y) pair accessed twice must count once"
         );
@@ -634,11 +617,9 @@ mod tests {
             "package pkg\n\ntype T struct{ X int }\n\nfunc (t T) M(other T) {\n\t_ = other.X\n}\n",
         );
         let sym = method_symbol("pkg", "T", "M", &file, 5);
-        let mut map: HashMap<&str, &SymbolNode> = HashMap::new();
-        map.insert("m", &sym);
         let mut files = FileCache::new();
         assert_eq!(
-            distinct_foreign_field_accesses(&["m"], &map, "T", &mut files, &empty_test_model()),
+            distinct_foreign_field_accesses(&[&sym], "T", &mut files, &empty_test_model()),
             0
         );
     }
@@ -652,11 +633,9 @@ mod tests {
             "package pkg\n\ntype T struct{}\n\ntype Other struct{}\n\nfunc (o Other) Helper() int { return 0 }\n\nfunc (t T) M(o *Other) {\n\t_ = o.Helper()\n}\n",
         );
         let sym = method_symbol("pkg", "T", "M", &file, 9);
-        let mut map: HashMap<&str, &SymbolNode> = HashMap::new();
-        map.insert("m", &sym);
         let mut files = FileCache::new();
         assert_eq!(
-            distinct_foreign_field_accesses(&["m"], &map, "T", &mut files, &empty_test_model()),
+            distinct_foreign_field_accesses(&[&sym], "T", &mut files, &empty_test_model()),
             0
         );
     }
@@ -673,11 +652,9 @@ mod tests {
             "package pkg\n\ntype T struct{}\n\nfunc (t T) M(o other.Other) {\n\t_ = o.Y\n}\n",
         );
         let sym = method_symbol("pkg", "T", "M", &file, 5);
-        let mut map: HashMap<&str, &SymbolNode> = HashMap::new();
-        map.insert("m", &sym);
         let mut files = FileCache::new();
         assert_eq!(
-            distinct_foreign_field_accesses(&["m"], &map, "T", &mut files, &empty_test_model()),
+            distinct_foreign_field_accesses(&[&sym], "T", &mut files, &empty_test_model()),
             0,
             "an unresolvable qualified type must not be counted under its raw alias text"
         );
@@ -692,8 +669,6 @@ mod tests {
             "package pkg\n\ntype T struct{}\n\nfunc (t T) M(o other.Other) {\n\t_ = o.Y\n}\n",
         );
         let sym = method_symbol("pkg", "T", "M", &file, 5);
-        let mut map: HashMap<&str, &SymbolNode> = HashMap::new();
-        map.insert("m", &sym);
         let mut files = FileCache::new();
         let mut aliases = BTreeMap::new();
         aliases.insert(
@@ -701,13 +676,7 @@ mod tests {
             HashMap::from([("other".to_string(), "some/other".to_string())]),
         );
         assert_eq!(
-            distinct_foreign_field_accesses(
-                &["m"],
-                &map,
-                "T",
-                &mut files,
-                &model_with_aliases(aliases)
-            ),
+            distinct_foreign_field_accesses(&[&sym], "T", &mut files, &model_with_aliases(aliases)),
             1,
             "a resolvable cross-package qualified type must now count toward ATFD"
         );
@@ -748,19 +717,13 @@ mod tests {
         for (name, src, line, method) in POLYGLOT {
             let file = write_go_file(&dir, name, src);
             let sym = method_symbol("pkg", "T", method, &file, line);
-            let mut map: HashMap<&str, &SymbolNode> = HashMap::new();
-            map.insert("m", &sym);
             let mut files = FileCache::by_extension();
             assert_eq!(
-                distinct_foreign_field_accesses(&["m"], &map, "T", &mut files, &empty_test_model()),
+                distinct_foreign_field_accesses(&[&sym], "T", &mut files, &empty_test_model()),
                 2,
                 "{name}: (Data, a) and (Data, b)"
             );
-            assert_eq!(
-                total_wmc(&["m"], &map, &mut files),
-                3,
-                "{name}: 1 + two ifs"
-            );
+            assert_eq!(total_wmc(&[&sym], &mut files), 3, "{name}: 1 + two ifs");
         }
     }
 
@@ -784,11 +747,9 @@ mod tests {
         for (name, src) in cases {
             let file = write_go_file(&dir, name, src);
             let sym = method_symbol("pkg", "T", "m", &file, 2);
-            let mut map: HashMap<&str, &SymbolNode> = HashMap::new();
-            map.insert("m", &sym);
             let mut files = FileCache::by_extension();
             assert_eq!(
-                distinct_foreign_field_accesses(&["m"], &map, "T", &mut files, &empty_test_model()),
+                distinct_foreign_field_accesses(&[&sym], "T", &mut files, &empty_test_model()),
                 0,
                 "{name}"
             );
