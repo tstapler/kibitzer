@@ -2250,5 +2250,5 @@
    "stratum_size": 7
   }
  ],
- "note": "no verdicts; unlabeled sample"
+ "note": "sample as drawn, no verdict fields; verdicts are in the triage store"
 }
