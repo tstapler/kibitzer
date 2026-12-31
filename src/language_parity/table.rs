@@ -79,10 +79,9 @@ const PULL_UP_METHOD: LangParity = model(&["pull-up-method"], HIERARCHY);
 
 const GO_FIELDS: &[Cap] = &[Cap::StructFieldTypes, Cap::FieldAccesses];
 const HIERARCHY: &[Cap] = &[Cap::TypeRelations];
-/// `is_constant_return` is only computed where the call graph is (Java and Kotlin never fire).
-const REMOVE_SUBCLASS: &[Cap] = &[Cap::TypeRelations, Cap::CallGraph];
+const REMOVE_SUBCLASS: &[Cap] = &[Cap::TypeRelations, Cap::ConstantReturns];
 const PUSH_DOWN: &[Cap] = &[Cap::TypeRelations, Cap::CallGraph, Cap::ExportedMethods];
-/// Skips Java and Kotlin subtypes explicitly; TS/JS methods are pruned before it runs.
+/// TS/JS methods are pruned before it runs; Java and Kotlin are excluded by scope, not skipped.
 const COLLAPSE: &[Cap] = &[Cap::TypeRelations, Cap::ExportedMethods];
 const MIDDLE_MAN: &[Cap] = &[Cap::CallGraph];
 
@@ -517,10 +516,25 @@ const STRUCTURAL: LangParity = model(
 const TS_JS_METHODS: &str =
     "TS/JS class methods are never exported, so the model prunes them and the check never fires";
 
+const PORTED_EXCLUDED: &str =
+    "Ported in T3.6g/T3.6h; the default scope excludes this language until a corpus run lifts it";
+const PUBLIC_ONLY: &str = "Ported in T3.6g/T3.6h; excluded by default scope. Only public methods survive the model's exported-only prune (Java `public`, Python no leading underscore), so most methods are never seen";
+
 /// Why a `Planned` cell is a gap although the plan table had it as built.
 pub static GAP_NOTES: &[(&str, Column, &str)] = &[
     ("push-down-method", Column::TypeScript, TS_JS_METHODS),
     ("push-down-method", Column::JavaScript, TS_JS_METHODS),
     ("collapse-hierarchy", Column::TypeScript, TS_JS_METHODS),
     ("collapse-hierarchy", Column::JavaScript, TS_JS_METHODS),
+    ("pull-up-method", Column::Python, PORTED_EXCLUDED),
+    ("pull-up-constructor-body", Column::Python, PORTED_EXCLUDED),
+    ("remove-subclass", Column::Python, PORTED_EXCLUDED),
+    ("remove-subclass", Column::Java, PORTED_EXCLUDED),
+    ("remove-subclass", Column::Kotlin, PORTED_EXCLUDED),
+    ("push-down-method", Column::Python, PUBLIC_ONLY),
+    ("push-down-method", Column::Java, PUBLIC_ONLY),
+    ("push-down-method", Column::Kotlin, PORTED_EXCLUDED),
+    ("collapse-hierarchy", Column::Python, PUBLIC_ONLY),
+    ("collapse-hierarchy", Column::Java, PUBLIC_ONLY),
+    ("collapse-hierarchy", Column::Kotlin, PORTED_EXCLUDED),
 ];

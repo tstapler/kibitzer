@@ -1975,7 +1975,13 @@ fn signature_and_body(
     }
     let lines = sources.lines(model, &m.file)?;
     let slice = lines.get(m.line - 1..end.min(lines.len()))?;
-    let body = normalise_body(slice)?;
+    let is_python = m.file.extension().is_some_and(|e| e == "py");
+    let body = if is_python {
+        crate::pull_up_python::normalise_body(slice)
+            .filter(|b| crate::pull_up_python::is_pullable(b))?
+    } else {
+        normalise_body(slice)?
+    };
     // Guards against a stale model: the sliced signature must still name the method.
     if !signature_names_method(slice, &m.name) {
         return None;

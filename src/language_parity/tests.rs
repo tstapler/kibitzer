@@ -615,16 +615,23 @@ fn cell_needs(key: &str) -> &'static [Cap] {
 
 #[test]
 fn hierarchy_caps_should_RefuseCellsTheCheckCannotServe_When_LanguageFlipped() {
-    // remove-subclass reads `is_constant_return`, which needs the call graph (Java, Kotlin: never).
-    for column in [Column::Java, Column::Kotlin] {
+    // remove-subclass reads `is_constant_return`, now computed for Java, Kotlin and Python too
+    // (T3.6g, T3.6h); only the default scope keeps those languages silent.
+    for column in [
+        Column::Java,
+        Column::Kotlin,
+        Column::Python,
+        Column::TypeScript,
+    ] {
         assert!(
-            !prove_model(
+            prove_model(
                 "x",
                 column,
                 &["remove-subclass"],
                 cell_needs("remove-subclass")
             )
-            .is_empty()
+            .is_empty(),
+            "{column:?}"
         );
     }
     // push-down-method and collapse-hierarchy never fire on TS/JS (class methods are unexported);
@@ -646,15 +653,6 @@ fn hierarchy_caps_should_RefuseCellsTheCheckCannotServe_When_LanguageFlipped() {
             "{key}"
         );
     }
-    assert!(
-        prove_model(
-            "x",
-            Column::TypeScript,
-            &["remove-subclass"],
-            cell_needs("remove-subclass")
-        )
-        .is_empty()
-    );
 }
 
 #[test]

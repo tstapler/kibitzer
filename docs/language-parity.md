@@ -194,9 +194,9 @@ Totals over 44 families and 264 cells: D 75, O 76, G 66, E 28, N 19.
 | `extract-superclass` | Python | Planned: #298 |
 | `extract-superclass` | Java | Planned: #298 |
 | `extract-superclass` | Kotlin | Planned: #298 |
-| `pull-up-method` | Python | Planned: #298 |
+| `pull-up-method` | Python | Planned: #298 (Ported in T3.6g/T3.6h; the default scope excludes this language until a corpus run lifts it) |
 | `pull-up-constructor-body` | Go | Not applicable: Go has no constructors or inheritance, so there is no constructor body to pull up. |
-| `pull-up-constructor-body` | Python | Planned: #298 |
+| `pull-up-constructor-body` | Python | Planned: #298 (Ported in T3.6g/T3.6h; the default scope excludes this language until a corpus run lifts it) |
 | `pull-up-field` | TypeScript | Planned: #298 |
 | `pull-up-field` | JavaScript | Planned: #298 |
 | `pull-up-field` | Python | Planned: #298 |
@@ -204,22 +204,22 @@ Totals over 44 families and 264 cells: D 75, O 76, G 66, E 28, N 19.
 | `pull-up-field` | Kotlin | Planned: #298 |
 | `push-down-method` | TypeScript | Planned: #298 (TS/JS class methods are never exported, so the model prunes them and the check never fires) |
 | `push-down-method` | JavaScript | Planned: #298 (TS/JS class methods are never exported, so the model prunes them and the check never fires) |
-| `push-down-method` | Python | Planned: #298 |
-| `push-down-method` | Java | Planned: #298 |
-| `push-down-method` | Kotlin | Planned: #298 |
+| `push-down-method` | Python | Planned: #298 (Ported in T3.6g/T3.6h; excluded by default scope. Only public methods survive the model's exported-only prune (Java `public`, Python no leading underscore), so most methods are never seen) |
+| `push-down-method` | Java | Planned: #298 (Ported in T3.6g/T3.6h; excluded by default scope. Only public methods survive the model's exported-only prune (Java `public`, Python no leading underscore), so most methods are never seen) |
+| `push-down-method` | Kotlin | Planned: #298 (Ported in T3.6g/T3.6h; the default scope excludes this language until a corpus run lifts it) |
 | `push-down-field` | TypeScript | Planned: #298 |
 | `push-down-field` | JavaScript | Planned: #298 |
 | `push-down-field` | Python | Planned: #298 |
 | `push-down-field` | Java | Planned: #298 |
 | `push-down-field` | Kotlin | Planned: #298 |
-| `remove-subclass` | Python | Planned: #298 |
-| `remove-subclass` | Java | Planned: #298 |
-| `remove-subclass` | Kotlin | Planned: #298 |
+| `remove-subclass` | Python | Planned: #298 (Ported in T3.6g/T3.6h; the default scope excludes this language until a corpus run lifts it) |
+| `remove-subclass` | Java | Planned: #298 (Ported in T3.6g/T3.6h; the default scope excludes this language until a corpus run lifts it) |
+| `remove-subclass` | Kotlin | Planned: #298 (Ported in T3.6g/T3.6h; the default scope excludes this language until a corpus run lifts it) |
 | `collapse-hierarchy` | TypeScript | Planned: #298 (TS/JS class methods are never exported, so the model prunes them and the check never fires) |
 | `collapse-hierarchy` | JavaScript | Planned: #298 (TS/JS class methods are never exported, so the model prunes them and the check never fires) |
-| `collapse-hierarchy` | Python | Planned: #298 |
-| `collapse-hierarchy` | Java | Planned: #298 |
-| `collapse-hierarchy` | Kotlin | Planned: #298 |
+| `collapse-hierarchy` | Python | Planned: #298 (Ported in T3.6g/T3.6h; excluded by default scope. Only public methods survive the model's exported-only prune (Java `public`, Python no leading underscore), so most methods are never seen) |
+| `collapse-hierarchy` | Java | Planned: #298 (Ported in T3.6g/T3.6h; excluded by default scope. Only public methods survive the model's exported-only prune (Java `public`, Python no leading underscore), so most methods are never seen) |
+| `collapse-hierarchy` | Kotlin | Planned: #298 (Ported in T3.6g/T3.6h; the default scope excludes this language until a corpus run lifts it) |
 | `unreferenced-private-symbol` | Python | Planned: #298 |
 | `unreferenced-private-symbol` | Java | Planned: #298 |
 | `unreferenced-private-symbol` | Kotlin | Planned: #298 |

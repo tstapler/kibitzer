@@ -634,10 +634,12 @@ fn classify_node(
     };
     let is_pure_delegation = delegating.is_some();
     let is_constant_return = matches!(symbol_kind, SymbolKind::Function | SymbolKind::Method)
-        && call_graph_supports(language)
-        && node
-            .child_by_field_name("body")
-            .is_some_and(is_single_literal_return);
+        && if call_graph_supports(language) {
+            node.child_by_field_name("body")
+                .is_some_and(is_single_literal_return)
+        } else {
+            crate::constant_return::is_constant_return(language, node, source)
+        };
     let delegation_field = if language == Language::Rust {
         (symbol_kind == SymbolKind::Method)
             .then(|| rust_delegation_field(node, source))

@@ -28,6 +28,8 @@ pub(crate) struct LanguageCapabilities {
     pub api_compat: bool,
     /// `test-no-assertion` is registered for the language.
     pub test_no_assertion: bool,
+    /// `SymbolNode::is_constant_return` is computed (`remove-subclass` input).
+    pub constant_returns: bool,
 }
 
 const NONE: LanguageCapabilities = LanguageCapabilities {
@@ -41,6 +43,7 @@ const NONE: LanguageCapabilities = LanguageCapabilities {
     import_graph: false,
     api_compat: false,
     test_no_assertion: false,
+    constant_returns: false,
 };
 
 impl LanguageCapabilities {
@@ -57,6 +60,7 @@ impl LanguageCapabilities {
                 import_graph: true,
                 api_compat: true,
                 test_no_assertion: true,
+                constant_returns: true,
             },
             Language::TypeScript => Self {
                 symbols: true,
@@ -69,6 +73,7 @@ impl LanguageCapabilities {
                 import_graph: true,
                 api_compat: true,
                 test_no_assertion: true,
+                constant_returns: true,
             },
             Language::Tsx => Self {
                 symbols: true,
@@ -80,6 +85,7 @@ impl LanguageCapabilities {
                 type_relations: true,
                 import_graph: true,
                 api_compat: true,
+                constant_returns: true,
                 ..NONE
             },
             Language::JavaScript => Self {
@@ -93,6 +99,7 @@ impl LanguageCapabilities {
                 import_graph: true,
                 api_compat: true,
                 test_no_assertion: true,
+                constant_returns: true,
             },
             Language::Python => Self {
                 symbols: true,
@@ -102,6 +109,7 @@ impl LanguageCapabilities {
                 api_compat: true,
                 test_no_assertion: true,
                 call_edges: true,
+                constant_returns: true,
                 ..NONE
             },
             Language::Java => Self {
@@ -114,6 +122,7 @@ impl LanguageCapabilities {
                 api_compat: true,
                 test_no_assertion: true,
                 call_edges: true,
+                constant_returns: true,
                 ..NONE
             },
             Language::Kotlin => Self {
@@ -126,6 +135,7 @@ impl LanguageCapabilities {
                 api_compat: true,
                 test_no_assertion: true,
                 call_edges: true,
+                constant_returns: true,
                 ..NONE
             },
             Language::Rust => Self {
@@ -148,6 +158,17 @@ impl LanguageCapabilities {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn constant_returns_should_FollowCallGraphPlusPythonJavaKotlin_When_TableRead() {
+        for &lang in Language::ALL {
+            let c = LanguageCapabilities::for_language(lang);
+            let expected = c.call_graph
+                || matches!(lang, Language::Python | Language::Java | Language::Kotlin);
+            assert_eq!(c.constant_returns, expected, "{lang:?}");
+        }
+    }
 
     /// Frozen results of the pre-table predicates (`a7c8705`..`fcc1d13`), one row per
     /// `Language::ALL` entry, in this field order. `params` has since been raised for
