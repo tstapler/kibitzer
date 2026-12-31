@@ -395,6 +395,17 @@ fn family_step(
     if code == 'D' {
         return default_step(action, name, column, text);
     }
+    if name == "feature-envy" && action == Action::Enable {
+        // The bare name resolves to the Rust arm, so the only opt-in is an explicit entry.
+        return Outcome::fail(
+            EXIT_REFUSED,
+            format!(
+                "{name}: no `check enable` path for the {} arm (the bare name resolves to feature-envy-rust); add to \"checks\": {{\"name\":\"feature-envy\",\"architecture_checker\":\"feature-envy\",\"severity\":\"advisory\",\"scope\":{},\"triggers\":[\"batch\"]}}",
+                column.label(),
+                serde_json::to_string(&opt_in::column_globs(&[column])).unwrap_or_default()
+            ),
+        );
+    }
     Outcome::fail(
         EXIT_REFUSED,
         format!(
@@ -789,9 +800,22 @@ fn enable_god_class(
     let all_arms = god_class_arms();
     let rust_and_arms = format!("Rust and {}", arm_names(&all_arms));
     if has_check(map, GOD_CLASS) {
+        if langs.named
+            && let Some(added) = widen_god_class_scope(map, &all_arms, &langs.arms)
+        {
+            lines.push(format!(
+                "{prefix}: added {} to the explicit \"god-class\" entry's scope",
+                added.join(", ")
+            ));
+            return Step::Write;
+        }
         if god_class_entry_is_inert(map) {
             lines.push(format!(
                 "{prefix}: the explicit \"god-class\" entry has no \"architecture_checker\" (or \"command\"), so it is inert and reports nothing; add \"architecture_checker\": \"god-class\" to it"
+            ));
+        } else if let Some(scope) = god_class_entry_scope(map) {
+            lines.push(format!(
+                "{prefix}: the explicit \"god-class\" entry's scope decides which languages report: {scope}"
             ));
         } else {
             lines.push(format!(
@@ -837,7 +861,7 @@ fn enable_god_class(
         return Step::Write;
     }
     lines.push(format!(
-        "{prefix}: the Rust arm is on by default; the {arm} arm is opt-in and this repo has no {} files, so nothing to add (to opt in anyway, add to \"checks\": {GOD_CLASS_UNSCOPED_ENTRY})",
+        "{prefix}: the Rust arm is on by default; the {arm} arm is opt-in and this repo has no {} files, so nothing to add (to opt in anyway, run `kibitzer check enable god-class --lang <lang>`, or add to \"checks\" an entry that reaches every ported arm: {GOD_CLASS_UNSCOPED_ENTRY})",
         arm_exts(&bare_arms())
     ));
     if was_disabled {
@@ -845,6 +869,50 @@ fn enable_god_class(
     } else {
         Step::NoOp
     }
+}
+
+/// The first scoped `god-class` entry's globs, comma-joined.
+fn god_class_entry_scope(map: &Map<String, Value>) -> Option<String> {
+    let entry = map
+        .get("checks")?
+        .as_array()?
+        .iter()
+        .find(|c| c["name"] == GOD_CLASS && c["scope"].is_array())?;
+    let globs: Vec<&str> = entry["scope"]
+        .as_array()?
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    Some(globs.join(", "))
+}
+
+/// `--lang` after an earlier scoped `enable`: appends the selected arms' globs to the entry's
+/// scope (dropping it once every arm is covered). `None` when no scoped entry lacks one.
+fn widen_god_class_scope(
+    map: &mut Map<String, Value>,
+    all_arms: &[Column],
+    selected: &[Column],
+) -> Option<Vec<String>> {
+    let wanted = opt_in::column_globs(selected);
+    let every = opt_in::column_globs(all_arms);
+    let entry = map
+        .get_mut("checks")?
+        .as_array_mut()?
+        .iter_mut()
+        .find(|c| c["name"] == GOD_CLASS && c["scope"].is_array())?;
+    let scope = entry["scope"].as_array_mut()?;
+    let missing: Vec<String> = wanted
+        .into_iter()
+        .filter(|g| !scope.iter().any(|v| v == g))
+        .collect();
+    if missing.is_empty() {
+        return None;
+    }
+    scope.extend(missing.iter().map(|g| Value::String(g.clone())));
+    if every.iter().all(|g| scope.iter().any(|v| v == g)) {
+        entry.as_object_mut()?.remove("scope");
+    }
+    Some(missing)
 }
 
 /// Empty (unscoped) when `selected` covers every opt-in arm, else Rust plus the selected arms.
@@ -1467,7 +1535,11 @@ mod tests {
             repo_langs(true, false),
         );
         let text = text_of(&o);
-        assert_eq!(god_scope(&effective(Some(text))), Some(vec![]));
+        assert_eq!(
+            god_scope(&effective(Some(text))),
+            Some(vec!["**/*.rs".to_string(), "**/*.go".to_string()]),
+            "ported arms stay off: the entry names Rust and Go, not every language"
+        );
         let v: Value = serde_json::from_str(text).unwrap();
         assert_eq!(v["checks"][0]["architecture_checker"], "god-class");
         assert_eq!(v["checks"][0]["triggers"], json!(["batch"]));
@@ -1484,9 +1556,10 @@ mod tests {
         );
         let cfg = effective(Some(text_of(&o)));
         let scope = god_scope(&cfg).expect("entry");
-        assert!(
-            scope.is_empty(),
-            "an unscoped entry reaches .rs and .go: {scope:?}"
+        assert_eq!(
+            scope,
+            ["**/*.rs", "**/*.go"],
+            "reaches .rs and .go but not a ported arm"
         );
     }
 
@@ -1537,7 +1610,10 @@ mod tests {
         );
         let cfg = effective(Some(text_of(&on)));
         assert!(cfg.disabled.is_empty(), "{:?}", cfg.disabled);
-        assert_eq!(god_scope(&cfg), Some(vec![]));
+        assert_eq!(
+            god_scope(&cfg),
+            Some(vec!["**/*.rs".to_string(), "**/*.go".to_string()])
+        );
         let rust_back = plan_in(
             Action::Enable,
             "god-class",
@@ -1662,6 +1738,80 @@ mod tests {
             repo_langs(false, true),
         );
         assert!(!o.lines.join("\n").contains("inert"));
+    }
+
+    #[test]
+    fn enable_god_class_should_WidenScopedEntry_When_SecondLangNamed() {
+        let src = r#"{"checks":[{"name":"god-class","architecture_checker":"god-class","scope":["**/*.rs","**/*.java"]}]}"#;
+        let kotlin = RepoLangs {
+            arms: vec![Column::Kotlin],
+            rust: true,
+            named: true,
+        };
+        let o = plan_in(Action::Enable, "god-class", false, Some(src), kotlin);
+        let v: Value = serde_json::from_str(text_of(&o)).unwrap();
+        let scope: Vec<&str> = v["checks"][0]["scope"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(Value::as_str)
+            .collect();
+        assert!(
+            scope.contains(&"**/*.java") && scope.contains(&"**/*.kt"),
+            "{scope:?}"
+        );
+        assert!(o.lines.join("\n").contains("**/*.kt"), "{:?}", o.lines);
+    }
+
+    #[test]
+    fn enable_god_class_should_DropScope_When_WideningCoversEveryArm() {
+        let all = god_class_arms();
+        let (last, rest) = all.split_last().unwrap();
+        let mut globs = vec![RUST_GLOB.to_string()];
+        globs.extend(opt_in::column_globs(rest));
+        let src = json!({"checks":[{"name":"god-class","architecture_checker":"god-class","scope":globs}]}).to_string();
+        let langs = |arm: Column| RepoLangs {
+            arms: vec![arm],
+            rust: true,
+            named: true,
+        };
+        let o = plan_in(Action::Enable, "god-class", false, Some(&src), langs(*last));
+        let v: Value = serde_json::from_str(text_of(&o)).unwrap();
+        assert!(v["checks"][0].get("scope").is_none(), "{v}");
+        // Idempotent re-run on a still-scoped entry names the scope in force.
+        let narrow = r#"{"checks":[{"name":"god-class","architecture_checker":"god-class","scope":["**/*.rs","**/*.java"]}]}"#;
+        let again = plan_in(
+            Action::Enable,
+            "god-class",
+            false,
+            Some(narrow),
+            langs(Column::Java),
+        );
+        let said = again.lines.join("\n");
+        assert!(
+            said.contains("**/*.rs, **/*.java") && !said.contains("when it has no scope"),
+            "{said}"
+        );
+    }
+
+    #[test]
+    fn enable_feature_envy_should_NameTheExplicitEntry_When_LangHasNoEnablePath() {
+        let out = plan_family(Action::Enable, "feature-envy", Column::Java, None);
+        let msg = out.lines.join("\n");
+        assert_eq!(out.code, EXIT_REFUSED, "{msg}");
+        assert!(
+            msg.contains(r#""architecture_checker":"feature-envy","severity":"advisory","scope":["**/*.java"],"triggers":["batch"]"#)
+                && !msg.contains("without --lang"),
+            "{msg}"
+        );
+        let start = msg
+            .find("{\"name\":\"feature-envy\"")
+            .expect("entry in hint");
+        let entry = &msg[start..];
+        let cfg = format!("{{\"checks\":[{entry}]}}");
+        let parsed: crate::config::Config = serde_json::from_str(&cfg)
+            .unwrap_or_else(|e| panic!("hint is not a valid entry: {e}: {cfg}"));
+        assert_eq!(parsed.checks.len(), 1);
     }
 
     #[test]
@@ -1825,7 +1975,7 @@ mod tests {
         let out = plan_family(Action::Enable, "god-class", Column::Go, None);
         let msg = out.lines.join("\n");
         assert!(
-            msg.contains("--lang names the Go arm") && !msg.contains("this repo has"),
+            msg.contains("scoped to Rust and Go") && !msg.contains("this repo has"),
             "{msg}"
         );
         assert!(out.new_text.is_some());

@@ -1064,10 +1064,21 @@ pub trait ArchModelChecker {
     fn needs_private_symbols(&self) -> bool {
         false
     }
+
+    /// `check` for a caller that will drop findings anchored outside `in_scope` anyway, so a
+    /// checker whose per-file work is costly can skip it. The default ignores the filter.
+    fn check_in_scope(
+        &self,
+        model: &crate::arch_model::ArchModel,
+        config: &ArchitectureConfig,
+        _in_scope: &dyn Fn(&std::path::Path) -> bool,
+    ) -> Vec<ArchFinding> {
+        self.check(model, config)
+    }
 }
 
 pub fn model_registry() -> Vec<Box<dyn ArchModelChecker>> {
-    vec![
+    let mut checkers: Vec<Box<dyn ArchModelChecker>> = vec![
         Box::new(InstabilityChecker),
         Box::new(DipConcreteCouplingChecker),
         Box::new(LcomChecker),
@@ -1096,7 +1107,14 @@ pub fn model_registry() -> Vec<Box<dyn ArchModelChecker>> {
         Box::new(crate::pull_up_field::PullUpFieldChecker),
         Box::new(crate::checkers::go_type_switch_clustering::TypeSwitchClusteringChecker),
         Box::new(crate::go_package_focus::GoPackageFocusChecker::default()),
-    ]
+    ];
+    checkers.extend(crate::delegation_langs::lang_checkers());
+    checkers.extend(
+        crate::isp_fat_interface_lang::ISP_LANG_CHECKERS
+            .into_iter()
+            .map(|c| Box::new(c) as Box<dyn ArchModelChecker>),
+    );
+    checkers
 }
 
 pub fn lookup_model(name: &str) -> Option<Box<dyn ArchModelChecker>> {
@@ -1301,15 +1319,62 @@ impl ArchModelChecker for LcomChecker {
 /// its own component — when the true answer is "unknown," not "zero cohesion." See
 /// `LcomChecker`'s doc comment.
 pub(crate) fn methods_by_type(pkg: &crate::arch_model::PackageNode) -> BTreeMap<&str, Vec<&str>> {
-    let mut map: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    method_symbols_by_type_where(pkg, |sym| {
+        sym.file.extension().is_some_and(|ext| ext == "go")
+    })
+    .into_iter()
+    .map(|(ty, syms)| (ty, syms.into_iter().map(|s| s.id.as_str()).collect()))
+    .collect()
+}
+
+/// Declaration lines of each type per file, to tell apart same-named classes nested in one file
+/// (`A.Row`, `B.Row`), whose methods share both id and file.
+pub(crate) struct TypeDeclLines<'a>(
+    std::collections::HashMap<(&'a std::path::Path, &'a str), Vec<usize>>,
+);
+
+impl<'a> TypeDeclLines<'a> {
+    pub(crate) fn new(pkg: &'a crate::arch_model::PackageNode) -> Self {
+        let mut map: std::collections::HashMap<(&std::path::Path, &str), Vec<usize>> =
+            std::collections::HashMap::new();
+        for sym in &pkg.symbols {
+            if sym.kind != crate::arch_model::SymbolKind::Method
+                && sym.kind != crate::arch_model::SymbolKind::Function
+            {
+                map.entry((sym.file.as_path(), sym.id.as_str()))
+                    .or_default()
+                    .push(sym.line);
+            }
+        }
+        Self(map)
+    }
+
+    /// Line of the closest declaration of `method`'s owner at or above it; 0 when none is found.
+    pub(crate) fn owner_line(&self, method: &crate::arch_model::SymbolNode) -> usize {
+        let Some((owner_id, _)) = method.id.rsplit_once('.') else {
+            return 0;
+        };
+        self.0
+            .get(&(method.file.as_path(), owner_id))
+            .and_then(|lines| lines.iter().copied().filter(|&l| l <= method.line).max())
+            .unwrap_or(0)
+    }
+}
+
+/// A package's `Method` symbols grouped by owning type, with the per-symbol filter chosen by the
+/// caller. Keeps the symbols (not ids): overloads share one id, so a per-id lookup would judge only
+/// one of them.
+pub(crate) fn method_symbols_by_type_where(
+    pkg: &crate::arch_model::PackageNode,
+    keep: impl Fn(&crate::arch_model::SymbolNode) -> bool,
+) -> BTreeMap<&str, Vec<&crate::arch_model::SymbolNode>> {
+    let mut map: BTreeMap<&str, Vec<&crate::arch_model::SymbolNode>> = BTreeMap::new();
     for sym in &pkg.symbols {
         if sym.kind == crate::arch_model::SymbolKind::Method
             && let Some(parent) = &sym.parent
-            && sym.file.extension().is_some_and(|ext| ext == "go")
+            && keep(sym)
         {
-            map.entry(parent.as_str())
-                .or_default()
-                .push(sym.id.as_str());
+            map.entry(parent.as_str()).or_default().push(sym);
         }
     }
     map

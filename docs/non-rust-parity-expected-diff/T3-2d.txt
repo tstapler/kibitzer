@@ -1,0 +1,5 @@
+pull-up-field ktorio/ktor  # raw registry run is unscoped; the default catalog excludes .java/.kt/.kts (defaults-only run byte-identical)
+architecture_assessment ktorio/ktor  # same unscoped pull-up-field lines in the assessment tool's capped list
+pull-up-field apache/cassandra  # same as ktorio/ktor
+architecture_assessment apache/cassandra  # same as ktorio/ktor
+push-down-field apache/cassandra  # same unscoped-run reason as pull-up-field

@@ -294,3 +294,87 @@ mod guard_tests {
         );
     }
 }
+
+#[cfg(test)]
+#[allow(non_snake_case)]
+mod field_language_tests {
+    use super::*;
+
+    fn run(file: &str, src: &str) -> Vec<ArchFinding> {
+        let repo = crate::test_support::TempRepo::new("push-down-field-lang", &[(file, src)]);
+        repo.run_registry_entry("push-down-field", &ArchitectureConfig::default())
+            .expect("runs")
+    }
+
+    /// Hierarchy `Base` -> `A`, `B` where the bodies are the types' member sources.
+    fn sample(lang: &str, a_body: &str, b_body: &str, base_body: &str) -> (String, String) {
+        let (file, text) = match lang {
+            "ts" => (
+                "a.ts",
+                format!(
+                    "class Base {{ protected secret = 1;{base_body} }}\nclass A extends Base {{ {a_body} }}\nclass B extends Base {{ {b_body} }}\n"
+                ),
+            ),
+            "js" => (
+                "a.js",
+                format!(
+                    "class Base {{ secret = 1;{base_body} }}\nclass A extends Base {{ {a_body} }}\nclass B extends Base {{ {b_body} }}\n"
+                ),
+            ),
+            "java" => (
+                "a.java",
+                format!(
+                    "package p;\nclass Base {{ protected int secret = 1;{base_body} }}\nclass A extends Base {{ {a_body} }}\nclass B extends Base {{ {b_body} }}\n"
+                ),
+            ),
+            _ => (
+                "a.kt",
+                format!(
+                    "package p\nopen class Base {{\n    protected var secret = 1\n    {base_body}\n}}\nclass A : Base() {{\n    {a_body}\n}}\nclass B : Base() {{\n    {b_body}\n}}\n"
+                ),
+            ),
+        };
+        (file.to_string(), text)
+    }
+
+    fn read(lang: &str, field: &str) -> String {
+        match lang {
+            "ts" | "js" => format!("get() {{ return this.{field}; }}"),
+            "java" => format!("int get() {{ return this.{field}; }}"),
+            _ => format!("fun get(): Int {{ return this.{field} }}"),
+        }
+    }
+
+    fn other(lang: &str) -> String {
+        match lang {
+            "ts" | "js" => "other() { return 2; }".to_string(),
+            "java" => "int other() { return 2; }".to_string(),
+            _ => "fun other(): Int { return 2 }".to_string(),
+        }
+    }
+
+    const LANGS: [&str; 4] = ["ts", "js", "java", "kt"];
+
+    #[test]
+    fn push_down_field_should_Fire_When_OnlyOneSubtypeReadsTheField() {
+        for lang in LANGS {
+            let (file, src) = sample(lang, &read(lang, "secret"), &other(lang), "");
+            let f = run(&file, &src);
+            assert_eq!(f.len(), 1, "{lang}: {f:?}");
+            assert!(f[0].message.contains("field 'secret'"), "{lang}: {f:?}");
+        }
+    }
+
+    #[test]
+    fn push_down_field_should_StaySilent_When_BothSubtypesOrTheSupertypeUseTheField() {
+        for lang in LANGS {
+            let r = read(lang, "secret");
+            let (file, src) = sample(lang, &r, &r.replace("get", "get2"), "");
+            assert!(run(&file, &src).is_empty(), "{lang}: both subtypes");
+            let (file, src) = sample(lang, &r, &other(lang), &r.replace("get", "base"));
+            assert!(run(&file, &src).is_empty(), "{lang}: supertype method");
+            let (file, src) = sample(lang, &other(lang), &other(lang), "");
+            assert!(run(&file, &src).is_empty(), "{lang}: no access evidence");
+        }
+    }
+}

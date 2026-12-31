@@ -1,22 +1,26 @@
 //! Fowler's **Feature Envy** → **Move Function** / **Move Field**: a method that reaches into
 //! another type's data far more than its own (Tsantalis & Chatzigeorgiou, IEEE TSE 2009).
 //! Foreign field accesses come from `god_class`'s ATFD walker, foreign calls from
-//! `ArchModel::call_edges`, own accesses from `ArchModel::field_accesses`. Go only; opt-in via
-//! `model_registry()`. Skips test files, delegation-named types, pure delegations, tiny methods,
-//! orchestrator/config receivers (`ORCHESTRATOR_SUFFIXES`) and method-less record targets.
+//! `ArchModel::call_edges`, own accesses from `ArchModel::field_accesses`. Go, TypeScript,
+//! JavaScript, Java and Kotlin (the `LocalTypes` adapters); Rust has `feature-envy-rust`.
+//! Opt-in via `model_registry()`. Skips test files, delegation-named types, pure delegations,
+//! tiny methods, orchestrator/config receivers (`ORCHESTRATOR_SUFFIXES`) and method-less record
+//! targets.
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
-use tree_sitter::Node;
-
 use crate::arch_model::{ArchModel, PackageNode, SymbolNode};
-use crate::architecture_checks::{ArchFinding, ArchModelChecker, methods_by_type};
+use crate::architecture_checks::{
+    ArchFinding, ArchModelChecker, TypeDeclLines, method_symbols_by_type_where,
+};
+use crate::checker::Language;
 use crate::checkers::is_test_file;
 use crate::config::ArchitectureConfig;
 use crate::edge_index::EdgeIndex;
-use crate::god_class::{FileCache, collect_foreign_field_accesses};
-use crate::local_types::{GO, LocalTypes};
+use crate::god_class::{FileCache, collect_foreign_field_accesses, locate_method};
+use crate::language_profile::LanguageProfile;
+use crate::local_types::for_language;
 use crate::middle_man::is_intentional_delegation_type;
 
 /// Minimum foreign share of all of a method's counted accesses.
@@ -81,12 +85,33 @@ fn is_record_target(dominant: &str, index: &EdgeIndex) -> bool {
 const TEST_SUPPORT_DIRS: [&str; 4] = ["testutil", "testutils", "testhelper", "testhelpers"];
 
 fn is_test_support_path(path: &Path) -> bool {
-    is_test_file(path)
+    // `is_test_file` is the Go notion; the other languages use their own layout rules.
+    let test_layout = match Language::for_path(path) {
+        Some(lang) if lang != Language::Go => {
+            LanguageProfile::for_language(lang).is_test_code_path(path)
+        }
+        _ => is_test_file(path),
+    };
+    test_layout
         || path.components().any(|c| {
             c.as_os_str()
                 .to_str()
                 .is_some_and(|name| TEST_SUPPORT_DIRS.contains(&name))
         })
+}
+
+/// A TypeScript/JavaScript `constructor` or a Java method named after its class: copying a
+/// parameter's fields into the new object is its job, as for a builder. Go has no constructors,
+/// so a Go method sharing its type's name is still judged; a Kotlin `fun Foo()` is a factory
+/// (its constructors are nameless and never reach here).
+fn is_constructor(sym: &SymbolNode, type_name: &str) -> bool {
+    match Language::for_path(&sym.file) {
+        Some(Language::TypeScript | Language::Tsx | Language::JavaScript) => {
+            sym.name == "constructor"
+        }
+        Some(Language::Java) => sym.name == type_name,
+        _ => false,
+    }
 }
 
 /// A `pkg::Type` dominant target whose package path is test scaffolding: a method that mostly
@@ -127,14 +152,7 @@ impl ArchModelChecker for FeatureEnvyChecker {
 }
 
 /// Foreign type -> count of distinct accessed fields, call targets excluded.
-fn foreign_field_accesses_per_type(
-    method: Node,
-    source: &str,
-    own_type: &str,
-    file_aliases: Option<&HashMap<String, String>>,
-) -> HashMap<String, usize> {
-    let mut pairs: HashSet<(String, String)> = HashSet::new();
-    collect_foreign_field_accesses(&GO, method, source, own_type, file_aliases, &mut pairs);
+fn count_fields_per_type(pairs: HashSet<(String, String)>) -> HashMap<String, usize> {
     let mut counts: HashMap<String, usize> = HashMap::new();
     for (ty, _field) in pairs {
         *counts.entry(ty).or_insert(0) += 1;
@@ -210,38 +228,78 @@ fn feature_envy_findings_for_package(
     model: &ArchModel,
     index: &EdgeIndex,
 ) -> Vec<ArchFinding> {
-    let symbols_by_id: HashMap<&str, &SymbolNode> =
+    let mut files = FileCache::by_extension();
+    let by_id: HashMap<&str, &SymbolNode> =
         pkg.symbols.iter().map(|s| (s.id.as_str(), s)).collect();
-    let mut files = FileCache::new();
+    let decl_lines = TypeDeclLines::new(pkg);
     let mut findings = Vec::new();
 
-    for (type_name, ids) in methods_by_type(pkg) {
+    for (type_name, syms) in method_symbols_by_type_where(pkg, |sym| {
+        Language::for_path(&sym.file).is_some_and(|lang| for_language(lang).is_some())
+    }) {
         if is_intentional_delegation_type(type_name) || is_orchestrator_receiver(type_name) {
             continue;
         }
-        for id in ids {
-            let Some(sym) = symbols_by_id.get(id).copied() else {
-                continue;
-            };
-            if sym.is_pure_delegation
-                || is_test_support_path(
-                    sym.file.strip_prefix(&model.repo_root).unwrap_or(&sym.file),
-                )
-            {
+        // Overloads share an id and so their edges; judge them as one method, anchored at the
+        // first. Same-named nested classes share it too, hence the file and owner line in the key.
+        // Go keeps its pre-port semantics (symbol resolved by id, last wins) to stay byte-identical.
+        let mut units: Vec<Vec<&SymbolNode>> = Vec::new();
+        let mut keys: Vec<(&str, &Path, usize)> = Vec::new();
+        for sym in &syms {
+            if Language::for_path(&sym.file) == Some(Language::Go) {
+                units.push(vec![by_id.get(sym.id.as_str()).copied().unwrap_or(sym)]);
                 continue;
             }
-            let Some((source, tree)) = files.get(&sym.file) else {
-                continue;
-            };
-            let Some(node) = GO.find_method_node(tree.root_node(), sym.line, &sym.name, source)
-            else {
-                continue;
-            };
-            let file_aliases = model.file_import_aliases.get(&sym.file);
-            let field_counts = qualify_keys(
-                foreign_field_accesses_per_type(node, source, type_name, file_aliases),
-                &pkg.path,
+            let key = (
+                sym.id.as_str(),
+                sym.file.as_path(),
+                decl_lines.owner_line(sym),
             );
+            if !keys.contains(&key) {
+                keys.push(key);
+                units.push(
+                    syms.iter()
+                        .copied()
+                        .filter(|s| {
+                            s.id == key.0 && s.file == key.1 && decl_lines.owner_line(s) == key.2
+                        })
+                        .collect(),
+                );
+            }
+        }
+        for unit in units {
+            let mut anchor: Option<&SymbolNode> = None;
+            let mut pairs: HashSet<(String, String)> = HashSet::new();
+            for sym in unit {
+                if sym.is_pure_delegation
+                    || is_constructor(sym, type_name)
+                    || is_test_support_path(
+                        sym.file.strip_prefix(&model.repo_root).unwrap_or(&sym.file),
+                    )
+                {
+                    continue;
+                }
+                let Some(loc) = locate_method(&mut files, sym) else {
+                    continue;
+                };
+                let file_aliases = model.file_import_aliases.get(&sym.file);
+                collect_foreign_field_accesses(
+                    loc.lt,
+                    loc.node,
+                    loc.source,
+                    type_name,
+                    file_aliases,
+                    &mut pairs,
+                );
+                if anchor.is_none_or(|a| (&sym.file, sym.line) < (&a.file, a.line)) {
+                    anchor = Some(sym);
+                }
+            }
+            let Some(sym) = anchor else {
+                continue;
+            };
+            let id = sym.id.as_str();
+            let field_counts = qualify_keys(count_fields_per_type(pairs), &pkg.path);
             // Call edges resolve by bare method name (`arch_model::resolve_one_call_edge`), so
             // `mu.Lock()` binds to an unrelated `noCopy.Lock`; trust a call target only when the
             // type-aware field walker also saw that type accessed in this method.
@@ -354,7 +412,9 @@ fn evaluate_method(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::arch_model::{AccessKind, CallEdge, FieldAccessEdge, PruningSummary, SymbolKind};
+    use crate::arch_model::{
+        AccessKind, CallEdge, FieldAccessEdge, PackageNode, PruningSummary, SymbolKind,
+    };
     use std::collections::BTreeMap;
     use std::path::{Path, PathBuf};
 
@@ -886,5 +946,40 @@ mod tests {
         let findings = FeatureEnvyChecker.check(&model, &ArchitectureConfig::default());
         assert_eq!(findings.len(), 1);
         assert!(findings[0].message.contains("pkg::Order.Calc"));
+    }
+
+    #[test]
+    fn is_constructor_matches_ts_and_java_constructors_but_never_a_go_method() {
+        let sym = |file: &str, name: &str| symbol("U", name, Path::new(file), 1);
+        assert!(is_constructor(&sym("a.ts", "constructor"), "U"));
+        assert!(is_constructor(&sym("a.js", "constructor"), "U"));
+        assert!(is_constructor(&sym("U.java", "U"), "U"));
+        assert!(!is_constructor(&sym("U.java", "calc"), "U"));
+        assert!(!is_constructor(&sym("U.java", "V"), "U"));
+        assert!(
+            !is_constructor(&sym("a.go", "U"), "U"),
+            "Go has no constructors"
+        );
+        assert!(!is_constructor(&sym("a.go", "constructor"), "U"));
+        assert!(!is_constructor(&sym("U.kt", "U"), "U"), "a Kotlin factory");
+        assert!(is_constructor(&sym("a.tsx", "constructor"), "U"));
+    }
+
+    #[test]
+    fn owner_line_picks_the_declaration_on_the_methods_own_line_when_class_is_one_line() {
+        let file = Path::new("a.ts");
+        let mut decl = symbol("", "Row", file, 5);
+        decl.id = "pkg::Row".to_string();
+        decl.kind = SymbolKind::Type;
+        decl.parent = None;
+        let mut outer = decl.clone();
+        outer.line = 1;
+        let method = symbol("Row", "calc", file, 5);
+        let pkg = PackageNode {
+            path: "pkg".to_string(),
+            files: vec![],
+            symbols: vec![outer, decl, method.clone()],
+        };
+        assert_eq!(TypeDeclLines::new(&pkg).owner_line(&method), 5);
     }
 }

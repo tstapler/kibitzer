@@ -1162,7 +1162,8 @@ fn core_checks() -> Vec<Check> {
 
 /// Language-agnostic type-hierarchy architecture checks (docs/hierarchy-cleanup-checks.md).
 /// Python is excluded until its hierarchy checks have measured evidence (T3.6h): its class
-/// edges feed the model, but no default finding may be anchored in a `.py` file.
+/// edges feed the model, but no default finding may be anchored in a `.py` file. Java and
+/// Kotlin are excluded per check in `hierarchy_scope` until T3.6g's evidence.
 pub(crate) fn hierarchy_checks() -> Vec<Check> {
     [
         "remove-subclass",
@@ -1182,15 +1183,30 @@ pub(crate) fn hierarchy_checks() -> Vec<Check> {
     .collect()
 }
 
-/// TS/JS field data (T3.2b) makes the field consumers fire on a language nobody has
-/// measured them on; a corpus task lifts this exclusion.
+/// TS/JS and Java/Kotlin field data (T3.2b, T3.2d) makes the field consumers fire on a
+/// language nobody has measured them on; a corpus task lifts this exclusion. `extract-superclass`
+/// (T3.6c) reads the same data.
 fn hierarchy_scope(name: &str) -> Vec<String> {
     let mut scope = vec!["!**/*.py".to_string()];
-    if matches!(name, "pull-up-field" | "push-down-field") {
-        use crate::checker::Language;
-        for language in [Language::TypeScript, Language::Tsx, Language::JavaScript] {
-            scope.extend(language.extensions().iter().map(|e| format!("!**/*.{e}")));
-        }
+    use crate::checker::Language;
+    let excluded: &[Language] = match name {
+        "pull-up-field" | "push-down-field" | "extract-superclass" => &[
+            Language::TypeScript,
+            Language::Tsx,
+            Language::JavaScript,
+            Language::Java,
+            Language::Kotlin,
+        ],
+        // Java and Kotlin call edges (T3.3d, T3.3e) make this fire on them unmeasured.
+        "push-down-method" => &[Language::Java, Language::Kotlin],
+        // The extractor now emits `is_constant_return` for Java and Kotlin (T3.6g), and the
+        // check's old hard-coded JVM skip is this exclusion (85-100% FP on cassandra, with
+        // no `abstract` bit in the model to tell template-method overrides apart).
+        "remove-subclass" | "collapse-hierarchy" => &[Language::Java, Language::Kotlin],
+        _ => &[],
+    };
+    for language in excluded {
+        scope.extend(language.extensions().iter().map(|e| format!("!**/*.{e}")));
     }
     scope
 }

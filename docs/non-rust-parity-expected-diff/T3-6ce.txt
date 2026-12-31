@@ -1,0 +1,5 @@
+extract-superclass ktorio/ktor  # raw registry run is unscoped; the default catalog now also excludes TS/JS/Java/Kotlin for it (defaults-only run byte-identical)
+remove-setting-method ktorio/ktor  # Kotlin joins the opt-in remove-setting-method engine
+architecture_assessment ktorio/ktor  # same lines in the assessment tool's capped list
+extract-superclass apache/cassandra  # same unscoped-run reason as ktor (Java; subtree copy of db, service, cql3)
+architecture_assessment apache/cassandra  # same lines in the assessment tool's capped list

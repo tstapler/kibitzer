@@ -85,10 +85,10 @@ impl ArchModelChecker for IspFatInterfaceChecker {
 /// — the same scheme `LocalTypes::resolve_qualified_type` produces for a resolved
 /// cross-package reference, so a consumer's resolved key and an interface's own id are
 /// directly comparable without a separate lookup table).
-struct InterfaceCandidate {
-    pkg_path: String,
-    name: String,
-    methods: HashSet<String>,
+pub(crate) struct InterfaceCandidate {
+    pub(crate) pkg_path: String,
+    pub(crate) name: String,
+    pub(crate) methods: HashSet<String>,
 }
 
 fn isp_findings_for_model(model: &ArchModel) -> Vec<ArchFinding> {
@@ -99,7 +99,7 @@ fn isp_findings_for_model(model: &ArchModel) -> Vec<ArchFinding> {
         return Vec::new();
     }
     let usage = collect_interface_usage(model, &mut files, &interfaces);
-    build_findings(&interfaces, &usage)
+    build_findings("isp-fat-interface", &interfaces, &usage)
 }
 
 /// Every interface across the whole model with at least `ISP_MIN_INTERFACE_METHODS`
@@ -177,7 +177,8 @@ fn collect_interface_usage<'a>(
     usage
 }
 
-fn build_findings(
+pub(crate) fn build_findings(
+    check_name: &str,
     interfaces: &HashMap<String, InterfaceCandidate>,
     usage: &HashMap<&str, Vec<usize>>,
 ) -> Vec<ArchFinding> {
@@ -198,7 +199,7 @@ fn build_findings(
                 file: None,
                 line: None,
                 message: format!(
-                    "[isp-fat-interface] {}::{} declares {} methods; of {} observed \
+                    "[{check_name}] {}::{} declares {} methods; of {} observed \
                      consumers, the heaviest used only {max_used} — likely means no \
                      consumer needs the whole interface, though a consumer reached other \
                      than through a directly-typed local is still invisible to this check \
