@@ -214,51 +214,70 @@ fn exported_owner(sym: &SymbolNode, exported_types: &HashSet<&str>) -> bool {
             }))
 }
 
+/// True when a top-level statement that exposes the module's API names `owner`: an `export`
+/// declaration of any kind (its whole body), an export list, `module.exports`, or a declaration
+/// that an export list names (`function make() { new T() }` then `export { make }`).
 fn exports_by_statement(source: &str, owner: &str) -> bool {
-    const LISTS: [(&str, Option<char>); 10] = [
-        ("export {", Some('}')),
-        ("export const ", None),
-        ("export let ", None),
-        ("export var ", None),
-        ("export function ", None),
-        ("export async function ", None),
-        ("export default ", Some(';')),
-        ("export =", Some(';')),
-        ("module.exports", Some(';')),
-        ("exports.", Some(';')),
-    ];
-    LISTS.iter().any(|(start, end)| {
-        source.match_indices(start).any(|(i, _)| {
-            let rest = &source[i..];
-            let stop = rest.find(|c| Some(c) == *end || c == '\n' && *start != "export {");
-            let stmt = &rest[..stop.unwrap_or(rest.len())];
-            // `= {` / `default {` opens an object literal that spans lines: read to its close.
-            let stmt = if stmt.trim_end().ends_with('{') {
-                object_literal(&rest[stmt.trim_end().len() - 1..])
-            } else {
-                stmt
-            };
-            word_count(stmt, owner) > 0
-        })
+    let chunks = top_level_chunks(source);
+    let is_list = |c: &str| {
+        [
+            "export {",
+            "export default ",
+            "export =",
+            "module.exports",
+            "exports.",
+        ]
+        .iter()
+        .any(|p| c.starts_with(p))
+    };
+    let listed: HashSet<&str> = chunks
+        .iter()
+        .filter(|c| is_list(c))
+        .flat_map(|c| c.split(|ch: char| !(ch.is_alphanumeric() || ch == '_' || ch == '$')))
+        .filter(|w| !w.is_empty())
+        .collect();
+    chunks.iter().any(|c| {
+        word_count(c, owner) > 0
+            && (c.starts_with("export ")
+                || is_list(c)
+                || declared_name(c).is_some_and(|n| listed.contains(n)))
     })
 }
 
-/// The text of a `{ .. }` literal at the start of `s`, to its matching brace (or the end).
-fn object_literal(s: &str) -> &str {
-    let mut depth = 0usize;
-    for (i, c) in s.char_indices() {
-        match c {
-            '{' => depth += 1,
-            '}' => {
-                depth -= 1;
-                if depth == 0 {
-                    return &s[..=i];
-                }
-            }
-            _ => {}
+/// Column-0 statements with their continuation lines; a leading `}` or `)` closes the previous one.
+fn top_level_chunks(source: &str) -> Vec<&str> {
+    let mut chunks = Vec::new();
+    let mut start = 0;
+    let mut pos = 0;
+    for line in source.split_inclusive('\n') {
+        let continues = line.starts_with(|c: char| c.is_whitespace() || "})".contains(c));
+        if !continues && pos > start {
+            chunks.push(&source[start..pos]);
+            start = pos;
         }
+        pos += line.len();
     }
-    s
+    chunks.push(&source[start..]);
+    chunks
+}
+
+fn declared_name(chunk: &str) -> Option<&str> {
+    const KEYWORDS: [&str; 11] = [
+        "export",
+        "default",
+        "async",
+        "declare",
+        "abstract",
+        "function",
+        "const",
+        "let",
+        "var",
+        "class",
+        "interface",
+    ];
+    chunk
+        .split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$'))
+        .find(|w| !w.is_empty() && !KEYWORDS.contains(w))
 }
 
 /// Word-boundary mentions of a name across the model's non-Go sources, counted once per name.
@@ -743,6 +762,36 @@ mod field_language_tests {
             box_class("a.ts")
         );
         assert_eq!(run("a.ts", &other).len(), 1, "factory of another type");
+    }
+
+    #[test]
+    fn remove_setting_method_should_StaySilent_When_OwnerReachesTheApiThroughAnotherDeclaration() {
+        let ts = [
+            "export function make(\n  a: number,\n): Box {\n  return new Box();\n}\n",
+            "export const make = () =>\n  new Box();\n",
+            "export let b = new Box();\n",
+            "export var b = new Box();\n",
+            "function make() { return new Box(); }\nexport { make };\n",
+            "function make() { return new Box(); }\nexport default make;\n",
+            "function make() { return new Box(); }\nexport = make;\n",
+            "export class Sub extends Box {}\n",
+            "export class Holder {\n  box = new Box();\n}\n",
+            "export interface Api {\n  get(): Box;\n}\n",
+        ];
+        for tail in ts {
+            let f = run("a.ts", &format!("{}{tail}", box_class("a.ts")));
+            assert!(f.is_empty(), "{tail}: {f:?}");
+        }
+        let js = "function make() { return new Box(); }\nmodule.exports = { make };\n";
+        assert!(run("a.js", &format!("{}{js}", box_class("a.js"))).is_empty());
+        for tail in [
+            "function make() { return new Box(); }\nexport { other };\n",
+            "function make() {\n  return new Box();\n}\n",
+            "export function make(\n  a: number,\n): Other {\n  return new Other();\n}\n",
+        ] {
+            let f = run("a.ts", &format!("{}{tail}", box_class("a.ts")));
+            assert_eq!(f.len(), 1, "{tail}: {f:?}");
+        }
     }
 
     #[test]

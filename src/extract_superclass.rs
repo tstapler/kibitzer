@@ -429,6 +429,15 @@ mod field_language_tests {
     }
 
     #[test]
+    fn extract_superclass_should_StaySilent_When_TsJsPeersShareEveryField() {
+        // The model prunes TS/JS class methods, so even a full overlap cannot reach the engine.
+        for lang in ["ts", "js"] {
+            let found = pair(lang, &XY, &XY);
+            assert!(found.is_empty(), "{lang}: {found:?}");
+        }
+    }
+
+    #[test]
     fn extract_superclass_should_StaySilent_When_FieldsDisjointOrTooFewMethods() {
         for lang in ["ts", "js", "java", "kt"] {
             let zw: [&[&str]; 4] = [&["z"]; 4];

@@ -15,8 +15,10 @@ type name (or is bare `New`/`new`).
 Outside Go the setter must be non-public, not `protected` and not annotated (`@Autowired`,
 `@Inject`, `@JsonSetter`: a framework calls it by reflection) (a TS/JS method is never `exported`, so
 an exported owning class stands in, whether by inline `export`, `export { T }`, `export default T`,
-`export = T`, `module.exports = T`, `exports.X = T`, an exported `const`/`let`/`var`/`function`
-whose line or body names `T` such as a factory, or a multi-line `{ .. }` object that lists it), every call must come from the owning type's constructor, that constructor body
+`export = T`, `module.exports = T`, `exports.X = T`, any `export` declaration (`const`, `let`, `var`,
+`function`, `class`, `interface`) whose statement, to the next column-0 line, names `T` (a factory, a
+subclass, a holder, a signature), a function or const that an export list or `module.exports` names and
+whose own body names `T`, or a multi-line `{ .. }` object that lists it), every call must come from the owning type's constructor, that constructor body
 must be flat (no nested braces or arrow, so a closure cannot run later) and call the setter on
 `this` or unqualified (not on another instance), and every textual mention of the name (files that failed to parse included) must be accounted for by a declaration or a call edge. Python
 has no field data and stays silent.
