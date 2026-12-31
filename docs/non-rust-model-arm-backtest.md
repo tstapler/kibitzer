@@ -1,9 +1,9 @@
 # Model-arm checks on non-Go corpora (T3.7a)
 
-Counts and an unlabeled sample for the Go-arm model checks that already run on
-TypeScript, Java, Kotlin and Python code. Nothing here promotes a check: no finding
-has a verdict, so there is no false-positive rate and no Wilson bound, and every
-name stays opt-in (see `docs/language-parity.md` for the per-language cells).
+Counts and a labeled sample for the Go-arm model checks that already run on
+TypeScript, Java, Kotlin and Python code. Nothing here promotes a check: the labels
+were not produced under the T0.5a rubric by a recorded independent labeler, so there
+is no Wilson bound, and every name stays opt-in (see `docs/language-parity.md` for the per-language cells).
 
 ## What was run
 
@@ -81,17 +81,25 @@ How to read it:
 | `feature-envy`, `god-class` on Python | Python field data (`Planned: #298`) |
 | `isp-fat-interface` on Python | evidence gate T4.1h |
 | Hierarchy arms on Java, Kotlin, Python, TypeScript, JavaScript | per-language scope lift after a corpus run (T3.7b-d) |
-| Independent labeler verdicts, Wilson bounds, and any `O` to `D` promotion | the rubric of T0.5a and a fresh labeler |
+| Re-labeling under the T0.5a rubric by a recorded independent labeler, Wilson bounds, and any `O` to `D` promotion | the rubric of T0.5a and a fresh labeler |
 
 ## Sample
 
 `docs/backtest-triage/non-rust-model-arm-sample.json` holds 231 findings: up to
 10 per (repo, check), drawn round-robin across the top two path components with
-`random.seed(37)`, with no verdict. Whole-package checks (`package-size-*`,
+`random.seed(37)`. Whole-package checks (`package-size-*`,
 `isp-fat-interface-*`) carry `package:<dir>` in `file` and no permalink; the
-others carry a commit-pinned permalink. The triage store
-(`docs/backtest-triage/<repo>/<rule>.jsonl`) is untouched because it records
-verdicts, which a labeler adds later with `scripts/backtest-triage.py mark`.
+others carry a commit-pinned permalink.
+
+The sample file itself carries no verdict. Verdicts are in the triage store
+(`docs/backtest-triage/<repo>/<rule>.jsonl`, 32 files, 228 lines): 155
+`false_positive`, 56 `needs_discussion`, 17 `true_positive`. The store keys on
+(file, line, rule), so some sample rows share one key: two `isp-fat-interface-java` rows in
+`org/springframework/web/servlet/function` and three
+`isp-fat-interface-typescript` rows in `packages/compiler/src/output`. Each group
+gets one verdict, which is why 231 rows give 228 lines. The commit history does not record who labeled or under which rubric, so
+these verdicts are not counted as independent evidence here: no false-positive
+rate or Wilson bound is derived from them, and no check is promoted.
 
 Limits: the sample is capped per check, so rare layouts inside a check with
 hundreds of findings (`package-size-java`, `single-call-site-delegation`) are
