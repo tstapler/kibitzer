@@ -128,6 +128,11 @@ pub fn explain(topic: &str, config: &Config) -> (u8, Vec<String>) {
         return (EXIT_OK, rust_overview());
     }
     let names = resolvable(config);
+    if !names.iter().any(|n| n == topic)
+        && let Some(info) = GO_OPT_IN_RULE_INFO.iter().find(|i| i.rule == topic)
+    {
+        return (EXIT_OK, go_opt_in_rule_page(info));
+    }
     if !names.iter().any(|n| n == topic) {
         let hint = nearest_name(topic, &names)
             .map(|n| format!("; did you mean \"{n}\"?"))
@@ -169,6 +174,84 @@ fn check_page(name: &str, config: &Config) -> Vec<String> {
         },
     );
     out
+}
+
+/// One opt-in Go rule's `explain` page content. `strict`/`lenient` are the Wilson 95% upper
+/// bounds of the false-positive rate from the independent re-measure (docs/syntax-rules.md,
+/// "Go opt-in rules"); the promotion bar is 40%.
+struct GoOptInRuleInfo {
+    rule: &'static str,
+    flags: &'static str,
+    strict: u8,
+    lenient: u8,
+}
+
+const GO_OPT_IN_RULE_INFO: &[GoOptInRuleInfo] = &[
+    GoOptInRuleInfo {
+        rule: "consolidate-conditional",
+        flags: "two or more consecutive `if` statements that each return the same value",
+        strict: 96,
+        lenient: 91,
+    },
+    GoOptInRuleInfo {
+        rule: "flag-argument",
+        flags: "a boolean parameter the body branches on directly",
+        strict: 99,
+        lenient: 96,
+    },
+    GoOptInRuleInfo {
+        rule: "replace-magic-literal",
+        flags: "a literal that appears 3 or more times in one file and could be a named constant",
+        strict: 90,
+        lenient: 82,
+    },
+    GoOptInRuleInfo {
+        rule: "long-function",
+        flags: "a function body over 40 lines",
+        strict: 96,
+        lenient: 69,
+    },
+    GoOptInRuleInfo {
+        rule: "long-parameter-list",
+        flags: "a parameter list naming more than 6 identifiers",
+        strict: 86,
+        lenient: 67,
+    },
+    GoOptInRuleInfo {
+        rule: "decompose-conditional",
+        flags: "a condition with 5 or more logical operators or ternaries",
+        strict: 86,
+        lenient: 65,
+    },
+    GoOptInRuleInfo {
+        rule: "deep-nesting",
+        flags: "a body nested more than 4 levels deep",
+        strict: 84,
+        lenient: 63,
+    },
+    GoOptInRuleInfo {
+        rule: "extract-variable",
+        flags: "an expression whose operator/call nesting reaches 5 levels",
+        strict: 87,
+        lenient: 63,
+    },
+];
+
+fn go_opt_in_rule_page(info: &GoOptInRuleInfo) -> Vec<String> {
+    let snippet = serde_json::json!({ "options": { "enable_rules": [info.rule] } });
+    vec![
+        format!("{} (syntax-rules rule, Go: off by default)", info.rule),
+        format!("Flags: {}.", info.flags),
+        format!(
+            "Why off: independent re-measure gave a false-positive upper bound of {}% (strict) / {}% (lenient); the bar to be on by default is 40%.",
+            info.strict, info.lenient
+        ),
+        format!(
+            "Enable per repo: set {snippet} on the syntax-rules-go check in .kibitzer/inspect.json (the entry needs a `severity`)."
+        ),
+        "A `kibitzer:ignore` comment for it reports [unused-ignore] until the rule is enabled.".to_string(),
+        "Details and precision exemptions: docs/syntax-rules.md, \"Go opt-in rules\". Other languages are unchanged.".to_string(),
+    ]
 }
 
 /// The Go syntax-rules rules that are off by default and how to turn them on.
@@ -376,6 +459,23 @@ mod tests {
         assert!(body.contains("kibitzer check native"), "{body}");
         let other = text(&explain("test-no-assertion-rust", &defaults()).1);
         assert!(!other.contains("strict_only"), "{other}");
+    }
+
+    #[test]
+    fn explain_should_GiveARulePage_When_TopicIsAGoOptInRule() {
+        let rules = crate::checkers::rules::GO_OPT_IN_RULES;
+        assert_eq!(GO_OPT_IN_RULE_INFO.len(), rules.len());
+        for rule in rules {
+            let (code, lines) = explain(rule, &defaults());
+            let out = text(&lines);
+            assert_eq!(code, EXIT_OK, "{rule}");
+            assert!(
+                out.contains(&format!("\"enable_rules\":[\"{rule}\"]")),
+                "{rule}: {out}"
+            );
+            assert!(out.contains("40%"), "{rule}");
+        }
+        assert_eq!(explain("no-such-rule", &defaults()).0, EXIT_UNKNOWN);
     }
 
     #[test]
