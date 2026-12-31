@@ -85,7 +85,7 @@ fn export_should_ListJavaFieldAccesses_When_ModelIsSerialized() {
 
 #[test]
 fn field_consumers_should_ExcludeJavaAndKotlin_When_Registered() {
-    for name in ["pull-up-field", "push-down-field"] {
+    for name in ["pull-up-field", "push-down-field", "extract-superclass"] {
         let scope = default_check(name).scope;
         for ext in ["java", "kt", "kts", "ts", "py"] {
             assert!(
@@ -98,18 +98,6 @@ fn field_consumers_should_ExcludeJavaAndKotlin_When_Registered() {
                 crate::glob::matches_scope(&format!("src/a.{ext}"), &scope),
                 "{name} must keep .{ext}"
             );
-        }
-    }
-}
-
-#[test]
-fn other_hierarchy_checks_should_StayInScope_When_JavaAndKotlinAreAdded() {
-    // `collapse-hierarchy` and `remove-subclass` are excluded for Java and Kotlin by T3.6g
-    // (`config::hierarchy_scope`), pinned in `hierarchy_checks::port_tests`.
-    for name in ["extract-superclass"] {
-        let scope = default_check(name).scope;
-        for path in ["src/A.java", "src/a.kt"] {
-            assert!(crate::glob::matches_scope(path, &scope), "{name} {path}");
         }
     }
 }
