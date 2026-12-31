@@ -184,3 +184,71 @@ fn nested_closures_should_ContributeToTheirEnclosingConsumer() {
     );
     assert!(findings("isp-fat-interface-kotlin", &[("a.kt", &src)]).is_empty());
 }
+
+fn three_ts_consumers() -> &'static str {
+    "export function u1(x: Big) { x.a(); }\nexport function u2(x: Big) { x.b(); }\nexport function u3(x: Big) { x.c(); }\n"
+}
+
+#[test]
+fn typescript_should_BeSilent_When_SameNamedInterfacesShareADirectory() {
+    // Neither interface has three consumers on its own; pooled they would.
+    let a = "interface Big { a(): void; b(): void; c(): void; d(): void; e(): void; f(): void; }\nexport function u1(x: Big) { x.a(); }\nexport function u2(x: Big) { x.b(); }\n";
+    let b = "interface Big { a(): void; b(): void; c(): void; d(): void; e(): void; }\nexport function u3(x: Big) { x.c(); }\n";
+    let got = findings("isp-fat-interface-typescript", &[("a.ts", a), ("b.ts", b)]);
+    assert!(got.is_empty(), "{got:?}");
+}
+
+#[test]
+fn typescript_should_StillFlag_When_SameNamedInterfacesLiveInDifferentDirectories() {
+    let a = format!("{TS_IFACE}{}", three_ts_consumers());
+    let b = "export interface Big { a(): void; }\n";
+    let got = findings(
+        "isp-fat-interface-typescript",
+        &[("p/a.ts", &a), ("q/b.ts", b)],
+    );
+    assert_eq!(got.len(), 1, "{got:?}");
+}
+
+#[test]
+fn typescript_should_NotCountAccessorsTowardsTheMethodFloor() {
+    let src = format!(
+        "export interface Big {{ get a(): number; set a(v: number); b(): void; c(): void; d(): void; e(): void; }}\n{}",
+        three_ts_consumers()
+    );
+    assert!(findings("isp-fat-interface-typescript", &[("a.ts", &src)]).is_empty());
+}
+
+#[test]
+fn java_should_NotCountPrivateInterfaceMethods() {
+    let src = "interface Big { void a(); void b(); void c(); private void d() {} private void e() {} private void f() {} }\n\
+               class U { void u1(Big x) { x.a(); } void u2(Big x) { x.b(); } void u3(Big x) { x.c(); } }\n";
+    assert!(findings("isp-fat-interface-java", &[("a.java", src)]).is_empty());
+}
+
+#[test]
+fn kotlin_should_NotCountPrivateInterfaceFunctions() {
+    let src = "interface Big {\n fun a()\n fun b()\n fun c()\n private fun d() {}\n private fun e() {}\n private fun f() {}\n}\nfun u1(x: Big) { x.a() }\nfun u2(x: Big) { x.b() }\nfun u3(x: Big) { x.c() }\n";
+    assert!(findings("isp-fat-interface-kotlin", &[("a.kt", src)]).is_empty());
+}
+
+#[test]
+fn each_checker_should_BeSilentForTheOtherLanguagesAndNameItself() {
+    let java = format!(
+        "{JAVA_IFACE}class U {{ void u1(Big x) {{ x.a(); }} void u2(Big x) {{ x.b(); }} void u3(Big x) {{ x.c(); }} }}\n"
+    );
+    let kt = format!(
+        "{KT_IFACE}fun u1(x: Big) {{ x.a() }}\nfun u2(x: Big) {{ x.b() }}\nfun u3(x: Big) {{ x.c() }}\n"
+    );
+    assert!(findings("isp-fat-interface-java", &[("a.kt", &kt)]).is_empty());
+    assert!(findings("isp-fat-interface-kotlin", &[("a.java", &java)]).is_empty());
+    let j = findings("isp-fat-interface-java", &[("a.java", &java)]);
+    assert!(
+        j[0].message.starts_with("[isp-fat-interface-java]"),
+        "{j:?}"
+    );
+    let k = findings("isp-fat-interface-kotlin", &[("a.kt", &kt)]);
+    assert!(
+        k[0].message.starts_with("[isp-fat-interface-kotlin]"),
+        "{k:?}"
+    );
+}

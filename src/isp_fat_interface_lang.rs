@@ -6,7 +6,10 @@
 //! consumer's type resolves only by bare name within its own package, and a consumer that
 //! reaches the interface through a field (the usual Java/Kotlin injection shape) or an
 //! arrow function (no declaration name to re-locate) is invisible. Both undercount, so
-//! they make the check quieter, not noisier.
+//! they make the check quieter, not noisier. Generic interfaces and consumers typed with
+//! generics, optionals or unions (`Big<T>`, `Big?`, `Big | null`) are invisible to the
+//! `LocalTypes` adapters for the same reason, and same-named interfaces in one package are
+//! dropped as ambiguous.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -73,6 +76,10 @@ impl IspFatInterfaceLangChecker {
         files: &mut LangFileCache,
     ) -> HashMap<String, InterfaceCandidate> {
         let mut interfaces = HashMap::new();
+        // Consumers resolve by `package::name` only, so two same-named interfaces in one
+        // package (TS: one per file) are indistinguishable: drop both rather than pool them.
+        let mut declared_at: HashMap<String, (PathBuf, usize)> = HashMap::new();
+        let mut ambiguous: HashSet<String> = HashSet::new();
         for pkg in model.packages.values() {
             for sym in pkg
                 .symbols
@@ -82,6 +89,14 @@ impl IspFatInterfaceLangChecker {
                 let Some(lang) = self.covers(&sym.file) else {
                     continue;
                 };
+                let key = package_key(&pkg.path, &sym.name);
+                let at = (sym.file.clone(), sym.line);
+                if declared_at
+                    .insert(key.clone(), at.clone())
+                    .is_some_and(|prev| prev != at)
+                {
+                    ambiguous.insert(key.clone());
+                }
                 let Some(methods) = declared_methods(sym, lang, files) else {
                     continue;
                 };
@@ -89,7 +104,7 @@ impl IspFatInterfaceLangChecker {
                     continue;
                 }
                 interfaces.insert(
-                    package_key(&pkg.path, &sym.name),
+                    key,
                     InterfaceCandidate {
                         pkg_path: pkg.path.clone(),
                         name: sym.name.clone(),
@@ -98,6 +113,7 @@ impl IspFatInterfaceLangChecker {
                 );
             }
         }
+        interfaces.retain(|key, _| !ambiguous.contains(key));
         interfaces
     }
 
@@ -274,8 +290,12 @@ fn declared_methods(
 fn member_method_name<'s>(member: Node, lang: Language, source: &'s str) -> Option<&'s str> {
     let name = member.child_by_field_name("name")?;
     let is_method = match (lang, member.kind()) {
-        (Language::Java, "method_declaration") => !is_static(member, source),
-        (Language::Kotlin, "function_declaration") | (_, "method_signature") => true,
+        (Language::Java, "method_declaration") => {
+            !has_modifier(member, source, &["static", "private"])
+        }
+        (Language::Kotlin, "function_declaration") => !has_modifier(member, source, &["private"]),
+        // `get a()` / `set a(v)` are properties, not methods a consumer calls.
+        (_, "method_signature") => !is_accessor(member),
         // `c: () => void` is a method in all but syntax.
         (_, "property_signature") => member
             .child_by_field_name("type")
@@ -286,8 +306,15 @@ fn member_method_name<'s>(member: Node, lang: Language, source: &'s str) -> Opti
     is_method.then(|| node_text(name, source))
 }
 
-/// A static interface method is not part of what an instance consumer can call.
-fn is_static(method: Node, source: &str) -> bool {
+fn is_accessor(signature: Node) -> bool {
+    let mut cursor = signature.walk();
+    signature
+        .children(&mut cursor)
+        .any(|c| matches!(c.kind(), "get" | "set"))
+}
+
+/// Static and private interface methods are not part of what an instance consumer can call.
+fn has_modifier(method: Node, source: &str, wanted: &[&str]) -> bool {
     let mut cursor = method.walk();
     method
         .children(&mut cursor)
@@ -295,7 +322,7 @@ fn is_static(method: Node, source: &str) -> bool {
         .is_some_and(|m| {
             node_text(m, source)
                 .split_whitespace()
-                .any(|w| w == "static")
+                .any(|w| wanted.contains(&w))
         })
 }
 
