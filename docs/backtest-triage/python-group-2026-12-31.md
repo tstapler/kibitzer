@@ -31,8 +31,9 @@ false-positive rate at most 40%, an independent labeler), and this sample is 39 
 - Control for the zero columns: `kibitzer architecture export --path <django> --out <file>` builds a model
   with 685 packages, 4,103 import edges, 179,080 call edges and 9,851 type edges, and the other names
   produce findings on the same run. So the zeros are results, not a failure to run.
-- Python field data is NO-GO (`docs/language-parity.md`, planned in #298): the model holds 52 field
-  accesses for 2,943 `.py` files, so the field-data checks were not run. `remove-subclass` is the one
+- Python field data missed the recall bar (T3.2a; `docs/language-parity.md` lists the dependent checks Planned:
+  #298): the model from this run held 52 field accesses for 2,943 `.py` files (recorded during the run, not
+  re-derived afterwards), so the field-data checks were not run. `remove-subclass` is the one
   hierarchy check here whose "no field of the subtype is read by any method" condition is then probably nearly
   vacuous. INFERRED from the 52 field accesses; `docs/hierarchy-cleanup-checks.md` says only that a
   declared-but-never-read field is invisible to `remove-subclass`, not this. The rubric should expect it.
@@ -64,7 +65,8 @@ sample records carry the message only.
 it has 6 or fewer, otherwise one random finding from each of 6 equal strata of the sorted list (seed 37),
 drawn by a one-off script that is not committed (not by `scripts/backtest-triage.py sample`), so the draw
 is not reproducible from this repo; the sample file is the record. Each record has file, line, rule,
-message, repo, commit, a permalink and the check's total (`stratum_size`). The sample has no verdict field and
+message, repo, sha (the triage store calls it `commit`; rename on import), a permalink, the check's total
+(`stratum_size`) and `check` (a duplicate of `rule`). The sample has no verdict field and
 nothing is added to the triage store: labeling is a separate step by a different labeler.
 
 ## Pending (prerequisite not merged or no data, not guessed)
