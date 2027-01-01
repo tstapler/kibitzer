@@ -724,15 +724,18 @@ mod tests {
         // naive `/`-to-`_` substitution — the exact collision the hash suffix exists
         // to prevent. Neither path needs to exist on disk: `canonicalize` fails open
         // (falls back to the raw path) for a nonexistent one, so the hash still differs.
+        // A fixed dir: other tests swap the env override concurrently.
+        let dir = Path::new("/index");
         let a = Path::new("/home/t/my_project");
         let b = Path::new("/home/t/my/project");
-        assert_ne!(index_path_for_repo(a), index_path_for_repo(b));
+        assert_ne!(index_path_in(dir, a), index_path_in(dir, b));
     }
 
     #[test]
     fn index_path_for_repo_is_stable_across_calls() {
+        let dir = Path::new("/index");
         let root = Path::new("/some/repo/root");
-        assert_eq!(index_path_for_repo(root), index_path_for_repo(root));
+        assert_eq!(index_path_in(dir, root), index_path_in(dir, root));
     }
 
     /// Sets up a temp `.git` repo with `pkg1/a.go`/`pkg2/b.go`/`pkg3/c.go`, each
