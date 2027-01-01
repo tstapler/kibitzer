@@ -3641,6 +3641,53 @@ mod package_size_lang_tests {
     }
 
     #[test]
+    fn the_license_banner_skip_is_limited_to_ecmascript_files_that_start_with_it() {
+        let banner = |n: usize| format!("/*!\n * lib\n */\n{}", "//\n".repeat(n));
+        // A `/*!` that is not the first bytes, or in a non-ECMAScript file, is still counted.
+        let late = format!("//\n{}", banner(1600));
+        let files = vec![
+            ("src/big/late.ts".to_string(), late),
+            ("src/big/app.ts".to_string(), body("", "//", 1000)),
+        ];
+        assert_eq!(run("package-size-typescript", &files).len(), 1);
+        for (lang, ext, header) in [
+            (2, "py", ""),
+            (3, "java", "package big;\n"),
+            (4, "kt", "package big\n"),
+        ] {
+            let (name, _, _, comment, dir) = LANGS[lang];
+            let mut files = vec![
+                (
+                    format!("{dir}/v.{ext}"),
+                    format!("{header}{}", banner(1600)),
+                ),
+                (format!("{dir}/app.{ext}"), body(header, comment, 1000)),
+            ];
+            if ext == "py" {
+                files.push(("big/__init__.py".to_string(), String::new()));
+            }
+            assert_eq!(run(name, &files).len(), 1, "{name}");
+        }
+    }
+
+    #[test]
+    fn test_path_detection_uses_the_path_below_the_repo_root() {
+        // The repo itself sits under a `test/` directory; its production files still count.
+        let holder = TempRepo::new(
+            "package-size-lang-root",
+            &[
+                ("test/proj/src/big/a.ts", &body("", "//", 1000)),
+                ("test/proj/src/big/b.ts", &body("", "//", 1001)),
+            ],
+        );
+        let root = holder.root().join("test/proj");
+        let graph = crate::import_graph::build(&root, holder.files()).unwrap();
+        let found =
+            PACKAGE_SIZE_LANG_CHECKERS[0].check(&graph, &ArchitectureConfig::default(), None);
+        assert_eq!(found.len(), 1, "{found:?}");
+    }
+
+    #[test]
     fn a_package_info_annotation_is_not_read_as_the_package_name() {
         // `@NullMarked package big;` must group with the other files of `big`.
         let files = vec![
