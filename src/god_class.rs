@@ -207,13 +207,14 @@ pub(crate) fn locate_method<'a>(files: &'a mut FileCache, sym: &SymbolNode) -> O
 }
 
 /// Whether the Go, ECMAScript, Java and Kotlin arms judge `sym`: a Go method only when exported
-/// (what an exported-only model used to leave), any other language's unless it is test code.
+/// (what an exported-only model used to leave), any other language's unless it is test or vendored code.
 pub(crate) fn is_judged_method(sym: &SymbolNode, repo_root: &Path) -> bool {
     match Language::for_path(&sym.file) {
         Some(Language::Go) => sym.exported,
         Some(language) if for_language(language).is_some() => {
             let rel = sym.file.strip_prefix(repo_root).unwrap_or(&sym.file);
-            !sym.is_test_code && !LanguageProfile::for_language(language).is_test_code_path(rel)
+            let profile = LanguageProfile::for_language(language);
+            !sym.is_test_code && !profile.is_test_code_path(rel) && !profile.is_vendored_path(rel)
         }
         _ => false,
     }
@@ -890,6 +891,37 @@ mod tests {
         for other in ["a.py", "a.rs", "a.sh", "Makefile"] {
             let file = format!("/repo/{other}");
             assert!(!is_judged_method(&sym(&file, true), root), "{other}");
+        }
+    }
+
+    #[test]
+    fn a_jvm_asm_or_cglib_tree_is_not_judged_but_other_sources_are() {
+        let root = Path::new("/repo");
+        for (file, judged) in [
+            (
+                "/repo/spring-core/src/main/java/org/springframework/asm/A.java",
+                false,
+            ),
+            ("/repo/x/cglib/core/A.kt", false),
+            ("/repo/src/main/java/p/A.java", true),
+            ("/repo/asm/a.ts", true),
+        ] {
+            let sym = method_symbol("pkg", "T", "m", Path::new(file), 1);
+            assert_eq!(is_judged_method(&sym, root), judged, "{file}");
+        }
+    }
+
+    #[test]
+    fn a_checkout_under_an_asm_directory_keeps_its_jvm_methods_judged() {
+        let root = Path::new("/work/asm/repo");
+        for file in ["/work/asm/repo/src/A.java", "/work/cglib/repo/src/A.kt"] {
+            let root = if file.contains("cglib") {
+                Path::new("/work/cglib/repo")
+            } else {
+                root
+            };
+            let sym = method_symbol("pkg", "T", "m", Path::new(file), 1);
+            assert!(is_judged_method(&sym, root), "{file}");
         }
     }
 

@@ -314,3 +314,77 @@ fn typescript_should_BeSilent_When_ConsumersUseAQualifiedTypeName() {
     );
     assert!(findings("isp-fat-interface-typescript", &[("a.ts", &src)]).is_empty());
 }
+
+#[test]
+fn visitor_interfaces_and_jvm_vendored_trees_are_skipped_but_plain_ones_are_flagged() {
+    let ts = |name: &str| {
+        TS_IFACE.replace("Big", name)
+            + &format!(
+                "export function u1(x: {name}) {{ x.a(); }}\nexport function u2(x: {name}) {{ x.b(); }}\nexport function u3(x: {name}) {{ x.c(); }}\n"
+            )
+    };
+    let count = |file: &str, src: &str, check: &str| findings(check, &[(file, src)]).len();
+    assert_eq!(count("a.ts", &ts("Big"), "isp-fat-interface-typescript"), 1);
+    assert_eq!(
+        count("a.ts", &ts("AstVisitor"), "isp-fat-interface-typescript"),
+        0
+    );
+    assert_eq!(
+        count("a.ts", &ts("Visitor"), "isp-fat-interface-typescript"),
+        0
+    );
+    assert_eq!(
+        count(
+            "a.ts",
+            &ts("VisitorFactory"),
+            "isp-fat-interface-typescript"
+        ),
+        1
+    );
+
+    let java = |name: &str| {
+        let calls: String = ["a", "b", "c"]
+            .iter()
+            .enumerate()
+            .map(|(i, m)| format!("  void u{i}({name} x) {{ x.{m}(); }}\n"))
+            .collect();
+        format!(
+            "interface {name} {{ void a(); void b(); void c(); void d(); void e(); void f(); }}\nclass C {{\n{calls}}}\n"
+        )
+    };
+    let plain = "src/main/java/p/A.java";
+    assert_eq!(count(plain, &java("Big"), "isp-fat-interface-java"), 1);
+    assert_eq!(
+        count(plain, &java("ClassVisitor"), "isp-fat-interface-java"),
+        0
+    );
+    let asm = "spring-core/src/main/java/org/springframework/asm/A.java";
+    assert_eq!(count(asm, &java("Big"), "isp-fat-interface-java"), 0);
+    let ts_asm = count("asm/a.ts", &ts("Big"), "isp-fat-interface-typescript");
+    assert_eq!(ts_asm, 1, "vendored-path skip is JVM only");
+}
+
+#[test]
+fn kotlin_interfaces_in_an_asm_or_cglib_tree_are_skipped_but_plain_ones_are_flagged() {
+    let src = format!(
+        "{KT_IFACE}fun u1(x: Big) {{ x.a() }}\nfun u2(x: Big) {{ x.b() }}\nfun u3(x: Big) {{ x.c() }}\n"
+    );
+    let count = |file: &str| findings("isp-fat-interface-kotlin", &[(file, &src)]).len();
+    assert_eq!(count("p/a.kt"), 1);
+    assert_eq!(count("c/x/asm/a.kt"), 0);
+    assert_eq!(count("c/cglib/core/a.kt"), 0);
+    assert_eq!(count("c/asmx/a.kt"), 1);
+}
+
+#[test]
+fn a_checkout_under_an_asm_directory_keeps_its_java_findings() {
+    let java = "interface Big { void a(); void b(); void c(); void d(); void e(); void f(); }\nclass C {\n  void u0(Big x) { x.a(); }\n  void u1(Big x) { x.b(); }\n  void u2(Big x) { x.c(); }\n}\n";
+    let outer = TempRepo::new("isp-asm-root", &[("asm/repo/p/A.java", java)]);
+    let root = outer.root().join("asm/repo");
+    let model = crate::check::build_arch_model_for_check(&root, outer.files(), true).unwrap();
+    let checker = crate::check::lookup_any_architecture_checker("isp-fat-interface-java").unwrap();
+    let crate::check::AnyArchitectureChecker::Model(c) = checker else {
+        panic!("model checker expected")
+    };
+    assert_eq!(c.check(&model, &Default::default()).len(), 1);
+}

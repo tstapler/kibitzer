@@ -54,6 +54,15 @@ impl LanguageProfile {
             }
     }
 
+    /// A JVM path under a bundled third-party bytecode library (Spring's repackaged ASM and
+    /// cglib): its shape is the upstream's, not the project's, so design checks skip it.
+    pub(crate) fn is_vendored_path(&self, path: &Path) -> bool {
+        matches!(self.language, Language::Java | Language::Kotlin)
+            && component_names(path)
+                .iter()
+                .any(|c| matches!(c.as_str(), "asm" | "cglib"))
+    }
+
     /// Rust uses `is_generated_rust` (also `@generated`); the others `file_size::is_generated`.
     pub(crate) fn has_generated_header(&self, source: &str) -> bool {
         (self.generated_header)(source)

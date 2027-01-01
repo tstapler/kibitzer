@@ -15,6 +15,7 @@ use crate::checker::{GrammarCache, Language};
 use crate::config::ArchitectureConfig;
 use crate::god_class::node_text;
 use crate::isp_fat_interface::{ISP_MIN_INTERFACE_METHODS, InterfaceCandidate, build_findings};
+use crate::language_profile::LanguageProfile;
 use crate::local_types;
 
 pub struct IspFatInterfaceLangChecker {
@@ -82,6 +83,13 @@ impl IspFatInterfaceLangChecker {
                 let Some(lang) = self.covers(&sym.file) else {
                     continue;
                 };
+                // Implementers of a visitor must cover every node kind, so partial use is by design.
+                let rel = sym.file.strip_prefix(&model.repo_root).unwrap_or(&sym.file);
+                if sym.name.ends_with("Visitor")
+                    || LanguageProfile::for_language(lang).is_vendored_path(rel)
+                {
+                    continue;
+                }
                 let key = package_key(&pkg.path, &sym.name);
                 let at = (sym.file.clone(), sym.line);
                 if declared_at
