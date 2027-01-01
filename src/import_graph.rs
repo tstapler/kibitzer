@@ -802,7 +802,11 @@ fn java_package_identity(
     let package_decl = root
         .named_children(&mut cursor)
         .find(|c| JavaKind::of(*c) == JavaKind::PackageDeclaration)?;
-    let name_node = package_decl.named_child(0)?;
+    // Annotations (`@NullMarked package x;` in package-info.java) precede the name.
+    let mut inner = package_decl.walk();
+    let name_node = package_decl
+        .named_children(&mut inner)
+        .find(|c| matches!(c.kind(), "identifier" | "scoped_identifier"))?;
     let text = name_node.utf8_text(src).ok()?;
     Some(normalize_package_identity(text))
 }

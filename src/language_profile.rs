@@ -49,6 +49,7 @@ impl LanguageProfile {
                 Language::TypeScript | Language::Tsx | Language::JavaScript => {
                     ecma_test_layout(path)
                 }
+                Language::Python => python_test_layout(path),
                 _ => false,
             }
     }
@@ -98,6 +99,17 @@ fn jvm_test_layout(path: &Path, language: Language) -> bool {
     let test_name =
         stem.ends_with("TestBase") || (language == Language::Kotlin && stem.ends_with("Spec"));
     source_set_is_test || in_test_dir || test_name
+}
+
+/// Django-style `tests/` packages and pytest's `tests.py` / `conftest.py`, which the
+/// `test_*.py` / `*_test.py` filename rule misses.
+fn python_test_layout(path: &Path) -> bool {
+    let dirs = component_names(path);
+    let in_test_dir = dirs[..dirs.len().saturating_sub(1)]
+        .iter()
+        .any(|d| d == "test" || d == "tests");
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+    in_test_dir || name == "tests.py" || name == "conftest.py"
 }
 
 fn ecma_test_layout(path: &Path) -> bool {
@@ -250,6 +262,25 @@ mod tests {
         ] {
             let lang = Language::for_path(Path::new(p)).unwrap();
             assert!(is(lang, p), "{p}");
+        }
+        for p in [
+            "tests/models.py",
+            "pkg/tests/m.py",
+            "pkg/test/m.py",
+            "pkg/tests.py",
+            "pkg/conftest.py",
+            "pkg/test_m.py",
+        ] {
+            assert!(is(Language::Python, p), "{p}");
+        }
+        for p in [
+            "pkg/m.py",
+            "pkg/contest/m.py",
+            "pkg/latest.py",
+            "pkg/tests_util.py",
+            "tests.py/m.py",
+        ] {
+            assert!(!is(Language::Python, p), "{p}");
         }
         for p in [
             "src/app/service.ts",
