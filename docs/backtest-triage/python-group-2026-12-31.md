@@ -11,14 +11,14 @@ false-positive rate at most 40%, an independent labeler), and this sample is 39 
 - Build: debug build of `bd5c2904` (`origin/master` on the run date). `origin/master` is now `b765abde`; the
   only difference is the v0.1.37 release commit (`git diff --stat bd5c2904 origin/master -- src` is empty), so
   the counts were not re-run and no checker code differs. The machine was under heavy load
-  (load average 26), so one check ran on one repo at a time and the timings are indicative only.
+  (load average 26), so one check ran on one repo at a time. No timings are recorded.
 - Clone (shallow, `--depth 1`, tip on the run date; newer than the pin `bb4be85f` in `docs/backtest-repos.md`,
   which is the commit the existing `django-django/test-no-assertion-python.jsonl` rows use, so a later
   `backtest-triage.py run` will not line these counts up with the pin):
 
 | Repo | Commit | Commit date | Files scanned |
 |---|---|---|---|
-| `django/django` | `6826994b54ae1bda423839601b630dcb849cf749` | 2026-12-31 | `.py` only (non-`.py` findings are dropped) |
+| `django/django` | `6826994b54ae1bda423839601b630dcb849cf749` | 2026-12-31 | `.py` only (2,943 files; the `.py` filter dropped no finding in this run) |
 
 - Command, per check: `kibitzer check architecture <name> <repo-dir>` from an empty directory, with `HOME`,
   `XDG_CACHE_HOME` and `KIBITZER_DUPLICATE_INDEX_DIR` under a private directory and no config file. That path
@@ -32,10 +32,11 @@ false-positive rate at most 40%, an independent labeler), and this sample is 39 
   with 685 packages, 4,103 import edges, 179,080 call edges and 9,851 type edges, and the other names
   produce findings on the same run. So the zeros are results, not a failure to run.
 - Python field data missed the recall bar (T3.2a; `docs/language-parity.md` lists the dependent checks Planned:
-  #298, except `lcom`, which reads Evidence gate: T4.1g): the model from this run held 52 field accesses for 2,943 `.py` files (recorded during the run, not
-  re-derived afterwards), so the field-data checks were not run. `remove-subclass` is the one
-  hierarchy check here whose "no field of the subtype is read by any method" condition is then probably nearly
-  vacuous. INFERRED from the 52 field accesses; `docs/hierarchy-cleanup-checks.md` says only that a
+  #298, except `lcom`, which reads Evidence gate: T4.1g): the model from this run held 52 field accesses, all
+  in `.js` files (the first is `django/contrib/gis/static/gis/js/OLMapWidget.js:49`), so Python contributed 0
+  (the Python row of the capability table at `src/language_caps.rs:194` has `field_accesses` false). The field-data checks were not run. The
+  `remove-subclass` condition "no field of the subtype is read by any method" is then vacuous for Python,
+  not merely nearly so. INFERRED from that model export; `docs/hierarchy-cleanup-checks.md` says only that a
   declared-but-never-read field is invisible to `remove-subclass`, not this. The rubric should expect it.
 
 ## Counts (every finding printed, recounted with `wc -l` and a script over the stored output)
