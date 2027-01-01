@@ -34,6 +34,10 @@ pub mod go_type_switch_clustering;
 pub mod go_type_switch_density;
 pub mod hollow_qualifier_phrasing;
 mod import_preamble;
+#[cfg(test)]
+mod index_lifecycle_tests;
+pub mod index_store;
+pub mod index_sweep;
 pub mod inline_ignore;
 pub mod introduce_special_case;
 pub mod java_error_context;

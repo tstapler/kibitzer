@@ -332,6 +332,8 @@ pub fn run_backtest(
     // `duplicate-code-cross-file`) must never touch that checker's real persistent
     // index — see `IndexIsolation`'s doc comment.
     let _index_isolation = IndexIsolation::new()?;
+    // Replayed files may be long deleted: they must stay in the index.
+    let _replay = crate::checkers::index_store::ReplayGuard::new();
 
     let mut checkers: Vec<Box<dyn crate::checker::Checker>> = Vec::new();
     let mut model_checkers: Vec<Box<dyn ArchModelChecker>> = Vec::new();

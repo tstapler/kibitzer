@@ -244,7 +244,7 @@ impl Cache {
 }
 
 /// A temp file this old belongs to a writer that died between write and rename.
-const STALE_TEMP_AGE: std::time::Duration = std::time::Duration::from_secs(300);
+pub(crate) const STALE_TEMP_AGE: std::time::Duration = std::time::Duration::from_secs(300);
 
 fn sweep_stale_temp_files(cache_path: &Path) {
     let (Some(dir), Some(name)) = (cache_path.parent(), cache_path.file_stem()) else {

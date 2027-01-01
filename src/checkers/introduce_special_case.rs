@@ -6,10 +6,10 @@ use serde::{Deserialize, Serialize};
 use tree_sitter::Node;
 
 use crate::checker::{CheckContext, Checker, Finding, Language};
-use crate::checkers::duplicate_cross_file_checker::{
-    discover_repo_root, index_path_in, save_json_atomic,
-};
+use crate::checkers::duplicate_cross_file_checker::{discover_repo_root, normalize_file_key};
 use crate::checkers::file_size::is_generated;
+use crate::checkers::index_store::{self, IndexLock, index_path_in};
+use crate::checkers::index_sweep;
 use crate::checkers::is_test_file;
 use crate::node_kind::GoKind;
 
@@ -106,7 +106,10 @@ impl Checker for IntroduceSpecialCaseChecker {
     fn check(&self, file: &Path, ctx: &CheckContext) -> Result<Vec<Finding>> {
         let repo_root = discover_repo_root(file);
         // Judged below the repo root, so a checkout living under e.g. `~/test/` isn't all "tests".
-        let in_repo = file.strip_prefix(&repo_root).unwrap_or(file);
+        let file_key = normalize_file_key(file);
+        let in_repo = Path::new(&file_key)
+            .strip_prefix(&repo_root)
+            .unwrap_or(file);
         if (self.exclude_tests && is_test_file(in_repo)) || is_generated(ctx.source) {
             return Ok(Vec::new());
         }
@@ -116,15 +119,24 @@ impl Checker for IntroduceSpecialCaseChecker {
         let checks = extract_nil_checks(tree.root_node(), ctx.source.as_bytes());
 
         let index_path = index_path_in(&special_case_index_dir(), &repo_root);
-        let mut index = SpecialCaseIndex::load(&index_path);
-        let was_indexed = index.files.contains_key(file.to_string_lossy().as_ref());
-        let findings = index.reindex_and_find(file, &checks, self.min_occurrences);
-        // Hook latency: skip rewriting the whole index for a file that never had entries.
-        if was_indexed || !checks.is_empty() {
-            index
-                .save(&index_path)
-                .with_context(|| format!("writing special-case index {}", index_path.display()))?;
+        // With no nil-checks and no index there is nothing to report or forget.
+        if checks.is_empty() && !index_path.exists() {
+            return Ok(Vec::new());
         }
+        let findings = {
+            let _lock = IndexLock::acquire(&index_path, &repo_root);
+            let mut index = SpecialCaseIndex::open(&index_path, &repo_root);
+            let was_indexed = index.files.contains_key(&file_key);
+            let findings = index.reindex_and_find(file, &checks, self.min_occurrences);
+            // Hook latency: skip rewriting the whole index for a file that never had entries.
+            if was_indexed || !checks.is_empty() {
+                index.save(&index_path).with_context(|| {
+                    format!("writing special-case index {}", index_path.display())
+                })?;
+            }
+            findings
+        };
+        index_sweep::sweep_if_due(&special_case_index_dir(), &index_path);
         Ok(findings)
     }
 }
@@ -154,7 +166,7 @@ struct NilCheck {
 }
 
 /// Same shape and failure semantics as `duplicate_cross_file_checker::DuplicateIndex`:
-/// last-writer-wins on concurrent saves, stale entries for deleted files are not pruned.
+/// loaded, changed and saved under `IndexLock`; deleted files are forgotten on the live path.
 #[derive(Debug, Serialize, Deserialize)]
 struct SpecialCaseIndex {
     /// Bump when the layout changes; a mismatched index is discarded and rebuilt.
@@ -162,6 +174,14 @@ struct SpecialCaseIndex {
     version: u32,
     occurrences: HashMap<String, Vec<(String, usize)>>,
     files: HashMap<String, Vec<String>>,
+    /// When each file was last indexed (unix seconds), for least-recently-used eviction.
+    #[serde(default)]
+    seen: HashMap<String, u64>,
+    #[serde(skip)]
+    cap: Option<usize>,
+    /// Set on the live path only: a replay's files need not exist on disk.
+    #[serde(skip)]
+    prune_missing: bool,
 }
 
 const INDEX_VERSION: u32 = 1;
@@ -172,24 +192,56 @@ impl Default for SpecialCaseIndex {
             version: INDEX_VERSION,
             occurrences: HashMap::new(),
             files: HashMap::new(),
+            seen: HashMap::new(),
+            cap: None,
+            prune_missing: false,
         }
     }
 }
 
 impl SpecialCaseIndex {
-    fn load(path: &Path) -> Self {
-        std::fs::read_to_string(path)
-            .ok()
+    fn open(path: &Path, repo_root: &Path) -> Self {
+        let cap = index_store::size_cap(repo_root);
+        let mut index = index_store::read_index(path, cap)
             .and_then(|raw| serde_json::from_str::<Self>(&raw).ok())
             .filter(|idx| idx.version == INDEX_VERSION)
-            .unwrap_or_default()
+            .unwrap_or_default();
+        index.cap = Some(cap);
+        index.prune_missing = !index_store::replaying();
+        index
     }
 
-    fn save(&self, path: &Path) -> Result<()> {
-        save_json_atomic(self, path)
+    /// Writes atomically, after evicting down to three quarters of `cap` if it is over.
+    fn save(&mut self, path: &Path) -> Result<()> {
+        let mut json = serde_json::to_string(self)?;
+        if let Some(cap) = self.cap {
+            while json.len() > cap && !self.files.is_empty() {
+                self.evict(json.len(), cap / 4 * 3);
+                json = serde_json::to_string(self)?;
+            }
+        }
+        index_store::write_atomic(path, &json)
+    }
+
+    fn evict(&mut self, len: usize, target: usize) {
+        let weights: Vec<(&str, u64, usize)> = self
+            .files
+            .iter()
+            .map(|(name, types)| {
+                let weight = types.iter().map(|t| 2 * t.len() + name.len() + 16).sum();
+                let seen = self.seen.get(name).copied().unwrap_or(0);
+                (name.as_str(), seen, weight)
+            })
+            .collect();
+        let total: usize = weights.iter().map(|w| w.2).sum();
+        let keep = (total as u128 * target as u128 / len.max(1) as u128) as usize;
+        for name in index_store::evict_oldest(weights, keep) {
+            self.remove_file(&name);
+        }
     }
 
     fn remove_file(&mut self, file_key: &str) {
+        self.seen.remove(file_key);
         let Some(types) = self.files.remove(file_key) else {
             return;
         };
@@ -203,8 +255,27 @@ impl SpecialCaseIndex {
         }
     }
 
+    /// Forgets deleted files among those counted toward the types in `checks`.
+    fn drop_missing_matches(&mut self, file_key: &str, checks: &[NilCheck]) {
+        let matched: HashSet<&str> = checks
+            .iter()
+            .filter_map(|c| self.occurrences.get(&c.type_name))
+            .flatten()
+            .map(|(f, _)| f.as_str())
+            .filter(|f| *f != file_key)
+            .collect();
+        let missing: Vec<String> = matched
+            .into_iter()
+            .filter(|f| index_store::is_missing(f))
+            .map(str::to_string)
+            .collect();
+        for file in missing {
+            self.remove_file(&file);
+        }
+    }
+
     fn reindex_and_find(&mut self, file: &Path, checks: &[NilCheck], min: usize) -> Vec<Finding> {
-        let file_key = file.to_string_lossy().into_owned();
+        let file_key = normalize_file_key(file);
         self.remove_file(&file_key);
         let mut types = Vec::new();
         for c in checks {
@@ -215,7 +286,11 @@ impl SpecialCaseIndex {
             types.push(c.type_name.clone());
         }
         if !types.is_empty() {
-            self.files.insert(file_key, types);
+            self.seen.insert(file_key.clone(), index_store::now_secs());
+            self.files.insert(file_key.clone(), types);
+        }
+        if self.prune_missing {
+            self.drop_missing_matches(&file_key, checks);
         }
 
         let mut findings = Vec::new();
@@ -681,13 +756,21 @@ mod tests {
         let dir = crate::test_dir::TestDir::new("kibitzer-isc-load-");
         let path = dir.join("idx.json");
         std::fs::write(&path, "not json").unwrap();
-        assert!(SpecialCaseIndex::load(&path).occurrences.is_empty());
+        assert!(
+            SpecialCaseIndex::open(&path, Path::new("/r"))
+                .occurrences
+                .is_empty()
+        );
         std::fs::write(
             &path,
             r#"{"occurrences":{"T":[["a.go",1]]},"files":{"a.go":["T"]}}"#,
         )
         .unwrap();
-        assert!(SpecialCaseIndex::load(&path).occurrences.is_empty());
+        assert!(
+            SpecialCaseIndex::open(&path, Path::new("/r"))
+                .occurrences
+                .is_empty()
+        );
         let mut idx = SpecialCaseIndex::default();
         idx.reindex_and_find(
             Path::new("a.go"),
@@ -698,7 +781,10 @@ mod tests {
             3,
         );
         idx.save(&path).unwrap();
-        assert_eq!(SpecialCaseIndex::load(&path).occurrences["T"].len(), 1);
+        assert_eq!(
+            SpecialCaseIndex::open(&path, Path::new("/r")).occurrences["T"].len(),
+            1
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -724,7 +810,10 @@ mod tests {
         let mut idx = SpecialCaseIndex::default();
         idx.reindex_and_find(Path::new("a.go"), &[c(1)], 3);
         idx.reindex_and_find(Path::new("a.go"), &[c(2)], 3);
-        assert_eq!(idx.occurrences["T"], vec![("a.go".to_string(), 2)]);
+        assert_eq!(
+            idx.occurrences["T"],
+            vec![(normalize_file_key(Path::new("a.go")), 2)]
+        );
     }
 
     #[test]
@@ -784,6 +873,7 @@ mod tests {
                 source: &source,
                 tree: Some(&tree),
             };
+            std::fs::write(repo.join(name), &source).unwrap();
             last = checker.check(&repo.join(name), &ctx).unwrap();
         }
         let _ = std::fs::remove_dir_all(&base);
