@@ -13,7 +13,17 @@ finding triaged, Wilson 95% upper bound of the false-positive rate at most 40%, 
   in this PR**: `EXCLUDED_LANGUAGES` in `src/parameter_object.rs` emptied. On the shipped build `parameter-object`
   is silent for JavaScript, Python, Java and Kotlin (`in_excluded_language`); it printed 0 findings on django
   and eslint before the change, and the code gives the same for Java and Kotlin. TypeScript is not excluded, so
-  angular's count is the shipped behaviour. The one-line diff is the only source difference between the two runs.
+  angular's count is the shipped behaviour. The only source difference between the two runs is this one hunk:
+
+  ```diff
+  -const EXCLUDED_LANGUAGES: &[Language] = &[
+  -    Language::JavaScript,
+  -    Language::Python,
+  -    Language::Java,
+  -    Language::Kotlin,
+  -];
+  +const EXCLUDED_LANGUAGES: &[Language] = &[];
+  ```
 - Machine under heavy load (load average 14 to 17), one check on one repo at a time, so timings are not recorded.
 - Clones (shallow, one commit each, at the SHAs the T3.7 runs used; newer than the pins in
   `docs/backtest-repos.md`):
@@ -44,9 +54,10 @@ finding triaged, Wilson 95% upper bound of the false-positive rate at most 40%, 
 | `package-size-<lang>` | 69 | 26 | 116 | 0 | 37 | 148 |
 
 `package-size-*` agrees with the T3.7b to T3.7d counts (69, 26, 116, 0, 148; ktor 38 there, 37 here after the
-language filter). angular `parameter-object` is 1,119 `.ts` findings here against 1,138 in T3.7d: master moved
-after `bd5c2904` (`git diff --stat b765abde 5c3a8e10 -- src` touches 11 files), so the TypeScript figure is not
-shown to reproduce and T3.7d's figure is not replaced.
+language filter). angular `parameter-object` reproduces T3.7d: its 1,138 was a raw line count of the output
+file, which includes 19 continuation lines of multi-line messages; the `.ts` finding count there is 1,119, and
+after stripping the corpus path prefix the two runs' finding lines are identical (`diff` of the sorted lines is
+empty). T3.7d's page (`tsjs-group-2026-12-31.md`) still carries the 1,138 line count.
 
 Shape notes for a labeler's rubric, not verdicts (regex counts over the printed paths, so indicative):
 findings whose path has a `test`, `tests`, `docs`, `examples`, `benchmark(s)` or `testing` directory segment:
