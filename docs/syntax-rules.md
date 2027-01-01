@@ -374,7 +374,9 @@ judged not actionable). Each item is a structural class the labels clustered on;
 - **`long-function`**: a body at least three quarters of which is one `switch`/`select` with four or more cases
   (wire codec, option parser) is a dispatch table, where Extract Function only relocates cases. 2 of 22 both-no.
 - **`long-parameter-list`**: a `New*`/`new*` function with at most two scalar parameters wires collaborators;
-  its signature is the dependency list. 4 of 21 both-no.
+  its signature is the dependency list. 4 of 21 both-no. A parameter typed `any`, `interface{}` or `map[K]any` is an
+  untyped argument bag, not a collaborator, so the constructor still fires (backtest: 123 findings on five Go corpora
+  before, 124 after; the one new finding is prometheus `NewTemplateExpander`, 8 parameters including `data any`).
 - **`replace-magic-literal`**: numeric literals in Go test code are fixtures (ports, timestamps, table values) and
   are not reported, as test strings already were (`skip_tests: false` restores them). 14 of 26 both-no.
 

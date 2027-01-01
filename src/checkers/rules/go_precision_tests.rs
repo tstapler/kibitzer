@@ -278,6 +278,68 @@ fn long_parameter_list_exempts_dependency_constructors_only() {
 }
 
 #[test]
+fn long_parameter_list_does_not_exempt_a_constructor_taking_an_untyped_bag() {
+    for bag in [
+        "opts any",
+        "opts interface{}",
+        "opts map[string]any",
+        "opts ...any",
+    ] {
+        let params = format!("a *A, b *B, c C, d D, e E, g G, {bag}");
+        assert!(
+            fires(
+                "x.go",
+                &func(&format!("NewThing({params})"), ""),
+                "long-parameter-list"
+            ),
+            "{bag}"
+        );
+    }
+}
+
+#[test]
+fn long_parameter_list_exempts_a_lowercase_new_constructor_but_not_a_new_word() {
+    let deps = "a *A, b *B, c C, d D, e E, g G, h H";
+    assert!(!fires(
+        "x.go",
+        &func(&format!("newThing({deps})"), ""),
+        "long-parameter-list"
+    ));
+    // `newsletter` is not `new` + a capitalised name.
+    assert!(fires(
+        "x.go",
+        &func(&format!("newsletter({deps})"), ""),
+        "long-parameter-list"
+    ));
+}
+
+#[test]
+fn long_function_dispatch_exemption_needs_three_quarters_of_the_body_in_the_switch() {
+    let cases = |n: usize| -> String {
+        (0..n)
+            .map(|i| format!("\tcase {i}:\n\t\tx = {i}\n\t\ty = {i}\n"))
+            .collect()
+    };
+    let tail = |n: usize| -> String {
+        (0..n)
+            .map(|i| format!("\tz{i} := {i}\n\t_ = z{i}\n"))
+            .collect()
+    };
+    // 40 cases = 120 lines + 2 switch lines; a 30-line tail leaves the switch ~80% of the body.
+    let mostly = func(
+        "f(k int)",
+        &format!("\tswitch k {{\n{}\t}}\n{}", cases(40), tail(15)),
+    );
+    assert!(!fires("x.go", &mostly, "long-function"));
+    // A 60-line tail leaves the switch ~67% of the body: under three quarters, so it fires.
+    let half = func(
+        "f(k int)",
+        &format!("\tswitch k {{\n{}\t}}\n{}", cases(40), tail(60)),
+    );
+    assert!(fires("x.go", &half, "long-function"));
+}
+
+#[test]
 fn replace_magic_literal_skips_numbers_but_not_strings_or_prod_numbers_in_tests() {
     let nums = uses("4242", "use(LIT)");
     assert!(magic("pkg/x.go", &nums));

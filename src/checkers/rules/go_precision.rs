@@ -172,8 +172,21 @@ pub(super) fn is_dispatch_body(body: Node, body_lines: usize) -> bool {
     widest.is_some_and(|(lines, cases)| cases >= 4 && lines * 4 >= body_lines * 3)
 }
 
-/// `NewFoo(...)`/`newFoo(...)` taking at most two scalar parameters: it wires collaborators
-/// together, and the signature is the dependency list, not a bag of settings.
+/// An untyped argument bag (`any`, `interface{}`, `map[string]any`): not a collaborator.
+fn is_untyped_bag(ty: Node, src: &[u8]) -> bool {
+    let Ok(text) = ty.utf8_text(src) else {
+        return false;
+    };
+    let text: String = text.split_whitespace().collect();
+    let is_any = |t: &str| t == "any" || t == "interface{}";
+    is_any(&text)
+        || text
+            .strip_prefix("map[")
+            .is_some_and(|rest| rest.split_once(']').is_some_and(|(_, v)| is_any(v)))
+}
+
+/// `NewFoo(...)`/`newFoo(...)` taking at most two scalar parameters and no untyped bag: it wires
+/// collaborators together, and the signature is the dependency list, not a bag of settings.
 pub(super) fn is_dependency_constructor(decl: Node, params: Node, src: &[u8]) -> bool {
     if GoKind::of(decl) != GoKind::FunctionDeclaration {
         return false;
@@ -188,6 +201,12 @@ pub(super) fn is_dependency_constructor(decl: Node, params: Node, src: &[u8]) ->
     let mut scalars = 0;
     let mut cursor = params.walk();
     for decl in params.named_children(&mut cursor) {
+        if decl
+            .child_by_field_name("type")
+            .is_some_and(|t| is_untyped_bag(t, src))
+        {
+            return false;
+        }
         let is_scalar = decl.child_by_field_name("type").is_some_and(|t| {
             GoKind::of(t) == GoKind::TypeIdentifier
                 && t.utf8_text(src)
