@@ -354,7 +354,9 @@ impl DuplicateIndex {
             .files
             .iter()
             .map(|(name, keys)| {
-                let weight = keys.iter().map(|k| 2 * k.len() + name.len() + 24).sum();
+                // The base weight keeps a file without windows evictable.
+                let per_key = keys.iter().map(|k| 2 * k.len() + name.len() + 24);
+                let weight = name.len() + 16 + per_key.sum::<usize>();
                 let seen = self.seen.get(name).copied().unwrap_or(0);
                 (name.as_str(), seen, weight)
             })
@@ -967,5 +969,40 @@ mod tests {
         assert!(!saved.files.contains_key("/r/old.go"));
         assert_eq!(saved.windows.len(), saved.files.len());
         assert!(std::fs::metadata(&path).unwrap().len() <= 5000);
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn save_should_Terminate_When_EntriesHaveNoWindows() {
+        let dir = crate::test_support::unique_temp_dir("cap-empty");
+        let path = dir.join("idx.json");
+        let (done, waited) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut index = DuplicateIndex::default();
+            for i in 0..100 {
+                index.insert_file(&format!("/r/f{i}.go"), &[]);
+            }
+            index.cap = Some(500);
+            index.save(&path).unwrap();
+            let _ = done.send(std::fs::metadata(&path).unwrap().len());
+        });
+        let len = waited.recv_timeout(std::time::Duration::from_secs(10));
+        assert!(len.expect("save did not finish") <= 500);
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn save_should_EvictTheOversizedFile_When_OneFileAloneExceedsTheCap() {
+        let dir = crate::test_support::unique_temp_dir("cap-big");
+        let path = dir.join("idx.json");
+        let mut index = DuplicateIndex::default();
+        index.insert_file("/r/small.go", &[(0, "x".repeat(100))]);
+        index.insert_file("/r/huge.go", &[(0, "y".repeat(10_000))]);
+        index.seen.insert("/r/small.go".to_string(), 1);
+        index.cap = Some(5000);
+        index.save(&path).unwrap();
+        let saved = DuplicateIndex::load(&path);
+        assert!(saved.files.contains_key("/r/small.go"));
+        assert!(!saved.files.contains_key("/r/huge.go"));
     }
 }

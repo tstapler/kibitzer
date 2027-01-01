@@ -205,10 +205,39 @@ impl SpecialCaseIndex {
         let mut index = index_store::read_index(path, cap)
             .and_then(|raw| serde_json::from_str::<Self>(&raw).ok())
             .filter(|idx| idx.version == INDEX_VERSION)
+            .map(Self::with_normalized_keys)
             .unwrap_or_default();
         index.cap = Some(cap);
         index.prune_missing = !index_store::replaying();
         index
+    }
+
+    /// Older builds keyed files by the path as given (`./a.go`), which would count one
+    /// file twice next to its absolute key. Where both exist the absolute entry wins.
+    fn with_normalized_keys(mut self) -> Self {
+        let relative: Vec<String> = self
+            .files
+            .keys()
+            .filter(|k| normalize_file_key(Path::new(k)) != **k)
+            .cloned()
+            .collect();
+        for old in relative {
+            let new = normalize_file_key(Path::new(&old));
+            if self.files.contains_key(&new) {
+                self.remove_file(&old);
+                continue;
+            }
+            let Some(types) = self.files.remove(&old) else {
+                continue;
+            };
+            for entry in self.occurrences.values_mut().flatten() {
+                if entry.0 == old {
+                    entry.0.clone_from(&new);
+                }
+            }
+            self.files.insert(new, types);
+        }
+        self
     }
 
     /// Writes atomically, after evicting down to three quarters of `cap` if it is over.
@@ -228,7 +257,8 @@ impl SpecialCaseIndex {
             .files
             .iter()
             .map(|(name, types)| {
-                let weight = types.iter().map(|t| 2 * t.len() + name.len() + 16).sum();
+                let per_type = types.iter().map(|t| 2 * t.len() + name.len() + 16);
+                let weight = name.len() + 16 + per_type.sum::<usize>();
                 let seen = self.seen.get(name).copied().unwrap_or(0);
                 (name.as_str(), seen, weight)
             })
@@ -935,5 +965,22 @@ mod tests {
         };
         let r = run_fixture("fires", &strict);
         assert!(r.iter().all(Vec::is_empty), "{r:?}");
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn open_should_MigrateRelativeKeys_When_IndexWrittenByOldBuild() {
+        let dir = crate::test_support::unique_temp_dir("isc-migrate");
+        let path = dir.join("idx.json");
+        let abs = normalize_file_key(Path::new("a.go"));
+        let old = serde_json::json!({
+            "version": INDEX_VERSION,
+            "occurrences": {"T": [["./a.go", 1], [abs, 1]]},
+            "files": {"./a.go": ["T"], abs.clone(): ["T"]},
+        });
+        std::fs::write(&path, old.to_string()).unwrap();
+        let idx = SpecialCaseIndex::open(&path, Path::new("/r"));
+        assert_eq!(idx.occurrences["T"], vec![(abs.clone(), 1)]);
+        assert_eq!(idx.files.len(), 1);
     }
 }

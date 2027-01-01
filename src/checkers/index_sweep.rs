@@ -4,6 +4,7 @@
 
 use std::collections::HashMap;
 use std::fs::File;
+use std::io::Read;
 use std::path::Path;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -46,9 +47,13 @@ pub(crate) fn sweep_if_due(dir: &Path, current: &Path) {
     let Ok(file) = File::create(&stamp) else {
         return;
     };
-    if !sweep(dir, current, now, SWEEP_BUDGET) {
-        let _ = file.set_modified(now - SWEEP_INTERVAL + SWEEP_RETRY);
-    }
+    let stamped = if sweep(dir, current, now, SWEEP_BUDGET) {
+        now
+    } else {
+        now - SWEEP_INTERVAL + SWEEP_RETRY
+    };
+    // Set explicitly: truncating an already-empty file need not bump its mtime.
+    let _ = file.set_modified(stamped);
 }
 
 #[derive(Default)]
@@ -203,6 +208,27 @@ fn root_is_gone(lock_path: &Path) -> bool {
     root != NO_GIT_ROOT_FALLBACK && is_missing(&root)
 }
 
+/// The name alone could match a user's content-hashed file in an overridden directory, so
+/// look inside: an index starts with its first field, a lock is empty or holds a root path.
+fn is_ours(index_path: &Path, has_index: bool) -> bool {
+    let (path, starts): (_, &[&[u8]]) = if has_index {
+        (
+            index_path.to_path_buf(),
+            &[b"{\"windows\":", b"{\"version\":"],
+        )
+    } else {
+        (index_path.with_extension("json.lock"), &[b"/"])
+    };
+    let Ok(file) = File::open(path) else {
+        return false;
+    };
+    let mut head = Vec::new();
+    if file.take(11).read_to_end(&mut head).is_err() {
+        return false;
+    }
+    (!has_index && head.is_empty()) || starts.iter().any(|s| head.starts_with(s))
+}
+
 /// Removes an index and its lock file, unless a writer holds the lock or has written
 /// since the directory was listed.
 fn remove_index(dir: &Path, base: &str, listed: &Entry) -> bool {
@@ -213,7 +239,7 @@ fn remove_index(dir: &Path, base: &str, listed: &Entry) -> bool {
     let written = std::fs::metadata(&index_path)
         .and_then(|m| m.modified())
         .ok();
-    if written != listed.index.map(|(m, _)| m) {
+    if written != listed.index.map(|(m, _)| m) || !is_ours(&index_path, written.is_some()) {
         return false;
     }
     if written.is_some() && std::fs::remove_file(&index_path).is_err() {
@@ -231,7 +257,9 @@ mod tests {
 
     fn plant(dir: &Path, name: &str, len: usize, age: Duration) -> PathBuf {
         let path = dir.join(name);
-        std::fs::write(&path, vec![b'x'; len]).unwrap();
+        let mut content = b"{\"windows\":".to_vec();
+        content.resize(content.len() + len, b'x');
+        std::fs::write(&path, content).unwrap();
         File::options()
             .write(true)
             .open(&path)

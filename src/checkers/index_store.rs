@@ -168,7 +168,10 @@ fn still_at(_file: &File, _path: &Path) -> bool {
 }
 
 fn record_use(file: &mut File, repo_root: &Path) {
-    let root = repo_root.as_os_str().as_encoded_bytes();
+    // Canonical, so removing a symlink alias does not look like removing the repo.
+    let canonical = repo_root.canonicalize();
+    let root = canonical.as_deref().unwrap_or(repo_root);
+    let root = root.as_os_str().as_encoded_bytes();
     let mut held = Vec::new();
     if file.read_to_end(&mut held).is_ok() && held != root {
         let _ = file
@@ -207,13 +210,15 @@ pub(crate) fn replaying() -> bool {
 /// unreadable paths are not proof of anything.
 pub(crate) fn is_missing(file_key: &str) -> bool {
     let path = Path::new(file_key);
-    path.is_absolute() && matches!(path.try_exists(), Ok(false))
+    // A replacement character means the key is a lossy copy of a non-UTF-8 name.
+    path.is_absolute() && !file_key.contains('\u{FFFD}') && matches!(path.try_exists(), Ok(false))
 }
 
-/// The least recently indexed files to drop so the remaining weight is at most `keep`.
-/// `files` is `(name, last indexed, weight)`.
+/// The files to drop so the remaining weight is at most `keep`: any that could never fit,
+/// then the least recently indexed. `files` is `(name, last indexed, weight)`.
 pub(crate) fn evict_oldest(mut files: Vec<(&str, u64, usize)>, keep: usize) -> HashSet<String> {
-    files.sort_unstable_by_key(|&(name, seen, _)| (seen, name));
+    // One oversized file must not push every other file out ahead of itself.
+    files.sort_unstable_by_key(|&(name, seen, weight)| (weight <= keep, seen, name));
     let mut total: usize = files.iter().map(|f| f.2).sum();
     let mut out = HashSet::new();
     for (name, _, weight) in files {

@@ -21,6 +21,8 @@ const BLOCK: &str = "func doWork(id string) error {\n\
                      \tlog.Printf(\"fetched %v\", result)\n\
                      \treturn conn.Validate(result)\n";
 
+/// The start of a real duplicate index, which the sweep checks before deleting.
+const INDEX: &str = "{\"windows\":{},\"files\":{}}";
 const DAY: Duration = Duration::from_secs(24 * 3600);
 
 fn index_dir() -> PathBuf {
@@ -113,7 +115,7 @@ fn sweep_should_RemoveIndex_When_ItsRepoRootIsGone() {
 #[test]
 fn sweep_should_KeepIndex_When_ItsLockIsHeld() {
     let _isolation = IndexIsolation::new().unwrap();
-    let index = plant("r-0123456789abcdef.json", "{}", 90 * DAY);
+    let index = plant("r-0123456789abcdef.json", INDEX, 90 * DAY);
     let lock_path = plant("r-0123456789abcdef.json.lock", "", 90 * DAY);
     let lock = std::fs::File::options()
         .write(true)
@@ -127,8 +129,8 @@ fn sweep_should_KeepIndex_When_ItsLockIsHeld() {
 #[test]
 fn sweep_should_RemoveOnlyIndexNamedFiles_When_UnusedForAMonth() {
     let _isolation = IndexIsolation::new().unwrap();
-    let old = plant("r-0123456789abcdef.json", "{}", 90 * DAY);
-    let recent = plant("s-0123456789abcdef.json", "{}", DAY);
+    let old = plant("r-0123456789abcdef.json", INDEX, 90 * DAY);
+    let recent = plant("s-0123456789abcdef.json", INDEX, DAY);
     let foreign = plant("package.json", "{}", 90 * DAY);
     trigger_sweep();
     assert!(!old.exists());
@@ -203,4 +205,13 @@ fn special_case_should_ForgetDeletedFiles_When_Live() {
     std::fs::remove_file(dir.join("a.go")).unwrap();
     std::fs::remove_file(dir.join("b.go")).unwrap();
     assert!(run("c.go").is_empty(), "only one file left");
+}
+
+#[test]
+fn sweep_should_KeepForeignFiles_When_NamedLikeAnIndex() {
+    let _isolation = IndexIsolation::new().unwrap();
+    let report = plant("report-0123456789abcdef.json", "{\"total\":1}", 90 * DAY);
+    let lock = plant("cargo-0123456789abcdee.json.lock", "not a root", 90 * DAY);
+    trigger_sweep();
+    assert!(report.exists() && lock.exists());
 }
