@@ -277,4 +277,23 @@ mod tests {
             HashSet::from(["old".to_string(), "mid".to_string()])
         );
     }
+
+    #[test]
+    fn read_index_should_Discard_When_OverTwiceTheCap() {
+        let dir = TestDir::new("kibitzer-store-discard-");
+        let path = dir.join(index_name(1));
+        std::fs::write(&path, "x".repeat(20)).unwrap();
+        assert!(read_index(&path, 10).is_some());
+        std::fs::write(&path, "x".repeat(21)).unwrap();
+        assert!(read_index(&path, 10).is_none());
+    }
+
+    #[test]
+    fn write_atomic_should_RemoveTempFile_When_TheRenameFails() {
+        let dir = TestDir::new("kibitzer-store-failed-write-");
+        let path = dir.join(index_name(1));
+        std::fs::create_dir(&path).unwrap();
+        assert!(write_atomic(&path, "{}").is_err());
+        assert_eq!(std::fs::read_dir(&*dir).unwrap().count(), 1);
+    }
 }

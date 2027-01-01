@@ -8,7 +8,7 @@ use std::time::{Duration, SystemTime};
 use crate::backtest::IndexIsolation;
 use crate::checker::{CheckContext, Checker, Finding};
 use crate::checkers::duplicate_cross_file_checker::{
-    CrossFileDuplicateChecker, discover_repo_root,
+    BatchSession, CrossFileDuplicateChecker, discover_repo_root,
 };
 use crate::checkers::index_store::index_path_in;
 use crate::checkers::introduce_special_case::IntroduceSpecialCaseChecker;
@@ -81,15 +81,15 @@ fn discover_repo_root_should_ReturnAbsoluteRepo_When_PathIsRelative() {
 #[test]
 fn sweep_should_RemoveTempFile_When_ItsWriterIsGone() {
     let _isolation = IndexIsolation::new().unwrap();
-    let dead = plant("r-0123456789abcdef.json.tmp.999999999.0", "x", DAY);
+    let dead = plant("r-0123456789abcdef.json.tmp.999999999.0", INDEX, DAY);
     let live = plant(
         &format!("r-0123456789abcdef.json.tmp.{}.0", std::process::id()),
-        "x",
+        INDEX,
         DAY,
     );
     let fresh = plant(
         "r-0123456789abcdef.json.tmp.999999999.1",
-        "x",
+        INDEX,
         Duration::ZERO,
     );
     trigger_sweep();
@@ -105,8 +105,12 @@ fn sweep_should_RemoveIndex_When_ItsRepoRootIsGone() {
     check(&gone.join("a.go"));
     let index = index_path_in(&index_dir(), &gone);
     drop(gone);
-    backdate(&index, 2 * DAY);
-    backdate(&index.with_extension("json.lock"), 2 * DAY);
+    trigger_sweep();
+    assert!(index.exists(), "only just seen to be missing");
+    // The index was last used before it was first seen missing.
+    backdate(&index, 3 * DAY);
+    backdate(&index.with_extension("json.lock"), 3 * DAY);
+    backdate(&index.with_extension("json.missing"), 2 * DAY);
     trigger_sweep();
     assert!(!index.exists());
     assert!(!index.with_extension("json.lock").exists());
@@ -220,4 +224,108 @@ fn sweep_should_KeepForeignFiles_When_NamedLikeAnIndex() {
     trigger_sweep();
     assert!(report.exists() && lock.exists() && versioned.exists());
     assert!(!report.with_extension("json.lock").exists(), "no litter");
+}
+
+#[test]
+fn batch_finish_should_SaveDeletionsAndSweep() {
+    let _isolation = IndexIsolation::new().unwrap();
+    let dir = repo(&["a.go", "b.go", "c.go"]);
+    for name in ["a.go", "b.go", "c.go"] {
+        check(&dir.join(name));
+    }
+    std::fs::remove_file(dir.join("b.go")).unwrap();
+    let stamp = index_dir().join(".last-sweep");
+    std::fs::remove_file(&stamp).unwrap();
+
+    let session = BatchSession::begin();
+    check(&dir.join("c.go"));
+    assert!(!stamp.exists());
+    session.finish().unwrap();
+
+    let raw = std::fs::read_to_string(index_path_in(&index_dir(), &dir)).unwrap();
+    assert!(!raw.contains("b.go") && raw.contains("a.go"), "{raw}");
+    assert!(stamp.exists(), "a batch sweeps once it has saved");
+}
+
+fn special_dir() -> PathBuf {
+    PathBuf::from(std::env::var_os("KIBITZER_SPECIAL_CASE_INDEX_DIR").expect("isolated"))
+}
+
+const NIL_CHECK: &str = "package p\n\nfunc f(s *Service) {\n\tif s == nil {\n\t\tprintln()\n\t} else {\n\t\ts.Run()\n\t}\n}\n";
+
+fn special_check(path: &Path) -> Vec<Finding> {
+    let source = std::fs::read_to_string(path).unwrap();
+    let tree = crate::test_support::parse_go(&source).unwrap();
+    let ctx = CheckContext {
+        source: &source,
+        tree: Some(&tree),
+    };
+    IntroduceSpecialCaseChecker::default()
+        .check(path, &ctx)
+        .unwrap()
+}
+
+#[test]
+fn special_case_should_TakeTheLockAndSweep() {
+    let _isolation = IndexIsolation::new().unwrap();
+    let dir = repo(&[]);
+    let file = dir.join("a.go");
+    std::fs::write(&file, NIL_CHECK).unwrap();
+    let lock_path = index_path_in(&special_dir(), &dir).with_extension("json.lock");
+    std::fs::create_dir_all(special_dir()).unwrap();
+    let lock = std::fs::File::create(&lock_path).unwrap();
+    lock.lock().unwrap();
+
+    let (done, waited) = std::sync::mpsc::channel();
+    let checking = std::thread::spawn(move || {
+        special_check(&file);
+        let _ = done.send(());
+        dir
+    });
+    assert!(
+        waited.recv_timeout(Duration::from_millis(300)).is_err(),
+        "the check must wait for the lock"
+    );
+    lock.unlock().unwrap();
+    checking.join().unwrap();
+    assert!(special_dir().join(".last-sweep").exists());
+}
+
+#[test]
+fn special_case_should_BoundTheIndex_When_ItGrowsPastItsCap() {
+    let _isolation = IndexIsolation::new().unwrap();
+    let index = index_path_in(&special_dir(), Path::new("/kibitzer-no-git-root-fallback"));
+    let filler = "x".repeat(10_000);
+    let mut occurrences = serde_json::Map::new();
+    let mut files = serde_json::Map::new();
+    for i in 0..2_000 {
+        let (file, ty) = (format!("/gone/f{i}.go"), format!("{i}{filler}"));
+        occurrences.insert(ty.clone(), serde_json::json!([[file, 1]]));
+        files.insert(file, serde_json::json!([ty]));
+    }
+    std::fs::create_dir_all(special_dir()).unwrap();
+    let raw = serde_json::json!({"version": 1, "occurrences": occurrences, "files": files});
+    std::fs::write(&index, raw.to_string()).unwrap();
+
+    let loose = TestDir::new("kibitzer-lifecycle-loose-isc-");
+    std::fs::write(loose.join("a.go"), NIL_CHECK).unwrap();
+    special_check(&loose.join("a.go"));
+
+    let len = std::fs::metadata(&index).unwrap().len();
+    assert!(len <= 32 * 1024 * 1024, "{len}");
+}
+
+#[test]
+fn special_case_should_NotIndexTestFiles() {
+    let _isolation = IndexIsolation::new().unwrap();
+    let dir = repo(&[]);
+    for name in ["a.go", "b.go", "c_test.go"] {
+        std::fs::write(dir.join(name), NIL_CHECK).unwrap();
+    }
+    special_check(&dir.join("a.go"));
+    special_check(&dir.join("b.go"));
+    assert!(special_check(&dir.join("c_test.go")).is_empty());
+    let raw = std::fs::read_to_string(index_path_in(&special_dir(), &dir)).unwrap();
+    assert!(!raw.contains("c_test.go"), "{raw}");
+    assert_eq!(special_check(&dir.join("a.go")).len(), 0, "two files");
 }

@@ -1,5 +1,10 @@
-# Keeps `cargo test` and `cargo run` (and every binary the tests spawn) out of the real
-# ~/.cache/kibitzer indexes; test runs had filled them with tens of thousands of files (#368).
+# Keeps `cargo test` (and every binary it spawns) out of the real ~/.cache/kibitzer indexes;
+# test runs had filled them with tens of thousands of files (#368).
+#
+# Cargo can't scope `[env]` to tests, so `cargo run` gets these too, as does a daemon it
+# spawns, which then answers same-version hooks using the indexes under target/. Run
+# `kibitzer daemon stop` after a `cargo run`, or set these variables yourself (a value
+# already in the environment wins).
 [env]
 KIBITZER_DUPLICATE_INDEX_DIR = { value = "target/test-index/duplicate", relative = true }
 KIBITZER_SPECIAL_CASE_INDEX_DIR = { value = "target/test-index/special-case", relative = true }

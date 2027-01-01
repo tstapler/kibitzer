@@ -1005,4 +1005,25 @@ mod tests {
         assert!(saved.files.contains_key("/r/small.go"));
         assert!(!saved.files.contains_key("/r/huge.go"));
     }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn save_should_ForgetDeletedFilesBeforeLiveOnes_When_OverCap() {
+        let dir = crate::test_support::unique_temp_dir("cap-missing");
+        let live = dir.join("live.go");
+        std::fs::write(&live, "x").unwrap();
+        let live = live.to_string_lossy().into_owned();
+        let gone = dir.join("gone.go").to_string_lossy().into_owned();
+        let mut index = DuplicateIndex::default();
+        index.insert_file(&live, &[(0, "x".repeat(1000))]);
+        index.insert_file(&gone, &[(0, "y".repeat(1000))]);
+        // The live file is the older one, so age alone would evict it.
+        index.seen.insert(live.clone(), 1);
+        index.prune_missing = true;
+        index.cap = Some(3000);
+        let path = dir.join("idx.json");
+        index.save(&path).unwrap();
+        let saved = DuplicateIndex::load(&path);
+        assert_eq!(saved.files.keys().collect::<Vec<_>>(), [&live]);
+    }
 }
