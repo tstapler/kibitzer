@@ -114,6 +114,19 @@ fn is_constructor(sym: &SymbolNode, type_name: &str) -> bool {
     }
 }
 
+/// A visitor's `visitX(node, ctx)` reads the context it is handed by design. Go keeps its
+/// pre-port behaviour (a Go `Visitor` receiver is still judged).
+fn is_non_go_visitor(sym: &SymbolNode, type_name: &str) -> bool {
+    Language::for_path(&sym.file).is_some_and(|l| l != Language::Go)
+        && type_name.ends_with("Visitor")
+}
+
+fn is_vendored(sym: &SymbolNode, repo_root: &Path) -> bool {
+    let rel = sym.file.strip_prefix(repo_root).unwrap_or(&sym.file);
+    Language::for_path(&sym.file)
+        .is_some_and(|l| LanguageProfile::for_language(l).is_vendored_path(rel))
+}
+
 /// A `pkg::Type` dominant target whose package path is test scaffolding: a method that mostly
 /// reads a test helper's type is test glue, not an envious member.
 fn is_test_support_target(dominant: &str) -> bool {
@@ -273,6 +286,8 @@ fn feature_envy_findings_for_package(
             for sym in unit {
                 if sym.is_pure_delegation
                     || is_constructor(sym, type_name)
+                    || is_non_go_visitor(sym, type_name)
+                    || is_vendored(sym, &model.repo_root)
                     || is_test_support_path(
                         sym.file.strip_prefix(&model.repo_root).unwrap_or(&sym.file),
                     )
@@ -981,5 +996,54 @@ mod tests {
             symbols: vec![outer, decl, method.clone()],
         };
         assert_eq!(TypeDeclLines::new(&pkg).owner_line(&method), 5);
+    }
+
+    const ENVY_JAVA: &str = "class Data { int a, b, c, d, e, f; int sum() { return a; } }\nclass NAME {\n  int n;\n  int calc(Data d) { return d.a + d.b + d.c + d.d + d.e + d.f + n; }\n}\n";
+    const ENVY_TS: &str = "export class Data { a = 1; b = 2; c = 3; d = 4; e = 5; f = 6; sum() { return this.a; } }\nexport class NAME {\n  n = 0;\n  calc(d: Data): number { return d.a + d.b + d.c + d.d + d.e + d.f + this.n; }\n}\n";
+    const ENVY_GO: &str = "package main\ntype Data struct{ a, b, c, d, e, f int }\nfunc (d *Data) Sum() int { return d.a }\ntype NAME struct{ n int }\nfunc (u *NAME) Calc(d *Data) int { return d.a + d.b + d.c + d.d + d.e + d.f + u.n }\n";
+
+    fn envy_count(file: &str, template: &str, type_name: &str) -> usize {
+        let src = template.replace("NAME", type_name);
+        let repo = crate::test_support::TempRepo::new(
+            "fe-visitor",
+            &[(file, &src), ("go.mod", "module m\n\ngo 1.21\n")],
+        );
+        repo.run_registry_entry("feature-envy", &ArchitectureConfig::default())
+            .expect("checker runs")
+            .len()
+    }
+
+    #[test]
+    fn non_go_visitor_receivers_are_skipped_but_go_and_plain_types_are_not() {
+        for (file, template) in [("a.java", ENVY_JAVA), ("a.ts", ENVY_TS)] {
+            assert_eq!(envy_count(file, template, "U"), 1, "{file} control");
+            assert_eq!(envy_count(file, template, "UVisitor"), 0, "{file} visitor");
+            assert_eq!(
+                envy_count(file, template, "UVisitorish"),
+                1,
+                "{file} lookalike"
+            );
+        }
+        assert_eq!(
+            envy_count("a.go", ENVY_GO, "UVisitor"),
+            1,
+            "Go stays judged"
+        );
+    }
+
+    #[test]
+    fn jvm_asm_and_cglib_paths_are_skipped_but_other_directories_are_not() {
+        for dir in [
+            "spring-core/src/main/java/org/springframework/asm",
+            "x/cglib/core",
+        ] {
+            assert_eq!(
+                envy_count(&format!("{dir}/a.java"), ENVY_JAVA, "U"),
+                0,
+                "{dir}"
+            );
+        }
+        assert_eq!(envy_count("src/main/java/asmx/a.java", ENVY_JAVA, "U"), 1);
+        assert_eq!(envy_count("asm/a.ts", ENVY_TS, "U"), 1, "only JVM sources");
     }
 }

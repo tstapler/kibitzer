@@ -314,3 +314,52 @@ fn typescript_should_BeSilent_When_ConsumersUseAQualifiedTypeName() {
     );
     assert!(findings("isp-fat-interface-typescript", &[("a.ts", &src)]).is_empty());
 }
+
+#[test]
+fn visitor_interfaces_and_jvm_vendored_trees_are_skipped_but_plain_ones_are_flagged() {
+    let ts = |name: &str| {
+        TS_IFACE.replace("Big", name)
+            + &format!(
+                "export function u1(x: {name}) {{ x.a(); }}\nexport function u2(x: {name}) {{ x.b(); }}\nexport function u3(x: {name}) {{ x.c(); }}\n"
+            )
+    };
+    let count = |file: &str, src: &str, check: &str| findings(check, &[(file, src)]).len();
+    assert_eq!(count("a.ts", &ts("Big"), "isp-fat-interface-typescript"), 1);
+    assert_eq!(
+        count("a.ts", &ts("AstVisitor"), "isp-fat-interface-typescript"),
+        0
+    );
+    assert_eq!(
+        count("a.ts", &ts("Visitor"), "isp-fat-interface-typescript"),
+        0
+    );
+    assert_eq!(
+        count(
+            "a.ts",
+            &ts("VisitorFactory"),
+            "isp-fat-interface-typescript"
+        ),
+        1
+    );
+
+    let java = |name: &str| {
+        let calls: String = ["a", "b", "c"]
+            .iter()
+            .enumerate()
+            .map(|(i, m)| format!("  void u{i}({name} x) {{ x.{m}(); }}\n"))
+            .collect();
+        format!(
+            "interface {name} {{ void a(); void b(); void c(); void d(); void e(); void f(); }}\nclass C {{\n{calls}}}\n"
+        )
+    };
+    let plain = "src/main/java/p/A.java";
+    assert_eq!(count(plain, &java("Big"), "isp-fat-interface-java"), 1);
+    assert_eq!(
+        count(plain, &java("ClassVisitor"), "isp-fat-interface-java"),
+        0
+    );
+    let asm = "spring-core/src/main/java/org/springframework/asm/A.java";
+    assert_eq!(count(asm, &java("Big"), "isp-fat-interface-java"), 0);
+    let ts_asm = count("asm/a.ts", &ts("Big"), "isp-fat-interface-typescript");
+    assert_eq!(ts_asm, 1, "vendored-path skip is JVM only");
+}
