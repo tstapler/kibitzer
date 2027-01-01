@@ -134,9 +134,9 @@ fn writer_is_gone(_pid: u32, age: Duration) -> bool {
     age > DAY
 }
 
-/// Returns `false` if `budget` ran out with work left. The budget covers removals, not
+/// Returns `false` if `budget` ran out with removals left. The budget excludes
 /// the listing: a large backlog must not spend it all before removing anything.
-fn sweep(dir: &Path, current: &Path, now: SystemTime, budget: Duration) -> bool {
+pub(crate) fn sweep(dir: &Path, current: &Path, now: SystemTime, budget: Duration) -> bool {
     let Ok(listing) = std::fs::read_dir(dir) else {
         return true;
     };
@@ -232,15 +232,25 @@ fn sweep(dir: &Path, current: &Path, now: SystemTime, budget: Duration) -> bool 
         }
         removed += usize::from(remove_index(dir, &base, &entry));
     }
-    for (base, entry) in check_root {
-        if out_of_time(removed) {
-            return false;
+    // These read every lock and stat every root, so the budget applies even with nothing
+    // removed. A varying start keeps a slow disk from always skipping the same indexes;
+    // what is left waits for the next hourly sweep.
+    if !check_root.is_empty() {
+        let nanos = now
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map_or(0, |d| d.subsec_nanos() as usize);
+        let start = nanos % check_root.len();
+        check_root.rotate_left(start);
+    }
+    for (checked, (base, entry)) in check_root.into_iter().enumerate() {
+        if checked > 0 && Instant::now() >= deadline {
+            break;
         }
         if root_grace_expired(dir, &base, &entry, now) {
-            removed += usize::from(remove_index(dir, &base, &entry));
+            remove_index(dir, &base, &entry);
         }
     }
-    !out_of_time(removed)
+    true
 }
 
 fn root_is_gone(lock_path: &Path) -> bool {
@@ -626,5 +636,48 @@ mod tests {
         set_age(&dir.join(SWEEP_STAMP), SWEEP_INTERVAL + SOON);
         sweep_if_due(&dir, Path::new("/none"));
         assert!(!index.exists());
+    }
+
+    #[test]
+    fn sweep_should_BoundRootChecks_When_BudgetIsSpent() {
+        let dir = TestDir::new("kibitzer-store-rootbudget-");
+        for i in 0..5 {
+            let index = plant(&dir, &index_name(i), 2, DAY);
+            let gone = dir.join("gone");
+            std::fs::write(
+                index.with_extension("json.lock"),
+                gone.as_os_str().as_encoded_bytes(),
+            )
+            .unwrap();
+        }
+        sweep(&dir, Path::new("/none"), SystemTime::now(), Duration::ZERO);
+        let markers = std::fs::read_dir(&*dir)
+            .unwrap()
+            .filter(|e| e.as_ref().unwrap().path().extension() == Some("missing".as_ref()))
+            .count();
+        assert_eq!(markers, 1);
+    }
+
+    #[test]
+    fn sweep_should_NotMarkOrTouchForeignFiles_When_RootIsGone() {
+        let dir = TestDir::new("kibitzer-store-foreign-mark-");
+        let gone = dir.join("gone");
+        let foreign = dir.join(index_name(1));
+        std::fs::write(&foreign, "{\"total\":1}").unwrap();
+        let ours = plant(&dir, &index_name(2), 2, DAY);
+        for index in [&foreign, &ours] {
+            std::fs::write(
+                index.with_extension("json.lock"),
+                gone.as_os_str().as_encoded_bytes(),
+            )
+            .unwrap();
+        }
+        let note = ours.with_extension("json.missing");
+        std::fs::write(&note, "mine").unwrap();
+        set_age(&note, 10 * DAY);
+        sweep_at(&dir, SystemTime::now() + 2 * DAY);
+        assert!(!foreign.with_extension("json.missing").exists());
+        assert_eq!(std::fs::read_to_string(&note).unwrap(), "mine");
+        assert!(ours.exists() && foreign.exists());
     }
 }

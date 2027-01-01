@@ -11,6 +11,7 @@ use crate::checkers::duplicate_cross_file_checker::{
     BatchSession, CrossFileDuplicateChecker, discover_repo_root,
 };
 use crate::checkers::index_store::index_path_in;
+use crate::checkers::index_sweep::sweep;
 use crate::checkers::introduce_special_case::IntroduceSpecialCaseChecker;
 use crate::test_dir::TestDir;
 
@@ -65,11 +66,15 @@ fn backdate(path: &Path, age: Duration) {
         .unwrap();
 }
 
-/// Runs a check in an unrelated repo with the sweep throttle cleared.
+/// Sweeps without the stamp: tests outside `IndexIsolation` share this process's env, so
+/// their checks can claim the hourly sweep first.
 fn trigger_sweep() {
-    let _ = std::fs::remove_file(index_dir().join(".last-sweep"));
-    let other = repo(&["other.go"]);
-    check(&other.join("other.go"));
+    sweep(
+        &index_dir(),
+        Path::new("/none"),
+        SystemTime::now(),
+        Duration::from_secs(60),
+    );
 }
 
 #[test]
@@ -235,16 +240,23 @@ fn batch_finish_should_SaveDeletionsAndSweep() {
     }
     std::fs::remove_file(dir.join("b.go")).unwrap();
     let stamp = index_dir().join(".last-sweep");
-    std::fs::remove_file(&stamp).unwrap();
 
     let session = BatchSession::begin();
     check(&dir.join("c.go"));
-    assert!(!stamp.exists());
+    let _ = std::fs::remove_file(&stamp);
     session.finish().unwrap();
 
     let raw = std::fs::read_to_string(index_path_in(&index_dir(), &dir)).unwrap();
     assert!(!raw.contains("b.go") && raw.contains("a.go"), "{raw}");
     assert!(stamp.exists(), "a batch sweeps once it has saved");
+}
+
+#[test]
+fn check_should_Sweep_When_ItHasSaved() {
+    let _isolation = IndexIsolation::new().unwrap();
+    let dir = repo(&["a.go"]);
+    check(&dir.join("a.go"));
+    assert!(index_dir().join(".last-sweep").exists());
 }
 
 fn special_dir() -> PathBuf {
@@ -283,7 +295,7 @@ fn special_case_should_TakeTheLockAndSweep() {
         dir
     });
     assert!(
-        waited.recv_timeout(Duration::from_millis(300)).is_err(),
+        waited.recv_timeout(Duration::from_secs(1)).is_err(),
         "the check must wait for the lock"
     );
     lock.unlock().unwrap();
