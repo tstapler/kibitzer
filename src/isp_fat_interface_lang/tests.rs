@@ -365,6 +365,18 @@ fn visitor_interfaces_and_jvm_vendored_trees_are_skipped_but_plain_ones_are_flag
 }
 
 #[test]
+fn kotlin_interfaces_in_an_asm_or_cglib_tree_are_skipped_but_plain_ones_are_flagged() {
+    let src = format!(
+        "{KT_IFACE}fun u1(x: Big) {{ x.a() }}\nfun u2(x: Big) {{ x.b() }}\nfun u3(x: Big) {{ x.c() }}\n"
+    );
+    let count = |file: &str| findings("isp-fat-interface-kotlin", &[(file, &src)]).len();
+    assert_eq!(count("p/a.kt"), 1);
+    assert_eq!(count("c/x/asm/a.kt"), 0);
+    assert_eq!(count("c/cglib/core/a.kt"), 0);
+    assert_eq!(count("c/asmx/a.kt"), 1);
+}
+
+#[test]
 fn a_checkout_under_an_asm_directory_keeps_its_java_findings() {
     let java = "interface Big { void a(); void b(); void c(); void d(); void e(); void f(); }\nclass C {\n  void u0(Big x) { x.a(); }\n  void u1(Big x) { x.b(); }\n  void u2(Big x) { x.c(); }\n}\n";
     let outer = TempRepo::new("isp-asm-root", &[("asm/repo/p/A.java", java)]);

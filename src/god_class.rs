@@ -912,6 +912,20 @@ mod tests {
     }
 
     #[test]
+    fn a_checkout_under_an_asm_directory_keeps_its_jvm_methods_judged() {
+        let root = Path::new("/work/asm/repo");
+        for file in ["/work/asm/repo/src/A.java", "/work/cglib/repo/src/A.kt"] {
+            let root = if file.contains("cglib") {
+                Path::new("/work/cglib/repo")
+            } else {
+                root
+            };
+            let sym = method_symbol("pkg", "T", "m", Path::new(file), 1);
+            assert!(is_judged_method(&sym, root), "{file}");
+        }
+    }
+
+    #[test]
     fn a_checkout_under_a_test_directory_is_not_a_test_file() {
         let sym = method_symbol("pkg", "T", "m", Path::new("/work/tests/repo/src/A.java"), 1);
         assert!(is_judged_method(&sym, Path::new("/work/tests/repo")));
