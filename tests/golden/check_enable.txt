@@ -103,7 +103,7 @@ Or add this to .kibitzer/inspect.json:
 Suppress:
   one site: add `kibitzer:ignore java-ignored-error -- <why>` above the flagged line
   whole check: kibitzer check disable java-ignored-error, or list it under "disabled" in .kibitzer/inspect.json
-false-positive doc: https://github.com/tstapler/kibitzer/blob/v0.1.37/docs/java-ignored-error-false-positives.md
+false-positive doc: https://github.com/tstapler/kibitzer/blob/v0.1.38/docs/java-ignored-error-false-positives.md
 Finding wrong? If the check is wrong in general, use report_false_positive (MCP, or see docs/reporting-false-positives.md); if this one site is acceptable, add a `kibitzer:ignore java-ignored-error -- <why>` comment above it.
 exit=0
 --- config
@@ -214,7 +214,7 @@ Or add this to .kibitzer/inspect.json:
 Suppress:
   one site: add `kibitzer:ignore java-swallowed-interrupt -- <why>` above the flagged line
   whole check: kibitzer check disable java-swallowed-interrupt, or list it under "disabled" in .kibitzer/inspect.json
-false-positive doc: https://github.com/tstapler/kibitzer/blob/v0.1.37/docs/java-swallowed-interrupt-false-positives.md
+false-positive doc: https://github.com/tstapler/kibitzer/blob/v0.1.38/docs/java-swallowed-interrupt-false-positives.md
 Finding wrong? If the check is wrong in general, use report_false_positive (MCP, or see docs/reporting-false-positives.md); if this one site is acceptable, add a `kibitzer:ignore java-swallowed-interrupt -- <why>` comment above it.
 exit=0
 --- config
@@ -321,7 +321,7 @@ Or add this to .kibitzer/inspect.json:
 Suppress:
   one site: add `kibitzer:ignore java-lost-exception-cause -- <why>` above the flagged line
   whole check: kibitzer check disable java-lost-exception-cause, or list it under "disabled" in .kibitzer/inspect.json
-false-positive doc: https://github.com/tstapler/kibitzer/blob/v0.1.37/docs/java-lost-exception-cause-false-positives.md
+false-positive doc: https://github.com/tstapler/kibitzer/blob/v0.1.38/docs/java-lost-exception-cause-false-positives.md
 Finding wrong? If the check is wrong in general, use report_false_positive (MCP, or see docs/reporting-false-positives.md); if this one site is acceptable, add a `kibitzer:ignore java-lost-exception-cause -- <why>` comment above it.
 exit=0
 --- config
@@ -660,7 +660,7 @@ Enable: kibitzer check enable parameter-object
 Suppress:
   one site: not available for whole-repo checks yet
   whole check: kibitzer check disable parameter-object (turns it off for every language)
-false-positive doc: https://github.com/tstapler/kibitzer/blob/v0.1.37/docs/parameter-object-false-positives.md
+false-positive doc: https://github.com/tstapler/kibitzer/blob/v0.1.38/docs/parameter-object-false-positives.md
 Finding wrong? If the check is wrong in general, use report_false_positive (MCP, or see docs/reporting-false-positives.md). A single site cannot be ignored for whole-repo checks.
 exit=0
 --- config
@@ -758,7 +758,7 @@ Or add this to .kibitzer/inspect.json:
 Suppress:
   one site: add `kibitzer:ignore package-size-rust -- <why>` at the head of the module root file the finding is anchored to
   whole check: kibitzer check disable package-size-rust, or narrow its "scope" in .kibitzer/inspect.json
-false-positive doc: https://github.com/tstapler/kibitzer/blob/v0.1.37/docs/package-size-rust-false-positives.md
+false-positive doc: https://github.com/tstapler/kibitzer/blob/v0.1.38/docs/package-size-rust-false-positives.md
 Finding wrong? If the check is wrong in general, use report_false_positive (MCP, or see docs/reporting-false-positives.md); if this one site is acceptable, add a `kibitzer:ignore package-size-rust -- <why>` comment above it.
 exit=0
 --- config
@@ -833,7 +833,7 @@ Default: on
 Suppress:
   one site: not available for whole-repo checks yet
   whole check: kibitzer check disable remove-middle-man (turns it off for every language)
-false-positive doc: https://github.com/tstapler/kibitzer/blob/v0.1.37/docs/remove-middle-man-false-positives.md
+false-positive doc: https://github.com/tstapler/kibitzer/blob/v0.1.38/docs/remove-middle-man-false-positives.md
 Finding wrong? If the check is wrong in general, use report_false_positive (MCP, or see docs/reporting-false-positives.md). A single site cannot be ignored for whole-repo checks.
 exit=0
 --- config
@@ -1592,7 +1592,7 @@ Go arm: opt-in; `kibitzer check enable god-class` adds an entry scoped to Rust a
 Suppress:
   one site: add `kibitzer:ignore god-class -- <why>` above the flagged type
   whole check: kibitzer check disable god-class (also removes a Go opt-in entry); or add "!**/*.rs" to a god-class entry's scope to skip Rust only
-false-positive doc: https://github.com/tstapler/kibitzer/blob/v0.1.37/docs/god-class-false-positives.md
+false-positive doc: https://github.com/tstapler/kibitzer/blob/v0.1.38/docs/god-class-false-positives.md
 Finding wrong? If the check is wrong in general, use report_false_positive (MCP, or see docs/reporting-false-positives.md); if this one site is acceptable, add a `kibitzer:ignore god-class -- <why>` comment above it.
 exit=0
 --- no config
@@ -1605,7 +1605,7 @@ Enable: kibitzer check enable java-error-context
 Suppress:
   one site: add `kibitzer:ignore java-error-context -- <why>` above the flagged line
   whole check: kibitzer check disable java-error-context, or list it under "disabled" in .kibitzer/inspect.json
-false-positive doc: https://github.com/tstapler/kibitzer/blob/v0.1.37/docs/java-error-context-false-positives.md
+false-positive doc: https://github.com/tstapler/kibitzer/blob/v0.1.38/docs/java-error-context-false-positives.md
 Finding wrong? If the check is wrong in general, use report_false_positive (MCP, or see docs/reporting-false-positives.md); if this one site is acceptable, add a `kibitzer:ignore java-error-context -- <why>` comment above it.
 exit=0
 --- no config
@@ -1943,7 +1943,7 @@ Or add this to .kibitzer/inspect.json:
 Suppress:
   one site: add `kibitzer:ignore test-no-assertion-python -- <why>` above the flagged line
   whole check: kibitzer check disable test-no-assertion-python, or list it under "disabled" in .kibitzer/inspect.json
-false-positive doc: https://github.com/tstapler/kibitzer/blob/v0.1.37/docs/test-no-assertion-false-positives.md
+false-positive doc: https://github.com/tstapler/kibitzer/blob/v0.1.38/docs/test-no-assertion-false-positives.md
 Finding wrong? If the check is wrong in general, use report_false_positive (MCP, or see docs/reporting-false-positives.md); if this one site is acceptable, add a `kibitzer:ignore test-no-assertion-python -- <why>` comment above it.
 exit=0
 --- config
@@ -2029,7 +2029,7 @@ Or add this to .kibitzer/inspect.json:
 Suppress:
   one site: add `kibitzer:ignore test-no-assertion-kotlin -- <why>` above the flagged line
   whole check: kibitzer check disable test-no-assertion-kotlin, or list it under "disabled" in .kibitzer/inspect.json
-false-positive doc: https://github.com/tstapler/kibitzer/blob/v0.1.37/docs/test-no-assertion-false-positives.md
+false-positive doc: https://github.com/tstapler/kibitzer/blob/v0.1.38/docs/test-no-assertion-false-positives.md
 Finding wrong? If the check is wrong in general, use report_false_positive (MCP, or see docs/reporting-false-positives.md); if this one site is acceptable, add a `kibitzer:ignore test-no-assertion-kotlin -- <why>` comment above it.
 exit=0
 --- config
@@ -2119,7 +2119,7 @@ strict_only is read by `kibitzer run` and the config only; `kibitzer check nativ
 Suppress:
   one site: add `kibitzer:ignore test-no-assertion-go -- <why>` above the flagged line
   whole check: kibitzer check disable test-no-assertion-go, or list it under "disabled" in .kibitzer/inspect.json
-false-positive doc: https://github.com/tstapler/kibitzer/blob/v0.1.37/docs/test-no-assertion-false-positives.md
+false-positive doc: https://github.com/tstapler/kibitzer/blob/v0.1.38/docs/test-no-assertion-false-positives.md
 Finding wrong? If the check is wrong in general, use report_false_positive (MCP, or see docs/reporting-false-positives.md); if this one site is acceptable, add a `kibitzer:ignore test-no-assertion-go -- <why>` comment above it.
 exit=0
 --- config
@@ -2298,7 +2298,7 @@ Or add this to .kibitzer/inspect.json:
 Suppress:
   one site: not available for whole-repo checks yet
   whole check: kibitzer check disable lcom (turns it off for every language)
-false-positive doc: https://github.com/tstapler/kibitzer/blob/v0.1.37/docs/lcom-false-positives.md
+false-positive doc: https://github.com/tstapler/kibitzer/blob/v0.1.38/docs/lcom-false-positives.md
 Finding wrong? If the check is wrong in general, use report_false_positive (MCP, or see docs/reporting-false-positives.md). A single site cannot be ignored for whole-repo checks.
 exit=0
 --- config
