@@ -373,9 +373,11 @@ impl ArchitectureChecker for PackageSizeChecker {
         _config: &ArchitectureConfig,
         _model: Option<&crate::arch_model::ArchModel>,
     ) -> Vec<ArchFinding> {
-        oversized_packages(graph, |file| {
-            file.extension().and_then(|e| e.to_str()) == Some("go")
-        })
+        oversized_packages(
+            graph,
+            |file| file.extension().and_then(|e| e.to_str()) == Some("go"),
+            |_, _| false,
+        )
         .into_iter()
         .map(|(pkg, lines)| ArchFinding {
             related_files: Vec::new(),
@@ -392,10 +394,12 @@ impl ArchitectureChecker for PackageSizeChecker {
     }
 }
 
-/// Packages over [`MAX_PACKAGE_LINES`] among the files `keep` accepts, with their line totals.
+/// Packages over [`MAX_PACKAGE_LINES`] among the files `keep` accepts (minus those `skip` rejects
+/// once read), with their line totals.
 fn oversized_packages(
     graph: &ImportGraph,
     keep: impl Fn(&std::path::Path) -> bool,
+    skip: impl Fn(&std::path::Path, &str) -> bool,
 ) -> Vec<(&str, usize)> {
     let mut totals: BTreeMap<&str, usize> = BTreeMap::new();
     for (file, pkg) in graph.file_packages.iter().chain(&graph.excluded_files) {
@@ -405,7 +409,7 @@ fn oversized_packages(
         let Ok(source) = std::fs::read_to_string(file) else {
             continue;
         };
-        if crate::checkers::file_size::is_generated(&source) {
+        if crate::checkers::file_size::is_generated(&source) || skip(file, &source) {
             continue;
         }
         *totals.entry(pkg.as_str()).or_default() += source.lines().count();
@@ -447,6 +451,13 @@ pub const PACKAGE_SIZE_LANG_CHECKERS: [PackageSizeLangChecker; 5] = [
     },
 ];
 
+fn is_ecmascript(lang: Language) -> bool {
+    matches!(
+        lang,
+        Language::TypeScript | Language::Tsx | Language::JavaScript
+    )
+}
+
 impl ArchitectureChecker for PackageSizeLangChecker {
     fn name(&self) -> &str {
         self.name
@@ -458,9 +469,18 @@ impl ArchitectureChecker for PackageSizeLangChecker {
         _config: &ArchitectureConfig,
         _model: Option<&crate::arch_model::ArchModel>,
     ) -> Vec<ArchFinding> {
-        oversized_packages(graph, |file| {
-            Language::for_path(file).is_some_and(|l| self.languages.contains(&l))
-        })
+        oversized_packages(
+            graph,
+            |file| Language::for_path(file).is_some_and(|l| self.languages.contains(&l)),
+            |file, source| {
+                let rel = file.strip_prefix(&graph.root).unwrap_or(file);
+                // Test trees and vendored bundles are not a package a maintainer would split.
+                Language::for_path(file).is_some_and(|l| {
+                    LanguageProfile::for_language(l).is_test_code_path(rel)
+                        || (is_ecmascript(l) && source.starts_with("/*!"))
+                })
+            },
+        )
         .into_iter()
         .map(|(pkg, lines)| ArchFinding {
             related_files: Vec::new(),
@@ -3555,7 +3575,7 @@ mod package_size_lang_tests {
     }
 
     #[test]
-    fn java_main_and_test_trees_with_one_package_name_are_pooled() {
+    fn java_test_tree_sharing_a_package_name_with_main_is_not_pooled() {
         let files = vec![
             (
                 "src/main/java/x/A.java".to_string(),
@@ -3566,7 +3586,75 @@ mod package_size_lang_tests {
                 body("package x;\n", "//", 1001),
             ),
         ];
-        assert_eq!(run("package-size-java", &files).len(), 1);
+        assert!(run("package-size-java", &files).is_empty());
+        let mut main_only = files;
+        main_only[1].0 = "src/main/java/x/B.java".to_string();
+        assert_eq!(run("package-size-java", &main_only).len(), 1);
+    }
+
+    #[test]
+    fn test_files_do_not_count_toward_the_package_in_any_language() {
+        // (language index, test file path, production file path)
+        let cases = [
+            (0, "src/big/t.spec.ts", "src/big/p.ts"),
+            (1, "src/big/t.test.js", "src/big/p.js"),
+            (1, "src/big/tests/t.js", "src/big/p.js"),
+            (2, "big/test_t.py", "big/p.py"),
+            (3, "src/test/java/big/T.java", "src/main/java/big/P.java"),
+            (4, "src/test/kotlin/big/t.kt", "src/main/kotlin/big/p.kt"),
+        ];
+        for (lang, test_path, prod_path) in cases {
+            let (name, _, header, comment, _) = LANGS[lang];
+            let mut files = vec![
+                (prod_path.to_string(), body(header, comment, 1500)),
+                (test_path.to_string(), body(header, comment, 1500)),
+            ];
+            if lang == 2 {
+                files.push(("big/__init__.py".to_string(), String::new()));
+            }
+            let found = run(name, &files);
+            assert!(found.is_empty(), "{name} {test_path}: {found:?}");
+            files[0].1 = body(header, comment, 2001);
+            let found = run(name, &files);
+            assert_eq!(found.len(), 1, "{name} {prod_path}: {found:?}");
+        }
+    }
+
+    #[test]
+    fn a_bundled_third_party_file_with_a_license_banner_is_not_counted() {
+        for (lang, ext) in [(0, "ts"), (1, "js")] {
+            let (name, ..) = LANGS[lang];
+            let vendored = format!("/*!\n * lib v1\n */\n{}", "//\n".repeat(1600));
+            let files = vec![
+                (format!("src/big/vendor-lib.{ext}"), vendored.clone()),
+                (format!("src/big/app.{ext}"), body("", "//", 1000)),
+            ];
+            assert!(run(name, &files).is_empty(), "{name}");
+            // A plain `/*` header is first-party code and still counts.
+            let plain = vendored.replacen("/*!", "/*", 1);
+            let files = vec![
+                (format!("src/big/lib.{ext}"), plain),
+                (format!("src/big/app.{ext}"), body("", "//", 1000)),
+            ];
+            assert_eq!(run(name, &files).len(), 1, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_package_info_annotation_is_not_read_as_the_package_name() {
+        // `@NullMarked package big;` must group with the other files of `big`.
+        let files = vec![
+            (
+                "big/package-info.java".to_string(),
+                "@NullMarked\npackage big;\n".to_string(),
+            ),
+            ("big/A.java".to_string(), body("package big;\n", "//", 999)),
+            ("big/B.java".to_string(), body("package big;\n", "//", 999)),
+        ];
+        // A and B alone sum to exactly 2000; only the annotated file tips `big` over.
+        let found = run("package-size-java", &files);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(found[0].contains("big totals 2002 lines"), "{found:?}");
     }
 
     #[test]
