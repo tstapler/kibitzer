@@ -458,6 +458,17 @@ fn is_ecmascript(lang: Language) -> bool {
     )
 }
 
+/// A `/*!` license-preserving comment opens the file, after an optional BOM and shebang line.
+fn has_license_banner(source: &str) -> bool {
+    let source = source.strip_prefix('\u{feff}').unwrap_or(source);
+    let source = if source.starts_with("#!") {
+        source.split_once('\n').map_or("", |(_, rest)| rest)
+    } else {
+        source
+    };
+    source.starts_with("/*!")
+}
+
 impl ArchitectureChecker for PackageSizeLangChecker {
     fn name(&self) -> &str {
         self.name
@@ -477,7 +488,7 @@ impl ArchitectureChecker for PackageSizeLangChecker {
                 // Test trees and vendored bundles are not a package a maintainer would split.
                 Language::for_path(file).is_some_and(|l| {
                     LanguageProfile::for_language(l).is_test_code_path(rel)
-                        || (is_ecmascript(l) && source.starts_with("/*!"))
+                        || (is_ecmascript(l) && has_license_banner(source))
                 })
             },
         )
@@ -3600,6 +3611,9 @@ mod package_size_lang_tests {
             (1, "src/big/t.test.js", "src/big/p.js"),
             (1, "src/big/tests/t.js", "src/big/p.js"),
             (2, "big/test_t.py", "big/p.py"),
+            (2, "big/tests/t.py", "big/p.py"),
+            (2, "big/tests.py", "big/p.py"),
+            (2, "big/conftest.py", "big/p.py"),
             (3, "src/test/java/big/T.java", "src/main/java/big/P.java"),
             (4, "src/test/kotlin/big/t.kt", "src/main/kotlin/big/p.kt"),
         ];
@@ -3622,14 +3636,20 @@ mod package_size_lang_tests {
 
     #[test]
     fn a_bundled_third_party_file_with_a_license_banner_is_not_counted() {
-        for (lang, ext) in [(0, "ts"), (1, "js")] {
+        for (lang, ext) in [(0, "ts"), (0, "tsx"), (1, "js")] {
             let (name, ..) = LANGS[lang];
             let vendored = format!("/*!\n * lib v1\n */\n{}", "//\n".repeat(1600));
-            let files = vec![
-                (format!("src/big/vendor-lib.{ext}"), vendored.clone()),
-                (format!("src/big/app.{ext}"), body("", "//", 1000)),
-            ];
-            assert!(run(name, &files).is_empty(), "{name}");
+            // A BOM or a shebang line before the banner does not hide it.
+            for prefix in ["", "\u{feff}", "#!/usr/bin/env node\n"] {
+                let files = vec![
+                    (
+                        format!("src/big/vendor-lib.{ext}"),
+                        format!("{prefix}{vendored}"),
+                    ),
+                    (format!("src/big/app.{ext}"), body("", "//", 1000)),
+                ];
+                assert!(run(name, &files).is_empty(), "{name} {ext} {prefix:?}");
+            }
             // A plain `/*` header is first-party code and still counts.
             let plain = vendored.replacen("/*!", "/*", 1);
             let files = vec![
