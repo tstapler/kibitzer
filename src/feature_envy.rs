@@ -1046,4 +1046,16 @@ mod tests {
         assert_eq!(envy_count("src/main/java/asmx/a.java", ENVY_JAVA, "U"), 1);
         assert_eq!(envy_count("asm/a.ts", ENVY_TS, "U"), 1, "only JVM sources");
     }
+
+    #[test]
+    fn a_checkout_under_an_asm_directory_keeps_its_java_findings() {
+        let outer = crate::test_support::TempRepo::new(
+            "fe-asm-root",
+            &[("asm/repo/a.java", &ENVY_JAVA.replace("NAME", "U"))],
+        );
+        let root = outer.root().join("asm/repo");
+        let model = crate::check::build_arch_model_for_check(&root, outer.files(), true).unwrap();
+        let got = FeatureEnvyChecker.check(&model, &ArchitectureConfig::default());
+        assert_eq!(got.len(), 1, "{got:?}");
+    }
 }

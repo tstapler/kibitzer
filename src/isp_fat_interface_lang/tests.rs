@@ -363,3 +363,16 @@ fn visitor_interfaces_and_jvm_vendored_trees_are_skipped_but_plain_ones_are_flag
     let ts_asm = count("asm/a.ts", &ts("Big"), "isp-fat-interface-typescript");
     assert_eq!(ts_asm, 1, "vendored-path skip is JVM only");
 }
+
+#[test]
+fn a_checkout_under_an_asm_directory_keeps_its_java_findings() {
+    let java = "interface Big { void a(); void b(); void c(); void d(); void e(); void f(); }\nclass C {\n  void u0(Big x) { x.a(); }\n  void u1(Big x) { x.b(); }\n  void u2(Big x) { x.c(); }\n}\n";
+    let outer = TempRepo::new("isp-asm-root", &[("asm/repo/p/A.java", java)]);
+    let root = outer.root().join("asm/repo");
+    let model = crate::check::build_arch_model_for_check(&root, outer.files(), true).unwrap();
+    let checker = crate::check::lookup_any_architecture_checker("isp-fat-interface-java").unwrap();
+    let crate::check::AnyArchitectureChecker::Model(c) = checker else {
+        panic!("model checker expected")
+    };
+    assert_eq!(c.check(&model, &Default::default()).len(), 1);
+}
