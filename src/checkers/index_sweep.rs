@@ -236,10 +236,11 @@ pub(crate) fn sweep(dir: &Path, current: &Path, now: SystemTime, budget: Duratio
     // removed. A varying start keeps a slow disk from always skipping the same indexes;
     // what is left waits for the next hourly sweep.
     if !check_root.is_empty() {
-        let nanos = now
+        // Microseconds, the finest macOS reports: its nanoseconds are all multiples of 1000.
+        let micros = now
             .duration_since(SystemTime::UNIX_EPOCH)
-            .map_or(0, |d| d.subsec_nanos() as usize);
-        let start = nanos % check_root.len();
+            .map_or(0, |d| d.as_micros() as usize);
+        let start = micros % check_root.len();
         check_root.rotate_left(start);
     }
     for (checked, (base, entry)) in check_root.into_iter().enumerate() {
@@ -666,15 +667,14 @@ mod tests {
         std::fs::write(&foreign, "{\"total\":1}").unwrap();
         let ours = plant(&dir, &index_name(2), 2, DAY);
         for index in [&foreign, &ours] {
-            std::fs::write(
-                index.with_extension("json.lock"),
-                gone.as_os_str().as_encoded_bytes(),
-            )
-            .unwrap();
+            let lock = index.with_extension("json.lock");
+            std::fs::write(&lock, gone.as_os_str().as_encoded_bytes()).unwrap();
+            set_age(&lock, DAY);
         }
         let note = ours.with_extension("json.missing");
         std::fs::write(&note, "mine").unwrap();
-        set_age(&note, 10 * DAY);
+        // Newer than the last use, so read as a marker it would be past the grace.
+        set_age(&note, DAY / 2);
         sweep_at(&dir, SystemTime::now() + 2 * DAY);
         assert!(!foreign.with_extension("json.missing").exists());
         assert_eq!(std::fs::read_to_string(&note).unwrap(), "mine");
