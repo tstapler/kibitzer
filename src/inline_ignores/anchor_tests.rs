@@ -377,11 +377,13 @@ fn real_findings(check: &Check, path: &str, source: &str) -> Vec<Finding> {
     // The sibling files seed the cross-run index so the third file crosses the threshold.
     let _isolation = if check.name == "introduce-special-case" {
         let isolation = crate::backtest::IndexIsolation::new().unwrap();
+        // `a.go`/`b.go` are not on disk, as in a replay.
+        let replay = crate::checkers::index_store::ReplayGuard::new();
         for sibling in ["a.go", "b.go"] {
             run_checker_configured(checker, Path::new(sibling), source, check.options.as_ref())
                 .unwrap_or_else(|e| panic!("{}: {e:#}", check.name));
         }
-        Some(isolation)
+        Some((isolation, replay))
     } else {
         None
     };

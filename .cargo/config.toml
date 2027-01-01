@@ -1,0 +1,5 @@
+# Keeps `cargo test` and `cargo run` (and every binary the tests spawn) out of the real
+# ~/.cache/kibitzer indexes; test runs had filled them with tens of thousands of files (#368).
+[env]
+KIBITZER_DUPLICATE_INDEX_DIR = { value = "target/test-index/duplicate", relative = true }
+KIBITZER_SPECIAL_CASE_INDEX_DIR = { value = "target/test-index/special-case", relative = true }
