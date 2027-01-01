@@ -212,6 +212,12 @@ fn sweep_should_KeepForeignFiles_When_NamedLikeAnIndex() {
     let _isolation = IndexIsolation::new().unwrap();
     let report = plant("report-0123456789abcdef.json", "{\"total\":1}", 90 * DAY);
     let lock = plant("cargo-0123456789abcdee.json.lock", "not a root", 90 * DAY);
+    let versioned = plant(
+        "other-0123456789abcddd.json",
+        "{\"version\":2,\"name\":\"mine\"}",
+        90 * DAY,
+    );
     trigger_sweep();
-    assert!(report.exists() && lock.exists());
+    assert!(report.exists() && lock.exists() && versioned.exists());
+    assert!(!report.with_extension("json.lock").exists(), "no litter");
 }

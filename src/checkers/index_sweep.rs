@@ -214,7 +214,7 @@ fn is_ours(index_path: &Path, has_index: bool) -> bool {
     let (path, starts): (_, &[&[u8]]) = if has_index {
         (
             index_path.to_path_buf(),
-            &[b"{\"windows\":", b"{\"version\":"],
+            &[b"{\"windows\":{", b"{\"version\":1,\"occurrences\":"],
         )
     } else {
         (index_path.with_extension("json.lock"), &[b"/"])
@@ -223,7 +223,7 @@ fn is_ours(index_path: &Path, has_index: bool) -> bool {
         return false;
     };
     let mut head = Vec::new();
-    if file.take(11).read_to_end(&mut head).is_err() {
+    if file.take(32).read_to_end(&mut head).is_err() {
         return false;
     }
     (!has_index && head.is_empty()) || starts.iter().any(|s| head.starts_with(s))
@@ -233,13 +233,17 @@ fn is_ours(index_path: &Path, has_index: bool) -> bool {
 /// since the directory was listed.
 fn remove_index(dir: &Path, base: &str, listed: &Entry) -> bool {
     let index_path = dir.join(format!("{base}.json"));
+    // Before locking, which would leave a lock file beside a foreign file.
+    if !is_ours(&index_path, listed.index.is_some()) {
+        return false;
+    }
     let Some(_lock) = IndexLock::try_acquire(&index_path) else {
         return false;
     };
     let written = std::fs::metadata(&index_path)
         .and_then(|m| m.modified())
         .ok();
-    if written != listed.index.map(|(m, _)| m) || !is_ours(&index_path, written.is_some()) {
+    if written != listed.index.map(|(m, _)| m) {
         return false;
     }
     if written.is_some() && std::fs::remove_file(&index_path).is_err() {
@@ -257,7 +261,7 @@ mod tests {
 
     fn plant(dir: &Path, name: &str, len: usize, age: Duration) -> PathBuf {
         let path = dir.join(name);
-        let mut content = b"{\"windows\":".to_vec();
+        let mut content = b"{\"windows\":{".to_vec();
         content.resize(content.len() + len, b'x');
         std::fs::write(&path, content).unwrap();
         File::options()
