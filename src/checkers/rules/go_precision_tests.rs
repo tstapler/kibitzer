@@ -298,6 +298,27 @@ fn long_parameter_list_does_not_exempt_a_constructor_taking_an_untyped_bag() {
 }
 
 #[test]
+fn long_parameter_list_still_exempts_a_constructor_with_look_alike_types() {
+    for ty in [
+        "x anyThing",
+        "x map[any]string",
+        "x []any",
+        "x *any",
+        "x map[string]map[string]any",
+    ] {
+        let params = format!("a *A, b *B, c C, d D, e E, g G, {ty}");
+        assert!(
+            !fires(
+                "x.go",
+                &func(&format!("NewThing({params})"), ""),
+                "long-parameter-list"
+            ),
+            "{ty}"
+        );
+    }
+}
+
+#[test]
 fn long_parameter_list_exempts_a_lowercase_new_constructor_but_not_a_new_word() {
     let deps = "a *A, b *B, c C, d D, e E, g G, h H";
     assert!(!fires(
@@ -325,18 +346,19 @@ fn long_function_dispatch_exemption_needs_three_quarters_of_the_body_in_the_swit
             .map(|i| format!("\tz{i} := {i}\n\t_ = z{i}\n"))
             .collect()
     };
-    // 40 cases = 120 lines + 2 switch lines; a 30-line tail leaves the switch ~80% of the body.
+    // 40 cases = 122 switch lines. A 30-line tail leaves the switch ~80% of the body: exempt.
     let mostly = func(
         "f(k int)",
         &format!("\tswitch k {{\n{}\t}}\n{}", cases(40), tail(15)),
     );
     assert!(!fires("x.go", &mostly, "long-function"));
-    // A 60-line tail leaves the switch ~67% of the body: under three quarters, so it fires.
-    let half = func(
+    // A 52-line tail leaves it ~70%: under three quarters (fires) but over two thirds, so a
+    // 2/3 bound would wrongly exempt it.
+    let between = func(
         "f(k int)",
-        &format!("\tswitch k {{\n{}\t}}\n{}", cases(40), tail(60)),
+        &format!("\tswitch k {{\n{}\t}}\n{}", cases(40), tail(26)),
     );
-    assert!(fires("x.go", &half, "long-function"));
+    assert!(fires("x.go", &between, "long-function"));
 }
 
 #[test]
