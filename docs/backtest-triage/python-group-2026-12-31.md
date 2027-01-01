@@ -1,7 +1,7 @@
 # Python group corpus run for the call-edge model checks (T3.7c, 2026-12-31)
 
 Plan task T3.7c (`project_plans/non-rust-parity-extraction/implementation/plan.md`): run the merged,
-opt-in Python arms of the model checks over the Python corpus and record counts and a stratified sample.
+opt-in Python arms of the model checks over the Python corpus and record counts and a spread-out sample.
 **No check is promoted and no `language-parity.md` cell moves.** The sample is unlabeled: no verdict is
 recorded anywhere. A promotion needs the owner's rule (every finding triaged, Wilson 95% upper bound of the
 false-positive rate at most 40%, an independent labeler), and this sample is 39 of 203 findings on one repo.
@@ -32,7 +32,7 @@ false-positive rate at most 40%, an independent labeler), and this sample is 39 
   with 685 packages, 4,103 import edges, 179,080 call edges and 9,851 type edges, and the other names
   produce findings on the same run. So the zeros are results, not a failure to run.
 - Python field data missed the recall bar (T3.2a; `docs/language-parity.md` lists the dependent checks Planned:
-  #298): the model from this run held 52 field accesses for 2,943 `.py` files (recorded during the run, not
+  #298, except `lcom`, which reads Evidence gate: T4.1g): the model from this run held 52 field accesses for 2,943 `.py` files (recorded during the run, not
   re-derived afterwards), so the field-data checks were not run. `remove-subclass` is the one
   hierarchy check here whose "no field of the subtype is read by any method" condition is then probably nearly
   vacuous. INFERRED from the 52 field accesses; `docs/hierarchy-cleanup-checks.md` says only that a
@@ -62,10 +62,12 @@ sample records carry the message only.
 ## Sample
 
 `docs/backtest-triage/python-group-2026-12-31.sample.json` holds 39 findings: all of a check's findings when
-it has 6 or fewer, otherwise one random finding from each of 6 equal strata of the sorted list (seed 37),
+it has 6 or fewer, otherwise 6 random findings spread across the list (seed 37; not one per equal stratum, so a
+small check such as `unreferenced-private-symbol-python` has two from its first stratum and none of its last),
 drawn by a one-off script that is not committed (not by `scripts/backtest-triage.py sample`), so the draw
 is not reproducible from this repo; the sample file is the record. Each record has file, line, rule,
-message, repo, sha (the triage store calls it `commit`; rename on import), a permalink, the check's total
+message, repo, sha (the triage store calls it `commit`; rename on import), a permalink (null, with file and
+line, for the 6 `package-size-python` records), the check's total
 (`stratum_size`) and `check` (a duplicate of `rule`). The sample has no verdict field and
 nothing is added to the triage store: labeling is a separate step by a different labeler.
 
@@ -76,3 +78,5 @@ nothing is added to the triage store: labeling is a separate step by a different
   `push-down-field`, `remove-setting-method`, `lcom`): no Python arm until field data exists.
 - `home-assistant/core` (21k `.py` files) was not run: the machine load did not allow it. Everything above
   is one repo, so no cross-repo claim is made.
+
+Plan row T3.7c also depends on T3.1c and names home-assistant, so it stays open until both land.
