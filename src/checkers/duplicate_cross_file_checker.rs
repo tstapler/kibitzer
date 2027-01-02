@@ -724,15 +724,18 @@ mod tests {
         // naive `/`-to-`_` substitution — the exact collision the hash suffix exists
         // to prevent. Neither path needs to exist on disk: `canonicalize` fails open
         // (falls back to the raw path) for a nonexistent one, so the hash still differs.
+        // A fixed dir: other tests swap the env override concurrently.
+        let dir = Path::new("/index");
         let a = Path::new("/home/t/my_project");
         let b = Path::new("/home/t/my/project");
-        assert_ne!(index_path_for_repo(a), index_path_for_repo(b));
+        assert_ne!(index_path_in(dir, a), index_path_in(dir, b));
     }
 
     #[test]
     fn index_path_for_repo_is_stable_across_calls() {
+        let dir = Path::new("/index");
         let root = Path::new("/some/repo/root");
-        assert_eq!(index_path_for_repo(root), index_path_for_repo(root));
+        assert_eq!(index_path_in(dir, root), index_path_in(dir, root));
     }
 
     /// Sets up a temp `.git` repo with `pkg1/a.go`/`pkg2/b.go`/`pkg3/c.go`, each
@@ -1004,5 +1007,26 @@ mod tests {
         let saved = DuplicateIndex::load(&path);
         assert!(saved.files.contains_key("/r/small.go"));
         assert!(!saved.files.contains_key("/r/huge.go"));
+    }
+
+    #[test]
+    #[allow(non_snake_case)]
+    fn save_should_ForgetDeletedFilesBeforeLiveOnes_When_OverCap() {
+        let dir = crate::test_support::unique_temp_dir("cap-missing");
+        let live = dir.join("live.go");
+        std::fs::write(&live, "x").unwrap();
+        let live = live.to_string_lossy().into_owned();
+        let gone = dir.join("gone.go").to_string_lossy().into_owned();
+        let mut index = DuplicateIndex::default();
+        index.insert_file(&live, &[(0, "x".repeat(1000))]);
+        index.insert_file(&gone, &[(0, "y".repeat(1000))]);
+        // The live file is the older one, so age alone would evict it.
+        index.seen.insert(live.clone(), 1);
+        index.prune_missing = true;
+        index.cap = Some(3000);
+        let path = dir.join("idx.json");
+        index.save(&path).unwrap();
+        let saved = DuplicateIndex::load(&path);
+        assert_eq!(saved.files.keys().collect::<Vec<_>>(), [&live]);
     }
 }
