@@ -2,7 +2,7 @@
 //! indexes of deleted repos, and the least recently used ones past the directory bounds.
 //! Runs from a hook at most once an hour and within a time budget.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::fs::{File, OpenOptions};
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -95,10 +95,14 @@ impl Entry {
         self.index.map(|(m, _)| m).max(self.lock)
     }
 
-    /// `missing`, unless the index was used since: the repo came back in between.
-    fn marked_since(&self) -> Option<SystemTime> {
+    /// `missing`, unless the index was used since: the repo came back in between. A time
+    /// after `now` is no evidence of that, and would otherwise re-mark on every sweep.
+    fn marked_since(&self, now: SystemTime) -> Option<SystemTime> {
+        let mut used = [self.index.map(|(m, _)| m), self.lock]
+            .into_iter()
+            .flatten();
         self.missing
-            .filter(|&since| self.last_used().is_some_and(|used| used <= since))
+            .filter(|&since| !used.any(|used| used > since && used <= now))
     }
 }
 
@@ -244,26 +248,21 @@ pub(crate) fn sweep(dir: &Path, current: &Path, now: SystemTime, budget: Duratio
         removed += usize::from(remove_index(dir, &base, &entry));
     }
     // These read every lock and stat every root, so the budget applies even with nothing
-    // removed. A varying start keeps a slow disk from always skipping the same indexes;
-    // what is left waits for the next hourly sweep.
-    if !check_root.is_empty() {
-        // Microseconds, the finest macOS reports: its nanoseconds are all multiples of 1000.
-        let micros = now
-            .duration_since(SystemTime::UNIX_EPOCH)
-            .map_or(0, |d| d.as_micros() as usize);
-        let start = micros % check_root.len();
-        check_root.rotate_left(start);
-    }
-    // So a short budget reaches the work first: expired markers, then the unmarked.
-    check_root.sort_by_key(|(_, entry)| match entry.marked_since() {
-        Some(since) if age_of(since) > DEAD_ROOT_GRACE => 0,
-        None => 1,
-        Some(_) => 2,
-    });
+    // removed.
+    check_roots(dir, check_root, now, |_| Instant::now() >= deadline)
+}
+
+/// Returns `false`, asking for a retry, only if stopped early by a pass that marked or
+/// removed: a directory that is merely slow waits the hour.
+fn check_roots(
+    dir: &Path,
+    entries: Vec<(String, Entry)>,
+    now: SystemTime,
+    out_of_time: impl Fn(usize) -> bool,
+) -> bool {
     let mut worked = false;
-    for (checked, (base, entry)) in check_root.into_iter().enumerate() {
-        if checked > 0 && Instant::now() >= deadline {
-            // Retry only while there is work, not for a directory that is merely slow.
+    for (checked, (base, entry)) in take_turns(entries, now).into_iter().enumerate() {
+        if checked > 0 && out_of_time(checked) {
             return !worked;
         }
         worked |= match check_missing_root(dir, &base, &entry, now) {
@@ -273,6 +272,39 @@ pub(crate) fn sweep(dir: &Path, current: &Path, now: SystemTime, budget: Duratio
         };
     }
     true
+}
+
+/// Alternates expired, unmarked and marked entries, so a short pass starves none of them:
+/// a marker must be rechecked to be cleared. Which class and entry go first varies by
+/// sweep, so an entry that always fails or a one-check pass doesn't pin the order.
+fn take_turns(entries: Vec<(String, Entry)>, now: SystemTime) -> Vec<(String, Entry)> {
+    // Microseconds, the finest macOS reports: its nanoseconds are all multiples of 1000.
+    let micros = now
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |d| d.as_micros() as usize);
+    let mut classes: [VecDeque<(String, Entry)>; 3] = Default::default();
+    for (base, entry) in entries {
+        let class = match entry.marked_since(now) {
+            Some(since) if is_past_grace(since, now) => 0,
+            None => 1,
+            Some(_) => 2,
+        };
+        classes[class].push_back((base, entry));
+    }
+    for class in classes.iter_mut().filter(|c| !c.is_empty()) {
+        class.rotate_left(micros / 3 % class.len());
+    }
+    classes.rotate_left(micros % 3);
+    let mut order = Vec::new();
+    while classes.iter().any(|c| !c.is_empty()) {
+        order.extend(classes.iter_mut().filter_map(VecDeque::pop_front));
+    }
+    order
+}
+
+fn is_past_grace(since: SystemTime, now: SystemTime) -> bool {
+    now.duration_since(since)
+        .is_ok_and(|age| age > DEAD_ROOT_GRACE)
 }
 
 fn root_is_gone(lock_path: &Path) -> bool {
@@ -301,15 +333,9 @@ fn check_missing_root(dir: &Path, base: &str, entry: &Entry, now: SystemTime) ->
         }
         return RootCheck::Nothing;
     }
-    match entry.marked_since() {
-        Some(since) => {
-            let age = now.duration_since(since).unwrap_or_default();
-            if age > DEAD_ROOT_GRACE {
-                RootCheck::Expired
-            } else {
-                RootCheck::Nothing
-            }
-        }
+    match entry.marked_since(now) {
+        Some(since) if is_past_grace(since, now) => RootCheck::Expired,
+        Some(_) => RootCheck::Nothing,
         None if mark_missing(&index_path, &marker, entry.missing.is_some(), now) => {
             RootCheck::Marked
         }
@@ -763,14 +789,162 @@ mod tests {
         assert!(next_sweep_after_truncated_one(&dir) > SWEEP_RETRY);
     }
 
+    const HOUR: Duration = Duration::from_secs(3600);
+
+    /// A time whose `take_turns` starts at class `turn % 3`, entry `turn / 3`.
+    fn turn(turn: u64) -> SystemTime {
+        let now = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_micros() as u64;
+        SystemTime::UNIX_EPOCH + Duration::from_micros(now - now % 30 + turn)
+    }
+
+    /// Index `i` recording `root`, last used `i + 1` days ago, marked `marked` ago.
+    fn listed(dir: &Path, i: usize, root: &Path, marked: Option<Duration>) -> (String, Entry) {
+        let used = DAY * (i as u32 + 3);
+        let index = plant(dir, &index_name(i), 2, used);
+        let lock = index.with_extension("json.lock");
+        std::fs::write(&lock, root.as_os_str().as_encoded_bytes()).unwrap();
+        set_age(&lock, used);
+        let missing = marked.map(|age| {
+            let marker = index.with_extension("json.missing");
+            File::create(&marker).unwrap();
+            set_age(&marker, age);
+            std::fs::metadata(marker).unwrap().modified().unwrap()
+        });
+        let modified = std::fs::metadata(&index).unwrap().modified().unwrap();
+        let entry = Entry {
+            index: Some((modified, std::fs::metadata(&index).unwrap().len())),
+            lock: Some(modified),
+            missing,
+        };
+        (index_name(i).trim_end_matches(".json").to_string(), entry)
+    }
+
+    fn has_marker(dir: &Path, i: usize) -> bool {
+        dir.join(index_name(i))
+            .with_extension("json.missing")
+            .exists()
+    }
+
+    /// Two entries of each class, in the order 0-1 expired, 2-3 unmarked, 4-5 marked with
+    /// the root back.
+    fn two_of_each(dir: &Path) -> Vec<(String, Entry)> {
+        let gone = dir.join("gone");
+        (0..6)
+            .map(|i| match i / 2 {
+                0 => listed(dir, i, &gone, Some(2 * DAY)),
+                1 => listed(dir, i, &gone, None),
+                _ => listed(dir, i, dir, Some(HOUR)),
+            })
+            .collect()
+    }
+
+    /// Whether an entry of each class of [`two_of_each`] was dealt with.
+    fn dealt_with(dir: &Path) -> [bool; 3] {
+        let gone = |i| !dir.join(index_name(i)).exists();
+        [
+            gone(0) || gone(1),
+            has_marker(dir, 2) || has_marker(dir, 3),
+            !has_marker(dir, 4) || !has_marker(dir, 5),
+        ]
+    }
+
     #[test]
-    fn sweep_should_ReachUnmarkedRoots_When_OthersAreAlreadyMarked() {
-        let dir = TestDir::new("kibitzer-store-order-");
-        indexes_of(&dir, &dir.join("gone"), 20);
-        sweep_at(&dir, SystemTime::now());
-        let unmarked = dir.join(index_name(7)).with_extension("json.missing");
-        std::fs::remove_file(&unmarked).unwrap();
-        sweep(&dir, Path::new("/none"), SystemTime::now(), Duration::ZERO);
-        assert!(unmarked.exists());
+    fn check_roots_should_ReachEveryClass_When_ThePassIsShort() {
+        for first in 0..3 {
+            let dir = TestDir::new("kibitzer-store-share-");
+            let entries = two_of_each(&dir);
+            check_roots(&dir, entries, turn(first), |n| n >= 3);
+            assert_eq!(dealt_with(&dir), [true; 3], "turn {first}");
+        }
+    }
+
+    #[test]
+    fn check_roots_should_StartWithEachClass_When_OnlyOneCheckFits() {
+        let mut reached = [false; 3];
+        for first in 0..3 {
+            let dir = TestDir::new("kibitzer-store-first-");
+            let entries = two_of_each(&dir);
+            check_roots(&dir, entries, turn(first), |_| true);
+            let done = dealt_with(&dir);
+            reached = std::array::from_fn(|i| reached[i] || done[i]);
+        }
+        assert_eq!(reached, [true; 3]);
+    }
+
+    #[test]
+    fn check_roots_should_RotateWithinAClass_When_OnlyOneCheckFits() {
+        let dir = TestDir::new("kibitzer-store-rotate-");
+        let gone = dir.join("gone");
+        let start = turn(0);
+        let mut cleared = false;
+        for first in 0..3 {
+            let entries = vec![
+                listed(&dir, 0, &gone, Some(HOUR)),
+                listed(&dir, 1, &gone, Some(HOUR)),
+                listed(&dir, 2, &dir, Some(HOUR)),
+            ];
+            let now = start + Duration::from_micros(3 * first);
+            check_roots(&dir, entries, now, |_| true);
+            cleared |= !has_marker(&dir, 2);
+        }
+        assert!(cleared);
+    }
+
+    #[test]
+    fn check_roots_should_AskForRetry_When_AnyCheckDidWork() {
+        let dir = TestDir::new("kibitzer-store-anywork-");
+        // Alternation takes the unmarked entry and then the marked one, which does nothing.
+        let entries = vec![
+            listed(&dir, 0, &dir.join("gone"), None),
+            listed(&dir, 1, &dir.join("gone"), Some(HOUR)),
+            listed(&dir, 2, &dir.join("gone"), Some(HOUR)),
+        ];
+        assert!(!check_roots(&dir, entries, turn(1), |n| n >= 2));
+        assert!(has_marker(&dir, 0));
+    }
+
+    #[test]
+    fn sweep_if_due_should_WaitTheInterval_When_NothingCanBeMarked() {
+        let dir = TestDir::new("kibitzer-store-unmarkable-");
+        indexes_of(&dir, &dir.join("gone"), 3);
+        for i in 0..3 {
+            let index = dir.join(index_name(i));
+            std::fs::write(&index, "{\"total\":1}").unwrap();
+            set_age(&index, DAY);
+        }
+        assert!(next_sweep_after_truncated_one(&dir) > SWEEP_RETRY);
+    }
+
+    #[test]
+    fn sweep_if_due_should_WaitTheInterval_When_TheMarkerNameIsTaken() {
+        let dir = TestDir::new("kibitzer-store-taken-");
+        indexes_of(&dir, &dir.join("gone"), 3);
+        for i in 0..3 {
+            let marker = dir.join(index_name(i)).with_extension("json.missing");
+            std::fs::write(marker, "mine").unwrap();
+        }
+        assert!(next_sweep_after_truncated_one(&dir) > SWEEP_RETRY);
+    }
+
+    #[test]
+    fn sweep_should_MarkOnce_When_TheIndexTimeIsInTheFuture() {
+        let dir = TestDir::new("kibitzer-store-future-");
+        indexes_of(&dir, &dir.join("gone"), 3);
+        let future = SystemTime::now() + 10 * DAY;
+        for i in 0..3 {
+            let index = File::options()
+                .write(true)
+                .open(dir.join(index_name(i)))
+                .unwrap();
+            index.set_modified(future).unwrap();
+        }
+        let now = SystemTime::now();
+        sweep_at(&dir, now);
+        assert!(next_sweep_after_truncated_one(&dir) > SWEEP_RETRY);
+        sweep_at(&dir, now + DAY + SOON);
+        assert!((0..3).all(|i| !dir.join(index_name(i)).exists()));
     }
 }
