@@ -31,6 +31,10 @@ const SWEEP_STAMP: &str = ".last-sweep";
 /// Sweeps `dir` if it hasn't been swept recently. `current` is never removed. Call with no
 /// index lock held.
 pub(crate) fn sweep_if_due(dir: &Path, current: &Path) {
+    sweep_if_due_within(dir, current, SWEEP_BUDGET);
+}
+
+fn sweep_if_due_within(dir: &Path, current: &Path, budget: Duration) {
     if replaying() {
         return;
     }
@@ -39,7 +43,7 @@ pub(crate) fn sweep_if_due(dir: &Path, current: &Path) {
     let Some(file) = claim_stamp(dir, now) else {
         return;
     };
-    let stamped = if sweep(dir, current, now, SWEEP_BUDGET) {
+    let stamped = if sweep(dir, current, now, budget) {
         now
     } else {
         now - SWEEP_INTERVAL + SWEEP_RETRY
@@ -90,6 +94,12 @@ impl Entry {
     fn last_used(&self) -> Option<SystemTime> {
         self.index.map(|(m, _)| m).max(self.lock)
     }
+
+    /// `missing`, unless the index was used since: the repo came back in between.
+    fn marked_since(&self) -> Option<SystemTime> {
+        self.missing
+            .filter(|&since| self.last_used().is_some_and(|used| used <= since))
+    }
 }
 
 enum Name<'a> {
@@ -134,7 +144,8 @@ fn writer_is_gone(_pid: u32, age: Duration) -> bool {
     age > DAY
 }
 
-/// Returns `false` if `budget` ran out with removals left. The budget excludes
+/// Returns `false`, asking for a retry soon, if `budget` ran out with removals left, or
+/// partway through root checks that were still marking or removing. The budget excludes
 /// the listing: a large backlog must not spend it all before removing anything.
 pub(crate) fn sweep(dir: &Path, current: &Path, now: SystemTime, budget: Duration) -> bool {
     let Ok(listing) = std::fs::read_dir(dir) else {
@@ -243,13 +254,23 @@ pub(crate) fn sweep(dir: &Path, current: &Path, now: SystemTime, budget: Duratio
         let start = micros % check_root.len();
         check_root.rotate_left(start);
     }
+    // So a short budget reaches the work first: expired markers, then the unmarked.
+    check_root.sort_by_key(|(_, entry)| match entry.marked_since() {
+        Some(since) if age_of(since) > DEAD_ROOT_GRACE => 0,
+        None => 1,
+        Some(_) => 2,
+    });
+    let mut worked = false;
     for (checked, (base, entry)) in check_root.into_iter().enumerate() {
         if checked > 0 && Instant::now() >= deadline {
-            break;
+            // Retry only while there is work, not for a directory that is merely slow.
+            return !worked;
         }
-        if root_grace_expired(dir, &base, &entry, now) {
-            remove_index(dir, &base, &entry);
-        }
+        worked |= match check_missing_root(dir, &base, &entry, now) {
+            RootCheck::Expired => remove_index(dir, &base, &entry),
+            RootCheck::Marked => true,
+            RootCheck::Nothing => false,
+        };
     }
     true
 }
@@ -261,38 +282,50 @@ fn root_is_gone(lock_path: &Path) -> bool {
     root != NO_GIT_ROOT_FALLBACK && is_missing(&root)
 }
 
-/// Whether the repo has been missing for [`DEAD_ROOT_GRACE`], counted from the first sweep
-/// that saw it missing, which leaves a marker beside the index.
-fn root_grace_expired(dir: &Path, base: &str, entry: &Entry, now: SystemTime) -> bool {
+enum RootCheck {
+    /// Missing for [`DEAD_ROOT_GRACE`].
+    Expired,
+    /// Newly seen to be missing.
+    Marked,
+    Nothing,
+}
+
+/// The grace counts from the first sweep that saw the repo missing, which leaves a marker
+/// beside the index.
+fn check_missing_root(dir: &Path, base: &str, entry: &Entry, now: SystemTime) -> RootCheck {
     let index_path = dir.join(format!("{base}.json"));
     let marker = index_path.with_extension("json.missing");
     if !root_is_gone(&index_path.with_extension("json.lock")) {
         if entry.missing.is_some() {
             let _ = std::fs::remove_file(marker);
         }
-        return false;
+        return RootCheck::Nothing;
     }
-    match entry.missing {
-        // Used since it was marked, so the repo came back in between.
-        Some(since) if entry.last_used().is_none_or(|used| used <= since) => now
-            .duration_since(since)
-            .is_ok_and(|age| age > DEAD_ROOT_GRACE),
-        _ => {
-            mark_missing(&index_path, &marker, entry.missing.is_some(), now);
-            false
+    match entry.marked_since() {
+        Some(since) => {
+            let age = now.duration_since(since).unwrap_or_default();
+            if age > DEAD_ROOT_GRACE {
+                RootCheck::Expired
+            } else {
+                RootCheck::Nothing
+            }
         }
+        None if mark_missing(&index_path, &marker, entry.missing.is_some(), now) => {
+            RootCheck::Marked
+        }
+        None => RootCheck::Nothing,
     }
 }
 
-fn mark_missing(index_path: &Path, marker: &PathBuf, exists: bool, now: SystemTime) {
+fn mark_missing(index_path: &Path, marker: &PathBuf, exists: bool, now: SystemTime) -> bool {
     if !is_ours(index_path, true) {
-        return;
+        return false;
     }
     let mut options = OpenOptions::new();
     options.write(true).create_new(!exists);
-    if let Ok(file) = options.open(marker) {
-        let _ = file.set_modified(now);
-    }
+    options
+        .open(marker)
+        .is_ok_and(|file| file.set_modified(now).is_ok())
 }
 
 const INDEX_SIGNATURES: [&[u8]; 2] = [b"{\"windows\":{", b"{\"version\":1,\"occurrences\":"];
@@ -422,7 +455,9 @@ mod tests {
         let index = plant(&dir, &index_name(1), 2, 2 * DAY);
         let lock = index.with_extension("json.lock");
         std::fs::write(&lock, NO_GIT_ROOT_FALLBACK).unwrap();
-        assert!(run_sweep(&dir, Duration::from_secs(60)));
+        let now = SystemTime::now();
+        sweep_at(&dir, now);
+        sweep_at(&dir, now + DAY + SOON);
         assert!(index.exists());
     }
 
@@ -679,5 +714,63 @@ mod tests {
         assert!(!foreign.with_extension("json.missing").exists());
         assert_eq!(std::fs::read_to_string(&note).unwrap(), "mine");
         assert!(ours.exists() && foreign.exists());
+    }
+
+    /// `count` indexes recording `root`, last used a day ago.
+    fn indexes_of(dir: &Path, root: &Path, count: usize) {
+        for i in 0..count {
+            let index = plant(dir, &index_name(i), 2, DAY);
+            let lock = index.with_extension("json.lock");
+            std::fs::write(&lock, root.as_os_str().as_encoded_bytes()).unwrap();
+            set_age(&lock, DAY);
+        }
+    }
+
+    /// How long until the next sweep is due after one with no budget.
+    fn next_sweep_after_truncated_one(dir: &Path) -> Duration {
+        sweep_if_due_within(dir, Path::new("/none"), Duration::ZERO);
+        let stamp = std::fs::metadata(dir.join(SWEEP_STAMP)).unwrap();
+        (stamp.modified().unwrap() + SWEEP_INTERVAL)
+            .duration_since(SystemTime::now())
+            .unwrap()
+    }
+
+    #[test]
+    fn sweep_if_due_should_RetrySoon_When_RootChecksStopWhileMarking() {
+        let dir = TestDir::new("kibitzer-store-retrymark-");
+        indexes_of(&dir, &dir.join("gone"), 3);
+        assert!(next_sweep_after_truncated_one(&dir) <= SWEEP_RETRY);
+    }
+
+    #[test]
+    fn sweep_if_due_should_RetrySoon_When_RootChecksStopWhileRemoving() {
+        let dir = TestDir::new("kibitzer-store-retryremove-");
+        indexes_of(&dir, &dir.join("gone"), 3);
+        sweep_at(&dir, SystemTime::now() - 2 * DAY);
+        // The marking sweep predates the locks' use, so backdate those too.
+        for i in 0..3 {
+            let index = dir.join(index_name(i));
+            set_age(&index, 3 * DAY);
+            set_age(&index.with_extension("json.lock"), 3 * DAY);
+        }
+        assert!(next_sweep_after_truncated_one(&dir) <= SWEEP_RETRY);
+    }
+
+    #[test]
+    fn sweep_if_due_should_WaitTheInterval_When_ASlowPassFindsNoWork() {
+        let dir = TestDir::new("kibitzer-store-noretry-");
+        indexes_of(&dir, &dir, 3);
+        assert!(next_sweep_after_truncated_one(&dir) > SWEEP_RETRY);
+    }
+
+    #[test]
+    fn sweep_should_ReachUnmarkedRoots_When_OthersAreAlreadyMarked() {
+        let dir = TestDir::new("kibitzer-store-order-");
+        indexes_of(&dir, &dir.join("gone"), 20);
+        sweep_at(&dir, SystemTime::now());
+        let unmarked = dir.join(index_name(7)).with_extension("json.missing");
+        std::fs::remove_file(&unmarked).unwrap();
+        sweep(&dir, Path::new("/none"), SystemTime::now(), Duration::ZERO);
+        assert!(unmarked.exists());
     }
 }
